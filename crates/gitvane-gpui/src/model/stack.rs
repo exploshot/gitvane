@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
+use gitvane_core::remote_stacks::{REMOTE_BRANCH_REF_PREFIX, RemoteStack, RemoteStackGap};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::owned_branches;
@@ -71,6 +72,8 @@ pub enum StackAction {
     Restore(usize),
     Recover(usize),
     Adopt(usize),
+    CheckoutRemote(usize),
+    AdoptRemote(usize),
     Import(usize),
     ReviewImport(usize),
     ToggleMembership(usize),
@@ -139,6 +142,7 @@ pub enum StackPlan {
     RefreshCheckout(String),
     RecoverSubmission(String),
     Adopt(String, Option<String>),
+    AdoptRemote { remote_name: String, branches: Vec<String> },
     Import(ForeignStackTool, Box<StackImportPreview>),
     Rename(Stack, String),
     Checkout(String),
@@ -178,7 +182,7 @@ impl StackPlan {
             Self::Restore(_) => copy::JOB_RESTORING_STACK,
             Self::RefreshCheckout(_) => copy::JOB_REFRESHING_CHECKOUT,
             Self::RecoverSubmission(_) => copy::JOB_RECOVERING_SUBMISSION,
-            Self::Adopt(..) => copy::JOB_ADOPTING_STACK,
+            Self::Adopt(..) | Self::AdoptRemote { .. } => copy::JOB_ADOPTING_STACK,
             Self::Import(..) => copy::JOB_IMPORTING_STACKS,
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
             Self::Checkout(_) => copy::JOB_CHECKING_OUT_STACK_BRANCH,
@@ -204,7 +208,7 @@ impl StackPlan {
             Self::Restore(_) => copy::STACK_RESTORE_FAILED,
             Self::RefreshCheckout(_) => copy::STACK_REFRESH_CHECKOUT_FAILED,
             Self::RecoverSubmission(_) => copy::STACK_RECOVER_FAILED,
-            Self::Adopt(..) => copy::STACK_ADOPT_FAILED,
+            Self::Adopt(..) | Self::AdoptRemote { .. } => copy::STACK_ADOPT_FAILED,
             Self::Import(..) => copy::STACK_IMPORT_FAILED,
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
             Self::Checkout(_) => copy::STACK_CHECKOUT_FAILED,
@@ -628,6 +632,55 @@ fn candidate_row(
         ),
     };
     StackCandidateRow { branches, detail, actions }
+}
+
+pub struct RemoteStackNotice {
+    pub code: String,
+    pub detail: String,
+}
+
+pub fn remote_stack_notice(gap: &RemoteStackGap) -> RemoteStackNotice {
+    let (code, detail) = match gap {
+        RemoteStackGap::Unlinked(reason) => (
+            format!("{}:{reason:?}", copy::STACK_REMOTE_CODE_UNLINKED),
+            super::not_linked_line(*reason).to_owned(),
+        ),
+        RemoteStackGap::AmbiguousRemotes => {
+            (copy::STACK_REMOTE_CODE_AMBIGUOUS.to_owned(), copy::STACK_REMOTE_AMBIGUOUS.to_owned())
+        }
+        RemoteStackGap::CacheNotSynced => (
+            copy::STACK_REMOTE_CODE_NOT_SYNCED.to_owned(),
+            copy::STACK_REMOTE_NOT_SYNCED.to_owned(),
+        ),
+        RemoteStackGap::CacheIncomplete => (
+            copy::STACK_REMOTE_CODE_INCOMPLETE.to_owned(),
+            copy::STACK_REMOTE_INCOMPLETE.to_owned(),
+        ),
+        RemoteStackGap::Failed(detail) => {
+            (copy::STACK_REMOTE_CODE_FAILED.to_owned(), detail.clone())
+        }
+    };
+    RemoteStackNotice { code, detail }
+}
+
+fn remote_candidate_row(index: usize, stack: &RemoteStack) -> StackCandidateRow {
+    let branches = std::iter::once(stack.trunk_branch.as_str())
+        .chain(stack.branches.iter().map(|branch| branch.branch_name.as_str()))
+        .map(str::to_owned)
+        .collect();
+    let authors: BTreeSet<&str> =
+        stack.branches.iter().filter_map(|branch| branch.author.as_deref()).collect();
+    StackCandidateRow {
+        branches,
+        detail: copy::stack_remote_detail(
+            stack.branches.len(),
+            &authors.into_iter().collect::<Vec<_>>().join(copy::STACK_BRANCH_SEPARATOR),
+        ),
+        actions: vec![
+            (StackAction::AdoptRemote(index), copy::STACK_ACTION_ADOPT),
+            (StackAction::CheckoutRemote(index), copy::STACK_ACTION_CHECKOUT_REMOTE),
+        ],
+    }
 }
 
 fn outcome_label(outcome: &StackNodeOutcome) -> &'static str {
@@ -2339,7 +2392,7 @@ impl StackModel {
     }
 
     fn empty_state(&self, data: &StackPanelData) -> StackEmpty {
-        let candidates = !data.listing.candidates.is_empty();
+        let candidates = !data.listing.candidates.is_empty() || !data.remote.stacks.is_empty();
         let importable = self.visible_imports().any(|(_, offer)| !offer.preview.stacks.is_empty());
         StackEmpty {
             title: match candidates {
@@ -2620,6 +2673,13 @@ impl StackModel {
                 .iter()
                 .enumerate()
                 .map(|(index, candidate)| candidate_row(index, candidate))
+                .chain(
+                    data.remote
+                        .stacks
+                        .iter()
+                        .enumerate()
+                        .map(|(index, stack)| remote_candidate_row(index, stack)),
+                )
                 .collect(),
             rejected: data
                 .listing
@@ -3320,6 +3380,30 @@ impl StackModel {
             _ => return Err(StackRefusal::AmbiguousAdopt),
         };
         Ok(StackPlan::Adopt(candidate.stack.id.as_str().to_owned(), into_stack_id))
+    }
+
+    fn remote_stack(&self, index: usize) -> Result<(&str, &RemoteStack), StackRefusal> {
+        let remote = &self.data.as_ref().ok_or(StackRefusal::UnknownRow)?.remote;
+        let name = remote.remote_name.as_deref().ok_or(StackRefusal::UnknownRow)?;
+        let stack = remote.stacks.get(index).ok_or(StackRefusal::UnknownRow)?;
+        Ok((name, stack))
+    }
+
+    pub fn remote_checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let (remote_name, stack) = self.remote_stack(index)?;
+        let tip = stack.branches.last().ok_or(StackRefusal::UnknownRow)?;
+        Ok(StackPlan::Checkout(format!(
+            "{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{}",
+            tip.branch_name
+        )))
+    }
+
+    pub fn remote_adopt_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let (remote_name, stack) = self.remote_stack(index)?;
+        Ok(StackPlan::AdoptRemote {
+            remote_name: remote_name.to_owned(),
+            branches: stack.branches.iter().map(|branch| branch.branch_name.clone()).collect(),
+        })
     }
 
     pub fn checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {

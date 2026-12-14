@@ -42,11 +42,11 @@ use crate::model::{
     OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
     PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
     RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode,
-    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
-    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
-    canvas_centre, failure_detail, files_failure_reportable, is_browsable, node_file,
-    ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
-    split_status_diagnostics, sync_outcome, thread_slot,
+    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, ReviewerPool, SplitDrag,
+    SplitLayout, SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind,
+    ThreadWrite, WriteKey, canvas_centre, failure_detail, files_failure_reportable, is_browsable,
+    node_file, ownership_window_start, patch_download_name, prepare_files, read_files, refused,
+    replay_held, split_status_diagnostics, sync_outcome, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -73,6 +73,7 @@ use crate::views::diff_images::load_diff_images;
 use crate::views::{
     RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
     pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
+    spawn_reviewer_search,
 };
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
@@ -2359,6 +2360,21 @@ impl ReviewView {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
             PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
+            PullRequestBarEffect::SearchReviewers(query) => {
+                let pool = match self.repository.as_ref().and_then(WeakEntity::upgrade) {
+                    Some(repository) => repository.read(cx).reviewer_pool(row),
+                    None => ReviewerPool::of([row], row),
+                };
+                let revision = self.bar.begin_reviewer_search(pool);
+                spawn_reviewer_search(
+                    revision,
+                    Ok(self.runtime.reviewer_candidates(row, query)),
+                    self.messages.clone(),
+                    |view: &mut Self| &mut view.bar,
+                    Self::pull_request_bar_action,
+                    cx,
+                );
+            }
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }
@@ -3291,6 +3307,7 @@ impl Render for ReviewView {
                 busy_label: copy::THREAD_COMPOSE_BUSY,
                 confirm: ReviewAction::SubmitThreadCompose,
                 cancel: ReviewAction::CancelThreadCompose,
+                type_text: ReviewAction::TypeBody,
                 body: compose.body(),
                 submitting: compose.saving(),
                 blocked: compose.block(),
@@ -3302,6 +3319,7 @@ impl Render for ReviewView {
                 busy_label: copy::REVIEW_DRAFT_SAVING,
                 confirm: ReviewAction::SaveDraftComment,
                 cancel: ReviewAction::CancelDraftComment,
+                type_text: ReviewAction::TypeBody,
                 body: composer.body(),
                 submitting: composer.saving(),
                 blocked: composer.block(),
@@ -3313,6 +3331,7 @@ impl Render for ReviewView {
                 busy_label: copy::REVIEW_SUBMIT_CONFIRM,
                 confirm: ReviewAction::SubmitReview,
                 cancel: ReviewAction::CancelSubmit,
+                type_text: ReviewAction::TypeBody,
                 body: form.body(),
                 submitting: false,
                 blocked: form.block().or_else(|| self.model.verdict_block(verdict)),

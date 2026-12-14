@@ -21,8 +21,9 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, CardEdge, CardHunk,
     ConstellationSession, DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX,
-    Minimap, PanZoom, Point2, RangeGesture, Rect, Scene, Viewport, arrow_bounds, canvas_centre,
-    dashed, minimap_frame, place_labels, rounded_polyline, route_bounds, visible_indices,
+    Minimap, PanZoom, Point2, RangeGesture, Rect, Scene, UNIT_SCALE, Viewport, arrow_bounds,
+    canvas_centre, dashed, minimap_frame, place_labels, rounded_polyline, route_bounds,
+    visible_indices,
 };
 use crate::molecules::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, ThreadAction, ThreadIntent,
@@ -256,7 +257,6 @@ fn fit_control(
         control_button(id, glyph, None, tooltip.into(), press(action_click(on_action, action)))
             .debug_selector(move || id.to_owned())
     };
-    let reset = CanvasAction::Pinch { delta: viewport.scale.recip() - 1.0, at, phase: None };
     let label = div()
         .min_w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
         .flex()
@@ -264,6 +264,8 @@ fn fit_control(
         .justify_center()
         .child(meta_text(copy::percent_label(viewport.zoom_percent())));
     let percent = if focus.reset_zoom {
+        let reset =
+            CanvasAction::Pinch { delta: viewport.scale.recip() - UNIT_SCALE, at, phase: None };
         pressable(label, NODE_CANVAS_ZOOM_RESET_ID, press(action_click(on_action, reset)))
             .hint(copy::CANVAS_ZOOM_RESET)
             .into_any_element()

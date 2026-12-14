@@ -2,8 +2,8 @@ use std::env::VarError;
 use std::sync::Arc;
 
 use providers::gitvane_account::{
-    ACCOUNT_RELAY_URL_ENV, DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
-    RelayPoll,
+    ACCOUNT_RELAY_URL_ENV, BUILD_ACCOUNT_RELAY_URL, DeviceCredential, OsGitVaneAccountStore,
+    RelayClient, RelayOrigin, RelayPoll, StoredAccount,
 };
 use providers::oauth::secret::OAuthSecret;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
@@ -23,29 +23,37 @@ struct ConfiguredRelay {
     store: OsGitVaneAccountStore,
 }
 
+pub fn resolve_account_relay_url(
+    runtime: Option<String>,
+    baked: Option<&'static str>,
+) -> Option<String> {
+    match runtime {
+        Some(raw) => Some(raw).filter(|raw| !raw.is_empty()),
+        None => baked.filter(|raw| !raw.is_empty()).map(str::to_owned),
+    }
+}
+
 pub struct GitVaneAccountRelay {
     configured: Option<ConfiguredRelay>,
 }
 
 impl GitVaneAccountRelay {
     pub fn from_environment() -> Result<Self> {
-        let raw = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
-            Ok(raw) if !raw.is_empty() => raw,
-            Ok(_) | Err(VarError::NotPresent) => return Ok(Self { configured: None }),
+        let runtime = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
+            Ok(raw) => Some(raw),
+            Err(VarError::NotPresent) => None,
             Err(VarError::NotUnicode(_)) => {
                 return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
             }
+        };
+        let Some(raw) = resolve_account_relay_url(runtime, BUILD_ACCOUNT_RELAY_URL) else {
+            return Ok(Self { configured: None });
         };
         let origin = RelayOrigin::parse(&raw)?;
         let transport: Arc<dyn HttpTransport> =
             Arc::new(ReqwestTransport::new(TransportConfig::default())?);
         let store = OsGitVaneAccountStore::new(&origin);
-        Ok(Self {
-            configured: Some(ConfiguredRelay {
-                client: RelayClient::new(transport, origin),
-                store,
-            }),
-        })
+        Ok(Self::new(RelayClient::new(transport, origin), store))
     }
 
     pub fn new(client: RelayClient, store: OsGitVaneAccountStore) -> Self {
@@ -140,7 +148,11 @@ impl AccountRelay for GitVaneAccountRelay {
     fn disconnect(&self) -> RelayFuture<'_, ()> {
         Box::pin(async move {
             let relay = self.configured()?;
-            let credential = relay.store.load()?.ok_or(Error::GitVaneAccountNotConnected)?;
+            let credential = match relay.store.inspect()? {
+                StoredAccount::Absent => return Err(Error::GitVaneAccountNotConnected),
+                StoredAccount::Malformed => return relay.store.delete(),
+                StoredAccount::Present(credential) => credential,
+            };
             match relay.client.revoke(&credential.token, &credential.device_id).await {
                 Ok(()) => {}
                 Err(error) if is_unauthorized(&error) => {}

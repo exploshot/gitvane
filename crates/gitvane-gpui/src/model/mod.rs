@@ -113,6 +113,7 @@ mod review_actions;
 mod review_drafts;
 mod review_insight;
 mod review_marks;
+mod reviewer_suggestions;
 mod revision_browser;
 mod rows;
 mod saved_pull_requests;
@@ -385,8 +386,8 @@ pub use multiplan_panel::{
 pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom,
-    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test,
-    minimap_frame, route_bounds, step_target, visible_indices,
+    Point2, Rect, Scene, SceneEdge, SceneFrame, UNIT_SCALE, Viewport, canvas_centre, dashed,
+    hit_test, minimap_frame, route_bounds, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
@@ -419,7 +420,8 @@ pub use provider_review::{
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
-    admin_merge_label, control_block, merge_button_label, merge_method_label,
+    ReviewCommand, ReviewerSearchOutcome, admin_merge_label, control_block, merge_button_label,
+    merge_method_label, verdict_control_block,
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{
@@ -480,12 +482,16 @@ pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
 pub use review_drafts::{
     ComposerSurface, DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery,
     DraftRecoveryAction, DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit,
-    PendingControls, PendingRow, ReviewDrafts, SubmitRoute,
+    PendingControls, PendingRow, ReviewDrafts, SubmitRoute, snapshot_route,
 };
 pub use review_insight::{
     ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,
 };
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
+pub use reviewer_suggestions::{
+    REVIEWER_QUERY_MIN_CHARS, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
+    rank_reviewer_suggestions,
+};
 pub use revision_browser::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{
@@ -520,7 +526,8 @@ pub use stack::{
     StackCard, StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow,
     StackGrid, StackInspector, StackMode, StackModeTab, StackModel, StackOutcome,
     StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
-    StackTableRow, StackTitle, StackTrunkRow, import_issues, stack_label, submission_notice,
+    StackTableRow, StackTitle, StackTrunkRow, import_issues, remote_stack_notice, stack_label,
+    submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};

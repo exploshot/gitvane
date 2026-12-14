@@ -2,7 +2,7 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{ProviderReviewModel, ReviewTarget, ReviewVerdict, StatusEffect};
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_types::provider::{
-    ProviderChangeRequest, ProviderCheckPage, ProviderCommentPage, ProviderFilePage,
+    ProviderChangeRequest, ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderKind,
     ProviderRequestState, ProviderReviewAction, ProviderReviewDetail, ProviderReviewStatus,
 };
 
@@ -102,4 +102,17 @@ fn a_status_for_a_moved_head_is_reported_not_dropped() {
     );
     let stale = generation + 1;
     assert_eq!(model.apply_status(stale, status(HEAD, Vec::new())), StatusEffect::Superseded);
+}
+
+#[test]
+fn review_form_blocks_gitlab_approve_with_a_body_only() {
+    for (kind, blocked) in
+        [(Some(ProviderKind::GitLab), true), (Some(ProviderKind::GitHub), false), (None, false)]
+    {
+        let mut model = ProviderReviewModel::new(ReviewTarget { provider_kind: kind, ..target() });
+        model.form_mut().open(ReviewVerdict::Approve);
+        model.form_mut().set_body("looks good".to_owned());
+        let expected = blocked.then_some(copy::REVIEW_APPROVAL_BODY_UNSUPPORTED);
+        assert_eq!(model.form().block(), expected);
+    }
 }

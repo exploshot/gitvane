@@ -33,6 +33,7 @@ impl RepositoryView {
             COUPLING_MESSAGE_GROUP,
             MESSAGE_INSIGHTS_NOTICE_GROUP,
             REPOSITORY_UNAVAILABLE_GROUP,
+            copy::STACK_REMOTE_NOTICE_GROUP,
         ]
         .map(|group| self.notice_group(group));
         cx.on_release(move |_, cx| {

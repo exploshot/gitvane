@@ -1390,6 +1390,25 @@ pub async fn merge_options_on_provider(
     }
 }
 
+pub async fn reviewer_candidates_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    query: &str,
+) -> Result<Vec<ProviderReviewerCandidate>, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    if !connection.can_review() || !current.can_write {
+        return Err(Error::ProviderPermissionDenied {
+            provider: connection.adapter.scope().instance().kind().label().to_owned(),
+        });
+    }
+    match &connection.adapter {
+        Adapter::GitHub(adapter) => adapter.assignable_reviewers(&identity, query).await,
+        Adapter::GitLab(adapter) => adapter.assignable_reviewers(&identity, query).await,
+    }
+}
+
 pub async fn pull_request_action_on_provider(
     state: &ProviderService,
     repository: ProviderRepository,

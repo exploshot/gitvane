@@ -101,6 +101,7 @@ pub enum MessageKind {
     TeamDocumentSyncFailed,
     AvatarFetchFailed,
     OwnershipUnavailable,
+    StackRemoteNotice,
 }
 
 impl MessageKind {

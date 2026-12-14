@@ -423,6 +423,9 @@ impl SettingsView {
         let Some(backend) = self.backend.clone() else {
             return;
         };
+        if page == ManagedPage::GitAccounts {
+            self.refresh_gitvane(cx);
+        }
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let loading = backend.load(page, self.repository.as_deref(), self.model.scope());
         let trackers = (page == ManagedPage::GitAccounts).then(|| backend.load_trackers());

@@ -2,15 +2,20 @@ use std::collections::HashSet;
 use std::mem::{Discriminant, discriminant};
 
 use shared_errors::{Error, Result};
+use shared_types::WorkspaceReview;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderKind, ProviderMergeMethod, ProviderMergeMode, ProviderMergeOptions,
     ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
+    ProviderRepository, ProviderReviewSubmit, ProviderReviewerCandidate,
 };
 
+use super::review_actions::{approval_rejects_body, offered_verdicts};
 use crate::copy;
 use crate::model::{
-    ManagementConfirmation, PullRequestBarAction, PullRequestRowView, ReviewTarget,
+    ManagementConfirmation, PullRequestBarAction, PullRequestRowView, REVIEWER_QUERY_MIN_CHARS,
+    ReviewForm, ReviewTarget, ReviewVerdict, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
+    rank_reviewer_suggestions, verdict_block,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +27,7 @@ pub enum PullRequestControl {
     Checkout,
     RerunChecks,
     Reviewers,
+    Review,
 }
 
 impl PullRequestControl {
@@ -34,6 +40,7 @@ impl PullRequestControl {
             Self::Checkout => copy::PR_ACTION_CHECKOUT,
             Self::RerunChecks => copy::PR_ACTION_RERUN_CHECKS,
             Self::Reviewers => copy::PR_ACTION_ADD_REVIEWER,
+            Self::Review => copy::REVIEW_BUTTON,
         }
     }
 
@@ -46,6 +53,7 @@ impl PullRequestControl {
             Self::Checkout => "checkout",
             Self::RerunChecks => "rerun-checks",
             Self::Reviewers => "add-reviewer",
+            Self::Review => "review",
         }
     }
 
@@ -58,6 +66,7 @@ impl PullRequestControl {
             Self::Checkout => PullRequestBarAction::Checkout,
             Self::RerunChecks => PullRequestBarAction::RerunChecks,
             Self::Reviewers => PullRequestBarAction::AddReviewer,
+            Self::Review => PullRequestBarAction::SetVerdictMenu(true),
         }
     }
 
@@ -67,6 +76,7 @@ impl PullRequestControl {
             Self::Reopen => row.detail.state == Some(PrQueryState::Closed),
             Self::MarkReady => row.is_open() && row.detail.draft,
             Self::Checkout => row.is_open(),
+            Self::Review => row.is_open() && !row.viewer.authored,
             Self::RerunChecks => row.detail.failed_checks.is_some_and(|failed| failed > 0),
         }
     }
@@ -122,6 +132,14 @@ impl MergeGate {
     }
 }
 
+#[derive(Debug)]
+pub enum ReviewerSearchOutcome {
+    Superseded,
+    Settled,
+    Resolved(String),
+    Failed { error: Option<Error>, queued_dropped: bool },
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestBarView {
     pub mode: ProviderMergeMode,
@@ -129,12 +147,15 @@ pub struct PullRequestBarView {
     pub admin_direct: bool,
     pub merge_gate: MergeGate,
     pub reviewer_draft: String,
+    pub reviewer_suggestions: Vec<ReviewerSuggestion>,
     pub overflow_open: bool,
     pub merge_menu_open: bool,
     pub merge_method: ProviderMergeMethod,
     pub busy: bool,
     pub local_repository_open: bool,
     pub review_open: bool,
+    pub verdict_menu_open: bool,
+    pub verdict: ReviewForm,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +170,14 @@ pub struct PullRequestCheckoutTarget {
 pub enum PullRequestCommand {
     Action(ProviderPullRequestActionRequest),
     Checkout(PullRequestCheckoutTarget),
+    Review(Box<ReviewCommand>),
+}
+
+#[derive(Debug, Clone)]
+pub struct ReviewCommand {
+    pub submit: ProviderReviewSubmit,
+    pub verdict: ReviewVerdict,
+    pub review: WorkspaceReview,
 }
 
 impl PullRequestCommand {
@@ -170,6 +199,7 @@ impl PullRequestCommand {
                 ProviderPullRequestAction::SetLabels { .. } => copy::JOB_PR_LABELS,
             },
             Self::Checkout(_) => copy::JOB_PR_CHECKOUT,
+            Self::Review(_) => copy::JOB_SUBMITTING_REVIEW,
         }
     }
 
@@ -193,6 +223,7 @@ impl PullRequestCommand {
                 ProviderPullRequestAction::SetLabels { .. } => copy::PR_LABELS_FAILED,
             },
             Self::Checkout(_) => copy::PR_CHECKOUT_FAILED,
+            Self::Review(_) => copy::REVIEW_SUBMIT_FAILED,
         }
     }
 }
@@ -216,6 +247,7 @@ pub enum PullRequestBarEffect {
     OpenInBrowser(ReviewTarget),
     Copy(String),
     Run(PullRequestCommand),
+    SearchReviewers(String),
     Refused(&'static str),
     Failed(Error),
 }
@@ -268,9 +300,23 @@ pub fn control_block(
                 None
             }
         }),
-        PullRequestControl::Close | PullRequestControl::Reviewers => {
+        PullRequestControl::Review => write_block(row, bar).or_else(|| {
+            if !row.is_open() {
+                Some(copy::REVIEW_VERDICT_NOT_OPEN)
+            } else if row.viewer.authored {
+                Some(copy::PR_ACTION_OWN_PULL_REQUEST)
+            } else {
+                None
+            }
+        }),
+        PullRequestControl::Close => {
             write_block(row, bar).or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN))
         }
+        PullRequestControl::Reviewers => write_block(row, bar)
+            .or_else(|| {
+                (row.repository_can_write == Some(false)).then_some(copy::PR_REVIEWER_READ_ONLY)
+            })
+            .or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN)),
         PullRequestControl::Reopen => write_block(row, bar).or_else(|| {
             (row.detail.state != Some(PrQueryState::Closed)).then_some(copy::PR_ACTION_NOT_CLOSED)
         }),
@@ -290,18 +336,33 @@ pub fn control_block(
     }
 }
 
-fn action_request(
+pub fn verdict_control_block(
+    verdict: ReviewVerdict,
     row: &PullRequestRowView,
-    action: ProviderPullRequestAction,
-) -> Result<PullRequestCommand> {
+    bar: &PullRequestBarView,
+) -> Option<&'static str> {
+    control_block(PullRequestControl::Review, row, bar).or_else(|| {
+        verdict_block(verdict, row.is_open(), Some(offered_verdicts(row.provider_kind)))
+    })
+}
+
+fn pinned(row: &PullRequestRowView) -> Result<(ProviderRepository, String)> {
     let head = row
         .head
         .as_ref()
         .ok_or_else(|| Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() })?;
+    Ok((ReviewTarget::from_row(row).repository()?, head.oid.clone()))
+}
+
+fn action_request(
+    row: &PullRequestRowView,
+    action: ProviderPullRequestAction,
+) -> Result<PullRequestCommand> {
+    let (repository, expected_head) = pinned(row)?;
     Ok(PullRequestCommand::Action(ProviderPullRequestActionRequest {
-        repository: ReviewTarget::from_row(row).repository()?,
+        repository,
         number: row.number,
-        expected_head: head.oid.clone(),
+        expected_head,
         action,
     }))
 }
@@ -331,7 +392,16 @@ pub struct PullRequestBarState {
     merge_method: ProviderMergeMethod,
     pending: Option<PendingWrite>,
     reviewer_draft: String,
+    reviewer_pool: ReviewerPool,
+    reviewer_provider: Vec<ProviderReviewerCandidate>,
+    reviewer_open: bool,
+    reviewer_revision: u64,
+    reviewer_searching: bool,
+    reviewer_queued: Option<String>,
+    reported_reviewer_failures: HashSet<Discriminant<Error>>,
     adding_reviewer: bool,
+    verdict_menu_open: bool,
+    verdict: ReviewForm,
     busy: bool,
 }
 
@@ -343,17 +413,28 @@ impl PullRequestBarState {
             admin_direct: false,
             merge_gate: MergeGate::Open,
             reviewer_draft: self.reviewer_draft.clone(),
+            reviewer_suggestions: if self.reviewer_open {
+                self.ranked_reviewers()
+            } else {
+                Vec::new()
+            },
             overflow_open: self.overflow_open,
             merge_menu_open: self.merge_menu_open,
             merge_method: self.merge_method,
             busy: self.busy,
             local_repository_open,
             review_open: false,
+            verdict_menu_open: self.verdict_menu_open,
+            verdict: self.verdict.clone(),
         }
     }
 
     pub fn reset(&mut self) {
-        *self = Self { revision: self.revision.wrapping_add(1), ..Self::default() };
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            reviewer_revision: self.reviewer_revision.wrapping_add(1),
+            ..Self::default()
+        };
     }
 
     pub fn finish(&mut self, delivered: bool) {
@@ -363,6 +444,7 @@ impl PullRequestBarState {
         }
         if delivered && self.adding_reviewer {
             self.reviewer_draft.clear();
+            self.reviewer_provider.clear();
         }
         self.adding_reviewer = false;
     }
@@ -477,25 +559,30 @@ impl PullRequestBarState {
             }
             PullRequestBarAction::EditReviewerDraft(text) => {
                 self.reviewer_draft = text;
+                self.reviewer_open = true;
+                self.reviewer_provider.clear();
+                self.reviewer_queued = None;
+                self.reviewer_revision = self.reviewer_revision.wrapping_add(1);
+                let query = self.reviewer_draft.trim();
+                self.reviewer_searching = query.chars().count() >= REVIEWER_QUERY_MIN_CHARS
+                    && !row.account_unavailable
+                    && row.repository_can_write != Some(false);
+                if self.reviewer_searching {
+                    PullRequestBarEffect::SearchReviewers(query.to_owned())
+                } else {
+                    PullRequestBarEffect::None
+                }
+            }
+            PullRequestBarAction::DismissReviewerSuggestions => {
+                self.reviewer_open = false;
+                self.reviewer_queued = None;
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::AddReviewer => {
                 let login = self.reviewer_draft.trim().to_owned();
-                if login.is_empty() {
-                    return PullRequestBarEffect::Refused(copy::PR_REVIEWER_EMPTY);
-                }
-                let effect = self.run(
-                    PullRequestControl::Reviewers,
-                    row,
-                    &view,
-                    action_request(
-                        row,
-                        ProviderPullRequestAction::RequestReviewers { reviewers: vec![login] },
-                    ),
-                );
-                self.adding_reviewer = matches!(effect, PullRequestBarEffect::Run(_));
-                effect
+                self.add_reviewer(login, row, &view)
             }
+            PullRequestBarAction::PickReviewer(login) => self.add_reviewer(login, row, &view),
             PullRequestBarAction::RemoveReviewer(login) => self.run(
                 PullRequestControl::Reviewers,
                 row,
@@ -505,6 +592,60 @@ impl PullRequestBarState {
                     ProviderPullRequestAction::RemoveReviewers { reviewers: vec![login] },
                 ),
             ),
+            PullRequestBarAction::SetVerdictMenu(open) => {
+                self.verdict_menu_open = open;
+                PullRequestBarEffect::None
+            }
+            PullRequestBarAction::OpenVerdict(verdict) => {
+                self.verdict_menu_open = false;
+                match verdict_control_block(verdict, row, &view) {
+                    Some(reason) => PullRequestBarEffect::Refused(reason),
+                    None => {
+                        self.verdict.open(verdict);
+                        self.verdict
+                            .set_approval_without_body(approval_rejects_body(row.provider_kind));
+                        PullRequestBarEffect::None
+                    }
+                }
+            }
+            PullRequestBarAction::TypeVerdictBody(body) => {
+                self.verdict.set_body(body);
+                PullRequestBarEffect::None
+            }
+            PullRequestBarAction::CancelVerdict => {
+                self.verdict.close();
+                PullRequestBarEffect::None
+            }
+            PullRequestBarAction::SubmitVerdict => {
+                let Some(verdict) = self.verdict.verdict() else {
+                    return PullRequestBarEffect::Refused(copy::REVIEW_VERDICT_REQUIRED);
+                };
+                if let Some(reason) =
+                    verdict_control_block(verdict, row, &view).or_else(|| self.verdict.block())
+                {
+                    return PullRequestBarEffect::Refused(reason);
+                }
+                let command = pinned(row).and_then(|(repository, expected_head)| {
+                    let body = self.verdict.begin_submit()?;
+                    Ok(PullRequestCommand::Review(Box::new(ReviewCommand {
+                        submit: ProviderReviewSubmit {
+                            repository,
+                            number: row.number,
+                            expected_head,
+                            action: verdict.action(),
+                            body,
+                        },
+                        verdict,
+                        review: WorkspaceReview {
+                            connection_id: row.connection_id.clone(),
+                            remote_id: row.repository_remote_id.clone(),
+                            full_path: row.repository.clone(),
+                            number: row.number,
+                        },
+                    })))
+                });
+                self.run(PullRequestControl::Review, row, &view, command)
+            }
             PullRequestBarAction::Confirm => match self.pending.take() {
                 Some(pending) => self.run_pending(pending, row, &view),
                 None => PullRequestBarEffect::None,
@@ -532,6 +673,85 @@ impl PullRequestBarState {
                 self.run(PullRequestControl::Checkout, row, &view, checkout_command(row))
             }
         }
+    }
+
+    fn ranked_reviewers(&self) -> Vec<ReviewerSuggestion> {
+        rank_reviewer_suggestions(
+            &self.reviewer_draft,
+            &self.reviewer_pool,
+            &self.reviewer_provider,
+        )
+    }
+
+    pub fn begin_reviewer_search(&mut self, pool: ReviewerPool) -> u64 {
+        self.reviewer_pool = pool;
+        self.reviewer_revision
+    }
+
+    pub fn finish_reviewer_search(
+        &mut self,
+        revision: u64,
+        found: Result<Vec<ProviderReviewerCandidate>>,
+    ) -> ReviewerSearchOutcome {
+        if revision != self.reviewer_revision {
+            return ReviewerSearchOutcome::Superseded;
+        }
+        self.reviewer_searching = false;
+        let queued = self.reviewer_queued.take();
+        match found {
+            Ok(candidates) => {
+                self.reviewer_provider = candidates;
+                match queued {
+                    Some(login) => ReviewerSearchOutcome::Resolved(login),
+                    None => ReviewerSearchOutcome::Settled,
+                }
+            }
+            Err(error) => ReviewerSearchOutcome::Failed {
+                error: self
+                    .reported_reviewer_failures
+                    .insert(discriminant(&error))
+                    .then_some(error),
+                queued_dropped: queued.is_some(),
+            },
+        }
+    }
+
+    fn add_reviewer(
+        &mut self,
+        login: String,
+        row: &PullRequestRowView,
+        view: &PullRequestBarView,
+    ) -> PullRequestBarEffect {
+        self.reviewer_queued = None;
+        if login.is_empty() {
+            return PullRequestBarEffect::Refused(copy::PR_REVIEWER_EMPTY);
+        }
+        if let Some(reason) = control_block(PullRequestControl::Reviewers, row, view) {
+            return PullRequestBarEffect::Refused(reason);
+        }
+        let Some(accepted) = accepted_reviewer(&login, &self.ranked_reviewers()).map(str::to_owned)
+        else {
+            if self.reviewer_searching {
+                self.reviewer_queued = Some(login);
+                return PullRequestBarEffect::None;
+            }
+            return PullRequestBarEffect::Refused(copy::PR_REVIEWER_UNKNOWN);
+        };
+        let effect = self.run(
+            PullRequestControl::Reviewers,
+            row,
+            view,
+            action_request(
+                row,
+                ProviderPullRequestAction::RequestReviewers { reviewers: vec![accepted.clone()] },
+            ),
+        );
+        self.adding_reviewer = matches!(effect, PullRequestBarEffect::Run(_));
+        if self.adding_reviewer {
+            self.reviewer_draft = accepted;
+            self.reviewer_open = false;
+        }
+        effect
     }
 
     fn stage(

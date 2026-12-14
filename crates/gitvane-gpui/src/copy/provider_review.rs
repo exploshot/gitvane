@@ -123,6 +123,8 @@ pub const REVIEW_DIALOG_REQUEST_CHANGES: &str = "Request changes to the pull req
 pub const REVIEW_VERDICT_NOT_OPEN: &str = "Only open pull requests can be reviewed";
 pub const REVIEW_VERDICT_NOT_OFFERED: &str =
     "The provider does not offer this review action for this pull request";
+pub const REVIEW_APPROVAL_BODY_UNSUPPORTED: &str =
+    "This provider approves without a message; clear the text to approve";
 pub const REVIEW_VERDICT_REQUIRED: &str = "Choose a verdict before submitting the review";
 pub const REVIEW_VERDICT_LOADING: &str = "Wait for the pull request to finish loading";
 pub const REVIEW_SUBMIT_CONFIRM: &str = "Submit";

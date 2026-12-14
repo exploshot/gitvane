@@ -18,6 +18,7 @@ use crate::oauth::secret::OAuthSecret;
 use crate::transport::HttpTransport;
 
 pub const ACCOUNT_RELAY_URL_ENV: &str = "GITVANE_ACCOUNT_RELAY_URL";
+pub const BUILD_ACCOUNT_RELAY_URL: Option<&str> = option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const KEYCHAIN_SERVICE: &str = "com.gitvane.account.device-token.v1";
 const CREDENTIAL_SEPARATOR: char = '\n';
 const CREDENTIAL_SEPARATOR_BYTE: u8 = b'\n';
@@ -310,6 +311,21 @@ pub struct DeviceCredential {
     pub token: OAuthSecret,
 }
 
+pub enum StoredAccount {
+    Absent,
+    Malformed,
+    Present(DeviceCredential),
+}
+
+fn parse_credential(bytes: Vec<u8>) -> Option<DeviceCredential> {
+    let text = String::from_utf8(bytes).ok()?;
+    let (device_id, token) = text.split_once(CREDENTIAL_SEPARATOR)?;
+    Some(DeviceCredential {
+        device_id: checked_device_id(device_id.to_owned()).ok()?,
+        token: OAuthSecret::new(token).ok()?,
+    })
+}
+
 pub struct OsGitVaneAccountStore {
     account: String,
     keychain: Arc<dyn Keychain>,
@@ -324,22 +340,26 @@ impl OsGitVaneAccountStore {
         Self { account: origin.keychain_account().to_owned(), keychain }
     }
 
-    pub fn load(&self) -> Result<Option<DeviceCredential>> {
-        let corrupt = || Error::Validation { reason: MALFORMED_CREDENTIAL.to_owned() };
+    pub fn inspect(&self) -> Result<StoredAccount> {
         let Some(bytes) = credential_store::read_fresh_with(
             KEYCHAIN_SERVICE,
             &self.account,
             self.keychain.clone(),
         )?
         else {
-            return Ok(None);
+            return Ok(StoredAccount::Absent);
         };
-        let text = String::from_utf8(bytes).map_err(|_| corrupt())?;
-        let (device_id, token) = text.split_once(CREDENTIAL_SEPARATOR).ok_or_else(corrupt)?;
-        Ok(Some(DeviceCredential {
-            device_id: checked_device_id(device_id.to_owned()).map_err(|_| corrupt())?,
-            token: OAuthSecret::new(token).map_err(|_| corrupt())?,
-        }))
+        Ok(parse_credential(bytes).map_or(StoredAccount::Malformed, StoredAccount::Present))
+    }
+
+    pub fn load(&self) -> Result<Option<DeviceCredential>> {
+        match self.inspect()? {
+            StoredAccount::Absent => Ok(None),
+            StoredAccount::Malformed => {
+                Err(Error::Validation { reason: MALFORMED_CREDENTIAL.to_owned() })
+            }
+            StoredAccount::Present(credential) => Ok(Some(credential)),
+        }
     }
 
     pub fn save(&self, credential: &DeviceCredential) -> Result<()> {

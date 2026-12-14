@@ -585,31 +585,40 @@ impl ReviewDrafts {
             DraftPhase::Unlinked => return SubmitRoute::Plain,
             DraftPhase::Ready => {}
         }
-        let Some(draft) = self.draft.as_ref() else {
-            return SubmitRoute::Plain;
-        };
-        if draft.state != OutboxState::Queued {
-            return SubmitRoute::Refused(copy::REVIEW_DRAFT_LOCKED);
-        }
-        if draft.comments.is_empty() {
-            return SubmitRoute::Plain;
-        }
-        if draft.head_oid != request.expected_head {
-            return SubmitRoute::Refused(copy::REVIEW_DRAFT_HEAD_MOVED);
-        }
-        let Some(binding) = self.binding.clone() else {
-            return SubmitRoute::Refused(copy::REVIEW_DRAFT_NOT_READY);
-        };
-        SubmitRoute::Draft(Box::new(DraftSubmit {
-            binding,
-            draft: draft.clone(),
-            repository: request.repository.clone(),
-            number: request.number,
-            verdict: verdict.draft_verdict(),
-            body: request.body.clone(),
-            head_oid: request.expected_head.clone(),
-        }))
+        snapshot_route(self.binding.as_ref(), self.draft.as_ref(), request, verdict)
     }
+}
+
+pub fn snapshot_route(
+    binding: Option<&DraftBinding>,
+    draft: Option<&ReviewDraftDto>,
+    request: &ProviderReviewSubmit,
+    verdict: ReviewVerdict,
+) -> SubmitRoute {
+    let Some(draft) = draft else {
+        return SubmitRoute::Plain;
+    };
+    if draft.state != OutboxState::Queued {
+        return SubmitRoute::Refused(copy::REVIEW_DRAFT_LOCKED);
+    }
+    if draft.comments.is_empty() {
+        return SubmitRoute::Plain;
+    }
+    if draft.head_oid != request.expected_head {
+        return SubmitRoute::Refused(copy::REVIEW_DRAFT_HEAD_MOVED);
+    }
+    let Some(binding) = binding.cloned() else {
+        return SubmitRoute::Refused(copy::REVIEW_DRAFT_NOT_READY);
+    };
+    SubmitRoute::Draft(Box::new(DraftSubmit {
+        binding,
+        draft: draft.clone(),
+        repository: request.repository.clone(),
+        number: request.number,
+        verdict: verdict.draft_verdict(),
+        body: request.body.clone(),
+        head_oid: request.expected_head.clone(),
+    }))
 }
 
 pub fn line_in((start, end): (u32, u32), line: i64) -> bool {

@@ -17,7 +17,7 @@ use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
 use pull_request_support::{CI_LABEL, FULL_PATH, NOW, pull_request, repository};
-use shared_types::pr_query::PrQuery;
+use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::provider::ProviderReviewAction;
 use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus, PrSyncSummary,
@@ -488,7 +488,7 @@ mod github_merge {
     use super::*;
     use gitvane_gpui::model::{
         PullRequestBarAction as Click, PullRequestBarEffect as Effect, PullRequestBarState,
-        PullRequestCommand, PullRequestHead,
+        PullRequestCommand, PullRequestControl, PullRequestHead, ReviewVerdict, control_block,
     };
     use shared_errors::Error;
     use shared_types::provider::{
@@ -514,6 +514,34 @@ mod github_merge {
             _ => vec![],
         };
         bar.finish_merge_options(revision, Ok(Options { mode, methods, admin_direct: false }));
+    }
+
+    #[test]
+    fn open_pull_request_by_someone_else_offers_the_verdict_controls() {
+        let mut row = row();
+        row.detail.state = Some(PrQueryState::Open);
+        row.viewer.authored = false;
+        let mut bar = PullRequestBarState::default();
+        assert!(PullRequestControl::Review.applies_to(&row));
+        assert_eq!(
+            control_block(PullRequestControl::Review, &row, &bar.view_for(&row, true)),
+            None
+        );
+        assert!(matches!(
+            bar.apply(Click::OpenVerdict(ReviewVerdict::RequestChanges), &row, true),
+            Effect::None
+        ));
+        assert!(matches!(bar.apply(Click::SubmitVerdict, &row, true), Effect::Refused(_)));
+        bar.apply(Click::OpenVerdict(ReviewVerdict::Approve), &row, true);
+        let Effect::Run(PullRequestCommand::Review(command)) =
+            bar.apply(Click::SubmitVerdict, &row, true)
+        else {
+            panic!("expected a review submission")
+        };
+        assert_eq!(command.submit.action, ProviderReviewAction::Approve);
+        assert!(matches!(bar.apply(Click::SubmitVerdict, &row, true), Effect::Refused(_)));
+        row.viewer.authored = true;
+        assert!(!PullRequestControl::Review.applies_to(&row));
     }
 
     #[test]

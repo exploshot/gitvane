@@ -342,13 +342,19 @@ struct Discovery {
     unchecked_candidates: bool,
 }
 
-async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
+pub(crate) async fn link_discovery(
+    path: &Path,
+) -> Result<repository_provider_links::RepositoryLinkDiscovery> {
     let discovered = path.to_path_buf();
-    let discovery = run_blocking(LINK_DISCOVERY_OPERATION, move || {
+    run_blocking(LINK_DISCOVERY_OPERATION, move || {
         let identity = git_engine::repository_identity(utf8(&discovered)?)?;
         repository_provider_links::repository_link_discovery(&discovered, &identity)
     })
-    .await?;
+    .await
+}
+
+async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
+    let discovery = link_discovery(path).await?;
     let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
     let mut newly_cached = false;
     let mut unchecked_candidates = false;

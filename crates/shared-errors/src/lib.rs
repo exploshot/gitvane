@@ -307,6 +307,12 @@ pub enum Error {
     ModelProviderLoginFailed,
     #[error("model provider login is already running")]
     ModelProviderLoginBusy,
+    #[error("model provider login was cancelled")]
+    ModelProviderLoginCancelled,
+    #[error("the sign-in page could not be opened in a browser; open it manually or retry")]
+    ModelProviderLoginBrowserUnavailable,
+    #[error("model provider login credential is not yet complete")]
+    ModelProviderLoginCredentialPending,
     #[error("a GitVane account connection is already in progress")]
     GitVaneAccountBusy,
     #[error("this installation is already connected to a GitVane account; disconnect first")]
@@ -830,6 +836,12 @@ pub enum Error {
 
     #[error("feedback feature is unsupported: {feature}")]
     FeedbackUnsupported { feature: &'static str },
+
+    #[error("{tracker} issue tracker does not support {verb}")]
+    TrackerWriteUnsupported { tracker: &'static str, verb: &'static str },
+
+    #[error("issue tracker comment is {bytes} bytes; the limit is {limit}")]
+    TrackerCommentTooLarge { bytes: usize, limit: usize },
 
     #[error("feedback log is unavailable: {reason}")]
     FeedbackLogUnavailable { reason: &'static str },

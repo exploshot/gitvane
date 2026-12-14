@@ -2,12 +2,15 @@ use std::path::Path;
 
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, Result};
-use shared_types::provider::ProviderMergeOptions;
+use shared_types::provider::{ProviderMergeOptions, ProviderReviewerCandidate};
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity};
-use crate::model::{PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome};
+use crate::model::{
+    PullRequestBarAction, PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome,
+    ReviewCommand, ReviewerSearchOutcome, SubmitRoute, replay_held, snapshot_route,
+};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 
 pub fn pull_request_command_work(
@@ -26,6 +29,39 @@ pub fn pull_request_command_work(
             })?;
             let checkout = runtime.checkout_pull_request(path.to_path_buf(), target);
             Ok(Box::pin(async move { checkout.await.map(|()| PullRequestCommandOutcome::Done) }))
+        }
+        PullRequestCommand::Review(command) => {
+            let ReviewCommand { submit, verdict, review } = *command;
+            let loading = runtime.load_review_drafts(review);
+            let runtime = runtime.clone();
+            Ok(Box::pin(async move {
+                let snapshot = loading.await?;
+                match snapshot_route(
+                    snapshot.binding.as_ref(),
+                    snapshot.draft.as_ref(),
+                    &submit,
+                    verdict,
+                ) {
+                    SubmitRoute::Draft(plan) => {
+                        let confirmed = runtime.submit_review_draft(*plan).await?;
+                        confirmed.then_some(PullRequestCommandOutcome::Done).ok_or_else(|| {
+                            Error::Validation { reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned() }
+                        })
+                    }
+                    SubmitRoute::Plain => {
+                        let repository = submit.repository.clone();
+                        let number = submit.number;
+                        let pull_request_id = runtime.queue_provider_review(submit).await?;
+                        let report = runtime
+                            .replay_pull_request_outbox(repository, pull_request_id, number)
+                            .await?;
+                        replay_held(report).map(|()| PullRequestCommandOutcome::Done)
+                    }
+                    SubmitRoute::Refused(reason) => {
+                        Err(Error::Validation { reason: reason.to_owned() })
+                    }
+                }
+            }))
         }
     }
 }
@@ -57,6 +93,41 @@ pub fn spawn_pull_request_command<V: 'static>(
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
                 settled(view, delivered, cx);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+pub fn spawn_reviewer_search<V: 'static>(
+    revision: u64,
+    work: Result<RuntimeFuture<Vec<ProviderReviewerCandidate>>>,
+    messages: Entity<MessageCentre>,
+    bar: fn(&mut V) -> &mut PullRequestBarState,
+    pick: fn(&mut V, PullRequestBarAction, &mut Context<V>),
+    cx: &mut Context<V>,
+) {
+    cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
+        let found = async { work?.await }.await;
+        if let Some(view) = this.upgrade() {
+            view.update(cx, |view, cx| {
+                match bar(view).finish_reviewer_search(revision, found) {
+                    ReviewerSearchOutcome::Failed { error, queued_dropped } => {
+                        messages.update(cx, |messages, cx| {
+                            if let Some(error) = error {
+                                messages.push_error(copy::PR_REVIEWER_SEARCH_FAILED, &error, cx);
+                            }
+                            if queued_dropped {
+                                messages.push_warning(copy::PR_REVIEWER_QUEUE_DROPPED, cx);
+                            }
+                        });
+                    }
+                    ReviewerSearchOutcome::Resolved(login) => {
+                        pick(view, PullRequestBarAction::PickReviewer(login), cx)
+                    }
+                    ReviewerSearchOutcome::Superseded | ReviewerSearchOutcome::Settled => {}
+                }
                 cx.notify();
             });
         }

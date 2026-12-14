@@ -203,6 +203,7 @@ impl Node {
             "headRefOid": OID_A,
             "baseRefOid": OID_B,
             "headRefName": "head",
+            "isCrossRepository": false,
             "baseRefName": "base",
             "author": { "__typename": "User", "login": VIEWER_LOGIN },
             "assignees": { "nodes": [], "pageInfo": { "hasNextPage": false } },

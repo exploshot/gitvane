@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
+use gitvane_core::model_providers::{
+    ModelProviderLoginPhase, ModelProviderLoginStatus, login_failure,
+};
 use gpui::{AsyncApp, ClipboardItem, Context, Div, WeakEntity};
 use shared_errors::Error;
 use shared_types::AgentRunId;
@@ -41,7 +43,7 @@ impl LoginEnd {
             ModelProviderLoginPhase::SignedIn => Some(Self::quiet(JobOutcome::Finished)),
             ModelProviderLoginPhase::Cancelled => Some(Self::quiet(JobOutcome::Cancelled)),
             ModelProviderLoginPhase::Failed => {
-                Some(Self::failed(copy::MODEL_LOGIN_FAILED, Error::ModelProviderLoginFailed))
+                Some(Self::failed(copy::MODEL_LOGIN_FAILED, login_failure(status)))
             }
             ModelProviderLoginPhase::Unavailable => Some(Self::failed(
                 copy::MODEL_LOGIN_UNAVAILABLE,

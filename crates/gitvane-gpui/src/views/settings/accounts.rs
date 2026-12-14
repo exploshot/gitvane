@@ -4,21 +4,43 @@ use std::time::Duration;
 use gpui::{AsyncApp, ClipboardItem, Context, Div, IntoElement, ParentElement, WeakEntity};
 use shared_errors::Error;
 use shared_types::TrackerConnection;
+use shared_types::gitvane_account::{
+    GitVaneAccountStatus, GitVaneConnectionState, GitVaneEnrollment,
+};
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
 use super::{ProviderAccountsChanged, SettingsView, report_to};
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::jobs::{JobOutcome, track};
+use crate::jobs::{JobOutcome, tracked_view};
 use crate::messages::MessageKind;
 use crate::model::{
     AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedRow,
     ManagedState, ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
     sign_in_failure_detail, sign_in_finished,
 };
-use crate::organisms::{account_connect, confirmation_card, tracker_connect, tracker_empty_line};
+use crate::organisms::{
+    account_connect, confirmation_card, gitvane_account_row, tracker_connect, tracker_empty_line,
+};
+use crate::runtime::RuntimeFuture;
 
 const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+tracked_view!(SettingsView);
+
+#[derive(Clone, Copy)]
+enum DeviceStage {
+    Begin,
+    Poll,
+}
+
+type DeviceAccept<S> = fn(
+    &mut SettingsView,
+    u64,
+    Result<S, Error>,
+    DeviceStage,
+    &mut Context<SettingsView>,
+) -> Option<Duration>;
 
 struct SignInProgress {
     job: u64,
@@ -26,7 +48,27 @@ struct SignInProgress {
 }
 
 #[derive(Default)]
+struct GitVaneProgress {
+    status: Option<GitVaneAccountStatus>,
+    job: Option<u64>,
+    calling: bool,
+}
+
+fn idle_when_failed(mut status: GitVaneAccountStatus) -> GitVaneAccountStatus {
+    if matches!(
+        status.state,
+        GitVaneConnectionState::Denied
+            | GitVaneConnectionState::Expired
+            | GitVaneConnectionState::Cancelled
+    ) {
+        status.state = GitVaneConnectionState::Disconnected;
+    }
+    status
+}
+
+#[derive(Default)]
 pub(super) struct AccountsState {
+    gitvane: GitVaneProgress,
     form: AccountForm,
     sign_in: Option<SignInProgress>,
     beginning: bool,
@@ -106,6 +148,19 @@ impl SettingsView {
             self.accounts.remaining.is_some(),
             &on_action,
         );
+        let progress = &self.accounts.gitvane;
+        let gitvane = progress
+            .status
+            .as_ref()
+            .filter(|status| status.state != GitVaneConnectionState::Unconfigured)
+            .map(|status| {
+                gitvane_account_row(
+                    status,
+                    progress.job.is_some() || progress.calling,
+                    progress.calling,
+                    &on_action,
+                )
+            });
         account_connect(
             &self.accounts.form,
             self.accounts.form.visible(no_accounts),
@@ -114,7 +169,7 @@ impl SettingsView {
                 SIGN_IN_KINDS
                     .map(|kind| (kind, SignInAvailability::of(kind, self.accounts.beginning))),
             )),
-            connected,
+            gitvane.into_iter().chain(connected),
             &on_action,
         )
         .child(trackers)
@@ -151,6 +206,19 @@ impl SettingsView {
                     && let Some(code) = &progress.status.user_code
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                }
+            }
+            AccountAction::ConnectGitVane => self.begin_gitvane(cx),
+            AccountAction::CancelGitVane => self.cancel_gitvane(cx),
+            AccountAction::DisconnectGitVane => self.disconnect_gitvane(cx),
+            AccountAction::OpenGitVaneVerification => {
+                if let Some(enrollment) = self.gitvane_enrollment() {
+                    cx.open_url(&enrollment.verification_url);
+                }
+            }
+            AccountAction::CopyGitVaneCode => {
+                if let Some(enrollment) = self.gitvane_enrollment() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(enrollment.user_code.clone()));
                 }
             }
             AccountAction::CycleScope => self.accounts.form.cycle_scope(),
@@ -201,6 +269,38 @@ impl SettingsView {
         self.accounts.sign_in.as_ref().is_some_and(|progress| progress.job == job)
     }
 
+    fn drive_device_flow<S: 'static>(
+        &self,
+        job: u64,
+        begin: RuntimeFuture<S>,
+        poll: impl Fn(&Self) -> Option<RuntimeFuture<S>> + 'static,
+        accept: DeviceAccept<S>,
+        active: fn(&Self, u64) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let began = begin.await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            let mut next =
+                view.update(cx, |view, cx| accept(view, job, began, DeviceStage::Begin, cx));
+            while let Some(interval) = next {
+                cx.background_executor().timer(interval).await;
+                let Some(polling) = view.read_with(cx, |view, _| poll(view)) else {
+                    return;
+                };
+                let polled = polling.await;
+                next = view.update(cx, |view, cx| {
+                    active(view, job)
+                        .then(|| accept(view, job, polled, DeviceStage::Poll, cx))
+                        .flatten()
+                });
+            }
+        })
+        .detach();
+    }
+
     fn begin_sign_in(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             return;
@@ -210,64 +310,49 @@ impl SettingsView {
         }
         self.accounts.beginning = true;
         let job = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_SIGNING_IN, cx));
-        let beginning = backend.sign_in_begin(kind, self.accounts.form.scope());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let began = beginning.await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            let mut next = view.update(cx, |view, cx| {
-                view.accounts.beginning = false;
-                match began {
-                    Ok(status) => {
-                        view.accounts.sign_in = Some(SignInProgress { job, status });
-                        view.advance_sign_in(job, cx)
-                    }
-                    Err(error) => {
-                        view.fail_sign_in(job, copy::ACCOUNT_SIGN_IN_FAILED, error, cx);
-                        None
-                    }
-                }
-            });
-            while let Some(attempt) = next {
-                cx.background_executor().timer(SIGN_IN_POLL_INTERVAL).await;
-                let polled = backend.sign_in_poll(attempt).await;
-                next = view.update(cx, |view, cx| {
-                    if !view.signing(job) {
-                        return None;
-                    }
-                    match polled {
-                        Ok(status) => view.accept_status(job, status, cx),
-                        Err(error) => {
-                            view.fail_sign_in(job, copy::ACCOUNT_SIGN_IN_POLL_FAILED, error, cx);
-                            None
-                        }
-                    }
-                });
-            }
-        })
-        .detach();
+        self.drive_device_flow(
+            job,
+            backend.sign_in_begin(kind, self.accounts.form.scope()),
+            move |view| {
+                let progress = view.accounts.sign_in.as_ref()?;
+                Some(backend.sign_in_poll(progress.status.attempt_id.clone()))
+            },
+            Self::accept_sign_in,
+            Self::signing,
+            cx,
+        );
         cx.notify();
     }
 
-    fn accept_status(
+    fn accept_sign_in(
         &mut self,
         job: u64,
-        status: ProviderSignInStatus,
+        result: Result<ProviderSignInStatus, Error>,
+        stage: DeviceStage,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
-        self.accounts.sign_in.as_mut().filter(|progress| progress.job == job)?.status = status;
-        self.advance_sign_in(job, cx)
-    }
-
-    fn advance_sign_in(&mut self, job: u64, cx: &mut Context<Self>) -> Option<String> {
-        let status = &self.accounts.sign_in.as_ref()?.status;
-        if !sign_in_finished(status.state) {
-            cx.notify();
-            return Some(status.attempt_id.clone());
+    ) -> Option<Duration> {
+        let summary = match stage {
+            DeviceStage::Begin => {
+                self.accounts.beginning = false;
+                copy::ACCOUNT_SIGN_IN_FAILED
+            }
+            DeviceStage::Poll => copy::ACCOUNT_SIGN_IN_POLL_FAILED,
+        };
+        let status = match result {
+            Ok(status) => status,
+            Err(error) => {
+                self.fail_sign_in(job, summary, error, cx);
+                return None;
+            }
+        };
+        let finished = sign_in_finished(status.state);
+        self.accounts.sign_in = Some(SignInProgress { job, status });
+        if finished {
+            self.settle_sign_in(job, cx);
+            return None;
         }
-        self.settle_sign_in(job, cx);
-        None
+        cx.notify();
+        Some(SIGN_IN_POLL_INTERVAL)
     }
 
     fn fail_sign_in(
@@ -329,18 +414,15 @@ impl SettingsView {
             return;
         };
         let job = progress.job;
-        let cancelling = backend.sign_in_cancel(progress.status.attempt_id.clone());
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_CANCELLING_SIGN_IN, cancelling, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| match outcome {
-                Ok(status) => {
-                    view.accept_status(job, status, cx);
+        self.spawn_tracked(
+            copy::JOB_CANCELLING_SIGN_IN,
+            backend.sign_in_cancel(progress.status.attempt_id.clone()),
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(status) if view.signing(job) => {
+                    view.accept_sign_in(job, Ok(status), DeviceStage::Poll, cx);
                 }
+                Ok(_) => {}
                 Err(error) => view.report_account(
                     copy::ACCOUNT_SIGN_IN_GROUP,
                     None,
@@ -348,9 +430,8 @@ impl SettingsView {
                     error.to_string(),
                     cx,
                 ),
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     fn open_verification(&mut self, cx: &mut Context<Self>) {
@@ -398,15 +479,12 @@ impl SettingsView {
                 return;
             }
         };
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let (connecting, failure) = backend.connect_account(request);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_CONNECTING_ACCOUNT, connecting, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
+        self.spawn_tracked(
+            copy::JOB_CONNECTING_ACCOUNT,
+            connecting,
+            cx,
+            move |view, outcome, cx| {
                 view.accounts.form.clear_token();
                 match outcome {
                     Ok(follow_ups) => {
@@ -430,9 +508,179 @@ impl SettingsView {
                         cx,
                     ),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
+    }
+
+    fn gitvane_enrollment(&self) -> Option<&GitVaneEnrollment> {
+        self.accounts.gitvane.status.as_ref()?.enrollment.as_ref()
+    }
+
+    fn gitvane_active(&self, job: u64) -> bool {
+        self.accounts.gitvane.job == Some(job)
+    }
+
+    pub(super) fn refresh_gitvane(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        self.spawn_tracked(
+            copy::JOB_LOADING_GITVANE,
+            backend.gitvane_status(),
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(status) if view.accounts.gitvane.job.is_none() => {
+                    view.accounts.gitvane.status = Some(idle_when_failed(status))
+                }
+                Ok(_) => {}
+                Err(error) => view.report_account(
+                    copy::ACCOUNT_GITVANE_GROUP,
+                    None,
+                    copy::ACCOUNT_GITVANE_STATUS_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            },
+        );
+    }
+
+    fn begin_gitvane(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if self.accounts.gitvane.job.is_some() {
+            return;
+        }
+        let job = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_CONNECTING_GITVANE, cx));
+        self.accounts.gitvane.job = Some(job);
+        self.drive_device_flow(
+            job,
+            backend.gitvane_begin(),
+            move |_| Some(backend.gitvane_status()),
+            |view, job, polled, _, cx| view.accept_gitvane(job, polled, cx),
+            Self::gitvane_active,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn accept_gitvane(
+        &mut self,
+        job: u64,
+        polled: Result<GitVaneAccountStatus, Error>,
+        cx: &mut Context<Self>,
+    ) -> Option<Duration> {
+        let status = match polled {
+            Ok(status) => status,
+            Err(error) => {
+                self.accounts.gitvane.status = None;
+                self.settle_gitvane(job, JobOutcome::Failed, cx);
+                self.refresh_gitvane(cx);
+                self.report_account(
+                    copy::ACCOUNT_GITVANE_GROUP,
+                    None,
+                    copy::ACCOUNT_GITVANE_FAILED,
+                    error.to_string(),
+                    cx,
+                );
+                return None;
+            }
+        };
+        let state = status.state;
+        let next = status
+            .enrollment
+            .as_ref()
+            .map(|enrollment| Duration::from_secs(u64::from(enrollment.poll_interval_seconds)));
+        self.accounts.gitvane.status = Some(idle_when_failed(status));
+        cx.notify();
+        if state == GitVaneConnectionState::Pending {
+            return next;
+        }
+        let outcome = match state {
+            GitVaneConnectionState::Connected => JobOutcome::Finished,
+            GitVaneConnectionState::Cancelled => JobOutcome::Cancelled,
+            _ => JobOutcome::Failed,
+        };
+        self.settle_gitvane(job, outcome, cx);
+        if outcome == JobOutcome::Failed {
+            self.report_account(
+                copy::ACCOUNT_GITVANE_GROUP,
+                None,
+                copy::ACCOUNT_GITVANE_FAILED,
+                copy::gitvane_failure(state).to_owned(),
+                cx,
+            );
+        }
+        None
+    }
+
+    fn settle_gitvane(&mut self, job: u64, outcome: JobOutcome, cx: &mut Context<Self>) {
+        self.accounts.gitvane.job = None;
+        self.finish_job(job, outcome, cx);
+        cx.notify();
+    }
+
+    fn cancel_gitvane(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let (Some(job), Some(enrollment)) = (self.accounts.gitvane.job, self.gitvane_enrollment())
+        else {
+            return;
+        };
+        if self.accounts.gitvane.calling {
+            return;
+        }
+        let cancelling = backend.gitvane_cancel(enrollment.attempt_id.clone());
+        self.accounts.gitvane.calling = true;
+        self.spawn_tracked(
+            copy::JOB_CANCELLING_SIGN_IN,
+            cancelling,
+            cx,
+            move |view, outcome, cx| {
+                view.accounts.gitvane.calling = false;
+                match outcome {
+                    Ok(status) if view.gitvane_active(job) => {
+                        view.accept_gitvane(job, Ok(status), cx);
+                    }
+                    Ok(_) => {}
+                    Err(error) => view.report_account(
+                        copy::ACCOUNT_GITVANE_GROUP,
+                        None,
+                        copy::ACCOUNT_SIGN_IN_CANCEL_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+            },
+        );
+    }
+
+    fn disconnect_gitvane(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if self.accounts.gitvane.job.is_some() || self.accounts.gitvane.calling {
+            return;
+        }
+        self.accounts.gitvane.calling = true;
+        self.spawn_tracked(
+            copy::JOB_DISCONNECTING_GITVANE,
+            backend.gitvane_disconnect(),
+            cx,
+            |view, outcome, cx| {
+                view.accounts.gitvane.calling = false;
+                match outcome {
+                    Ok(()) => view.refresh_gitvane(cx),
+                    Err(error) => view.report_account(
+                        copy::ACCOUNT_GITVANE_GROUP,
+                        None,
+                        copy::ACCOUNT_GITVANE_DISCONNECT_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+            },
+        );
     }
 }

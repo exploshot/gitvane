@@ -5,6 +5,7 @@ use std::sync::Arc;
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
+use gitvane_core::remote_stacks::pull_request_parents;
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
 };
@@ -42,6 +43,7 @@ use super::pull_requests::{
     updated_ago,
 };
 use super::repository::LoadGate;
+use super::reviewer_suggestions::ReviewerPool;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
@@ -122,16 +124,7 @@ fn stacked_on_parents(
     open_pull_requests: &[NormalizedPullRequest],
     viewer: Option<&str>,
 ) -> PullRequestRowView {
-    let parents: Vec<String> = pull_request
-        .display
-        .base_branch
-        .as_deref()
-        .into_iter()
-        .flat_map(|base| {
-            open_pull_requests.iter().filter(move |parent| {
-                parent.id != pull_request.id && parent.display.head_branch.as_deref() == Some(base)
-            })
-        })
+    let parents: Vec<String> = pull_request_parents(pull_request, open_pull_requests)
         .filter_map(|parent| parent.author.as_deref())
         .map(str::to_lowercase)
         .collect();
@@ -995,6 +988,13 @@ impl RepositoryPullRequestsModel {
             })
     }
 
+    pub fn reviewer_pool(&self, current: &PullRequestRowView) -> ReviewerPool {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => ReviewerPool::of(&view.rows, current),
+            Some(_) | None => ReviewerPool::of([current], current),
+        }
+    }
+
     pub fn selected_row(&self) -> Option<&PullRequestRowView> {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return None;
@@ -1089,9 +1089,12 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn is_linked_to(&self, repository: &ProviderRepository) -> bool {
+        self.is_linked_to_remote(&repository.connection_id, &repository.remote_id)
+    }
+
+    pub fn is_linked_to_remote(&self, connection_id: &str, remote_id: &str) -> bool {
         self.repository.as_ref().is_some_and(|linked| {
-            linked.connection_id == repository.connection_id
-                && linked.remote_id == repository.remote_id
+            linked.connection_id == connection_id && linked.remote_id == remote_id
         })
     }
 

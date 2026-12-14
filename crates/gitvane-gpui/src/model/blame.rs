@@ -13,6 +13,7 @@ use super::inspection::{
 };
 use super::repository::LoadGate;
 use super::times::{SECONDS_PER_DAY, relative_short};
+use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::theme;
 
@@ -36,6 +37,16 @@ pub struct BlameLine {
     pub commit: Rc<BlameCommit>,
     pub first: bool,
     pub content: SharedString,
+}
+
+impl BlameLine {
+    pub fn picture(
+        &self,
+        segment_start: bool,
+        lookup: &dyn Fn(&str) -> Option<AvatarSource>,
+    ) -> Option<AvatarSource> {
+        (self.first || segment_start).then(|| lookup(&self.commit.email)).flatten()
+    }
 }
 
 #[derive(Debug, Default)]

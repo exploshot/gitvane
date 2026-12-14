@@ -201,6 +201,7 @@ fn inbox_fields(node: InboxNode) -> Result<(PullRequestFields, InboxRepository)>
         head_oid: node.head_ref_oid,
         base_oid: node.base_ref_oid,
         head_ref_name: node.head_ref_name,
+        is_cross_repository: node.is_cross_repository,
         base_ref_name: node.base_ref_name,
         author: node.author.map(|author| author.login),
         assignees: Some(Page::new(

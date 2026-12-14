@@ -52,6 +52,7 @@ use gitvane_core::pull_request_issue_links::{
 use gitvane_core::pull_request_snapshots::{LedgerSyncBudget, ProviderSnapshotSources};
 use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
+use gitvane_core::remote_stacks::adopt_remote_stack;
 use gitvane_core::remote_worktrees::remote_worktree_listing;
 use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
@@ -1687,6 +1688,23 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn reviewer_candidates(
+        &self,
+        row: &crate::model::PullRequestRowView,
+        query: String,
+    ) -> RuntimeFuture<Vec<shared_types::provider::ProviderReviewerCandidate>> {
+        let providers = self.providers();
+        let repository = ReviewTarget::from_row(row).repository();
+        run_on(&self.handle, async move {
+            gitvane_core::provider_service::reviewer_candidates_on_provider(
+                providers?.environment.provider().as_ref(),
+                repository?,
+                &query,
+            )
+            .await
+        })
+    }
+
     pub fn pull_request_action(
         &self,
         request: ProviderPullRequestActionRequest,
@@ -2567,6 +2585,9 @@ impl RepositoryRuntime {
                 StackPlan::Adopt(candidate_id, into_stack_id) => {
                     stack_panel::adopt_candidate(&session, path, candidate_id, into_stack_id)
                         .await?;
+                }
+                StackPlan::AdoptRemote { remote_name, branches } => {
+                    adopt_remote_stack(&session, path, remote_name, branches).await?;
                 }
                 StackPlan::Rename(stack, name) => {
                     stack_panel::rename_stack(&session, path, stack, name).await?;

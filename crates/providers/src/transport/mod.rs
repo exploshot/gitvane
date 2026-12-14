@@ -91,6 +91,7 @@ const JSON_CONTENT_TYPE: &str = "application/json";
 const GITHUB_RAW_ACCEPT: &str = "application/vnd.github.raw+json";
 const GITHUB_PUBLIC_RAW: &str = "https://raw.githubusercontent.com/";
 const GITHUB_IMAGE_UNAVAILABLE: &str = "GitHub image unavailable";
+const UNTRUSTED_IMAGE_REDIRECT: &str = "GitHub image redirect targets a host outside the allowlist";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
 pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 2;
@@ -1413,6 +1414,28 @@ impl ApiClient {
         Ok(response.body)
     }
 
+    pub(crate) async fn public_image(
+        &self,
+        url: &Url,
+        redirect_permitted: fn(&Url) -> bool,
+    ) -> Result<Vec<u8>> {
+        let first =
+            self.transport.send(unauthenticated_get(url)).await.map_err(|fault| fault.error)?;
+        let response = if first.status.is_redirection() {
+            let target = redirect_location(&first.headers)?;
+            if !redirect_permitted(&target) {
+                return Err(invalid(UNTRUSTED_IMAGE_REDIRECT));
+            }
+            self.transport.send(unauthenticated_get(&target)).await.map_err(|fault| fault.error)?
+        } else {
+            first
+        };
+        if response.status != StatusCode::OK {
+            return Err(invalid(GITHUB_IMAGE_UNAVAILABLE));
+        }
+        Ok(response.body)
+    }
+
     pub async fn job_log(
         &self,
         segments: &[&str],
@@ -2366,10 +2389,7 @@ fn missing_native_stack(response: &HttpResponse) -> Result<bool> {
     }))
 }
 
-fn redirect_target(
-    instance: &crate::contract::identity::ProviderInstance,
-    headers: &HeaderMap,
-) -> Result<Url> {
+fn redirect_location(headers: &HeaderMap) -> Result<Url> {
     let location = headers.get(LOCATION).ok_or_else(|| invalid(MALFORMED_REDIRECT_LOCATION))?;
     let location = location.to_str().map_err(|_| invalid(NON_TEXT_REDIRECT_LOCATION))?;
     if location.is_empty() || location.len() > origin::MAX_REQUEST_URL_BYTES {
@@ -2379,12 +2399,19 @@ fn redirect_target(
     if url.scheme() != origin::HTTPS_SCHEME
         || !url.username().is_empty()
         || url.password().is_some()
+        || url.host_str().is_none()
     {
         return Err(invalid(MALFORMED_REDIRECT_LOCATION));
     }
-    let Some(host) = url.host_str() else {
-        return Err(invalid(MALFORMED_REDIRECT_LOCATION));
-    };
+    Ok(url)
+}
+
+fn redirect_target(
+    instance: &crate::contract::identity::ProviderInstance,
+    headers: &HeaderMap,
+) -> Result<Url> {
+    let url = redirect_location(headers)?;
+    let host = url.host_str().ok_or_else(|| invalid(MALFORMED_REDIRECT_LOCATION))?;
     if instance.kind() != ProviderKind::GitHub
         || instance.deployment() != crate::contract::identity::Deployment::Cloud
         || !host.to_ascii_lowercase().ends_with(GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX)

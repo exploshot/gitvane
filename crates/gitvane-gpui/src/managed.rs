@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::gitvane_account::account_service;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
     disconnect_impl, jira_email_impl, list_connections_impl, put_binding_admitted,
@@ -16,6 +17,7 @@ use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry,
 use providers::transport::HttpTransport;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
+use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
 };
@@ -27,6 +29,7 @@ use shared_types::{
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
+use workspace_runtime::gitvane_account::GitVaneAccountService;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::TransportResult;
@@ -174,6 +177,7 @@ pub struct ManagedBackend {
     snapshot_usage_loader: SnapshotUsageLoader,
     connect_transport: ConnectTransportLoader,
     sign_in: Option<Arc<SignInRegistry>>,
+    gitvane_account: std::result::Result<Arc<GitVaneAccountService>, String>,
     logins: Arc<LoginBook>,
 }
 
@@ -239,6 +243,7 @@ impl ManagedBackend {
             engine: None,
             cache: None,
             sign_in: None,
+            gitvane_account: Err(copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned()),
             logins: Arc::default(),
             agent_status_loader: Arc::new(core_agent_status),
             snapshot_usage_loader: Arc::new(core_snapshot_usage),
@@ -297,6 +302,39 @@ impl ManagedBackend {
         let sink = Arc::new(AccountSink { provider: Arc::clone(&self.provider) });
         self.sign_in = Some(sign_in_registry(Arc::new(SystemBrowser), sink)?);
         Ok(self)
+    }
+
+    pub fn with_gitvane_account(mut self) -> Self {
+        self.gitvane_account = account_service().map(Arc::new).map_err(|error| error.to_string());
+        self
+    }
+
+    fn gitvane_service(&self) -> Result<Arc<GitVaneAccountService>> {
+        self.gitvane_account.clone().map_err(|reason| Error::Validation { reason })
+    }
+
+    pub fn gitvane_begin(&self) -> RuntimeFuture<GitVaneAccountStatus> {
+        let service = self.gitvane_service();
+        run_on(&self.handle, async move {
+            let service = service?;
+            service.begin().await?;
+            service.status().await
+        })
+    }
+
+    pub fn gitvane_status(&self) -> RuntimeFuture<GitVaneAccountStatus> {
+        let service = self.gitvane_service();
+        run_on(&self.handle, async move { service?.status().await })
+    }
+
+    pub fn gitvane_cancel(&self, attempt: String) -> RuntimeFuture<GitVaneAccountStatus> {
+        let service = self.gitvane_service();
+        run_on(&self.handle, async move { service?.cancel(&attempt).await })
+    }
+
+    pub fn gitvane_disconnect(&self) -> RuntimeFuture<()> {
+        let service = self.gitvane_service();
+        run_on(&self.handle, async move { service?.disconnect().await })
     }
 
     fn registry(&self) -> Result<Arc<SignInRegistry>> {

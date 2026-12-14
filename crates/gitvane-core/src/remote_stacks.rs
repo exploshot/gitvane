@@ -1,0 +1,298 @@
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use shared_errors::{Error, Result};
+use shared_types::pull_request_ipc::NormalizedPullRequest;
+use shared_types::{BranchCreateRequest, StackListing};
+use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::mutations::MutationOperation;
+
+use crate::pull_requests::normalize_pull_request;
+use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
+use crate::repository_pull_requests::{LinkPlan, NotLinkedReason, link_discovery, plan_link};
+use crate::stack_commands::{self, LOCAL_BRANCH_REF_PREFIX};
+use crate::stack_panel::{adopt_candidate, read_stack_listing};
+
+pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
+const REMOTE_STACK_ADOPT_PLAN: &str = "remote_stack_adopt_plan";
+const REMOTE_STACK_BRANCH_DIVERGED: &str =
+    "a local branch points elsewhere than its remote counterpart";
+const REMOTE_STACK_BRANCH_MISSING: &str = "a stacked pull request has no head or base branch";
+const REMOTE_STACK_REMOTE_MISSING: &str =
+    "no remote of this repository matches the linked repository";
+const REMOTE_STACK_NOT_ADOPTABLE: &str =
+    "the remote stack's branches do not form a stack candidate locally";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteStackBranch {
+    pub branch_name: String,
+    pub number: i32,
+    pub title: String,
+    pub author: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteStack {
+    pub trunk_branch: String,
+    pub branches: Vec<RemoteStackBranch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteStackGap {
+    Unlinked(NotLinkedReason),
+    AmbiguousRemotes,
+    CacheNotSynced,
+    CacheIncomplete,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteStackReadout {
+    pub remote_name: Option<String>,
+    pub stacks: Vec<RemoteStack>,
+    pub gap: Option<RemoteStackGap>,
+}
+
+impl RemoteStackReadout {
+    fn gap(gap: RemoteStackGap) -> Self {
+        Self { remote_name: None, stacks: Vec::new(), gap: Some(gap) }
+    }
+}
+
+pub fn pull_request_parents<'a>(
+    pull_request: &'a NormalizedPullRequest,
+    open_pull_requests: &'a [NormalizedPullRequest],
+) -> impl Iterator<Item = &'a NormalizedPullRequest> + 'a {
+    pull_request.display.base_branch.as_deref().into_iter().flat_map(move |base| {
+        open_pull_requests.iter().filter(move |parent| {
+            parent.id != pull_request.id && parent.display.head_branch.as_deref() == Some(base)
+        })
+    })
+}
+
+fn chain_ending_at<'a>(
+    leaf: &'a NormalizedPullRequest,
+    open_pull_requests: &'a [NormalizedPullRequest],
+) -> Vec<&'a NormalizedPullRequest> {
+    let mut chain = vec![leaf];
+    let mut tip = leaf;
+    while let Some(parent) = pull_request_parents(tip, open_pull_requests)
+        .find(|parent| chain.iter().all(|seen| seen.id != parent.id))
+    {
+        chain.push(parent);
+        tip = parent;
+    }
+    chain.reverse();
+    chain
+}
+
+fn remote_stack(chain: &[&NormalizedPullRequest]) -> Result<RemoteStack> {
+    let missing = || Error::Validation { reason: REMOTE_STACK_BRANCH_MISSING.to_owned() };
+    let root = chain.first().ok_or_else(missing)?;
+    let trunk_branch = root.display.base_branch.clone().ok_or_else(missing)?;
+    let branches = chain
+        .iter()
+        .map(|pull_request| {
+            Ok(RemoteStackBranch {
+                branch_name: pull_request.display.head_branch.clone().ok_or_else(missing)?,
+                number: pull_request.number,
+                title: pull_request.title.clone(),
+                author: pull_request.author.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(RemoteStack { trunk_branch, branches })
+}
+
+pub fn chain_remote_stacks(all_open: &[NormalizedPullRequest]) -> Result<Vec<RemoteStack>> {
+    let open_pull_requests: Vec<NormalizedPullRequest> = all_open
+        .iter()
+        .filter(|pull_request| {
+            pull_request.display.head_branch.is_some() && pull_request.display.base_branch.is_some()
+        })
+        .cloned()
+        .collect();
+    let open_pull_requests = open_pull_requests.as_slice();
+    let parents: BTreeSet<&str> = open_pull_requests
+        .iter()
+        .flat_map(|pull_request| pull_request_parents(pull_request, open_pull_requests))
+        .map(|parent| parent.id.as_str())
+        .collect();
+    open_pull_requests
+        .iter()
+        .filter(|pull_request| !parents.contains(pull_request.id.as_str()))
+        .map(|leaf| chain_ending_at(leaf, open_pull_requests))
+        .filter(|chain| chain.len() > 1)
+        .map(|chain| remote_stack(&chain))
+        .collect()
+}
+
+pub fn remote_only_stacks(
+    open_pull_requests: &[NormalizedPullRequest],
+    listing: &StackListing,
+) -> Result<Vec<RemoteStack>> {
+    let local: Vec<BTreeSet<&str>> = listing
+        .stacks
+        .iter()
+        .chain(listing.candidates.iter().map(|candidate| &candidate.stack))
+        .map(|stack| stack.nodes.iter().map(|node| node.branch_name.as_str()).collect())
+        .collect();
+    Ok(chain_remote_stacks(open_pull_requests)?
+        .into_iter()
+        .filter(|remote| {
+            !local.iter().any(|names| {
+                remote.branches.iter().all(|branch| names.contains(branch.branch_name.as_str()))
+            })
+        })
+        .collect())
+}
+
+pub async fn read_remote_stacks(
+    store: &store::SqlStore,
+    path: PathBuf,
+    listing: &StackListing,
+) -> RemoteStackReadout {
+    match read_cached_remote_stacks(store, path, listing).await {
+        Ok(readout) => readout,
+        Err(error) => RemoteStackReadout::gap(RemoteStackGap::Failed(error.to_string())),
+    }
+}
+
+fn linked_remote_name(
+    discovery: &RepositoryLinkDiscovery,
+    host: &str,
+    full_path: &str,
+) -> Result<String> {
+    discovery
+        .identities
+        .iter()
+        .find(|identity| {
+            identity.host.eq_ignore_ascii_case(host)
+                && identity.full_path.eq_ignore_ascii_case(full_path)
+        })
+        .map(|identity| identity.remote_name.clone())
+        .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_REMOTE_MISSING.to_owned() })
+}
+
+async fn read_cached_remote_stacks(
+    store: &store::SqlStore,
+    path: PathBuf,
+    listing: &StackListing,
+) -> Result<RemoteStackReadout> {
+    let discovery = link_discovery(&path).await?;
+    let outcome = resolve_forward_link(store, discovery.clone()).await?;
+    let repository = match plan_link(outcome.resolution) {
+        LinkPlan::Local => return Ok(RemoteStackReadout::default()),
+        LinkPlan::NotLinked(NotLinkedReason::UnverifiedCandidate) => {
+            return Ok(RemoteStackReadout::gap(RemoteStackGap::CacheNotSynced));
+        }
+        LinkPlan::NotLinked(reason) => {
+            return Ok(RemoteStackReadout::gap(RemoteStackGap::Unlinked(reason)));
+        }
+        LinkPlan::Ambiguous(_) => {
+            return Ok(RemoteStackReadout::gap(RemoteStackGap::AmbiguousRemotes));
+        }
+        LinkPlan::Connect { repository, .. } => repository,
+    };
+    let remote_name = linked_remote_name(&discovery, &repository.host, &repository.full_path)?;
+    let account = store::RecordId::parse(&repository.provider_account_id)?;
+    let cached = store
+        .find_provider_repositories_by_accounts_and_full_path(
+            vec![account],
+            repository.full_path.clone(),
+        )
+        .await?;
+    let Some(record) = cached.into_iter().next() else {
+        return Ok(RemoteStackReadout::gap(RemoteStackGap::CacheNotSynced));
+    };
+    let snapshot = store
+        .read_pull_request_cache_filtered(
+            store::PullRequestSyncScope {
+                provider_account_id: record.provider_account_id,
+                provider_repository_id: record.id,
+            },
+            Some(store::PullRequestState::Open),
+            None,
+        )
+        .await?;
+    let gap = match &snapshot.state {
+        None => Some(RemoteStackGap::CacheNotSynced),
+        Some(state)
+            if snapshot.next_cursor.is_some()
+                || !matches!(state.status, store::PullRequestSyncStatus::Complete) =>
+        {
+            Some(RemoteStackGap::CacheIncomplete)
+        }
+        Some(_) => None,
+    };
+    let open: Vec<NormalizedPullRequest> =
+        snapshot.items.into_iter().map(normalize_pull_request).collect();
+    Ok(RemoteStackReadout {
+        remote_name: Some(remote_name),
+        stacks: remote_only_stacks(&open, listing)?,
+        gap,
+    })
+}
+
+pub async fn adopt_remote_stack(
+    session: &DashboardSession,
+    path: PathBuf,
+    remote_name: String,
+    branches: Vec<String>,
+) -> Result<shared_types::Stack> {
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    let missing = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
+        let (remote_name, branches) = (remote_name.clone(), branches.clone());
+        move || branches_to_create(&repo_path, &remote_name, &branches)
+    })
+    .await?;
+    for (branch, remote_oid) in missing {
+        session
+            .mutate(
+                path.clone(),
+                MutationOperation::CreateBranch {
+                    request: BranchCreateRequest { start_point: remote_oid, branch_name: branch },
+                },
+            )
+            .await?;
+    }
+    let listing = read_stack_listing(session, path.clone()).await?;
+    let candidate = listing
+        .candidates
+        .iter()
+        .find(|candidate| {
+            let names: BTreeSet<&str> =
+                candidate.stack.nodes.iter().map(|node| node.branch_name.as_str()).collect();
+            branches.iter().all(|branch| names.contains(branch.as_str()))
+        })
+        .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_NOT_ADOPTABLE.to_owned() })?;
+    adopt_candidate(session, path, candidate.stack.id.as_str().to_owned(), None).await
+}
+
+fn branches_to_create(
+    repo_path: &str,
+    remote_name: &str,
+    branches: &[String],
+) -> Result<Vec<(String, String)>> {
+    let mut missing = Vec::new();
+    for branch in branches {
+        let remote_oid = git_engine::resolve_revision(
+            repo_path,
+            &format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch}"),
+        )?;
+        match git_engine::resolve_revision(repo_path, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
+        {
+            Ok(local_oid) if local_oid == remote_oid => {}
+            Ok(_) => {
+                return Err(Error::BranchMutationRefused {
+                    branch_name: branch.clone(),
+                    detail: REMOTE_STACK_BRANCH_DIVERGED.to_owned(),
+                });
+            }
+            Err(Error::RevisionNotFound { .. }) => missing.push((branch.clone(), remote_oid)),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(missing)
+}

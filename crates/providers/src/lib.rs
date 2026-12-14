@@ -18,6 +18,7 @@ mod github_inbox;
 mod github_merge;
 pub mod github_mutations;
 pub mod github_review_comment;
+mod github_reviewers;
 mod github_signal;
 mod github_sync;
 mod github_timeline;

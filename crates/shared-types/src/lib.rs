@@ -1932,13 +1932,13 @@ mod issue_source;
 mod issue_tracker;
 pub use issue_source::{ConnectedIssue, IssueComment, IssueDetails, IssueRelation, IssueSource};
 pub use issue_tracker::{
-    JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryTrackerBinding,
+    JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, NewTrackerIssue, RepositoryTrackerBinding,
     RepositoryTrackerBindingsOutcome, TrackerAsset, TrackerAssignee, TrackerColor,
-    TrackerConnection, TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome,
-    TrackerIssueOutcome, TrackerIssuePreview, TrackerLatestComment, TrackerLinkedIssue,
-    TrackerProject, TrackerProjectLookupFailure, TrackerSource, TrackerStateCategory,
-    TrackerSubtaskProgress, TrackerUnavailableReason, derive_tracker_connection,
-    validate_tracker_connection,
+    TrackerConnection, TrackerField, TrackerFieldUpdate, TrackerIssueListFailure,
+    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerLatestComment,
+    TrackerLinkType, TrackerLinkedIssue, TrackerProject, TrackerProjectLookupFailure,
+    TrackerSource, TrackerStateCategory, TrackerSubtaskProgress, TrackerUnavailableReason,
+    derive_tracker_connection, validate_tracker_connection,
 };
 
 mod repository_provider_link;

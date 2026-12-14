@@ -28,8 +28,9 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet, PreviewAction,
     PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
-    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositorySettingsTab, RepositorySubview, escape_step, near_end, sync_outcome,
+    PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
+    ReviewerPool, escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -42,6 +43,7 @@ use crate::pull_requests::{OfflineSet, ProviderRequestMode};
 use crate::theme;
 use crate::views::{
     pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
+    spawn_reviewer_search,
 };
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -604,6 +606,14 @@ impl RepositoryView {
         });
     }
 
+    pub(crate) fn is_linked_to_target(&self, target: &ReviewTarget) -> bool {
+        self.repository_pull_requests.is_linked_to_remote(&target.connection_id, &target.remote_id)
+    }
+
+    pub(crate) fn reviewer_pool(&self, row: &PullRequestRowView) -> ReviewerPool {
+        self.repository_pull_requests.reviewer_pool(row)
+    }
+
     pub(crate) fn sync_pull_requests_quietly(&mut self, cx: &mut Context<Self>) {
         if self.subview != RepositorySubview::PullRequests {
             return;
@@ -1029,6 +1039,18 @@ impl RepositoryView {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
             PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
+            PullRequestBarEffect::SearchReviewers(query) => {
+                let pool = self.repository_pull_requests.reviewer_pool(&row);
+                let revision = self.repository_pull_requests.bar_mut().begin_reviewer_search(pool);
+                spawn_reviewer_search(
+                    revision,
+                    Ok(self.runtime.reviewer_candidates(&row, query)),
+                    self.messages.clone(),
+                    |view: &mut Self| view.repository_pull_requests.bar_mut(),
+                    Self::pull_request_bar_action,
+                    cx,
+                );
+            }
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }

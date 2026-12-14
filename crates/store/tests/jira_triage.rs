@@ -16,7 +16,7 @@ async fn sync(
     connection: TrackerConnection,
     jql: String,
     issues: Vec<TrackerIssuePreview>,
-    version: shared_types::TrackerPreviewVersion,
+    version: store::TrackerPreviewVersion,
 ) -> shared_errors::Result<Snapshot> {
     sync_window(db, connection, jql, issues, version, IssueWindow::default()).await
 }

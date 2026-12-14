@@ -280,7 +280,10 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
         .children(view.description.as_ref().filter(|_| rich.is_none()).map(|text| {
             div().type_primary().child(markdown_text(ISSUE_DESCRIPTION_ID, text.clone()))
         }))
-        .child(rich.map_or_else(|| card_sections(&card), std::convert::identity))
+        .child(match rich {
+            Some(rich) => rich,
+            None => card_sections(&card),
+        })
         .children(
             view.jira.then(|| jira_section(index, transitions, chosen_transition, jira, on_action)),
         )

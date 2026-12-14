@@ -136,7 +136,7 @@ impl Player {
     fn new(source: Preview, window: &Window, cx: &mut Context<Self>) -> Self {
         cx.on_release(|player, cx| player.clear(cx)).detach();
         cx.on_release_in(window, |player, window, _| {
-            let _ = player.leave_fullscreen(window);
+            player.leave_fullscreen(window);
         })
         .detach();
         let mut player = Self { fullscreen: None, source, image: None, task: None, failed: false };

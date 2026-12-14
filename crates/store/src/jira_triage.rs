@@ -196,16 +196,8 @@ pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result
             .map(|(key, progress)| {
                 let body = snapshot.get(&JIRA_ISSUES, &key)?.ok_or_else(invalid)?;
                 let cached: CachedIssues<Vec<TrackerIssuePreview>> =
-                    if body.value.trim_start().starts_with('[') {
-                        CachedIssues {
-                            window: IssueWindow::default(),
-                            issues: serde_json::from_str(&body.value)
-                                .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?,
-                        }
-                    } else {
-                        serde_json::from_str(&body.value)
-                            .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?
-                    };
+                    serde_json::from_str(&body.value)
+                        .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
                 if !IssueWindow::valid_limit(cached.window.limit)
                     || cached.issues.len() > cached.window.limit
                 {
@@ -216,16 +208,6 @@ pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result
             .collect()
     })
     .await
-}
-
-pub async fn sync(
-    store: Arc<SqlStore>,
-    connection: TrackerConnection,
-    jql: String,
-    issues: Vec<TrackerIssuePreview>,
-    version: TrackerPreviewVersion,
-) -> Result<Snapshot> {
-    sync_window(store, connection, jql, issues, version, IssueWindow::default()).await
 }
 
 pub async fn sync_window(
@@ -245,11 +227,7 @@ pub async fn sync_window(
     }
     access(store, connection, Some(version), move |store, prefix| {
         let key = prefix.text(&jql);
-        let body = if window == IssueWindow::default() {
-            serde_json::to_string(&issues)
-        } else {
-            serde_json::to_string(&CachedIssues { window, issues: &issues })
-        }
+        let body = serde_json::to_string(&CachedIssues { window, issues: &issues })
         .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
         const ENCODING_HEADROOM: usize = 64;
         if body.len() > crate::engine::MAX_RECORD_BYTES - ENCODING_HEADROOM {

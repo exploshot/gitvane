@@ -5,11 +5,21 @@ use std::sync::Arc;
 use shared_types::{
     TrackerConnection, TrackerIssuePreview, TrackerProject, TrackerSource, TrackerStateCategory,
 };
-use store::jira_triage::{load, mark, sync};
+use store::jira_triage::{IssueWindow, Snapshot, load, mark, sync_window};
 use store::{
     begin_tracker_credential_update, open_app_sql_store, put_tracker_connection,
     remove_tracker_connection, tracker_preview_version,
 };
+
+async fn sync(
+    db: Arc<store::SqlStore>,
+    connection: TrackerConnection,
+    jql: String,
+    issues: Vec<TrackerIssuePreview>,
+    version: shared_types::TrackerPreviewVersion,
+) -> shared_errors::Result<Snapshot> {
+    sync_window(db, connection, jql, issues, version, IssueWindow::default()).await
+}
 
 fn connection() -> TrackerConnection {
     TrackerConnection {
@@ -154,7 +164,7 @@ async fn jira_queue_fences_concurrent_saves_restarts_and_account_replacement() {
 
 #[tokio::test]
 async fn jira_windows_survive_restart_independently_of_legacy_filters() {
-    use store::jira_triage::{IssueWindow, MAX_ISSUE_LIMIT, sync_window};
+    use store::jira_triage::MAX_ISSUE_LIMIT;
     let root = tempfile::tempdir().unwrap();
     let db = Arc::new(open_app_sql_store(root.path()).unwrap());
     put_tracker_connection(&db, &connection()).unwrap();

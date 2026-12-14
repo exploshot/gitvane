@@ -41,12 +41,13 @@ async fn triage_resumes_offline_only_at_the_configured_origin() {
         store::put_tracker_connection(&db, &jira).unwrap();
         store::put_tracker_connection(&db, &other).unwrap();
         let version = store::tracker_preview_version(&db, &jira.connection_id).unwrap().unwrap();
-        store::jira_triage::sync(
+        store::jira_triage::sync_window(
             db.clone(),
             jira.clone(),
             jql.into(),
             vec![issue.clone()],
             version,
+            store::jira_triage::IssueWindow::default(),
         )
         .await
         .unwrap();

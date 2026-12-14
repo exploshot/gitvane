@@ -36,7 +36,6 @@ const MAX_EMAIL_BYTES: usize = 254;
 const MAX_RESPONSE_BYTES: usize = 262_144;
 const MAX_JQL_BYTES: usize = 512;
 const MAX_SEARCH_RESULTS: u32 = 50;
-const DEFAULT_TRIAGE_WINDOW: usize = 1_000;
 const MAX_FIELD_CHARS: usize = 256;
 const MAX_FIELD_OPTIONS: usize = 16;
 const PARENT: &str = "Parent";
@@ -717,18 +716,6 @@ impl JiraClient {
             }
             cursor = Some(token);
         }
-    }
-
-    pub async fn triage_sync(
-        &self,
-        jql: &str,
-        previous: &[TrackerIssuePreview],
-    ) -> Result<Vec<TrackerIssuePreview>> {
-        let (issues, has_more) = self.triage_window(jql, previous, DEFAULT_TRIAGE_WINDOW).await?;
-        if has_more {
-            return Err(failure("Jira triage result exceeds its limit"));
-        }
-        Ok(issues)
     }
 
     pub async fn triage_window(

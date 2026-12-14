@@ -22,8 +22,8 @@ use reqwest::{
 use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::{
-    TrackerConnection, TrackerIssueOutcome, TrackerSource, TrackerStateCategory,
-    TrackerUnavailableReason,
+    TrackerConnection, TrackerIssueOutcome, TrackerIssuePreview, TrackerSource,
+    TrackerStateCategory, TrackerUnavailableReason,
 };
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -258,6 +258,16 @@ fn reply(status: u16, body: Value) -> Reply {
 
 fn fixture_issue() -> Value {
     serde_json::from_str(include_str!("fixtures/jira/cloud_v3_issue.json")).expect("fixture")
+}
+
+async fn triage_sync(
+    client: &JiraClient,
+    jql: &str,
+    previous: &[TrackerIssuePreview],
+) -> Result<Vec<TrackerIssuePreview>, Error> {
+    let (issues, has_more) = client.triage_window(jql, previous, 1_000).await?;
+    assert!(!has_more);
+    Ok(issues)
 }
 
 fn connection() -> TrackerConnection {
@@ -970,15 +980,15 @@ async fn triage_preserves_jql_order_and_fetches_only_changed_members() {
     ]);
     let client = server.client();
     let jql = "project = PROJ ORDER BY updated DESC";
-    let initial = client.triage_sync(jql, &[]).await.expect("initial");
+    let initial = triage_sync(&client, jql, &[]).await.expect("initial");
     assert_eq!(initial.len(), 3);
     assert_eq!(initial[0].issue_id, "PROJ-123");
-    let delta = client.triage_sync(jql, &initial).await.expect("delta");
+    let delta = triage_sync(&client, jql, &initial).await.expect("delta");
     assert_eq!(delta.len(), 2);
     assert_eq!(delta[0].issue_id, "PROJ-124");
     assert_eq!(delta[0].summary, "Changed");
     assert_eq!(delta[1], initial[0]);
-    assert_eq!(client.triage_sync(jql, &delta).await.expect("unchanged"), delta);
+    assert_eq!(triage_sync(&client, jql, &delta).await.expect("unchanged"), delta);
     let requests = server.captured(6);
     assert!(requests.iter().all(|request| request.starts_with("POST /rest/api/3/search/jql ")));
     assert!(requests[3].contains(r#""nextPageToken":"continue""#));
@@ -993,7 +1003,7 @@ async fn triage_rejects_malicious_keys_before_requesting_details() {
             {"key":"PROJ-123) OR status = Open", "fields":{"updated":"2026-10-14T09:30:00.000+0200"}}
         ]}),
     )]);
-    assert!(server.client().triage_sync("project = PROJ", &[]).await.is_err());
+    assert!(triage_sync(&server.client(), "project = PROJ", &[]).await.is_err());
     server.captured(1);
 }
 
@@ -1052,9 +1062,9 @@ async fn triage_sync_batches_a_hundred_issues_and_skips_unchanged_details() {
     replies.extend(pages());
     let server = Server::new(replies);
     let client = server.client();
-    let initial = client.triage_sync("project = PROJ", &[]).await.expect("initial");
+    let initial = triage_sync(&client, "project = PROJ", &[]).await.expect("initial");
     assert_eq!(initial.len(), 100);
-    let refreshed = client.triage_sync("project = PROJ", &initial).await.expect("refresh");
+    let refreshed = triage_sync(&client, "project = PROJ", &initial).await.expect("refresh");
     assert_eq!(refreshed, initial);
     let requests = server.captured(11);
     assert!(requests.iter().all(|request| request.starts_with("POST /rest/api/3/search/jql ")));
@@ -1132,7 +1142,7 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
     ]);
     let client = server.client();
     let jql = "project = PROJ";
-    let rows = client.triage_sync(jql, &[previous]).await.expect("upgrade");
+    let rows = triage_sync(&client, jql, &[previous]).await.expect("upgrade");
     assert_eq!(rows.len(), 1);
     let details = rows[0].details.as_ref().expect("details");
     let comments = details.comments.as_ref().expect("comments");
@@ -1170,7 +1180,7 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
     assert!(providers::jira::attachment_url(&connection(), "../other").is_err());
     assert_eq!(jira.attachments[1].size, 70);
     assert!(jira.attachments[1].thumbnail_png.is_none());
-    assert_eq!(client.triage_sync(jql, &rows).await.expect("cached"), rows);
+    assert_eq!(triage_sync(&client, jql, &rows).await.expect("cached"), rows);
     let requests = server.captured(5);
     assert!(requests[3].starts_with("GET /rest/api/3/attachment/thumbnail/323?redirect=false&"));
     assert!(requests[1].contains(r#""expand":"names""#));
@@ -1193,7 +1203,7 @@ async fn triage_keeps_attachment_metadata_when_thumbnail_is_invalid() {
         reply(200, json!({"names":{"customfield_181":"Story Points"},"issues":[issue]})),
         Reply { status: 200, content_type: "image/png", body: vec![0; 4] },
     ]);
-    let rows = server.client().triage_sync("project = PROJ", &[]).await.expect("sync");
+    let rows = triage_sync(&server.client(), "project = PROJ", &[]).await.expect("sync");
     assert_eq!(rows.len(), 1);
     let details = rows[0].details.as_ref().expect("details");
     assert!(details.partial);
@@ -1314,11 +1324,11 @@ async fn jira_sync_upgrades_old_code_in_descriptions_and_comments_once() {
     ]);
     let client = server.client();
     let jql = "project = PROJ";
-    let rows = client.triage_sync(jql, &[cached]).await.unwrap();
+    let rows = triage_sync(&client, jql, &[cached]).await.unwrap();
     let details = rows[0].details.as_ref().unwrap();
     let expected = "```python\ndef test():\n    return 42\n```";
     assert_eq!(details.description.as_deref(), Some(expected));
     assert_eq!(details.comments.as_ref().unwrap()[0].body, expected);
-    assert_eq!(client.triage_sync(jql, &rows).await.unwrap(), rows);
+    assert_eq!(triage_sync(&client, jql, &rows).await.unwrap(), rows);
     assert_eq!(server.captured(3).len(), 3);
 }

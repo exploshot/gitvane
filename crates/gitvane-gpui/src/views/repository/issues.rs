@@ -32,6 +32,8 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
 use crate::theme;
 
+const UNDATED_ISSUE_STAMP: i64 = i64::MIN;
+
 type JiraWritten = (&'static str, fn(&mut IssuesModel));
 
 pub(super) fn shift_issue_scroll(handle: &gpui::ScrollHandle, before: usize, after: usize) {
@@ -683,7 +685,10 @@ impl RepositoryView {
             else {
                 return;
             };
-            Some(updated.map_or(i64::MIN, |time| time))
+            Some(match updated {
+                Some(time) => time,
+                None => UNDATED_ISSUE_STAMP,
+            })
         } else {
             None
         };

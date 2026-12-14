@@ -5,6 +5,8 @@ use shared_types::{TrackerField, TrackerIssuePreview};
 use std::collections::BTreeMap;
 use store::jira_triage::Snapshot;
 
+const STORY_POINTS_ABSENT: &str = "–";
+
 #[derive(Default)]
 pub struct Inbox {
     pub views: Vec<Snapshot>,
@@ -66,7 +68,10 @@ impl Inbox {
         index: usize,
         issue: &'a TrackerIssuePreview,
     ) -> &'a TrackerIssuePreview {
-        self.projected.get(&index).map_or(issue, |local| local)
+        match self.projected.get(&index) {
+            Some(local) => local,
+            None => issue,
+        }
     }
 
     pub fn set_queue(&mut self, queue: JiraQueue) {
@@ -290,12 +295,15 @@ impl Filters {
 }
 
 pub fn story_points(issue: &TrackerIssuePreview) -> &str {
-    issue
+    let points = issue
         .details
         .as_ref()
         .and_then(|details| details.jira.as_ref())
-        .and_then(|jira| jira.story_points.as_deref())
-        .map_or("–", |value| value)
+        .and_then(|jira| jira.story_points.as_deref());
+    match points {
+        Some(value) => value,
+        None => STORY_POINTS_ABSENT,
+    }
 }
 
 pub fn resume_after_refresh(inbox: &Inbox, next: &Snapshot) -> Option<String> {

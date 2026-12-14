@@ -103,9 +103,11 @@ impl TrackerService {
                     return Err(invalid(ACCOUNT_CHANGING));
                 }
                 let cached = previous.as_ref().map_or(&[][..], |view| view.issues.as_slice());
-                let limit = requested
-                    .or_else(|| previous.as_ref().map(|view| view.window.limit))
-                    .map_or(DEFAULT_ISSUE_LIMIT, |limit| limit);
+                let limit = match (requested, &previous) {
+                    (Some(limit), _) => limit,
+                    (None, Some(view)) => view.window.limit,
+                    (None, None) => DEFAULT_ISSUE_LIMIT,
+                };
                 let (issues, has_more) = client.triage_window(&jql, cached, limit).await?;
                 Ok(vec![
                     jira_triage::sync_window(

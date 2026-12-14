@@ -51,22 +51,9 @@ jobs:
           submodules: true
 
       - name: Join tailnet
-        id: tailnet_join
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
-        continue-on-error: true
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
-          args: --accept-dns=true
-
-      - name: Join tailnet without sudo
-        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}"
 
       - name: Install Dagger
         run: |
@@ -83,7 +70,7 @@ jobs:
       - name: Fetch pinned macOS SDK
         if: matrix.target == 'macos'
         env:
-          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
+          https_proxy: http://127.0.0.1:1055
           no_proxy: ''
         run: |
           set -euo pipefail
@@ -116,12 +103,12 @@ jobs:
 
       - name: Store bundle in tailnet registry
         env:
-          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
+          https_proxy: http://127.0.0.1:1055
           no_proxy: ''
         run: python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-gpui-bundle-${{ matrix.target }}" --directory "dist/gpui-bundle-${{ matrix.target }}"
 
       - name: Leave tailnet
-        if: always() && steps.tailnet_join.outcome == 'failure'
+        if: always()
         run: python3 tools/ci/tailnet_ci.py stop
 
   publish:
@@ -139,22 +126,9 @@ jobs:
           submodules: true
 
       - name: Join tailnet
-        id: tailnet_join
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
-        continue-on-error: true
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-bundle-publish-${{ github.run_id }}-${{ github.run_attempt }}
-          args: --accept-dns=true
-
-      - name: Join tailnet without sudo
-        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-publish-${{ github.run_id }}-${{ github.run_attempt }}-fallback"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-publish-${{ github.run_id }}-${{ github.run_attempt }}"
 
       - name: Install GitHub CLI
         run: |
@@ -168,7 +142,7 @@ jobs:
 
       - name: Fetch and verify bundles
         env:
-          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
+          https_proxy: http://127.0.0.1:1055
           no_proxy: ''
         run: |
           set -euo pipefail
@@ -189,5 +163,5 @@ jobs:
         run: gh release create "$GITHUB_REF_NAME" dist/release/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "GitVane $GITHUB_REF_NAME" --generate-notes
 
       - name: Leave tailnet
-        if: always() && steps.tailnet_join.outcome == 'failure'
+        if: always()
         run: python3 tools/ci/tailnet_ci.py stop

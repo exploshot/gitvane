@@ -10,9 +10,8 @@ EXPECTED_JOBS = 5
 EXPECTED_DAGGER_INSTALLS = 3
 EXPECTED_REGISTRY_PROXY_STEPS = 2
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
-TAILNET_ACTION = 'tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c'
-FALLBACK_CONDITION = "steps.tailnet_join.outcome == 'failure'"
-HTTP_PROXY = "${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}"
+TAILNET_ACTION_NAME = 'tailscale/github-action'
+HTTP_PROXY = 'http://127.0.0.1:1055'
 ENGINE_GROUPS = {'ngg-remote-dagger-engine', 'ngg-macbook-dagger-engine'}
 
 
@@ -40,45 +39,42 @@ class CiTailnetRoutingTests(unittest.TestCase):
                 self.assertEqual(len(joins), 1)
                 index, join = joins[0]
                 self.assertEqual(index, 1)
-                self.assertEqual(join['id'], 'tailnet_join')
-                self.assertEqual(join['uses'], TAILNET_ACTION)
-                self.assertIs(join['continue-on-error'], True)
-                self.assertEqual(join['with']['oauth-client-id'],
-                                 '${{ secrets.TS_OAUTH_CLIENT_ID }}')
-                self.assertEqual(join['with']['oauth-secret'],
+                self.assertNotIn('uses', join)
+                self.assertNotIn('id', join)
+                self.assertNotIn('if', join)
+                self.assertNotIn('continue-on-error', join)
+                self.assertEqual(join['env']['TS_OAUTH_SECRET'],
                                  '${{ secrets.TS_OAUTH_SECRET }}')
-                self.assertEqual(join['with']['tags'], 'tag:ci')
-                self.assertEqual(join['with']['version'], '1.102.2')
-                self.assertEqual(join['with']['args'], '--accept-dns=true')
-                hostname = join['with']['hostname']
-                self.assertIn('${{ github.run_id }}', hostname)
-                self.assertIn('${{ github.run_attempt }}', hostname)
+                self.assertTrue(join['run'].startswith(f'{TAILNET_SCRIPT} start --hostname '))
+                self.assertIn('${{ github.run_id }}', join['run'])
+                self.assertIn('${{ github.run_attempt }}', join['run'])
                 if 'matrix' in job.get('strategy', {}):
-                    self.assertIn('${{ strategy.job-index }}', hostname)
-                hostnames.append(hostname)
-                fallback = job['steps'][index + 1]
-                self.assertEqual(fallback['name'], 'Join tailnet without sudo')
-                self.assertEqual(fallback['if'], FALLBACK_CONDITION)
-                self.assertEqual(fallback['env']['TS_OAUTH_SECRET'],
-                                 '${{ secrets.TS_OAUTH_SECRET }}')
-                self.assertTrue(fallback['run'].startswith(f'{TAILNET_SCRIPT} start --hostname '))
-                self.assertIn(f'{hostname}-fallback', fallback['run'])
+                    self.assertIn('${{ strategy.job-index }}', join['run'])
+                hostnames.append(join['run'])
                 leaves = [step for step in job['steps'] if step.get('name') == 'Leave tailnet']
                 self.assertEqual(len(leaves), 1)
                 self.assertEqual(job['steps'][-1], leaves[0])
                 self.assertEqual(leaves[0]['run'], f'{TAILNET_SCRIPT} stop')
-                self.assertEqual(leaves[0]['if'], f'always() && {FALLBACK_CONDITION}')
+                self.assertEqual(leaves[0]['if'], 'always()')
         self.assertEqual(len(hostnames), EXPECTED_JOBS)
         self.assertEqual(len(set(hostnames)), len(hostnames))
+
+    def test_no_workflow_uses_tailscale_action(self):
+        paths = sorted(WORKFLOWS.glob('*.yml'))
+        self.assertEqual(len(paths), EXPECTED_WORKFLOWS)
+        for path in paths:
+            text = path.read_text()
+            self.assertNotIn(TAILNET_ACTION_NAME, text)
+            self.assertNotIn('tailnet_join', text)
 
     def test_leased_jobs_use_lease_proxy_not_fixed_engine(self):
         for path, name, job in self.jobs():
             with self.subTest(path=path, job=name):
-                fallback = job['steps'][2]
-                self.assertNotIn('--engine', fallback['run'])
+                join = job['steps'][1]
+                self.assertNotIn('--engine', join['run'])
                 self.assertNotIn('TAILNET_ENGINE', job.get('env', {}))
 
-    def test_registry_steps_use_proxy_when_action_fails(self):
+    def test_registry_steps_use_userspace_proxy(self):
         names = {
             'guest-image.yml': ('Push guest image to tailnet registry',
                                 'Pull and verify guest images by digest'),

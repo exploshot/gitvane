@@ -109,22 +109,9 @@ jobs:
           submodules: true
 
       - name: Join tailnet
-        id: tailnet_join
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
-        continue-on-error: true
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
-          args: --accept-dns=true
-
-      - name: Join tailnet without sudo
-        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}"
 
       - name: Install Dagger
         run: |
@@ -162,7 +149,7 @@ jobs:
         id: registry
         env:
           GUEST_IMAGE_ARCH: ${{ matrix.arch }}
-          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
+          https_proxy: http://127.0.0.1:1055
           no_proxy: ''
         run: |
           set -euo pipefail
@@ -171,7 +158,7 @@ jobs:
           printf '%s=%s\n' '${{ matrix.output }}' "$(base64 -w0 "$pins")" >> "$GITHUB_OUTPUT"
 
       - name: Leave tailnet
-        if: always() && steps.tailnet_join.outcome == 'failure'
+        if: always()
         run: python3 tools/ci/tailnet_ci.py stop
 
   publish:
@@ -199,28 +186,15 @@ jobs:
           submodules: true
 
       - name: Join tailnet
-        id: tailnet_join
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
-        continue-on-error: true
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}
-          args: --accept-dns=true
-
-      - name: Join tailnet without sudo
-        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}-fallback"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}"
 
       - name: Pull and verify guest images by digest
         env:
           X86_64_PINS: ${{ needs.guest-image.outputs.x86_64_pins }}
           AARCH64_PINS: ${{ needs.guest-image.outputs.aarch64_pins }}
-          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
+          https_proxy: http://127.0.0.1:1055
           no_proxy: ''
         run: |
           set -euo pipefail
@@ -331,5 +305,5 @@ jobs:
           printf 'release_digest=%s\n' "$(cat "$RUNNER_TEMP/guest-image-release-digest")" >> "$GITHUB_OUTPUT"
 
       - name: Leave tailnet
-        if: always() && steps.tailnet_join.outcome == 'failure'
+        if: always()
         run: python3 tools/ci/tailnet_ci.py stop

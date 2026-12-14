@@ -41,22 +41,9 @@ jobs:
           fetch-depth: 0
 
       - name: Join tailnet
-        id: tailnet_join
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
-        continue-on-error: true
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}
-          args: --accept-dns=true
-
-      - name: Join tailnet without sudo
-        if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}-fallback"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}"
 
       - name: Load Dagger Cloud token
         uses: 1password/load-secrets-action@2ebe1bc766ed99dcfc292ae0308a9492144563c8
@@ -94,5 +81,5 @@ jobs:
           dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- dagger --mod ci call --cache-slot=b verify --source=. --progress plain
 
       - name: Leave tailnet
-        if: always() && steps.tailnet_join.outcome == 'failure'
+        if: always()
         run: python3 tools/ci/tailnet_ci.py stop

@@ -102,7 +102,10 @@ impl TrackerService {
                 if version_for_sync().await? != Some(version) {
                     return Err(invalid(ACCOUNT_CHANGING));
                 }
-                let cached = previous.as_ref().map_or(&[][..], |view| view.issues.as_slice());
+                let cached = match &previous {
+                    Some(view) => view.issues.as_slice(),
+                    None => &[],
+                };
                 let limit = match (requested, &previous) {
                     (Some(limit), _) => limit,
                     (None, Some(view)) => view.window.limit,

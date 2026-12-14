@@ -96,6 +96,20 @@ pub fn begin_tracker_credential_update(
 }
 
 #[cfg(unix)]
+pub fn begin_tracker_removal_update(
+    store: &SqlStore,
+    connection_id: &str,
+) -> Result<TrackerCredentialUpdate> {
+    begin_update(store, connection_id, CREDENTIAL_NAMESPACE)
+        .map(|file| TrackerCredentialUpdate { _file: file })
+}
+
+#[cfg(not(unix))]
+pub fn begin_tracker_removal_update(_: &SqlStore, _: &str) -> Result<TrackerCredentialUpdate> {
+    Err(store_failure(VERSION_OPERATION, VERSION_TABLE, UNSUPPORTED_PLATFORM))
+}
+
+#[cfg(unix)]
 pub fn renew_jira_credentials(
     store: &SqlStore,
     connection_id: &str,

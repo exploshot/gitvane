@@ -1352,11 +1352,19 @@ async fn disconnect_connection(
     let lock = service.store.provider_refresh_lock();
     let connection_id = canonical.connection_id.clone();
     let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
-    let credential_update = service.begin_credential_update(&canonical.connection_id).await?;
     let store = Arc::clone(&service.store);
     let connection_id = canonical.connection_id.clone();
     let previous =
         blocking_store(move || store::get_tracker_connection(&store, &connection_id)).await?;
+    let credential_update = if previous.is_some() {
+        let store = Arc::clone(&service.store);
+        let connection_id = canonical.connection_id.clone();
+        blocking_store(move || store::begin_tracker_removal_update(&store, &connection_id))
+            .await
+            .map(Arc::new)?
+    } else {
+        service.begin_credential_update(&canonical.connection_id).await?
+    };
     if previous
         .as_ref()
         .is_some_and(|old| old.base_url != canonical.base_url || old.source != canonical.source)

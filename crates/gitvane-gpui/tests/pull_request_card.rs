@@ -110,9 +110,12 @@ fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullR
         needs_initial_sweep: false,
         hidden_by_filter: HiddenByFilter::NotFiltered,
     };
-    let PullRequestCardState::Ready(view) =
-        PullRequestCardState::from_pull_requests(&source, DashboardPullRequestFilter::All, NOW)
-    else {
+    let PullRequestCardState::Ready(view) = PullRequestCardState::from_pull_requests(
+        &source,
+        DashboardPullRequestFilter::All,
+        &HashMap::new(),
+        NOW,
+    ) else {
         panic!("card must be ready when accounts exist");
     };
     assert_eq!(view.groups.len(), 1);
@@ -182,6 +185,7 @@ fn card_is_hidden_without_provider_accounts() {
     let state = PullRequestCardState::from_pull_requests(
         &pull_requests(false),
         DashboardPullRequestFilter::All,
+        &HashMap::new(),
         NOW,
     );
     assert_eq!(state, PullRequestCardState::Hidden);
@@ -201,7 +205,7 @@ fn filters_select_the_matching_groups() {
     assert_eq!(cases.len(), DashboardPullRequestFilter::ORDERED.len());
     for (filter, buckets) in cases {
         let PullRequestCardState::Ready(view) =
-            PullRequestCardState::from_pull_requests(&source, filter, NOW)
+            PullRequestCardState::from_pull_requests(&source, filter, &HashMap::new(), NOW)
         else {
             panic!("card must be ready when accounts exist");
         };
@@ -291,6 +295,7 @@ fn group_views_carry_notices_and_empty_lines() {
     let PullRequestCardState::Ready(view) = PullRequestCardState::from_pull_requests(
         &pull_requests(true),
         DashboardPullRequestFilter::All,
+        &HashMap::new(),
         NOW,
     ) else {
         panic!("card must be ready when accounts exist");

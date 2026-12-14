@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -11,16 +13,15 @@ use shared_types::{
 
 use crate::SqlStore;
 use crate::engine::{
-    Keyspace, PULL_REQUEST_SNAPSHOT_CHECKS, PULL_REQUEST_SNAPSHOT_COMMENTS,
-    PULL_REQUEST_SNAPSHOT_COMMITS, PULL_REQUEST_SNAPSHOT_FILES, PULL_REQUEST_SNAPSHOT_MANIFESTS,
-    RecordKey, WriteSet,
+    Keyspace, PULL_REQUEST_SNAPSHOT_BODY_BYTES, PULL_REQUEST_SNAPSHOT_CHECKS,
+    PULL_REQUEST_SNAPSHOT_COMMENTS, PULL_REQUEST_SNAPSHOT_COMMITS, PULL_REQUEST_SNAPSHOT_FILES,
+    PULL_REQUEST_SNAPSHOT_MANIFESTS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::error::store_err;
-use crate::pull_request_snapshot::{
-    body_keyspaces, manifest_key, pinned_manifest, require_repository,
-};
+use crate::pull_request_snapshot::{manifest_key, pinned_manifest, require_repository};
 
 const BODY_BYTES_OVERFLOW: &str = "snapshot body bytes overflow";
+const BODY_BYTES_UNDERFLOW: &str = "snapshot body bytes underflow";
 const DELTA_RESOURCE_MISMATCH: &str = "snapshot delta resource does not match its body type";
 const DELTA_ID_MISMATCH: &str = "snapshot delta upsert id does not match its body stable id";
 
@@ -87,6 +88,45 @@ fn decode_body<T: SnapshotBody>(encoded: &str) -> Result<T> {
     serde_json::from_str(encoded).map_err(store_err("decode", T::KEYSPACE.name()))
 }
 
+fn body_size(key: &RecordKey, value_len: usize) -> u64 {
+    (key.as_bytes().len() + value_len) as u64
+}
+
+fn grow(total: u64, bytes: u64) -> Result<u64> {
+    total
+        .checked_add(bytes)
+        .ok_or_else(|| Error::Validation { reason: BODY_BYTES_OVERFLOW.to_owned() })
+}
+
+fn shrink(total: u64, bytes: u64) -> Result<u64> {
+    total
+        .checked_sub(bytes)
+        .ok_or_else(|| Error::Validation { reason: BODY_BYTES_UNDERFLOW.to_owned() })
+}
+
+fn stored_body_size<T: SnapshotBody>(snapshot: &Snapshot, key: &RecordKey) -> Result<Option<u64>> {
+    Ok(snapshot.get(&T::KEYSPACE, key)?.map(|record| body_size(key, record.value.len())))
+}
+
+fn replaced_bytes<T: SnapshotBody>(snapshot: &Snapshot, prefix: &RecordKey) -> Result<u64> {
+    snapshot
+        .scan_prefix(&T::KEYSPACE, prefix)?
+        .iter()
+        .try_fold(0u64, |sum, (key, record)| grow(sum, body_size(key, record.value.len())))
+}
+
+struct BodyTotal {
+    version: RecordVersion,
+    bytes: u64,
+}
+
+fn stored_total(snapshot: &Snapshot, key: &RecordKey) -> Result<BodyTotal> {
+    Ok(snapshot.get(&PULL_REQUEST_SNAPSHOT_BODY_BYTES, key)?.map_or(
+        BodyTotal { version: RecordVersion::ABSENT, bytes: 0 },
+        |record| BodyTotal { version: record.version, bytes: record.value },
+    ))
+}
+
 impl SqlStore {
     pub async fn commit_snapshot_delta<T: SnapshotBody>(
         &self,
@@ -112,15 +152,41 @@ impl SqlStore {
             let record_key = manifest_key(&key);
             let existing = pinned_manifest(snapshot, &key, &delta.synced_head)?;
             let mut writes = WriteSet::new();
+            let stored = stored_total(snapshot, &record_key)?;
+            let mut total = stored.bytes;
+            let mut current: BTreeMap<RecordKey, Option<u64>> = BTreeMap::new();
             if delta.replace {
+                total = shrink(total, replaced_bytes::<T>(snapshot, &record_key)?)?;
                 writes.delete_prefix(&T::KEYSPACE, &record_key)?;
             }
             for id in &delta.deletes {
-                writes.delete(&T::KEYSPACE, &body_key(&key, id))?;
+                let body_record_key = body_key(&key, id);
+                let before = match current.get(&body_record_key) {
+                    Some(size) => *size,
+                    None if delta.replace => None,
+                    None => stored_body_size::<T>(snapshot, &body_record_key)?,
+                };
+                total = shrink(total, before.unwrap_or(0))?;
+                writes.delete(&T::KEYSPACE, &body_record_key)?;
+                current.insert(body_record_key, None);
             }
             for (body_record_key, value) in &upserted {
+                let before = match current.get(body_record_key) {
+                    Some(size) => *size,
+                    None if delta.replace => None,
+                    None => stored_body_size::<T>(snapshot, body_record_key)?,
+                };
+                let after = body_size(body_record_key, value.len());
+                total = grow(shrink(total, before.unwrap_or(0))?, after)?;
+                current.insert(body_record_key.clone(), Some(after));
                 writes.put(&T::KEYSPACE, body_record_key, value)?;
             }
+            writes.put_if(
+                &PULL_REQUEST_SNAPSHOT_BODY_BYTES,
+                &record_key,
+                stored.version,
+                &total,
+            )?;
             let mut manifest = existing.value;
             let kept_sweep = manifest
                 .resources
@@ -157,24 +223,16 @@ impl SqlStore {
         self.read(move || {
             let snapshot = durable.snapshot()?;
             let prefix = manifest_key(&key);
-            let mut bytes = 0u64;
-            let mut add = |key: &RecordKey, value_len: usize| {
-                bytes = bytes
-                    .checked_add((key.as_bytes().len() + value_len) as u64)
-                    .ok_or_else(|| Error::Validation { reason: BODY_BYTES_OVERFLOW.to_owned() })?;
-                Ok::<(), Error>(())
-            };
-            if let Some(record) = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &prefix)? {
-                let encoded = serde_json::to_vec(&record.value)
-                    .map_err(store_err("encode", PULL_REQUEST_SNAPSHOT_MANIFESTS.name()))?;
-                add(&prefix, encoded.len())?;
-            }
-            for keyspace in body_keyspaces() {
-                for (record_key, record) in snapshot.scan_prefix(keyspace, &prefix)? {
-                    add(&record_key, record.value.len())?;
+            let manifest_bytes = match snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &prefix)? {
+                Some(record) => {
+                    let encoded = serde_json::to_vec(&record.value)
+                        .map_err(store_err("encode", PULL_REQUEST_SNAPSHOT_MANIFESTS.name()))?;
+                    body_size(&prefix, encoded.len())
                 }
-            }
-            Ok(bytes)
+                None => 0,
+            };
+            let bodies = stored_total(&snapshot, &prefix)?.bytes;
+            grow(manifest_bytes, bodies)
         })
         .await
     }

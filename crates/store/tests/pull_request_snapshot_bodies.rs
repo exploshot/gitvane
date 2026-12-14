@@ -123,3 +123,72 @@ async fn unpinning_keeps_every_body_record() {
     let stored = store.read_pull_request_snapshot(key()).await.expect("read").expect("cached");
     assert!(!stored.pinned);
 }
+
+fn comment_with_body(id: &str, body: &str) -> ProviderReviewComment {
+    ProviderReviewComment { body: body.to_owned(), ..comment(id) }
+}
+
+fn encoded_len(comment: &ProviderReviewComment) -> u64 {
+    serde_json::to_string(comment).expect("encode").len() as u64
+}
+
+async fn commit_comments(
+    store: &SqlStore,
+    upserts: Vec<ProviderReviewComment>,
+    deletes: Vec<String>,
+    replace: bool,
+) {
+    let delta = SnapshotDelta {
+        resource: ProviderReviewComment::RESOURCE,
+        synced_head: HEAD.to_owned(),
+        mark: SnapshotMark { validator: None, cursor: None, server_at: 1 },
+        upserts: upserts
+            .into_iter()
+            .map(|body| SnapshotUpsert {
+                id: body.stable_id().to_owned(),
+                provider_version: None,
+                body,
+            })
+            .collect(),
+        deletes,
+        replace,
+    };
+    store.commit_snapshot_delta(key(), delta, None).await.expect("commit");
+}
+
+#[tokio::test]
+async fn stored_total_tracks_writes_overwrites_deletes_and_replacements() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    let empty = store.pull_request_snapshot_body_bytes(key()).await.expect("bytes");
+    let first = comment_with_body("c1", "short");
+    let second = comment_with_body("c2", "short");
+    commit_comments(&store, vec![first.clone()], Vec::new(), false).await;
+    let after_first = store.pull_request_snapshot_body_bytes(key()).await.expect("bytes");
+    let key_overhead = after_first - empty - encoded_len(&first);
+    assert!(key_overhead > 0);
+    commit_comments(&store, vec![second.clone()], Vec::new(), false).await;
+    assert_eq!(
+        store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"),
+        empty + encoded_len(&first) + encoded_len(&second) + 2 * key_overhead
+    );
+    let longer = comment_with_body("c1", "a considerably longer body than before");
+    commit_comments(&store, vec![longer.clone()], Vec::new(), false).await;
+    assert_eq!(
+        store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"),
+        empty + encoded_len(&longer) + encoded_len(&second) + 2 * key_overhead
+    );
+    commit_comments(&store, Vec::new(), vec!["c1".to_owned(), "c1".to_owned()], false).await;
+    assert_eq!(
+        store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"),
+        empty + encoded_len(&second) + key_overhead
+    );
+    commit_comments(&store, vec![first.clone()], Vec::new(), true).await;
+    assert_eq!(
+        store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"),
+        empty + encoded_len(&first) + key_overhead
+    );
+    commit_comments(&store, Vec::new(), vec!["c1".to_owned()], false).await;
+    assert_eq!(store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"), empty);
+}

@@ -5,9 +5,9 @@ use shared_types::pull_request_snapshot::{
 
 use crate::SqlStore;
 use crate::engine::{
-    Keyspace, PULL_REQUEST_SNAPSHOT_CHECKS, PULL_REQUEST_SNAPSHOT_COMMENTS,
-    PULL_REQUEST_SNAPSHOT_COMMITS, PULL_REQUEST_SNAPSHOT_FILES, PULL_REQUEST_SNAPSHOT_MANIFESTS,
-    Record, RecordKey, RecordVersion, Snapshot, WriteSet,
+    Keyspace, PULL_REQUEST_SNAPSHOT_BODY_BYTES, PULL_REQUEST_SNAPSHOT_CHECKS,
+    PULL_REQUEST_SNAPSHOT_COMMENTS, PULL_REQUEST_SNAPSHOT_COMMITS, PULL_REQUEST_SNAPSHOT_FILES,
+    PULL_REQUEST_SNAPSHOT_MANIFESTS, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +120,7 @@ impl SqlStore {
             for keyspace in body_keyspaces() {
                 writes.delete_prefix(keyspace, &record_key)?;
             }
+            writes.delete(&PULL_REQUEST_SNAPSHOT_BODY_BYTES, &record_key)?;
             writes.delete_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key, existing.version)?;
             Ok((writes, SnapshotEvictionOutcome::Evicted))
         })

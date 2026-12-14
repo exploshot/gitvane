@@ -35,7 +35,6 @@ struct GitVaneProgress {
     status: Option<GitVaneAccountStatus>,
     job: Option<u64>,
     calling: bool,
-    reported_unavailable: bool,
 }
 
 fn idle_when_failed(mut status: GitVaneAccountStatus) -> GitVaneAccountStatus {
@@ -48,14 +47,6 @@ fn idle_when_failed(mut status: GitVaneAccountStatus) -> GitVaneAccountStatus {
         status.state = GitVaneConnectionState::Disconnected;
     }
     status
-}
-
-fn gitvane_failure(state: GitVaneConnectionState) -> &'static str {
-    match state {
-        GitVaneConnectionState::Denied => copy::ACCOUNT_SIGN_IN_DENIED,
-        GitVaneConnectionState::Expired => copy::ACCOUNT_SIGN_IN_EXPIRED,
-        _ => copy::ACCOUNT_GITVANE_FAILED,
-    }
 }
 
 #[derive(Default)]
@@ -521,17 +512,13 @@ impl SettingsView {
                         view.accounts.gitvane.status = Some(idle_when_failed(status))
                     }
                     Ok(_) => {}
-                    Err(error) if !view.accounts.gitvane.reported_unavailable => {
-                        view.accounts.gitvane.reported_unavailable = true;
-                        view.report_account(
-                            copy::ACCOUNT_GITVANE_GROUP,
-                            None,
-                            copy::ACCOUNT_GITVANE_STATUS_FAILED,
-                            error.to_string(),
-                            cx,
-                        )
-                    }
-                    Err(_) => {}
+                    Err(error) => view.report_account(
+                        copy::ACCOUNT_GITVANE_GROUP,
+                        None,
+                        copy::ACCOUNT_GITVANE_STATUS_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -579,6 +566,7 @@ impl SettingsView {
         let status = match polled {
             Ok(status) => status,
             Err(error) => {
+                self.accounts.gitvane.status = None;
                 self.settle_gitvane(job, JobOutcome::Failed, cx);
                 self.refresh_gitvane(cx);
                 self.report_account(
@@ -608,8 +596,13 @@ impl SettingsView {
         };
         self.settle_gitvane(job, outcome, cx);
         if outcome == JobOutcome::Failed {
-            let summary = gitvane_failure(state);
-            self.report_account(copy::ACCOUNT_GITVANE_GROUP, None, summary, summary.to_owned(), cx);
+            self.report_account(
+                copy::ACCOUNT_GITVANE_GROUP,
+                None,
+                copy::ACCOUNT_GITVANE_FAILED,
+                copy::gitvane_failure(state).to_owned(),
+                cx,
+            );
         }
         None
     }
@@ -631,8 +624,8 @@ impl SettingsView {
         if self.accounts.gitvane.calling {
             return;
         }
-        self.accounts.gitvane.calling = true;
         let cancelling = backend.gitvane_cancel(enrollment.attempt_id.clone());
+        self.accounts.gitvane.calling = true;
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome =
@@ -643,9 +636,10 @@ impl SettingsView {
             view.update(cx, |view, cx| {
                 view.accounts.gitvane.calling = false;
                 match outcome {
-                    Ok(status) => {
+                    Ok(status) if view.gitvane_active(job) => {
                         view.accept_gitvane(job, Ok(status), cx);
                     }
+                    Ok(_) => {}
                     Err(error) => view.report_account(
                         copy::ACCOUNT_GITVANE_GROUP,
                         None,

@@ -135,7 +135,19 @@ pub fn gitvane_state_line(state: GitVaneConnectionState) -> &'static str {
         GitVaneConnectionState::Pending => ACCOUNT_GITVANE_PENDING,
         GitVaneConnectionState::Connected => ACCOUNT_GITVANE_CONNECTED,
         GitVaneConnectionState::Revoked => ACCOUNT_GITVANE_REVOKED,
-        _ => ACCOUNT_GITVANE_DISCONNECTED,
+        GitVaneConnectionState::Disconnected
+        | GitVaneConnectionState::Unconfigured
+        | GitVaneConnectionState::Denied
+        | GitVaneConnectionState::Expired
+        | GitVaneConnectionState::Cancelled => ACCOUNT_GITVANE_DISCONNECTED,
+    }
+}
+
+pub fn gitvane_failure(state: GitVaneConnectionState) -> &'static str {
+    match state {
+        GitVaneConnectionState::Denied => ACCOUNT_SIGN_IN_DENIED,
+        GitVaneConnectionState::Expired => ACCOUNT_SIGN_IN_EXPIRED,
+        _ => ACCOUNT_GITVANE_FAILED,
     }
 }
 

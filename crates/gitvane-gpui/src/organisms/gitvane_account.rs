@@ -34,15 +34,12 @@ pub fn gitvane_account_row(
             copy::ACCOUNT_GITVANE_DISCONNECT,
             press_if(!busy, action_click(on_action, AccountAction::DisconnectGitVane)),
         )),
-        GitVaneConnectionState::Disconnected
-        | GitVaneConnectionState::Denied
-        | GitVaneConnectionState::Expired
-        | GitVaneConnectionState::Cancelled => Some(text_action(
+        GitVaneConnectionState::Disconnected => Some(text_action(
             ACCOUNT_GITVANE_CONNECT_ID,
             copy::ACCOUNT_GITVANE_CONNECT,
             press_if(!busy, action_click(on_action, AccountAction::ConnectGitVane)),
         )),
-        GitVaneConnectionState::Unconfigured | GitVaneConnectionState::Pending => None,
+        _ => None,
     };
     let details = [
         section_title(copy::ACCOUNT_GITVANE_TITLE).into_any_element(),

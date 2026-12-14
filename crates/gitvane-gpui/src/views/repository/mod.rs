@@ -263,6 +263,8 @@ pub struct RepositoryView {
     code_search: CodeSearchModel,
     branch_contains: ContainsFilter,
     branch_contains_debounce: Option<Task<()>>,
+    repo_pr_search_debounce: Option<Task<()>>,
+    repo_pr_auto_sync: Option<Task<()>>,
     compare_form: CompareForm,
     compare_subject: Option<String>,
     compare_file: Option<usize>,
@@ -468,6 +470,8 @@ impl RepositoryView {
             code_search: CodeSearchModel::default(),
             branch_contains: ContainsFilter::default(),
             branch_contains_debounce: None,
+            repo_pr_search_debounce: None,
+            repo_pr_auto_sync: None,
             compare_form: CompareForm::default(),
             compare_subject: None,
             compare_file: None,
@@ -4981,9 +4985,13 @@ impl RepositoryView {
         self.refresh_coupling(cx);
         self.dependencies_mut(DiffSlot::History).dismiss_detail();
         self.subview = subview;
+        self.repo_pr_auto_sync = None;
         match subview {
             RepositorySubview::History => {}
-            RepositorySubview::PullRequests => self.load_repository_pull_requests(true, cx),
+            RepositorySubview::PullRequests => {
+                self.load_repository_pull_requests(true, cx);
+                self.schedule_pull_request_auto_sync(cx);
+            }
             RepositorySubview::Stacks => self.load_stacks(None, cx),
             RepositorySubview::Issues => self.refresh_issues(cx),
             RepositorySubview::Insights => {

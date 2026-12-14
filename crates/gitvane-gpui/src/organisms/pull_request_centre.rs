@@ -16,7 +16,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     PrFacet, PrListQuery, PrListSort, PullRequestCardState, PullRequestCardView,
-    PullRequestRowView, RepositoryOfflineMarks, SavedAction, filter_label,
+    PullRequestRowView, PullRequestStateFilter, RepositoryOfflineMarks, SavedAction, filter_label,
 };
 use crate::molecules::{
     DropdownAlign, FacetOptionItem, OverflowItem, SwitcherPanel, empty_state, facet_option_row,
@@ -250,7 +250,13 @@ fn header(
                 actions: menu_actions(PrFacet::Scope),
             },
             states: card.map(|view| {
-                states(view.state, &view.state_counts, on_action, SavedAction::SetState)
+                states(
+                    &PullRequestStateFilter::PROVIDER_STATES,
+                    view.state,
+                    &view.state_counts,
+                    on_action,
+                    SavedAction::SetState,
+                )
             }),
             filters: HeaderDropdown {
                 id: PR_FILTERS_ID,

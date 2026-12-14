@@ -66,13 +66,15 @@ fn menu(facet: Option<PrFacet>) -> MenuActions<RepositoryPullRequestsAction> {
 }
 
 pub(crate) fn states<A: Clone + 'static>(
+    options: &[PullRequestStateFilter],
     active: PullRequestStateFilter,
     counts: &[Option<String>],
     on_action: &ActionHandler<A>,
     select: impl Fn(PullRequestStateFilter) -> A,
 ) -> Vec<Segment> {
-    PullRequestStateFilter::ORDERED
-        .into_iter()
+    options
+        .iter()
+        .copied()
         .enumerate()
         .map(|(index, option)| Segment {
             id: repo_pr_state_id(index),
@@ -314,6 +316,7 @@ pub fn repository_pull_request_header(
                 actions: menu(Some(PrFacet::Scope)),
             },
             states: Some(states(
+                &PullRequestStateFilter::ORDERED,
                 model.filter().state,
                 counts,
                 on_action,

@@ -872,7 +872,9 @@ fn group_view(
 }
 
 fn state_counts(counts: &PrInboxStateCounts) -> StateCounts {
-    [counts.open, counts.closed, counts.merged].map(|count| Some(count_text(count, false)))
+    let [open, closed, merged] =
+        [counts.open, counts.closed, counts.merged].map(|count| Some(count_text(count, false)));
+    [open, closed, merged, None]
 }
 
 impl PullRequestCardState {

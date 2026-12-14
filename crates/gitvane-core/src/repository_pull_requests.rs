@@ -40,6 +40,7 @@ pub enum NotLinkedReason {
     UnconnectedAccount,
     UnverifiedCandidate,
     SignInRequired,
+    CredentialStoreUnavailable,
 }
 
 #[derive(Debug, Clone)]
@@ -124,6 +125,9 @@ pub fn plan_link(resolution: ForwardRepositoryLinkResolution) -> LinkPlan {
 }
 
 pub fn unavailable_reason(error: &Error) -> Option<NotLinkedReason> {
+    if matches!(error, Error::CredentialStoreUnavailable { .. }) {
+        return Some(NotLinkedReason::CredentialStoreUnavailable);
+    }
     InsightUnavailability::from_error(error).map(|kind| match kind {
         InsightUnavailability::Repository => NotLinkedReason::Unavailable,
         InsightUnavailability::RemoteSession => NotLinkedReason::RemoteSession,

@@ -40,6 +40,7 @@ use crate::organisms::{
 };
 use crate::pull_requests::now_seconds;
 use crate::pull_requests::{OfflineSet, ProviderRequestMode};
+use crate::theme;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -335,7 +336,7 @@ impl RepositoryView {
         let path = self.path.clone();
         let state = self.repository_pull_requests.filter().state;
         let loading = retry_superseded(move || {
-            runtime.repository_pull_requests(path.clone(), Some(state.query_state()))
+            runtime.repository_pull_requests(path.clone(), state.query_state())
         });
         let accounts = self.runtime.provider_accounts();
         let teams = self.runtime.viewer_teams();
@@ -400,29 +401,19 @@ impl RepositoryView {
     }
 
     fn announce_pull_request_notices(&self, cx: &mut Context<Self>) {
-        let (stale, truncated) = match self.repository_pull_requests.body() {
-            Some(RepositoryPullRequestsBody::Linked(view)) => {
-                (view.stale_remote.clone(), view.truncated)
-            }
-            _ => (None, false),
+        let stale = match self.repository_pull_requests.body() {
+            Some(RepositoryPullRequestsBody::Linked(view)) => view.stale_remote.clone(),
+            _ => None,
         };
-        let notices = [
-            (copy::REPO_PR_STALE_REMOTE_CODE, stale),
-            (copy::REPO_PR_TRUNCATED_CODE, truncated.then(|| copy::PR_NOTICE_TRUNCATED.to_owned())),
-        ];
-        self.messages.update(cx, |messages, cx| {
-            for (code, text) in notices {
-                let key = MessageKey {
-                    code: Some(code.to_owned()),
-                    ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
-                };
-                match text {
-                    Some(text) => {
-                        messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx)
-                    }
-                    None => messages.dismiss_key(&key, cx),
-                }
+        let key = MessageKey {
+            code: Some(copy::REPO_PR_STALE_REMOTE_CODE.to_owned()),
+            ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
+        };
+        self.messages.update(cx, |messages, cx| match stale {
+            Some(text) => {
+                messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx)
             }
+            None => messages.dismiss_key(&key, cx),
         });
     }
 
@@ -433,10 +424,8 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let loading = retry_superseded(move || {
-            runtime.repository_pull_requests(
-                path.clone(),
-                Some(PullRequestStateFilter::Open.query_state()),
-            )
+            runtime
+                .repository_pull_requests(path.clone(), PullRequestStateFilter::Open.query_state())
         });
         let work = async move { Ok((loading.await?, now_seconds()?)) };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
@@ -578,6 +567,29 @@ impl RepositoryView {
         self.walk_repository_pull_request_search(cx);
     }
 
+    pub(super) fn debounce_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
+        self.repo_pr_search_debounce =
+            Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(theme::REPO_PR_SEARCH_DEBOUNCE).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.walk_repository_pull_request_search(cx));
+                }
+            }));
+    }
+
+    pub(super) fn schedule_pull_request_auto_sync(&mut self, cx: &mut Context<Self>) {
+        self.repo_pr_auto_sync =
+            Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                loop {
+                    cx.background_executor().timer(theme::REPO_PR_AUTO_SYNC_INTERVAL).await;
+                    let Some(view) = this.upgrade() else {
+                        return;
+                    };
+                    view.update(cx, |view, cx| view.refresh_pull_requests_on_focus(cx));
+                }
+            }));
+    }
+
     pub(super) fn walk_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
         if let Some(next) = self.repository_pull_requests.begin_search_walk() {
             self.spawn_repository_pull_requests_page(next, cx);
@@ -590,7 +602,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let state = self.repository_pull_requests.filter().state.query_state();
-        let loading = self.runtime.repository_pull_requests_page(repository, Some(state), page);
+        let loading = self.runtime.repository_pull_requests_page(repository, state, page);
         let work = async move { Ok((loading.await?, now_seconds()?)) };
         self.spawn_tracked(copy::JOB_LOADING_MORE_REPO_PRS, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(loaded, now)| {
@@ -676,11 +688,8 @@ impl RepositoryView {
             return;
         };
         let state = self.repository_pull_requests.filter().state;
-        let loading = self.runtime.repository_pull_requests_page(
-            repository,
-            Some(state.query_state()),
-            FIRST_PAGE,
-        );
+        let loading =
+            self.runtime.repository_pull_requests_page(repository, state.query_state(), FIRST_PAGE);
         let work = async move { Ok((loading.await?, now_seconds()?)) };
         self.spawn_tracked(Option::<&'static str>::None, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(page, now)| {

@@ -382,7 +382,10 @@ impl PullRequestPanel {
         self.generation += 1;
         self.sweep_pending |= sweep_when_needed;
         let generation = self.generation;
-        let loading = self.runtime.load(self.inbox_filter.clone(), self.state_filter.query_state());
+        let Some(query_state) = self.state_filter.query_state() else {
+            return;
+        };
+        let loading = self.runtime.load(self.inbox_filter.clone(), query_state);
         let teams = self.runtime.viewer_teams();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await.and_then(|loaded| Ok((loaded, now_seconds()?)));

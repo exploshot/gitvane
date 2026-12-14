@@ -2415,6 +2415,7 @@ pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
 pub const REPO_PR_QUERY_FIX_ID: &str = "repo-pr-query-fix";
 pub const REPO_PR_CLEAR_FILTERS_ID: &str = "repo-pr-clear-filters";
 pub const REPO_PR_SHOW_OPEN_ONLY_ID: &str = "repo-pr-show-open-only";
+pub const REPO_PR_SHOW_ALL_STATES_ID: &str = "repo-pr-show-all-states";
 const REPO_PR_QUERY_SUGGESTION_PREFIX: &str = "repo-pr-query-suggestion-";
 pub const REPO_PR_FACET_FILTER_ID: &str = "repo-pr-facet-filter";
 const REPO_PR_FACET_PREFIX: &str = "repo-pr-facet-";

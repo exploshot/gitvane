@@ -69,7 +69,8 @@ fn next_not_linked(reason: NotLinkedReason) -> Option<NotLinkedReason> {
         NotLinkedReason::UnconnectedHost => Some(NotLinkedReason::UnconnectedAccount),
         NotLinkedReason::UnconnectedAccount => Some(NotLinkedReason::UnverifiedCandidate),
         NotLinkedReason::UnverifiedCandidate => Some(NotLinkedReason::SignInRequired),
-        NotLinkedReason::SignInRequired => None,
+        NotLinkedReason::SignInRequired => Some(NotLinkedReason::CredentialStoreUnavailable),
+        NotLinkedReason::CredentialStoreUnavailable => None,
     }
 }
 
@@ -164,7 +165,6 @@ fn linked_rows_carry_reference_pills_and_notices() {
         panic!("linked body expected");
     };
     assert_eq!(view.rows.len(), EXPECTED_ROWS);
-    assert!(view.truncated);
     let stale = view.stale_remote.clone().expect("stale remote line");
     assert!(stale.contains(STALE_FROM) && stale.contains(FULL_PATH));
     let first = &view.rows[0];

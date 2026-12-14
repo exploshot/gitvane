@@ -14,13 +14,14 @@ use crate::element_ids::{
     PR_BROWSER_LIST_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
     REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_ALL_STATES_ID, REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID,
+    local_pull_request_row_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
     OfflineMarks, PrDensity, PrListSort, PullRequestFilter, PullRequestRowView,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, open_only_query,
-    updated_ago,
+    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    SyncIndicator, open_only_query, updated_ago,
 };
 use crate::molecules::{
     PullRequestRowOptions, SelectState, empty_state, labeled_input, local_pull_request_row,
@@ -254,6 +255,18 @@ fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHa
                         ),
                     ),
                 ))
+                .children((filter.state != PullRequestStateFilter::All).then(|| {
+                    text_action(
+                        REPO_PR_SHOW_ALL_STATES_ID,
+                        copy::REPO_PR_SHOW_ALL_STATES,
+                        press(action_click(
+                            on_action,
+                            RepositoryPullRequestsAction::SetStateFilter(
+                                PullRequestStateFilter::All,
+                            ),
+                        )),
+                    )
+                }))
                 .child(text_action(
                     REPO_PR_SHOW_OPEN_ONLY_ID,
                     copy::REPO_PR_SHOW_OPEN_ONLY,

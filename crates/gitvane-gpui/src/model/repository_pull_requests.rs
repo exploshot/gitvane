@@ -71,6 +71,7 @@ pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
         NotLinkedReason::UnconnectedAccount => copy::REPO_PR_NOT_LINKED_ACCOUNT,
         NotLinkedReason::UnverifiedCandidate => copy::REPO_PR_NOT_LINKED_UNVERIFIED,
         NotLinkedReason::SignInRequired => copy::REPO_PR_NOT_LINKED_SIGN_IN,
+        NotLinkedReason::CredentialStoreUnavailable => copy::REPO_PR_NOT_LINKED_CREDENTIAL_STORE,
     }
 }
 
@@ -244,9 +245,10 @@ pub enum PullRequestStateFilter {
     Open,
     Closed,
     Merged,
+    All,
 }
 
-pub const STATE_FILTER_COUNT: usize = 3;
+pub const STATE_FILTER_COUNT: usize = 4;
 
 pub type StateCounts = [Option<String>; STATE_FILTER_COUNT];
 
@@ -255,25 +257,32 @@ const NO_COUNT: Option<String> = None;
 pub const NO_COUNTS: StateCounts = [NO_COUNT; STATE_FILTER_COUNT];
 
 impl PullRequestStateFilter {
-    pub const ORDERED: [Self; STATE_FILTER_COUNT] = [Self::Open, Self::Closed, Self::Merged];
+    pub const ORDERED: [Self; STATE_FILTER_COUNT] =
+        [Self::Open, Self::Closed, Self::Merged, Self::All];
+    pub const PROVIDER_STATES: [Self; 3] = [Self::Open, Self::Closed, Self::Merged];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Open => copy::REPO_PR_STATE_OPEN,
             Self::Closed => copy::REPO_PR_STATE_CLOSED,
             Self::Merged => copy::REPO_PR_STATE_MERGED,
+            Self::All => copy::REPO_PR_STATE_ALL,
         }
     }
 
     pub fn empty_detail(self) -> String {
-        copy::repo_pr_empty(self.label())
+        match self {
+            Self::All => copy::REPO_PR_EMPTY_ALL.to_owned(),
+            _ => copy::repo_pr_empty(self.label()),
+        }
     }
 
-    pub fn query_state(self) -> PrQueryState {
+    pub fn query_state(self) -> Option<PrQueryState> {
         match self {
-            Self::Open => PrQueryState::Open,
-            Self::Closed => PrQueryState::Closed,
-            Self::Merged => PrQueryState::Merged,
+            Self::Open => Some(PrQueryState::Open),
+            Self::Closed => Some(PrQueryState::Closed),
+            Self::Merged => Some(PrQueryState::Merged),
+            Self::All => None,
         }
     }
 }
@@ -308,7 +317,10 @@ fn freshness_view(freshness: &PrCacheFreshness) -> FreshnessView {
         PrCacheFreshness::Fresh { fetched_at } => (None, Some(*fetched_at)),
         PrCacheFreshness::Stale {
             fetched_at,
-            reason: PrStaleReason::RefreshInProgress | PrStaleReason::RefreshStalled,
+            reason:
+                PrStaleReason::RefreshInProgress
+                | PrStaleReason::RefreshStalled
+                | PrStaleReason::Expired,
         } => (Some(SyncIndicator::Stale), *fetched_at),
         PrCacheFreshness::Stale { fetched_at, .. } => (Some(SyncIndicator::Failed), *fetched_at),
         PrCacheFreshness::Offline => (Some(SyncIndicator::Failed), None),
@@ -321,7 +333,6 @@ pub struct LinkedView {
     pub rows: Vec<PullRequestRowView>,
     pub freshness: FreshnessView,
     pub stale_remote: Option<String>,
-    pub truncated: bool,
     pub loading: bool,
     pub page: u32,
     pub has_more: bool,
@@ -435,6 +446,7 @@ pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
     match freshness {
         PrCacheFreshness::Fresh { .. } => false,
         PrCacheFreshness::Offline => true,
+        PrCacheFreshness::Stale { reason: PrStaleReason::Expired, .. } => true,
         PrCacheFreshness::Stale { fetched_at, reason } => {
             fetched_at.is_none() && *reason != PrStaleReason::RefreshInProgress
         }
@@ -691,7 +703,6 @@ impl RepositoryPullRequestsModel {
                     rows: Vec::new(),
                     freshness: view.freshness.clone(),
                     stale_remote: view.stale_remote.clone(),
-                    truncated: false,
                     loading: true,
                     page: 0,
                     has_more: false,
@@ -1234,7 +1245,6 @@ impl RepositoryPullRequestsModel {
             rows,
             freshness: freshness_view(&linked.page.freshness),
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
-            truncated: linked.page.truncated,
             loading: false,
             page: linked.page.page,
             has_more: has_more(&linked.page),
@@ -1387,7 +1397,6 @@ impl RepositoryPullRequestsModel {
         view.rows.extend(rows);
         view.page = page.page;
         view.has_more = has_more(page);
-        view.truncated |= page.truncated;
         self.refresh_counts();
         self.refresh_matched_count();
         Ok(())

@@ -40,6 +40,7 @@ pub fn provider_map_output(
     )
 }
 
+const LOGIN_EMAIL_UNREADABLE: &str = "login email unreadable";
 const TOKEN_ENV_MISSING: &str = "provider token environment variable is unavailable";
 const TRUSTED_ROOT_OPERATION: &str = "read_provider_trusted_root";
 const TRUSTED_ROOT_TOO_LARGE: &str = "provider trusted root exceeds its size limit";
@@ -218,7 +219,19 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 .accounts
                 .iter()
                 .map(|account| {
-                    format!("{}  {}  {:?}\n", account.id, account.label, account.availability)
+                    let email = match &account.login_email {
+                        shared_types::account_registry::LoginEmail::Known(email) => {
+                            format!("  {email}")
+                        }
+                        shared_types::account_registry::LoginEmail::Unreadable => {
+                            format!("  {LOGIN_EMAIL_UNREADABLE}")
+                        }
+                        shared_types::account_registry::LoginEmail::Absent => String::new(),
+                    };
+                    format!(
+                        "{}  {}  {:?}{}\n",
+                        account.id, account.label, account.availability, email
+                    )
                 })
                 .collect::<String>();
             Output::new("account.model.list", &snapshot, text)

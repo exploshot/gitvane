@@ -5,8 +5,9 @@ use std::{
     path::{Path, PathBuf},
     process,
 };
+use test_support::{configure_identity, signature};
 
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{RebaseAction, RebasePause, RebasePlan};
 
@@ -15,8 +16,6 @@ const REFLOG_MESSAGE_FIELD: &str = "reflog_message";
 const SOURCE_BRANCH_FIELD: &str = "source_branch";
 const LEGACY_REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
 const REBASE_FINISH_REFLOG: &str = "rebase (finish): apply sequencer result";
-const USER_NAME_KEY: &str = "user.name";
-const USER_EMAIL_KEY: &str = "user.email";
 const COMMITTER_NAME: &str = "Test Author";
 const COMMITTER_EMAIL: &str = "author@example.test";
 const EXPECTED_LINEAR_STEP_COUNT: usize = 4;
@@ -63,10 +62,6 @@ fn scratch_repo_path(name: &str) -> PathBuf {
     path
 }
 
-fn signature() -> Signature<'static> {
-    Signature::now("Test Author", "author@example.test").expect("signature must be constructible")
-}
-
 fn write_file(path: &Path, name: &str, contents: &str) {
     std::fs::write(path.join(name), contents).expect("fixture file must be writable");
 }
@@ -82,7 +77,7 @@ fn commit(repository: &Repository, message: &str, parent: Option<Oid>) -> Oid {
     let mut index = repository.index().expect("index must be readable");
     let tree_oid = index.write_tree().expect("fixture tree must be writable");
     let tree = repository.find_tree(tree_oid).expect("fixture tree must be findable");
-    let signature = signature();
+    let signature = signature(COMMITTER_NAME, COMMITTER_EMAIL);
     let parent_commit = parent.map(|oid| repository.find_commit(oid).expect("parent must exist"));
     let parent_refs = parent_commit.iter().collect::<Vec<_>>();
     repository
@@ -95,7 +90,7 @@ fn linear_fixture(name: &str) -> Fixture {
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("fixture directory must be creatable");
     let repository = Repository::init(&path).expect("fixture repository must initialize");
-    configure_committer(&repository);
+    configure_identity(&repository, COMMITTER_NAME, COMMITTER_EMAIL);
 
     write_file(&path, "file.txt", "base\n");
     let base = commit(&repository, "base", None);
@@ -731,7 +726,7 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
     let fixture = linear_fixture("merge-rejection");
     let first = fixture.repository.find_commit(fixture.first).unwrap();
     let main = fixture.repository.find_commit(fixture.head).unwrap();
-    let signature = signature();
+    let signature = signature(COMMITTER_NAME, COMMITTER_EMAIL);
     let side = fixture
         .repository
         .commit(None, &signature, &signature, "side", &first.tree().unwrap(), &[&first])
@@ -783,7 +778,7 @@ fn rebase_availability_reports_merge_commits_in_range() {
     let fixture = linear_fixture("availability-merge");
     let first = fixture.repository.find_commit(fixture.first).unwrap();
     let main = fixture.repository.find_commit(fixture.head).unwrap();
-    let signature = signature();
+    let signature = signature(COMMITTER_NAME, COMMITTER_EMAIL);
     let side = fixture
         .repository
         .commit(None, &signature, &signature, "side", &first.tree().unwrap(), &[&first])
@@ -816,10 +811,4 @@ fn rebase_availability_reports_merge_commits_in_range() {
         git_engine::build_rebase_plan(fixture_path(&fixture), &base, &merge_oid).unwrap_err();
     assert!(matches!(build_error, Error::RebaseRangeContainsMerge { merge_oid: reported }
         if reported == merge_oid));
-}
-
-fn configure_committer(repository: &Repository) {
-    let mut config = repository.config().unwrap();
-    config.set_str(USER_NAME_KEY, COMMITTER_NAME).unwrap();
-    config.set_str(USER_EMAIL_KEY, COMMITTER_EMAIL).unwrap();
 }

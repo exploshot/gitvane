@@ -6,7 +6,7 @@ use shared_errors::{
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+    DEFAULT_ACCOUNT_CONCURRENCY_CAP, LoginEmail,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -109,6 +109,7 @@ pub struct ModelProviderAccount {
     pub cooling: Option<ModelProviderCooling>,
     pub availability: ModelProviderAvailability,
     pub login_command: Option<String>,
+    pub login_email: LoginEmail,
 }
 
 #[derive(Serialize)]
@@ -400,15 +401,19 @@ fn account_view(
             ModelProviderCooling { until_ms: at.value(), estimated: true }
         }
     });
+    let mut login_email = LoginEmail::Absent;
     let mut availability = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
-            match agents::vendor_auth_probe(
+            match agents::vendor_sign_in(
                 profile.tool,
                 profile_root,
                 &profile_root.join(profile.directory_name()),
             ) {
-                Ok(true) => ModelProviderAvailability::SignedIn,
-                Ok(false) => ModelProviderAvailability::SignedOut,
+                Ok(sign_in) if sign_in.signed_in => {
+                    login_email = sign_in.email;
+                    ModelProviderAvailability::SignedIn
+                }
+                Ok(_) => ModelProviderAvailability::SignedOut,
                 Err(_) => ModelProviderAvailability::Unavailable,
             }
         }
@@ -451,6 +456,7 @@ fn account_view(
         cooling,
         availability,
         login_command,
+        login_email,
     })
 }
 
@@ -832,23 +838,38 @@ fn local_callback(url: &url::Url, path: &str) -> bool {
     redirect == format!("{LOCAL_CALLBACK_ORIGIN}{port}{path}")
 }
 
-pub fn printed_login_url(output: &str) -> Option<String> {
-    output.split_whitespace().find_map(|word| {
-        let raw = word.trim_matches(|character: char| {
-            matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';')
-        });
-        allowed_login_url(raw).then(|| raw.to_owned())
-    })
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginOutput {
+    Open(String),
+    Untrusted,
+    Pending,
 }
 
-fn printed_untrusted_url(tool: AccountToolKind, output: &str) -> bool {
-    output.split_whitespace().any(|word| {
+pub fn classify_login_output(tool: AccountToolKind, output: &str) -> LoginOutput {
+    let mut untrusted = false;
+    for word in output.split_whitespace() {
         let raw = word.trim_matches(|character: char| {
             matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';')
         });
-        (raw.starts_with("https://") || raw.starts_with("http://"))
-            && !automatic_login_url(tool, raw)
-    })
+        if automatic_login_url(tool, raw) {
+            return LoginOutput::Open(raw.to_owned());
+        }
+        untrusted |= (raw.starts_with("https://") || raw.starts_with("http://"))
+            && !loopback_login_server(raw);
+    }
+    if untrusted { LoginOutput::Untrusted } else { LoginOutput::Pending }
+}
+
+fn loopback_login_server(raw: &str) -> bool {
+    raw.strip_prefix(LOCAL_CALLBACK_ORIGIN)
+        .is_some_and(|port| port.trim_end_matches('.').parse::<u16>().is_ok())
+}
+
+fn set_terminal_fallback(account_id: &str, value: bool) -> Result<()> {
+    let mut jobs = login_lock()?;
+    let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
+    job.status.terminal_fallback = value;
+    Ok(())
 }
 
 fn next_account_id() -> Result<AccountId> {
@@ -1118,18 +1139,14 @@ async fn run_login(
                             opened = true;
                             if fallback {
                                 fallback = false;
-                                let mut jobs = login_lock()?;
-                                let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
-                                job.status.terminal_fallback = false;
+                                set_terminal_fallback(account_id, false)?;
                             }
                             tokio::task::spawn_blocking(move || open::that(url)).await
                                 .map_err(|_| login_error())?.map_err(|_| login_error())?;
                         }
                     } else if !opened {
                         fallback = true;
-                        let mut jobs = login_lock()?;
-                        let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
-                        job.status.terminal_fallback = true;
+                        set_terminal_fallback(account_id, true)?;
                     }
                 }
             }
@@ -1150,17 +1167,23 @@ async fn run_login(
                     if captured.len() < LOGIN_OUTPUT_LIMIT {
                         let remaining = LOGIN_OUTPUT_LIMIT - captured.len();
                         captured.push_str(&String::from_utf8_lossy(&chunk[..chunk.len().min(remaining)]));
-                        if !opened && !fallback && printed_untrusted_url(tool, &captured) {
-                            fallback = true;
-                            let mut jobs = login_lock()?;
-                            let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
-                            job.status.terminal_fallback = true;
-                        }
-                        if !opened && let Some(url) = printed_login_url(&captured)
-                            && automatic_login_url(tool, &url) {
-                            opened = true;
-                            tokio::task::spawn_blocking(move || open::that(url)).await
-                                .map_err(|_| login_error())?.map_err(|_| login_error())?;
+                        if !opened {
+                            match classify_login_output(tool, &captured) {
+                                LoginOutput::Open(url) => {
+                                    opened = true;
+                                    if fallback {
+                                        fallback = false;
+                                        set_terminal_fallback(account_id, false)?;
+                                    }
+                                    tokio::task::spawn_blocking(move || open::that(url)).await
+                                        .map_err(|_| login_error())?.map_err(|_| login_error())?;
+                                }
+                                LoginOutput::Untrusted if !fallback => {
+                                    fallback = true;
+                                    set_terminal_fallback(account_id, true)?;
+                                }
+                                LoginOutput::Untrusted | LoginOutput::Pending => {}
+                            }
                         }
                     }
                 } else {

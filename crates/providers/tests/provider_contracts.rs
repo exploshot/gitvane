@@ -4054,3 +4054,82 @@ fn gitlab_assess_refuses_only_a_release_below_the_minimum() {
     });
     assert!(matches!(below, Err(Error::ProviderVersionBelowMinimum { .. })));
 }
+
+#[tokio::test]
+async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credentials() {
+    use providers::github_blob::BlobImage;
+
+    let invalid = [
+        "https://github.com.invalid/group/project/blob/main/file.png",
+        "https://github.com@other.example/group/project/blob/main/file.png",
+        "https://github.com/group/project/blob/main/%2e%2e/secret.png",
+        "https://github.com/group/project/blob/main/a%2F..%2Fsecret.png",
+        "https://github.com/group/project/blob/main/%5cfile.png",
+        "https://github.com/group/project/tree/main/file.png",
+        "https://github.com/group/project/blob/main",
+        "http://github.com/group/project/blob/main/file.png",
+    ];
+    assert_eq!(invalid.len(), 8);
+    for url in invalid {
+        assert!(BlobImage::parse(url, None).is_none(), "{url}");
+    }
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let repository = identity(&scope);
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(3, 2).write_to(&mut buffer, image::ImageFormat::Png).unwrap();
+    let png = buffer.into_inner();
+    let image_response = || {
+        Ok(HttpResponse { status: StatusCode::OK, headers: HeaderMap::new(), body: png.clone() })
+    };
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        image_response(),
+        image_response(),
+        response_with(StatusCode::FOUND, &[("location", "https://external.example/file.png")]),
+        response(json!({"error":"not an image"})),
+    ]);
+    let github = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert_eq!(
+        BlobImage::parse("https://github.com/group/project/blob/release%2Fv1/p.png", Some("main"))
+            .expect("encoded slash in ref"),
+        BlobImage::parse(
+            "https://github.com/group/project/blob/release/v1/p.png",
+            Some("release/v1")
+        )
+        .expect("known head branch")
+    );
+    assert_ne!(
+        BlobImage::parse("https://github.com/group/project/blob/release%2Fv1/p.png", None),
+        BlobImage::parse("https://github.com/group/project/blob/release/v1/p.png", None)
+    );
+    let private = BlobImage::parse(
+        "https://github.com/Group/project/blob/feature/one/docs/my%20screen.png?raw=1#view",
+        Some("feature/one"),
+    )
+    .unwrap();
+    let public =
+        BlobImage::parse("https://github.com/other/assets/blob/main/logo.png?token=redacted", None)
+            .unwrap();
+    for source in [&private, &public] {
+        let bytes = github.description_image(&repository, source).await.unwrap();
+        let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();
+        assert_eq!((image.width(), image.height()), (3, 2));
+    }
+    assert!(github.description_image(&repository, &public).await.is_err());
+    assert!(github.description_image(&repository, &public).await.is_err());
+    transport.assert_exhausted(5);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(
+        requests[1].url().as_str(),
+        "https://api.github.com/repositories/42/contents/docs/my%20screen.png?ref=feature%2Fone"
+    );
+    assert_eq!(requests[1].headers()["accept"], "application/vnd.github.raw+json");
+    assert!(requests[1].headers().contains_key("authorization"));
+    for request in &requests[2..] {
+        assert_eq!(
+            request.url().as_str(),
+            "https://raw.githubusercontent.com/other/assets/main/logo.png"
+        );
+        assert!(!request.headers().contains_key("authorization"));
+    }
+}

@@ -84,23 +84,18 @@ pub fn body_block(verdict: ReviewVerdict, body: &str) -> Option<&'static str> {
 pub struct ReviewForm {
     verdict: Option<ReviewVerdict>,
     body: String,
-    submitting: bool,
     summary_optional: bool,
 }
 
 impl ReviewForm {
     pub fn open(&mut self, verdict: ReviewVerdict) {
-        if !self.submitting {
-            self.verdict = Some(verdict);
-            self.body.clear();
-        }
+        self.verdict = Some(verdict);
+        self.body.clear();
     }
 
     pub fn close(&mut self) {
-        if !self.submitting {
-            self.verdict = None;
-            self.body.clear();
-        }
+        self.verdict = None;
+        self.body.clear();
     }
 
     pub fn verdict(&self) -> Option<ReviewVerdict> {
@@ -109,10 +104,6 @@ impl ReviewForm {
 
     pub fn body(&self) -> &str {
         &self.body
-    }
-
-    pub fn submitting(&self) -> bool {
-        self.submitting
     }
 
     pub fn set_body(&mut self, body: String) {
@@ -135,22 +126,12 @@ impl ReviewForm {
         if self.verdict.is_none() {
             return Err(refused(copy::REVIEW_VERDICT_REQUIRED));
         }
-        if self.submitting {
-            return Err(refused(copy::REVIEW_SUBMIT_IN_PROGRESS));
-        }
         if let Some(reason) = self.block() {
             return Err(refused(reason));
         }
-        self.submitting = true;
-        Ok(self.body.clone())
-    }
-
-    pub fn finish_submit(&mut self, confirmed: bool) {
-        self.submitting = false;
-        if confirmed {
-            self.verdict = None;
-            self.body.clear();
-        }
+        let body = std::mem::take(&mut self.body);
+        self.verdict = None;
+        Ok(body)
     }
 }
 

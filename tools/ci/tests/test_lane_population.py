@@ -19,8 +19,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
-AARCH64_LINUX_AGENT_TEST_COUNT = 582
-AARCH64_LINUX_AGENT_NAME_DIGEST = '86e143f43203de09f8a140025b6ad0a277889fb0657682c83edc79855f9acb84'
+AARCH64_LINUX_AGENT_TEST_COUNT = 585
+AARCH64_LINUX_AGENT_NAME_DIGEST = 'f4099a120020f1f27f282dfc6c4ba92d9e0a1c7d765e4d7052edc6f6faa88ae5'
 
 
 def has_elapsed_upper_bound(body, parser):
@@ -236,6 +236,38 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertEqual(len(found), len(set(found)))
         self.assertEqual(set(found) - pinned, set())
 
+    def test_repin_check_fails_on_a_stale_aarch64_lane_pin(self):
+        repin = repin_module()
+        source = MODULE_PATH.read_text()
+        stale = re.sub(r"(AARCH64_LINUX_CONSOLIDATED_TESTS = \{[^}]*?: )\d+",
+                       r"\g<1>1", source)
+        self.assertNotEqual(stale, source)
+        with tempfile.TemporaryDirectory() as directory:
+            lane_copy = Path(directory) / 'lane_population.py'
+            lane_copy.write_text(stale)
+            with mock.patch.object(repin, 'LANE_PATH', lane_copy):
+                updated = repin.updated_files(module)[lane_copy]
+        self.assertNotEqual(updated, stale)
+        self.assertEqual(
+            repin.assignment_value(updated, 'AARCH64_LINUX_CONSOLIDATED_TESTS'),
+            module.AARCH64_LINUX_CONSOLIDATED_TESTS)
+
+    def test_repin_check_fails_on_a_stale_aarch64_lane_digest(self):
+        repin = repin_module()
+        source = MODULE_PATH.read_text()
+        stale = re.sub(r"(AARCH64_LINUX_NAME_DIGESTS = \{[^}]*?: ')[0-9a-f]+",
+                       r"\g<1>" + '0' * 64, source)
+        self.assertNotEqual(stale, source)
+        with tempfile.TemporaryDirectory() as directory:
+            lane_copy = Path(directory) / 'lane_population.py'
+            lane_copy.write_text(stale)
+            with mock.patch.object(repin, 'LANE_PATH', lane_copy):
+                updated = repin.updated_files(module)[lane_copy]
+        self.assertNotEqual(updated, stale)
+        self.assertEqual(
+            repin.assignment_value(updated, 'AARCH64_LINUX_NAME_DIGESTS'),
+            module.AARCH64_LINUX_NAME_DIGESTS)
+
     def test_workspace_runtime_pins_match_repin_population(self):
         repin_path = MODULE_PATH.with_name('repin.py')
         spec = importlib.util.spec_from_file_location('repin_for_workspace_runtime', repin_path)
@@ -243,7 +275,7 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertIsNotNone(spec.loader)
         repin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(repin)
-        consolidated, _, _, feature, macos_feature, digests, macos_digests, _, _, _, _ = repin.populate(module)
+        consolidated, _, _, feature, macos_feature, digests, macos_digests, _, _, _, _ = repin.populate(module, repin.run_names(module))
         self.assertGreater(consolidated['workspace-runtime'][1], 0)
         self.assertGreater(feature[3], 0)
         self.assertGreater(macos_feature[('workspace-runtime', 'lease-test-support')], 0)
@@ -507,18 +539,69 @@ pub(crate) fn conditional() {}
         identities.update(f'{package}/{target}' for package, target, _ in module.ADDITIONAL_TESTS)
         identities.add(f'{package}+{features}')
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
-        with mock.patch.object(module, 'assert_discovered') as discovered:
-            module.consolidated()
-        self.assertEqual(discovered.call_count, len(module.CONSOLIDATED_TESTS) + len(module.FILTERED_TESTS) + len(module.ADDITIONAL_TESTS) + 1)
+        requests = module.consolidated_requests()
+        self.assertEqual(len(requests), len(module.CONSOLIDATED_TESTS) + len(module.FILTERED_TESTS) + len(module.ADDITIONAL_TESTS))
+        groups = module.listing_groups(requests)
+        self.assertEqual(set(groups), {package for package, _, _, _ in requests})
+        listed = [(package, target) for package, targets in groups.items() for target in targets]
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual(set(listed), {(package, target) for package, target, _, _ in requests})
+        with mock.patch.object(module, 'cargo', return_value=''):
+            with self.assertRaisesRegex(ValueError, 'listed test binaries differ'):
+                module.group_listings('agents', groups['agents'])
         self.assertEqual(
-            discovered.call_args_list[0].args,
-            ('agent-mcp', *module.CONSOLIDATED_TESTS['agent-mcp']),
+            module.expected_discovered.__code__.co_varnames[:module.expected_discovered.__code__.co_argcount],
+            ('package', 'target', 'expected', 'features', 'skip'),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(
             code.co_varnames[:code.co_argcount],
             ('package', 'target', 'expected', 'features', 'skip', 'launcher'),
         )
+
+    def test_consolidated_lists_each_package_in_one_isolated_cargo_call(self):
+        requests = module.consolidated_requests()
+        groups = module.listing_groups(requests)
+        calls = []
+
+        def listing(arguments, launcher=None):
+            calls.append(arguments)
+            wanted = [arguments[index + 1] for index, argument in enumerate(arguments) if argument == '--test']
+            return ''.join(
+                f'     Running tests/{target}.rs (target/debug/deps/{target}-0123456789abcdef)\n'
+                f'{target}::one: test\n{target}::two: test\n\n2 tests, 0 benchmarks\n'
+                for target in wanted
+            )
+
+        with mock.patch.object(module, 'cargo', side_effect=listing):
+            with mock.patch.object(module, 'check_listing') as checked:
+                with mock.patch.object(module, 'assert_discovered') as feature:
+                    module.consolidated()
+        self.assertEqual(len(calls), len(groups))
+        self.assertEqual(checked.call_count, len(requests))
+        feature.assert_called_once()
+        for arguments in calls:
+            self.assertEqual(arguments.count('--list'), 1)
+            self.assertEqual(arguments.count('-p'), 1)
+            self.assertNotIn('--skip', arguments)
+        skipped = [call for call in checked.call_args_list if call.args[5] is not None]
+        self.assertEqual(len(skipped), len(module.FILTERED_TESTS))
+
+    def test_a_missing_or_unexpected_listed_binary_fails_loudly(self):
+        targets = ['alpha', 'beta']
+        only_alpha = '     Running tests/alpha.rs (target/debug/deps/alpha-0123456789abcdef)\na::t: test\n\n1 test, 0 benchmarks\n'
+        with mock.patch.object(module, 'cargo', return_value=only_alpha):
+            with self.assertRaisesRegex(ValueError, "missing \\['beta'\\]"):
+                module.group_listings('sample', targets)
+        twice = only_alpha + only_alpha
+        with self.assertRaisesRegex(ValueError, 'more than one test binary'):
+            module.listing_sections(twice)
+
+    def test_skip_filters_names_like_libtest_and_recounts(self):
+        listing = 'a::keep: test\nb::drop_me: test\n\n2 tests, 0 benchmarks\n'
+        filtered = module.skipped_listing(listing, 'drop_me')
+        self.assertEqual(module.DISCOVERED_TEST.findall(filtered), ['a::keep'])
+        self.assertEqual(module.DISCOVERED_SUMMARY.findall(filtered), [('1', '0')])
 
     def test_shared_errors_and_providers_inventories_match_sources(self):
         root = Path(__file__).resolve().parents[3]

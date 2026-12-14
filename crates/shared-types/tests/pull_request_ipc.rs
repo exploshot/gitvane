@@ -291,6 +291,7 @@ fn stale_reason_wire_value(reason: PrStaleReason) -> &'static str {
     match reason {
         PrStaleReason::RefreshInProgress => "refreshInProgress",
         PrStaleReason::RefreshStalled => "refreshStalled",
+        PrStaleReason::Expired => "expired",
         PrStaleReason::Authentication => "authentication",
         PrStaleReason::RateLimited => "rateLimited",
         PrStaleReason::Provider => "provider",
@@ -304,13 +305,14 @@ fn every_stale_reason_variant_serializes_distinctly() {
     let variants = [
         PrStaleReason::RefreshInProgress,
         PrStaleReason::RefreshStalled,
+        PrStaleReason::Expired,
         PrStaleReason::Authentication,
         PrStaleReason::RateLimited,
         PrStaleReason::Provider,
         PrStaleReason::InvalidPage,
         PrStaleReason::PageCap,
     ];
-    const EXPECTED_VARIANT_COUNT: usize = 7;
+    const EXPECTED_VARIANT_COUNT: usize = 8;
     assert_eq!(variants.len(), EXPECTED_VARIANT_COUNT);
 
     let mut distinct_serialized = HashSet::new();

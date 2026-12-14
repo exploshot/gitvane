@@ -126,6 +126,8 @@ mod merge_recovery;
 mod multiplan;
 #[path = "../parity_1859.rs"]
 mod parity_1859;
+#[path = "../pr_cache.rs"]
+mod pr_cache;
 #[path = "../pr_inbox.rs"]
 mod pr_inbox;
 #[path = "../pr_parity.rs"]

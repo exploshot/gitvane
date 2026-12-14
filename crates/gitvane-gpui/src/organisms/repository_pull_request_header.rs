@@ -66,13 +66,15 @@ fn menu(facet: Option<PrFacet>) -> MenuActions<RepositoryPullRequestsAction> {
 }
 
 pub(crate) fn states<A: Clone + 'static>(
+    options: &[PullRequestStateFilter],
     active: PullRequestStateFilter,
     counts: &[Option<String>],
     on_action: &ActionHandler<A>,
     select: impl Fn(PullRequestStateFilter) -> A,
 ) -> Vec<Segment> {
-    PullRequestStateFilter::ORDERED
-        .into_iter()
+    options
+        .iter()
+        .copied()
         .enumerate()
         .map(|(index, option)| Segment {
             id: repo_pr_state_id(index),
@@ -204,44 +206,40 @@ fn overflow(
     model: &RepositoryPullRequestsModel,
     on_action: &Handler,
 ) -> HeaderOverflow<RepositoryPullRequestsAction> {
-    let marked = (!model.marked().is_empty()).then(|| OverflowItem {
-        id: SharedString::from(REPO_PR_TAKE_MARKED_OFFLINE_ID),
-        label: SharedString::from(copy::PR_TAKE_MARKED_OFFLINE),
-        selected: None,
-        on_click: Box::new(action_click(
-            on_action,
+    let item = |id: &'static str, label: &'static str, action: RepositoryPullRequestsAction| {
+        OverflowItem {
+            id: SharedString::from(id),
+            label: SharedString::from(label),
+            selected: None,
+            on_click: Box::new(action_click(on_action, action)),
+        }
+    };
+    let marked = (!model.marked().is_empty()).then(|| {
+        item(
+            REPO_PR_TAKE_MARKED_OFFLINE_ID,
+            copy::PR_TAKE_MARKED_OFFLINE,
             RepositoryPullRequestsAction::TakeMarkedOffline,
-        )),
+        )
     });
-    let repository = model.repository().is_some().then(|| OverflowItem {
-        id: SharedString::from(REPO_PR_TAKE_REPOSITORY_OFFLINE_ID),
-        label: SharedString::from(copy::PR_TAKE_REPOSITORY_OFFLINE),
-        selected: None,
-        on_click: Box::new(action_click(
-            on_action,
+    let repository = model.repository().is_some().then(|| {
+        item(
+            REPO_PR_TAKE_REPOSITORY_OFFLINE_ID,
+            copy::PR_TAKE_REPOSITORY_OFFLINE,
             RepositoryPullRequestsAction::TakeRepositoryOffline,
-        )),
+        )
     });
     HeaderOverflow {
         items: vec![
-            OverflowItem {
-                id: SharedString::from(REPO_PR_VIEW_SAVE_ID),
-                label: SharedString::from(copy::PR_VIEW_SAVE),
-                selected: None,
-                on_click: Box::new(action_click(
-                    on_action,
-                    RepositoryPullRequestsAction::StartViewNaming,
-                )),
-            },
-            OverflowItem {
-                id: SharedString::from(REPO_PR_PLAN_STACK_ID),
-                label: SharedString::from(copy::STACK_ACTION_PLAN),
-                selected: None,
-                on_click: Box::new(action_click(
-                    on_action,
-                    RepositoryPullRequestsAction::PlanStack,
-                )),
-            },
+            item(
+                REPO_PR_VIEW_SAVE_ID,
+                copy::PR_VIEW_SAVE,
+                RepositoryPullRequestsAction::StartViewNaming,
+            ),
+            item(
+                REPO_PR_PLAN_STACK_ID,
+                copy::STACK_ACTION_PLAN,
+                RepositoryPullRequestsAction::PlanStack,
+            ),
         ]
         .into_iter()
         .chain(marked)
@@ -314,6 +312,7 @@ pub fn repository_pull_request_header(
                 actions: menu(Some(PrFacet::Scope)),
             },
             states: Some(states(
+                &PullRequestStateFilter::ORDERED,
                 model.filter().state,
                 counts,
                 on_action,

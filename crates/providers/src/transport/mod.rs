@@ -42,9 +42,10 @@ use crate::contract::{
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
 };
 use crate::github_graphql::{
-    PullRequestInboxPage, PullRequestSyncPage, ReadQuery, pull_request_hover_review,
-    pull_request_inbox_page, pull_request_inbox_probe, pull_request_review_threads,
-    pull_request_sync_page, pull_request_sync_probe, pull_request_timeline, review_thread_comments,
+    PullRequestInboxPage, PullRequestSyncPage, ReadQuery, pull_request_conversation_probe,
+    pull_request_hover_review, pull_request_inbox_page, pull_request_inbox_probe,
+    pull_request_review_threads, pull_request_sync_page, pull_request_sync_probe,
+    pull_request_timeline, review_thread_comments,
 };
 use crate::wire::invalid;
 use backoff::{
@@ -87,6 +88,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 const USER_AGENT_VALUE: &str = "GitVane/0.1";
 const JSON_CONTENT_TYPE: &str = "application/json";
+const GITHUB_RAW_ACCEPT: &str = "application/vnd.github.raw+json";
+const GITHUB_PUBLIC_RAW: &str = "https://raw.githubusercontent.com/";
+const GITHUB_IMAGE_UNAVAILABLE: &str = "GitHub image unavailable";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
 pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 2;
@@ -378,6 +382,29 @@ impl GitHubPullRequestTimelineRequest {
             number: i64::from(self.number),
             limit: to_graphql_int(limit)?,
         })
+    }
+
+    pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
+        Ok(Self {
+            repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
+            number: crate::contract::sync::checked_pr_number(number)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubConversationProbeRequest {
+    repository: GitHubSyncRequest,
+    number: u32,
+}
+
+impl GitHubConversationProbeRequest {
+    pub(crate) fn variables(&self) -> pull_request_conversation_probe::Variables {
+        pull_request_conversation_probe::Variables {
+            owner: self.repository.owner().to_owned(),
+            name: self.repository.name().to_owned(),
+            number: i64::from(self.number),
+        }
     }
 
     pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
@@ -995,7 +1022,7 @@ impl ApiClient {
         let exchange = self.conditional_exchange(&url, &key, sent.as_ref(), true).await?;
         let (response, poll_interval) = match exchange {
             ConditionalExchange::Unavailable(_) => return Ok(ConditionalOutcome::Unavailable),
-            ConditionalExchange::NotModified { poll_interval } => {
+            ConditionalExchange::NotModified { poll_interval, .. } => {
                 return Ok(ConditionalOutcome::NotModified { poll_interval });
             }
             ConditionalExchange::Modified { response, poll_interval } => (response, poll_interval),
@@ -1036,10 +1063,16 @@ impl ApiClient {
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if validator.is_none() && self.is_github_file_route(segments) {
             let page = self.github_file_page(&endpoint, &url, visited_pages).await?;
-            return Ok(ConditionalFetch::Fresh { value: page, validator: None });
+            return Ok(ConditionalFetch::Fresh { value: page, validator: None, server_at: None });
         }
-        self.supplied_exchange(&url, validator).await?.try_map(|response| {
+        let fetched = self.supplied_exchange(&url, validator).await?.try_map(|response| {
             self.page_from_response(&endpoint, &url, &response, None, visited_pages)
+        })?;
+        Ok(match fetched {
+            ConditionalFetch::Fresh { value, server_at, .. } if value.next.is_some() => {
+                ConditionalFetch::Fresh { value, validator: None, server_at }
+            }
+            other => other,
         })
     }
 
@@ -1051,7 +1084,9 @@ impl ApiClient {
         let key = RequestKey::for_url(url)?;
         let sent = validator.map(CachedValidator::from_etag).transpose()?;
         match self.conditional_exchange(url, &key, sent.as_ref(), false).await? {
-            ConditionalExchange::NotModified { .. } => Ok(ConditionalFetch::NotModified),
+            ConditionalExchange::NotModified { server_at, .. } => {
+                Ok(ConditionalFetch::NotModified { server_at })
+            }
             ConditionalExchange::Unavailable(response) => {
                 self.check_status(url, &response)?;
                 Err(invalid(UNAVAILABLE_CONDITIONAL_ENDPOINT))
@@ -1066,7 +1101,8 @@ impl ApiClient {
                 )?;
                 let validator =
                     captured.stored().and_then(|record| record.etag()).map(str::to_owned);
-                Ok(ConditionalFetch::Fresh { value: response, validator })
+                let server_at = headers::server_date_seconds(&response.headers)?;
+                Ok(ConditionalFetch::Fresh { value: response, validator, server_at })
             }
         }
     }
@@ -1093,7 +1129,8 @@ impl ApiClient {
             if cached && !self.validators.holds(key, validator)? {
                 return Err(invalid(STALE_NOT_MODIFIED));
             }
-            return Ok(ConditionalExchange::NotModified { poll_interval });
+            let server_at = headers::server_date_seconds(&response.headers)?;
+            return Ok(ConditionalExchange::NotModified { poll_interval, server_at });
         }
         Ok(ConditionalExchange::Modified { response, poll_interval })
     }
@@ -1276,8 +1313,12 @@ impl ApiClient {
         self.get_with_query(segments, &[]).await
     }
 
-    pub async fn get_with_server_date(&self, segments: &[&str]) -> Result<(Value, Option<i64>)> {
-        let url = self.credential.origin().resolve(segments, &[])?;
+    pub async fn get_with_server_date(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<(Value, Option<i64>)> {
+        let url = self.credential.origin().resolve(segments, query)?;
         let response = self.request(Method::GET, url.clone(), None).await?;
         self.check_status(&url, &response)?;
         let server_seconds = headers::server_date_seconds(&response.headers)?;
@@ -1349,6 +1390,27 @@ impl ApiClient {
             });
         }
         Ok(())
+    }
+
+    pub(crate) async fn github_file(&self, segments: &[&str], reference: &str) -> Result<Vec<u8>> {
+        let url = self.credential.origin().resolve(segments, &[("ref", reference.to_owned())])?;
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT, HeaderValue::from_static(GITHUB_RAW_ACCEPT));
+        let response = self
+            .attempt_response(Method::GET, url.clone(), None, &headers, BodyExpectation::Opaque)
+            .await?;
+        self.check_status(&url, &response)?;
+        Ok(response.body)
+    }
+
+    pub(crate) async fn public_github_file(&self, segments: &[&str]) -> Result<Vec<u8>> {
+        let url = origin::InstanceOrigin::parse(GITHUB_PUBLIC_RAW)?.resolve(segments, &[])?;
+        let response =
+            self.transport.send(unauthenticated_get(&url)).await.map_err(|fault| fault.error)?;
+        if response.status != StatusCode::OK {
+            return Err(invalid(GITHUB_IMAGE_UNAVAILABLE));
+        }
+        Ok(response.body)
     }
 
     pub async fn job_log(
@@ -1565,6 +1627,14 @@ impl ApiClient {
 
     pub async fn delete(&self, segments: &[&str]) -> Result<WriteOutcome<Value>> {
         self.write(Method::DELETE, segments, None).await
+    }
+
+    pub async fn delete_with_payload(
+        &self,
+        segments: &[&str],
+        payload: Value,
+    ) -> Result<WriteOutcome<Value>> {
+        self.write(Method::DELETE, segments, Some(payload)).await
     }
 
     // see NGG-377: base retarget writes (GitHub PATCH pulls, GitLab PUT MRs).
@@ -2898,7 +2968,7 @@ enum Probe {
 }
 
 enum ConditionalExchange {
-    NotModified { poll_interval: Option<Duration> },
+    NotModified { poll_interval: Option<Duration>, server_at: Option<i64> },
     Modified { response: HttpResponse, poll_interval: Option<Duration> },
     Unavailable(HttpResponse),
 }

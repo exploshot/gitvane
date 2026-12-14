@@ -184,10 +184,14 @@ mod preview;
 mod preview_configuration;
 #[path = "../profile_writer.rs"]
 mod profile_writer;
+#[path = "../pull_request_first_screen_budget.rs"]
+mod pull_request_first_screen_budget;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../pull_request_snapshot_sync.rs"]
 mod pull_request_snapshot_sync;
+#[path = "../pull_request_sync_coordinator.rs"]
+mod pull_request_sync_coordinator;
 #[path = "../read_invalidation.rs"]
 mod read_invalidation;
 #[path = "../read_lane_isolation.rs"]

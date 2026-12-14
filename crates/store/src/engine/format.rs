@@ -17,6 +17,8 @@ use super::{
     multiplan_goal_migration::append_absent_multiplan_goal,
     pull_request_conflict_attempts_migration::append_zero_conflict_attempts,
     pull_request_refresh_facts_migration::backfill_pull_request_refresh_facts,
+    pull_request_snapshot_body_bytes_migration::backfill_pull_request_snapshot_body_bytes,
+    pull_request_snapshot_manifest_migration::upgrade_pull_request_snapshot_manifests,
     registry::FORMAT_VERSION,
     repository_settings_migration::migrate_repository_settings,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable, typed_record, write_format_version},
@@ -27,7 +29,7 @@ use crate::{
     sql::network_mount::is_local_filesystem,
 };
 
-pub const ENGINE_FORMAT: u32 = 16;
+pub const ENGINE_FORMAT: u32 = 18;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -58,6 +60,8 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     record_flow_node_runs,
     backfill_bus_thread_index,
     append_zero_conflict_attempts,
+    upgrade_pull_request_snapshot_manifests,
+    backfill_pull_request_snapshot_body_bytes,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

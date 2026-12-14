@@ -22,13 +22,14 @@ use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use shared_types::{PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl, ViewerTeams};
 
 use super::ci_insights::CiInsightsBody;
+use super::commit_card::{CardMove, cursor_target};
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::menu_highlight::HighlightStep;
 use super::pr_list_query::{
     FacetKey, FacetOption, FacetRefusal, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey,
     splice_token, suggestions,
 };
-use super::pr_saved_views::{AccountViews, PrSavedViews, ViewChipView, ViewScope};
+use super::pr_saved_views::{AccountViews, OpenRepository, PrSavedViews, ViewChipView, ViewScope};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
@@ -70,6 +71,7 @@ pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
         NotLinkedReason::UnconnectedAccount => copy::REPO_PR_NOT_LINKED_ACCOUNT,
         NotLinkedReason::UnverifiedCandidate => copy::REPO_PR_NOT_LINKED_UNVERIFIED,
         NotLinkedReason::SignInRequired => copy::REPO_PR_NOT_LINKED_SIGN_IN,
+        NotLinkedReason::CredentialStoreUnavailable => copy::REPO_PR_NOT_LINKED_CREDENTIAL_STORE,
     }
 }
 
@@ -114,60 +116,131 @@ fn segment_counts(
     })
 }
 
-fn team_scope<'a>(
-    stored: &'a HashMap<String, ViewerTeams>,
-    repository: &ProviderRepository,
-) -> TeamScope<'a> {
-    TeamScope::of(stored.get(&repository.connection_id), &repository.full_path)
+fn stacked_on_parents(
+    mut row: PullRequestRowView,
+    pull_request: &NormalizedPullRequest,
+    open_pull_requests: &[NormalizedPullRequest],
+    viewer: Option<&str>,
+) -> PullRequestRowView {
+    let parents: Vec<String> = pull_request
+        .display
+        .base_branch
+        .as_deref()
+        .into_iter()
+        .flat_map(|base| {
+            open_pull_requests.iter().filter(move |parent| {
+                parent.id != pull_request.id && parent.display.head_branch.as_deref() == Some(base)
+            })
+        })
+        .filter_map(|parent| parent.author.as_deref())
+        .map(str::to_lowercase)
+        .collect();
+    row.viewer.stacked_on = viewer.is_some_and(|viewer| parents.contains(&viewer.to_lowercase()));
+    row.facts.stacked_on = parents;
+    row
 }
 
-fn linked_row(
-    pull_request: &NormalizedPullRequest,
-    repository: &ProviderRepository,
-    viewer: Option<&str>,
-    scope: &TeamScope<'_>,
-    origin: &AvatarOrigin,
+#[derive(Default)]
+struct AccountMaps {
+    viewers: HashMap<String, String>,
+    viewer_teams: HashMap<String, ViewerTeams>,
+    provider_kinds: HashMap<String, ProviderKind>,
+}
+
+impl AccountMaps {
+    fn context<'a>(
+        &'a self,
+        repository: &'a ProviderRepository,
+        open_pull_requests: &'a [NormalizedPullRequest],
+        now_seconds: i64,
+    ) -> RowContext<'a> {
+        let kind = self.provider_kinds.get(&repository.connection_id).copied();
+        RowContext {
+            repository,
+            viewer: self.viewers.get(&repository.connection_id).map(String::as_str),
+            scope: TeamScope::of(
+                self.viewer_teams.get(&repository.connection_id),
+                &repository.full_path,
+            ),
+            origin: match kind {
+                Some(kind) => AvatarOrigin::for_connection(kind, &repository.web_url),
+                None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
+            },
+            kind,
+            open_pull_requests,
+            now_seconds,
+        }
+    }
+}
+
+struct RowContext<'a> {
+    repository: &'a ProviderRepository,
+    viewer: Option<&'a str>,
+    scope: TeamScope<'a>,
+    origin: AvatarOrigin,
     kind: Option<ProviderKind>,
+    open_pull_requests: &'a [NormalizedPullRequest],
     now_seconds: i64,
-) -> Result<PullRequestRowView> {
-    let number = u64::try_from(pull_request.number)
-        .ok()
-        .filter(|number| *number > 0)
-        .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
-    let signals = ViewerSignals::of(pull_request, viewer, scope);
-    let requested = signals
-        .review_requested
-        .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
-    let reference_urls = kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
-    let detail = row_detail(pull_request, origin, now_seconds, reference_urls.as_deref());
-    let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
-    let decision = detail.decision.clone();
-    let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
-    let size = detail.change.map(|change| change_pill(change.additions, change.deletions));
-    Ok(PullRequestRowView {
-        key: format!("{REPO_PR_ROW_PREFIX}{number}"),
-        connection_id: repository.connection_id.clone(),
-        repository_remote_id: repository.remote_id.clone(),
-        title: pull_request.title.clone(),
-        repository: repository.full_path.clone(),
-        number,
-        reference: format!("{} #{number}", repository.full_path),
-        pills: [requested, draft, decision, ci, size].into_iter().flatten().collect(),
-        author: Some(author_text(pull_request.author.as_deref())),
-        author_picture: author_picture(pull_request, origin),
-        avatar_origin: origin.clone(),
-        account: None,
-        account_unavailable: false,
-        updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
-        web_url: None,
-        repository_web_url: Some(repository.web_url.clone()),
-        reference_urls,
-        repository_can_write: Some(repository.can_write),
-        head: row_head(pull_request),
-        detail,
-        viewer: signals,
-        facts: RowFacts::of(pull_request),
-    })
+}
+
+impl RowContext<'_> {
+    fn rows<'i>(
+        &self,
+        items: impl IntoIterator<Item = &'i NormalizedPullRequest>,
+    ) -> Result<Vec<PullRequestRowView>> {
+        items
+            .into_iter()
+            .map(|item| {
+                self.row(item)
+                    .map(|row| stacked_on_parents(row, item, self.open_pull_requests, self.viewer))
+            })
+            .collect()
+    }
+
+    fn row(&self, pull_request: &NormalizedPullRequest) -> Result<PullRequestRowView> {
+        let Self { repository, viewer, scope, origin, kind, now_seconds, .. } = self;
+        let number = u64::try_from(pull_request.number)
+            .ok()
+            .filter(|number| *number > 0)
+            .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
+        let signals = ViewerSignals::of(pull_request, *viewer, scope);
+        let requested = signals
+            .review_requested
+            .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
+        let reference_urls =
+            kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
+        let detail = row_detail(pull_request, origin, *now_seconds, reference_urls.as_deref());
+        let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
+        let decision = detail.decision.clone();
+        let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
+        let size = detail.change.map(|change| change_pill(change.additions, change.deletions));
+        Ok(PullRequestRowView {
+            key: format!("{REPO_PR_ROW_PREFIX}{number}"),
+            connection_id: repository.connection_id.clone(),
+            repository_remote_id: repository.remote_id.clone(),
+            title: pull_request.title.clone(),
+            repository: repository.full_path.clone(),
+            number,
+            reference: format!("{} #{number}", repository.full_path),
+            pills: [requested, draft, decision, ci, size].into_iter().flatten().collect(),
+            author: Some(author_text(pull_request.author.as_deref())),
+            author_picture: author_picture(pull_request, origin),
+            avatar_origin: origin.clone(),
+            account: None,
+            account_unavailable: false,
+            updated: pull_request
+                .provider_updated_at
+                .map(|updated| updated_ago(*now_seconds, updated)),
+            web_url: None,
+            repository_web_url: Some(repository.web_url.clone()),
+            reference_urls,
+            repository_can_write: Some(repository.can_write),
+            head: row_head(pull_request),
+            detail,
+            viewer: signals,
+            facts: RowFacts::of(pull_request, &repository.full_path),
+        })
+    }
 }
 
 pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
@@ -219,9 +292,10 @@ pub enum PullRequestStateFilter {
     Open,
     Closed,
     Merged,
+    All,
 }
 
-pub const STATE_FILTER_COUNT: usize = 3;
+pub const STATE_FILTER_COUNT: usize = 4;
 
 pub type StateCounts = [Option<String>; STATE_FILTER_COUNT];
 
@@ -230,25 +304,32 @@ const NO_COUNT: Option<String> = None;
 pub const NO_COUNTS: StateCounts = [NO_COUNT; STATE_FILTER_COUNT];
 
 impl PullRequestStateFilter {
-    pub const ORDERED: [Self; STATE_FILTER_COUNT] = [Self::Open, Self::Closed, Self::Merged];
+    pub const ORDERED: [Self; STATE_FILTER_COUNT] =
+        [Self::Open, Self::Closed, Self::Merged, Self::All];
+    pub const PROVIDER_STATES: [Self; 3] = [Self::Open, Self::Closed, Self::Merged];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Open => copy::REPO_PR_STATE_OPEN,
             Self::Closed => copy::REPO_PR_STATE_CLOSED,
             Self::Merged => copy::REPO_PR_STATE_MERGED,
+            Self::All => copy::REPO_PR_STATE_ALL,
         }
     }
 
     pub fn empty_detail(self) -> String {
-        copy::repo_pr_empty(self.label())
+        match self {
+            Self::All => copy::REPO_PR_EMPTY_ALL.to_owned(),
+            _ => copy::repo_pr_empty(self.label()),
+        }
     }
 
-    pub fn query_state(self) -> PrQueryState {
+    pub fn query_state(self) -> Option<PrQueryState> {
         match self {
-            Self::Open => PrQueryState::Open,
-            Self::Closed => PrQueryState::Closed,
-            Self::Merged => PrQueryState::Merged,
+            Self::Open => Some(PrQueryState::Open),
+            Self::Closed => Some(PrQueryState::Closed),
+            Self::Merged => Some(PrQueryState::Merged),
+            Self::All => None,
         }
     }
 }
@@ -283,7 +364,10 @@ fn freshness_view(freshness: &PrCacheFreshness) -> FreshnessView {
         PrCacheFreshness::Fresh { fetched_at } => (None, Some(*fetched_at)),
         PrCacheFreshness::Stale {
             fetched_at,
-            reason: PrStaleReason::RefreshInProgress | PrStaleReason::RefreshStalled,
+            reason:
+                PrStaleReason::RefreshInProgress
+                | PrStaleReason::RefreshStalled
+                | PrStaleReason::Expired,
         } => (Some(SyncIndicator::Stale), *fetched_at),
         PrCacheFreshness::Stale { fetched_at, .. } => (Some(SyncIndicator::Failed), *fetched_at),
         PrCacheFreshness::Offline => (Some(SyncIndicator::Failed), None),
@@ -296,7 +380,6 @@ pub struct LinkedView {
     pub rows: Vec<PullRequestRowView>,
     pub freshness: FreshnessView,
     pub stale_remote: Option<String>,
-    pub truncated: bool,
     pub loading: bool,
     pub page: u32,
     pub has_more: bool,
@@ -354,7 +437,7 @@ pub enum RepositoryPullRequestsAction {
     SetLocalMenu(Option<LocalPullRequestField>),
     PickLocal(LocalPullRequestField, String),
     OpenLocal(String),
-    Bar(PullRequestBarAction),
+    Bar(Box<PullRequestBarAction>),
     PickSuggestion(String),
     CloseSuggestions,
     ReplaceToken { span: Range<usize>, original: String, fix: String },
@@ -364,6 +447,12 @@ pub enum RepositoryPullRequestsAction {
     ToggleFacet(FacetKey, String),
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
+}
+
+impl RepositoryPullRequestsAction {
+    pub fn bar(action: PullRequestBarAction) -> Self {
+        Self::Bar(Box::new(action))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,6 +493,7 @@ pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
     match freshness {
         PrCacheFreshness::Fresh { .. } => false,
         PrCacheFreshness::Offline => true,
+        PrCacheFreshness::Stale { reason: PrStaleReason::Expired, .. } => true,
         PrCacheFreshness::Stale { fetched_at, reason } => {
             fetched_at.is_none() && *reason != PrStaleReason::RefreshInProgress
         }
@@ -452,11 +542,10 @@ pub struct RepositoryPullRequestsModel {
     facet_options: Vec<FacetOption>,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
     open_backfill: bool,
+    open_pull_requests: Vec<NormalizedPullRequest>,
     views: PrSavedViews,
-    viewers: HashMap<String, String>,
-    viewer_teams: HashMap<String, ViewerTeams>,
+    accounts: AccountMaps,
     viewer_teams_loaded: bool,
-    provider_kinds: HashMap<String, ProviderKind>,
 }
 
 impl RepositoryPullRequestsModel {
@@ -659,7 +748,6 @@ impl RepositoryPullRequestsModel {
                     rows: Vec::new(),
                     freshness: view.freshness.clone(),
                     stale_remote: view.stale_remote.clone(),
-                    truncated: false,
                     loading: true,
                     page: 0,
                     has_more: false,
@@ -704,7 +792,7 @@ impl RepositoryPullRequestsModel {
 
     fn viewer_login(&self) -> Option<&str> {
         let repository = self.repository.as_ref()?;
-        self.viewers.get(&repository.connection_id).map(String::as_str)
+        self.accounts.viewers.get(&repository.connection_id).map(String::as_str)
     }
 
     pub fn open_count(&self) -> OpenCount {
@@ -739,8 +827,9 @@ impl RepositoryPullRequestsModel {
     fn teams_unknown(&self) -> bool {
         self.viewer_teams_loaded
             && self.repository.as_ref().is_some_and(|repository| {
-                self.provider_kinds.get(&repository.connection_id) == Some(&ProviderKind::GitHub)
-                    && !self.viewer_teams.contains_key(&repository.connection_id)
+                self.accounts.provider_kinds.get(&repository.connection_id)
+                    == Some(&ProviderKind::GitHub)
+                    && !self.accounts.viewer_teams.contains_key(&repository.connection_id)
             })
     }
 
@@ -774,10 +863,19 @@ impl RepositoryPullRequestsModel {
         Some((self.gate.current(), repository.connection_id.clone()))
     }
 
-    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Option<Vec<String>> {
-        let skipped = self.views.apply(loaded);
+    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) {
+        let repository_id = match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                view.rows.first().map(|row| row.facts.repository_id.as_str())
+            }
+            _ => None,
+        };
+        let open = self
+            .repository
+            .as_ref()
+            .map(|repository| OpenRepository { full_path: &repository.full_path, repository_id });
+        self.views.apply(loaded, open.as_ref());
         self.refresh_counts();
-        skipped
     }
 
     pub fn generation(&self) -> u64 {
@@ -793,28 +891,18 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn set_viewer_teams(&mut self, stored: Vec<ConnectionViewerTeams>) {
-        self.viewer_teams =
+        self.accounts.viewer_teams =
             stored.into_iter().map(|record| (record.connection_id, record.teams)).collect();
         self.viewer_teams_loaded = true;
     }
 
     pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {
-        self.viewers = accounts
+        self.accounts.viewers = accounts
             .iter()
             .map(|account| (account.connection_id.clone(), account.login.clone()))
             .collect();
-        self.provider_kinds =
+        self.accounts.provider_kinds =
             accounts.iter().map(|account| (account.connection_id.clone(), account.kind)).collect();
-    }
-
-    fn avatar_origin(
-        provider_kinds: &HashMap<String, ProviderKind>,
-        repository: &ProviderRepository,
-    ) -> AvatarOrigin {
-        match provider_kinds.get(&repository.connection_id) {
-            Some(kind) => AvatarOrigin::for_connection(*kind, &repository.web_url),
-            None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
-        }
     }
 
     pub fn deselect(&mut self) {
@@ -914,7 +1002,11 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn selected_review_target(&self) -> Option<ReviewTarget> {
-        self.selected_row().map(ReviewTarget::from_row)
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        let target = ReviewTarget::from_row(view.row(self.selected?)?);
+        Some(target.in_list(view.visible(&self.filter)))
     }
 
     pub fn syncing(&self) -> bool {
@@ -963,15 +1055,10 @@ impl RepositoryPullRequestsModel {
         else {
             return Ok(());
         };
-        let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
-        let scope = team_scope(&self.viewer_teams, repository);
-        let origin = Self::avatar_origin(&self.provider_kinds, repository);
-        let kind = self.provider_kinds.get(&repository.connection_id).copied();
-        let rows = page
-            .items
-            .iter()
-            .map(|item| linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds))
-            .collect::<Result<Vec<_>>>()?;
+        let rows = self
+            .accounts
+            .context(repository, &self.open_pull_requests, now_seconds)
+            .rows(&page.items)?;
         let (targets, bases) = preview_inputs(&page.items)?;
         let mut fresh = Vec::new();
         for (item, row) in page.items.iter().zip(rows) {
@@ -1018,6 +1105,13 @@ impl RepositoryPullRequestsModel {
         let repository = self.repository.clone()?;
         self.syncing = true;
         Some(repository)
+    }
+
+    pub fn begin_periodic_sync(&mut self) -> Option<ProviderRepository> {
+        if self.sync_backoff {
+            return None;
+        }
+        self.begin_sync()
     }
 
     pub fn begin_auto_sync(&mut self) -> Option<ProviderRepository> {
@@ -1067,11 +1161,12 @@ impl RepositoryPullRequestsModel {
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
             self.repository = None;
+            self.open_pull_requests.clear();
             self.offline.clear();
             self.offline_owner = None;
             self.state_views.clear();
             self.clear_preview();
-            self.views.apply(None);
+            self.views.apply(None, None);
         }
         self.body = Some(match loaded {
             RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {
@@ -1162,28 +1257,20 @@ impl RepositoryPullRequestsModel {
             self.offline_owner = Some(owner);
         }
         self.repository = Some(linked.repository.clone());
+        self.open_pull_requests.clone_from(&linked.open_pull_requests);
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(view))
     }
 
     fn linked_view(&self, linked: &LinkedPullRequests, now_seconds: i64) -> Result<LinkedView> {
-        let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
-        let scope = team_scope(&self.viewer_teams, &linked.repository);
-        let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
-        let kind = self.provider_kinds.get(&linked.repository.connection_id).copied();
-        let rows = linked
-            .page
-            .items
-            .iter()
-            .map(|item| {
-                linked_row(item, &linked.repository, viewer, &scope, &origin, kind, now_seconds)
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let rows = self
+            .accounts
+            .context(&linked.repository, &linked.open_pull_requests, now_seconds)
+            .rows(&linked.page.items)?;
         Ok(LinkedView {
             rows,
             freshness: freshness_view(&linked.page.freshness),
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
-            truncated: linked.page.truncated,
             loading: false,
             page: linked.page.page,
             has_more: has_more(&linked.page),
@@ -1319,21 +1406,14 @@ impl RepositoryPullRequestsModel {
             .iter()
             .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
             .collect();
-        let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
-        let scope = team_scope(&self.viewer_teams, repository);
-        let origin = Self::avatar_origin(&self.provider_kinds, repository);
-        let kind = self.provider_kinds.get(&repository.connection_id).copied();
-        let rows = fresh
-            .iter()
-            .map(|item| linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds))
-            .collect::<Result<Vec<_>>>()?;
+        let rows =
+            self.accounts.context(repository, &self.open_pull_requests, now_seconds).rows(fresh)?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);
         self.comparison.bases.extend(bases);
         view.rows.extend(rows);
         view.page = page.page;
         view.has_more = has_more(page);
-        view.truncated |= page.truncated;
         self.refresh_counts();
         self.refresh_matched_count();
         Ok(())
@@ -1352,21 +1432,18 @@ impl RepositoryPullRequestsModel {
         self.ci = None;
     }
 
-    pub fn select_adjacent(&mut self, forward: bool) -> Option<(ProviderRepository, u64)> {
+    pub fn select_cursor(&mut self, movement: CardMove) -> Option<(ProviderRepository, u64)> {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return None;
         };
         let numbers: Vec<u64> = view.visible(&self.filter).iter().map(|row| row.number).collect();
-        let last = numbers.len().checked_sub(1)?;
         let current =
             self.selected.and_then(|selected| numbers.iter().position(|n| *n == selected));
-        let next = match (current, forward) {
-            (Some(index), true) => index.saturating_add(1).min(last),
-            (Some(index), false) => index.saturating_sub(1),
-            (None, true) => 0,
-            (None, false) => last,
+        let target = match (movement, current) {
+            (CardMove::Previous, None) => numbers.len().checked_sub(1)?,
+            _ => cursor_target(movement, current, numbers.len())?,
         };
-        self.select(numbers.get(next).copied()?)
+        self.select(numbers.get(target).copied()?)
     }
 
     pub fn refresh_ci(&mut self) -> Option<(ProviderRepository, u64)> {

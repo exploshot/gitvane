@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,7 +25,6 @@ use crate::repository_scope::RepositoryScope;
 
 const DASHBOARD_OPERATION: &str = "dashboard";
 const UNEXPECTED_READ_RESULT: &str = "dashboard read returned an unexpected result";
-const STATUS_MEMO_POISONED: &str = "dashboard status memo lock poisoned";
 const STATUS_MEMO_TTL: Duration = Duration::from_secs(30);
 
 #[cfg(feature = "test-support")]
@@ -58,7 +57,7 @@ pub struct StatusMemo {
 
 impl StatusMemo {
     fn locked(&self) -> Result<std::sync::MutexGuard<'_, MemoState>> {
-        self.state.lock().map_err(|_| dashboard_error(None, STATUS_MEMO_POISONED))
+        self.state.lock().map_err(|_| Error::DashboardStatusMemoPoisoned)
     }
 
     fn fresh(&self, path: &str) -> Result<Option<RepositoryStatus>> {
@@ -86,6 +85,17 @@ impl StatusMemo {
         let next = state.generations.get(path).map_or(1, |generation| generation + 1);
         state.generations.insert(path.to_owned(), next);
         state.entries.remove(path);
+        Ok(())
+    }
+
+    fn retain(&self, paths: &HashSet<&str>) -> Result<()> {
+        let mut state = self.locked()?;
+        let tracked = state.generations.len();
+        state.generations.retain(|path, _| paths.contains(path.as_str()));
+        if state.generations.len() != tracked {
+            state.epoch += 1;
+        }
+        state.entries.retain(|path, _| paths.contains(path.as_str()));
         Ok(())
     }
 
@@ -146,6 +156,7 @@ impl RuntimeDashboardSource {
             &sessions,
             &live_locations,
         )?;
+        self.statuses.retain(&entries.iter().map(|entry| entry.path.as_str()).collect())?;
         Ok(entries)
     }
 

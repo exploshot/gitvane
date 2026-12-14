@@ -1,12 +1,11 @@
 use std::{fs, path::Path};
 
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::ConsequenceBlocker;
 use tempfile::TempDir;
+use test_support::{configure_identity, signature};
 
-const USER_NAME_KEY: &str = "user.name";
-const USER_EMAIL_KEY: &str = "user.email";
 const COMMITTER_NAME: &str = "Rebase fixture";
 const COMMITTER_EMAIL: &str = "rebase@example.test";
 const TRACKED_PATH: &str = "file.txt";
@@ -33,7 +32,7 @@ impl Fixture {
     fn new(upstream_path: Option<&str>, exclude_content: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
-        configure_committer(&repository);
+        configure_identity(&repository, COMMITTER_NAME, COMMITTER_EMAIL);
         fs::write(repository.path().join(EXCLUDE_PATH), exclude_content).unwrap();
         let base = commit_tracked(&repository, "base", BASE_CONTENT);
         let topic = commit_tracked(&repository, "topic", TOPIC_CONTENT);
@@ -45,7 +44,7 @@ impl Fixture {
                 let blob = repository.blob(UPSTREAM_CONTENT.as_bytes()).unwrap();
                 builder.insert(path, blob, git2::FileMode::Blob.into()).unwrap();
                 let tree = repository.find_tree(builder.write().unwrap()).unwrap();
-                let signature = signature();
+                let signature = signature(COMMITTER_NAME, COMMITTER_EMAIL);
                 let upstream = repository
                     .commit(None, &signature, &signature, "upstream", &tree, &[&base_commit])
                     .unwrap();
@@ -78,10 +77,6 @@ impl Fixture {
     }
 }
 
-fn signature() -> Signature<'static> {
-    Signature::now("Rebase fixture", "rebase@example.test").unwrap()
-}
-
 fn commit_tracked(repository: &Repository, message: &str, content: &str) -> Oid {
     fs::write(repository.workdir().unwrap().join(TRACKED_PATH), content).unwrap();
     let mut index = repository.index().unwrap();
@@ -89,7 +84,7 @@ fn commit_tracked(repository: &Repository, message: &str, content: &str) -> Oid 
     index.write().unwrap();
     let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
     let parents = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = signature();
+    let signature = signature(COMMITTER_NAME, COMMITTER_EMAIL);
     repository
         .commit(
             Some("HEAD"),
@@ -197,10 +192,4 @@ fn untracked_file_that_would_be_overwritten_is_named_and_preserved() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     assert_eq!(references.len(), 0);
-}
-
-fn configure_committer(repository: &Repository) {
-    let mut config = repository.config().unwrap();
-    config.set_str(USER_NAME_KEY, COMMITTER_NAME).unwrap();
-    config.set_str(USER_EMAIL_KEY, COMMITTER_EMAIL).unwrap();
 }

@@ -1,17 +1,17 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use git2::{ConfigLevel, IndexEntry, IndexTime, Oid, Repository, Signature, WorktreeAddOptions};
+use git2::{ConfigLevel, IndexEntry, IndexTime, Oid, Repository, WorktreeAddOptions};
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
     SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrl, SubmoduleUrlScheme,
 };
+use test_support::{isolate_ambient_git_config, signature, write_file};
 
 const HEAD_REF: &str = "HEAD";
 const AUTHOR_NAME: &str = "Test Author";
@@ -140,18 +140,7 @@ const CRLF_KEPT_PATH: &str = "crlf-kept";
 const CRLF_KEPT_URL: &str = "https://example.test/kept.git";
 const RAW_CRLF_GITMODULES: &str = "[submodule \"qu\\\"ote\"]\r\n\tpath = crlf-quoted\r\n\turl = https://example.test/quoted.git\r\n[submodule \"kept\"]\r\n\tpath = crlf-kept\r\n\turl = https://example.test/kept.git";
 
-static ISOLATE_CONFIG: Once = Once::new();
 const NO_CONFIG_SEARCH_PATH: &str = "";
-
-fn isolate_ambient_git_config() {
-    ISOLATE_CONFIG.call_once(|| {
-        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
-            unsafe {
-                git2::opts::set_search_path(level, NO_CONFIG_SEARCH_PATH).unwrap();
-            }
-        }
-    });
-}
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -237,23 +226,11 @@ fn write_gitmodules(root: &Path, declarations: &[Declaration<'_>]) {
     std::fs::write(root.join(GITMODULES_FILE), text).unwrap();
 }
 
-fn write_file(root: &Path, relative: &str, body: &str) {
-    let target = root.join(relative);
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(target, body).unwrap();
-}
-
-fn signature() -> Signature<'static> {
-    Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
-}
-
 fn commit(repository: &Repository, message: &str) -> Oid {
     let mut index = repository.index().unwrap();
     let tree_oid = index.write_tree().unwrap();
     let tree = repository.find_tree(tree_oid).unwrap();
-    let author = signature();
+    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
     let parents = match repository.head() {
         Ok(head) => vec![head.peel_to_commit().unwrap()],
         Err(_) => Vec::new(),

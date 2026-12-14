@@ -106,6 +106,15 @@ pub fn derive_freshness(
 
     match state.status {
         store::PullRequestSyncStatus::Complete => match state.last_complete_at {
+            Some(fetched_at)
+                if now.saturating_sub(fetched_at)
+                    > crate::pull_request_sync::COMPLETE_SYNC_TTL_SECONDS =>
+            {
+                Ok(PrCacheFreshness::Stale {
+                    fetched_at: Some(fetched_at),
+                    reason: PrStaleReason::Expired,
+                })
+            }
             Some(fetched_at) => Ok(PrCacheFreshness::Fresh { fetched_at }),
             None => Err(Error::Store {
                 operation: "derive_freshness",

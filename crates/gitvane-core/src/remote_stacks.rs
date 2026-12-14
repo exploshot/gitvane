@@ -11,11 +11,10 @@ use workspace_runtime::mutations::MutationOperation;
 use crate::pull_requests::normalize_pull_request;
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::repository_pull_requests::{LinkPlan, NotLinkedReason, link_discovery, plan_link};
-use crate::stack_commands;
+use crate::stack_commands::{self, LOCAL_BRANCH_REF_PREFIX};
 use crate::stack_panel::{adopt_candidate, read_stack_listing};
 
 pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const REMOTE_STACK_ADOPT_PLAN: &str = "remote_stack_adopt_plan";
 const REMOTE_STACK_BRANCH_DIVERGED: &str =
     "a local branch points elsewhere than its remote counterpart";
@@ -248,15 +247,12 @@ pub async fn adopt_remote_stack(
         move || branches_to_create(&repo_path, &remote_name, &branches)
     })
     .await?;
-    for branch in missing {
+    for (branch, remote_oid) in missing {
         session
             .mutate(
                 path.clone(),
                 MutationOperation::CreateBranch {
-                    request: BranchCreateRequest {
-                        start_point: format!("{remote_name}/{branch}"),
-                        branch_name: branch,
-                    },
+                    request: BranchCreateRequest { start_point: remote_oid, branch_name: branch },
                 },
             )
             .await?;
@@ -278,7 +274,7 @@ fn branches_to_create(
     repo_path: &str,
     remote_name: &str,
     branches: &[String],
-) -> Result<Vec<String>> {
+) -> Result<Vec<(String, String)>> {
     let mut missing = Vec::new();
     for branch in branches {
         let remote_oid = git_engine::resolve_revision(
@@ -289,11 +285,12 @@ fn branches_to_create(
         {
             Ok(local_oid) if local_oid == remote_oid => {}
             Ok(_) => {
-                return Err(Error::Validation {
-                    reason: format!("{REMOTE_STACK_BRANCH_DIVERGED}: {branch}"),
+                return Err(Error::BranchMutationRefused {
+                    branch_name: branch.clone(),
+                    detail: REMOTE_STACK_BRANCH_DIVERGED.to_owned(),
                 });
             }
-            Err(Error::RevisionNotFound { .. }) => missing.push(branch.clone()),
+            Err(Error::RevisionNotFound { .. }) => missing.push((branch.clone(), remote_oid)),
             Err(error) => return Err(error),
         }
     }

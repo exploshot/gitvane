@@ -73,12 +73,12 @@ pub enum GraphRow {
     Wip { worktree: WorktreeRowView, rail: RowRail, anchor: Option<usize> },
 }
 
-#[derive(Debug, Clone, Copy)]
 struct CachedWindow {
     range: Range<usize>,
     rows: Vec<(Rc<CommitRowView>, RowRail)>,
 }
 
+#[derive(Debug, Clone, Copy)]
 struct WipSlot {
     ordinal: usize,
     wip: usize,

@@ -294,7 +294,7 @@ fn release_confirmation(model: &RepositoryPullRequestsModel, on_action: &Handler
     let repository = model.repository().filter(|_| model.release_confirming())?;
     Some(discard_confirmation(
         REPO_PR_RELEASE_CONFIRMATION,
-        copy::PR_RELEASE_OFFLINE_TITLE,
+        copy::PR_RELEASE_REPOSITORY_OFFLINE,
         &repository.full_path,
         copy::PR_RELEASE_OFFLINE_WARNING,
         copy::PR_RELEASE_REPOSITORY_OFFLINE,

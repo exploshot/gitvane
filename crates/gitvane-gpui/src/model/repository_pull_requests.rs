@@ -541,6 +541,7 @@ pub struct RepositoryPullRequestsModel {
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
     open_backfill: bool,
     open_pull_requests: Vec<NormalizedPullRequest>,
+    complete_open_numbers: Vec<u64>,
     views: PrSavedViews,
     accounts: AccountMaps,
     viewer_teams_loaded: bool,
@@ -1170,6 +1171,7 @@ impl RepositoryPullRequestsModel {
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
             self.repository = None;
             self.open_pull_requests.clear();
+            self.complete_open_numbers.clear();
             self.offline.clear();
             self.offline_owner = None;
             self.state_views.clear();
@@ -1265,6 +1267,19 @@ impl RepositoryPullRequestsModel {
             self.offline_owner = Some(owner);
         }
         self.repository = Some(linked.repository.clone());
+        self.complete_open_numbers = if linked.page.truncated {
+            Vec::new()
+        } else {
+            linked
+                .open_pull_requests
+                .iter()
+                .map(|pull_request| {
+                    u64::try_from(pull_request.number).map_err(|_| Error::Validation {
+                        reason: copy::REPO_PR_NUMBER_INVALID.to_owned(),
+                    })
+                })
+                .collect::<Result<_>>()?
+        };
         self.open_pull_requests.clone_from(&linked.open_pull_requests);
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(view))
@@ -1299,12 +1314,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn repository_offline_synced_at(&self) -> Option<Option<i64>> {
-        open_offline_synced_at(
-            &self.offline,
-            self.open_pull_requests
-                .iter()
-                .map(|pull_request| u64::from(pull_request.number.unsigned_abs())),
-        )
+        open_offline_synced_at(&self.offline, self.complete_open_numbers.iter().copied())
     }
 
     pub fn release_confirming(&self) -> bool {

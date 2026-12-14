@@ -1805,7 +1805,7 @@ fn concurrent_add_subtree_across_linked_worktrees_does_not_race_on_fetch_ref() {
     let linked_path = worktree_dir.path().join("linked");
     let worktree = main.repository.worktree("concurrent-subtree-wt", &linked_path, None).unwrap();
     let worktree_repo = Repository::open_from_worktree(&worktree).unwrap();
-    configure_identity(&worktree_repo);
+    configure_identity(&worktree_repo, AUTHOR_NAME, AUTHOR_EMAIL);
 
     let main_path = main.path_argument();
     let worktree_path = linked_path.to_str().unwrap().to_string();

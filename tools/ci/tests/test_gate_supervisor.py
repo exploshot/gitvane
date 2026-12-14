@@ -1735,7 +1735,7 @@ class GateSupervisorTests(unittest.TestCase):
                 'time.sleep(30)'
             )
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=0.2, stream=False,
+                             silence_seconds=LAUNCH_SILENCE_SECONDS, stream=False,
                              preserve_stderr=True,
                              command=[sys.executable, '-c', script, str(marker)])
             started = []

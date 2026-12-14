@@ -341,6 +341,10 @@ pub enum Error {
     JiraQueueFull,
     #[error("Jira is unavailable; queued changes are kept")]
     JiraUnavailable,
+    #[error("Jira issue limit is outside the allowed range")]
+    JiraIssueLimitInvalid,
+    #[error("Jira account changed during synchronization")]
+    JiraAccountChanged,
     #[error("Jira may already have this comment")]
     JiraCommentUnconfirmed,
     #[error("Jira results are too large to cache")]

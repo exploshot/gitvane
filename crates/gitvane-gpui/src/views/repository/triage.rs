@@ -1134,7 +1134,9 @@ impl RepositoryView {
         pane = pane.child(self.triage_section(copy::TRIAGE_DETAILS, fields, cx));
         if let Some(data) = jira.filter(|data| !data.more_fields.is_empty()) {
             let fields = v_flex().gap_2().children(
-                data.more_fields.iter().map(|(name, value)| property(name.clone(), value.clone())),
+                data.more_fields
+                    .iter()
+                    .map(|(kind, value)| property(copy::jira_field_label(*kind), value.clone())),
             );
             pane = pane.child(self.triage_section(copy::TRIAGE_MORE, fields, cx));
         }

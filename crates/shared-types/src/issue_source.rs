@@ -36,19 +36,36 @@ pub struct JiraAttachment {
     pub thumbnail_png: Option<Vec<u8>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JiraFieldKind {
+    #[serde(alias = "Parent")]
+    Parent,
+    #[serde(alias = "Components")]
+    Components,
+    #[serde(alias = "Fix versions")]
+    FixVersions,
+    #[serde(alias = "Sprint")]
+    Sprint,
+    #[serde(alias = "Original estimate")]
+    OriginalEstimate,
+    #[serde(alias = "Time tracking")]
+    TimeTracking,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JiraDetails {
     #[serde(default)]
     pub rendering_version: u8,
     #[serde(default)]
-    pub more_fields: Vec<(String, String)>,
+    pub more_fields: Vec<(JiraFieldKind, String)>,
     pub story_points: Option<String>,
     pub attachments: Vec<JiraAttachment>,
 }
 
 impl JiraDetails {
-    pub const CURRENT_RENDERING: u8 = 1;
+    pub const CURRENT_RENDERING: u8 = 2;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

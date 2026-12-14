@@ -11,8 +11,6 @@ use super::{
     previous_connection_at_origin,
 };
 
-const ACCOUNT_CHANGING: &str = "Jira account changed during synchronization";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TriageAction {
     Load,
@@ -75,7 +73,7 @@ impl TrackerService {
             TriageAction::SetLimit { limit, .. } if IssueWindow::valid_limit(*limit) => {
                 Some(*limit)
             }
-            TriageAction::SetLimit { .. } => return Err(invalid("Invalid Jira issue limit")),
+            TriageAction::SetLimit { .. } => return Err(Error::JiraIssueLimitInvalid),
             _ => None,
         };
         match action {
@@ -90,7 +88,7 @@ impl TrackerService {
                     let db = Arc::clone(&store);
                     blocking_store(move || store::tracker_preview_version(&db, &id))
                 };
-                let version = version_for_sync().await?.ok_or_else(|| invalid(ACCOUNT_CHANGING))?;
+                let version = version_for_sync().await?.ok_or(Error::JiraAccountChanged)?;
                 let lock = self.store.provider_refresh_lock();
                 let scope = format!("jira-sync:{}", connection.connection_id);
                 let _sync = blocking_store(move || lock.acquire(&scope)).await?;
@@ -100,7 +98,7 @@ impl TrackerService {
                     .find(|snapshot| snapshot.jql == jql);
                 let client = self.triage_client(&connection).await?;
                 if version_for_sync().await? != Some(version) {
-                    return Err(invalid(ACCOUNT_CHANGING));
+                    return Err(Error::JiraAccountChanged);
                 }
                 let cached = match &previous {
                     Some(view) => view.issues.as_slice(),

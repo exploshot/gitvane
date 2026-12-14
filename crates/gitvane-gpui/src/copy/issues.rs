@@ -228,6 +228,17 @@ pub fn attachment_label(name: &str, size: u64) -> String {
     format!("{name}  ·  {size} B")
 }
 
+pub const fn jira_field_label(kind: shared_types::JiraFieldKind) -> &'static str {
+    match kind {
+        shared_types::JiraFieldKind::Parent => "Parent",
+        shared_types::JiraFieldKind::Components => "Components",
+        shared_types::JiraFieldKind::FixVersions => "Fix versions",
+        shared_types::JiraFieldKind::Sprint => "Sprint",
+        shared_types::JiraFieldKind::OriginalEstimate => "Original estimate",
+        shared_types::JiraFieldKind::TimeTracking => "Time tracking",
+    }
+}
+
 pub const TRIAGE_MORE: &str = "More fields";
 pub const TRIAGE_DETAILS: &str = "Details";
 pub const TRIAGE_SUBTASKS: &str = "Subtasks";

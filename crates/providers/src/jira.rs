@@ -14,9 +14,9 @@ use shared_errors::{Error, RateLimitKind, Result};
 use shared_types::jira_outbox::ASSIGNEE_SELF;
 use shared_types::{
     IssueComment, IssueDetails, IssueRelation, IssueSource, JiraAttachment, JiraDetails,
-    JiraTransition, TrackerAssignee, TrackerConnection, TrackerField, TrackerIssueOutcome,
-    TrackerIssuePreview, TrackerLinkedIssue, TrackerProject, TrackerSource, TrackerStateCategory,
-    TrackerSubtaskProgress, TrackerUnavailableReason,
+    JiraFieldKind, JiraTransition, TrackerAssignee, TrackerConnection, TrackerField,
+    TrackerIssueOutcome, TrackerIssuePreview, TrackerLinkedIssue, TrackerProject, TrackerSource,
+    TrackerStateCategory, TrackerSubtaskProgress, TrackerUnavailableReason,
 };
 
 use crate::contract::auth::ApiToken;
@@ -39,12 +39,7 @@ const MAX_JQL_BYTES: usize = 512;
 const MAX_SEARCH_RESULTS: u32 = 50;
 const MAX_FIELD_CHARS: usize = 256;
 const MAX_FIELD_OPTIONS: usize = 16;
-const PARENT: &str = "Parent";
-const COMPONENTS: &str = "Components";
-const FIX_VERSIONS: &str = "Fix versions";
-const SPRINT: &str = "Sprint";
-const ORIGINAL_ESTIMATE: &str = "Original estimate";
-const TIME_TRACKING: &str = "Time tracking";
+const SPRINT_FIELD_NAME: &str = "Sprint";
 const TRIAGE_INDEX: &str = "key,updated";
 const TRIAGE_FIELDS: &str = "*all";
 const ATTACHMENT_LIMIT: usize = 64;
@@ -1101,9 +1096,9 @@ fn triage_metadata(row: &Value, page: &Value) -> Result<JiraDetails> {
     };
     let story_points = custom("Story Points").or_else(|| custom("Story point estimate"));
     let mut more_fields = Vec::new();
-    let mut add = |name: &str, value: Option<String>| {
+    let mut add = |kind: JiraFieldKind, value: Option<String>| {
         if let Some(value) = value {
-            more_fields.push((name.to_owned(), value.chars().take(MAX_FIELD_CHARS).collect()));
+            more_fields.push((kind, value.chars().take(MAX_FIELD_CHARS).collect()));
         }
     };
     if let Some(parent) = wire::optional_object(fields, "parent")? {
@@ -1111,26 +1106,26 @@ fn triage_metadata(row: &Value, page: &Value) -> Result<JiraDetails> {
         validate_issue_id(&key)?;
         let summary = parent.pointer("/fields/summary").and_then(display_field);
         add(
-            PARENT,
+            JiraFieldKind::Parent,
             Some(match summary {
                 Some(summary) => format!("{key} · {summary}"),
                 None => key,
             }),
         );
     }
-    add(COMPONENTS, fields.get("components").and_then(display_field));
-    add(FIX_VERSIONS, fields.get("fixVersions").and_then(display_field));
-    add(SPRINT, custom(SPRINT));
+    add(JiraFieldKind::Components, fields.get("components").and_then(display_field));
+    add(JiraFieldKind::FixVersions, fields.get("fixVersions").and_then(display_field));
+    add(JiraFieldKind::Sprint, custom(SPRINT_FIELD_NAME));
     let duration = |text: &str, seconds: &str| {
         fields.get("timetracking").and_then(|time| time.get(text)).and_then(display_field).or_else(
             || fields.get(seconds).and_then(Value::as_u64).map(|seconds| format!("{seconds}s")),
         )
     };
-    add(ORIGINAL_ESTIMATE, duration("originalEstimate", "timeoriginalestimate"));
+    add(JiraFieldKind::OriginalEstimate, duration("originalEstimate", "timeoriginalestimate"));
     let spent = duration("timeSpent", "timespent");
     let remaining = duration("remainingEstimate", "timeestimate");
     add(
-        TIME_TRACKING,
+        JiraFieldKind::TimeTracking,
         match (spent, remaining) {
             (Some(spent), Some(remaining)) => {
                 Some(format!("{spent} logged · {remaining} remaining"))

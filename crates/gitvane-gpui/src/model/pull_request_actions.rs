@@ -10,10 +10,11 @@ use shared_types::provider::{
     ProviderRepository, ProviderReviewSubmit,
 };
 
+use super::review_actions::offered_verdicts;
 use crate::copy;
 use crate::model::{
     ManagementConfirmation, PullRequestBarAction, PullRequestRowView, ReviewForm, ReviewTarget,
-    ReviewVerdict, offered_verdicts, verdict_block,
+    ReviewVerdict, verdict_block,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,7 +409,6 @@ impl PullRequestBarState {
         self.busy = false;
         if delivered {
             self.target = None;
-            self.verdict.close();
         }
         if delivered && self.adding_reviewer {
             self.reviewer_draft.clear();
@@ -599,7 +599,12 @@ impl PullRequestBarState {
                             body,
                         },
                         verdict,
-                        review: ReviewTarget::from_row(row).workspace_review(),
+                        review: WorkspaceReview {
+                            connection_id: row.connection_id.clone(),
+                            remote_id: row.repository_remote_id.clone(),
+                            full_path: row.repository.clone(),
+                            number: row.number,
+                        },
                     })))
                 });
                 self.run(PullRequestControl::Review, row, &view, command)

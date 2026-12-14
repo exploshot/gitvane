@@ -369,7 +369,7 @@ pub fn pull_request_detail(
     )
     .children(detail.confirmation.as_ref().map(|text| action_confirmation(text, on_action)))
     .children(
-        detail.bar.verdict.as_ref().map(|draft| verdict_dialog(draft, detail.bar.busy, on_action)),
+        detail.bar.verdict.verdict().map(|verdict| verdict_dialog(&detail.bar, verdict, on_action)),
     )
     .into_any_element()
 }

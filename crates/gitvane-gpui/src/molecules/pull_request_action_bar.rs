@@ -115,7 +115,22 @@ fn review_menu<A: Clone + 'static>(
             .into_any_element()
     });
     let dismiss = Rc::clone(on_action);
-    let trigger = control_button(control, ButtonKind::Secondary, blocked, wrap, on_action);
+    let id = verdict_id(REPO_PR_ACTION_PREFIX, control.slug());
+    let selector = id.to_string();
+    let trigger = button(
+        ButtonKind::Secondary,
+        id,
+        control.label(),
+        press_if(
+            blocked.is_none(),
+            action_click(
+                on_action,
+                wrap(PullRequestBarAction::SetVerdictMenu(!view.verdict_menu_open)),
+            ),
+        ),
+    )
+    .debug_selector(move || selector.clone())
+    .when_some(blocked, |button, reason| button.hint(reason));
     dropdown_host(
         verdict_id(REPO_PR_VERDICT_PREFIX, REPO_PR_VERDICT_MENU_SLUG),
         trigger,

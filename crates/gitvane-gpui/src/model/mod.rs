@@ -477,7 +477,7 @@ pub use repository_settings::{
     RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
 };
 pub(crate) use review_actions::refused;
-pub use review_actions::{ReviewForm, ReviewVerdict, body_block, offered_verdicts, verdict_block};
+pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
 pub use review_drafts::{
     ComposerSurface, DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery,
     DraftRecoveryAction, DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit,

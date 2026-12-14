@@ -1,5 +1,7 @@
+use std::rc::Rc;
+
 use gitvane_core::issue_trackers::JiraQueueRun;
-use gpui::{Context, Div, Window, div, prelude::*, px};
+use gpui::{Context, Div, SharedString, Window, div, prelude::*, px};
 use gpui_base::{h_flex, v_flex};
 use shared_errors::Error;
 use shared_types::jira_outbox::{
@@ -8,7 +10,8 @@ use shared_types::jira_outbox::{
 use shared_types::outbox::{OutboxConflictReason, OutboxState};
 
 use super::{Editor, RepositoryView};
-use crate::atoms::{ScrollRegion, muted_text, secondary_button};
+use crate::atoms::{ActionHandler, ScrollRegion, muted_text, secondary_button};
+use crate::molecules::action_row;
 use crate::{copy, theme};
 
 fn attention(entry: &JiraEntry) -> bool {
@@ -196,6 +199,7 @@ impl RepositoryView {
         if entries.is_empty() {
             return muted_text(copy::JIRA_QUEUE_EMPTY);
         }
+        let no_action: ActionHandler<JiraQueueAction> = Rc::new(|_, _| {});
         let rows = entries.iter().map(|entry| {
             let id = entry.id;
             let conflict =
@@ -208,16 +212,17 @@ impl RepositoryView {
                 OutboxState::Sent => return div(),
             };
             let edit = &entry.edit;
-            let mut description = v_flex()
-                .gap_1()
-                .min_w_0()
-                .flex_1()
-                .child(copy::jira_edit_title(
-                    &edit.key,
-                    field_label(edit.field),
-                    display(&edit.value),
-                ))
-                .child(muted_text(status));
+            let mut description = action_row(
+                format!("jira-queue-row-{id}"),
+                &copy::jira_edit_title(&edit.key, field_label(edit.field), display(&edit.value)),
+                status,
+                &[],
+                SharedString::from,
+                &no_action,
+                true,
+            )
+            .min_w_0()
+            .flex_1();
             if let Some(remote) = &entry.remote {
                 description = description.child(muted_text(copy::jira_conflict_values(
                     display(&edit.base),
@@ -231,21 +236,14 @@ impl RepositoryView {
             if attention(entry) {
                 let unconfirmed_comment =
                     entry.state == OutboxState::Uncertain && edit.field == JiraField::Comment;
-                let label = if conflict {
-                    copy::JIRA_QUEUE_KEEP
+                let (label, action) = if conflict {
+                    (copy::JIRA_QUEUE_KEEP, JiraQueueAction::KeepMine(id))
                 } else if unconfirmed_comment {
-                    copy::JIRA_QUEUE_RESEND_COMMENT
+                    (copy::JIRA_QUEUE_RESEND_COMMENT, JiraQueueAction::ResendUnconfirmed(id))
                 } else if self.triage.inbox.queue.automatic {
-                    copy::JIRA_QUEUE_AUTO_SAVE
+                    (copy::JIRA_QUEUE_AUTO_SAVE, JiraQueueAction::Retry(id))
                 } else {
-                    copy::JIRA_QUEUE_RESEND
-                };
-                let action = if conflict {
-                    JiraQueueAction::KeepMine(id)
-                } else if unconfirmed_comment {
-                    JiraQueueAction::ResendUnconfirmed(id)
-                } else {
-                    JiraQueueAction::Retry(id)
+                    (copy::JIRA_QUEUE_RESEND, JiraQueueAction::Retry(id))
                 };
                 row = row.child(secondary_button(
                     ("jira-retry", id),

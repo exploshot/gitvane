@@ -39,7 +39,9 @@ fn admit(root: &std::path::Path, name: &str) -> (RepositoryAdmission, String) {
     scope
         .grant_repository_identity(identity.clone(), &path, GrantSource::UserDialog)
         .expect("grant");
-    (scope.admit(&path).expect("admission"), identity.as_str().to_owned())
+    let admission = scope.admit(&path).expect("admission");
+    let bound = repository_identity_from_directory(admission.common()).expect("bound identity");
+    (admission, bound.as_str().to_owned())
 }
 
 fn link(

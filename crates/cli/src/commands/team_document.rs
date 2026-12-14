@@ -14,6 +14,9 @@ use workspace_runtime::team_document_sync::{
     PeerDocumentReplica, TeamDocumentSyncRequest, peer_ref_name,
 };
 
+const CREATE_ABOUT: &str = "Create a signed team document bound to this repository";
+const SYNC_ABOUT: &str = "Publish, push, fetch and merge a team document";
+const DOCUMENT_HELP: &str = "Document identifier";
 const CREATE_COMMAND: &str = "team-document.create";
 const CREATE_COMPLETE: &str = "Created team document";
 const SYNC_COMMAND: &str = "team-document.sync";
@@ -30,14 +33,14 @@ const DEFAULT_REMOTE: &str = "origin";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum TeamDocumentCommand {
-    #[command(about = "Create a signed team document bound to this repository")]
+    #[command(about = CREATE_ABOUT)]
     Create {
-        #[arg(help = "Document identifier", value_parser = crate::parse_text)]
+        #[arg(help = DOCUMENT_HELP, value_parser = crate::parse_text)]
         document: String,
     },
-    #[command(about = "Publish, push, fetch and merge a team document")]
+    #[command(about = SYNC_ABOUT)]
     Sync {
-        #[arg(help = "Document identifier", value_parser = crate::parse_text)]
+        #[arg(help = DOCUMENT_HELP, value_parser = crate::parse_text)]
         document: String,
         #[arg(
             long,

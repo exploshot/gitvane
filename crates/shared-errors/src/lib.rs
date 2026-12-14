@@ -837,6 +837,12 @@ pub enum Error {
     #[error("feedback feature is unsupported: {feature}")]
     FeedbackUnsupported { feature: &'static str },
 
+    #[error("{tracker} issue tracker does not support {verb}")]
+    TrackerWriteUnsupported { tracker: &'static str, verb: &'static str },
+
+    #[error("issue tracker comment is {bytes} bytes; the limit is {limit}")]
+    TrackerCommentTooLarge { bytes: usize, limit: usize },
+
     #[error("feedback log is unavailable: {reason}")]
     FeedbackLogUnavailable { reason: &'static str },
 

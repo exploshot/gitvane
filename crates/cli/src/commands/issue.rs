@@ -5,15 +5,16 @@ use std::sync::Arc;
 use clap::{Subcommand, ValueEnum};
 use gitvane_core::issue_trackers::{
     self, JiraIssueAction, JiraIssueRead, JiraIssueReadOutcome, JiraIssueSource,
-    TrackerPersistence, TrackerService,
+    TrackerPersistence, TrackerService, TrackerWrite, TrackerWriteOutcome,
 };
 use gitvane_core::provider_commands::{self, ProviderIssueBrowserSource};
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState, ProviderRepository};
 use shared_types::{
-    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerIssueOutcome,
-    TrackerIssuePreview, TrackerSource,
+    NewTrackerIssue, RepositoryTrackerBinding, TrackerConnection, TrackerFieldUpdate,
+    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerLinkType,
+    TrackerSource,
 };
 
 use workspace_runtime::blocking::run_blocking;
@@ -22,6 +23,7 @@ use workspace_runtime::reads::{IssuePrefixSources, ReadOperation};
 
 use crate::GlobalArgs;
 use crate::commands::account::token;
+use crate::commands::git::read_text_file;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -45,6 +47,14 @@ const JIRA_SHOW_COMMAND: &str = "issue.jira.show";
 const JIRA_SEARCH_COMMAND: &str = "issue.jira.search";
 const CLI_PREVIEW_REQUEST_ID: &str = "cli-issue-previews";
 const JIRA_UPDATED: &str = "Jira issue updated\n";
+const ISSUE_COMMENT_COMMAND: &str = "issue.comment";
+const ISSUE_SET_COMMAND: &str = "issue.set";
+const ISSUE_TIME_COMMAND: &str = "issue.time";
+const ISSUE_LINK_COMMAND: &str = "issue.link";
+const ISSUE_CREATE_COMMAND: &str = "issue.create";
+const ISSUE_FILE_LIMIT_BYTES: usize = 65_536;
+const ISSUE_FILE_UNREADABLE: &str = "issue text file is unreadable";
+const ISSUE_APPLIED: &str = "Issue updated\n";
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum ProviderIssueStateArg {
@@ -77,6 +87,67 @@ pub enum IssueCommand {
     Tracker {
         #[command(subcommand)]
         command: TrackerCommand,
+    },
+    #[command(about = "Comment on a tracker issue using text from a file")]
+    Comment {
+        #[arg(long, value_parser = crate::parse_text, help = "Tracker connection to use")]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Issue to comment on")]
+        issue_id: String,
+        #[arg(long, short = 'F', help = "File containing the comment text")]
+        body_file: std::path::PathBuf,
+    },
+    #[command(about = "Set the state, assignee or priority of a tracker issue")]
+    Set {
+        #[arg(long, value_parser = crate::parse_text, help = "Tracker connection to use")]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Issue to update")]
+        issue_id: String,
+        #[arg(long, value_parser = crate::parse_text, help = "New state")]
+        state: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Assignee login")]
+        assignee: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "New priority")]
+        priority: Option<String>,
+    },
+    #[command(about = "Append a work item to a tracker issue")]
+    Time {
+        #[arg(long, value_parser = crate::parse_text, help = "Tracker connection to use")]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Issue to log work on")]
+        issue_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Duration such as 1h 30m")]
+        duration: String,
+        #[arg(long, short = 'm', value_parser = crate::parse_text, help = "Work item text")]
+        text: Option<String>,
+    },
+    #[command(about = "Link two tracker issues")]
+    Link {
+        #[arg(long, value_parser = crate::parse_text, help = "Tracker connection to use")]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Issue the link starts from")]
+        issue_id: String,
+        #[arg(value_parser = TrackerLinkType::parse, help = "Link type such as depends on")]
+        link: TrackerLinkType,
+        #[arg(value_parser = crate::parse_text, help = "Issue the link points to")]
+        target: String,
+    },
+    #[command(about = "Create a tracker issue")]
+    Create {
+        #[arg(long, value_parser = crate::parse_text, help = "Tracker connection to use")]
+        connection_id: String,
+        #[arg(long, short = 'p', value_parser = crate::parse_text, help = "Project key")]
+        project: String,
+        #[arg(long, short = 's', value_parser = crate::parse_text, help = "Issue summary")]
+        summary: String,
+        #[arg(long, short = 'D', help = "File containing the description")]
+        description_file: Option<std::path::PathBuf>,
+        #[arg(long, value_parser = crate::parse_text, help = "Priority")]
+        priority: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Assignee login")]
+        assignee: Option<String>,
+        #[arg(long = "type", value_parser = crate::parse_text, help = "Issue type")]
+        issue_type: Option<String>,
     },
 }
 
@@ -596,7 +667,63 @@ pub async fn run(command: IssueCommand, global: &GlobalArgs) -> Result<Output, F
         IssueCommand::Jira { command } => run_jira(command, global).await,
         IssueCommand::Provider { command } => run_provider(command).await,
         IssueCommand::Tracker { command } => run_tracker(command, global).await,
+        IssueCommand::Comment { connection_id, issue_id, body_file } => {
+            let body = issue_file(&body_file)?;
+            let write = TrackerWrite::Comment { issue_id, body };
+            run_write(&connection_id, ISSUE_COMMENT_COMMAND, write).await
+        }
+        IssueCommand::Set { connection_id, issue_id, state, assignee, priority } => {
+            let update = TrackerFieldUpdate { state, assignee, priority };
+            let write = TrackerWrite::Fields { issue_id, update };
+            run_write(&connection_id, ISSUE_SET_COMMAND, write).await
+        }
+        IssueCommand::Time { connection_id, issue_id, duration, text } => {
+            let write = TrackerWrite::Work { issue_id, duration, text };
+            run_write(&connection_id, ISSUE_TIME_COMMAND, write).await
+        }
+        IssueCommand::Link { connection_id, issue_id, link, target } => {
+            let write = TrackerWrite::Link { issue_id, link, target };
+            run_write(&connection_id, ISSUE_LINK_COMMAND, write).await
+        }
+        IssueCommand::Create {
+            connection_id,
+            project,
+            summary,
+            description_file,
+            priority,
+            assignee,
+            issue_type,
+        } => {
+            let description = description_file.as_deref().map(issue_file).transpose()?;
+            let write = TrackerWrite::Create(NewTrackerIssue {
+                project_key: project,
+                summary,
+                description,
+                priority,
+                assignee,
+                issue_type,
+            });
+            run_write(&connection_id, ISSUE_CREATE_COMMAND, write).await
+        }
     }
+}
+
+fn issue_file(path: &std::path::Path) -> Result<String, Failure> {
+    read_text_file(path, ISSUE_FILE_LIMIT_BYTES, ISSUE_FILE_UNREADABLE)
+}
+
+async fn run_write(
+    connection_id: &str,
+    command_name: &'static str,
+    write: TrackerWrite,
+) -> Result<Output, Failure> {
+    let service = tracker_service()?;
+    let outcome = issue_trackers::tracker_write_impl(&service, connection_id, write).await?;
+    let text = match &outcome {
+        TrackerWriteOutcome::Applied => ISSUE_APPLIED.to_owned(),
+        TrackerWriteOutcome::Created { issue_id } => format!("{issue_id}\n"),
+    };
+    Output::new(command_name, &outcome, text)
 }
 
 pub async fn jira_action_output<F, Fut>(

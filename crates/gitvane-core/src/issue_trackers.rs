@@ -15,10 +15,10 @@ use providers::issue_tracker::{
 use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
 use shared_errors::{Error, JobCancellationCause};
 use shared_types::{
-    BranchRef, JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, RefKind, RepositoryTrackerBinding,
-    RepositoryTrackerBindingsOutcome, TrackerConnection, TrackerIssueListFailure,
-    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
-    TrackerSource,
+    BranchRef, JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, NewTrackerIssue, RefKind,
+    RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
+    TrackerFieldUpdate, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
+    TrackerIssuePreview, TrackerLinkType, TrackerProjectLookupFailure, TrackerSource,
 };
 use tokio::sync::{Mutex, watch};
 use workspace_runtime::reads::IssuePrefixSources;
@@ -29,6 +29,12 @@ const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configu
 const STORAGE_TASK_FAILED: &str = "issue tracker storage task failed";
 const INVALID_ISSUE_KEY: &str = "invalid issue key";
 const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
+const JIRA_TRACKER_NAME: &str = "Jira";
+const COMMENT_VERB: &str = "comments";
+const FIELDS_VERB: &str = "field updates";
+const WORK_VERB: &str = "work logging";
+const LINK_VERB: &str = "issue links";
+const CREATE_VERB: &str = "issue creation";
 const JIRA_CONNECTION_REQUIRED: &str = "connection is not Jira Cloud";
 const JIRA_LIST_FILTER: &str = "AND statusCategory != Done ORDER BY updated DESC";
 const CONNECTION_ORIGIN_CHANGED: &str = "remove the connection before changing its base URL";
@@ -2439,6 +2445,91 @@ where
             Ok(Vec::new())
         }
     }
+}
+
+pub enum TrackerWrite {
+    Comment { issue_id: String, body: String },
+    Fields { issue_id: String, update: TrackerFieldUpdate },
+    Work { issue_id: String, duration: String, text: Option<String> },
+    Link { issue_id: String, link: TrackerLinkType, target: String },
+    Create(NewTrackerIssue),
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackerWriteOutcome {
+    Applied,
+    Created { issue_id: String },
+}
+
+impl TrackerWrite {
+    fn verb(&self) -> &'static str {
+        match self {
+            Self::Comment { .. } => COMMENT_VERB,
+            Self::Fields { .. } => FIELDS_VERB,
+            Self::Work { .. } => WORK_VERB,
+            Self::Link { .. } => LINK_VERB,
+            Self::Create(_) => CREATE_VERB,
+        }
+    }
+}
+
+pub async fn tracker_write_impl(
+    service: &TrackerService,
+    connection_id: &str,
+    write: TrackerWrite,
+) -> Result<TrackerWriteOutcome, Error> {
+    let connection =
+        service.connection_for_id(connection_id).await?.ok_or_else(|| Error::RecordNotFound {
+            table: "issue tracker connections",
+            detail: connection_id.to_owned(),
+        })?;
+    let missing_credential =
+        || Error::MissingCredential { host: connection.base_url.clone(), username: None };
+    let outcome = match (connection.source, write) {
+        (TrackerSource::Jira, TrackerWrite::Comment { issue_id, body }) => {
+            issue_tracker::validate_issue_id(&issue_id)?;
+            issue_tracker::validate_comment(&body)?;
+            let client = JiraClient::from_keychain(&connection)?.ok_or_else(missing_credential)?;
+            client.comment(&issue_id, &body).await?;
+            TrackerWriteOutcome::Applied
+        }
+        (TrackerSource::Jira, write) => {
+            return Err(Error::TrackerWriteUnsupported {
+                tracker: JIRA_TRACKER_NAME,
+                verb: write.verb(),
+            });
+        }
+        (TrackerSource::YouTrack, write) => {
+            let client = service.client(&connection)?.ok_or_else(missing_credential)?;
+            youtrack_write(&client, write).await?
+        }
+    };
+    service.invalidate_connection(connection_id).await?;
+    Ok(outcome)
+}
+
+async fn youtrack_write(
+    client: &TrackerClient,
+    write: TrackerWrite,
+) -> Result<TrackerWriteOutcome, Error> {
+    match write {
+        TrackerWrite::Comment { issue_id, body } => client.add_comment(&issue_id, &body).await?,
+        TrackerWrite::Fields { issue_id, update } => {
+            client.update_issue_fields(&issue_id, &update).await?
+        }
+        TrackerWrite::Work { issue_id, duration, text } => {
+            client.log_work(&issue_id, &duration, text.as_deref()).await?
+        }
+        TrackerWrite::Link { issue_id, link, target } => {
+            client.link_issues(&issue_id, link, &target).await?
+        }
+        TrackerWrite::Create(issue) => {
+            let issue_id = client.create_issue(&issue).await?;
+            return Ok(TrackerWriteOutcome::Created { issue_id });
+        }
+    }
+    Ok(TrackerWriteOutcome::Applied)
 }
 
 pub async fn asset_admitted<F, Fut, E>(

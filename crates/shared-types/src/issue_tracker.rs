@@ -12,6 +12,7 @@ const TRACKER_ADDRESS_TOO_LONG: &str = "issue tracker address is too long";
 const TRACKER_ID_SEPARATOR: char = '-';
 const TRACKER_SCHEME_PREFIX: &str = "https://";
 const TRACKER_PLACEHOLDER: &str = "x";
+const UNKNOWN_LINK_TYPE: &str = "unknown issue link type";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +20,66 @@ pub enum TrackerSource {
     #[default]
     YouTrack,
     Jira,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackerLinkType {
+    RelatesTo,
+    DependsOn,
+    IsRequiredFor,
+    Duplicates,
+    IsDuplicatedBy,
+    SubtaskOf,
+    ParentFor,
+}
+
+impl TrackerLinkType {
+    const ALL: [Self; 7] = [
+        Self::RelatesTo,
+        Self::DependsOn,
+        Self::IsRequiredFor,
+        Self::Duplicates,
+        Self::IsDuplicatedBy,
+        Self::SubtaskOf,
+        Self::ParentFor,
+    ];
+
+    pub const fn command(self) -> &'static str {
+        match self {
+            Self::RelatesTo => "relates to",
+            Self::DependsOn => "depends on",
+            Self::IsRequiredFor => "is required for",
+            Self::Duplicates => "duplicates",
+            Self::IsDuplicatedBy => "is duplicated by",
+            Self::SubtaskOf => "subtask of",
+            Self::ParentFor => "parent for",
+        }
+    }
+
+    pub fn parse(name: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|link| link.command() == name)
+            .ok_or_else(|| Error::Validation { reason: UNKNOWN_LINK_TYPE.to_owned() })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackerFieldUpdate {
+    pub state: Option<String>,
+    pub assignee: Option<String>,
+    pub priority: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTrackerIssue {
+    pub project_key: String,
+    pub summary: String,
+    pub description: Option<String>,
+    pub priority: Option<String>,
+    pub assignee: Option<String>,
+    pub issue_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

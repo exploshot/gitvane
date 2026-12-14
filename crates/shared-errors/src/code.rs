@@ -443,6 +443,8 @@ define_error_codes! {
     Error::FeedbackAttachmentInvalid { .. } => "feedback_attachment_invalid", InvalidInput,
     Error::FeedbackAttachmentLimit { .. } => "feedback_attachment_limit", InvalidInput,
     Error::FeedbackUnsupported { .. } => "feedback_unsupported", Unavailable,
+    Error::TrackerWriteUnsupported { .. } => "tracker_write_unsupported", Unavailable,
+    Error::TrackerCommentTooLarge { .. } => "tracker_comment_too_large", InvalidInput,
     Error::FeedbackLogUnavailable { .. } => "feedback_log_unavailable", Unavailable,
     Error::FeedbackSnapshotFailed { .. } => "feedback_snapshot_failed", Unavailable,
     Error::Validation { .. } => "validation", InvalidInput,

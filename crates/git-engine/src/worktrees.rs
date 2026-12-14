@@ -40,11 +40,12 @@ use crate::{
         with_admitted_worktree,
     },
     staged_admin_removal::{
-        NESTED_REPOSITORY_BLOCKER, admin_modules_present, refuse_staged_admin_modules,
+        MODULES_DIRECTORY, NESTED_REPOSITORY_BLOCKER, admin_modules_present,
+        refuse_staged_admin_modules,
     },
     status::{get_repository_status, get_repository_status_with_checkpoint},
     submodule_removal::{
-        SubmoduleCheckout, classify_submodule, module_gitdirs,
+        NestedBlock, NestedReason, SubmoduleCheckout, classify_submodule, module_gitdirs,
         refuse_staged_modules_unless_verified,
     },
     validation::{is_absent, local_branch_name_is_valid, validated_oid, validated_repo_path},
@@ -1563,7 +1564,7 @@ pub(crate) fn unignored_nested_repository(
     repo: &Repository,
     checkout: &Path,
     absorbed: &HashSet<PathBuf>,
-) -> Result<bool, Error> {
+) -> Result<Option<PathBuf>, Error> {
     let mut directories = vec![PathBuf::new()];
     while let Some(relative) = directories.pop() {
         let entries = std::fs::read_dir(checkout.join(&relative)).map_err(remove_error)?;
@@ -1583,12 +1584,12 @@ pub(crate) fn unignored_nested_repository(
                 continue;
             }
             if nested_repository_at(&checkout.join(&child))? {
-                return Ok(true);
+                return Ok(Some(child));
             }
             directories.push(child);
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 #[cfg(unix)]
@@ -1604,8 +1605,8 @@ fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
 fn worktree_removal_status(
     repo: &Repository,
     checkout: &Path,
-) -> Result<(bool, usize, usize), Error> {
-    let mut nested = false;
+) -> Result<(Option<NestedBlock>, usize, usize), Error> {
+    let mut nested = None;
     let mut modified = 0;
     let mut untracked = 0;
     for entry in crate::status::worktree_status_entries(repo)? {
@@ -1616,7 +1617,12 @@ fn worktree_removal_status(
             if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
                 return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_TRAVERSAL));
             }
-            nested |= nested_repository_at(&checkout.join(relative))?;
+            if nested_repository_at(&checkout.join(relative))? {
+                nested.get_or_insert_with(|| NestedBlock {
+                    path: relative.to_path_buf(),
+                    reason: NestedReason::UntrackedRepository,
+                });
+            }
         } else {
             modified += 1;
         }
@@ -1635,15 +1641,29 @@ fn worktree_removal_status(
         match classify_submodule(checkout, relative, entry.id)? {
             SubmoduleCheckout::Uninitialised => {}
             SubmoduleCheckout::Absorbed(gitdir) => {
-                nested |= !absorbed_gitdirs.insert(gitdir);
+                if !absorbed_gitdirs.insert(gitdir) {
+                    nested.get_or_insert_with(|| NestedBlock {
+                        path: relative.to_path_buf(),
+                        reason: NestedReason::DuplicateGitdir,
+                    });
+                }
                 absorbed_paths.insert(relative.to_path_buf());
             }
-            SubmoduleCheckout::Blocked => nested = true,
+            SubmoduleCheckout::Blocked(reason) => {
+                nested.get_or_insert(NestedBlock { path: relative.to_path_buf(), reason });
+            }
         }
     }
-    nested |= module_gitdirs(repo.path())?.is_none_or(|found| found != absorbed_gitdirs);
-    if !nested {
-        nested = unignored_nested_repository(repo, checkout, &absorbed_paths)?;
+    if module_gitdirs(repo.path())?.is_none_or(|found| found != absorbed_gitdirs) {
+        nested.get_or_insert_with(|| NestedBlock {
+            path: PathBuf::from(MODULES_DIRECTORY),
+            reason: NestedReason::UnaccountedModules,
+        });
+    }
+    if nested.is_none()
+        && let Some(path) = unignored_nested_repository(repo, checkout, &absorbed_paths)?
+    {
+        nested = Some(NestedBlock { path, reason: NestedReason::UnignoredRepository });
     }
     Ok((nested, modified, untracked))
 }
@@ -1771,10 +1791,10 @@ fn remove_worktree_internal(
     if status_checked {
         let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
         let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
-        if nested {
+        if let Some(block) = nested {
             return Err(worktree_err(
                 REMOVE_OPERATION,
-                &format!("{NESTED_REPOSITORY_BLOCKER}: {}", checkout.display()),
+                &format!("{NESTED_REPOSITORY_BLOCKER}: {}: {block}", checkout.display()),
             ));
         }
         if modified + untracked > 0 {
@@ -5396,7 +5416,7 @@ fn worktree_removal_blockers(
             open_admitted_linked_worktree(Path::new(&state.worktree.path), STATE_OPERATION)?;
         let (nested, modified, untracked) =
             worktree_removal_status(&linked, Path::new(&state.worktree.path))?;
-        if nested || modified + untracked > 0 {
+        if nested.is_some() || modified + untracked > 0 {
             blockers.push(ConsequenceBlocker::DirtyWorktree);
         }
     }

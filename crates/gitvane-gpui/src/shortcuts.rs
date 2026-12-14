@@ -3,7 +3,9 @@ use std::sync::LazyLock;
 
 use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, SharedString, actions};
 use shared_errors::{Error, Result, SettingsEditRejection};
-use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardChord, KeyboardSettings};
+use shared_types::durable::{
+    KEYBOARD_UNBOUND, KeyboardChord, KeyboardSettings, shortcuts_exclusive,
+};
 use workspace_runtime::settings_document::BindingEdit;
 
 use crate::copy;
@@ -281,7 +283,6 @@ pub struct ShortcutSpec {
     default: Chord,
     aliases: &'static [Chord],
     pub context: Option<&'static str>,
-    exclusive_with: Option<&'static str>,
     action: ActionFactory,
 }
 
@@ -303,7 +304,6 @@ macro_rules! group_spec {
                 default,
                 aliases: &[],
                 context: None,
-                exclusive_with: None,
                 action: action_of::<A>,
             }
         }
@@ -325,11 +325,6 @@ impl ShortcutSpec {
 
     fn scoped(mut self, context: &'static str) -> Self {
         self.context = Some(context);
-        self
-    }
-
-    fn exclusive_with(mut self, peer: &'static str) -> Self {
-        self.exclusive_with = Some(peer);
         self
     }
 
@@ -481,15 +476,13 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
         )
         .outside_text(),
         repo::<CommitStaged>(COMMIT_STAGED_ID, copy::SHORTCUT_COMMIT_LABEL, primary("enter"))
-            .scoped(OUTSIDE_DIALOG)
-            .exclusive_with(CONFIRM_DIALOG_ID),
+            .scoped(OUTSIDE_DIALOG),
         workspace::<ConfirmDialog>(
             CONFIRM_DIALOG_ID,
             copy::SHORTCUT_CONFIRM_DIALOG_LABEL,
             primary("enter"),
         )
-        .scoped(DIALOG_SCOPE)
-        .exclusive_with(COMMIT_STAGED_ID),
+        .scoped(DIALOG_SCOPE),
         workspace::<CancelDialog>(
             CANCEL_DIALOG_ID,
             copy::SHORTCUT_CANCEL_DIALOG_LABEL,
@@ -705,7 +698,7 @@ impl ShortcutRegistry {
             .map(|spec| {
                 let own = saved.iter().find(|(id, _)| *id == spec.id).map(|(_, chord)| chord);
                 let collides = saved.iter().any(|(saved_id, chord)| {
-                    chord.as_ref() == Some(&spec.default) && spec.exclusive_with != Some(*saved_id)
+                    chord.as_ref() == Some(&spec.default) && !shortcuts_exclusive(spec.id, saved_id)
                 });
                 let chord = match own {
                     Some(chord) => chord.clone(),
@@ -735,7 +728,7 @@ impl ShortcutRegistry {
                 && REVIEW_FIXED_KEYS.iter().any(|fixed| fixed.keys.contains(&keystroke.as_str())))
                 || self.entries.iter().any(|entry| {
                     entry.id != id
-                        && spec.exclusive_with != Some(entry.id)
+                        && !shortcuts_exclusive(spec.id, entry.id)
                         && (entry.chord.as_ref() == Some(chord)
                             || (!entry.changed && entry.aliases.contains(chord)))
                 })

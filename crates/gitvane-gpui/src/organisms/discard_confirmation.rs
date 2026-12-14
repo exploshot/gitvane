@@ -105,7 +105,7 @@ pub fn labelled_confirmation(
                             on_confirm(event, window, cx)
                         }),
                     )
-                    .child(ConfirmHint),
+                    .when(consequence.confirmable, |confirm| confirm.child(ConfirmHint)),
                 )
                 .child(secondary_button(ids.cancel_id, cancel_label, move |event, window, cx| {
                     on_cancel(event, window, cx)

@@ -235,13 +235,23 @@ const KEYBOARD_SHORTCUT_IDS: &[&str] = &[
     "review-toggle-reviewed",
     "issues-start-work",
     "issues-open-in-provider",
+    "workspace-confirm-dialog",
+    "workspace-cancel-dialog",
 ];
+
+const EXCLUSIVE_SHORTCUT_PAIRS: &[(&str, &str)] = &[("repo-commit", "workspace-confirm-dialog")];
+
+pub fn shortcuts_exclusive(first: &str, second: &str) -> bool {
+    EXCLUSIVE_SHORTCUT_PAIRS
+        .iter()
+        .any(|(a, b)| (*a == first && *b == second) || (*a == second && *b == first))
+}
 
 pub fn check_keyboard_bindings(
     bindings: &std::collections::BTreeMap<String, String>,
 ) -> std::result::Result<(), shared_errors::SettingsEditRejection> {
     use shared_errors::SettingsEditRejection as Rejection;
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen: Vec<(&str, &str)> = Vec::new();
     for (id, chord) in bindings {
         if !KEYBOARD_SHORTCUT_IDS.contains(&id.as_str()) {
             return Err(Rejection::UnknownShortcut);
@@ -255,9 +265,12 @@ pub fn check_keyboard_bindings(
         if reserved_keyboard_chord(chord) {
             return Err(Rejection::ChordReserved);
         }
-        if !seen.insert(chord) {
+        if seen.iter().any(|(seen_id, seen_chord)| {
+            *seen_chord == chord.as_str() && !shortcuts_exclusive(seen_id, id)
+        }) {
             return Err(Rejection::ChordConflict);
         }
+        seen.push((id.as_str(), chord.as_str()));
     }
     Ok(())
 }

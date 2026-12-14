@@ -1043,7 +1043,6 @@ impl RepositoryView {
                 let pool = self.repository_pull_requests.reviewer_pool(&row);
                 let revision = self.repository_pull_requests.bar_mut().begin_reviewer_search(pool);
                 let runtime = self.runtime.clone();
-                let row = row.clone();
                 spawn_reviewer_search(
                     revision,
                     move || Ok(runtime.reviewer_candidates(&row, query)),

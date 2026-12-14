@@ -299,7 +299,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::FontSizePx, Appearance, number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, count(CountUnit::Pixels))),
     SettingDescriptor::global(SettingId::ScalePercent, Appearance, number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count(CountUnit::Percent))),
     SettingDescriptor::global(SettingId::ContentWidth, Appearance, choice(&[Fluid, Readable])),
-    SettingDescriptor::global(SettingId::GraphHoverLineage, Appearance, choice(&[Ancestors, Descendants, Both])),
+    SettingDescriptor::global(SettingId::GraphHoverLineage, Appearance, choice(&[Ancestors, Descendants, Both, Off])),
     SettingDescriptor::global(SettingId::DiffLayout, Review, choice(&[Unified, Split])),
     SettingDescriptor::global(SettingId::ReviewOrder, Review, ReviewOrder),
     SettingDescriptor::global(SettingId::DependencyNetworkMode, Dependencies, choice(&[Offline, Online])),

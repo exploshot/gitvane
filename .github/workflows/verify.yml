@@ -18,6 +18,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  DAGGER_BROKER_URL: http://engine-broker.example:8480
   DAGGER_VERSION: 0.21.12
   DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
   DAGGER_DOWNLOAD_RETRIES: 3
@@ -77,10 +78,18 @@ jobs:
           echo "$tools" >> "$GITHUB_PATH"
           "$tools/dagger" version
 
+      - name: Prepare dagger-lease
+        env:
+          BROKER_TOKEN: ${{ secrets.DAGGER_BROKER_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GITHUB_WORKSPACE/ci/dagger-lease" >> "$GITHUB_PATH"
+          umask 077
+          printf '%s' "$BROKER_TOKEN" > "$RUNNER_TEMP/dagger-broker-token"
+          echo "DAGGER_BROKER_TOKEN_FILE=$RUNNER_TEMP/dagger-broker-token" >> "$GITHUB_ENV"
+
       - name: Run verification gate
         env:
-          DAGGER_BROKER_URL: ${{ vars.DAGGER_BROKER_URL }}
-          DAGGER_BROKER_TOKEN_FILE: ${{ vars.DAGGER_BROKER_TOKEN_FILE }}
         run: |
           set -euo pipefail
           dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- dagger --mod ci call --cache-slot=b verify --source=. --progress plain

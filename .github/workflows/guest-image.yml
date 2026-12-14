@@ -71,6 +71,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  DAGGER_BROKER_URL: http://engine-broker.example:8480
   GUEST_IMAGE_DEV_REGISTRY: https://registry.example
 
 jobs:
@@ -140,10 +141,18 @@ jobs:
           echo "$tools" >> "$GITHUB_PATH"
           "$tools/dagger" version
 
+      - name: Prepare dagger-lease
+        env:
+          BROKER_TOKEN: ${{ secrets.DAGGER_BROKER_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GITHUB_WORKSPACE/ci/dagger-lease" >> "$GITHUB_PATH"
+          umask 077
+          printf '%s' "$BROKER_TOKEN" > "$RUNNER_TEMP/dagger-broker-token"
+          echo "DAGGER_BROKER_TOKEN_FILE=$RUNNER_TEMP/dagger-broker-token" >> "$GITHUB_ENV"
+
       - name: Build native guest image
         env:
-          DAGGER_BROKER_URL: ${{ vars.DAGGER_BROKER_URL }}
-          DAGGER_BROKER_TOKEN_FILE: ${{ vars.DAGGER_BROKER_TOKEN_FILE }}
         run: |
           printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
           dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.arch }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --cache-slot=b --progress plain'

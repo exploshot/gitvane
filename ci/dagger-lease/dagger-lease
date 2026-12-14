@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""dagger-lease: lease a Dagger engine from the CL-810 broker, run a command against it, release.
+
+    dagger-lease [--repo OWNER/NAME] [--job-id ID] [--wait SECONDS] [--require] -- COMMAND [ARG...]
+
+Environment (nothing secret on the command line):
+  DAGGER_BROKER_URL         broker base URL, e.g. http://host:8480        (required)
+  DAGGER_BROKER_TOKEN_FILE  file holding the pool bearer token            (or ...)
+  DAGGER_BROKER_TOKEN       the token itself (file preferred)
+  DAGGER_FALLBACK_URL       engine to use when the broker is unusable (only with DAGGER_TRUST=trusted)
+  DAGGER_REPO / GITHUB_REPOSITORY, DAGGER_JOB_ID / GITHUB_RUN_ID+GITHUB_JOB, RUNNER_NAME
+  DAGGER_TRUST              trusted|untrusted. Sent as "trust" (the broker derives the class from the token
+                            and answers 403 on a mismatch). UNSET MEANS UNTRUSTED for the fallback decision
+                            (fail closed): only DAGGER_TRUST=trusted may use DAGGER_FALLBACK_URL
+  DAGGER_LEASE_WAIT         seconds to wait for a slot (default 120)
+
+Flow: POST /lease (long poll) -> export _EXPERIMENTAL_DAGGER_RUNNER_HOST=<engine_url> -> check the engine is
+reachable from THIS host (TCP connect) -> run the command -> DELETE /lease on every way out (exit, failure,
+SIGINT/SIGTERM/SIGHUP; SIGKILL is covered by the lease TTL). A heartbeat thread keeps the lease alive.
+
+Engine unreachable (the failure the broker's own probes cannot see). C1: this host's own network may be the
+broken part, so nothing is reported on the strength of one failed connect. The job acquires a SECOND lease
+with "exclude": [<first engine>] (short wait) while still holding the first; only if that second engine IS
+reachable (proof that this runner's network works) is POST /lease/<first>/engine-failed sent, AT MOST ONCE
+per job, and the job runs on the second engine. If the second engine is unreachable too, or none is free, or
+an old broker hands out the same engine again, both leases are released WITHOUT any report and the job falls
+back (DAGGER_TRUST=trusted: DAGGER_FALLBACK_URL, else no remote engine; anything else: no remote engine).
+It never loops. A reachable engine is confirmed with POST /lease/<id>/engine-ok, which ends a client-reported
+cooldown (the broker places one canary request on a cooling engine every few minutes for this).
+
+Exit status is the command's (128+N when killed by signal N); 75 with --require when no engine was obtained.
+The token is never printed or placed in the command's environment. C2: it is validated against a strict
+character set when loaded; a malformed value (inner newline, spaces, ...) is refused with a generic message,
+and no exception text is ever logged.
+"""
+import re
+import http.client
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import urllib.parse
+
+RUNNER_VAR = "_EXPERIMENTAL_DAGGER_RUNNER_HOST"
+EX_TEMPFAIL = 75
+TOKEN_RE = re.compile(r"[A-Za-z0-9_.~+/=-]{32,512}")
+CORROBORATE_WAIT = 20  # seconds the second lease may wait before giving up the corroboration
+
+
+def log(msg):
+    print(f"dagger-lease: {msg}", file=sys.stderr, flush=True)
+
+
+class Broker:
+    def __init__(self, url, token, timeout=10):
+        u = urllib.parse.urlsplit(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise ValueError("DAGGER_BROKER_URL must be http(s)://host[:port]")
+        self.u, self.token, self.timeout = u, token, timeout
+
+    def call(self, method, path, body=None, timeout=None):
+        """One request on a fresh connection (the broker closes idle keep-alives after 2 s).
+        Returns (status, parsed json or {}, headers); status 0 on a transport error."""
+        cls = http.client.HTTPSConnection if self.u.scheme == "https" else http.client.HTTPConnection
+        c = cls(self.u.hostname, self.u.port, timeout=timeout or self.timeout)
+        data = json.dumps(body).encode() if body is not None else None
+        try:
+            c.request(method, path, body=data, headers={
+                "Authorization": "Bearer " + self.token, "Content-Type": "application/json", "Connection": "close"})
+            r = c.getresponse()
+            raw = r.read(65536)
+            try:
+                obj = json.loads(raw) if raw else {}
+            except ValueError:
+                obj = {}
+            return r.status, obj if isinstance(obj, dict) else {}, dict(r.getheaders())
+        except (OSError, http.client.HTTPException, ValueError):
+            # ValueError: http.client refuses a malformed header value and its message quotes the value
+            # (the token): never let it propagate or be logged (C2)
+            return 0, {}, {}
+        finally:
+            c.close()
+
+
+def reachable(engine_url, timeout=5.0, tries=2):
+    """TCP connect to tcp://host:port from this host: the path the dagger CLI will use."""
+    u = urllib.parse.urlsplit(engine_url)
+    if u.scheme != "tcp" or not u.hostname or not u.port:
+        return True  # not a tcp engine (unix://, docker-container://): nothing to probe
+    for _ in range(tries):
+        try:
+            with socket.create_connection((u.hostname, u.port), timeout=timeout):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+LIVE = []  # leases not yet released/consumed: every way out of main() releases them
+
+
+class Lease:
+    def __init__(self, broker, d):
+        self.done = False
+        self.broker, self.id, self.engine = broker, d["lease_id"], d["engine"]
+        self.url, self.ttl = d["engine_url"], d.get("ttl", 120)
+        self.stop = threading.Event()
+        LIVE.append(self)  # N-C6: only after every attribute release() needs exists
+        self.thread = threading.Thread(target=self._beat, daemon=True)
+        self.thread.start()
+
+    def _beat(self):
+        warned = False
+        while not self.stop.wait(max(1.0, min(30.0, self.ttl / 3))):
+            st, _, _ = self.broker.call("POST", f"/lease/{self.id}/heartbeat")
+            if st == 404:
+                log("lease expired at the broker; continuing without a slot guarantee")
+                return
+            if st != 200 and not warned:  # N-C7: say so once instead of failing silently
+                warned = True
+                log(f"heartbeat failed (HTTP {st}); retrying")
+            elif st == 200:
+                warned = False
+
+    def release(self):
+        self.stop.set()
+        if not self.done:
+            self.done = True
+            self.broker.call("DELETE", f"/lease/{self.id}")
+
+    def failed(self):
+        self.stop.set()  # the report consumes the lease
+        self.done = True
+        st, obj, _ = self.broker.call("POST", f"/lease/{self.id}/engine-failed")
+        return obj if st == 200 else {}
+
+    def ok(self):
+        self.broker.call("POST", f"/lease/{self.id}/engine-ok")
+
+
+def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15):
+    """Returns (Lease, None) or (None, reason). A 429 is retried once after Retry-After inside the wait."""
+    body = {"repo": repo, "job_id": job_id, "runner": runner, "wait": wait}
+    if trust:
+        body["trust"] = trust
+    if exclude:
+        body["exclude"] = sorted(exclude)
+    st, obj, hdr = broker.call("POST", "/lease", body, timeout=wait + deadline_pad)
+    if st == 429:
+        try:
+            retry = min(max(int(hdr.get("Retry-After", "5") or 5), 1), 30)
+        except ValueError:  # N-C7: a non-integer Retry-After is not a reason to fail
+            retry = 5
+        threading.Event().wait(retry)
+        st, obj, hdr = broker.call("POST", "/lease", body, timeout=wait + deadline_pad)
+    if st == 200 and obj.get("lease_id") and obj.get("engine_url"):
+        return Lease(broker, obj), None
+    return None, f"HTTP {st}" + (f" ({obj['error']})" if obj.get("error") else "")
+
+
+def pick_engine(broker, repo, job_id, runner, wait, trust):
+    """Lease an engine that this host can reach. Returns (Lease|None, engine_url|None, note)."""
+    lease, why = acquire(broker, repo, job_id, runner, wait, trust, ())
+    if not lease:
+        return None, None, why
+    if reachable(lease.url):
+        lease.ok()
+        return lease, lease.url, ""
+    first = lease.engine
+    log(f"engine {first} is not reachable from this host; checking another engine before reporting it")
+    # C1: hold the first lease (a report needs it) and prove this host's network works by reaching a second
+    # engine. No report without that proof: a runner with a broken network must not cool a healthy engine.
+    lease2, why = acquire(broker, repo, job_id, runner, min(wait, CORROBORATE_WAIT), trust, {first})
+    if not lease2:
+        lease.release()
+        return None, None, f"engine {first} unreachable, no second engine to compare ({why}); not reported"
+    if lease2.engine == first:  # old broker without exclude, or placement raced
+        lease2.release()
+        lease.release()
+        return None, None, f"broker handed out {first} again; not reported"
+    if not reachable(lease2.url):
+        lease2.release()
+        lease.release()
+        return None, None, f"engines {first} and {lease2.engine} both unreachable (this host's network?); not reported"
+    rep = lease.failed()  # corroborated, and at most once per job
+    lease2.ok()
+    return lease2, lease2.url, f"using {lease2.engine} instead of {first} (applied={rep.get('applied')})"
+
+
+def main(argv, env=os.environ):
+    args, cmd, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            cmd = argv[i + 1:]
+            break
+        if a == "--require":
+            args["require"] = True
+        elif a in ("--repo", "--job-id", "--wait") and i + 1 < len(argv):
+            args[a[2:].replace("-", "_")] = argv[i + 1]
+            i += 1
+        else:
+            log(f"usage error: {a}")
+            return 2
+        i += 1
+    if not cmd:
+        log("usage: dagger-lease [--repo R] [--job-id J] [--wait S] [--require] -- COMMAND [ARG...]")
+        return 2
+
+    broker_url = env.get("DAGGER_BROKER_URL", "")
+    token = ""
+    tf = env.get("DAGGER_BROKER_TOKEN_FILE")
+    if tf:
+        try:
+            token = open(tf).read().strip()
+        except (OSError, ValueError):  # ValueError: not decodable; never print the exception (C2)
+            log("cannot read the token file")
+    token = token or env.get("DAGGER_BROKER_TOKEN", "").strip()
+    if token and not TOKEN_RE.fullmatch(token):
+        log("broker token is malformed (value not shown); running without a leased engine")
+        token = ""
+    repo = args.get("repo") or env.get("DAGGER_REPO") or env.get("GITHUB_REPOSITORY", "")
+    job_id = args.get("job_id") or env.get("DAGGER_JOB_ID") or \
+        "-".join(x for x in (env.get("GITHUB_RUN_ID"), env.get("GITHUB_JOB")) if x) or str(os.getpid())
+    runner = env.get("RUNNER_NAME", "runner")
+    trust = env.get("DAGGER_TRUST") or None
+    if trust not in (None, "trusted", "untrusted"):
+        log("DAGGER_TRUST must be trusted or untrusted; treating the job as untrusted")
+        trust = "untrusted"
+    try:
+        wait = max(0.0, float(args.get("wait") or env.get("DAGGER_LEASE_WAIT") or 120))
+    except ValueError:
+        log("bad wait")
+        return 2
+    fallback = env.get("DAGGER_FALLBACK_URL", "")
+
+    child_env = {k: v for k, v in env.items() if k not in ("DAGGER_BROKER_TOKEN", "DAGGER_BROKER_TOKEN_FILE")}
+    child_env.pop(RUNNER_VAR, None)  # never inherit a stale engine from the caller
+    proc = None
+
+    def forward(signum, _frame):
+        if proc is None:  # still leasing: stop, the finally below releases
+            raise SystemExit(128 + signum)
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signum)  # N-C4: the child leads its own group; grandchildren get it too
+            except OSError:
+                pass
+
+    old = {s: signal.signal(s, forward) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        engine_url, note = None, ""
+        if broker_url and token and repo:
+            try:
+                lease, engine_url, note = pick_engine(Broker(broker_url, token), repo, job_id, runner, wait, trust)
+            except ValueError:  # bad DAGGER_BROKER_URL; the text of an exception is never logged (C2)
+                lease, note = None, "DAGGER_BROKER_URL must be http(s)://host[:port]"
+        else:
+            lease, note = None, "broker url, token or repo not configured"
+        if lease:
+            if note:
+                log(note)
+        else:
+            log(f"no leased engine ({note})")
+            if fallback and trust == "trusted":  # S-C3: unset DAGGER_TRUST is untrusted: fail closed
+                engine_url = fallback
+                log("using the fallback engine")
+            elif args.get("require"):
+                return EX_TEMPFAIL
+            else:
+                log("running without a remote engine")
+        if engine_url:
+            child_env[RUNNER_VAR] = engine_url
+        try:
+            proc = subprocess.Popen(cmd, env=child_env, start_new_session=True)
+        except OSError as e:
+            log(f"cannot run {cmd[0]}: {e.strerror}")
+            return 127
+        while True:
+            try:
+                rc = proc.wait()
+                break
+            except KeyboardInterrupt:
+                pass
+        return 128 - rc if rc < 0 else rc
+    finally:
+        for s in old:  # N-C6: a follow-up signal must not kill us before the DELETE
+            signal.signal(s, signal.SIG_IGN)
+        for l in list(LIVE):
+            l.release()
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

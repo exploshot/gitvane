@@ -68,11 +68,12 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054)"
 
 [crate.patched_files]
 "Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
+"src/app.rs" = "62f812b94e9b156a20dd8e504da41ca051dc88147124ff3a071f5941c8367e5c"
 "src/elements/anchored.rs" = "935675e037f89fbd6854eb02dec4cf010a711c2ed2abc515f0d8fbfd5f26bf1c"
 "src/platform.rs" = "ae651e54ee0ebe30c581c8e473fd79cde4f8b465de24929372b0e31c02a98b12"
 "src/window.rs" = "3511780f5389acae62875fdf14c2f8a02329bc705739f25a4760e31553130f41"

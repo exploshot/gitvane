@@ -13,7 +13,6 @@ use store::jira_triage;
 use super::{TrackerService, blocking_store, invalid};
 
 const INVALID_EDIT: &str = "invalid pending Jira change";
-const TRANSITION_UNAVAILABLE: &str = "Choose an available Jira transition";
 const FIELD_LIMIT: usize = 8192;
 const COMMENT_LIMIT: usize = 262144;
 
@@ -41,7 +40,7 @@ fn enqueue(queue: &mut JiraQueue, mut edit: JiraEdit) -> Result<()> {
         if edit.field == JiraField::Status
             || (edit.field == JiraField::Assignee && prior.edit.value == "me")
         {
-            return Err(invalid("Publish or discard the previous Jira change to this field first"));
+            return Err(Error::JiraQueuePending);
         }
         edit.base.clone_from(&prior.edit.value);
     }
@@ -93,6 +92,17 @@ fn failed(entry: &mut JiraEntry, state: OutboxState, reason: JiraEntryError) {
 
 async fn preflight(client: &JiraClient, entry: &mut JiraEntry, publish: bool) -> Result<()> {
     let edit = &entry.edit;
+fn resend_unconfirmed(queue: &mut JiraQueue, id: u64) -> Result<()> {
+    let index = position(queue, id)?;
+    let entry = &mut queue.entries[index];
+    if entry.state != OutboxState::Uncertain || entry.edit.field != JiraField::Comment {
+        return Err(invalid(INVALID_EDIT));
+    }
+    entry.state = OutboxState::Queued;
+    entry.error = None;
+    Ok(())
+}
+
     let issue = match client.issue_preview(&edit.key).await? {
         TrackerIssueOutcome::Found { issue } => issue,
         TrackerIssueOutcome::NotFound { .. }
@@ -148,9 +158,7 @@ async fn send(client: &JiraClient, edit: &JiraEdit, transition: Option<String>) 
         JiraField::Assignee => client.set_assignee(&edit.key, &edit.value).await,
         JiraField::Comment => client.comment(&edit.key, &edit.value).await,
         JiraField::Status => {
-            client
-                .transition(&edit.key, &transition.ok_or_else(|| invalid(TRANSITION_UNAVAILABLE))?)
-                .await
+            client.transition(&edit.key, &transition.ok_or_else(|| invalid(INVALID_EDIT))?).await
         }
     }
 }
@@ -196,7 +204,7 @@ impl TrackerService {
             JiraQueueAction::Publish(revision) | JiraQueueAction::Automatic(_, revision)
                 if revision != queue.revision =>
             {
-                return Err(invalid("Jira outbox changed. Review it before publishing"));
+                return Err(Error::JiraQueueChanged);
             }
             JiraQueueAction::Automatic(enabled, _) => queue.automatic = enabled,
             JiraQueueAction::Discard(id) => discard(&mut queue, id)?,

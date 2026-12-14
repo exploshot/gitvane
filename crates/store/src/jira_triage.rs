@@ -13,7 +13,6 @@ use crate::{SqlStore, TrackerPreviewVersion};
 
 const OPERATION: &str = "jira_triage";
 const INVALID_VIEW: &str = "invalid Jira triage view";
-const PENDING_EDITS: &str = "Resolve or discard pending Jira changes before updating credentials or removing this connection.";
 const STALE: &str = "Jira connection changed during triage";
 
 pub const DEFAULT_ISSUE_LIMIT: usize = 1000;
@@ -110,7 +109,7 @@ pub(crate) fn clear(
         let key = RecordKey::new().text(id);
         let (version, previous) = read_queue(snapshot, &key)?;
         if previous.entries.iter().any(|entry| !entry.state.is_finished()) {
-            return Err(Error::Validation { reason: PENDING_EDITS.to_owned() });
+            return Err(Error::JiraQueuePending);
         }
         let empty =
             JiraQueue { revision: next_revision(previous.revision)?, ..JiraQueue::default() };
@@ -228,12 +227,10 @@ pub async fn sync_window(
     access(store, connection, Some(version), move |store, prefix| {
         let key = prefix.text(&jql);
         let body = serde_json::to_string(&CachedIssues { window, issues: &issues })
-        .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
+            .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
         const ENCODING_HEADROOM: usize = 64;
         if body.len() > crate::engine::MAX_RECORD_BYTES - ENCODING_HEADROOM {
-            return Err(Error::Validation {
-                reason: "Jira results are too large to cache. Lower the issue limit or narrow the JQL filter.".to_owned(),
-            });
+            return Err(Error::JiraResultsTooLarge);
         }
         let keys: BTreeSet<_> = issues.iter().map(|issue| issue.issue_id.clone()).collect();
         if keys.len() != issues.len() {

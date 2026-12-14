@@ -333,6 +333,16 @@ pub enum Error {
     PreviewDraftStale,
     #[error("preview proposal changed since it was reviewed")]
     PreviewProposalStale,
+    #[error("Jira connection has pending changes")]
+    JiraQueuePending,
+    #[error("Jira queue changed since it was read")]
+    JiraQueueChanged,
+    #[error("Jira queue is full")]
+    JiraQueueFull,
+    #[error("Jira may already have this comment")]
+    JiraCommentUnconfirmed,
+    #[error("Jira results are too large to cache")]
+    JiraResultsTooLarge,
     #[error(
         "multiplan {multiplan_id} changed since revision {expected_revision:?}; current revision {actual_revision:?}"
     )]

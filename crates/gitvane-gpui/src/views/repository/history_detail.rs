@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, ScrollHandle, Window, div, px,
+    AnyElement, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, Render, ScrollHandle, Window,
 };
 
 use super::{RepositoryState, RepositoryView};
@@ -130,7 +130,11 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn working_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn working_pane(
+        &self,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let on_intent = Self::bind(&cx.entity(), Self::detail_intent);
         let panel = inspector_panel(
             &self.inspector,
@@ -138,11 +142,6 @@ impl RepositoryView {
             &on_intent,
             self.status_column(cx).into_any_element(),
         );
-        div()
-            .flex_none()
-            .w(px(self.inspector.rendered_width()))
-            .h_full()
-            .child(panel)
-            .into_any_element()
+        Some(panel.into_any_element())
     }
 }

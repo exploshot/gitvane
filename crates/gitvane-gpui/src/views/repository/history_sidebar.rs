@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, Window, div,
+    Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels, Point, Render, ScrollHandle,
+    SharedString, Window, div,
 };
 use gpui_component::input::InputState;
 

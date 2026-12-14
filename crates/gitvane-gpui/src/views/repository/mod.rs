@@ -10,10 +10,10 @@ use shared_types::repository_insights::GraphHeatMetric;
 use git_engine::StagePathspecWarning;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
-    FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
+    AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity,
+    EventEmitter, FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
+    Stateful, StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
 };
 use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
@@ -234,6 +234,7 @@ struct HistoryScopes {
     rows: Entity<ScopedView<RepositoryView>>,
     sidebar: Option<Entity<HistorySidebar>>,
     detail: Option<Entity<HistoryDetail>>,
+    working: Entity<ScopedView<RepositoryView>>,
 }
 
 impl HistoryScopes {
@@ -246,6 +247,7 @@ impl HistoryScopes {
             rows: ScopedView::new(parent, messages, RepositoryView::history_rows, cx),
             sidebar: None,
             detail: None,
+            working: ScopedView::new(parent, messages, RepositoryView::working_pane, cx),
         }
     }
 }
@@ -3522,6 +3524,7 @@ impl RepositoryView {
                     glyph: IconName::Server,
                     title: remote.name.clone().into(),
                     detail: None,
+                    working: ScopedView::new(parent, messages, RepositoryView::working_pane, cx),
                     tooltip: remote.name.clone().into(),
                     meta: None,
                     pick: SwitcherPick::Remote,
@@ -5393,12 +5396,13 @@ impl RepositoryView {
             .sidebar
             .clone()
             .map(|sidebar| sidebar.cached(Self::pane_style(self.sidebar.rendered_width())));
-        let detail = match self.shows_working_column() {
-            true => Some(self.working_pane(cx)),
-            false => self.history_scopes.detail.clone().map(|detail| {
-                detail.cached(Self::pane_style(self.inspector.rendered_width())).into_any_element()
-            }),
+        let detail: Option<AnyView> = if self.shows_working_column() {
+            Some(self.history_scopes.working.clone().into())
+        } else {
+            self.history_scopes.detail.clone().map(Into::into)
         };
+        let detail =
+            detail.map(|view| view.cached(Self::pane_style(self.inspector.rendered_width())));
         let layout = div().flex().flex_1().min_h_0().children(sidebar).child(split_gutter(handle));
         match &self.shown_stash {
             Some(preview) => layout.child(self.stash_centre(preview, cx)),

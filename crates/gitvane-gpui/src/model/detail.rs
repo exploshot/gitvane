@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -313,8 +314,8 @@ pub struct DetailModel {
     header: Option<CommitHeader>,
     missing: Option<String>,
     copied: Option<String>,
-    files: Vec<FileEntry>,
-    paths: Vec<TreePath>,
+    files: Rc<Vec<FileEntry>>,
+    paths: Rc<[TreePath]>,
     selected: Option<usize>,
     cursor: Option<usize>,
     truncation: Option<StatsTruncation>,
@@ -322,7 +323,7 @@ pub struct DetailModel {
     blame: BlameModel,
     tree: bool,
     collapsed: HashSet<String>,
-    rows: Vec<DetailRow>,
+    rows: Rc<[DetailRow]>,
 }
 
 pub(super) fn entry(file: &DiffFileSummary) -> FileEntry {
@@ -389,13 +390,13 @@ impl DetailModel {
     }
 
     fn clear_files(&mut self) {
-        self.files.clear();
-        self.paths.clear();
+        self.files = Rc::default();
+        self.paths = Rc::default();
         self.selected = None;
         self.cursor = None;
         self.truncation = None;
         self.collapsed.clear();
-        self.rows.clear();
+        self.rows = Rc::default();
         self.inspection.close();
         self.blame.disable();
     }
@@ -418,8 +419,8 @@ impl DetailModel {
                         return DetailEffect::Failed(error.to_string());
                     }
                 };
-                self.files = files.iter().map(entry).collect();
-                self.paths = paths;
+                self.files = Rc::new(files.iter().map(entry).collect());
+                self.paths = paths.into();
                 self.status = DetailStatus::Ready;
                 self.rebuild_rows();
                 DetailEffect::Applied
@@ -448,7 +449,7 @@ impl DetailModel {
         }
         match outcome {
             Ok(stats) => {
-                self.truncation = merge_stats(&mut self.files, &stats);
+                self.truncation = merge_stats(Rc::make_mut(&mut self.files), &stats);
                 DetailEffect::Applied
             }
             Err(error) => DetailEffect::Failed(error.to_string()),
@@ -581,7 +582,8 @@ impl DetailModel {
     }
 
     fn rebuild_rows(&mut self) {
-        self.rows = if self.tree { tree_rows(&self.paths, &self.collapsed) } else { Vec::new() };
+        self.rows =
+            if self.tree { tree_rows(&self.paths, &self.collapsed).into() } else { Rc::default() };
     }
 
     pub fn row_count(&self) -> usize {

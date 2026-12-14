@@ -54,7 +54,7 @@ pub struct BlameModel {
     gate: LoadGate,
     target: Option<Before>,
     status: InspectionStatus,
-    lines: Vec<BlameLine>,
+    lines: Rc<[BlameLine]>,
 }
 
 fn heat_of(timestamp: i64, now: i64) -> f32 {
@@ -115,7 +115,7 @@ fn build(blame: FileBlame, now: i64) -> Result<Vec<BlameLine>> {
 impl BlameModel {
     pub fn begin(&mut self, target: Before) -> InspectionRequest {
         self.status = InspectionStatus::Loading;
-        self.lines.clear();
+        self.lines = Rc::default();
         let request = InspectionRequest {
             generation: self.gate.begin(),
             path: target.path.clone(),
@@ -129,7 +129,7 @@ impl BlameModel {
         self.gate.begin();
         self.target = None;
         self.status = InspectionStatus::Closed;
-        self.lines.clear();
+        self.lines = Rc::default();
     }
 
     pub fn apply(
@@ -143,7 +143,7 @@ impl BlameModel {
         }
         match outcome.and_then(|blame| build(blame, now)) {
             Ok(lines) => {
-                self.lines = lines;
+                self.lines = lines.into();
                 self.status = InspectionStatus::Ready;
                 InspectionEffect::Applied
             }

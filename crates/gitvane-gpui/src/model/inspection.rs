@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -52,7 +53,7 @@ pub enum InspectionEffect {
 pub struct InspectionModel {
     gate: LoadGate,
     status: InspectionStatus,
-    rows: Vec<InspectionRow>,
+    rows: Rc<[InspectionRow]>,
 }
 
 fn history_row(entry: &FileHistoryEntry) -> Result<InspectionRow> {
@@ -81,20 +82,20 @@ pub(super) fn settle_failure(status: &mut InspectionStatus, error: Error) -> Ins
 impl InspectionModel {
     pub fn begin(&mut self, path: String, revision: String) -> InspectionRequest {
         self.status = InspectionStatus::Loading;
-        self.rows.clear();
+        self.rows = Rc::default();
         InspectionRequest { generation: self.gate.begin(), path, revision }
     }
 
     pub fn mark_outside_window(&mut self) {
         self.gate.begin();
         self.status = InspectionStatus::Unavailable(Unavailable::OutsideWindow);
-        self.rows.clear();
+        self.rows = Rc::default();
     }
 
     pub fn close(&mut self) {
         self.gate.begin();
         self.status = InspectionStatus::Closed;
-        self.rows.clear();
+        self.rows = Rc::default();
     }
 
     pub fn apply(
@@ -107,7 +108,7 @@ impl InspectionModel {
         }
         match outcome.and_then(|entries| entries.iter().map(history_row).collect()) {
             Ok(rows) => {
-                self.rows = rows;
+                self.rows = rows.into();
                 self.status = InspectionStatus::Ready;
                 InspectionEffect::Applied
             }

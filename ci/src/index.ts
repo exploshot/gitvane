@@ -109,6 +109,9 @@ const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
+const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
+const CLIPPY_ALL_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS]
+const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
 const EXECUTED_LOG = '/tmp/executed.log'
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
@@ -830,7 +833,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async clippyBody(source: Directory): Promise<string> {
     return this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec(CLIPPY_ALL_TARGETS)
+      .withExec(CLIPPY_PRODUCTION_TARGETS)
       .stdout()
   }
 
@@ -1409,7 +1413,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec(CLIPPY_ALL_TARGETS)
+      .withExec(CLIPPY_PRODUCTION_TARGETS)
     let acceptanceBase: Container | undefined
     let repositoryLeaseRust: Container | undefined
     let rustTestShards: Container | undefined

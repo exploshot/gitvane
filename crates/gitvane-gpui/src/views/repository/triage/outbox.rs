@@ -1,6 +1,8 @@
 use gpui::{Context, Div, Window, div, prelude::*, px};
 use gpui_base::{h_flex, v_flex};
-use shared_types::jira_outbox::{JiraEntry, JiraEntryError, JiraField, JiraQueueAction};
+use shared_types::jira_outbox::{
+    ASSIGNEE_CLEAR, JiraEntry, JiraEntryError, JiraField, JiraQueueAction,
+};
 use shared_types::outbox::{OutboxConflictReason, OutboxState};
 
 use super::{Editor, RepositoryView};
@@ -69,7 +71,7 @@ impl RepositoryView {
                                 JiraField::Status => Editor::Status,
                             });
                             state.input = if edit.value.is_empty() {
-                                "unassign".to_owned()
+                                ASSIGNEE_CLEAR.to_owned()
                             } else {
                                 edit.value
                             };
@@ -90,9 +92,9 @@ impl RepositoryView {
                             JiraQueueAction::Enqueue(_)
                                 | JiraQueueAction::Automatic(true, _)
                                 | JiraQueueAction::Retry(_)
+                                | JiraQueueAction::ResendUnconfirmed(_)
                                 | JiraQueueAction::KeepMine(_)
                         );
-                                | JiraQueueAction::ResendUnconfirmed(_)
                     if queue.entries.iter().any(attention)
                         && state.inbox.queue.entries != queue.entries
                     {
@@ -211,23 +213,23 @@ impl RepositoryView {
                 return row;
             }
             if attention(entry) {
-                let label = if conflict {
-                    copy::JIRA_QUEUE_KEEP
                 let unconfirmed_comment =
                     entry.state == OutboxState::Uncertain && edit.field == JiraField::Comment;
-                } else if self.triage.inbox.queue.automatic {
-                    copy::JIRA_QUEUE_AUTO_SAVE
+                let label = if conflict {
+                    copy::JIRA_QUEUE_KEEP
                 } else if unconfirmed_comment {
                     copy::JIRA_QUEUE_RESEND_COMMENT
+                } else if self.triage.inbox.queue.automatic {
+                    copy::JIRA_QUEUE_AUTO_SAVE
                 } else {
                     copy::JIRA_QUEUE_RESEND
                 };
                 let action = if conflict {
                     JiraQueueAction::KeepMine(id)
-                } else {
-                    JiraQueueAction::Retry(id)
                 } else if unconfirmed_comment {
                     JiraQueueAction::ResendUnconfirmed(id)
+                } else {
+                    JiraQueueAction::Retry(id)
                 };
                 row = row.child(secondary_button(
                     ("jira-retry", id),

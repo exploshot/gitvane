@@ -11,6 +11,7 @@ use reqwest::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, RateLimitKind, Result};
+use shared_types::jira_outbox::ASSIGNEE_SELF;
 use shared_types::{
     IssueComment, IssueDetails, IssueRelation, IssueSource, JiraAttachment, JiraDetails,
     JiraTransition, TrackerAssignee, TrackerConnection, TrackerField, TrackerIssueOutcome,
@@ -904,19 +905,21 @@ impl JiraClient {
         self.require_status(response, StatusCode::NO_CONTENT).await.map(|_| ())
     }
 
+    pub async fn myself_account_id(&self) -> Result<String> {
+        let response = self.request(Method::GET, MYSELF_ENDPOINT, None).await?;
+        let user = tracker::read_json(
+            self.require_status(response, StatusCode::OK).await?,
+            MAX_RESPONSE_BYTES,
+        )
+        .await?;
+        wire::text(&user, "accountId")
+    }
+
     pub async fn set_assignee(&self, key: &str, account_id: &str) -> Result<()> {
         validate_issue_id(key)?;
         let account = match account_id {
             "" => None,
-            "me" => {
-                let response = self.request(Method::GET, MYSELF_ENDPOINT, None).await?;
-                let user = tracker::read_json(
-                    self.require_status(response, StatusCode::OK).await?,
-                    MAX_RESPONSE_BYTES,
-                )
-                .await?;
-                Some(wire::text(&user, "accountId")?)
-            }
+            ASSIGNEE_SELF => Some(self.myself_account_id().await?),
             id => Some(wire::bounded_text(id.trim(), "accountId")?),
         };
         let endpoint = format!("rest/api/3/issue/{key}/assignee");

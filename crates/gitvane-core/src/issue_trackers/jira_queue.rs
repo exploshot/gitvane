@@ -4,7 +4,7 @@ use providers::issue_tracker::validate_issue_id;
 use providers::jira::JiraClient;
 use shared_errors::{Error, Result};
 use shared_types::jira_outbox::{
-    JiraEdit, JiraEntry, JiraEntryError, JiraField, JiraQueue, JiraQueueAction,
+    ASSIGNEE_SELF, JiraEdit, JiraEntry, JiraEntryError, JiraField, JiraQueue, JiraQueueAction,
 };
 use shared_types::outbox::{OutboxConflictReason as Conflict, OutboxState};
 use shared_types::{TrackerConnection, TrackerIssueOutcome, TrackerUnavailableReason};
@@ -42,7 +42,7 @@ fn enqueue(queue: &mut JiraQueue, mut edit: JiraEdit) -> Result<()> {
     }
     if let Some(prior) = queue.entries.iter().rev().find(|entry| predecessor(&entry.edit, &edit)) {
         if edit.field == JiraField::Status
-            || (edit.field == JiraField::Assignee && prior.edit.value == "me")
+            || (edit.field == JiraField::Assignee && prior.edit.value == ASSIGNEE_SELF)
         {
             return Err(Error::JiraQueuePending);
         }
@@ -130,8 +130,12 @@ async fn preflight(client: &JiraClient, entry: &mut JiraEntry, publish: bool) ->
         }
     };
     if edit.field != JiraField::Comment {
+        let wanted = match (edit.field, edit.value.as_str()) {
+            (JiraField::Assignee, ASSIGNEE_SELF) => client.myself_account_id().await?,
+            _ => edit.value.clone(),
+        };
         let current = edit.field.current(&issue);
-        if current == edit.value {
+        if current == wanted {
             entry.state = OutboxState::Sent;
             return Ok(());
         }
@@ -217,11 +221,11 @@ impl TrackerService {
             JiraQueueAction::Discard(id) => discard(&mut queue, id)?,
             JiraQueueAction::Retry(id) => requeue(&mut queue, id, false)?,
             JiraQueueAction::KeepMine(id) => requeue(&mut queue, id, true)?,
+            JiraQueueAction::ResendUnconfirmed(id) => resend_unconfirmed(&mut queue, id)?,
             JiraQueueAction::Check | JiraQueueAction::Publish(_) => {
                 let publish = queue.automatic || matches!(action, JiraQueueAction::Publish(_));
                 return self.process_queue(connection, queue, publish).await;
             }
-            JiraQueueAction::ResendUnconfirmed(id) => resend_unconfirmed(&mut queue, id)?,
         }
         jira_triage::save_queue(Arc::clone(&self.store), connection, queue).await
     }

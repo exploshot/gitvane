@@ -26,7 +26,7 @@ use gitvane_core::repository_pull_requests::TriageLinks;
 use gpui::relative;
 use gpui::{Context, Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use gpui_base::{h_flex, v_flex};
-use shared_types::jira_outbox::{JiraEdit, JiraField, JiraQueueAction};
+use shared_types::jira_outbox::{ASSIGNEE_CLEAR, JiraEdit, JiraField, JiraQueueAction};
 use shared_types::outbox::OutboxState;
 use shared_types::{JiraTransition, TrackerConnection, TrackerIssuePreview};
 use std::sync::Arc;
@@ -430,7 +430,7 @@ impl RepositoryView {
                         return;
                     }
                     let Some((key, field, base)) = state.edit_target.take() else { return };
-                    let value = if field == JiraField::Assignee && input == "unassign" {
+                    let value = if field == JiraField::Assignee && input == ASSIGNEE_CLEAR {
                         String::new()
                     } else {
                         input

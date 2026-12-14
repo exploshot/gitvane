@@ -1,6 +1,9 @@
 use crate::{TrackerIssuePreview, outbox::OutboxState};
 use serde::{Deserialize, Serialize};
 
+pub const ASSIGNEE_SELF: &str = "me";
+pub const ASSIGNEE_CLEAR: &str = "unassign";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JiraField {
     Priority,
@@ -72,8 +75,8 @@ pub enum JiraQueueAction {
     Discard(u64),
     KeepMine(u64),
     Retry(u64),
+    ResendUnconfirmed(u64),
     Automatic(bool, u64),
     Publish(u64),
     Check,
-    ResendUnconfirmed(u64),
 }

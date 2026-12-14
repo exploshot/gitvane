@@ -3037,3 +3037,66 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     assert!(paths.iter().any(|path| path.starts_with("/asset.png")));
     Ok(())
 }
+
+#[tokio::test]
+async fn cut_short_jira_queue_run_returns_earlier_failure_with_the_transient_error()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use shared_types::jira_outbox::{
+        JiraEdit, JiraEntryError, JiraField, JiraQueueAction as Action,
+    };
+    use shared_types::outbox::OutboxState;
+
+    let root = tempfile::tempdir()?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let connection = TrackerConnection {
+        connection_id: "jira-cut-short".to_owned(),
+        base_url: format!("https://{JIRA_PREVIEW_TEST_HOST}/"),
+        label: "Jira".to_owned(),
+        source: shared_types::TrackerSource::Jira,
+    };
+    store::put_tracker_connection(&sql, &connection)?;
+    let transport = reqwest::Client::builder()
+        .no_proxy()
+        .resolve(JIRA_PREVIEW_TEST_HOST, JIRA_PREVIEW_TEST_ENDPOINT.parse()?)
+        .timeout(JIRA_PREVIEW_TEST_TIMEOUT)
+        .build()?;
+    let keychain = Arc::new(MemoryKeychain::default());
+    let jira_credentials =
+        Arc::new(OsJiraCredentialStore::with_keychain(Arc::clone(&keychain) as Arc<dyn Keychain>));
+    jira_credentials.save(
+        &ValidatedTrackerConnection::new(&connection)?,
+        &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?,
+    )?;
+    let service = TrackerService::with_jira_preview_dependencies(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+        jira_credentials,
+        Arc::new(move |connection, credential| {
+            JiraClient::with_client(
+                ValidatedTrackerConnection::new(connection)?,
+                credential,
+                transport.clone(),
+            )
+        }),
+    );
+    let edit = |key: &str| {
+        Action::Enqueue(JiraEdit {
+            key: key.to_owned(),
+            field: JiraField::Priority,
+            base: "Medium".to_owned(),
+            value: "High".to_owned(),
+            created_at: 1,
+        })
+    };
+    let mut queue = service.jira_queue(connection.clone(), edit("PROJ-1")).await?.queue;
+    queue = service.jira_queue(connection.clone(), edit("PROJ-2")).await?.queue;
+    queue.entries[0].state = OutboxState::Sending;
+    store::jira_triage::save_queue(Arc::clone(&sql), connection.clone(), queue).await?;
+    let run = service.jira_queue(connection, Action::Check).await?;
+    let failures: Vec<_> = run.queue.entries.iter().filter_map(|entry| entry.error).collect();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0], JiraEntryError::Interrupted);
+    assert!(matches!(run.interrupted, Some(Error::JiraUnavailable)));
+    Ok(())
+}

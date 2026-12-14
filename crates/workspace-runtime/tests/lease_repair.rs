@@ -568,3 +568,35 @@ fn repair_refuses_live_holder() {
     child.kill().unwrap();
     child.wait().unwrap();
 }
+
+#[test]
+fn record_of_removed_linked_worktree_is_healthy_for_the_main_checkout() {
+    let (_root, main) = repository();
+    let worktrees = tempfile::tempdir().unwrap();
+    let linked = worktrees.path().join("lane");
+    let repo = git2::Repository::open(&main).unwrap();
+    repo.worktree("lane", &linked, None).unwrap();
+    let linked = linked.canonicalize().unwrap();
+    let holder = backend(&linked)
+        .try_acquire(
+            RepositoryLeaseAcquire::new(
+                main.join(".git"),
+                linked.clone(),
+                RepositoryLeaseHolder::new(
+                    LeaseId::from_hex(LEASE_ID).unwrap(),
+                    "agent".to_owned(),
+                    "task".to_owned(),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    holder.release().unwrap();
+    std::fs::remove_dir_all(&linked).unwrap();
+    std::fs::remove_dir_all(main.join(".git").join("worktrees").join("lane")).unwrap();
+
+    let main_backend = backend(&main);
+    assert_eq!(main_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert!(backups(&main).is_empty());
+}

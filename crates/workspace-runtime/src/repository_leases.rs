@@ -24,6 +24,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const LOCK: &str = "gitvane-lease.lock";
 const ARBITER: &str = "gitvane-lease-arbiter";
 const CHECKOUT_COORDINATION: &str = "gitvane-lease-checkout-coordination";
+const BACKUP_RETENTION: usize = 5;
 const ARBITER_ATTEMPTS: usize = 50;
 const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
@@ -1074,14 +1075,8 @@ fn diagnose_under_arbiter(
     };
     let own_run_worktree =
         backend.run_worktree && frame.record.worktree_path() == backend.canonical;
-    let own_repository = if own_run_worktree {
-        true
-    } else {
-        match frame.record.worktree_path().to_str().map(git_engine::repository_identity) {
-            Some(Ok(identity)) => identity == backend.common,
-            Some(Err(_)) | None => false,
-        }
-    };
+    let own_repository = own_run_worktree
+        || recorded_worktree_belongs(frame.record.worktree_path(), &backend.common);
     if header.lock != state.lock {
         Ok(RepositoryLeaseDiagnosis::Malformed)
     } else if foreign_lock || !own_repository {
@@ -1094,6 +1089,41 @@ fn diagnose_under_arbiter(
     } else {
         Ok(RepositoryLeaseDiagnosis::Healthy)
     }
+}
+
+fn recorded_worktree_belongs(worktree: &Path, common: &Path) -> bool {
+    let Some(path) = worktree.to_str() else {
+        return false;
+    };
+    match git_engine::repository_identity(path) {
+        Ok(identity) => identity == common,
+        Err(_) => matches!(worktree.try_exists(), Ok(false)),
+    }
+}
+
+fn prune_backups(backend: &RepositoryLocalLeaseBackend, source_name: &str) -> LeaseResult<()> {
+    let prefix = format!("{source_name}.backup-");
+    let mut stamped: Vec<(u128, String)> = Vec::new();
+    for entry in std::fs::read_dir(&backend.common).map_err(state_error)? {
+        let name = entry.map_err(state_error)?.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(stamp) = name
+            .strip_prefix(prefix.as_str())
+            .and_then(|rest| rest.split_once('-'))
+            .and_then(|(stamp, _)| stamp.parse::<u128>().ok())
+        else {
+            continue;
+        };
+        stamped.push((stamp, name.to_owned()));
+    }
+    stamped.sort_unstable();
+    let excess = stamped.len().saturating_sub(BACKUP_RETENTION);
+    for (_, name) in stamped.iter().take(excess) {
+        backend.unlink(name)?;
+    }
+    Ok(())
 }
 
 fn probe_free(file: &File) -> LeaseResult<()> {
@@ -1275,6 +1305,7 @@ fn backup_file(
         return Err(error);
     }
     backend.directory.sync_all().map_err(state_error)?;
+    prune_backups(backend, source_name)?;
     Ok(Some(backend.common.join(name)))
 }
 

@@ -3,61 +3,60 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gitvane_core::{provider_adapter::Adapter, provider_service::ProviderService};
+use gitvane_core::{
+    description_images::{DescriptionImage, DescriptionImageScope},
+    provider_service::ProviderService,
+};
 use gpui::{
     AnyImageCache, App, AppContext, Asset, Entity, FocusHandle, Global, Image, ImageCache,
     ImageCacheError, ImageCacheProvider, ImageFormat, ImageSource, ImgResourceLoader, IntoElement,
     ObjectFit, ParentElement, RenderImage, Resource, SharedString, Styled, Window, anchored,
     deferred, image_cache, img, prelude::*, rgb,
 };
-use providers::contract::identity::{RemoteRepositoryId, RepositoryIdentity, RepositoryLocator};
-use providers::github_blob::BlobImage;
-use shared_errors::Error;
-use tokio::runtime::Handle;
+use tokio::{runtime::Handle, sync::Semaphore};
 
 use crate::{
     atoms::markdown_text,
     copy,
-    messages::{MessageCentre, MessageKey, MessageKind, failure_detail},
+    messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail},
     organisms::{FocusTrap, dismissable_overlay},
     runtime::run_read_on,
     theme,
 };
 
 const MAX_DESCRIPTION_IMAGES: usize = 12;
-const MAX_CACHED_IMAGES: usize = 24;
+const VISIBLE_DESCRIPTIONS: usize = 2;
+const MAX_CACHED_IMAGES: usize = MAX_DESCRIPTION_IMAGES * VISIBLE_DESCRIPTIONS;
+const MAX_CONCURRENT_DECODES: usize = 2;
 const CACHE_TTL: Duration = Duration::from_secs(300);
 const REPORTED_SCOPE_LIMIT: usize = 64;
+const REPORTED_DETAIL_LIMIT: usize = 16;
 const MESSAGE_GROUP: &str = "description-image:";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Failure {
-    Unsupported,
-    Fetch,
-    OverLimit,
-}
+static DECODE_PERMITS: Semaphore = Semaphore::const_new(MAX_CONCURRENT_DECODES);
 
 #[derive(Default)]
 struct Reported {
     order: VecDeque<u64>,
-    failures: HashMap<u64, HashSet<Failure>>,
+    details: HashMap<u64, Vec<String>>,
 }
 
 impl Reported {
-    fn contains(&self, scope: u64, failure: Failure) -> bool {
-        self.failures.get(&scope).is_some_and(|reported| reported.contains(&failure))
-    }
-
-    fn record(&mut self, scope: u64, failure: Failure) {
-        if !self.failures.contains_key(&scope) {
+    fn record(&mut self, scope: u64, detail: String) -> Option<Vec<String>> {
+        if !self.details.contains_key(&scope) {
             self.order.push_back(scope);
             if self.order.len() > REPORTED_SCOPE_LIMIT
                 && let Some(evicted) = self.order.pop_front()
             {
-                self.failures.remove(&evicted);
+                self.details.remove(&evicted);
             }
         }
-        self.failures.entry(scope).or_default().insert(failure);
+        let details = self.details.entry(scope).or_default();
+        if details.len() >= REPORTED_DETAIL_LIMIT || details.contains(&detail) {
+            return None;
+        }
+        details.push(detail);
+        Some(details.clone())
     }
 }
 
@@ -87,10 +86,7 @@ pub fn install(
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct DescriptionImages {
-    connection: String,
-    remote_id: String,
-    full_path: String,
-    head: Option<(String, String)>,
+    scope: DescriptionImageScope,
 }
 
 impl DescriptionImages {
@@ -98,45 +94,43 @@ impl DescriptionImages {
         connection: &str,
         remote_id: &str,
         full_path: &str,
-        head: Option<(&str, &str)>,
+        head_branch: Option<&str>,
     ) -> Self {
-        Self {
-            connection: connection.to_owned(),
-            remote_id: remote_id.to_owned(),
-            full_path: full_path.to_owned(),
-            head: head.map(|(branch, oid)| (branch.to_owned(), oid.to_owned())),
-        }
+        Self { scope: DescriptionImageScope::new(connection, remote_id, full_path, head_branch) }
     }
 
     pub(crate) fn wrap(self, id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
         Description { scope: self, id, text: text.into() }
     }
 
-    fn blob(&self, resource: &Resource) -> Option<BlobImage> {
+    fn classify(&self, resource: &Resource) -> Option<DescriptionImage> {
         let Resource::Uri(uri) = resource else { return None };
-        BlobImage::parse(uri, self.head.as_ref().map(|(branch, _)| branch.as_str()))
+        self.scope.classify(uri)
     }
 
-    fn failure(&self, resource: &Resource) -> Failure {
-        if self.blob(resource).is_some() { Failure::Fetch } else { Failure::Unsupported }
-    }
-
-    fn report(&self, failure: Failure, loaded: &Option<Loaded>, cx: &mut App) {
+    fn report(&self, loaded: &Option<Loaded>, cx: &mut App) {
         let Some(Err(error)) = loaded else { return };
-        let scope = digest(self);
-        if cx.global::<ImageRuntime>().reported.contains(scope, failure) {
-            return;
-        }
+        let scope = digest(&self.scope);
         let runtime = cx.global_mut::<ImageRuntime>();
-        runtime.reported.record(scope, failure);
+        let Some(details) = runtime.reported.record(scope, error.to_string()) else { return };
         let messages = runtime.messages.clone();
-        let group = digest(&(scope, failure));
-        let key =
-            MessageKey::bare(format!("{MESSAGE_GROUP}{group:x}"), MessageKind::ImageLoadFailed);
-        let detail = error.to_string();
+        let group = format!("{MESSAGE_GROUP}{scope:x}");
+        let key = MessageKey {
+            group: group.clone(),
+            kind: MessageKind::ImageLoadFailed,
+            code: Some(format!("{:x}", digest(&details))),
+        };
         cx.defer(move |cx| {
             messages.update(cx, |messages, cx| {
-                messages.push_keyed(key, copy::DESCRIPTION_IMAGES_FAILED, Some(detail), cx)
+                messages.dismiss_group(&group, cx);
+                messages.push_keyed_lines_in(
+                    key,
+                    MessageSeverity::Error,
+                    None,
+                    copy::DESCRIPTION_IMAGES_FAILED,
+                    &details,
+                    cx,
+                )
             });
         });
     }
@@ -148,7 +142,7 @@ impl DescriptionImages {
         cx: &mut App,
     ) -> Option<ImageSource> {
         let ImageSource::Resource(resource) = source else { return Some(source) };
-        let loaded = if let Some(image) = self.blob(&resource) {
+        let loaded = if let Some(image) = self.classify(&resource) {
             let request = Request { scope: self.clone(), image };
             if !cx.has_asset::<Request>(&request) {
                 return None;
@@ -160,7 +154,7 @@ impl DescriptionImages {
             }
             window.get_asset::<ImgResourceLoader>(&resource, cx)
         };
-        self.report(self.failure(&resource), &loaded, cx);
+        self.report(&loaded, cx);
         loaded?.ok().map(ImageSource::Render)
     }
 }
@@ -236,13 +230,13 @@ impl ImageCacheProvider for DescriptionImages {
 
 struct Document {
     scope: DescriptionImages,
-    images: HashSet<BlobImage>,
+    images: HashSet<DescriptionImage>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Request {
     scope: DescriptionImages,
-    image: BlobImage,
+    image: DescriptionImage,
 }
 
 #[derive(Default)]
@@ -283,22 +277,14 @@ fn over_limit() -> ImageCacheError {
 impl ImageCache for Document {
     fn load(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Loaded> {
         let loaded = self.fetch(resource, window, cx);
-        self.scope.report(self.failure(resource), &loaded, cx);
+        self.scope.report(&loaded, cx);
         loaded
     }
 }
 
 impl Document {
-    fn failure(&self, resource: &Resource) -> Failure {
-        match self.scope.blob(resource) {
-            None => Failure::Unsupported,
-            Some(image) if self.images.contains(&image) => Failure::Fetch,
-            Some(_) => Failure::OverLimit,
-        }
-    }
-
     fn fetch(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Loaded> {
-        let Some(image) = self.scope.blob(resource) else {
+        let Some(image) = self.scope.classify(resource) else {
             return window.use_asset::<ImgResourceLoader>(resource, cx);
         };
         if !self.images.contains(&image) && self.images.len() >= MAX_DESCRIPTION_IMAGES {
@@ -328,22 +314,11 @@ impl Asset for Request {
         async move {
             let (providers, handle) = runtime.ok_or_else(unavailable)?;
             let bytes = run_read_on(&handle, async move {
-                let scope = request.scope;
-                let connection = providers.connection(&scope.connection).await?;
-                let Adapter::GitHub(github) = &connection.adapter else {
-                    return Err(Error::Validation {
-                        reason: copy::DESCRIPTION_IMAGE_UNSUPPORTED.to_owned(),
-                    });
-                };
-                let repo = RepositoryIdentity::new(
-                    github.scope().clone(),
-                    RemoteRepositoryId::new(&scope.remote_id)?,
-                    RepositoryLocator::parse(&scope.full_path)?,
-                );
-                github.description_image(&repo, &request.image).await
+                request.scope.scope.load(&providers, &request.image).await
             })
             .await
             .map_err(|error| ImageCacheError::Asset(failure_detail(&error).into()))?;
+            let _permit = DECODE_PERMITS.acquire().await.map_err(|_| unavailable())?;
             Image::from_bytes(ImageFormat::Png, bytes).to_image_data(renderer).map_err(Into::into)
         }
     }

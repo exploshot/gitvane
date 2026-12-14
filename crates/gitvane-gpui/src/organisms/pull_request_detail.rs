@@ -305,7 +305,7 @@ fn sections(
                 &row.connection_id,
                 &row.repository_remote_id,
                 &row.repository,
-                row.head.as_ref().map(|head| (head.branch.as_str(), head.oid.as_str())),
+                row.head.as_ref().map(|head| head.branch.as_str()),
             );
             section(
                 copy::REPO_PR_SECTION_DESCRIPTION,

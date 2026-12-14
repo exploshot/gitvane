@@ -4307,7 +4307,7 @@ mod github_merge_controls {
 
 #[tokio::test]
 async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credentials() {
-    use providers::github_blob::BlobImage;
+    use providers::github_blob::{BlobImage, DescriptionImage};
 
     let invalid = [
         "https://github.com.invalid/group/project/blob/main/file.png",
@@ -4360,6 +4360,8 @@ async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credent
     let public =
         BlobImage::parse("https://github.com/other/assets/blob/main/logo.png?token=redacted", None)
             .unwrap();
+    let private = DescriptionImage::Blob(private);
+    let public = DescriptionImage::Blob(public);
     for source in [&private, &public] {
         let bytes = github.description_image(&repository, source).await.unwrap();
         let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();

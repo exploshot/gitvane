@@ -2,8 +2,10 @@ use std::io::Cursor;
 
 use image::{ImageFormat, ImageReader, Limits};
 use percent_encoding::percent_decode_str;
+use reqwest::Url;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
+use tokio::sync::Semaphore;
 
 use crate::contract::identity::{Deployment, RepositoryIdentity};
 use crate::github::{GithubAdapter, borrow_path};
@@ -13,11 +15,83 @@ use crate::wire;
 
 const GITHUB: &str = "https://github.com/";
 const MAX_DIMENSION: u32 = 8_192;
-const MAX_ALLOCATION: u64 = 64 * 1024 * 1024;
+const MAX_ALLOCATION: u64 = 32 * 1024 * 1024;
+const MAX_CONCURRENT_DECODES: usize = 2;
 const MAX_EDGE: u32 = 1_280;
 const INVALID_IMAGE: &str = "GitHub image is not a supported or decodable image";
 const UNSUPPORTED_SCOPE: &str = "GitHub image requests are limited to the GitHub cloud API origin";
+const HTTPS_SCHEME: &str = "https";
+const ATTACHMENT_HOST: &str = "github.com";
+const ATTACHMENT_ROOT: &str = "user-attachments";
+const ATTACHMENT_ASSETS: &str = "assets";
+const DIRECT_IMAGE_HOSTS: [&str; 2] =
+    ["user-images.githubusercontent.com", "private-user-images.githubusercontent.com"];
+const ATTACHMENT_REDIRECT_HOSTS: [&str; 3] = [
+    "private-user-images.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "github-production-user-asset-6210df.s3.amazonaws.com",
+];
+const DECODE_CAPACITY_CLOSED: &str = "GitHub image decoding capacity is unavailable";
 const IMAGE_TASK_FAILED: &str = "GitHub image decoding did not complete";
+
+static DECODE_PERMITS: Semaphore = Semaphore::const_new(MAX_CONCURRENT_DECODES);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum DescriptionImage {
+    Blob(BlobImage),
+    Attachment(AttachmentImage),
+}
+
+impl DescriptionImage {
+    pub fn parse(uri: &str, head_branch: Option<&str>) -> Option<Self> {
+        BlobImage::parse(uri, head_branch)
+            .map(Self::Blob)
+            .or_else(|| AttachmentImage::parse(uri).map(Self::Attachment))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AttachmentImage {
+    url: Url,
+}
+
+impl AttachmentImage {
+    pub fn parse(uri: &str) -> Option<Self> {
+        if uri.len() > MAX_URL_BYTES {
+            return None;
+        }
+        let mut url = Url::parse(uri).ok()?;
+        url.set_fragment(None);
+        let host = url.host_str()?;
+        let permitted = if host.eq_ignore_ascii_case(ATTACHMENT_HOST) {
+            let mut segments = url.path_segments()?;
+            segments.next() == Some(ATTACHMENT_ROOT)
+                && segments.next() == Some(ATTACHMENT_ASSETS)
+                && segments.next().is_some_and(|id| {
+                    !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+                && segments.next().is_none()
+        } else {
+            DIRECT_IMAGE_HOSTS.iter().any(|direct| direct.eq_ignore_ascii_case(host))
+                && url.path().len() > 1
+        };
+        (permitted && Self::plain_https(&url)).then_some(Self { url })
+    }
+
+    fn plain_https(url: &Url) -> bool {
+        url.scheme() == HTTPS_SCHEME
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none()
+    }
+
+    fn permits_redirect(url: &Url) -> bool {
+        Self::plain_https(url)
+            && url.host_str().is_some_and(|host| {
+                ATTACHMENT_REDIRECT_HOSTS.iter().any(|allowed| allowed.eq_ignore_ascii_case(host))
+            })
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlobImage {
@@ -77,7 +151,7 @@ impl GithubAdapter {
     pub async fn description_image(
         &self,
         repository: &RepositoryIdentity,
-        image: &BlobImage,
+        image: &DescriptionImage,
     ) -> Result<Vec<u8>> {
         let instance = self.scope().instance();
         if self.scope() != repository.scope()
@@ -86,26 +160,41 @@ impl GithubAdapter {
         {
             return Err(wire::invalid(UNSUPPORTED_SCOPE));
         }
-        let (owner, name) = repository.locator().require_flat()?;
-        let bytes = if image.owner.eq_ignore_ascii_case(owner)
-            && image.repository.eq_ignore_ascii_case(name)
-        {
-            let mut path = self.repository_path(repository).await?;
-            path.push("contents".to_owned());
-            path.extend(image.path.split('/').map(str::to_owned));
-            self.client().github_file(&borrow_path(&path), &image.reference).await?
-        } else {
-            let mut path = vec![image.owner.as_str(), image.repository.as_str()];
-            path.extend(image.reference.split('/'));
-            path.extend(image.path.split('/'));
-            self.client().public_github_file(&path).await?
+        let bytes = match image {
+            DescriptionImage::Blob(blob) => self.blob_bytes(repository, blob).await?,
+            DescriptionImage::Attachment(attachment) => {
+                self.client()
+                    .public_image(&attachment.url, AttachmentImage::permits_redirect)
+                    .await?
+            }
         };
+        let _permit =
+            DECODE_PERMITS.acquire().await.map_err(|_| wire::invalid(DECODE_CAPACITY_CLOSED))?;
         tokio::task::spawn_blocking(move || normalize(&bytes)).await.map_err(|error| {
             Error::Provider {
                 provider: ProviderKind::GitHub.label().to_owned(),
                 detail: format!("{IMAGE_TASK_FAILED}: {error}"),
             }
         })?
+    }
+
+    async fn blob_bytes(
+        &self,
+        repository: &RepositoryIdentity,
+        image: &BlobImage,
+    ) -> Result<Vec<u8>> {
+        let (owner, name) = repository.locator().require_flat()?;
+        if image.owner.eq_ignore_ascii_case(owner) && image.repository.eq_ignore_ascii_case(name) {
+            let mut path = self.repository_path(repository).await?;
+            path.push("contents".to_owned());
+            path.extend(image.path.split('/').map(str::to_owned));
+            self.client().github_file(&borrow_path(&path), &image.reference).await
+        } else {
+            let mut path = vec![image.owner.as_str(), image.repository.as_str()];
+            path.extend(image.reference.split('/'));
+            path.extend(image.path.split('/'));
+            self.client().public_github_file(&path).await
+        }
     }
 }
 

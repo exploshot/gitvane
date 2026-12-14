@@ -44,8 +44,6 @@ pub const IMAGE_BEFORE: &str = "Before";
 pub const IMAGE_AFTER: &str = "After";
 pub const IMAGE_TOO_LARGE: &str = "Image too large to preview";
 pub const IMAGE_UNSUPPORTED: &str = "Preview not supported";
-pub const DESCRIPTION_IMAGE_UNSUPPORTED: &str =
-    "Description images load only through a GitHub connection";
 pub const DESCRIPTION_IMAGE_LIMIT: &str = "A description loads at most twelve images";
 
 pub const DESCRIPTION_IMAGES_FAILED: &str = "Could not load images in this description";

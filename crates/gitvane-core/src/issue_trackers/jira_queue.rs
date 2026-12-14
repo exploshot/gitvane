@@ -17,6 +17,18 @@ const FIELD_LIMIT: usize = 8192;
 const COMMENT_LIMIT: usize = 262144;
 const MAX_QUEUE_ENTRIES: usize = 128;
 
+#[derive(Debug)]
+pub struct JiraQueueRun {
+    pub queue: JiraQueue,
+    pub interrupted: Option<Error>,
+}
+
+impl From<JiraQueue> for JiraQueueRun {
+    fn from(queue: JiraQueue) -> Self {
+        Self { queue, interrupted: None }
+    }
+}
+
 fn predecessor(left: &JiraEdit, right: &JiraEdit) -> bool {
     left.field != JiraField::Comment && left.field == right.field && left.key == right.key
 }
@@ -133,9 +145,8 @@ async fn preflight(client: &JiraClient, entry: &mut JiraEntry, publish: bool) ->
             );
             return Ok(());
         }
-        TrackerIssueOutcome::SignInRequired { .. } | TrackerIssueOutcome::Unavailable { .. } => {
-            return Err(Error::JiraUnavailable);
-        }
+        TrackerIssueOutcome::SignInRequired { .. } => return Err(Error::JiraSignInRequired),
+        TrackerIssueOutcome::Unavailable { .. } => return Err(Error::JiraUnavailable),
     };
     if edit.field != JiraField::Comment {
         let wanted = match (edit.field, edit.value.as_str()) {
@@ -202,7 +213,7 @@ impl TrackerService {
         &self,
         connection: TrackerConnection,
         action: JiraQueueAction,
-    ) -> Result<JiraQueue> {
+    ) -> Result<JiraQueueRun> {
         let id = connection.connection_id.clone();
         let lock = self.store.provider_refresh_lock();
         let _guard = blocking_store(move || lock.acquire(&id)).await?;
@@ -218,7 +229,7 @@ impl TrackerService {
                 jira_triage::save_queue(Arc::clone(&self.store), connection.clone(), queue).await?;
         }
         match action {
-            JiraQueueAction::Load => return Ok(queue),
+            JiraQueueAction::Load => return Ok(queue.into()),
             JiraQueueAction::Enqueue(edit) => enqueue(&mut queue, edit)?,
             JiraQueueAction::Publish(revision) | JiraQueueAction::Automatic(_, revision)
                 if revision != queue.revision =>
@@ -235,7 +246,7 @@ impl TrackerService {
                 return self.process_queue(connection, queue, publish).await;
             }
         }
-        jira_triage::save_queue(Arc::clone(&self.store), connection, queue).await
+        jira_triage::save_queue(Arc::clone(&self.store), connection, queue).await.map(Into::into)
     }
 
     async fn process_queue(
@@ -243,11 +254,26 @@ impl TrackerService {
         connection: TrackerConnection,
         mut queue: JiraQueue,
         publish: bool,
-    ) -> Result<JiraQueue> {
+    ) -> Result<JiraQueueRun> {
         if !queue.entries.iter().any(|entry| entry.state == OutboxState::Queued) {
-            return Ok(queue);
+            return Ok(queue.into());
         }
-        let client = self.triage_client(&connection).await?;
+        let mut saved = queue.clone();
+        let interrupted = self.run_queue(&connection, &mut queue, &mut saved, publish).await.err();
+        Ok(JiraQueueRun { queue: saved, interrupted })
+    }
+
+    async fn run_queue(
+        &self,
+        connection: &TrackerConnection,
+        queue: &mut JiraQueue,
+        saved: &mut JiraQueue,
+        publish: bool,
+    ) -> Result<()> {
+        let client = &self.triage_client(connection).await.map_err(|error| match error {
+            Error::MissingCredential { .. } => Error::JiraSignInRequired,
+            other => other,
+        })?;
         let save =
             |queue| jira_triage::save_queue(Arc::clone(&self.store), connection.clone(), queue);
         let mut index = 0;
@@ -260,10 +286,10 @@ impl TrackerService {
                 index += 1;
                 continue;
             }
-            preflight(&client, entry, publish).await?;
+            preflight(client, entry, publish).await?;
             let mut transition = None;
             if entry.state == OutboxState::Sending && entry.edit.field == JiraField::Status {
-                transition = transition_id(&client, &entry.edit).await?;
+                transition = transition_id(client, &entry.edit).await?;
                 if transition.is_none() {
                     failed(
                         entry,
@@ -277,9 +303,10 @@ impl TrackerService {
                 continue;
             }
             if entry.state == OutboxState::Sending {
-                queue = save(queue).await?;
+                *saved = save(queue.clone()).await?;
+                *queue = saved.clone();
                 let entry = &mut queue.entries[index];
-                match send(&client, &entry.edit, transition).await {
+                match send(client, &entry.edit, transition).await {
                     Ok(()) => entry.state = OutboxState::Sent,
                     Err(error) => record_failure(entry, error),
                 }
@@ -290,11 +317,12 @@ impl TrackerService {
             } else {
                 index += 1;
             }
-            queue = save(queue).await?;
+            *saved = save(queue.clone()).await?;
+            *queue = saved.clone();
             if sent {
                 self.invalidate_connection(&connection.connection_id).await?;
             }
         }
-        Ok(queue)
+        Ok(())
     }
 }

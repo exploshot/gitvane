@@ -1,5 +1,7 @@
+use gitvane_core::issue_trackers::JiraQueueRun;
 use gpui::{Context, Div, Window, div, prelude::*, px};
 use gpui_base::{h_flex, v_flex};
+use shared_errors::Error;
 use shared_types::jira_outbox::{
     ASSIGNEE_CLEAR, JiraEntry, JiraEntryError, JiraField, JiraQueueAction,
 };
@@ -23,6 +25,13 @@ fn new_failures(previous: &[JiraEntry], current: &[JiraEntry]) -> Vec<(String, J
             (!known).then(|| (entry.edit.key.clone(), error))
         })
         .collect()
+}
+
+fn failure_summary(error: &Error) -> &'static str {
+    match error {
+        Error::JiraSignInRequired => copy::JIRA_QUEUE_SIGN_IN_REQUIRED,
+        _ => copy::JIRA_QUEUE_FAILED,
+    }
 }
 
 fn field_label(field: JiraField) -> &'static str {
@@ -80,9 +89,9 @@ impl RepositoryView {
                     } else if action != JiraQueueAction::Load {
                         view.queue_action(JiraQueueAction::Load, cx);
                     }
-                    view.report_operation_error(copy::JIRA_QUEUE_FAILED, &error, cx);
+                    view.report_operation_error(failure_summary(&error), &error, cx);
                 }
-                Ok(queue) => {
+                Ok(JiraQueueRun { queue, interrupted }) => {
                     let replay =
                         matches!(action, JiraQueueAction::Publish(_) | JiraQueueAction::Check);
                     let sent = replay && queue.entries.len() < state.inbox.queue.entries.len();
@@ -124,9 +133,12 @@ impl RepositoryView {
                             cx,
                         );
                     }
+                    if let Some(error) = &interrupted {
+                        view.report_operation_error(failure_summary(error), error, cx);
+                    }
                     if sent || reconcile {
                         view.refresh_triage(cx);
-                    } else if automatic || pending_check {
+                    } else if interrupted.is_none() && (automatic || pending_check) {
                         view.queue_action(JiraQueueAction::Check, cx);
                     }
                 }

@@ -663,7 +663,6 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
     let panel = (tab.popover == Some(MultiplanPopover::Add)).then(|| {
         surface(SurfaceVariant::Standard)
             .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .p_3()
             .gap_2()
             .child(search_field(search))

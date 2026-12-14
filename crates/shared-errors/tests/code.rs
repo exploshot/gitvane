@@ -521,6 +521,7 @@ fn representative_variants_carry_their_code_and_class() {
             "authentication",
             ErrorClass::Credential,
         ),
+        (Error::HistoryScopeDetached, "history_scope_detached", ErrorClass::Internal),
         (Error::CredentialFile { reason: "permissions" }, "credential_file", ErrorClass::Refused),
         (
             Error::Transport { host: "h".into(), username: None, cause: TransportCause::Other },

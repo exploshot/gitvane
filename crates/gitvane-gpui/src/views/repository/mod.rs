@@ -233,11 +233,15 @@ struct HistoryScopes {
 }
 
 impl HistoryScopes {
-    fn new(parent: &Entity<RepositoryView>, cx: &mut Context<RepositoryView>) -> Self {
+    fn new(
+        parent: &Entity<RepositoryView>,
+        messages: &Entity<MessageCentre>,
+        cx: &mut Context<RepositoryView>,
+    ) -> Self {
         Self {
-            rows: ScopedView::new(parent, RepositoryView::history_rows, cx),
-            sidebar: ScopedView::new(parent, RepositoryView::history_sidebar, cx),
-            detail: ScopedView::new(parent, RepositoryView::history_detail, cx),
+            rows: ScopedView::new(parent, messages, RepositoryView::history_rows, cx),
+            sidebar: ScopedView::new(parent, messages, RepositoryView::history_sidebar, cx),
+            detail: ScopedView::new(parent, messages, RepositoryView::history_detail, cx),
         }
     }
 }
@@ -451,7 +455,7 @@ impl RepositoryView {
             composer = draft;
         }
         let mut view = Self {
-            history_scopes: HistoryScopes::new(&cx.entity(), cx),
+            history_scopes: HistoryScopes::new(&cx.entity(), &messages, cx),
             runtime,
             path,
             messages,

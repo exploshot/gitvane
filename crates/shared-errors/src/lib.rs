@@ -837,6 +837,9 @@ pub enum Error {
     #[error("credential store unavailable: {reason}")]
     CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason },
 
+    #[error("history scope detached from its repository view")]
+    HistoryScopeDetached,
+
     #[error("credential file refused: {reason}")]
     CredentialFile { reason: &'static str },
 

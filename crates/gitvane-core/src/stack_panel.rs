@@ -169,7 +169,10 @@ pub async fn read_stack_panel(
         }
         StackDiscoveryState::RepositoryUnavailable => Vec::new(),
     };
-    let remote = read_remote_stacks(&store, path.clone(), &listing).await;
+    let remote = match listing.discovery_state {
+        StackDiscoveryState::Available => read_remote_stacks(&store, path.clone(), &listing).await,
+        StackDiscoveryState::RepositoryUnavailable => RemoteStackReadout::default(),
+    };
     let Some(selected) = selected_stack(&listing, wanted.as_deref()).cloned() else {
         let listing_store = std::sync::Arc::clone(&store);
         let restore_points = run_blocking(STACK_PANEL_READ, move || {

@@ -799,7 +799,7 @@ fn parse_record(
         change_size_status: None,
         changes_count: None,
         changes_count_capped: false,
-        head_ref_name: Some(head_branch.clone()),
+        head_ref_name: (!fields.is_cross_repository).then(|| head_branch.clone()),
         base_ref_name: Some(base_branch.clone()),
     };
     let updated_at = Timestamp::parse(&fields.updated_at, "updatedAt")?;

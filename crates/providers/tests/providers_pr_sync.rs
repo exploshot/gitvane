@@ -429,12 +429,19 @@ async fn github_sync_populates_cached_display_fields() {
             "avatarUrl": "https://example.com/reviewer.png"
         }
     }]);
-    let transport =
-        ScriptedTransport::new(vec![graphql_ok_response(github_single_node_payload(node), &[])]);
+    let mut fork = make_pr_node(902, 10, "Fork", "OPEN", Some("forker"), None, &[]);
+    fork["headRefName"] = json!("main");
+    fork["isCrossRepository"] = json!(true);
+    let mut payload = github_single_node_payload(node);
+    payload["repository"]["pullRequests"]["nodes"].as_array_mut().expect("nodes").push(fork);
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(payload, &[])]);
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
-    assert!(!page.items.is_empty());
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[1].facts.head_ref_name, None);
+    assert_eq!(page.items[1].display.head_branch, None);
+    assert_eq!(page.items[1].facts.base_ref_name.as_deref(), Some("base"));
     let display = &page.items[0].display;
     assert_eq!(display.draft, Some(true));
     assert_eq!(display.head_branch.as_deref(), Some("feature/cache"));

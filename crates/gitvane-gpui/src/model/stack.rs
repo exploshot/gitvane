@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
-use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
+use gitvane_core::remote_stacks::{REMOTE_BRANCH_REF_PREFIX, RemoteStack, RemoteStackGap};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::owned_branches;
@@ -3392,7 +3392,10 @@ impl StackModel {
     pub fn remote_checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
         let (remote_name, stack) = self.remote_stack(index)?;
         let tip = stack.branches.last().ok_or(StackRefusal::UnknownRow)?;
-        Ok(StackPlan::Checkout(format!("{remote_name}/{}", tip.branch_name)))
+        Ok(StackPlan::Checkout(format!(
+            "{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{}",
+            tip.branch_name
+        )))
     }
 
     pub fn remote_adopt_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {

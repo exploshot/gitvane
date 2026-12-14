@@ -4,14 +4,21 @@ use std::path::PathBuf;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::{BranchCreateRequest, StackListing};
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::mutations::MutationOperation;
 
 use crate::pull_requests::normalize_pull_request;
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::repository_pull_requests::{LinkPlan, NotLinkedReason, link_discovery, plan_link};
-use crate::stack_commands::{self, STACK_SERVICES};
+use crate::stack_commands;
+use crate::stack_panel::{adopt_candidate, read_stack_listing};
 
+pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
+const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+const REMOTE_STACK_ADOPT_PLAN: &str = "remote_stack_adopt_plan";
+const REMOTE_STACK_BRANCH_DIVERGED: &str =
+    "a local branch points elsewhere than its remote counterpart";
 const REMOTE_STACK_BRANCH_MISSING: &str = "a stacked pull request has no head or base branch";
 const REMOTE_STACK_REMOTE_MISSING: &str =
     "no remote of this repository matches the linked repository";
@@ -235,27 +242,26 @@ pub async fn adopt_remote_stack(
     remote_name: String,
     branches: Vec<String>,
 ) -> Result<shared_types::Stack> {
-    for branch in &branches {
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    let missing = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
+        let (remote_name, branches) = (remote_name.clone(), branches.clone());
+        move || branches_to_create(&repo_path, &remote_name, &branches)
+    })
+    .await?;
+    for branch in missing {
         session
             .mutate(
                 path.clone(),
                 MutationOperation::CreateBranch {
                     request: BranchCreateRequest {
-                        branch_name: branch.clone(),
                         start_point: format!("{remote_name}/{branch}"),
+                        branch_name: branch,
                     },
                 },
             )
             .await?;
     }
-    let store = session.store();
-    let listing = stack_commands::list_stacks_for_repository_impl(
-        &STACK_SERVICES,
-        &store,
-        session.stack_identity(&path)?,
-        stack_commands::path_to_utf8_owned(&path)?,
-    )
-    .await?;
+    let listing = read_stack_listing(session, path.clone()).await?;
     let candidate = listing
         .candidates
         .iter()
@@ -265,6 +271,31 @@ pub async fn adopt_remote_stack(
             branches.iter().all(|branch| names.contains(branch.as_str()))
         })
         .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_NOT_ADOPTABLE.to_owned() })?;
-    crate::stack_panel::adopt_candidate(session, path, candidate.stack.id.as_str().to_owned(), None)
-        .await
+    adopt_candidate(session, path, candidate.stack.id.as_str().to_owned(), None).await
+}
+
+fn branches_to_create(
+    repo_path: &str,
+    remote_name: &str,
+    branches: &[String],
+) -> Result<Vec<String>> {
+    let mut missing = Vec::new();
+    for branch in branches {
+        let remote_oid = git_engine::resolve_revision(
+            repo_path,
+            &format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch}"),
+        )?;
+        match git_engine::resolve_revision(repo_path, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
+        {
+            Ok(local_oid) if local_oid == remote_oid => {}
+            Ok(_) => {
+                return Err(Error::Validation {
+                    reason: format!("{REMOTE_STACK_BRANCH_DIVERGED}: {branch}"),
+                });
+            }
+            Err(Error::RevisionNotFound { .. }) => missing.push(branch.clone()),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(missing)
 }

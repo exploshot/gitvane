@@ -571,14 +571,20 @@ mod github_merge {
             Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
         );
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
-        bar.finish_merge_options(current, Err(Error::Internal(String::new())));
+        bar.finish_merge_options(
+            current,
+            Err(Error::Validation { reason: "merge options".to_owned() }),
+        );
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         set_mode(&mut bar, &row, Mode::Blocked);
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         set_mode(&mut bar, &row, Mode::Direct);
         let refreshing = bar.begin_merge_options(&row).unwrap();
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
-        bar.finish_merge_options(refreshing, Err(Error::Internal(String::new())));
+        bar.finish_merge_options(
+            refreshing,
+            Err(Error::Validation { reason: "merge options".to_owned() }),
+        );
         set_mode(&mut bar, &row, Mode::EnableAuto);
         bar.apply(click.clone(), &row, true);
         set_mode(&mut bar, &row, Mode::Direct);

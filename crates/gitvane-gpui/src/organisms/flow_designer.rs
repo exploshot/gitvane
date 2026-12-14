@@ -70,7 +70,7 @@ pub fn flow_designer(
         cards,
         props.bounds,
         props.on_canvas,
-        LayerFocus { fit_width: false, chain: None },
+        LayerFocus { fit_width: false, reset_zoom: false, chain: None },
     )
     .children(props.session.wire_preview().map(wire_layer));
     framed_canvas(props.focus, props.bounds, body, props.on_canvas)

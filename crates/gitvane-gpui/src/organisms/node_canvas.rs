@@ -247,7 +247,7 @@ fn minimap_layer(
 fn fit_control(
     viewport: &Viewport,
     bounds: &CanvasBounds,
-    fit_width: bool,
+    focus: LayerFocus<'_>,
     on_action: &CanvasHandler,
 ) -> Div {
     let at = canvas_centre(bounds);
@@ -257,18 +257,20 @@ fn fit_control(
             .debug_selector(move || id.to_owned())
     };
     let reset = CanvasAction::Pinch { delta: viewport.scale.recip() - 1.0, at, phase: None };
-    let percent = pressable(
-        div()
-            .min_w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(meta_text(copy::percent_label(viewport.zoom_percent()))),
-        NODE_CANVAS_ZOOM_RESET_ID,
-        press(action_click(on_action, reset)),
-    )
-    .hint(copy::CANVAS_ZOOM_RESET);
-    let width = fit_width.then(|| {
+    let label = div()
+        .min_w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(meta_text(copy::percent_label(viewport.zoom_percent())));
+    let percent = if focus.reset_zoom {
+        pressable(label, NODE_CANVAS_ZOOM_RESET_ID, press(action_click(on_action, reset)))
+            .hint(copy::CANVAS_ZOOM_RESET)
+            .into_any_element()
+    } else {
+        label.into_any_element()
+    };
+    let width = focus.fit_width.then(|| {
         control_button(
             NODE_CANVAS_FIT_WIDTH_ID,
             IconName::ScanSearch,
@@ -368,7 +370,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
         cards,
         props.bounds,
         on_action,
-        LayerFocus { fit_width: true, chain: None },
+        LayerFocus { fit_width: true, reset_zoom: false, chain: None },
     )
 }
 
@@ -392,6 +394,7 @@ fn card_action(on_action: &CanvasHandler, action: CanvasAction) -> Rc<dyn Fn(&mu
 #[derive(Clone, Copy)]
 pub struct LayerFocus<'a> {
     pub fit_width: bool,
+    pub reset_zoom: bool,
     pub chain: Option<&'a BTreeSet<usize>>,
 }
 
@@ -404,7 +407,7 @@ pub fn canvas_layers(
     on_action: &CanvasHandler,
     focus: LayerFocus<'_>,
 ) -> Div {
-    let LayerFocus { fit_width, chain } = focus;
+    let chain = focus.chain;
     let window = viewport.visible_world(CULL_MARGIN_PX);
     let titles = scene
         .frames
@@ -490,7 +493,7 @@ pub fn canvas_layers(
         .children(cards)
         .children(pinned)
         .children(minimap_layer(viewport, scene, viewport.size, on_action, bounds))
-        .child(fit_control(viewport, bounds, fit_width, on_action))
+        .child(fit_control(viewport, bounds, focus, on_action))
 }
 
 pub fn wire_layer(wire: (Point2, Point2)) -> Div {

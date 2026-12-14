@@ -274,7 +274,11 @@ fn graph_node(
             .then(|| node.row.pills.first().map(|pill| (pill.tone, pill.label.as_str())))
             .flatten(),
         scale: if far { scale.max(theme::MULTIPLAN_FAR_TEXT_SCALE) } else { scale },
-        label_lines: if far { 1 } else { theme::MULTIPLAN_LABEL_LINES },
+        label_lines: if far {
+            theme::MULTIPLAN_FAR_LABEL_LINES
+        } else {
+            theme::MULTIPLAN_LABEL_LINES
+        },
         compact: far,
     })
     .opacity(opacity)
@@ -341,7 +345,7 @@ fn dependencies(
         cards,
         bounds,
         on_canvas,
-        LayerFocus { fit_width: false, chain: chain.as_ref() },
+        LayerFocus { fit_width: false, reset_zoom: true, chain: chain.as_ref() },
     )
     .child(legend(view.path_line.as_deref()));
     div()

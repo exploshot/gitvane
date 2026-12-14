@@ -52,7 +52,7 @@ pub fn agent_map(
                 cards,
                 &session.bounds,
                 on_canvas,
-                LayerFocus { fit_width: false, chain: None },
+                LayerFocus { fit_width: false, reset_zoom: false, chain: None },
             ),
             on_canvas,
         )

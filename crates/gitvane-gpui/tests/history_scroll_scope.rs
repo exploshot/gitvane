@@ -44,6 +44,7 @@ fn scrolling_the_history_list_does_not_notify_the_repository_view() {
         support::bounds(window, commit_row_selector(&oldest)).is_none(),
         "the oldest commit is already inside the first window"
     );
+    window.run_until_parked();
     let notifications = Rc::new(Cell::new(0usize));
     let counter = Rc::clone(&notifications);
     window.update(|_, cx| {
@@ -55,8 +56,8 @@ fn scrolling_the_history_list_does_not_notify_the_repository_view() {
         delta: ScrollDelta::Pixels(point(px(0.0), px(-SCROLL_PIXELS))),
         ..ScrollEvent::default()
     });
-    let notified = notifications.get();
     support::redraw(window);
+    let notified = notifications.get();
     assert!(
         support::bounds(window, commit_row_selector(&oldest)).is_some(),
         "the wheel did not move the history list"

@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, Render, WeakEntity, Window};
+use gpui::{AnyElement, Context, Empty, Entity, Render, WeakEntity, Window};
 
 pub type ScopedBuild<P> = fn(&P, &Window, &mut Context<P>) -> Option<AnyElement>;
 

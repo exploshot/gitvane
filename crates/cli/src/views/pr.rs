@@ -2,7 +2,7 @@ use gitvane_core::ci_finished::CiFinished;
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderMergeMethod, ProviderMergeMode, ProviderMergeOptions, ProviderPullRequestEventKind,
+    ProviderMergeMode, ProviderMergeOptions, ProviderPullRequestEventKind,
     ProviderPullRequestTimeline, ProviderReviewDetail,
 };
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxPage, SavedPrInboxFilterPage};
@@ -63,6 +63,7 @@ const UNAVAILABLE: &str = "unavailable";
 const NO_VALUES: &str = "none";
 const MERGE_STATE_LABEL: &str = "state";
 const MERGE_METHODS_LABEL: &str = "methods";
+const MERGE_ADMIN_DIRECT_LABEL: &str = "admin-direct";
 const MERGE_METHOD_SEPARATOR: &str = ",";
 const REVIEWER_USER: &str = "user";
 const REVIEWER_TEAM: &str = "team";
@@ -134,14 +135,6 @@ pub fn merge_state(mode: ProviderMergeMode) -> &'static str {
     }
 }
 
-pub fn merge_method(method: ProviderMergeMethod) -> &'static str {
-    match method {
-        ProviderMergeMethod::Merge => "merge",
-        ProviderMergeMethod::Squash => "squash",
-        ProviderMergeMethod::Rebase => "rebase",
-    }
-}
-
 pub fn merge_options(options: &ProviderMergeOptions) -> String {
     let methods = if options.methods.is_empty() {
         NO_VALUES.to_owned()
@@ -149,14 +142,14 @@ pub fn merge_options(options: &ProviderMergeOptions) -> String {
         options
             .methods
             .iter()
-            .copied()
-            .map(merge_method)
+            .map(|method| format!("{method:?}").to_lowercase())
             .collect::<Vec<_>>()
             .join(MERGE_METHOD_SEPARATOR)
     };
     format!(
-        "{MERGE_STATE_LABEL}\t{}\n{MERGE_METHODS_LABEL}\t{methods}\n",
-        merge_state(options.mode)
+        "{MERGE_STATE_LABEL}\t{}\n{MERGE_METHODS_LABEL}\t{methods}\n{MERGE_ADMIN_DIRECT_LABEL}\t{}\n",
+        merge_state(options.mode),
+        options.admin_direct
     )
 }
 

@@ -6,8 +6,8 @@ use gitvane_core::provider_service::merge_options_on_provider;
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::provider::{
-    ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
-    ProviderRepository,
+    ProviderMergeMethod, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
+    ProviderPullRequestActionRequest, ProviderRepository,
 };
 use shared_types::{
     BranchCreateRequest, CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest,
@@ -102,7 +102,8 @@ pub struct PullRequestMergeOptionsArgs {
 #[serde(rename_all = "camelCase")]
 struct MergeOptionsReport {
     state: &'static str,
-    methods: Vec<&'static str>,
+    methods: Vec<ProviderMergeMethod>,
+    admin_direct: bool,
 }
 
 pub async fn run_merge_options(
@@ -118,11 +119,12 @@ pub async fn run_merge_options(
     service.restore().await?;
     let options =
         merge_options_on_provider(&service, repository, args.number, &args.expected_head).await?;
+    let text = views::merge_options(&options);
     let report = MergeOptionsReport {
         state: views::merge_state(options.mode),
-        methods: options.methods.iter().copied().map(views::merge_method).collect(),
+        methods: options.methods,
+        admin_direct: options.admin_direct,
     };
-    let text = views::merge_options(&options);
     Output::new(MERGE_OPTIONS_COMMAND, &report, text)
 }
 

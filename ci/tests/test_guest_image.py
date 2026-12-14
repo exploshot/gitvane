@@ -108,6 +108,8 @@ class GuestCommandPathTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
 
 
+LEASE = '          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.arch }}" --require -- '
+
 class GuestImageDefinitionTests(unittest.TestCase):
     def test_session_frames_match_c_service_and_handshake_ack(self):
         hello = SESSION_HELLO.read_bytes()
@@ -593,7 +595,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('--rebuild="$(GUEST_IMAGE_REBUILD)"', makefile)
         publish = workflow.split('\n  publish:', 1)[1]
         publish_conditions = re.findall(r'^    if: (.+)$', publish, re.MULTILINE)
-        build_steps = re.findall(r'^          make -f Makefile -f "\$RUNNER_TEMP/guest-image\.override\.mk" guest-image (.+)$', workflow, re.MULTILINE)
+        build_steps = re.findall(r'^' + re.escape(LEASE) + r'make -f Makefile -f "\$RUNNER_TEMP/guest-image\.override\.mk" guest-image (.+)$', workflow, re.MULTILINE)
         self.assertEqual(len(publish_conditions), 1)
         self.assertEqual(len(build_steps), 1)
         self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
@@ -607,7 +609,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertTrue(override_lines[0].endswith('> "$RUNNER_TEMP/guest-image.override.mk"'))
         self.assertIn('override MAKE := make', makefile)
         self.assertIn("'$(MAKE) --no-print-directory $(MAKECMDGOALS)'", makefile)
-        make_lines = [line for line in workflow.splitlines() if line.startswith('          make -f Makefile ')]
+        make_lines = [line for line in workflow.splitlines() if line.startswith(LEASE + 'make -f Makefile ')]
         self.assertEqual(len(make_lines), 1)
         self.assertTrue(all(f"DAGGER_RUN='{dagger_run}'" in line for line in make_lines))
 

@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, ScrollHandle, Window, div, px,
+    AnyElement, App, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, Render, ScrollHandle, Window, div, px,
 };
 
 use super::{RepositoryState, RepositoryView};

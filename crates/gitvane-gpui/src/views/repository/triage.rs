@@ -823,11 +823,12 @@ impl RepositoryView {
         panel
             .child(limits.child(muted_text(format!("{}    {}", view.jql, inbox.query))))
             .child(body)
-            .child(h_flex().gap_2().child(muted_text(copy::triage_progress(
-                inbox.reviewed_count,
-                view.issues.len(),
-                age,
-            ))))
+            .child(h_flex().gap_2().child(muted_text(match view.freshness {
+                store::jira_triage::Freshness::Fresh => {
+                    copy::triage_progress(inbox.reviewed_count, view.issues.len(), age)
+                }
+                store::jira_triage::Freshness::StaleRendering => copy::TRIAGE_STALE.to_owned(),
+            })))
             .child(muted_text(copy::TRIAGE_KEYS))
     }
 }

@@ -46,48 +46,39 @@ struct CachedIssues<T> {
     issues: T,
 }
 
-#[derive(Deserialize)]
-struct CachedWindow {
-    window: IssueWindow,
-    issues: Vec<RenderingProbe>,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Freshness {
+    #[default]
+    Fresh,
+    StaleRendering,
 }
 
-#[derive(Deserialize)]
-struct RenderingProbe {
-    details: Option<DetailsProbe>,
+fn has_stale_rendering(body: &serde_json::Value) -> bool {
+    let current = u64::from(JiraDetails::CURRENT_RENDERING);
+    body.get("issues").and_then(serde_json::Value::as_array).is_some_and(|issues| {
+        issues
+            .iter()
+            .filter_map(|issue| issue.pointer("/details/jira"))
+            .filter(|jira| jira.is_object())
+            .any(|jira| {
+                jira.get("renderingVersion")
+                    .and_then(serde_json::Value::as_u64)
+                    .is_none_or(|version| version < current)
+            })
+    })
 }
 
-#[derive(Deserialize)]
-struct DetailsProbe {
-    jira: Option<JiraProbe>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct JiraProbe {
-    #[serde(default)]
-    rendering_version: u8,
-}
-
-impl CachedWindow {
-    fn is_stale(&self) -> bool {
-        self.issues.iter().any(|issue| {
-            issue
-                .details
-                .as_ref()
-                .and_then(|details| details.jira.as_ref())
-                .is_some_and(|jira| jira.rendering_version < JiraDetails::CURRENT_RENDERING)
-        })
+fn decode_issues(body: &str) -> Result<(CachedIssues<Vec<TrackerIssuePreview>>, Freshness)> {
+    let failure = || store_err(OPERATION, JIRA_ISSUES.name());
+    let mut tree: serde_json::Value = serde_json::from_str(body).map_err(failure())?;
+    if rendering_version(&tree)
+        .is_some_and(|version| version < u64::from(JiraDetails::CURRENT_RENDERING))
+    {
+        let window = serde_json::from_value(tree["window"].take()).map_err(failure())?;
+        return Ok((CachedIssues { window, issues: Vec::new() }, Freshness::StaleRendering));
     }
-}
-
-fn decode_issues(body: &str) -> Result<CachedIssues<Vec<TrackerIssuePreview>>> {
-    let probe: CachedWindow =
-        serde_json::from_str(body).map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
-    if probe.is_stale() {
-        return Ok(CachedIssues { window: probe.window, issues: Vec::new() });
-    }
-    serde_json::from_str(body).map_err(store_err(OPERATION, JIRA_ISSUES.name()))
+    let cached = serde_json::from_value(tree).map_err(failure())?;
+    Ok((cached, Freshness::Fresh))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -98,6 +89,7 @@ pub struct Snapshot {
     pub reviewed: BTreeMap<String, i64>,
     pub selected: Option<String>,
     pub synced_at: i64,
+    pub freshness: Freshness,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -110,8 +102,14 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    fn snapshot(self, issues: Vec<TrackerIssuePreview>, window: IssueWindow) -> Snapshot {
+    fn snapshot(
+        self,
+        issues: Vec<TrackerIssuePreview>,
+        window: IssueWindow,
+        freshness: Freshness,
+    ) -> Snapshot {
         Snapshot {
+            freshness,
             window,
             jql: self.jql,
             issues,
@@ -238,13 +236,13 @@ pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result
             .into_iter()
             .map(|(key, progress)| {
                 let body = snapshot.get(&JIRA_ISSUES, &key)?.ok_or_else(invalid)?;
-                let cached = decode_issues(&body.value)?;
+                let (cached, freshness) = decode_issues(&body.value)?;
                 if !IssueWindow::valid_limit(cached.window.limit)
                     || cached.issues.len() > cached.window.limit
                 {
                     return Err(invalid());
                 }
-                Ok(progress.value.snapshot(cached.issues, cached.window))
+                Ok(progress.value.snapshot(cached.issues, cached.window, freshness))
             })
             .collect()
     })
@@ -292,7 +290,7 @@ pub async fn sync_window(
             writes.put(&JIRA_ISSUES, &key, &body)?;
             Ok((writes, progress))
         })?;
-        Ok(progress.snapshot(issues, window))
+        Ok(progress.snapshot(issues, window, Freshness::Fresh))
     })
     .await
 }

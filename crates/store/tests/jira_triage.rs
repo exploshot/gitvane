@@ -234,6 +234,7 @@ async fn jira_rows_below_current_rendering_load_as_stale_and_resync_replaces_the
         .unwrap();
     let stale = load(db.clone(), connection()).await.unwrap();
     assert_eq!(stale.len(), 1);
+    assert_eq!(stale[0].freshness, store::jira_triage::Freshness::StaleRendering);
     assert!(stale[0].issues.is_empty());
     assert_eq!(stale[0].window, window);
     let mut current = issue();
@@ -249,5 +250,6 @@ async fn jira_rows_below_current_rendering_load_as_stale_and_resync_replaces_the
     .await
     .unwrap();
     let fresh = load(db, connection()).await.unwrap();
+    assert_eq!(fresh[0].freshness, store::jira_triage::Freshness::Fresh);
     assert_eq!(fresh[0].issues, vec![current]);
 }

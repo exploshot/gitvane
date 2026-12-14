@@ -154,11 +154,11 @@ async fn jira_queue_fences_concurrent_saves_restarts_and_account_replacement() {
     let mut previous = save_queue(db.clone(), connection(), pending).await.unwrap();
     assert!(matches!(
         begin_tracker_credential_update(&db, "work"),
-        Err(shared_errors::Error::Validation { reason }) if reason.contains("pending Jira changes")
+        Err(shared_errors::Error::JiraQueuePending)
     ));
     assert!(matches!(
         remove_tracker_connection(&db, "work"),
-        Err(shared_errors::Error::Validation { reason }) if reason.contains("pending Jira changes")
+        Err(shared_errors::Error::JiraQueuePending)
     ));
     assert_eq!(queue(db.clone(), connection()).await.unwrap(), previous);
     drop(store::renew_jira_credentials(&db, "work").unwrap());
@@ -285,7 +285,7 @@ async fn removal_update_refuses_a_pending_queue_before_touching_the_fence_or_con
     let fence = tracker_preview_version(&db, "work").unwrap();
     assert!(matches!(
         store::begin_tracker_removal_update(&db, "work"),
-        Err(shared_errors::Error::Validation { reason }) if reason.contains("pending Jira changes")
+        Err(shared_errors::Error::JiraQueuePending)
     ));
     assert_eq!(tracker_preview_version(&db, "work").unwrap(), fence);
     assert_eq!(store::get_tracker_connection(&db, "work").unwrap(), Some(connection()));

@@ -1078,9 +1078,6 @@ impl GithubAdapter {
         expected_head: &str,
         action: &ProviderPullRequestAction,
     ) -> Result<WriteOutcome<()>> {
-        if action.is_scheduled_merge() {
-            return self.merge_action(repository, number, expected_head, action).await;
-        }
         let expected_head = pre_send(wire::commit_oid(expected_head, "expected_head"))?;
         let number_path = pre_send(positive_number(number))?;
         let payload = pre_send(action_payload(action, &expected_head))?;

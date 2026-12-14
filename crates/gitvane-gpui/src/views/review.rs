@@ -2379,6 +2379,7 @@ impl ReviewView {
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
                     view.bar.finish(delivered);
+                    view.refresh_merge_options(cx);
                     if delivered {
                         view.refresh(cx);
                     }

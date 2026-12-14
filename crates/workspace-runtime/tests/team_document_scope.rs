@@ -99,6 +99,6 @@ fn edge_edits_are_limited_to_the_creating_repository() {
     assert!(outside_scope(link(&store, &vault, &own_identity, UNBOUND_DOCUMENT)));
     assert_eq!(
         link(&store, &vault, &own_identity, BOUND_DOCUMENT).expect("in scope").operations,
-        2
+        3
     );
 }

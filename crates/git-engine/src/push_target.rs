@@ -38,10 +38,6 @@ pub fn publish_push_target(
     let repo = open_repository(repo_path)?;
     let (branch_ref, branch) = current_branch(&repo)?;
     let upstream = branch_upstream_config(&repo, &branch_ref, &branch, PUSH, environment)?;
-    let upstream_branch = upstream
-        .as_ref()
-        .map(|(remote, merge_ref)| upstream_branch_name(&branch, remote, merge_ref))
-        .transpose()?;
     let upstream_remote = upstream.as_ref().map(|(remote, _)| remote.clone());
     let (remote_name, tracked) = match remote_name {
         Some(remote) => (remote.to_owned(), None),
@@ -52,8 +48,11 @@ pub fn publish_push_target(
             };
             let tracked = upstream
                 .as_ref()
-                .zip(upstream_branch)
-                .map(|((remote, _), tracked_branch)| (remote.as_str(), tracked_branch));
+                .map(|(remote, merge_ref)| {
+                    upstream_branch_name(&branch, remote, merge_ref)
+                        .map(|tracked_branch| (remote.as_str(), tracked_branch))
+                })
+                .transpose()?;
             (resolved, tracked)
         }
     };

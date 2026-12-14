@@ -478,6 +478,27 @@ fn push_set_upstream_refuses_push_default_nothing_and_unknown_values() {
 }
 
 #[test]
+fn push_set_upstream_with_an_explicit_remote_ignores_a_local_branch_upstream() {
+    let fixture = common::repository();
+    let bare_path = init_bare_remote(fixture.temp.path(), "local-upstream-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let mut branch = fixture.repo.branch("ci/local-upstream", &commit, false).unwrap();
+    branch.set_upstream(Some(&base)).unwrap();
+    fixture.repo.set_head("refs/heads/ci/local-upstream").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", "--set-upstream"]);
+    assert_eq!(exit, 0, "{reply}");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let published = bare.find_reference("refs/heads/ci/local-upstream").unwrap();
+    assert_eq!(published.target(), Some(fixture.head));
+    let local = fixture.repo.find_branch("ci/local-upstream", git2::BranchType::Local).unwrap();
+    let upstream = local.upstream().unwrap();
+    assert_eq!(upstream.get().name().unwrap(), "refs/remotes/origin/ci/local-upstream");
+}
+
+#[test]
 fn push_set_upstream_normalizes_a_fully_qualified_branch_destination() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

@@ -441,7 +441,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2495),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1020),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1021),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

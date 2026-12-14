@@ -19,6 +19,8 @@ actions!(
         PullRepository,
         PushRepository,
         CommitStaged,
+        ConfirmDialog,
+        CancelDialog,
         StageSelected,
         UnstageSelected,
         ZoomIn,
@@ -71,6 +73,8 @@ pub const FETCH_REPOSITORY_ID: &str = "repo-fetch";
 pub const PULL_REPOSITORY_ID: &str = "repo-pull";
 pub const PUSH_REPOSITORY_ID: &str = "repo-push";
 pub const COMMIT_STAGED_ID: &str = "repo-commit";
+pub const CONFIRM_DIALOG_ID: &str = "workspace-confirm-dialog";
+pub const CANCEL_DIALOG_ID: &str = "workspace-cancel-dialog";
 pub const STAGE_SELECTED_ID: &str = "repo-stage-selected";
 pub const UNSTAGE_SELECTED_ID: &str = "repo-unstage-selected";
 pub const ZOOM_IN_ID: &str = "workspace-zoom-in";
@@ -108,6 +112,9 @@ pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 
 pub const APP_SHELL_CONTEXT: &str = "AppShell";
 pub const TEXT_FIELD_CONTEXT: &str = "TextField";
+pub const DIALOG_CONTEXT: &str = "Dialog";
+const OUTSIDE_DIALOG: &str = "!Dialog";
+const DIALOG_SCOPE: &str = "Dialog || (Dialog > Input)";
 pub const TAB_OWNER_CONTEXT: &str = "TabOwner";
 pub const TEXT_FIELD_TAB_OWNER_CONTEXT: &str = "TextField TabOwner";
 pub const REPOSITORY_CONTEXT: &str = "RepositoryView";
@@ -466,7 +473,20 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             alt("down"),
         )
         .outside_text(),
-        repo::<CommitStaged>(COMMIT_STAGED_ID, copy::SHORTCUT_COMMIT_LABEL, primary("enter")),
+        repo::<CommitStaged>(COMMIT_STAGED_ID, copy::SHORTCUT_COMMIT_LABEL, primary("enter"))
+            .scoped(OUTSIDE_DIALOG),
+        workspace::<ConfirmDialog>(
+            CONFIRM_DIALOG_ID,
+            copy::SHORTCUT_CONFIRM_DIALOG_LABEL,
+            primary("enter"),
+        )
+        .scoped(DIALOG_SCOPE),
+        workspace::<CancelDialog>(
+            CANCEL_DIALOG_ID,
+            copy::SHORTCUT_CANCEL_DIALOG_LABEL,
+            plain("escape"),
+        )
+        .scoped(DIALOG_CONTEXT),
         repo::<FetchRepository>(
             FETCH_REPOSITORY_ID,
             copy::SHORTCUT_FETCH_LABEL,

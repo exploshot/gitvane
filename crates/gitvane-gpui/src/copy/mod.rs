@@ -154,7 +154,6 @@ pub const WINDOW_CLOSE: &str = "Close window";
 pub const SOURCE_OPEN: &str = "Open";
 pub const REFRESH: &str = "Refresh";
 pub const CANCEL: &str = "Cancel";
-pub const CONFIRM_HINT_SEPARATOR: &str = " ";
 pub const ARROW: &str = "→";
 pub const SPACED_ARROW: &str = " → ";
 

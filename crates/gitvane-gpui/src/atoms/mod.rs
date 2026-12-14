@@ -45,7 +45,7 @@ pub use button::{
     ButtonKind, back_action, button, chevron_action, control_button, control_button_bare,
     refresh_button, secondary_button, text_action,
 };
-pub use confirm_keys::{ConfirmKeys, KeyAction, confirm_label, is_confirm_chord};
+pub use confirm_keys::{ConfirmHint, ConfirmKeys, KeyAction};
 pub use count_badge::{CountStyle, count_badge, count_pill};
 pub use diff_line::{
     LineDecoration, LineFlow, RangeAction, TokenHover, decorated_diff_line, diff_line,

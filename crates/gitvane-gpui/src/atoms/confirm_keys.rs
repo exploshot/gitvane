@@ -1,30 +1,25 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ElementId, Keystroke, SharedString, Window, div};
+use gpui::{App, ElementId, Window, div, px};
 
-use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE};
-use crate::shortcuts::{Chord, Platform};
+use crate::shortcuts::{
+    CONFIRM_DIALOG_ID, CancelDialog, ConfirmDialog, DIALOG_CONTEXT, ShortcutRegistry,
+};
+use crate::theme;
 
 pub type KeyAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
-fn primary_chord() -> Chord {
-    Chord { primary: true, alt: false, shift: false, key: SharedString::new_static(KEY_ENTER) }
-}
+#[derive(IntoElement)]
+pub struct ConfirmHint;
 
-pub fn confirm_label(label: &'static str) -> SharedString {
-    [label, &primary_chord().label(Platform::current())].join(copy::CONFIRM_HINT_SEPARATOR).into()
-}
-
-pub fn is_confirm_chord(keystroke: &Keystroke) -> bool {
-    Chord::from_keystroke(keystroke, Platform::current())
-        .is_ok_and(|chord| chord == primary_chord())
-}
-
-fn is_plain_enter(keystroke: &Keystroke) -> bool {
-    Chord::from_keystroke(keystroke, Platform::current())
-        .is_ok_and(|chord| chord == Chord { primary: false, ..primary_chord() })
+impl RenderOnce for ConfirmHint {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let chord = cx
+            .try_global::<ShortcutRegistry>()
+            .and_then(|registry| registry.chord_label(CONFIRM_DIALOG_ID));
+        div().ml(px(theme::SPACE_8_PX)).text_size(px(theme::TYPE_CAPTION_PX)).children(chord)
+    }
 }
 
 #[derive(IntoElement)]
@@ -51,18 +46,13 @@ impl RenderOnce for ConfirmKeys {
             .read(cx)
             .clone();
         let Self { confirm, cancel, .. } = self;
-        div().track_focus(&handle).on_key_down(move |event, window, cx| {
-            let keystroke = &event.keystroke;
-            if keystroke.key == KEY_ESCAPE {
-                cancel(window, cx);
-            } else if let Some(confirm) = &confirm
-                && (is_confirm_chord(keystroke) || is_plain_enter(keystroke))
-            {
-                confirm(window, cx);
-            } else {
-                return;
-            }
-            cx.stop_propagation();
-        })
+        div()
+            .key_context(DIALOG_CONTEXT)
+            .track_focus(&handle)
+            .on_action(move |_: &CancelDialog, window, cx| cancel(window, cx))
+            .when_some(confirm, |keys, confirm| {
+                keys.on_action(move |_: &ConfirmDialog, window, cx| confirm(window, cx))
+                    .child(ConfirmHint)
+            })
     }
 }

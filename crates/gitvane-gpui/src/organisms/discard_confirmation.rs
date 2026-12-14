@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::{App, ClickEvent, Div, SharedString, Window, div, rgb};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, ConfirmKeys, KeyAction, SharedClickHandler, button, confirm_label,
-    muted_text, press_if, secondary_button, section_title,
+    ButtonKind, ClickHandler, ConfirmKeys, KeyAction, SharedClickHandler, button, muted_text,
+    press_if, secondary_button, section_title,
 };
 use crate::copy;
 use crate::element_ids::ConfirmationIds;
@@ -76,7 +76,6 @@ pub fn labelled_confirmation(
     };
     danger_panel()
         .debug_selector(|| ids.selector.to_owned())
-        .child(ConfirmKeys::new(ids.selector, confirm_key, cancel_key))
         .bg(rgb(theme::palette().surface_raised))
         .child(section_title(text.title))
         .child(muted_text(SharedString::from(text.subject.clone())))
@@ -97,14 +96,21 @@ pub fn labelled_confirmation(
             div()
                 .flex()
                 .gap_2()
-                .child(button(
-                    ButtonKind::Secondary,
-                    ids.confirm_id,
-                    confirm_label(text.confirm),
-                    press_if(consequence.confirmable, move |event, window, cx| {
-                        on_confirm(event, window, cx)
-                    }),
-                ))
+                .child(
+                    button(
+                        ButtonKind::Secondary,
+                        ids.confirm_id,
+                        text.confirm,
+                        press_if(consequence.confirmable, move |event, window, cx| {
+                            on_confirm(event, window, cx)
+                        }),
+                    )
+                    .child(ConfirmKeys::new(
+                        ids.selector,
+                        confirm_key,
+                        cancel_key,
+                    )),
+                )
                 .child(secondary_button(ids.cancel_id, cancel_label, move |event, window, cx| {
                     on_cancel(event, window, cx)
                 })),

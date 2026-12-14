@@ -2,10 +2,11 @@ use gpui::prelude::*;
 use gpui::{Div, ElementId, KeyDownEvent, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, confirm_label, edit_action,
-    is_confirm_chord, press_if, text_input,
+    ActionHandler, ButtonKind, ConfirmHint, TooltipExt, action_click, button, edit_action,
+    press_if, text_input,
 };
 use crate::element_ids::KEY_ESCAPE;
+use crate::shortcuts::{ConfirmDialog, DIALOG_CONTEXT};
 use gpui_base::v_flex;
 
 pub struct DraftEditor<'a, A> {
@@ -44,10 +45,10 @@ pub fn draft_editor<A: Clone + 'static>(
     let submittable = editor.blocked.is_none() && !busy;
     v_flex()
         .gap_2()
-        .capture_key_down(move |event: &KeyDownEvent, _, cx| {
-            if submittable && is_confirm_chord(&event.keystroke) {
+        .key_context(DIALOG_CONTEXT)
+        .on_action(move |_: &ConfirmDialog, _, cx| {
+            if submittable {
                 submit(submission.clone(), cx);
-                cx.stop_propagation();
             }
         })
         .on_key_down(move |event: &KeyDownEvent, _, cx| {
@@ -77,13 +78,14 @@ pub fn draft_editor<A: Clone + 'static>(
                     button(
                         ButtonKind::Primary,
                         editor.save_id,
-                        confirm_label(editor.save_label),
+                        editor.save_label,
                         press_if(
                             editor.blocked.is_none() && !busy,
                             action_click(on_action, editor.save),
                         ),
                     )
-                    .when_some(editor.blocked.filter(|_| !busy), |save, reason| save.hint(reason)),
+                    .when_some(editor.blocked.filter(|_| !busy), |save, reason| save.hint(reason))
+                    .when(!busy, |save| save.child(ConfirmHint)),
                 )
                 .children(editor.extra.map(|extra| {
                     button(

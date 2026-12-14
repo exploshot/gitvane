@@ -8,15 +8,15 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, EdgeTone, IconName, RangeAction, action_click, control_button, edge_layer,
-    meta_text, press, secondary_button, skeleton_line,
+    ActionHandler, EdgeTone, IconName, RangeAction, TooltipExt, action_click, control_button,
+    edge_layer, meta_text, press, pressable, secondary_button, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
     KEY_BACKSPACE, KEY_DELETE, KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO,
     NODE_CANVAS_ANALYSE_ID, NODE_CANVAS_FIT_ID, NODE_CANVAS_FIT_WIDTH_ID,
     NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
-    NODE_CANVAS_ZOOM_IN_ID, NODE_CANVAS_ZOOM_OUT_ID,
+    NODE_CANVAS_ZOOM_IN_ID, NODE_CANVAS_ZOOM_OUT_ID, NODE_CANVAS_ZOOM_RESET_ID,
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, CardEdge, CardHunk,
@@ -256,12 +256,18 @@ fn fit_control(
         control_button(id, glyph, None, tooltip.into(), press(action_click(on_action, action)))
             .debug_selector(move || id.to_owned())
     };
-    let percent = div()
-        .min_w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(meta_text(copy::percent_label(viewport.zoom_percent())));
+    let reset = CanvasAction::Pinch { delta: viewport.scale.recip() - 1.0, at, phase: None };
+    let percent = pressable(
+        div()
+            .min_w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(meta_text(copy::percent_label(viewport.zoom_percent()))),
+        NODE_CANVAS_ZOOM_RESET_ID,
+        press(action_click(on_action, reset)),
+    )
+    .hint(copy::CANVAS_ZOOM_RESET);
     let width = fit_width.then(|| {
         control_button(
             NODE_CANVAS_FIT_WIDTH_ID,

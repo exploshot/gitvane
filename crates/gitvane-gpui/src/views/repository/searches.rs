@@ -229,6 +229,7 @@ impl RepositoryView {
                 self.searches
                     .insert(spec.id, SearchInput::new(placeholder, window, cx, spec.write));
             }
+            cx.defer_in(window, |this, _, cx| this.push_history_sidebar(cx));
         }
         for spec in &SEARCHES {
             if let Some(search) = self.searches.get(spec.id) {

@@ -15,11 +15,14 @@ use crate::molecules::BranchDropWiring;
 use crate::theme;
 
 impl RepositoryView {
-    pub(super) fn history_sidebar(&self, cx: &mut Context<Self>) -> Option<Entity<HistorySidebar>> {
+    pub(super) fn push_history_sidebar(&mut self, cx: &mut Context<Self>) {
         let RepositoryState::Ready(data) = &self.state else {
-            return None;
+            return;
         };
-        let filter = self.searches.get(SIDEBAR_FILTER_ID)?.state().clone();
+        let Some(search) = self.searches.get(SIDEBAR_FILTER_ID) else {
+            return;
+        };
+        let filter = search.state().clone();
         let parent = cx.entity().downgrade();
         let location = {
             let path = self.path.to_string_lossy();
@@ -45,24 +48,24 @@ impl RepositoryView {
             focus: self.sidebar_focus_handle.clone(),
             filter,
             can_drop: Rc::new(move |source: &str, target: &str, cx: &App| {
-                parent
-                    .read_with(cx, |view, _| view.can_drop_branch(source, target))
-                    .is_ok_and(|allowed| allowed)
+                match parent.read_with(cx, |view, _| view.can_drop_branch(source, target)) {
+                    Ok(allowed) => allowed,
+                    Err(_parent_released) => false,
+                }
             }),
         };
-        if let Some(sidebar) = self.history_scopes.sidebar.get() {
-            sidebar.update(cx, |sidebar, cx| sidebar.show(props, cx));
-            return Some(sidebar.clone());
+        match self.history_scopes.sidebar.clone() {
+            Some(sidebar) => sidebar.update(cx, |sidebar, cx| sidebar.show(props, cx)),
+            None => {
+                let sidebar = cx.new(|_| HistorySidebar::new(props));
+                cx.subscribe(&sidebar, |this, _, event: &HistorySidebarEvent, cx| {
+                    this.on_history_sidebar(event, cx)
+                })
+                .detach();
+                self.history_scopes.sidebar = Some(sidebar);
+                cx.notify();
+            }
         }
-        let sidebar = self.history_scopes.sidebar.get_or_init(|| {
-            let sidebar = cx.new(|_| HistorySidebar::new(props));
-            cx.subscribe(&sidebar, |this, _, event: &HistorySidebarEvent, cx| {
-                this.on_history_sidebar(event, cx)
-            })
-            .detach();
-            sidebar
-        });
-        Some(sidebar.clone())
     }
 
     fn on_history_sidebar(&mut self, event: &HistorySidebarEvent, cx: &mut Context<Self>) {

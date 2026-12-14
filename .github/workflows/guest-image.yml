@@ -152,7 +152,6 @@ jobs:
           echo "DAGGER_BROKER_TOKEN_FILE=$RUNNER_TEMP/dagger-broker-token" >> "$GITHUB_ENV"
 
       - name: Build native guest image
-        env:
         run: |
           printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
           dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.arch }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --cache-slot=b --progress plain'

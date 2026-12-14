@@ -85,6 +85,22 @@ struct Attempt {
 
 type AttemptSlot = Arc<Mutex<Option<Attempt>>>;
 
+struct EnrollingGuard<'a>(&'a AtomicBool);
+
+impl<'a> EnrollingGuard<'a> {
+    fn acquire(flag: &'a AtomicBool) -> Result<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| Error::GitVaneAccountBusy)?;
+        Ok(Self(flag))
+    }
+}
+
+impl Drop for EnrollingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 pub struct GitVaneAccountService {
     relay: Arc<dyn AccountRelay>,
     slot: AttemptSlot,
@@ -103,21 +119,15 @@ impl GitVaneAccountService {
     }
 
     pub async fn begin(&self) -> Result<GitVaneEnrollment> {
+        let _enrolling = EnrollingGuard::acquire(&self.enrolling)?;
         let pending = matches!(
             self.slot.lock().await.as_ref().map(|attempt| &attempt.phase),
             Some(AttemptPhase::Pending)
         );
-        if pending || self.enrolling.swap(true, Ordering::AcqRel) {
+        if pending {
             return Err(Error::GitVaneAccountBusy);
         }
-        let enrolled = self.relay.enroll().await;
-        let enrolled = match enrolled {
-            Ok(enrolled) => enrolled,
-            Err(error) => {
-                self.enrolling.store(false, Ordering::Release);
-                return Err(error);
-            }
-        };
+        let enrolled = self.relay.enroll().await?;
         let enrollment = GitVaneEnrollment {
             attempt_id: self.next_attempt.fetch_add(1, Ordering::Relaxed).to_string(),
             user_code: enrolled.user_code,
@@ -141,7 +151,6 @@ impl GitVaneAccountService {
             cancel,
         ));
         drop(slot);
-        self.enrolling.store(false, Ordering::Release);
         Ok(enrollment)
     }
 

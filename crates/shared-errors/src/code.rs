@@ -226,7 +226,7 @@ define_error_codes! {
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,
     Error::GitVaneAccountBusy => "gitvane_account_busy", Busy,
-    Error::GitVaneAccountAlreadyConnected => "gitvane_account_already_connected", Busy,
+    Error::GitVaneAccountAlreadyConnected => "gitvane_account_already_connected", Conflict,
     Error::GitVaneAccountUnconfigured => "gitvane_account_unconfigured", Unavailable,
     Error::GitVaneAccountNotConnected => "gitvane_account_not_connected", InvalidInput,
     Error::GitVaneEnrollmentDenied => "gitvane_enrollment_denied", Unavailable,

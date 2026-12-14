@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use providers::gitvane_account::{
     ACCOUNT_RELAY_URL_ENV, DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
-    RelayPoll,
+    RelayPoll, StoredAccount,
 };
 use providers::oauth::secret::OAuthSecret;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
@@ -40,12 +40,7 @@ impl GitVaneAccountRelay {
         let transport: Arc<dyn HttpTransport> =
             Arc::new(ReqwestTransport::new(TransportConfig::default())?);
         let store = OsGitVaneAccountStore::new(&origin);
-        Ok(Self {
-            configured: Some(ConfiguredRelay {
-                client: RelayClient::new(transport, origin),
-                store,
-            }),
-        })
+        Ok(Self::new(RelayClient::new(transport, origin), store))
     }
 
     pub fn new(client: RelayClient, store: OsGitVaneAccountStore) -> Self {
@@ -140,7 +135,11 @@ impl AccountRelay for GitVaneAccountRelay {
     fn disconnect(&self) -> RelayFuture<'_, ()> {
         Box::pin(async move {
             let relay = self.configured()?;
-            let credential = relay.store.load()?.ok_or(Error::GitVaneAccountNotConnected)?;
+            let credential = match relay.store.inspect()? {
+                StoredAccount::Absent => return Err(Error::GitVaneAccountNotConnected),
+                StoredAccount::Malformed => return relay.store.delete(),
+                StoredAccount::Present(credential) => credential,
+            };
             match relay.client.revoke(&credential.token, &credential.device_id).await {
                 Ok(()) => {}
                 Err(error) if is_unauthorized(&error) => {}

@@ -10,31 +10,19 @@ use crate::github_graphql::{
 };
 use crate::wire;
 
-#[derive(Clone, Copy)]
-enum ReviewerSource {
-    Collaborators,
-    AssignableUsers,
-}
-
-impl ReviewerSource {
-    fn for_permission(permission: Option<viewer_permission::RepositoryPermission>) -> Result<Self> {
-        use viewer_permission::RepositoryPermission as Permission;
-        match permission {
-            Some(Permission::ADMIN | Permission::MAINTAIN | Permission::WRITE) => {
-                Ok(Self::Collaborators)
-            }
-            Some(Permission::TRIAGE | Permission::READ) => Ok(Self::AssignableUsers),
-            Some(Permission::Other(_)) | None => Err(wire::rejected("viewer permission")),
-        }
-    }
-}
-
-fn candidate(login: &str, name: Option<String>) -> Result<ProviderReviewerCandidate> {
-    let name = name
-        .filter(|name| !name.is_empty())
-        .map(|name| wire::bounded_text(&name, "reviewer name"))
-        .transpose()?;
-    Ok(ProviderReviewerCandidate { login: github_login(login)?, name })
+fn candidates<'a>(
+    users: impl IntoIterator<Item = (&'a str, Option<String>)>,
+) -> Result<Vec<ProviderReviewerCandidate>> {
+    users
+        .into_iter()
+        .map(|(login, name)| {
+            let name = name
+                .filter(|name| !name.is_empty())
+                .map(|name| wire::bounded_text(&name, "reviewer name"))
+                .transpose()?;
+            Ok(ProviderReviewerCandidate { login: github_login(login)?, name })
+        })
+        .collect()
 }
 
 impl GithubAdapter {
@@ -43,6 +31,7 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         query: &str,
     ) -> Result<Vec<ProviderReviewerCandidate>> {
+        use viewer_permission::RepositoryPermission as Permission;
         if repository.scope() != self.scope() {
             return Err(wire::rejected("repository account scope"));
         }
@@ -59,9 +48,9 @@ impl GithubAdapter {
             .repository
             .ok_or_else(|| wire::rejected("repository"))?
             .viewer_permission;
-        match ReviewerSource::for_permission(permission)? {
-            ReviewerSource::Collaborators => {
-                let data = self
+        match permission {
+            Some(Permission::ADMIN | Permission::MAINTAIN | Permission::WRITE) => {
+                let nodes = self
                     .client()
                     .execute_github_query::<RepositoryCollaborators>(collaborators::Variables {
                         owner: owner.to_owned(),
@@ -69,20 +58,23 @@ impl GithubAdapter {
                         query,
                         first,
                     })
-                    .await?;
-                data.repository
+                    .await?
+                    .repository
                     .ok_or_else(|| wire::rejected("repository"))?
                     .collaborators
                     .ok_or_else(|| wire::rejected("repository collaborators"))?
-                    .nodes
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|user| candidate(&user.login, user.name))
-                    .collect()
+                    .nodes;
+                candidates(
+                    nodes.iter().flatten().flatten().map(|u| (u.login.as_str(), u.name.clone())),
+                )
             }
-            ReviewerSource::AssignableUsers => {
-                let data = self
+            Some(
+                Permission::TRIAGE
+                | Permission::TRIAGE_PLUS
+                | Permission::MODERATE
+                | Permission::READ,
+            ) => {
+                let nodes = self
                     .client()
                     .execute_github_query::<RepositoryAssignableUsers>(assignable::Variables {
                         owner: owner.to_owned(),
@@ -90,17 +82,16 @@ impl GithubAdapter {
                         query,
                         first,
                     })
-                    .await?;
-                data.repository
+                    .await?
+                    .repository
                     .ok_or_else(|| wire::rejected("repository"))?
                     .assignable_users
-                    .nodes
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|user| candidate(&user.login, user.name))
-                    .collect()
+                    .nodes;
+                candidates(
+                    nodes.iter().flatten().flatten().map(|u| (u.login.as_str(), u.name.clone())),
+                )
             }
+            Some(Permission::Other(_)) | None => Err(wire::rejected("viewer permission")),
         }
     }
 }

@@ -234,6 +234,7 @@ pub(crate) struct PullRequestMergeOptions;
     query_path = "graphql/github/repository_collaborators.graphql"
 )]
 pub(crate) struct RepositoryCollaborators;
+
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/octokit/schema.graphql",

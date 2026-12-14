@@ -289,17 +289,7 @@ pub async fn team_document_peer(
     data_dir: &Path,
 ) -> Result<u64, Error> {
     let store = store::open_peer_sql_store(data_dir)?;
-    bind_document(&store, admission, document)?;
     store.team_document_peer(repository_key(admission)?, document.to_owned()).await
-}
-
-fn bind_document(
-    store: &store::SqlStore,
-    admission: &RepositoryAdmission,
-    document: &str,
-) -> Result<(), Error> {
-    let identity = crate::repository_scope::repository_identity_from_directory(admission.common())?;
-    store::bind_team_document(store, document, identity.as_str())
 }
 
 pub struct PeerDocumentReplica {
@@ -353,7 +343,6 @@ impl PeerDocumentReplica {
         document: String,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
-        bind_document(&self.store, &self.template.admission, &document)?;
         let peer = self.store.team_document_peer(self.repository.clone(), document.clone()).await?;
         TeamDocumentReplica { peer, ..self.template.clone() }.converge(document, remote).await
     }

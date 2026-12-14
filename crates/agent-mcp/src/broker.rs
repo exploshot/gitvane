@@ -19,7 +19,7 @@ use workspace_runtime::reads::{
     ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read,
 };
 use workspace_runtime::repository_scope::RepositoryScope;
-use workspace_runtime::team_identity::{EdgeEdit, edit_existing_document_edge};
+use workspace_runtime::team_identity::{EdgeEdit, EdgeEditRequest, edit_existing_document_edge};
 
 pub const MAX_TOOL_DEADLINE: Duration = Duration::from_secs(30);
 const AGENT_ATTRIBUTION_PREFIX: &str = "run:";
@@ -178,12 +178,14 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
             edit_existing_document_edge(
                 &store,
                 vault.as_ref(),
-                &repository,
-                request.document.as_str(),
-                request.from.as_str(),
-                request.to.as_str(),
-                Some(agent),
-                edit,
+                EdgeEditRequest {
+                    repository: &repository,
+                    document: request.document.as_str(),
+                    from: request.from.as_str(),
+                    to: request.to.as_str(),
+                    agent: Some(agent),
+                    edit,
+                },
             )
         })
         .await

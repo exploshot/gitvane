@@ -125,11 +125,43 @@ fn load_log(store: &SqlStore, document: &str) -> Result<(AttributedGraph, TeamLo
     Ok((graph, log.head))
 }
 
-fn persist_change(store: &SqlStore, change: &SignedChange, head: TeamLogHead) -> Result<()> {
+fn encode_change(change: &SignedChange) -> Result<Vec<u8>> {
     let bytes = serde_json::to_vec(change).map_err(|_| rejected(TeamDocumentRejection::Encode))?;
     if bytes.len() > MAX_CHANGE_BYTES {
         return Err(rejected(TeamDocumentRejection::TooLarge));
     }
+    Ok(bytes)
+}
+
+pub struct DocumentCreation<'a> {
+    pub repository: &'a str,
+    pub document: &'a str,
+    pub nodes: &'a [String],
+}
+
+pub fn create_graph_document(
+    store: &SqlStore,
+    vault: &dyn KeyVault,
+    creation: DocumentCreation<'_>,
+) -> Result<ChangeSummary> {
+    git_engine::validated_team_document_identifier(creation.document)?;
+    let key = local_device_key(store, vault)?;
+    let ops = creation.nodes.iter().cloned().map(GraphOp::AddNode).collect();
+    let change = SignedChange::sign(&key, creation.document, None, ops, None)?;
+    AttributedGraph::new(creation.document, LOCAL_PEER, trusted_device_set(store)?)?
+        .apply(change.clone())?;
+    store::create_team_document(
+        store,
+        creation.document,
+        creation.repository,
+        &change.id().to_hex(),
+        &encode_change(&change)?,
+    )?;
+    Ok(ChangeSummary::of(&change, false))
+}
+
+fn persist_change(store: &SqlStore, change: &SignedChange, head: TeamLogHead) -> Result<()> {
+    let bytes = encode_change(change)?;
     store::append_team_change_after(store, &change.document, &change.id().to_hex(), &bytes, head)
 }
 
@@ -156,16 +188,21 @@ pub fn revert_change(
     Ok(ChangeSummary::of(&change, graph.is_reverted(change.id())))
 }
 
+pub struct EdgeEditRequest<'a> {
+    pub repository: &'a str,
+    pub document: &'a str,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub agent: Option<String>,
+    pub edit: EdgeEdit,
+}
+
 pub fn edit_existing_document_edge(
     store: &SqlStore,
     vault: &dyn KeyVault,
-    repository: &str,
-    document: &str,
-    from: &str,
-    to: &str,
-    agent: Option<String>,
-    edit: EdgeEdit,
+    request: EdgeEditRequest<'_>,
 ) -> Result<ChangeSummary> {
+    let EdgeEditRequest { repository, document, from, to, agent, edit } = request;
     if store::team_document_repository(store, document)?.as_deref() != Some(repository) {
         return Err(rejected(TeamDocumentRejection::OutsideRunScope));
     }

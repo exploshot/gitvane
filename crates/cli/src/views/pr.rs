@@ -2,7 +2,8 @@ use gitvane_core::ci_finished::CiFinished;
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderPullRequestEventKind, ProviderPullRequestTimeline, ProviderReviewDetail,
+    ProviderMergeMethod, ProviderMergeMode, ProviderMergeOptions, ProviderPullRequestEventKind,
+    ProviderPullRequestTimeline, ProviderReviewDetail,
 };
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxPage, SavedPrInboxFilterPage};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrReviewDecision};
@@ -60,6 +61,9 @@ const DISPLAY_FIELDS: [&str; 16] = [
 ];
 const UNAVAILABLE: &str = "unavailable";
 const NO_VALUES: &str = "none";
+const MERGE_STATE_LABEL: &str = "state";
+const MERGE_METHODS_LABEL: &str = "methods";
+const MERGE_METHOD_SEPARATOR: &str = ",";
 const REVIEWER_USER: &str = "user";
 const REVIEWER_TEAM: &str = "team";
 const INBOX_TITLE: &str = "Pull request inbox";
@@ -116,6 +120,44 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> Result<String, Error> {
         lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(&diagnostic.message)));
     }
     Ok(format!("{}\n", lines.join("\n")))
+}
+
+pub fn merge_state(mode: ProviderMergeMode) -> &'static str {
+    match mode {
+        ProviderMergeMode::Direct => "direct",
+        ProviderMergeMode::EnableAuto => "auto-merge-available",
+        ProviderMergeMode::EnableAutoQueue => "auto-merge-queue-available",
+        ProviderMergeMode::DisableAuto => "auto-merge-enabled",
+        ProviderMergeMode::Enqueue => "merge-queue-available",
+        ProviderMergeMode::Dequeue => "merge-queue-queued",
+        ProviderMergeMode::Blocked => "blocked",
+    }
+}
+
+pub fn merge_method(method: ProviderMergeMethod) -> &'static str {
+    match method {
+        ProviderMergeMethod::Merge => "merge",
+        ProviderMergeMethod::Squash => "squash",
+        ProviderMergeMethod::Rebase => "rebase",
+    }
+}
+
+pub fn merge_options(options: &ProviderMergeOptions) -> String {
+    let methods = if options.methods.is_empty() {
+        NO_VALUES.to_owned()
+    } else {
+        options
+            .methods
+            .iter()
+            .copied()
+            .map(merge_method)
+            .collect::<Vec<_>>()
+            .join(MERGE_METHOD_SEPARATOR)
+    };
+    format!(
+        "{MERGE_STATE_LABEL}\t{}\n{MERGE_METHODS_LABEL}\t{methods}\n",
+        merge_state(options.mode)
+    )
 }
 
 pub fn provider_timeline(

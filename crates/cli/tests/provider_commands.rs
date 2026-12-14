@@ -186,6 +186,27 @@ fn pr_list_refuses_an_unlinked_provider_account_with_typed_json() {
 }
 
 #[test]
+fn pr_merge_options_refuses_an_unlinked_provider_account_with_typed_json() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    common::close_gui_owner(&sql, &data_dir);
+    drop(sql);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["pr", "merge-options", "--repo"])
+        .arg(&fixture.path)
+        .args(["--repository", "{}", "--number", "1", "--expected-head"])
+        .arg("0".repeat(40))
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", data_dir)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "record_not_found", "not_found");
+}
+
+#[test]
 fn review_draft_refuses_an_unlinked_provider_account_before_writing() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("app-data");

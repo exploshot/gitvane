@@ -6,8 +6,8 @@ use gitvane_core::provider_service::merge_options_on_provider;
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::provider::{
-    ProviderMergeMethod, ProviderMergeMode, ProviderPullRequestAction,
-    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
+    ProviderRepository,
 };
 use shared_types::{
     BranchCreateRequest, CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest,
@@ -101,29 +101,8 @@ pub struct PullRequestMergeOptionsArgs {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct MergeOptionsReport {
-    mode: ProviderMergeMode,
-    methods: Vec<ProviderMergeMethod>,
-    auto_merge_enabled: bool,
-}
-
-fn mode_label(mode: ProviderMergeMode) -> &'static str {
-    match mode {
-        ProviderMergeMode::Direct => "direct",
-        ProviderMergeMode::EnableAuto => "auto-merge",
-        ProviderMergeMode::EnableAutoQueue => "auto-merge-queue",
-        ProviderMergeMode::DisableAuto => "auto-merge-enabled",
-        ProviderMergeMode::Enqueue => "merge-queue",
-        ProviderMergeMode::Dequeue => "merge-queue-queued",
-        ProviderMergeMode::Blocked => "blocked",
-    }
-}
-
-fn method_label(method: ProviderMergeMethod) -> &'static str {
-    match method {
-        ProviderMergeMethod::Merge => "merge",
-        ProviderMergeMethod::Squash => "squash",
-        ProviderMergeMethod::Rebase => "rebase",
-    }
+    state: &'static str,
+    methods: Vec<&'static str>,
 }
 
 pub async fn run_merge_options(
@@ -139,16 +118,11 @@ pub async fn run_merge_options(
     linked_write_link(sql, local, &linked, &cached, &repository).await?;
     let options =
         merge_options_on_provider(&service, repository, args.number, &args.expected_head).await?;
-    let methods = options.methods.iter().copied().map(method_label).collect::<Vec<_>>().join(",");
-    let auto_merge_enabled = options.mode == ProviderMergeMode::DisableAuto;
-    let text = format!(
-        "mode\t{}\nmethods\t{}\nautoMerge\t{}\n",
-        mode_label(options.mode),
-        methods,
-        if auto_merge_enabled { "enabled" } else { "disabled" },
-    );
-    let report =
-        MergeOptionsReport { mode: options.mode, methods: options.methods, auto_merge_enabled };
+    let report = MergeOptionsReport {
+        state: views::merge_state(options.mode),
+        methods: options.methods.iter().copied().map(views::merge_method).collect(),
+    };
+    let text = views::merge_options(&options);
     Output::new(MERGE_OPTIONS_COMMAND, &report, text)
 }
 

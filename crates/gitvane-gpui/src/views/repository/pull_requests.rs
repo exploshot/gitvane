@@ -614,7 +614,7 @@ impl RepositoryView {
         if self.subview != RepositorySubview::PullRequests {
             return;
         }
-        if let Some(repository) = self.repository_pull_requests.begin_sync() {
+        if let Some(repository) = self.repository_pull_requests.begin_periodic_sync() {
             self.sync_repository_pull_requests(
                 repository,
                 None,

@@ -49,6 +49,14 @@ pub struct ActionNames {
 
 pub const MERGE_NAMES: ActionNames =
     ActionNames { command: "pr.merge", preview: "pr.merge-preview" };
+pub const ENABLE_AUTO_MERGE_NAMES: ActionNames =
+    ActionNames { command: "pr.enable-auto-merge", preview: "pr.enable-auto-merge-preview" };
+pub const DISABLE_AUTO_MERGE_NAMES: ActionNames =
+    ActionNames { command: "pr.disable-auto-merge", preview: "pr.disable-auto-merge-preview" };
+pub const ENQUEUE_NAMES: ActionNames =
+    ActionNames { command: "pr.enqueue", preview: "pr.enqueue-preview" };
+pub const DEQUEUE_NAMES: ActionNames =
+    ActionNames { command: "pr.dequeue", preview: "pr.dequeue-preview" };
 pub const CLOSE_NAMES: ActionNames =
     ActionNames { command: "pr.close", preview: "pr.close-preview" };
 pub const REOPEN_NAMES: ActionNames =

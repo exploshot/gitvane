@@ -39,7 +39,8 @@ use workspace_runtime::repository_scope::{
 
 use crate::GlobalArgs;
 use crate::commands::pr_action::{
-    self, CLOSE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs, PullRequestWriteArgs,
+    self, CLOSE_NAMES, DEQUEUE_NAMES, DISABLE_AUTO_MERGE_NAMES, ENABLE_AUTO_MERGE_NAMES,
+    ENQUEUE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs, PullRequestWriteArgs,
     READY_NAMES, REMOVE_REVIEWERS_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES,
     RERUN_JOB_NAMES,
 };
@@ -209,6 +210,30 @@ pub enum PrCommand {
     Merge {
         #[arg(long, value_enum, help = "Merge method")]
         method: MergeMethodArg,
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Enable auto-merge after a preview and confirmation")]
+    EnableAutoMerge {
+        #[arg(long, value_enum, help = "Merge method; omit when the merge queue picks it")]
+        method: Option<MergeMethodArg>,
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Disable auto-merge after a preview and confirmation")]
+    DisableAutoMerge {
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Add a pull request to the merge queue after a preview and confirmation")]
+    Enqueue {
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(
+        about = "Remove a pull request from the merge queue after a preview and confirmation"
+    )]
+    Dequeue {
         #[command(flatten)]
         write: PullRequestWriteArgs,
     },
@@ -1127,6 +1152,42 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         PrCommand::Merge { method, write } => {
             let action = ProviderPullRequestAction::Merge { method: method.into() };
             pr_action::run_action(local, &sql, write, action, MERGE_NAMES).await
+        }
+        PrCommand::EnableAutoMerge { method, write } => {
+            let action = ProviderPullRequestAction::EnableAutoMerge {
+                method: method.map(ProviderMergeMethod::from),
+            };
+            pr_action::run_action(local, &sql, write, action, ENABLE_AUTO_MERGE_NAMES).await
+        }
+        PrCommand::DisableAutoMerge { write } => {
+            pr_action::run_action(
+                local,
+                &sql,
+                write,
+                ProviderPullRequestAction::DisableAutoMerge,
+                DISABLE_AUTO_MERGE_NAMES,
+            )
+            .await
+        }
+        PrCommand::Enqueue { write } => {
+            pr_action::run_action(
+                local,
+                &sql,
+                write,
+                ProviderPullRequestAction::Enqueue,
+                ENQUEUE_NAMES,
+            )
+            .await
+        }
+        PrCommand::Dequeue { write } => {
+            pr_action::run_action(
+                local,
+                &sql,
+                write,
+                ProviderPullRequestAction::Dequeue,
+                DEQUEUE_NAMES,
+            )
+            .await
         }
         PrCommand::Close { write } => {
             pr_action::run_action(local, &sql, write, ProviderPullRequestAction::Close, CLOSE_NAMES)

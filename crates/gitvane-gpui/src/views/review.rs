@@ -218,6 +218,7 @@ impl ReviewView {
         target: ReviewTarget,
         messages: Entity<MessageCentre>,
         jobs: Entity<BackgroundJobs>,
+        repository: Option<Entity<RepositoryView>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -291,6 +292,9 @@ impl ReviewView {
             }
         })
         .detach();
+        if let Some(repository) = repository {
+            view.attach_repository(repository, cx);
+        }
         view.load(cx);
         view.load_constellation(cx);
         view.probe_preview_runtime(cx);

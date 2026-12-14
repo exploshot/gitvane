@@ -307,6 +307,8 @@ pub enum Error {
     ModelProviderLoginFailed,
     #[error("model provider login is already running")]
     ModelProviderLoginBusy,
+    #[error("model provider login was cancelled")]
+    ModelProviderLoginCancelled,
     #[error("the sign-in page could not be opened in a browser; open it manually or retry")]
     ModelProviderLoginBrowserUnavailable,
     #[error("model provider login credential is not yet complete")]

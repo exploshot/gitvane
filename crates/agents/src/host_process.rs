@@ -100,7 +100,7 @@ fn group_of(child: &Child) -> Result<Option<Pid>> {
 
 fn kill_group(group: Pid) -> Result<()> {
     match kill_process_group(group, Signal::KILL) {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Ok(()) | Err(rustix::io::Errno::SRCH | rustix::io::Errno::PERM) => Ok(()),
         Err(_) => Err(Error::ModelProviderLoginFailed),
     }
 }

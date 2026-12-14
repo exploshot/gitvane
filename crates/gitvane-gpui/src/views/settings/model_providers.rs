@@ -41,7 +41,7 @@ impl LoginEnd {
             ModelProviderLoginPhase::SignedIn => Some(Self::quiet(JobOutcome::Finished)),
             ModelProviderLoginPhase::Cancelled => Some(Self::quiet(JobOutcome::Cancelled)),
             ModelProviderLoginPhase::Failed => {
-                Some(Self::failed(copy::MODEL_LOGIN_FAILED, Error::ModelProviderLoginFailed))
+                Some(Self::failed(copy::MODEL_LOGIN_FAILED, login_failure(status)))
             }
             ModelProviderLoginPhase::Unavailable => Some(Self::failed(
                 copy::MODEL_LOGIN_UNAVAILABLE,

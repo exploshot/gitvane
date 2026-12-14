@@ -225,6 +225,7 @@ define_error_codes! {
     Error::ModelProviderLoginUnavailable => "model_provider_login_unavailable", Unavailable,
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,
+    Error::ModelProviderLoginCancelled => "model_provider_login_cancelled", Refused,
     Error::ModelProviderLoginBrowserUnavailable => "model_provider_login_browser_unavailable", Unavailable,
     Error::ModelProviderLoginCredentialPending => "model_provider_login_credential_pending", Unavailable,
     Error::GitVaneAccountBusy => "gitvane_account_busy", Busy,

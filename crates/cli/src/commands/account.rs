@@ -197,6 +197,10 @@ fn login_text(status: &ModelProviderLoginStatus) -> String {
 }
 
 async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+        .map_err(|_| Error::ModelProviderLoginFailed)?;
+    let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+        .map_err(|_| Error::ModelProviderLoginFailed)?;
     let mut cancelled = false;
     loop {
         let status = gitvane_core::model_providers::poll_login(&account_id)?;
@@ -205,8 +209,11 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
             ModelProviderLoginPhase::SignedIn => {
                 return Output::new("account.model.login", &status, login_text(&status));
             }
-            ModelProviderLoginPhase::Failed | ModelProviderLoginPhase::Cancelled => {
-                return Err(Error::ModelProviderLoginFailed.into());
+            ModelProviderLoginPhase::Failed => {
+                return Err(gitvane_core::model_providers::login_failure(&status).into());
+            }
+            ModelProviderLoginPhase::Cancelled => {
+                return Err(Error::ModelProviderLoginCancelled.into());
             }
             ModelProviderLoginPhase::Unavailable => {
                 return Err(Error::ModelProviderLoginUnavailable.into());
@@ -214,8 +221,11 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
         }
         tokio::select! {
             _ = tokio::time::sleep(MODEL_LOGIN_POLL_INTERVAL) => {}
-            signal = tokio::signal::ctrl_c(), if !cancelled => {
-                signal.map_err(|_| Error::ModelProviderLoginFailed)?;
+            _ = interrupt.recv(), if !cancelled => {
+                gitvane_core::model_providers::cancel_login(&account_id)?;
+                cancelled = true;
+            }
+            _ = hangup.recv(), if !cancelled => {
                 gitvane_core::model_providers::cancel_login(&account_id)?;
                 cancelled = true;
             }

@@ -1105,6 +1105,15 @@ fn remove_incomplete_profile(
     Err(login_error())
 }
 
+pub fn login_failure(status: &ModelProviderLoginStatus) -> Error {
+    match status.code.as_deref() {
+        Some(code) if code == Error::ModelProviderLoginBrowserUnavailable.code() => {
+            Error::ModelProviderLoginBrowserUnavailable
+        }
+        _ => Error::ModelProviderLoginFailed,
+    }
+}
+
 pub fn poll_login(account_id: &str) -> Result<ModelProviderLoginStatus> {
     let mut jobs = login_lock()?;
     let status = jobs.get(account_id).map(|job| job.status.clone()).ok_or_else(login_error)?;

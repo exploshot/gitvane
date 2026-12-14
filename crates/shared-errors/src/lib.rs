@@ -708,6 +708,11 @@ pub enum Error {
     #[error("provider conversation truncated: {subject} stopped after {retrieved} items")]
     ProviderConversationTruncated { subject: &'static str, retrieved: usize },
 
+    #[error(
+        "provider clock skew: response is {skew_seconds}s ahead of the server date, bound is {bound_seconds}s"
+    )]
+    ProviderClockSkew { skew_seconds: i64, bound_seconds: i64 },
+
     #[error("the provider cannot serve this job log")]
     ProviderJobLogUnavailable,
 

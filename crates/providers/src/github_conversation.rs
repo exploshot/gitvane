@@ -32,6 +32,7 @@ const CONVERSATION_PAGES_SUBJECT: &str = "conversation pages";
 const THREAD_NODE_FIELD: &str = "thread";
 const PENDING_REVIEW_FIELD: &str = "pending review";
 const PULL_REQUEST_UPDATED_FIELD: &str = "pullRequest.updatedAt";
+const MAX_SERVER_CLOCK_SKEW_SECONDS: i64 = 300;
 const SERVER_DATE_FIELD: &str = "Date";
 
 fn truncated(subject: &'static str, retrieved: usize) -> Error {
@@ -106,8 +107,12 @@ impl GithubAdapter {
             return Err(wire::rejected("pullRequest.number"));
         }
         let updated_at = Timestamp::parse(&pull_request.updated_at, PULL_REQUEST_UPDATED_FIELD)?;
-        if updated_at.epoch_seconds() > server_at {
-            return Err(wire::rejected(PULL_REQUEST_UPDATED_FIELD));
+        let skew_seconds = updated_at.epoch_seconds().saturating_sub(server_at);
+        if skew_seconds > MAX_SERVER_CLOCK_SKEW_SECONDS {
+            return Err(Error::ProviderClockSkew {
+                skew_seconds,
+                bound_seconds: MAX_SERVER_CLOCK_SKEW_SECONDS,
+            });
         }
         Ok(ConversationProbe { updated_at, server_at })
     }

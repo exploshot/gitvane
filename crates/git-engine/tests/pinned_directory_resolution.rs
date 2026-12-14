@@ -1,7 +1,8 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use test_support::{TEST_AUTHOR_EMAIL, TEST_AUTHOR_NAME, signature};
 
-use git2::{Repository, Signature, build::CheckoutBuilder};
+use git2::{Repository, build::CheckoutBuilder};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
 
 const CONFLICT_FILE: &str = "conflict.txt";
@@ -24,10 +25,6 @@ struct Fixture {
     path: PathBuf,
 }
 
-fn signature() -> Signature<'static> {
-    Signature::now("Test Author", "author@example.test").expect("signature")
-}
-
 fn commit_file(repo: &Repository, reference: &str, message: &str, content: &str) {
     std::fs::write(repo.workdir().expect("workdir").join(CONFLICT_FILE), content)
         .expect("write fixture file");
@@ -40,7 +37,7 @@ fn commit_file(repo: &Repository, reference: &str, message: &str, content: &str)
         Err(_) => Vec::new(),
     };
     let parent_refs = parents.iter().collect::<Vec<_>>();
-    let author = signature();
+    let author = signature(TEST_AUTHOR_NAME, TEST_AUTHOR_EMAIL);
     repo.commit(Some(reference), &author, &author, message, &tree, &parent_refs)
         .expect("commit fixture");
 }

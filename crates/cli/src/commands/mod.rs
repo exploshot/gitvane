@@ -176,7 +176,7 @@ const FETCH_ABOUT: &str = "Fetch refs from a remote";
 const FETCH_REMOTE_HELP: &str =
     "Remote to fetch from; defaults to the branch upstream remote, else origin";
 const PULL_ABOUT: &str = "Pull the current branch's configured upstream";
-const PUSH_ABOUT: &str = "Push a local branch or revision; defaults to the current branch upstream";
+const PUSH_ABOUT: &str = "Push a local branch or revision; defaults to the current branch upstream, or with --set-upstream publishes the current branch";
 const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
 const REMOTE_VALUE: &str = "REMOTE";
 const OID_VALUE: &str = "OID";
@@ -655,9 +655,9 @@ pub enum Command {
     },
     #[command(about = PUSH_ABOUT)]
     Push {
-        #[arg(help = "Remote to push to; defaults to the current branch upstream", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+        #[arg(help = "Remote to push to; defaults to the current branch upstream remote; with --set-upstream and no branch, the configured push remote or origin", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
         remote_name: Option<String>,
-        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; with --delete, remote branch; omit both to use the current branch upstream", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
+        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; with --delete, remote branch; omit both to use the current branch upstream, or with --set-upstream to publish the current branch under its own name", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
         branch: Option<String>,
         #[arg(help = "Set the upstream for the pushed branch", long, conflicts_with = "delete")]
         set_upstream: bool,

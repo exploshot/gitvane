@@ -318,8 +318,6 @@ fn push_tag_with_set_upstream_publishes_the_tag_and_sets_no_upstream() {
     let fixture = common::repository();
     let bare_path = init_bare_remote(fixture.temp.path(), "upstream-tag-remote.git");
     add_remote(&fixture.repo, "origin", &bare_path);
-    let fork_path = init_bare_remote(fixture.temp.path(), "publish-fork.git");
-    add_remote(&fixture.repo, "fork", &fork_path);
     let commit = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.tag_lightweight("tag-upstream", commit.as_object(), false).unwrap();
 
@@ -366,6 +364,8 @@ fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream(
     let fixture = common::repository();
     let bare_path = init_bare_remote(fixture.temp.path(), "publish-remote.git");
     add_remote(&fixture.repo, "origin", &bare_path);
+    let fork_path = init_bare_remote(fixture.temp.path(), "publish-fork.git");
+    add_remote(&fixture.repo, "fork", &fork_path);
     let commit = fixture.repo.find_commit(fixture.head).unwrap();
     fixture
         .repo
@@ -404,6 +404,54 @@ fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream(
 
     let (exit, reply) = json_in(&fixture.path, ["push", "fork"]);
     assert_ne!(exit, 0, "{reply}");
+}
+
+#[test]
+fn push_set_upstream_resolves_the_remote_from_branch_configuration() {
+    let fixture = common::repository();
+    let fork_path = init_bare_remote(fixture.temp.path(), "resolved-fork.git");
+    add_remote(&fixture.repo, "fork", &fork_path);
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .reference("refs/remotes/fork/feat", fixture.head, true, "tracking fixture")
+        .unwrap();
+    let mut branch = fixture.repo.branch("feat", &commit, false).unwrap();
+    branch.set_upstream(Some("fork/feat")).unwrap();
+    fixture.repo.set_head("refs/heads/feat").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "--set-upstream"]);
+    assert_eq!(exit, 0, "{reply}");
+    let fork = git2::Repository::open_bare(&fork_path).unwrap();
+    assert_eq!(fork.find_reference("refs/heads/feat").unwrap().target(), Some(fixture.head));
+    let local = fixture.repo.find_branch("feat", git2::BranchType::Local).unwrap();
+    let upstream = local.upstream().unwrap();
+    assert_eq!(upstream.get().name().unwrap(), "refs/remotes/fork/feat");
+}
+
+#[test]
+fn push_set_upstream_keeps_the_upstream_target_under_push_default_upstream() {
+    let fixture = common::repository();
+    let bare_path = init_bare_remote(fixture.temp.path(), "kept-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", fixture.head, true, "tracking fixture")
+        .unwrap();
+    let mut branch = fixture.repo.branch("ci/kept", &commit, false).unwrap();
+    branch.set_upstream(Some("origin/main")).unwrap();
+    fixture.repo.set_head("refs/heads/ci/kept").unwrap();
+    fixture.repo.config().unwrap().set_str("push.default", "upstream").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "--set-upstream"]);
+    assert_eq!(exit, 0, "{reply}");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert_eq!(bare.find_reference("refs/heads/main").unwrap().target(), Some(fixture.head));
+    assert!(bare.find_reference("refs/heads/ci/kept").is_err());
+    let local = fixture.repo.find_branch("ci/kept", git2::BranchType::Local).unwrap();
+    let upstream = local.upstream().unwrap();
+    assert_eq!(upstream.get().name().unwrap(), "refs/remotes/origin/main");
 }
 
 #[test]

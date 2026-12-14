@@ -52,13 +52,13 @@ fn fetch_unconfigured_remote_json_excludes_the_token_file_source() {
 
 #[test]
 fn missing_required_json_preserves_every_argument_descriptor() {
-    let error = Cli::try_parse_from(["gv", "push", "origin"]).unwrap_err();
+    let error = Cli::try_parse_from(["gv", "push", "--delete"]).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
     let Some(ContextValue::Strings(arguments)) = error.get(ContextKind::InvalidArg) else {
         panic!("missing required argument descriptors");
     };
     assert!(!arguments.is_empty());
-    let output = gv(["push", "origin", "--json"]);
+    let output = gv(["push", "--delete", "--json"]);
     assert_eq!(output.status.code(), Some(i32::from(EXIT_INVALID_INPUT)));
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1);

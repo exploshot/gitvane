@@ -27,8 +27,6 @@ const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
 const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
-const DEFAULT_PUSH_REMOTE: &str = "origin";
-const NO_CURRENT_BRANCH: &str = "push --set-upstream needs a current branch: HEAD is detached";
 const PUSH_BRANCH_REQUIRED: &str = "push to a remote requires a branch";
 const NO_PUSH_REMOTES: &str = "repository has no remote to push to";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
@@ -219,15 +217,11 @@ pub async fn push(
             };
             (request, Some(push_branch_refs(target).await?))
         }
-        (Some(remote_name), None) if set_upstream => {
-            current_branch_request(target, remote_name, expected_remote_oid, no_verify).await?
+        (remote_name, None) if set_upstream => {
+            publish_request(target, remote_name, expected_remote_oid, no_verify).await?
         }
         (Some(_), None) => {
             return Err(Error::Validation { reason: PUSH_BRANCH_REQUIRED.to_owned() }.into());
-        }
-        (None, None) if set_upstream => {
-            let remote_name = DEFAULT_PUSH_REMOTE.to_owned();
-            current_branch_request(target, remote_name, expected_remote_oid, no_verify).await?
         }
         _ => {
             let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
@@ -245,25 +239,16 @@ pub async fn push(
     publish(target, request, local_branches, set_upstream, token).await
 }
 
-async fn current_branch_request(
+async fn publish_request(
     target: &Target,
-    remote_name: String,
+    remote_name: Option<String>,
     expected_remote_oid: Option<String>,
     no_verify: bool,
 ) -> Result<(PushRefspecRequest, Option<Vec<BranchRef>>), Failure> {
-    let branches = push_branch_refs(target).await?;
-    let current = branches
-        .iter()
-        .find(|branch| branch.is_head)
-        .ok_or_else(|| Error::Validation { reason: NO_CURRENT_BRANCH.to_owned() })?;
-    let request = PushRefspecRequest {
-        remote_name,
-        source_branch: current.name.clone(),
-        destination_branch: current.name.clone(),
-        expected_remote_oid,
-        no_verify,
-    };
-    Ok((request, Some(branches)))
+    let published = target.read(ReadOperation::PublishPushTarget { remote_name }).await?;
+    expect_read!(published, PublishPushTarget(published), PUSH_COMMAND);
+    let request = PushRefspecRequest { expected_remote_oid, no_verify, ..published };
+    Ok((request, Some(push_branch_refs(target).await?)))
 }
 
 pub async fn push_all_remotes(

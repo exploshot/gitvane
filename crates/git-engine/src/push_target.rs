@@ -131,7 +131,7 @@ fn current_branch(repo: &Repository) -> Result<(String, String), Error> {
 
 fn default_remote(repo: &Repository) -> Result<String, Error> {
     let remotes = repo.remotes().map_err(|err| git_err(PUSH, err))?;
-    if remotes.iter().flatten().any(|name| name == DEFAULT_REMOTE) {
+    if remotes.iter_bytes().any(|name| name == DEFAULT_REMOTE.as_bytes()) {
         Ok(DEFAULT_REMOTE.to_owned())
     } else {
         Err(validation(NO_PUBLISH_REMOTE.to_owned()))

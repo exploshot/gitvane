@@ -748,7 +748,7 @@ impl PullRequestPanel {
     }
 
     pub fn merge_shortcut(&mut self, kind: MergeShortcutKind, cx: &mut Context<Self>) {
-        if !self.multiplan.selected {
+        if !self.multiplan.selected && !self.local_selected {
             self.bar_action(kind.bar_action(), cx)
         }
     }

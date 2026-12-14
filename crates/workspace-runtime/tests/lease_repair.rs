@@ -605,7 +605,7 @@ fn record_of_removed_linked_worktree_is_healthy_for_the_main_checkout() {
         .unwrap();
     holder.release().unwrap();
     let main_backend = backend(&main);
-    assert_eq!(main_backend.current_record().unwrap().worktree_path(), linked.as_path());
+    assert_eq!(main_backend.current_record().unwrap().unwrap().worktree_path(), linked.as_path());
     std::fs::remove_dir_all(&linked).unwrap();
     std::fs::remove_dir_all(main.join(".git").join("worktrees").join("lane")).unwrap();
 

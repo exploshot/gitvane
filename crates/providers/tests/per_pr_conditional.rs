@@ -311,6 +311,7 @@ const GITHUB_STATUSES_ETAG: &str = "\"statuses-v1\"";
 const GITHUB_CURSOR: &str = "2026-12-10T00:00:00Z";
 const GITHUB_EDITED_UPDATED_AT: &str = "2026-12-11T00:00:00Z";
 const GITHUB_EDITED_AT: &str = "2026-12-10T12:00:00Z";
+const GITHUB_SKEWED_UPDATED_AT: &str = "2026-12-11T12:01:00Z";
 const GITHUB_FUTURE_UPDATED_AT: &str = "2027-01-01T00:00:00Z";
 const GRAPHQL_DATE: &str = "Fri, 11 Dec 2026 12:00:00 GMT";
 const GRAPHQL_DATE_SECONDS: i64 = 1_796_990_400;
@@ -535,6 +536,18 @@ async fn a_probe_updated_at_after_the_server_date_is_rejected() {
 
     let outcome = adapter.conversation_since(&identity, MERGE_REQUEST_NUMBER, Some(&since)).await;
 
-    assert!(matches!(outcome, Err(Error::Validation { .. })));
+    assert!(matches!(outcome, Err(Error::ProviderClockSkew { .. })));
     assert_eq!(transport.count(|request| request.body.contains(THREADS_OPERATION)), 0);
+}
+
+#[tokio::test]
+async fn a_probe_updated_at_slightly_after_the_server_date_is_accepted() {
+    let transport = RoutedTransport::new(GITHUB_SKEWED_UPDATED_AT, None);
+    let (adapter, identity) = github_adapter(transport.clone());
+    let since = Timestamp::parse(GITHUB_CURSOR, "since").unwrap();
+
+    let change =
+        adapter.conversation_since(&identity, MERGE_REQUEST_NUMBER, Some(&since)).await.unwrap();
+
+    assert!(matches!(change, GithubConversationChange::Changed(_)));
 }

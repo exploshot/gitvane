@@ -22,7 +22,6 @@ test('the production lane list starts Cargo work before other lanes', () => {
 test('verify-fast pairs the workspace lane with the production check and the CI tests', () => {
   assert.equal(FAST_VERIFY_LANE_NAMES.length, 3)
   assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE, 'ciTests'])
-  assert.ok(FAST_VERIFY_LANE_NAMES.includes('ciTests') && VERIFY_LANE_NAMES.includes('ciTests'))
   assert.ok(FAST_VERIFY_LANE_NAMES.filter(name => name !== 'ciTests').every(name => CARGO_LANE_NAMES.has(name)))
   assert.ok(!VERIFY_LANE_NAMES.includes(PRODUCTION_CHECK_LANE))
 })

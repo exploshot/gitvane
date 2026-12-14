@@ -43,6 +43,7 @@ use super::pull_requests::{
     updated_ago,
 };
 use super::repository::LoadGate;
+use super::reviewer_suggestions::ReviewerPool;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
@@ -987,10 +988,10 @@ impl RepositoryPullRequestsModel {
             })
     }
 
-    pub fn linked_rows(&self) -> &[PullRequestRowView] {
+    pub fn reviewer_pool(&self, current: &PullRequestRowView) -> ReviewerPool {
         match &self.body {
-            Some(RepositoryPullRequestsBody::Linked(view)) => &view.rows,
-            _ => &[],
+            Some(RepositoryPullRequestsBody::Linked(view)) => ReviewerPool::of(&view.rows, current),
+            Some(_) | None => ReviewerPool::of([current], current),
         }
     }
 

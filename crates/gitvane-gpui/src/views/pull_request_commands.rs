@@ -8,8 +8,8 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{
-    PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome, ReviewCommand, SubmitRoute,
-    replay_held, snapshot_route,
+    PullRequestBarAction, PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome,
+    ReviewCommand, ReviewerSearchOutcome, SubmitRoute, replay_held, snapshot_route,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 
@@ -105,16 +105,23 @@ pub fn spawn_reviewer_search<V: 'static>(
     work: Result<RuntimeFuture<Vec<ProviderReviewerCandidate>>>,
     messages: Entity<MessageCentre>,
     bar: fn(&mut V) -> &mut PullRequestBarState,
+    pick: fn(&mut V, PullRequestBarAction, &mut Context<V>),
     cx: &mut Context<V>,
 ) {
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let found = async { work?.await }.await;
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
-                if let Some(error) = bar(view).finish_reviewer_search(revision, found) {
-                    messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::PR_REVIEWER_SEARCH_FAILED, &error, cx)
-                    });
+                match bar(view).finish_reviewer_search(revision, found) {
+                    ReviewerSearchOutcome::Failed(error) => {
+                        messages.update(cx, |messages, cx| {
+                            messages.push_error(copy::PR_REVIEWER_SEARCH_FAILED, &error, cx)
+                        });
+                    }
+                    ReviewerSearchOutcome::Resolved(login) => {
+                        pick(view, PullRequestBarAction::PickReviewer(login), cx)
+                    }
+                    ReviewerSearchOutcome::Superseded | ReviewerSearchOutcome::Settled => {}
                 }
                 cx.notify();
             });

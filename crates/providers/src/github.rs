@@ -1531,7 +1531,8 @@ fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Re
 }
 
 pub(crate) fn github_login(raw: &str) -> Result<String> {
-    let charset = raw.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    let charset =
+        raw.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
     if raw.is_empty() || raw.len() > MAX_GITHUB_LOGIN_BYTES || !charset {
         return Err(wire::rejected("reviewer login"));
     }

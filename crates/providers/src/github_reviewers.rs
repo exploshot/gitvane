@@ -33,10 +33,12 @@ impl GithubAdapter {
             .flatten()
             .flatten()
             .map(|user| {
-                Ok(ProviderReviewerCandidate {
-                    login: github_login(&user.login)?,
-                    name: user.name.filter(|name| !name.is_empty()),
-                })
+                let name = user
+                    .name
+                    .filter(|name| !name.is_empty())
+                    .map(|name| wire::bounded_text(&name, "reviewer name"))
+                    .transpose()?;
+                Ok(ProviderReviewerCandidate { login: github_login(&user.login)?, name })
             })
             .collect()
     }

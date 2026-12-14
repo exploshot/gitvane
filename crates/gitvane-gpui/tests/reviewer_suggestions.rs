@@ -5,7 +5,7 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCommand,
     PullRequestHead, PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
-    ReviewerPool,
+    ReviewerPool, ReviewerSearchOutcome,
 };
 use pull_request_support::{NOW, pull_request, repository};
 use shared_types::provider::{ProviderPullRequestAction, ProviderReviewerCandidate};
@@ -75,7 +75,10 @@ fn reviewer_typeahead_ranks_past_reviewers_first_and_refuses_unknown_logins() {
         ProviderReviewerCandidate { login: COLLABORATOR.to_owned(), name: None },
         ProviderReviewerCandidate { login: PAST_REVIEWER.to_owned(), name: None },
     ];
-    assert!(bar.finish_reviewer_search(revision, Ok(candidates)).is_none());
+    assert!(matches!(
+        bar.finish_reviewer_search(revision, Ok(candidates)),
+        ReviewerSearchOutcome::Settled
+    ));
     let logins: Vec<String> = bar
         .view(true)
         .reviewer_suggestions
@@ -92,7 +95,10 @@ fn reviewer_typeahead_ranks_past_reviewers_first_and_refuses_unknown_logins() {
 
     bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), &current, true);
     let revision = bar.begin_reviewer_search(ReviewerPool::of(&rows, &current));
-    assert!(bar.finish_reviewer_search(revision, Ok(Vec::new())).is_none());
+    assert!(matches!(
+        bar.finish_reviewer_search(revision, Ok(Vec::new())),
+        ReviewerSearchOutcome::Settled
+    ));
     let picked =
         bar.apply(PullRequestBarAction::PickReviewer(PAST_REVIEWER.to_owned()), &current, true);
     let PullRequestBarEffect::Run(PullRequestCommand::Action(request)) = picked else {
@@ -102,4 +108,24 @@ fn reviewer_typeahead_ranks_past_reviewers_first_and_refuses_unknown_logins() {
         request.action,
         ProviderPullRequestAction::RequestReviewers { reviewers: vec![PAST_REVIEWER.to_owned()] }
     );
+}
+
+#[test]
+fn reviewer_search_started_for_a_previous_pull_request_is_superseded_after_reselection() {
+    let rows = listed_rows();
+    assert_eq!(rows.len(), LISTED_ROWS);
+    let current = rows.iter().find(|row| row.number == CURRENT as u64).expect("current");
+    let mut bar = PullRequestBarState::default();
+
+    bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), current, true);
+    let stale = bar.begin_reviewer_search(ReviewerPool::of(&rows, current));
+    bar.reset();
+    bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), current, true);
+    bar.begin_reviewer_search(ReviewerPool::of(&rows, current));
+    let candidates = vec![ProviderReviewerCandidate { login: COLLABORATOR.to_owned(), name: None }];
+    assert!(matches!(
+        bar.finish_reviewer_search(stale, Ok(candidates)),
+        ReviewerSearchOutcome::Superseded
+    ));
+    assert_eq!(bar.view(true).reviewer_suggestions.len(), 0);
 }

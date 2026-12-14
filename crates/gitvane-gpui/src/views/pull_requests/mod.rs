@@ -777,6 +777,7 @@ impl PullRequestPanel {
                     work,
                     self.messages.clone(),
                     |panel: &mut Self| &mut panel.bar,
+                    Self::bar_action,
                     cx,
                 );
             }

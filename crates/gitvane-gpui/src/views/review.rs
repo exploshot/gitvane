@@ -2361,13 +2361,17 @@ impl ReviewView {
             }
             PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
             PullRequestBarEffect::SearchReviewers(query) => {
-                let pool = ReviewerPool::of([row], row);
+                let pool = match self.repository.as_ref().and_then(WeakEntity::upgrade) {
+                    Some(repository) => repository.read(cx).reviewer_pool(row),
+                    None => ReviewerPool::of([row], row),
+                };
                 let revision = self.bar.begin_reviewer_search(pool);
                 spawn_reviewer_search(
                     revision,
                     Ok(self.runtime.reviewer_candidates(row, query)),
                     self.messages.clone(),
                     |view: &mut Self| &mut view.bar,
+                    Self::pull_request_bar_action,
                     cx,
                 );
             }

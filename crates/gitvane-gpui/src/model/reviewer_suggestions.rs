@@ -50,8 +50,8 @@ impl ReviewerPool {
     }
 }
 
-fn matches(login: &str, query: &str) -> bool {
-    login.to_lowercase().contains(query)
+fn matches(text: &str, query: &str) -> bool {
+    text.to_lowercase().contains(query)
 }
 
 pub fn rank_reviewer_suggestions(
@@ -69,7 +69,10 @@ pub fn rank_reviewer_suggestions(
         .filter(|login| matches(login, &query))
         .map(|login| ReviewerSuggestion { login: login.clone(), detail: None })
         .collect();
-    for candidate in provider {
+    for candidate in provider.iter().filter(|candidate| {
+        matches(&candidate.login, &query)
+            || candidate.name.as_deref().is_some_and(|name| matches(name, &query))
+    }) {
         let known = ranked
             .iter()
             .map(|suggestion| &suggestion.login)

@@ -132,6 +132,14 @@ impl MergeGate {
     }
 }
 
+#[derive(Debug)]
+pub enum ReviewerSearchOutcome {
+    Superseded,
+    Settled,
+    Resolved(String),
+    Failed(Error),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestBarView {
     pub mode: ProviderMergeMode,
@@ -383,6 +391,8 @@ pub struct PullRequestBarState {
     reviewer_provider: Vec<ProviderReviewerCandidate>,
     reviewer_open: bool,
     reviewer_revision: u64,
+    reviewer_searching: bool,
+    reviewer_queued: Option<String>,
     adding_reviewer: bool,
     verdict_menu_open: bool,
     verdict: ReviewForm,
@@ -414,7 +424,11 @@ impl PullRequestBarState {
     }
 
     pub fn reset(&mut self) {
-        *self = Self { revision: self.revision.wrapping_add(1), ..Self::default() };
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            reviewer_revision: self.reviewer_revision.wrapping_add(1),
+            ..Self::default()
+        };
     }
 
     pub fn finish(&mut self, delivered: bool) {
@@ -541,12 +555,15 @@ impl PullRequestBarState {
                 self.reviewer_draft = text;
                 self.reviewer_open = true;
                 self.reviewer_provider.clear();
+                self.reviewer_queued = None;
                 self.reviewer_revision = self.reviewer_revision.wrapping_add(1);
                 let query = self.reviewer_draft.trim();
-                if query.chars().count() < REVIEWER_QUERY_MIN_CHARS {
-                    PullRequestBarEffect::None
-                } else {
+                self.reviewer_searching =
+                    query.chars().count() >= REVIEWER_QUERY_MIN_CHARS && !row.account_unavailable;
+                if self.reviewer_searching {
                     PullRequestBarEffect::SearchReviewers(query.to_owned())
+                } else {
+                    PullRequestBarEffect::None
                 }
             }
             PullRequestBarAction::DismissReviewerSuggestions => {
@@ -667,16 +684,21 @@ impl PullRequestBarState {
         &mut self,
         revision: u64,
         found: Result<Vec<ProviderReviewerCandidate>>,
-    ) -> Option<Error> {
+    ) -> ReviewerSearchOutcome {
         if revision != self.reviewer_revision {
-            return None;
+            return ReviewerSearchOutcome::Superseded;
         }
+        self.reviewer_searching = false;
+        let queued = self.reviewer_queued.take();
         match found {
             Ok(candidates) => {
                 self.reviewer_provider = candidates;
-                None
+                match queued {
+                    Some(login) => ReviewerSearchOutcome::Resolved(login),
+                    None => ReviewerSearchOutcome::Settled,
+                }
             }
-            Err(error) => Some(error),
+            Err(error) => ReviewerSearchOutcome::Failed(error),
         }
     }
 
@@ -691,6 +713,10 @@ impl PullRequestBarState {
         }
         let Some(accepted) = accepted_reviewer(&login, &self.ranked_reviewers()).map(str::to_owned)
         else {
+            if self.reviewer_searching {
+                self.reviewer_queued = Some(login);
+                return PullRequestBarEffect::None;
+            }
             return PullRequestBarEffect::Refused(copy::PR_REVIEWER_UNKNOWN);
         };
         let effect = self.run(

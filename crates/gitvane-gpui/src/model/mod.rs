@@ -420,8 +420,8 @@ pub use provider_review::{
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
-    ReviewCommand, admin_merge_label, control_block, merge_button_label, merge_method_label,
-    verdict_control_block,
+    ReviewCommand, ReviewerSearchOutcome, admin_merge_label, control_block, merge_button_label,
+    merge_method_label, verdict_control_block,
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{

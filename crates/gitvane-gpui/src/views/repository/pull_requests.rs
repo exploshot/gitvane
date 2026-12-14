@@ -28,8 +28,9 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet, PreviewAction,
     PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
-    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositorySettingsTab, RepositorySubview, ReviewerPool, escape_step, near_end, sync_outcome,
+    PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewerPool,
+    escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -605,6 +606,10 @@ impl RepositoryView {
         });
     }
 
+    pub(crate) fn reviewer_pool(&self, row: &PullRequestRowView) -> ReviewerPool {
+        self.repository_pull_requests.reviewer_pool(row)
+    }
+
     pub(crate) fn sync_pull_requests_quietly(&mut self, cx: &mut Context<Self>) {
         if self.subview != RepositorySubview::PullRequests {
             return;
@@ -1031,13 +1036,14 @@ impl RepositoryView {
             }
             PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
             PullRequestBarEffect::SearchReviewers(query) => {
-                let pool = ReviewerPool::of(self.repository_pull_requests.linked_rows(), &row);
+                let pool = self.repository_pull_requests.reviewer_pool(&row);
                 let revision = self.repository_pull_requests.bar_mut().begin_reviewer_search(pool);
                 spawn_reviewer_search(
                     revision,
                     Ok(self.runtime.reviewer_candidates(&row, query)),
                     self.messages.clone(),
                     |view: &mut Self| view.repository_pull_requests.bar_mut(),
+                    Self::pull_request_bar_action,
                     cx,
                 );
             }

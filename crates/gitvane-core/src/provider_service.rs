@@ -1399,7 +1399,9 @@ pub async fn reviewer_candidates_on_provider(
     let connection = state.connection(&current.connection_id).await?;
     let identity = core::repository_identity(connection.adapter.scope(), &current)?;
     if !connection.can_review() || !current.can_write {
-        return Ok(Vec::new());
+        return Err(Error::ProviderPermissionDenied {
+            provider: connection.adapter.scope().instance().kind().label().to_owned(),
+        });
     }
     match &connection.adapter {
         Adapter::GitHub(adapter) => adapter.assignable_reviewers(&identity, query).await,

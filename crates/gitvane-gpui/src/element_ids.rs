@@ -10,6 +10,14 @@ use shared_types::RebaseAction;
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::dashboard_actions::RecentAction;
 
+macro_rules! prefixed_id {
+    ($name:ident, $prefix:expr, $key:ty) => {
+        pub fn $name(key: $key) -> SharedString {
+            SharedString::from(format!("{}{}", $prefix, key))
+        }
+    };
+}
+
 pub const DASHBOARD_ROOT_ID: &str = "dashboard";
 pub const DASHBOARD_ROWS_SELECTOR: &str = "dashboard-rows";
 pub const DEPENDENCY_POLICY_DAYS_STEPPER_ID: &str = "dependency-policy-days";
@@ -165,9 +173,7 @@ pub fn repository_card_selector(path: &str) -> String {
     format!("{REPOSITORY_CARD_PREFIX}{path}")
 }
 
-pub fn repository_pin_id(path: &str) -> SharedString {
-    SharedString::from(format!("{REPOSITORY_PIN_PREFIX}{path}"))
-}
+prefixed_id!(repository_pin_id, REPOSITORY_PIN_PREFIX, &str);
 
 pub fn repository_card_id(path: &str) -> SharedString {
     SharedString::from(repository_card_selector(path))
@@ -225,25 +231,19 @@ pub fn toast_action_selector(id: u64) -> String {
     format!("{TOAST_ACTION_SELECTOR_PREFIX}{id}")
 }
 
-pub fn toast_card_id(id: u64) -> SharedString {
-    SharedString::from(format!("{TOAST_CARD_PREFIX}{id}"))
-}
+prefixed_id!(toast_card_id, TOAST_CARD_PREFIX, u64);
 
 pub fn toast_details_selector(id: u64) -> String {
     format!("{TOAST_DETAILS_PREFIX}{id}")
 }
 
-pub fn toast_details_id(id: u64) -> SharedString {
-    SharedString::from(format!("{TOAST_DETAILS_PREFIX}{id}"))
-}
+prefixed_id!(toast_details_id, TOAST_DETAILS_PREFIX, u64);
 
 pub fn toast_dismiss_selector(id: u64) -> String {
     format!("{TOAST_DISMISS_PREFIX}{id}")
 }
 
-pub fn toast_dismiss_id(id: u64) -> SharedString {
-    SharedString::from(format!("{TOAST_DISMISS_PREFIX}{id}"))
-}
+prefixed_id!(toast_dismiss_id, TOAST_DISMISS_PREFIX, u64);
 
 pub fn tab_repository_id(index: usize) -> SharedString {
     format!("{TAB_REPOSITORY_PREFIX}{index}").into()
@@ -318,9 +318,7 @@ pub const PR_FILTER_SAVE_VIEW_ID: &str = "pull-request-filter-save-view";
 pub const PR_HIDDEN_COUNT_SELECTOR: &str = "pull-request-hidden-count";
 const PR_FILTER_CHIP_PREFIX: &str = "pull-request-filter-chip-";
 
-pub fn pull_request_filter_chip_id(index: usize) -> SharedString {
-    SharedString::from(format!("{PR_FILTER_CHIP_PREFIX}{index}"))
-}
+prefixed_id!(pull_request_filter_chip_id, PR_FILTER_CHIP_PREFIX, usize);
 const CONSENT_DETAIL_PREFIX: &str = "consent-detail-";
 
 pub fn consent_detail_selector(label: &str) -> String {
@@ -426,9 +424,7 @@ pub fn pull_request_filter_selector(filter: DashboardPullRequestFilter) -> Strin
     format!("{PR_FILTER_PREFIX}{name}")
 }
 
-pub fn pull_request_sort_option_id(option: usize) -> SharedString {
-    SharedString::from(format!("{PR_SORT_OPTION_PREFIX}{option}"))
-}
+prefixed_id!(pull_request_sort_option_id, PR_SORT_OPTION_PREFIX, usize);
 
 pub fn pull_request_filter_id(filter: DashboardPullRequestFilter) -> SharedString {
     SharedString::from(pull_request_filter_selector(filter))
@@ -486,9 +482,7 @@ const JOB_ACTION_PREFIX: &str = "job-action-";
 const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
 const REVIEW_FIXED_ROW_PREFIX: &str = "review-fixed-";
 
-pub fn job_cancel_id(id: u64) -> SharedString {
-    SharedString::from(format!("{JOB_CANCEL_PREFIX}{id}"))
-}
+prefixed_id!(job_cancel_id, JOB_CANCEL_PREFIX, u64);
 pub fn job_cancel_selector(id: u64) -> String {
     format!("{JOB_CANCEL_PREFIX}{id}")
 }
@@ -500,9 +494,7 @@ pub fn job_action_selector(id: u64, index: usize) -> String {
     format!("{JOB_ACTION_PREFIX}{id}-{index}")
 }
 
-pub fn job_open_id(id: u64) -> SharedString {
-    SharedString::from(format!("{JOB_OPEN_PREFIX}{id}"))
-}
+prefixed_id!(job_open_id, JOB_OPEN_PREFIX, u64);
 pub fn job_open_selector(id: u64) -> String {
     format!("{JOB_OPEN_PREFIX}{id}")
 }
@@ -642,14 +634,10 @@ pub const GRAPH_HEADER_SELECTOR: &str = "graph-column-header";
 pub const GRAPH_INSIGHTS_TOGGLE_ID: &str = "graph-insights-toggle";
 pub const GRAPH_INSIGHTS_CLEAR_ID: &str = "graph-insights-clear";
 const GRAPH_HEAT_METRIC_PREFIX: &str = "graph-heat-metric-";
-pub fn graph_heat_metric_id(index: usize) -> SharedString {
-    SharedString::from(format!("{GRAPH_HEAT_METRIC_PREFIX}{index}"))
-}
+prefixed_id!(graph_heat_metric_id, GRAPH_HEAT_METRIC_PREFIX, usize);
 const GRAPH_INSIGHT_BIN_PREFIX: &str = "graph-insight-bin-";
 
-pub fn graph_insight_bin_id(index: usize) -> SharedString {
-    SharedString::from(format!("{GRAPH_INSIGHT_BIN_PREFIX}{index}"))
-}
+prefixed_id!(graph_insight_bin_id, GRAPH_INSIGHT_BIN_PREFIX, usize);
 const GRAPH_COLUMN_HANDLE_PREFIX: &str = "graph-column-handle-";
 
 pub fn graph_column_handle_selector(label: &str) -> String {
@@ -737,9 +725,7 @@ pub fn commit_row_selector(sha: &str) -> String {
     format!("{COMMIT_ROW_PREFIX}{sha}")
 }
 
-pub fn commit_issue_id(sha: &str) -> SharedString {
-    SharedString::from(format!("{COMMIT_ISSUE_PREFIX}{sha}"))
-}
+prefixed_id!(commit_issue_id, COMMIT_ISSUE_PREFIX, &str);
 
 pub fn commit_row_id(sha: &str) -> SharedString {
     SharedString::from(commit_row_selector(sha))
@@ -753,9 +739,7 @@ pub fn commit_overflow_id(sha: &str) -> SharedString {
     SharedString::from(commit_overflow_selector(sha))
 }
 
-pub fn commit_worktree_marker_id(sha: &str) -> SharedString {
-    SharedString::from(format!("{COMMIT_WORKTREE_MARKER_PREFIX}{sha}"))
-}
+prefixed_id!(commit_worktree_marker_id, COMMIT_WORKTREE_MARKER_PREFIX, &str);
 
 pub fn graph_ref_row_selector(full_name: &str) -> String {
     format!("{GRAPH_REF_ROW_PREFIX}{full_name}")
@@ -845,13 +829,8 @@ pub const BLAME_CARD_SHOW_ID: &str = "blame-card-show";
 pub const BLAME_CARD_COPY_SELECTOR: &str = "blame-card-copy";
 pub const BLAME_CARD_BEFORE_ID: &str = "blame-card-before";
 
-pub fn inspection_sha_id(index: usize) -> SharedString {
-    SharedString::from(format!("{INSPECTION_SHA_PREFIX}{index}"))
-}
-
-pub fn blame_cell_id(line: usize) -> SharedString {
-    SharedString::from(format!("{BLAME_CELL_PREFIX}{line}"))
-}
+prefixed_id!(inspection_sha_id, INSPECTION_SHA_PREFIX, usize);
+prefixed_id!(blame_cell_id, BLAME_CELL_PREFIX, usize);
 
 pub const WORKING_LIST_ID: &str = "working-list";
 pub const OWNERSHIP_PANEL_SELECTOR: &str = "ownership-gaps-panel";
@@ -891,13 +870,8 @@ pub fn working_action_id(index: usize) -> SharedString {
     SharedString::from(working_action_selector(index))
 }
 
-pub fn working_group_id(label: &str) -> SharedString {
-    SharedString::from(format!("{WORKING_GROUP_PREFIX}{label}"))
-}
-
-pub fn working_bulk_id(label: &str) -> SharedString {
-    SharedString::from(format!("{WORKING_BULK_PREFIX}{label}"))
-}
+prefixed_id!(working_group_id, WORKING_GROUP_PREFIX, &str);
+prefixed_id!(working_bulk_id, WORKING_BULK_PREFIX, &str);
 
 pub fn hunk_stage_id(file: usize, hunk: usize) -> SharedString {
     SharedString::from(format!("{HUNK_STAGE_PREFIX}{file}-{hunk}"))
@@ -1013,17 +987,13 @@ const COMMAND_CHOICE_PREFIX: &str = "command-choice-";
 const COMMAND_RUN_PREFIX: &str = "command-run-";
 const COMMAND_OPTIONS_PREFIX: &str = "command-options-";
 
-pub fn command_run_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{COMMAND_RUN_PREFIX}{slug}"))
-}
+prefixed_id!(command_run_id, COMMAND_RUN_PREFIX, &str);
 
 pub fn command_choice_id(group: &str, index: usize) -> SharedString {
     SharedString::from(format!("{COMMAND_CHOICE_PREFIX}{group}-{index}"))
 }
 
-pub fn command_options_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{COMMAND_OPTIONS_PREFIX}{slug}"))
-}
+prefixed_id!(command_options_id, COMMAND_OPTIONS_PREFIX, &str);
 
 pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
 pub const SLUG_REFRESH: &str = "refresh";
@@ -1038,9 +1008,7 @@ const MENU_OPTIONS_PREFIX: &str = "options-";
 const TOOLBAR_MENU_ITEM_PREFIX: &str = "repository-toolbar-menu-";
 const TOOLBAR_ACTION_PREFIX: &str = "repository-toolbar-";
 
-pub fn toolbar_action_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{TOOLBAR_ACTION_PREFIX}{slug}"))
-}
+prefixed_id!(toolbar_action_id, TOOLBAR_ACTION_PREFIX, &str);
 
 pub fn menu_run_slug(kind_slug: &str) -> String {
     format!("{MENU_RUN_PREFIX}{kind_slug}")
@@ -1050,9 +1018,7 @@ pub fn menu_options_slug(kind_slug: &str) -> String {
     format!("{MENU_OPTIONS_PREFIX}{kind_slug}")
 }
 
-pub fn toolbar_menu_item_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{TOOLBAR_MENU_ITEM_PREFIX}{slug}"))
-}
+prefixed_id!(toolbar_menu_item_id, TOOLBAR_MENU_ITEM_PREFIX, &str);
 
 pub const OPERATIONS_BAR_SELECTOR: &str = "operations-bar";
 pub const INTEGRATION_DIALOG_SELECTOR: &str = "integration-dialog";
@@ -1121,65 +1087,29 @@ const REBASE_ACTION_ITEM_PREFIX: &str = "rebase-action-item-";
 const REBASE_UP_PREFIX: &str = "rebase-up-";
 const REBASE_DOWN_PREFIX: &str = "rebase-down-";
 
-pub fn operation_button_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{OPERATION_BUTTON_PREFIX}{slug}"))
-}
-
-pub fn integration_choice_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{INTEGRATION_CHOICE_PREFIX}{slug}"))
-}
-
-pub fn recovery_continue_id(index: usize) -> SharedString {
-    SharedString::from(format!("{RECOVERY_CONTINUE_PREFIX}{index}"))
-}
-
-pub fn recovery_abort_id(index: usize) -> SharedString {
-    SharedString::from(format!("{RECOVERY_ABORT_PREFIX}{index}"))
-}
-
-pub fn recovery_close_id(index: usize) -> SharedString {
-    SharedString::from(format!("{RECOVERY_CLOSE_PREFIX}{index}"))
-}
-
-pub fn session_resume_id(index: usize) -> SharedString {
-    SharedString::from(format!("{SESSION_RESUME_PREFIX}{index}"))
-}
-
-pub fn conflict_file_id(index: usize) -> SharedString {
-    SharedString::from(format!("{CONFLICT_FILE_PREFIX}{index}"))
-}
+prefixed_id!(operation_button_id, OPERATION_BUTTON_PREFIX, &str);
+prefixed_id!(integration_choice_id, INTEGRATION_CHOICE_PREFIX, &str);
+prefixed_id!(recovery_continue_id, RECOVERY_CONTINUE_PREFIX, usize);
+prefixed_id!(recovery_abort_id, RECOVERY_ABORT_PREFIX, usize);
+prefixed_id!(recovery_close_id, RECOVERY_CLOSE_PREFIX, usize);
+prefixed_id!(session_resume_id, SESSION_RESUME_PREFIX, usize);
+prefixed_id!(conflict_file_id, CONFLICT_FILE_PREFIX, usize);
 
 pub fn conflict_hunk_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{CONFLICT_HUNK_PREFIX}{index}-{slug}"))
 }
 
-pub fn conflict_pane_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{CONFLICT_PANE_PREFIX}{slug}"))
-}
-
-pub fn rebase_step_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REBASE_STEP_PREFIX}{index}"))
-}
-
-pub fn rebase_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REBASE_ROW_PREFIX}{index}"))
-}
-
-pub fn rebase_message_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REBASE_MESSAGE_PREFIX}{index}"))
-}
+prefixed_id!(conflict_pane_id, CONFLICT_PANE_PREFIX, &str);
+prefixed_id!(rebase_step_id, REBASE_STEP_PREFIX, usize);
+prefixed_id!(rebase_row_id, REBASE_ROW_PREFIX, usize);
+prefixed_id!(rebase_message_id, REBASE_MESSAGE_PREFIX, usize);
 
 pub fn rebase_action_item_id(index: usize, action: RebaseAction) -> SharedString {
     SharedString::from(format!("{REBASE_ACTION_ITEM_PREFIX}{index}-{}", action.keyword()))
 }
 
-pub fn rebase_up_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REBASE_UP_PREFIX}{index}"))
-}
-
-pub fn rebase_down_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REBASE_DOWN_PREFIX}{index}"))
-}
+prefixed_id!(rebase_up_id, REBASE_UP_PREFIX, usize);
+prefixed_id!(rebase_down_id, REBASE_DOWN_PREFIX, usize);
 
 pub const SETTINGS_VIEW_SELECTOR: &str = "settings-view";
 pub const SETTINGS_TREE_SELECTOR: &str = "settings-tree";
@@ -1261,9 +1191,7 @@ pub const SETTING_CONTROL_SHORTCUT_CLEAR: &str = "shortcut-clear";
 pub const SETTING_CONTROL_SHORTCUT_RESET_ALL: &str = "shortcut-reset-all";
 const SETTING_RESET_PREFIX: &str = "setting-reset-";
 
-pub fn settings_category_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{SETTINGS_CATEGORY_PREFIX}{slug}"))
-}
+prefixed_id!(settings_category_id, SETTINGS_CATEGORY_PREFIX, &str);
 
 pub fn settings_category_selector(slug: &str) -> String {
     format!("{SETTINGS_CATEGORY_PREFIX}{slug}")
@@ -1285,9 +1213,7 @@ pub fn setting_control_id(key: &str, option: &str) -> SharedString {
     SharedString::from(format!("{SETTING_CONTROL_PREFIX}{key}-{option}"))
 }
 
-pub fn setting_reset_id(key: &str) -> SharedString {
-    SharedString::from(format!("{SETTING_RESET_PREFIX}{key}"))
-}
+prefixed_id!(setting_reset_id, SETTING_RESET_PREFIX, &str);
 pub const ISSUES_BUTTON_ID: &str = "issues-button";
 pub const ISSUES_PANEL_SELECTOR: &str = "issues-panel";
 pub const ISSUES_INPUT_ID: &str = "issues-input";
@@ -1340,15 +1266,9 @@ pub const SUBMODULE_MODAL_CHECKOUT_ID: &str = "submodule-modal-checkout";
 const SUBMODULE_MODAL_COPY_PREFIX: &str = "submodule-modal-copy-";
 const SUBMODULE_MODAL_ACTION_PREFIX: &str = "submodule-modal-action-";
 const SUBMODULE_MODAL_ROW_PREFIX: &str = "submodule-modal-row-";
-pub fn submodule_modal_copy_id(field: usize) -> SharedString {
-    SharedString::from(format!("{SUBMODULE_MODAL_COPY_PREFIX}{field}"))
-}
-pub fn submodule_modal_action_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{SUBMODULE_MODAL_ACTION_PREFIX}{slug}"))
-}
-pub fn submodule_modal_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{SUBMODULE_MODAL_ROW_PREFIX}{index}"))
-}
+prefixed_id!(submodule_modal_copy_id, SUBMODULE_MODAL_COPY_PREFIX, usize);
+prefixed_id!(submodule_modal_action_id, SUBMODULE_MODAL_ACTION_PREFIX, &str);
+prefixed_id!(submodule_modal_row_id, SUBMODULE_MODAL_ROW_PREFIX, usize);
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_OPTION_ID: &str = "management-option";
 pub const MANAGEMENT_HEALTH_BASE_ID: &str = "management-health-base";
@@ -1365,9 +1285,7 @@ pub const REPO_SETTINGS_SLUG_RULES: &str = "rules";
 pub const REPO_SETTINGS_SLUG_ACCESS: &str = "access";
 const REPO_SETTINGS_TAB_PREFIX: &str = "repo-settings-tab-";
 const REPO_SETTINGS_ROW_PREFIX: &str = "repo-settings-row-";
-pub fn repo_settings_tab_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{REPO_SETTINGS_TAB_PREFIX}{slug}"))
-}
+prefixed_id!(repo_settings_tab_id, REPO_SETTINGS_TAB_PREFIX, &str);
 pub fn repo_settings_row_id(index: usize) -> String {
     format!("{REPO_SETTINGS_ROW_PREFIX}{index}")
 }
@@ -1404,9 +1322,7 @@ pub const WORKTREES_FILTER_ALL_ID: &str = "worktrees-filter-all";
 pub fn worktrees_filter_id(slug: &str) -> SharedString {
     SharedString::from(format!("worktrees-filter-{slug}"))
 }
-pub fn worktrees_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{WORKTREES_ROW_PREFIX}{index}"))
-}
+prefixed_id!(worktrees_row_id, WORKTREES_ROW_PREFIX, usize);
 pub fn worktrees_header_id(slug: &str) -> SharedString {
     SharedString::from(format!("worktrees-header-{slug}"))
 }
@@ -1434,12 +1350,8 @@ pub fn issue_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{ISSUE_ROW_PREFIX}{index}-{slug}"))
 }
 const JIRA_TRANSITION_PREFIX: &str = "jira-transition-";
-pub fn jira_transition_id(index: usize) -> SharedString {
-    SharedString::from(format!("{JIRA_TRANSITION_PREFIX}{index}"))
-}
-pub fn management_tab_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{MANAGEMENT_TAB_PREFIX}{slug}"))
-}
+prefixed_id!(jira_transition_id, JIRA_TRANSITION_PREFIX, usize);
+prefixed_id!(management_tab_id, MANAGEMENT_TAB_PREFIX, &str);
 pub fn management_row_id(scope: &str, index: usize) -> String {
     format!("{MANAGEMENT_ROW_PREFIX}{scope}-{index}")
 }
@@ -1460,9 +1372,7 @@ pub fn management_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{MANAGEMENT_ROW_PREFIX}{index}-{slug}"))
 }
 
-pub fn managed_page_id(label: &str) -> SharedString {
-    SharedString::from(format!("{MANAGED_PAGE_PREFIX}{label}"))
-}
+prefixed_id!(managed_page_id, MANAGED_PAGE_PREFIX, &str);
 
 pub fn managed_row_selector(row: &str) -> String {
     format!("{MANAGED_ROW_PREFIX}{row}")
@@ -1470,9 +1380,7 @@ pub fn managed_row_selector(row: &str) -> String {
 
 const MANAGED_MENU_PREFIX: &str = "managed-menu-";
 
-pub fn managed_menu_id(row: &str) -> SharedString {
-    SharedString::from(format!("{MANAGED_MENU_PREFIX}{row}"))
-}
+prefixed_id!(managed_menu_id, MANAGED_MENU_PREFIX, &str);
 
 const SELECT_TRIGGER_SUFFIX: &str = "-trigger";
 
@@ -1484,109 +1392,36 @@ pub fn choice_id(menu: &str, index: usize) -> SharedString {
     SharedString::from(format!("{menu}{ACCOUNT_CHOICE_INFIX}{index}"))
 }
 
-pub fn account_field_id(label: &str) -> SharedString {
-    SharedString::from(format!("{ACCOUNT_FIELD_PREFIX}{label}"))
-}
-
-pub fn source_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{SOURCE_ROW_PREFIX}{index}"))
-}
-
-pub fn source_session_id(index: usize) -> SharedString {
-    SharedString::from(format!("{SOURCE_SESSION_PREFIX}{index}"))
-}
-
-pub fn source_target_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{SOURCE_TARGET_PREFIX}{slug}"))
-}
-
-pub fn source_field_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{SOURCE_FIELD_PREFIX}{slug}"))
-}
-
-pub fn issues_state_id(index: usize) -> SharedString {
-    SharedString::from(format!("{ISSUES_STATE_PREFIX}{index}"))
-}
-
-pub fn issues_scope_id(index: usize) -> SharedString {
-    SharedString::from(format!("{ISSUES_SCOPE_PREFIX}{index}"))
-}
-
-pub fn issues_source_id(index: usize) -> SharedString {
-    SharedString::from(format!("{ISSUES_SOURCE_PREFIX}{index}"))
-}
-
-pub fn issues_sort_id(index: usize) -> SharedString {
-    SharedString::from(format!("{ISSUES_SORT_PREFIX}{index}"))
-}
-
-pub fn repo_pr_state_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_STATE_PREFIX}{index}"))
-}
-
-pub fn repo_pr_view_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_VIEW_PREFIX}{index}"))
-}
-
-pub fn repo_pr_view_teams_unknown_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_VIEW_TEAMS_UNKNOWN_PREFIX}{index}"))
-}
-
-pub fn repo_pr_view_remove_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_VIEW_REMOVE_PREFIX}{index}"))
-}
-
-pub fn repo_pr_query_suggestion_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_QUERY_SUGGESTION_PREFIX}{index}"))
-}
-
-pub fn repo_pr_facet_id(facet: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_FACET_PREFIX}{facet}"))
-}
+prefixed_id!(account_field_id, ACCOUNT_FIELD_PREFIX, &str);
+prefixed_id!(source_row_id, SOURCE_ROW_PREFIX, usize);
+prefixed_id!(source_session_id, SOURCE_SESSION_PREFIX, usize);
+prefixed_id!(source_target_id, SOURCE_TARGET_PREFIX, &str);
+prefixed_id!(source_field_id, SOURCE_FIELD_PREFIX, &str);
+prefixed_id!(issues_state_id, ISSUES_STATE_PREFIX, usize);
+prefixed_id!(issues_scope_id, ISSUES_SCOPE_PREFIX, usize);
+prefixed_id!(issues_source_id, ISSUES_SOURCE_PREFIX, usize);
+prefixed_id!(issues_sort_id, ISSUES_SORT_PREFIX, usize);
+prefixed_id!(repo_pr_state_id, REPO_PR_STATE_PREFIX, usize);
+prefixed_id!(repo_pr_view_id, REPO_PR_VIEW_PREFIX, usize);
+prefixed_id!(repo_pr_view_teams_unknown_id, REPO_PR_VIEW_TEAMS_UNKNOWN_PREFIX, usize);
+prefixed_id!(repo_pr_view_remove_id, REPO_PR_VIEW_REMOVE_PREFIX, usize);
+prefixed_id!(repo_pr_query_suggestion_id, REPO_PR_QUERY_SUGGESTION_PREFIX, usize);
+prefixed_id!(repo_pr_facet_id, REPO_PR_FACET_PREFIX, usize);
 
 pub fn repo_pr_facet_option_id(facet: usize, option: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_FACET_PREFIX}{facet}-option-{option}"))
 }
 
-pub fn local_pull_request_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_LOCAL_ROW_PREFIX}{index}"))
-}
-
-pub fn local_review_field_id(index: usize) -> SharedString {
-    SharedString::from(format!("{LOCAL_REVIEW_FIELD_PREFIX}{index}"))
-}
-
-pub fn local_review_thread_id(index: usize) -> SharedString {
-    SharedString::from(format!("{LOCAL_REVIEW_THREAD_PREFIX}{index}"))
-}
-
-pub fn local_review_resolve_id(index: usize) -> SharedString {
-    SharedString::from(format!("{LOCAL_REVIEW_RESOLVE_PREFIX}{index}"))
-}
-
-pub fn local_review_accept_id(index: usize) -> SharedString {
-    SharedString::from(format!("{LOCAL_REVIEW_ACCEPT_PREFIX}{index}"))
-}
-
-pub fn local_review_reject_id(index: usize) -> SharedString {
-    SharedString::from(format!("{LOCAL_REVIEW_REJECT_PREFIX}{index}"))
-}
-
-pub fn local_review_check_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{LOCAL_REVIEW_CHECK_ROW_PREFIX}{index}"))
-}
-
-pub fn local_review_file_id(index: usize) -> SharedString {
-    SharedString::from(format!("{LOCAL_REVIEW_FILE_PREFIX}{index}"))
-}
-
-pub fn compare_file_id(index: usize) -> SharedString {
-    SharedString::from(format!("{COMPARE_FILE_PREFIX}{index}"))
-}
-
-pub fn layer_field_id(label: &str) -> SharedString {
-    SharedString::from(format!("{LAYER_FIELD_PREFIX}{label}"))
-}
+prefixed_id!(local_pull_request_row_id, REPO_PR_LOCAL_ROW_PREFIX, usize);
+prefixed_id!(local_review_field_id, LOCAL_REVIEW_FIELD_PREFIX, usize);
+prefixed_id!(local_review_thread_id, LOCAL_REVIEW_THREAD_PREFIX, usize);
+prefixed_id!(local_review_resolve_id, LOCAL_REVIEW_RESOLVE_PREFIX, usize);
+prefixed_id!(local_review_accept_id, LOCAL_REVIEW_ACCEPT_PREFIX, usize);
+prefixed_id!(local_review_reject_id, LOCAL_REVIEW_REJECT_PREFIX, usize);
+prefixed_id!(local_review_check_row_id, LOCAL_REVIEW_CHECK_ROW_PREFIX, usize);
+prefixed_id!(local_review_file_id, LOCAL_REVIEW_FILE_PREFIX, usize);
+prefixed_id!(compare_file_id, COMPARE_FILE_PREFIX, usize);
+prefixed_id!(layer_field_id, LAYER_FIELD_PREFIX, &str);
 
 pub fn managed_action_id(row: &str, label: &str) -> SharedString {
     SharedString::from(format!("{MANAGED_ACTION_PREFIX}{row}-{label}"))
@@ -1623,9 +1458,7 @@ pub const MODEL_LANE_ID: &str = "model-add-lane";
 pub const MODEL_TOOL_ID: &str = "model-add-tool";
 pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";
 
-pub fn model_field_id(label: &str) -> SharedString {
-    SharedString::from(format!("{MODEL_FIELD_PREFIX}{label}"))
-}
+prefixed_id!(model_field_id, MODEL_FIELD_PREFIX, &str);
 
 pub const CONTEXT_MENU_ID: &str = "context-menu";
 pub const CONTEXT_MENU_SELECTOR: &str = "context-menu";
@@ -1721,12 +1554,8 @@ pub const CONTEXT_SLUG_EDIT_REMOTE: &str = "edit-remote";
 pub const CONTEXT_SLUG_REMOVE_REMOTE: &str = "remove-remote";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 const CONTEXT_MAINLINE_PREFIX: &str = "context-mainline-";
-pub fn context_mainline_id(parent: u32) -> SharedString {
-    SharedString::from(format!("{CONTEXT_MAINLINE_PREFIX}{parent}"))
-}
-pub fn context_item_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))
-}
+prefixed_id!(context_mainline_id, CONTEXT_MAINLINE_PREFIX, u32);
+prefixed_id!(context_item_id, CONTEXT_ITEM_PREFIX, &str);
 pub const REPOSITORY_SUBVIEW_ID: &str = "repository-subview";
 pub const REPOSITORY_OVERLAY_ID: &str = "repository-overlay";
 pub const INSIGHTS_OPEN_ID: &str = "insights-open";
@@ -1768,21 +1597,15 @@ const INSIGHTS_DAY_PREFIX: &str = "insights-day-";
 const INSIGHTS_PUNCH_PREFIX: &str = "insights-punch-";
 const INSIGHTS_CALENDAR_COLUMN_PREFIX: &str = "insights-calendar-column-";
 const INSIGHTS_PERIOD_PREFIX: &str = "insights-period-";
-pub fn insights_range_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{INSIGHTS_RANGE_PREFIX}{slug}"))
-}
+prefixed_id!(insights_range_id, INSIGHTS_RANGE_PREFIX, &str);
 pub fn insights_range_selector(slug: &str) -> String {
     format!("{INSIGHTS_RANGE_PREFIX}{slug}")
 }
 pub fn insights_group_selector(slug: &str) -> String {
     format!("{INSIGHTS_GROUP_PREFIX}{slug}")
 }
-pub fn insights_group_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{INSIGHTS_GROUP_PREFIX}{slug}"))
-}
-pub fn insights_day_id(day: i64) -> SharedString {
-    SharedString::from(format!("{INSIGHTS_DAY_PREFIX}{day}"))
-}
+prefixed_id!(insights_group_id, INSIGHTS_GROUP_PREFIX, &str);
+prefixed_id!(insights_day_id, INSIGHTS_DAY_PREFIX, i64);
 pub fn insights_punch_id(weekday: u8, hour: u8) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PUNCH_PREFIX}{weekday}-{hour}"))
 }
@@ -1795,9 +1618,7 @@ pub fn insights_bar_selector(chart: &str, index: usize) -> String {
 pub fn insights_commit_id(section: &str, oid: &str) -> SharedString {
     SharedString::from(format!("{section}-{oid}"))
 }
-pub fn insights_period_id(start_day: i64) -> SharedString {
-    SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))
-}
+prefixed_id!(insights_period_id, INSIGHTS_PERIOD_PREFIX, i64);
 pub const DEPENDENCY_DETAIL_SELECTOR: &str = "dependency-insights-detail";
 pub const DEPENDENCY_DETAIL_CLOSE_ID: &str = "dependency-insights-detail-close";
 pub const DEPENDENCY_CARD_CLOSE_ID: &str = "dependency-insights-card-close";
@@ -1847,17 +1668,9 @@ pub const DEPENDENCIES_CHIPS_SELECTOR: &str = "dependencies-chips";
 pub const DEPENDENCIES_CLEAR_ID: &str = "dependencies-clear";
 pub const DEPENDENCIES_EMPTY_CLEAR_ID: &str = "dependencies-empty-clear";
 
-pub fn dependencies_facet_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{DEPENDENCIES_FACET_PREFIX}{slug}"))
-}
-
-pub fn dependencies_chip_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{DEPENDENCIES_CHIP_PREFIX}{slug}"))
-}
-
-pub fn dependencies_policy_id(index: usize) -> SharedString {
-    SharedString::from(format!("{DEPENDENCIES_POLICY_PREFIX}{index}"))
-}
+prefixed_id!(dependencies_facet_id, DEPENDENCIES_FACET_PREFIX, &str);
+prefixed_id!(dependencies_chip_id, DEPENDENCIES_CHIP_PREFIX, &str);
+prefixed_id!(dependencies_policy_id, DEPENDENCIES_POLICY_PREFIX, usize);
 
 const DEPENDENCY_POLICY_KIND_PREFIX: &str = "dependency-policy-kind-";
 const DEPENDENCY_POLICY_SCOPE_PREFIX: &str = "dependency-policy-scope-";
@@ -1871,29 +1684,12 @@ pub const DEPENDENCY_POLICY_ACK_ID: &str = "dependency-policy-ack";
 pub const DEPENDENCY_POLICY_SAVE_ID: &str = "dependency-policy-save";
 pub const DEPENDENCY_POLICY_CANCEL_ID: &str = "dependency-policy-cancel";
 
-pub fn dependency_policy_kind_id(index: usize) -> SharedString {
-    SharedString::from(format!("{DEPENDENCY_POLICY_KIND_PREFIX}{index}"))
-}
-
-pub fn dependency_policy_scope_id(index: usize) -> SharedString {
-    SharedString::from(format!("{DEPENDENCY_POLICY_SCOPE_PREFIX}{index}"))
-}
-
-pub fn dependency_policy_days_id(days: i64) -> SharedString {
-    SharedString::from(format!("{DEPENDENCY_POLICY_DAYS_PREFIX}{days}"))
-}
-
-pub fn dependency_policy_extend_id(index: usize) -> SharedString {
-    SharedString::from(format!("{DEPENDENCY_POLICY_EXTEND_PREFIX}{index}"))
-}
-
-pub fn dependency_policy_remove_id(index: usize) -> SharedString {
-    SharedString::from(format!("{DEPENDENCY_POLICY_REMOVE_PREFIX}{index}"))
-}
-
-pub fn dependencies_config_tab_id(index: usize) -> SharedString {
-    SharedString::from(format!("{DEPENDENCIES_CONFIG_TAB_PREFIX}{index}"))
-}
+prefixed_id!(dependency_policy_kind_id, DEPENDENCY_POLICY_KIND_PREFIX, usize);
+prefixed_id!(dependency_policy_scope_id, DEPENDENCY_POLICY_SCOPE_PREFIX, usize);
+prefixed_id!(dependency_policy_days_id, DEPENDENCY_POLICY_DAYS_PREFIX, i64);
+prefixed_id!(dependency_policy_extend_id, DEPENDENCY_POLICY_EXTEND_PREFIX, usize);
+prefixed_id!(dependency_policy_remove_id, DEPENDENCY_POLICY_REMOVE_PREFIX, usize);
+prefixed_id!(dependencies_config_tab_id, DEPENDENCIES_CONFIG_TAB_PREFIX, usize);
 
 pub fn dependencies_row_id(key: PackageId) -> SharedString {
     SharedString::from(format!("{DEPENDENCIES_ROW_PREFIX}{key}"))
@@ -2067,9 +1863,7 @@ indexed_stack_ids! {
 pub fn stack_branch_row_id(index: usize) -> String {
     format!("{STACK_BRANCH_ROW_PREFIX}{index}")
 }
-pub fn stack_lane_toggle_id(index: usize) -> SharedString {
-    SharedString::from(format!("{STACK_LANE_PREFIX}{index}"))
-}
+prefixed_id!(stack_lane_toggle_id, STACK_LANE_PREFIX, usize);
 pub fn stack_row_id(index: usize) -> String {
     format!("{STACK_ROW_PREFIX}{index}")
 }
@@ -2158,19 +1952,12 @@ pub const KEY_RIGHT: &str = "right";
 const REVIEW_FILE_PREFIX: &str = "review-file-";
 const REVIEW_DIRECTORY_PREFIX: &str = "review-directory-";
 
-pub fn review_file_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_FILE_PREFIX}{index}"))
-}
-
-pub fn review_directory_id(path: &str) -> SharedString {
-    SharedString::from(format!("{REVIEW_DIRECTORY_PREFIX}{path}"))
-}
+prefixed_id!(review_file_id, REVIEW_FILE_PREFIX, usize);
+prefixed_id!(review_directory_id, REVIEW_DIRECTORY_PREFIX, &str);
 
 const REVIEW_TIMELINE_ROW_PREFIX: &str = "review-timeline-row-";
 
-pub fn review_timeline_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_TIMELINE_ROW_PREFIX}{index}"))
-}
+prefixed_id!(review_timeline_row_id, REVIEW_TIMELINE_ROW_PREFIX, usize);
 
 pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";
 pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
@@ -2244,9 +2031,7 @@ pub fn review_comment_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_COMMENT_BODY_PREFIX}{thread}-{comment}"))
 }
 
-pub fn diff_thread_id(thread: usize) -> SharedString {
-    SharedString::from(format!("{DIFF_THREAD_PREFIX}{thread}"))
-}
+prefixed_id!(diff_thread_id, DIFF_THREAD_PREFIX, usize);
 
 pub fn diff_thread_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{DIFF_THREAD_BODY_PREFIX}{thread}-{comment}"))
@@ -2299,77 +2084,28 @@ pub fn thread_control_id(
     SharedString::from(format!("{prefix}{thread}-{comment}-{}", control.suffix()))
 }
 
-pub fn diff_thread_full_id(thread: usize) -> SharedString {
-    SharedString::from(format!("{DIFF_THREAD_FULL_PREFIX}{thread}"))
-}
-
-pub fn review_pending_body_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_PENDING_BODY_PREFIX}{index}"))
-}
+prefixed_id!(diff_thread_full_id, DIFF_THREAD_FULL_PREFIX, usize);
+prefixed_id!(review_pending_body_id, REVIEW_PENDING_BODY_PREFIX, usize);
 
 pub fn local_review_comment_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{LOCAL_REVIEW_COMMENT_BODY_PREFIX}{thread}-{comment}"))
 }
 
-pub fn local_review_suggestion_body_id(index: usize) -> SharedString {
-    SharedString::from(format!("{LOCAL_REVIEW_SUGGESTION_BODY_PREFIX}{index}"))
-}
-
-pub fn review_thread_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_THREAD_PREFIX}{index}"))
-}
-
-pub fn review_pending_edit_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_PENDING_EDIT_PREFIX}{index}"))
-}
-
-pub fn review_pending_delete_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_PENDING_DELETE_PREFIX}{index}"))
-}
-
-pub fn review_pending_field_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_PENDING_FIELD_PREFIX}{index}"))
-}
-
-pub fn review_pending_save_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_PENDING_SAVE_PREFIX}{index}"))
-}
-
-pub fn review_pending_cancel_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_PENDING_CANCEL_PREFIX}{index}"))
-}
-
-pub fn review_pending_recovery_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_PENDING_RECOVERY_PREFIX}{index}"))
-}
-
-pub fn review_group_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_GROUP_PREFIX}{index}"))
-}
-
-pub fn review_group_file_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_GROUP_FILE_PREFIX}{index}"))
-}
-
-pub fn review_stack_layer_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_STACK_LAYER_PREFIX}{index}"))
-}
-
-pub fn review_check_browser_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_BROWSER_PREFIX}{index}"))
-}
-
-pub fn review_check_bar_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_BAR_PREFIX}{index}"))
-}
-
-pub fn review_check_log_group_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_LOG_GROUP_PREFIX}{index}"))
-}
-
-pub fn review_check_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_PREFIX}{index}"))
-}
+prefixed_id!(local_review_suggestion_body_id, LOCAL_REVIEW_SUGGESTION_BODY_PREFIX, usize);
+prefixed_id!(review_thread_id, REVIEW_THREAD_PREFIX, usize);
+prefixed_id!(review_pending_edit_id, REVIEW_PENDING_EDIT_PREFIX, usize);
+prefixed_id!(review_pending_delete_id, REVIEW_PENDING_DELETE_PREFIX, usize);
+prefixed_id!(review_pending_field_id, REVIEW_PENDING_FIELD_PREFIX, usize);
+prefixed_id!(review_pending_save_id, REVIEW_PENDING_SAVE_PREFIX, usize);
+prefixed_id!(review_pending_cancel_id, REVIEW_PENDING_CANCEL_PREFIX, usize);
+prefixed_id!(review_pending_recovery_id, REVIEW_PENDING_RECOVERY_PREFIX, usize);
+prefixed_id!(review_group_id, REVIEW_GROUP_PREFIX, usize);
+prefixed_id!(review_group_file_id, REVIEW_GROUP_FILE_PREFIX, usize);
+prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX, usize);
+prefixed_id!(review_check_browser_id, REVIEW_CHECK_BROWSER_PREFIX, usize);
+prefixed_id!(review_check_bar_id, REVIEW_CHECK_BAR_PREFIX, usize);
+prefixed_id!(review_check_log_group_id, REVIEW_CHECK_LOG_GROUP_PREFIX, usize);
+prefixed_id!(review_check_id, REVIEW_CHECK_PREFIX, usize);
 
 pub const REVIEW_VERDICT_PREFIX: &str = "review-verdict-";
 pub const REVIEW_CONVERSATION_COMMENT_ID: &str = "review-conversation-comment";
@@ -2544,18 +2280,10 @@ const PURGE_BLOB_PREFIX: &str = "history-purge-blob-";
 const PURGE_UNDO_PREFIX: &str = "history-purge-undo-";
 const PURGE_FINALIZE_PREFIX: &str = "history-purge-finalize-";
 const PURGE_PREVIOUS_PREFIX: &str = "history-purge-previous-";
-pub fn purge_field_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{PURGE_FIELD_PREFIX}{slug}"))
-}
-pub fn purge_blob_id(index: usize) -> SharedString {
-    SharedString::from(format!("{PURGE_BLOB_PREFIX}{index}"))
-}
-pub fn purge_undo_id(target: &str) -> SharedString {
-    SharedString::from(format!("{PURGE_UNDO_PREFIX}{target}"))
-}
-pub fn purge_finalize_id(target: &str) -> SharedString {
-    SharedString::from(format!("{PURGE_FINALIZE_PREFIX}{target}"))
-}
+prefixed_id!(purge_field_id, PURGE_FIELD_PREFIX, &str);
+prefixed_id!(purge_blob_id, PURGE_BLOB_PREFIX, usize);
+prefixed_id!(purge_undo_id, PURGE_UNDO_PREFIX, &str);
+prefixed_id!(purge_finalize_id, PURGE_FINALIZE_PREFIX, &str);
 pub fn purge_previous_slug(index: usize) -> String {
     format!("{PURGE_PREVIOUS_PREFIX}{index}")
 }
@@ -2721,13 +2449,8 @@ pub fn flow_row_selector(id: &str) -> String {
     format!("{FLOW_ROW_PREFIX}{id}")
 }
 
-pub fn flow_step_id(id: &str) -> SharedString {
-    SharedString::from(format!("{FLOW_STEP_PREFIX}{id}"))
-}
-
-pub fn flow_rail_run_id(id: &str) -> SharedString {
-    SharedString::from(format!("{FLOW_RAIL_RUN_PREFIX}{id}"))
-}
+prefixed_id!(flow_step_id, FLOW_STEP_PREFIX, &str);
+prefixed_id!(flow_rail_run_id, FLOW_RAIL_RUN_PREFIX, &str);
 
 pub fn flow_action_id(id: &str, action: &str) -> SharedString {
     SharedString::from(format!("{FLOW_ACTION_PREFIX}{action}-{id}"))
@@ -2777,13 +2500,8 @@ pub const FLOW_RUNS_DETAILS_SELECTOR: &str = "flow-runs-details";
 const FLOW_RUN_FILTER_PREFIX: &str = "flow-runs-filter-";
 const FLOW_RUN_ROW_PREFIX: &str = "flow-runs-row-";
 
-pub fn flow_run_filter_id(name: &str) -> SharedString {
-    SharedString::from(format!("{FLOW_RUN_FILTER_PREFIX}{name}"))
-}
-
-pub fn flow_run_row_id(id: &str) -> SharedString {
-    SharedString::from(format!("{FLOW_RUN_ROW_PREFIX}{id}"))
-}
+prefixed_id!(flow_run_filter_id, FLOW_RUN_FILTER_PREFIX, &str);
+prefixed_id!(flow_run_row_id, FLOW_RUN_ROW_PREFIX, &str);
 pub const IMAGE_SWIPE_SELECTOR: &str = "image-swipe";
 
 pub const MULTIPLAN_PANEL_SELECTOR: &str = "multiplan-panel";
@@ -2853,9 +2571,7 @@ pub const AGENT_RUN_MISSING_SELECTOR: &str = "agent-run-missing";
 pub const AGENT_RUN_ARTIFACT_LOAD_MORE_ID: &str = "agent-run-artifact-load-more";
 const AGENT_RUN_ARTIFACT_PREFIX: &str = "agent-run-artifact-";
 
-pub fn agent_run_artifact_id(artifact_id: &str) -> SharedString {
-    SharedString::from(format!("{AGENT_RUN_ARTIFACT_PREFIX}{artifact_id}"))
-}
+prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX, &str);
 pub const AGENT_RUN_CONSOLE_ID: &str = "agent-run-console";
 pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
 pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
@@ -2923,28 +2639,15 @@ pub fn agent_bus_mode_id(principal: &str, mode: &str) -> SharedString {
     SharedString::from(format!("{AGENT_CHANNEL_MODE_PREFIX}{mode}-{principal}"))
 }
 
-pub fn agent_bus_release_id(delivery: &str) -> SharedString {
-    SharedString::from(format!("{AGENT_CHANNEL_RELEASE_PREFIX}{delivery}"))
-}
-
-pub fn agent_tooling_scope_id(scope: &str) -> SharedString {
-    SharedString::from(format!("{AGENT_TOOLING_SCOPE_PREFIX}{scope}"))
-}
-
-pub fn agent_tooling_tool_id(tool: &str) -> SharedString {
-    SharedString::from(format!("{AGENT_TOOLING_TOOL_PREFIX}{tool}"))
-}
-
-pub fn agent_tooling_server_id(server: &str) -> SharedString {
-    SharedString::from(format!("{AGENT_TOOLING_SERVER_PREFIX}{server}"))
-}
+prefixed_id!(agent_bus_release_id, AGENT_CHANNEL_RELEASE_PREFIX, &str);
+prefixed_id!(agent_tooling_scope_id, AGENT_TOOLING_SCOPE_PREFIX, &str);
+prefixed_id!(agent_tooling_tool_id, AGENT_TOOLING_TOOL_PREFIX, &str);
+prefixed_id!(agent_tooling_server_id, AGENT_TOOLING_SERVER_PREFIX, &str);
 pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
 pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";
 const AGENT_RUN_DETAIL_TAB_PREFIX: &str = "agent-run-detail-tab-";
 
-pub fn agent_run_detail_tab_id(tab: &str) -> SharedString {
-    SharedString::from(format!("{AGENT_RUN_DETAIL_TAB_PREFIX}{tab}"))
-}
+prefixed_id!(agent_run_detail_tab_id, AGENT_RUN_DETAIL_TAB_PREFIX, &str);
 pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";
 const AGENT_RUN_ROW_PREFIX: &str = "agent-run-row-";
 const AGENT_RUN_CONTROL_PREFIX: &str = "agent-run-control-";
@@ -2965,9 +2668,7 @@ pub fn agent_run_toolbar_id(run_id: &AgentRunId, control: RunControl) -> SharedS
     SharedString::from(format!("{AGENT_RUN_TOOLBAR_PREFIX}{}-{run_id}", control.slug()))
 }
 
-pub fn agent_task_kind_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{AGENT_TASK_KIND_PREFIX}{slug}"))
-}
+prefixed_id!(agent_task_kind_id, AGENT_TASK_KIND_PREFIX, &str);
 
 pub fn agent_run_console_tab_id(tab: ConsoleTab) -> SharedString {
     SharedString::from(format!("{AGENT_RUN_CONSOLE_TAB_PREFIX}{}", tab.slug()))
@@ -3005,9 +2706,7 @@ pub const REVISION_BROWSER_SEARCH_ID: &str = "revision-browser-search";
 pub const REVISION_BROWSER_LIST_ID: &str = "revision-browser-list";
 pub const REVISION_BROWSER_FILE_ID: &str = "revision-browser-file";
 const REVISION_BROWSER_ROW_PREFIX: &str = "revision-browser-row-";
-pub fn revision_browser_row_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVISION_BROWSER_ROW_PREFIX}{index}"))
-}
+prefixed_id!(revision_browser_row_id, REVISION_BROWSER_ROW_PREFIX, usize);
 pub const BRANCH_REVIEW_PANEL_SELECTOR: &str = "branch-review-panel";
 pub const BRANCH_REVIEW_CLOSE_ID: &str = "branch-review-close";
 pub const BRANCH_REVIEW_LOAD_ID: &str = "branch-review-load";
@@ -3019,9 +2718,5 @@ pub const BRANCH_REVIEW_SLUG_LINE: &str = "line";
 pub const BRANCH_REVIEW_SLUG_BODY: &str = "body";
 const BRANCH_REVIEW_FIELD_PREFIX: &str = "branch-review-field-";
 const BRANCH_REVIEW_VERDICT_PREFIX: &str = "branch-review-verdict-";
-pub fn branch_review_field_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{BRANCH_REVIEW_FIELD_PREFIX}{slug}"))
-}
-pub fn branch_review_verdict_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{BRANCH_REVIEW_VERDICT_PREFIX}{slug}"))
-}
+prefixed_id!(branch_review_field_id, BRANCH_REVIEW_FIELD_PREFIX, &str);
+prefixed_id!(branch_review_verdict_id, BRANCH_REVIEW_VERDICT_PREFIX, &str);

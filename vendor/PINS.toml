@@ -27,12 +27,16 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
 removed_dirs = ["tests/"]
-local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206); search_match and search_match_active theme colours (NGG-3240, NGG-3299); Input drops the focus_ring_style glow and keeps the 1px focused border (NGG-3757)"
+local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206); search_match and search_match_active theme colours (NGG-3240, NGG-3299); Input drops the focus_ring_style glow and keeps the 1px focused border (NGG-3757); highlighter gains C# language support with a vendored C# highlights query and the Rust highlights query is adjusted; the TypeScript highlights query is loaded with include_str! (NGG-4027)"
 
 [crate.patched_files]
 "Cargo.toml" = "0e7ecfeec142ad7aa75713244ba86266bcddf3d35692e5415d6d2d0c58066fc9"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 "src/highlighter/highlighter.rs" = "9b3f02c6616910910f62c789ef6b41c0125a71da6df017913ee048a3c2b1aa81"
+"src/highlighter/languages.rs" = "a8e20432edf2e6a7cd4b6699f23513cea3d829e333020a0a2e65cf8a6f131ebf"
+"src/highlighter/languages/csharp/LICENSE" = "778fb7d63b8c1844da315648c02f325c4713a6f4a5d19644fd413421422776d3"
+"src/highlighter/languages/csharp/highlights.scm" = "a776a4b4aed0e45e2b42ca3f8d574edab7ddfc53b4831bb042e1d5065c851cf2"
+"src/highlighter/languages/rust/highlights.scm" = "049734ccf148941a0b81a6d3c1f41e153ad89b3169b2dfdaf5c5d114164c15c9"
 "src/input/input.rs" = "28f138cca99274f6ea682260565ba30f85c11fd7657f6eb2407d7017df44874a"
 "src/scroll/scrollable.rs" = "17e777e083483e6e7030cd6c23a795eb1ea4335b71030a82a5f6772722d7d584"
 "src/theme/theme_color.rs" = "0a2363a6c8028f13b9d06c631d309bd5389909b75aaec5429867c001bfb0e33f"

@@ -8,7 +8,12 @@ pub const MANAGE_BRANCH_HEALTH: &str = "Branch health";
 pub const MANAGE_BRANCHES: &str = "Branch";
 pub const MANAGE_REMOTES: &str = "Remotes";
 pub const MANAGE_TEAM_DOCUMENTS: &str = "Team documents";
-pub const TEAM_DOCUMENTS_HINT: &str = "Sync a team document through a remote";
+pub const TEAM_DOCUMENTS_HINT: &str =
+    "Create a graph document for this repository, or sync one through a remote";
+pub const TEAM_DOCUMENT_CREATE: &str = "Create document";
+pub const JOB_CREATING_TEAM_DOCUMENT: &str = "Creating team document";
+pub const TEAM_DOCUMENT_CREATE_FAILED: &str = "Could not create the team document";
+pub const TEAM_DOCUMENT_CREATED: &str = "Team document created";
 pub const TEAM_DOCUMENT_SYNC: &str = "Sync document";
 pub const TEAM_DOCUMENT_PLACEHOLDER: &str = "multiplan";
 pub const JOB_SYNCING_TEAM_DOCUMENT: &str = "Syncing team document";

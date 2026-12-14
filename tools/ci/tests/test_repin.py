@@ -167,7 +167,8 @@ fn unix_only() {}
     def test_recomputed_empty_population_is_rejected(self):
         with mock.patch.object(repin, 'source_tests', return_value=[]), mock.patch.object(repin, 'dev_features', return_value=set()):
             with self.assertRaisesRegex(ValueError, 'empty population'):
-                repin.populate(mock.Mock(CONSOLIDATED_TESTS={'sample': ('target', 1)}))
+                lane = mock.Mock(CONSOLIDATED_TESTS={'sample': ('target', 1)})
+                repin.populate(lane, repin.run_names(lane))
         with self.assertRaisesRegex(ValueError, 'empty digest population'):
             repin.digest(['commit_row_actions::only'], 'git-engine')
 

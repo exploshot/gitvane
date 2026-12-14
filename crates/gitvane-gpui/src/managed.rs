@@ -177,7 +177,7 @@ pub struct ManagedBackend {
     snapshot_usage_loader: SnapshotUsageLoader,
     connect_transport: ConnectTransportLoader,
     sign_in: Option<Arc<SignInRegistry>>,
-    gitvane_account: Option<Arc<GitVaneAccountService>>,
+    gitvane_account: std::result::Result<Arc<GitVaneAccountService>, String>,
     logins: Arc<LoginBook>,
 }
 
@@ -243,7 +243,7 @@ impl ManagedBackend {
             engine: None,
             cache: None,
             sign_in: None,
-            gitvane_account: None,
+            gitvane_account: Err(copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned()),
             logins: Arc::default(),
             agent_status_loader: Arc::new(core_agent_status),
             snapshot_usage_loader: Arc::new(core_snapshot_usage),
@@ -304,15 +304,13 @@ impl ManagedBackend {
         Ok(self)
     }
 
-    pub fn with_gitvane_account(mut self) -> Result<Self> {
-        self.gitvane_account = Some(Arc::new(account_service()?));
-        Ok(self)
+    pub fn with_gitvane_account(mut self) -> Self {
+        self.gitvane_account = account_service().map(Arc::new).map_err(|error| error.to_string());
+        self
     }
 
     fn gitvane_service(&self) -> Result<Arc<GitVaneAccountService>> {
-        self.gitvane_account.clone().ok_or_else(|| Error::Validation {
-            reason: copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned(),
-        })
+        self.gitvane_account.clone().map_err(|reason| Error::Validation { reason })
     }
 
     pub fn gitvane_begin(&self) -> RuntimeFuture<GitVaneAccountStatus> {

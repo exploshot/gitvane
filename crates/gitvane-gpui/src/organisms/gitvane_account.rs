@@ -25,6 +25,7 @@ const GITVANE_CODE_IDS: DeviceCodeIds = DeviceCodeIds {
 pub fn gitvane_account_row(
     status: &GitVaneAccountStatus,
     busy: bool,
+    calling: bool,
     on_action: &ActionHandler<AccountAction>,
 ) -> AnyElement {
     let control = match status.state {
@@ -60,7 +61,7 @@ pub fn gitvane_account_row(
             DeviceCodeActions {
                 open: press(action_click(on_action, AccountAction::OpenGitVaneVerification)),
                 copy: press(action_click(on_action, AccountAction::CopyGitVaneCode)),
-                cancel: press(action_click(on_action, AccountAction::CancelGitVane)),
+                cancel: press_if(!calling, action_click(on_action, AccountAction::CancelGitVane)),
             },
         )
     });

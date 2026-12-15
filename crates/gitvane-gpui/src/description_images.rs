@@ -246,13 +246,8 @@ struct Slot {
     bytes: usize,
 }
 
+#[derive(Default)]
 struct Recent(Lru<Request, Slot>);
-
-impl Default for Recent {
-    fn default() -> Self {
-        Self(Lru::new())
-    }
-}
 
 impl Global for Recent {}
 

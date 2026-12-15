@@ -19,7 +19,7 @@ use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
 use super::{
     ARRANGEABLE_SECTIONS, IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RefSectionKind,
-    RepositorySurface, SidebarLayout,
+    RepositorySurface, SavedAction, SavedKind, SavedRow, SidebarLayout, ViewMove,
 };
 use crate::copy;
 use crate::element_ids as ids;
@@ -240,6 +240,7 @@ pub enum ContextTarget {
         available: bool,
     },
     Sections(SidebarLayout),
+    Saved(SavedKind, SavedRow),
     Header {
         tags: Option<usize>,
     },
@@ -335,6 +336,10 @@ pub enum ContextCommand {
     CopyRemoteUrl,
     EditRemote,
     RemoveRemote,
+    SavedEdit,
+    SavedMoveUp,
+    SavedMoveDown,
+    SavedDelete,
     ToggleSection(RefSectionKind),
 }
 
@@ -423,6 +428,10 @@ impl ContextCommand {
             Self::FetchRemote => copy::MENU_FETCH_REMOTE,
             Self::CopyRemoteUrl => copy::MENU_COPY_REMOTE_URL,
             Self::EditRemote => copy::MENU_EDIT_REMOTE,
+            Self::SavedEdit => copy::SAVED_EDIT,
+            Self::SavedMoveUp => copy::MODEL_ACTION_MOVE_UP,
+            Self::SavedMoveDown => copy::MODEL_ACTION_MOVE_DOWN,
+            Self::SavedDelete => copy::SAVED_DELETE,
             Self::RemoveRemote => copy::MENU_REMOVE_REMOTE,
             Self::ToggleSection(kind) => kind.title(),
         }
@@ -505,6 +514,10 @@ impl ContextCommand {
             Self::FetchRemote => ids::CONTEXT_SLUG_FETCH_REMOTE,
             Self::CopyRemoteUrl => ids::CONTEXT_SLUG_COPY_REMOTE_URL,
             Self::EditRemote => ids::CONTEXT_SLUG_EDIT_REMOTE,
+            Self::SavedEdit => ids::CONTEXT_SLUG_SAVED_EDIT,
+            Self::SavedMoveUp => ids::CONTEXT_SLUG_SAVED_MOVE_UP,
+            Self::SavedMoveDown => ids::CONTEXT_SLUG_SAVED_MOVE_DOWN,
+            Self::SavedDelete => ids::CONTEXT_SLUG_SAVED_DELETE,
             Self::RemoveRemote => ids::CONTEXT_SLUG_REMOVE_REMOTE,
             Self::ToggleSection(kind) => kind.slug(),
         }
@@ -521,7 +534,7 @@ impl ContextCommand {
 
     pub fn danger(self) -> bool {
         (self.destructive() && self != Self::Revert)
-            || matches!(self, Self::PurgeHistory | Self::RemoveRemote)
+            || matches!(self, Self::PurgeHistory | Self::RemoveRemote | Self::SavedDelete)
     }
 
     pub fn mode_label(self) -> &'static str {
@@ -678,6 +691,7 @@ pub enum ContextEffect {
     Management(ManagementAction),
     FetchRemote(String),
     RemoveRemote(usize),
+    Saved(SavedAction),
     ToggleSection(RefSectionKind),
 }
 
@@ -849,6 +863,9 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::File { .. } => FILE_GROUPS,
         ContextTarget::ReviewFile(_) => &[&[&[C::PurgeHistory]]],
         ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
+        ContextTarget::Saved(..) => {
+            &[&[&[C::SavedEdit, C::SavedMoveUp, C::SavedMoveDown], &[C::SavedDelete]]]
+        }
         ContextTarget::Commit { .. } => &[COMMIT_GROUPS],
         ContextTarget::WorkingFile { .. } => &[WORKING_FILE_GROUPS],
         ContextTarget::Header { .. } => &[&[&[C::OpenSettings, C::OpenRelease]]],
@@ -898,6 +915,9 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
         (ContextTarget::Folder { deletion, .. }, C::DeleteFolderRemoteBranches) => {
             deletion.as_ref().is_none_or(|deletion| deletion.remote.is_none())
         }
+        (ContextTarget::Saved(_, row), C::SavedEdit) => !row.editable,
+        (ContextTarget::Saved(_, row), C::SavedMoveUp) => !row.can_move_up,
+        (ContextTarget::Saved(_, row), C::SavedMoveDown) => !row.can_move_down,
         (ContextTarget::Worktree { locked, .. }, C::LockWorktree) => *locked,
         (ContextTarget::Worktree { locked, .. }, C::UnlockWorktree) => !*locked,
         _ => false,
@@ -1147,6 +1167,15 @@ fn effect_on_mainline(
             Ok(ContextEffect::Copy(branch.name.clone()))
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
+        (
+            ContextTarget::Saved(kind, row),
+            C::SavedEdit | C::SavedMoveUp | C::SavedMoveDown | C::SavedDelete,
+        ) => Ok(ContextEffect::Saved(match command {
+            C::SavedEdit => SavedAction::Edit(row.id.clone()),
+            C::SavedMoveUp => SavedAction::MoveView(row.id.clone(), ViewMove::Up),
+            C::SavedMoveDown => SavedAction::MoveView(row.id.clone(), ViewMove::Down),
+            _ => SavedAction::AskDelete(*kind, row.id.clone()),
+        })),
         (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
         (ContextTarget::Issue(target), C::OpenIssue) => {
             Ok(ContextEffect::Issue(target.clone(), IssuesAction::OpenIssue))
@@ -1578,6 +1607,7 @@ fn subject(target: &ContextTarget) -> Option<String> {
         | ContextTarget::ReviewFile(path)
         | ContextTarget::Worktree { path, .. } => path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
+        ContextTarget::Saved(_, row) => row.name.clone(),
         ContextTarget::Header { .. } | ContextTarget::Sections(_) => return None,
         ContextTarget::Folder { prefix, deletion, .. } => {
             let deletion = deletion.as_ref()?;

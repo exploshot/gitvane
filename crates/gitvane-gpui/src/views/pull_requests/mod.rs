@@ -13,7 +13,7 @@ use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollHandle, WeakEntity, Window, div,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
@@ -34,25 +34,26 @@ use crate::messages::{
     failure_detail,
 };
 use crate::model::{
-    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ConversationComment, EscapeStep,
-    LocalPullRequestGroup, MergeShortcutKind, MultiplanAction, MultiplanChoice, MultiplanLoad,
-    MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListQuery, PrListSort, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
-    PullRequestKey, PullRequestKeys, PullRequestNotice, PullRequestRowView, PullRequestStateFilter,
-    PullRequestSummaryState, QuestionAction, QueueItem, Rect, RepositoryAction,
-    RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget, ReviewerPool,
-    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
-    escape_step, filter_chips, has_review_targets, is_browsable, local_pull_request_count,
-    pull_request_notices, review_targets, row_has_conflicts, sync_failure_detail,
+    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextMenu, ConversationComment,
+    EscapeStep, LocalPullRequestGroup, MergeShortcutKind, MultiplanAction, MultiplanChoice,
+    MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListQuery, PrListSort,
+    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
+    PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice, PullRequestRowView,
+    PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
+    RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
+    ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items,
+    cursor_target, escape_step, filter_chips, has_review_targets, is_browsable,
+    local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
+    sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, OutboxConflicts,
     PanelHandlers, PullRequestCentreHandlers, PullRequestDetail, PullRequestNavHandlers,
-    PullRequestNavView, RepositoryPullRequestsHandler, SavedHandler, filter_popover,
-    local_pull_requests_list, multiplan_detail, multiplan_view, pull_request_centre,
-    pull_request_detail, pull_request_detail_empty, pull_request_detail_loading,
-    pull_request_detail_pane, pull_request_loading_card, pull_request_nav, pull_request_no_account,
-    reveal_row, saved_forms,
+    PullRequestNavView, RepositoryPullRequestsHandler, SavedHandler, SavedMenuHandler,
+    filter_popover, local_pull_requests_list, multiplan_detail, multiplan_view,
+    pull_request_centre, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_loading, pull_request_detail_pane, pull_request_loading_card,
+    pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
@@ -140,6 +141,10 @@ pub struct PullRequestPanel {
     jobs: Entity<BackgroundJobs>,
     inbox_filter: PrInboxFilter,
     saved: SavedPullRequests,
+    saved_menu: ContextMenu,
+    saved_menu_position: Point<Pixels>,
+    saved_menu_focus: FocusHandle,
+    saved_menu_focus_pending: bool,
     header_menu: Option<PrFacet>,
     sort: PrListSort,
     state_filter: PullRequestStateFilter,
@@ -197,6 +202,10 @@ impl PullRequestPanel {
             jobs: cx.new(|_| BackgroundJobs::new()),
             inbox_filter: dashboard_default_filter(),
             saved: SavedPullRequests::default(),
+            saved_menu: ContextMenu::default(),
+            saved_menu_position: Point::default(),
+            saved_menu_focus: cx.focus_handle(),
+            saved_menu_focus_pending: false,
             header_menu: None,
             sort: PrListSort::default(),
             state_filter: PullRequestStateFilter::default(),
@@ -1068,7 +1077,9 @@ impl Render for PullRequestPanel {
             |view, query| view.multiplan.set_nearby_query(query),
         );
         let revision = if self.multiplan.selected { self.revision_row(window, cx) } else { None };
+        let saved_menu = self.saved_menu_panel(window, cx);
         let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
+        let on_menu: SavedMenuHandler = forward(cx.entity(), Self::open_saved_menu);
         let on_panel = |action: fn(&mut Self, &mut Context<Self>)| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, cx)))
         };
@@ -1198,6 +1209,7 @@ impl Render for PullRequestPanel {
                     on_compose: on_panel(Self::compose_multiplan),
                     on_programme: &on_programme,
                     on_action: &on_action,
+                    on_menu: &on_menu,
                 },
             )
         });
@@ -1284,5 +1296,6 @@ impl Render for PullRequestPanel {
             .child(list)
             .child(split_gutter(Some(handle)))
             .child(pull_request_detail_pane(self.detail.width(), detail_body))
+            .children(saved_menu)
     }
 }

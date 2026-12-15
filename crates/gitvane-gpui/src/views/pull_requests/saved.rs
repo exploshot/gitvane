@@ -1,7 +1,8 @@
 use std::future::Future;
+use std::rc::Rc;
 
 use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
-use gpui::{Context, Entity, KeyDownEvent};
+use gpui::{AnyElement, Context, Entity, KeyDownEvent, Pixels, Point, SharedString, Window, px};
 use shared_errors::{Error, Result};
 
 use super::PullRequestPanel;
@@ -10,10 +11,83 @@ use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 use crate::jobs::BackgroundJobs;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    SavedAction, SavedField, SavedKind, SavedRow, ViewEditor, ViewMove, without_chip,
+    ContextAction, ContextEffect, ContextItem, ContextTarget, SavedAction, SavedField, SavedKind,
+    SavedRow, ViewEditor, ViewMove, items as context_items, without_chip,
 };
+use crate::organisms::{ContextHandler, ContextMenuView, context_menu};
+use crate::theme;
 
 impl PullRequestPanel {
+    pub(super) fn open_saved_menu(
+        &mut self,
+        (target, position): (ContextTarget, Point<Pixels>),
+        cx: &mut Context<Self>,
+    ) {
+        self.saved_menu.open(target);
+        self.saved_menu_position = position;
+        self.saved_menu_focus_pending = true;
+        cx.notify();
+    }
+
+    fn saved_menu_action(&mut self, action: ContextAction, cx: &mut Context<Self>) {
+        match action {
+            ContextAction::Move(step) => {
+                let enabled: Vec<bool> =
+                    self.saved_menu_items().iter().map(|item| item.enabled).collect();
+                self.saved_menu.step_highlight(step, &enabled);
+            }
+            ContextAction::Activate(command) => match self.saved_menu.activate(command, None) {
+                Ok(Some(ContextEffect::Saved(action))) => self.saved_action(action, cx),
+                Ok(_) => {}
+                Err(refusal) => self.messages.update(cx, |messages, cx| {
+                    messages.push_severity(MessageSeverity::Warning, refusal.line(), None, None, cx)
+                }),
+            },
+            _ => self.saved_menu.close(),
+        }
+        cx.notify();
+    }
+
+    fn saved_menu_items(&self) -> Vec<ContextItem> {
+        match self.saved_menu.target() {
+            Some(target) => context_items(target, None),
+            None => Vec::new(),
+        }
+    }
+
+    pub(super) fn saved_menu_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let items: Vec<(ContextItem, Option<SharedString>)> =
+            self.saved_menu_items().into_iter().map(|item| (item, None)).collect();
+        if !self.saved_menu.is_open() {
+            return None;
+        }
+        let enabled: Vec<bool> = items.iter().map(|(item, _)| item.enabled).collect();
+        self.saved_menu.seed_highlight(&enabled);
+        if std::mem::take(&mut self.saved_menu_focus_pending) {
+            window.focus(&self.saved_menu_focus, cx);
+        }
+        let entity = cx.entity();
+        let handler: ContextHandler = Rc::new(move |action, cx| {
+            entity.update(cx, |this, cx| this.saved_menu_action(action, cx))
+        });
+        Some(context_menu(
+            &ContextMenuView {
+                items: &items,
+                picker: None,
+                position: self.saved_menu_position,
+                max_height: window.viewport_size().height - px(theme::SPACE_12_PX * 2.0),
+                highlight: self.saved_menu.highlight(),
+                focus: &self.saved_menu_focus,
+            },
+            None,
+            &handler,
+        ))
+    }
+
     pub fn with_jobs(&mut self, jobs: Entity<BackgroundJobs>) {
         self.jobs = jobs;
     }

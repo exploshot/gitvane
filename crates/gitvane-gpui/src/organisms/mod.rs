@@ -203,7 +203,9 @@ pub use pull_request_header::{
     HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader, ScopeRow,
     pull_request_header,
 };
-pub use pull_request_nav::{PullRequestNavHandlers, PullRequestNavView, pull_request_nav};
+pub use pull_request_nav::{
+    PullRequestNavHandlers, PullRequestNavView, SavedMenuHandler, pull_request_nav,
+};
 pub use pull_request_preview_panel::pr_preview_panel;
 pub use pull_request_states::{
     pull_request_detail_loading, pull_request_loading_card, pull_request_no_account,

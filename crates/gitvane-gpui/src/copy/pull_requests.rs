@@ -100,6 +100,7 @@ pub const SAVED_NEW_VIEW: &str = "New view";
 pub const SAVED_APPLY: &str = "Apply";
 pub const SAVED_EDIT: &str = "Edit";
 pub const SAVED_DELETE: &str = "Delete";
+pub const SAVED_MORE_ACTIONS: &str = "More actions";
 pub const SAVED_SAVE: &str = "Save";
 pub const SAVED_PREVIEW: &str = "Preview matches";
 pub const SAVED_NAME_LABEL: &str = "Name";

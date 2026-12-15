@@ -725,6 +725,7 @@ impl RepositoryView {
             }
             ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
             ContextEffect::Issue(target, action) => self.act_on_issue(&target, action, cx),
+            ContextEffect::Saved(_) => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
             ContextEffect::Surface(surface) => self.open_surface(surface, cx),
             ContextEffect::Management(action) => self.management_action(action, cx),
             ContextEffect::FetchRemote(name) => self.fetch_remotes(vec![name], cx),

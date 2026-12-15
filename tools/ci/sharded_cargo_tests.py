@@ -29,6 +29,8 @@ TEST_SUMMARY = re.compile(
     r'(\d+) ignored; (\d+) measured; (\d+) filtered out;', re.MULTILINE,
 )
 EXECUTED_LINE = re.compile(r'^LANE_TARGET (\S+) executed=(\d+)$', re.MULTILINE)
+EXECUTED_DIRECTORY = Path('/tmp/executed')
+EXECUTED_SUFFIX = '.log'
 LOG_TIME = re.compile(r' <\d+\.\d{3}s>$')
 LOG_BENCH = re.compile(r'\s*\d[\d,]* ns/iter \(\+/- \d[\d,]*\)(?: = \d+ MB/s)?')
 TARGET_ROOT = Path('/src/target').resolve()
@@ -534,6 +536,12 @@ def run_binary(binary, names, unprivileged, shard_env=None):
     return True, passed, ignored, accounted
 
 
+def record_executed(record, binary, passed, ignored):
+    with record.open('a') as handle:
+        handle.write(f'LANE_TARGET {binary["package"]}/{binary["target"]} '
+                     f'executed={passed + ignored}\n')
+
+
 def run(path, shard, shard_count):
     manifest = json.loads(Path(path).read_text())
     if manifest['mode'] not in ('workspace', 'lease'):
@@ -550,6 +558,9 @@ def run(path, shard, shard_count):
     passed = 0
     ignored = 0
     failures = 0
+    EXECUTED_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    record = EXECUTED_DIRECTORY / f'shard-{shard}{EXECUTED_SUFFIX}'
+    record.write_text('')
     with tempfile.TemporaryDirectory(prefix=f'ngg-rust-shard-{shard}-') as directory:
         environment = shard_environment(Path(directory),
                                         manifest['mode'] == 'workspace')
@@ -558,6 +569,7 @@ def run(path, shard, shard_count):
                 continue
             ok, passed_count, ignored_count, count = run_binary(
                 binary, names, manifest['mode'] == 'workspace', environment)
+            record_executed(record, binary, passed_count, ignored_count)
             passed += passed_count
             ignored += ignored_count
             accounted += count
@@ -612,12 +624,16 @@ def run_serial(path):
     ignored = 0
     accounted = 0
     failures = 0
+    EXECUTED_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    record = EXECUTED_DIRECTORY / f'serial{EXECUTED_SUFFIX}'
+    record.write_text('')
     with tempfile.TemporaryDirectory(prefix='ngg-rust-serial-') as directory:
         environment = shard_environment(Path(directory), True)
         for binary in manifest['binaries']:
             for name in serial_names(binary, manifest['mode'], manifest['skips']):
                 ok, passed_count, ignored_count, count = run_binary(
                     binary, [name], True, environment)
+                record_executed(record, binary, passed_count, ignored_count)
                 passed += passed_count
                 ignored += ignored_count
                 accounted += count
@@ -629,19 +645,23 @@ def run_serial(path):
                          f'expected {selected}; {failures} binaries failed')
 
 
-def check_executed(path, log):
+def check_executed(path, records):
     manifest = json.loads(Path(path).read_text())
     if manifest['mode'] != 'workspace' or not manifest['binaries']:
         raise ValueError('executed-count check requires a populated workspace manifest')
     executed = Counter()
-    for key, count in EXECUTED_LINE.findall(Path(log).read_text()):
-        executed[key] += int(count)
+    logs = sorted(Path(records).glob(f'*{EXECUTED_SUFFIX}'))
+    if not logs:
+        raise ValueError(f'no executed-test records in {records}')
+    for log in logs:
+        for key, count in EXECUTED_LINE.findall(log.read_text()):
+            executed[key] += int(count)
     executed.update(f'{test["package"]}/{test["target"]}' for test in manifest['rootTests'])
-    offenders = []
+    expected = Counter()
     for binary in manifest['binaries']:
-        key = f'{binary["package"]}/{binary["target"]}'
-        if executed[key] != len(binary['names']):
-            offenders.append(f'{key}: expected {len(binary["names"])}, executed {executed[key]}')
+        expected[f'{binary["package"]}/{binary["target"]}'] += len(binary['names'])
+    offenders = [f'{key}: expected {count}, executed {executed[key]}'
+                 for key, count in expected.items() if executed[key] != count]
     print(f'LANE_POPULATION executed targets={len(manifest["binaries"])} '
           f'offenders={len(offenders)} excluded={sorted(UNBUILT_FEATURE_GATED_TEST_TARGETS)}')
     if offenders:
@@ -669,7 +689,7 @@ def main(arguments):
     elif len(arguments) == 3 and arguments[0] == 'check-executed':
         check_executed(arguments[1], arguments[2])
     else:
-        raise ValueError('usage: sharded_cargo_tests.py prepare PATH MODE [ROOT_TESTS_JSON] | run PATH INDEX COUNT | run-root PATH | run-serial PATH | check-executed PATH LOG')
+        raise ValueError('usage: sharded_cargo_tests.py prepare PATH MODE [ROOT_TESTS_JSON] | run PATH INDEX COUNT | run-root PATH | run-serial PATH | check-executed PATH RECORD_DIRECTORY')
 
 
 if __name__ == '__main__':

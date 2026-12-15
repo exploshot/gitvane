@@ -29,7 +29,7 @@ CONTROL_OPERATORS = {';', '&&', '||', '|', '&', ';;'}
 SLOT = 'a'
 SLOT_OPTION = '--cache-slot'
 SLOT_FLAG = f'{SLOT_OPTION}={SLOT}'
-MIN_CARGO_TARGET_NAMES = 10
+MIN_CARGO_TARGET_NAMES = 11
 EXPECTED_CARGO_TARGET_MOUNTS = 1
 ENGINE = 'docker-container://fixture-engine'
 DOCKER_HOST = 'ssh://fixture-host'

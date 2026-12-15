@@ -106,6 +106,7 @@ const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
+const CARGO_LEASE_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-lease-tests-v1`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
@@ -113,7 +114,7 @@ const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
 const CLIPPY_ALL_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS]
 const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
-const EXECUTED_LOG = '/tmp/executed.log'
+const EXECUTED_DIRECTORY = '/tmp/executed'
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
@@ -448,7 +449,7 @@ export class Ci {
   }
 
   private withCargoTargetCache(container: Container, cacheVolume: string): Container {
-    const options = cacheVolume === CARGO_SHARDED_TEST_VOLUME ? { sharing: CacheSharingMode.Locked } : {}
+    const options = [CARGO_SHARDED_TEST_VOLUME, CARGO_LEASE_TEST_VOLUME].includes(cacheVolume) ? { sharing: CacheSharingMode.Locked } : {}
     return container
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)
@@ -853,10 +854,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const jobs = await this.probedCargoJobs(source)
     const prepared = this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME))
       .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
-      .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
       .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
     const unprivileged = this.rustTestContainer(prepared)
-      .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST, LEASE_TEST_MANIFEST])
+      .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
     const shards = await this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, VERIFY_TIMEOUT_MS)
     const docs = await unprivileged
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
@@ -1015,8 +1015,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = 0, timeoutMs: number = VERIFY_TIMEOUT_MS): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
-    const prepared = this.rustTestContainer(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)), runId)
+    const prepared = this.rustTestContainer(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_LEASE_TEST_VOLUME)), runId)
       .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease']))
+      .withExec([...LANE_POPULATION, 'lease', LEASE_TEST_MANIFEST])
     return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, timeoutMs)
   }
 
@@ -1036,10 +1037,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const frozen = prepared.withoutMount(CARGO_TARGET_PATH)
       .withDirectory(CARGO_TARGET_PATH, prepared.directory(`${SHARDED_TEST_COPY_ROOT}/${inventory.mode}`))
       .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])
-    const output = await verifyLanes(Array.from({ length: count }, (_, index) => ({
+    const shardContainers = Array.from({ length: count }, (_, index) => frozen.withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs, concurrentShards)))
+      .withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]))
+    const output = await verifyLanes(shardContainers.map((shard, index) => ({
       name: `shard-${index}`,
-      run: () => frozen.withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs, concurrentShards)))
-        .withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
+      run: () => shard.stdout(),
     })), { maxConcurrent: concurrentShards, reportAll: true, timeoutMs })
     const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+) binaries=(\d+)$/gm)]
     if (populations.length !== count
@@ -1052,7 +1054,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       throw new Error('shard populations do not equal the discovered test inventory')
     }
     if (inventory.mode === 'lease') return output
-    const serial = await frozen.withExec(['python3', SHARDED_CARGO_TESTS, 'run-serial', manifest]).stdout()
+    const serialContainer = frozen.withExec(['python3', SHARDED_CARGO_TESTS, 'run-serial', manifest])
+    const serial = await serialContainer.stdout()
     const serialPopulation = [...serial.matchAll(/^LANE_POPULATION serial selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+)$/gm)]
     if (serialPopulation.length !== 1
       || Number(serialPopulation[0][1]) !== inventory.serialSelected
@@ -1061,13 +1064,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       throw new Error('serial budget population does not equal the discovered inventory')
     }
     const combined = `${output}\n${serial}`
-    await frozen.withNewFile(EXECUTED_LOG, combined).withExec(['python3', SHARDED_CARGO_TESTS, 'check-executed', manifest, EXECUTED_LOG]).stdout()
+    const records = shardContainers.map((shard, index) => `shard-${index}.log`).concat('serial.log')
+    const collected = [...shardContainers, serialContainer].reduce((container, source, index) => container.withFile(`${EXECUTED_DIRECTORY}/${records[index]}`, source.file(`${EXECUTED_DIRECTORY}/${records[index]}`)), frozen)
+    await collected.withExec(['python3', SHARDED_CARGO_TESTS, 'check-executed', manifest, EXECUTED_DIRECTORY]).stdout()
     return combined
-  }
-
-  private async verifyRepositoryLeaseTests(source: Directory, runId: string, cargoJobs: number, timeoutMs: number, prepared?: Container): Promise<string> {
-    if (prepared === undefined) return this.repositoryLeaseTestsBody(source, runId, cargoJobs, timeoutMs)
-    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, cargoJobs, timeoutMs)
   }
 
   @func()
@@ -1423,17 +1423,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(CLIPPY_ALL_TARGETS)
       .withExec(CLIPPY_PRODUCTION_TARGETS)
     let acceptanceBase: Container | undefined
-    let repositoryLeaseRust: Container | undefined
     let rustTestShards: Container | undefined
 
     if (tests) {
       acceptanceBase = rust
       rust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
-      repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
-      rust = repositoryLeaseRust.withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
-      repositoryLeaseRust = this.rustTestContainer(repositoryLeaseRust)
+      rust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
       rust = this.rustTestContainer(rust)
-        .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST, LEASE_TEST_MANIFEST])
+        .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
       rustTestShards = rust
     }
     const workspaceRust = (): Container => tests
@@ -1486,7 +1483,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       hookTests: () => this.hookTests(source, runId),
       ciTests: () => this.ciTests(source, runId),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
-      repositoryLeaseTests: () => this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, timeoutMs, repositoryLeaseRust),
+      repositoryLeaseTests: () => this.repositoryLeaseTestsBody(source, runId, sizing.cargoJobs, timeoutMs),
     }
     const macosClippyRunner = macosSdk === undefined
       ? undefined

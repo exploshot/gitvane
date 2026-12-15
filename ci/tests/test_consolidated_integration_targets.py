@@ -256,4 +256,4 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
 
     def test_runtime_population_is_wired_into_workspace_gate(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
-        self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST, LEASE_TEST_MANIFEST])"), 2)
+        self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])"), 2)

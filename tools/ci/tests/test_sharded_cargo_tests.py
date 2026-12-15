@@ -32,6 +32,64 @@ def manifest(mode, binaries, skips=()):
 
 
 class ShardedCargoTests(unittest.TestCase):
+    def setUp(self):
+        records = tempfile.TemporaryDirectory()
+        self.addCleanup(records.cleanup)
+        self.records = Path(records.name) / 'executed'
+        patcher = mock.patch.object(shards, 'EXECUTED_DIRECTORY', self.records)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_shards_and_serial_write_executed_records_that_check_executed_sums(self):
+        ordinary = binary('store', 'store_integration', ['ordinary', 'timed_one'])
+        data = manifest('workspace', [ordinary])
+        data['serialSelected'] = 1
+        data['rootTests'] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            with mock.patch.dict(shards.lane_population.SERIAL_BUDGET_TESTS,
+                                 {'store/store_integration': ('timed_one',)}, clear=True), \
+                    mock.patch.object(shards, 'validate_manifest_executables'), \
+                    mock.patch.object(shards, 'shard_environment', return_value={}), \
+                    mock.patch.object(shards, 'run_binary', return_value=(True, 1, 0, 1)), \
+                    redirect_stdout(io.StringIO()):
+                shards.run(path, 0, 1)
+                shards.run_serial(path)
+                self.assertEqual(sorted(item.name for item in self.records.iterdir()),
+                                 ['serial.log', 'shard-0.log'])
+                shards.check_executed(path, self.records)
+                (self.records / 'serial.log').unlink()
+                with self.assertRaisesRegex(ValueError, 'expected 2, executed 1'):
+                    shards.check_executed(path, self.records)
+
+    def test_check_executed_sums_a_bin_and_test_target_sharing_a_name(self):
+        data = manifest('workspace', [binary('gitvane-daemon', 'verify_daemon_bundle', []),
+                                      binary('gitvane-daemon', 'verify_daemon_bundle', ['a', 'b'])])
+        data['rootTests'] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            self.records.mkdir()
+            record = self.records / 'shard-0.log'
+            record.write_text('LANE_TARGET gitvane-daemon/verify_daemon_bundle executed=0\n'
+                              'LANE_TARGET gitvane-daemon/verify_daemon_bundle executed=2\n')
+            with redirect_stdout(io.StringIO()):
+                shards.check_executed(path, self.records)
+                record.write_text('LANE_TARGET gitvane-daemon/verify_daemon_bundle executed=1\n')
+                with self.assertRaisesRegex(ValueError, 'expected 2, executed 1'):
+                    shards.check_executed(path, self.records)
+
+    def test_check_executed_fails_without_records(self):
+        data = manifest('workspace', [binary('store', 'store_integration', ['one'])])
+        data['rootTests'] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            self.records.mkdir()
+            with self.assertRaisesRegex(ValueError, 'no executed-test records'):
+                shards.check_executed(path, self.records)
+
     def test_unprivileged_binary_preserves_limits_and_shard_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             environment = {'TMPDIR': directory, 'HOME': f'{directory}/home',

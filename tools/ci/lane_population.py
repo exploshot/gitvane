@@ -317,8 +317,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'jira_triage', 2),
     ('store', 'owned_remote_data', 11),
 )
-TOOLS_CI_TEST_COUNT = 925
-TOOLS_CI_TEST_DIGEST = '20539c46d9b331814ec2554b6d291f9effd53d4bdc9a0eb92a3087c01ab0399b'
+TOOLS_CI_TEST_COUNT = 929
+TOOLS_CI_TEST_DIGEST = 'fe690ccfd738c804cd0a8979adbe2c88626f62a2b2ae9f0c72f092b13331e0d3'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -910,15 +910,22 @@ def consolidated_requests():
     return requests
 
 
-def consolidated(workspace_manifest, lease_manifest):
+def consolidated(workspace_manifest):
     assert_inventory_targets_exist()
     workspace = json.loads(Path(workspace_manifest).read_text())
-    lease = json.loads(Path(lease_manifest).read_text())
     requests = consolidated_requests()
     if not requests:
         raise ValueError('no consolidated test population requested')
+    unified_package, unified_target, unified_features, unified_expected = FEATURE_TESTS
     for package, target, expected, skip in requests:
-        assert_discovered(package, target, expected, prepared_listing(workspace, package, target), None, skip)
+        features = None
+        if (package, target) == (unified_package, unified_target):
+            features, expected = unified_features, unified_expected
+        assert_discovered(package, target, expected, prepared_listing(workspace, package, target), features, skip)
+
+
+def lease_population(lease_manifest):
+    lease = json.loads(Path(lease_manifest).read_text())
     package, target, features, expected = FEATURE_TESTS
     assert_discovered(package, target, expected, prepared_listing(lease, package, target), features)
 
@@ -945,9 +952,13 @@ def main(argv, launcher=None):
             raise ValueError('platform mode requires a target triple, comma-separated sources and cargo arguments')
         target_platform(rest[0], rest[1].split(SOURCE_SEPARATOR), rest[2:], launcher)
     elif mode == 'consolidated':
-        if len(rest) != 2:
-            raise ValueError('consolidated mode requires the workspace and lease manifests')
+        if len(rest) != 1:
+            raise ValueError('consolidated mode requires the workspace manifest')
         consolidated(*rest)
+    elif mode == 'lease':
+        if len(rest) != 1:
+            raise ValueError('lease mode requires the lease manifest')
+        lease_population(*rest)
     else:
         raise ValueError(f'unknown lane population mode: {mode}')
 

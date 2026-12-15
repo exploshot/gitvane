@@ -579,13 +579,28 @@ pub(crate) fn conditional() {}
             with mock.patch.object(module, 'prepared_listing', side_effect=listing):
                 with mock.patch.object(module, 'assert_discovered') as checked:
                     with mock.patch.object(module, 'cargo') as cargo:
-                        module.consolidated(*paths)
+                        module.consolidated(paths[0])
+                        module.lease_population(paths[1])
         cargo.assert_not_called()
         self.assertEqual(checked.call_count, len(requests) + 1)
         self.assertEqual(len(listed), len(requests) + 1)
+        self.assertEqual(listed[-1], module.FEATURE_TESTS[:2])
         skipped = [call for call in checked.call_args_list[:-1] if call.args[5] is not None]
         self.assertEqual(len(skipped), len(module.FILTERED_TESTS))
         self.assertGreater(len(skipped), 0)
+
+    def test_workspace_chain_checks_workspace_runtime_at_the_feature_unified_population(self):
+        package, target, features, expected = module.FEATURE_TESTS
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self.write_manifests(directory)
+            with mock.patch.object(module, 'prepared_listing', return_value=''):
+                with mock.patch.object(module, 'assert_discovered') as checked:
+                    module.consolidated(paths[0])
+        runtime = [call.args for call in checked.call_args_list if call.args[:2] == (package, target)]
+        self.assertEqual(len(runtime), 1)
+        self.assertEqual(runtime[0][2], expected)
+        self.assertEqual(runtime[0][4], features)
+        self.assertGreater(expected, module.CONSOLIDATED_TESTS[package][1])
 
     def test_a_missing_or_ambiguous_prepared_executable_fails_loudly(self):
         entry = {'package': 'sample', 'target': 'alpha', 'executable': '/x/alpha', 'cwd': '/c'}

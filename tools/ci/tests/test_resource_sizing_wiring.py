@@ -262,12 +262,12 @@ class ResourceSizingWiringTests(unittest.TestCase):
     def test_cargo_feature_lanes_share_only_compatible_target_volumes(self):
         source = SOURCE.read_text()
         volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
-        self.assertEqual(len(volumes), 2)
-        self.assertEqual(len({key for _, key in volumes}), 2)
+        self.assertEqual(len(volumes), 3)
+        self.assertEqual(len({key for _, key in volumes}), 3)
         self.assertIn("CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
         self.assertEqual(source.count("'release-default'"), 1)
         self.assertIn('const jobs = await this.probedCargoJobs(source, cargoJobs)', self.method(source, 'repositoryLeaseTests'))
-        self.assertIn('this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)', self.method(source, 'repositoryLeaseTests'))
+        self.assertIn('this.rustToolchainContainer(source, jobs, CARGO_LEASE_TEST_VOLUME)', self.method(source, 'repositoryLeaseTests'))
         verify = self.method(source, 'verify')
         self.assertIn(
             'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
@@ -297,8 +297,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         discovery = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST"
         execution = 'this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs)'
         self.assertEqual(verify.count(precompile), 1)
-        self.assertEqual(verify.count(lease_compile), 1)
-        self.assertLess(verify.index(precompile), verify.index(lease_compile))
+        self.assertEqual(verify.count(lease_compile), 0)
         self.assertLess(verify.index(precompile), verify.index("SHARDED_CARGO_TESTS, 'run-root'"))
         self.assertLess(verify.index("SHARDED_CARGO_TESTS, 'run-root'"), verify.index('rust = this.rustTestContainer(rust)'))
         self.assertLess(verify.index(discovery), verify.index('rust = this.rustTestContainer(rust)'))

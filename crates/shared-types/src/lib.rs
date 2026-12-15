@@ -360,6 +360,7 @@ pub use stash::{
 
 pub mod branch_integration;
 pub mod durable;
+pub mod shortcut_ids;
 
 pub mod signing;
 

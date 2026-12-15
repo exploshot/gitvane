@@ -386,3 +386,15 @@ fn rebinding_before_the_component_bindings_are_captured_is_a_typed_error() {
         assert!(matches!(refused, Err(shared_errors::Error::Validation { .. })), "{refused:?}");
     });
 }
+
+#[test]
+fn every_registry_id_is_accepted_by_durable_validation() {
+    let registry = ShortcutRegistry::defaults(Platform::Other);
+    let entries = registry.entries();
+    assert!(entries.len() >= shared_types::shortcut_ids::SHORTCUT_IDS.len());
+    for entry in entries {
+        let bindings = std::iter::once((entry.id.to_owned(), String::new())).collect();
+        let checked = shared_types::durable::check_keyboard_bindings(&bindings);
+        assert!(checked.is_ok(), "{} {checked:?}", entry.id);
+    }
+}

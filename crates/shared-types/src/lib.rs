@@ -1937,7 +1937,7 @@ pub use issue_source::{
     JiraDetails, JiraFieldKind,
 };
 pub use issue_tracker::{
-    JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, NewTrackerIssue, RepositoryTrackerBinding,
+    IssueTransition, MAX_REPOSITORY_ISSUE_PREFIXES, NewTrackerIssue, RepositoryTrackerBinding,
     RepositoryTrackerBindingsOutcome, TrackerAsset, TrackerAssignee, TrackerColor,
     TrackerConnection, TrackerField, TrackerFieldUpdate, TrackerIssueListFailure,
     TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerLatestComment,

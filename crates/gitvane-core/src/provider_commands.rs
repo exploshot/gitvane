@@ -87,6 +87,16 @@ pub trait ProviderCommandConnection: Send + Sync {
             }
         })
     }
+    fn transition_issue<'a>(
+        &'a self,
+        _repository: &'a identity::RepositoryIdentity,
+        _number: u64,
+        _transition: ProviderIssueTransition,
+    ) -> ProviderFuture<'a, ProviderIssue> {
+        Box::pin(
+            async move { Err(Error::Validation { reason: ISSUE_TRANSITION_UNKNOWN.to_owned() }) },
+        )
+    }
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -239,6 +249,7 @@ const GITLAB_BROWSER_SEPARATOR: &str = "-";
 const GITLAB_PROJECT_ID_INVALID: &str = "GitLab project id must be numeric";
 const PROVIDER_REFERENCE_NUMBER_INVALID: &str = "Provider reference number must be positive";
 const PROVIDER_REFERENCE_KIND_CHANGED: &str = "Provider reference kind changed";
+const ISSUE_TRANSITION_UNKNOWN: &str = "issue transition is not offered by this provider";
 const PROVIDER_ISSUE_NUMBER_CHANGED: &str = "Provider issue number changed";
 const PROVIDER_REQUEST_NUMBER_CHANGED: &str = "Provider pull request number changed";
 const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires GitLab";
@@ -696,6 +707,20 @@ pub async fn get_provider_issue_impl(
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
     connection.issue(&identity, number).await
+}
+
+pub async fn transition_provider_issue_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+    transition_id: &str,
+) -> Result<ProviderIssue, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    let transition =
+        ProviderIssueTransition::resolve(connection.scope().instance().kind(), transition_id)
+            .ok_or_else(|| Error::Validation { reason: ISSUE_TRANSITION_UNKNOWN.to_owned() })?;
+    connection.transition_issue(&identity, number, transition).await
 }
 
 pub async fn get_provider_reference_impl(

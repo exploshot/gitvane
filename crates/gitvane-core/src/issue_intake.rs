@@ -4,7 +4,7 @@ use std::sync::Arc;
 use shared_errors::{Error, Result};
 use shared_types::jira_outbox::JiraQueueAction;
 use shared_types::{
-    JiraTransition, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
+    IssueTransition, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
     TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
 };
 use workspace_runtime::reads::IssuePrefixSources;
@@ -203,12 +203,12 @@ impl IssueIntake {
         self.service.jira_attachment(connection, id, limit).await
     }
 
-    pub async fn triage_transitions(
+    pub async fn transitions(
         &self,
         connection: TrackerConnection,
         key: String,
-    ) -> Result<Vec<JiraTransition>> {
-        self.service.triage_transitions(connection, key).await
+    ) -> Result<Vec<IssueTransition>> {
+        self.service.issue_transitions(connection, key).await
     }
 
     pub async fn list(
@@ -343,7 +343,7 @@ impl IssueIntake {
         issue_id: &str,
         action: JiraIssueAction,
         configured: Vec<RepositoryTrackerBinding>,
-    ) -> Result<Vec<JiraTransition>> {
+    ) -> Result<Vec<IssueTransition>> {
         jira_action_admitted(
             &self.service,
             repo_path.to_owned(),

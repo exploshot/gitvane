@@ -152,6 +152,15 @@ impl ProviderCommandConnection for Connection {
         Box::pin(self.adapter.reference_issue(repository, number))
     }
 
+    fn transition_issue<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        transition: shared_types::provider::ProviderIssueTransition,
+    ) -> ProviderFuture<'a, ProviderIssue> {
+        Box::pin(self.adapter.transition_issue(repository, number, transition))
+    }
+
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,

@@ -50,7 +50,10 @@ const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
 const GITLAB_QUERY_STATE_KEY: &str = "state";
-pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
+pub(crate) const GITLAB_EVENT_REOPEN: &str = "reopen";
+const GITLAB_EVENT_CLOSE: &str = "close";
+const GITLAB_TRANSITION_UNSUPPORTED: &str = "GitLab issues have no not-planned close";
+const GITLAB_QUERY_STATE_OPENED: &str = "opened";
 const GITLAB_QUERY_STATE_CLOSED: &str = "closed";
 pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY: &str = "with_merge_status_recheck";
@@ -636,6 +639,45 @@ impl GitlabAdapter {
         number: u64,
     ) -> Result<ProviderIssue> {
         self.reference_issue(repository, number).await
+    }
+
+    pub async fn transition_issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        transition: shared_types::provider::ProviderIssueTransition,
+    ) -> Result<ProviderIssue> {
+        use shared_types::provider::ProviderIssueTransition as Transition;
+        let state_event = match transition {
+            Transition::Reopen => GITLAB_EVENT_REOPEN,
+            Transition::Close => GITLAB_EVENT_CLOSE,
+            Transition::CloseNotPlanned => {
+                return Err(Error::Validation { reason: GITLAB_TRANSITION_UNSUPPORTED.to_owned() });
+            }
+        };
+        let mut path = self
+            .repository_path(repository)
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        path.extend([
+            "issues".into(),
+            positive_number(number)
+                .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?,
+        ]);
+        let outcome =
+            self.client.put(&borrow_path(&path), json!({ "state_event": state_event })).await?;
+        crate::provider_issues::settled_transition(
+            outcome,
+            |value| {
+                crate::provider_issues::gitlab_issue(
+                    value,
+                    self.scope().instance(),
+                    repository.locator(),
+                )
+            },
+            number,
+            transition,
+            self.scope().instance().kind(),
+        )
     }
 
     async fn issue_with_details(

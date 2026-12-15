@@ -213,6 +213,18 @@ impl Adapter {
         }
     }
 
+    pub async fn transition_issue(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        transition: shared_types::provider::ProviderIssueTransition,
+    ) -> Result<ProviderIssue, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.transition_issue(repository, number, transition).await,
+            Self::GitLab(adapter) => adapter.transition_issue(repository, number, transition).await,
+        }
+    }
+
     pub async fn reference_issue(
         &self,
         repository: &identity::RepositoryIdentity,

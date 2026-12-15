@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Pixels, Point, SharedString, div, px, rgb};
 use gpui_base::v_flex;
-use shared_types::{JiraTransition, TrackerIssuePreview, TrackerStateCategory};
+use shared_types::{IssueTransition, TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, avatar, badge,
@@ -94,7 +94,7 @@ pub fn state_pill(issue: &TrackerIssuePreview) -> Div {
 #[derive(Clone, Copy)]
 pub enum StatusOptions<'a> {
     Loading,
-    Ready(&'a [JiraTransition]),
+    Ready(&'a [IssueTransition]),
 }
 
 fn status_note(text: &'static str) -> AnyElement {
@@ -117,6 +117,7 @@ fn status_dropdown(
             toggle(IssuesAction::OpenStatusMenu(index), cx);
         }),
     );
+    let current_state = issue.state.as_ref().map(|state| state.name.as_str());
     let panel = options.map(|options| match options {
         StatusOptions::Loading => status_note(copy::ISSUE_STATUS_LOADING),
         StatusOptions::Ready([]) => status_note(copy::ISSUE_STATUS_EMPTY),
@@ -125,7 +126,7 @@ fn status_dropdown(
                 menu_row(
                     (ISSUE_STATUS_OPTION_ID, position),
                     SharedString::from(transition.name.clone()),
-                    false,
+                    current_state.is_some_and(|name| name == transition.name),
                     press(action_click(on_action, IssuesAction::PickStatus(position))),
                 )
             }))
@@ -247,10 +248,7 @@ pub fn issue_row(
         None => updated_cell.into_any_element(),
     };
     let menu = Rc::clone(on_menu);
-    let state = match source {
-        Some(IssueOrigin::Jira) => status_dropdown(index, issue, status_options, on_action),
-        _ => state_pill(issue),
-    };
+    let state = status_dropdown(index, issue, status_options, on_action);
     let select = pressable(
         issue_cells(index, issue, style.reviewed, false, state)
             .children(style.show_source.then(|| source_cell(source)))

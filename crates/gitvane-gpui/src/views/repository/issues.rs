@@ -55,7 +55,13 @@ fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
 impl RepositoryView {
     pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
         if action.writes() && self.issues.write_busy() {
-            self.warn(copy::ISSUE_ACTION_BUSY, None, cx);
+            let closing_menu = matches!(action, IssuesAction::OpenStatusMenu(index)
+                if self.issues.status_menu_open() && self.issues.selected_index() == Some(index));
+            if closing_menu {
+                self.issues.set_status_menu(false);
+            } else {
+                self.warn(copy::ISSUE_ACTION_BUSY, None, cx);
+            }
             return;
         }
         self.sync_issue_branches();
@@ -103,21 +109,9 @@ impl RepositoryView {
                 self.load_provider_issue_detail(index, cx);
             }
             IssuesAction::CloseDetail => self.issues.deselect(),
-            IssuesAction::LoadTransitions => self.start_jira(
-                copy::JOB_LOADING_JIRA_TRANSITIONS,
-                copy::JIRA_TRANSITIONS_FAILED,
-                None,
-                Some(JiraIssueAction::Transitions),
-                cx,
-            ),
+            IssuesAction::LoadTransitions => self.load_transitions(cx),
             IssuesAction::ChooseTransition(index) => self.issues.choose_transition(index),
-            IssuesAction::ApplyTransition => self.start_jira(
-                copy::JOB_APPLYING_JIRA_TRANSITION,
-                copy::JIRA_TRANSITION_FAILED,
-                Some((copy::JIRA_TRANSITIONED, IssuesModel::clear_transitions)),
-                self.issues.chosen_transition_id().map(JiraIssueAction::Transition),
-                cx,
-            ),
+            IssuesAction::ApplyTransition => self.apply_transition(cx),
             IssuesAction::OpenStatusMenu(index) => {
                 if self.issues.status_menu_open() && self.issues.selected_index() == Some(index) {
                     self.issues.set_status_menu(false);
@@ -133,7 +127,7 @@ impl RepositoryView {
                     self.issues.choose_transition(index);
                     self.issues_action(IssuesAction::ApplyTransition, cx);
                 } else {
-                    self.warn(copy::REFUSAL_TARGET_CHANGED, None, cx);
+                    self.warn(copy::ISSUE_STATUS_STALE, None, cx);
                 }
             }
             IssuesAction::CloseStatusMenu => self.issues.set_status_menu(false),
@@ -603,6 +597,52 @@ impl RepositoryView {
                 }
             }
         });
+    }
+
+    fn load_transitions(&mut self, cx: &mut Context<Self>) {
+        let provider =
+            self.issues.selected_index().and_then(|index| self.issues.provider_transitions(index));
+        match (provider, self.issues.selected().cloned()) {
+            (Some(transitions), Some(target)) => self.issues.set_transitions(&target, transitions),
+            _ => self.start_jira(
+                copy::JOB_LOADING_ISSUE_TRANSITIONS,
+                copy::ISSUE_TRANSITIONS_FAILED,
+                None,
+                Some(JiraIssueAction::Transitions),
+                cx,
+            ),
+        }
+    }
+
+    fn apply_transition(&mut self, cx: &mut Context<Self>) {
+        let provider =
+            self.issues.selected_index().and_then(|index| self.issues.provider_target(index));
+        let (Some((repository, number)), Some(target), Some(transition_id)) =
+            (provider, self.issues.selected().cloned(), self.issues.chosen_transition_id())
+        else {
+            self.start_jira(
+                copy::JOB_APPLYING_ISSUE_TRANSITION,
+                copy::ISSUE_TRANSITION_FAILED,
+                Some((copy::ISSUE_TRANSITIONED, IssuesModel::clear_transitions)),
+                self.issues.chosen_transition_id().map(JiraIssueAction::Transition),
+                cx,
+            );
+            return;
+        };
+        let working = self.runtime.transition_provider_issue(repository, number, transition_id);
+        self.spawn_issue_write(
+            copy::JOB_APPLYING_ISSUE_TRANSITION,
+            copy::ISSUE_TRANSITION_FAILED,
+            working,
+            move |view, _, cx| {
+                view.announce(copy::ISSUE_TRANSITIONED, cx);
+                if view.issues.selected() == Some(&target) {
+                    view.issues.clear_transitions();
+                }
+                view.refresh_issues(cx);
+            },
+            cx,
+        );
     }
 
     fn start_jira(

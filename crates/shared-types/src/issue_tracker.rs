@@ -84,7 +84,7 @@ pub struct NewTrackerIssue {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct JiraTransition {
+pub struct IssueTransition {
     pub id: String,
     pub name: String,
 }

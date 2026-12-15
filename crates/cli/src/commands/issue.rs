@@ -736,7 +736,7 @@ pub async fn jira_action_output<F, Fut>(
 ) -> Result<Output, Failure>
 where
     F: FnOnce(JiraIssueAction) -> Fut,
-    Fut: Future<Output = Result<Vec<shared_types::JiraTransition>, Error>>,
+    Fut: Future<Output = Result<Vec<shared_types::IssueTransition>, Error>>,
 {
     let transitions = execute(action).await?;
     let text = if command_name == JIRA_TRANSITIONS_COMMAND {

@@ -43,7 +43,8 @@ use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
     get_provider_reference_impl, get_provider_review_files_impl, get_provider_review_status_impl,
     load_provider_review_comments_impl, provider_issue_browser_url_impl, repository_identity,
-    run_provider_pull_request_action_impl, write_provider_review_comment_impl,
+    run_provider_pull_request_action_impl, transition_provider_issue_impl,
+    write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{Connection, ProviderService};
@@ -119,7 +120,7 @@ use shared_types::{
     CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
     GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
+    HistorySearchRequest, ImageBlobRead, IssueTransition, JobId, JobProgress,
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
     ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
@@ -1363,6 +1364,24 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn transition_provider_issue(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        transition_id: String,
+    ) -> RuntimeFuture<ProviderIssue> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            transition_provider_issue_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+                &transition_id,
+            )
+            .await
+        })
+    }
+
     pub fn linked_provider(
         &self,
         path: PathBuf,
@@ -2277,7 +2296,7 @@ impl RepositoryRuntime {
         connection_id: String,
         issue_id: String,
         action: JiraIssueAction,
-    ) -> RuntimeFuture<Vec<JiraTransition>> {
+    ) -> RuntimeFuture<Vec<IssueTransition>> {
         let issues = self.issue_intake();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -4233,9 +4252,9 @@ impl RepositoryRuntime {
         &self,
         connection: shared_types::TrackerConnection,
         key: String,
-    ) -> RuntimeFuture<Vec<JiraTransition>> {
+    ) -> RuntimeFuture<Vec<IssueTransition>> {
         let intake = self.issue_intake();
-        run_on(&self.handle, async move { intake?.triage_transitions(connection, key).await })
+        run_on(&self.handle, async move { intake?.transitions(connection, key).await })
     }
 }
 

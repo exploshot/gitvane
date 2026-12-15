@@ -5,7 +5,7 @@ use gpui::{
     Div, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, div, px,
     rgb,
 };
-use shared_types::{JiraTransition, TrackerIssuePreview};
+use shared_types::{IssueTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
@@ -59,7 +59,7 @@ pub struct IssueDetail<'a> {
     pub index: usize,
     pub view: &'a IssueView,
     pub issue: &'a TrackerIssuePreview,
-    pub transitions: &'a [JiraTransition],
+    pub transitions: &'a [IssueTransition],
     pub chosen_transition: usize,
     pub jira: JiraInputs,
     pub rich: Option<Div>,
@@ -171,7 +171,7 @@ fn issue_table(
 
 fn jira_section(
     index: usize,
-    transitions: &[JiraTransition],
+    transitions: &[IssueTransition],
     chosen: usize,
     inputs: JiraInputs,
     on_action: &IssuesHandler,

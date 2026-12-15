@@ -3,7 +3,7 @@ use std::sync::Arc;
 use providers::issue_tracker::ValidatedTrackerConnection;
 use providers::jira::JiraClient;
 use shared_errors::{Error, Result};
-use shared_types::{JiraTransition, TrackerConnection, TrackerSource};
+use shared_types::{IssueTransition, TrackerConnection, TrackerSource};
 use store::jira_triage::{self, DEFAULT_ISSUE_LIMIT, IssueWindow, Snapshot};
 
 use super::{
@@ -53,13 +53,51 @@ impl TrackerService {
         self.triage_client(&connection).await?.attachment_content(&id, limit).await
     }
 
-    pub(crate) async fn triage_transitions(
+    pub(crate) async fn issue_transitions(
         &self,
         connection: TrackerConnection,
         key: String,
-    ) -> Result<Vec<JiraTransition>> {
-        let connection = self.triage_connection(&connection).await?;
-        self.triage_client(&connection).await?.transitions(&key).await
+    ) -> Result<Vec<IssueTransition>> {
+        match connection.source {
+            TrackerSource::Jira => {
+                let connection = self.triage_connection(&connection).await?;
+                self.triage_client(&connection).await?.transitions(&key).await
+            }
+            TrackerSource::YouTrack => Ok(self
+                .youtrack_client(&connection)?
+                .state_names(&key)
+                .await?
+                .into_iter()
+                .map(|name| IssueTransition { id: name.clone(), name })
+                .collect()),
+        }
+    }
+
+    pub(crate) async fn issue_transition(
+        &self,
+        connection: TrackerConnection,
+        key: String,
+        transition_id: String,
+    ) -> Result<()> {
+        match connection.source {
+            TrackerSource::Jira => {
+                let connection = self.triage_connection(&connection).await?;
+                self.triage_client(&connection).await?.transition(&key, &transition_id).await
+            }
+            TrackerSource::YouTrack => {
+                self.youtrack_client(&connection)?.transition_issue(&key, &transition_id).await
+            }
+        }
+    }
+
+    fn youtrack_client(
+        &self,
+        connection: &TrackerConnection,
+    ) -> Result<providers::issue_tracker::TrackerClient> {
+        self.client(connection)?.ok_or_else(|| Error::MissingCredential {
+            host: connection.base_url.clone(),
+            username: None,
+        })
     }
 
     pub(crate) async fn triage(

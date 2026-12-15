@@ -9,11 +9,11 @@ use gitvane_core::issue_intake::{
 };
 use shared_errors::Result;
 use shared_types::provider::{
-    ProviderIssue, ProviderIssuePage, ProviderIssueState, ProviderKind, ProviderRepository,
-    ProviderRequestState,
+    ProviderIssue, ProviderIssuePage, ProviderIssueState, ProviderIssueTransition, ProviderKind,
+    ProviderRepository, ProviderRequestState,
 };
 use shared_types::{
-    BranchCreateRequest, JiraTransition, TrackerAssignee, TrackerConnection, TrackerField,
+    BranchCreateRequest, IssueTransition, TrackerAssignee, TrackerConnection, TrackerField,
     TrackerIssueListFailure, TrackerIssuePreview, TrackerProject, TrackerProjectLookupFailure,
     TrackerSource, TrackerStateCategory,
 };
@@ -303,6 +303,7 @@ struct ProviderEntry {
     preview: TrackerIssuePreview,
     number: u64,
     origin: IssueOrigin,
+    kind: ProviderKind,
 }
 
 #[derive(Debug)]
@@ -318,6 +319,14 @@ enum ProviderListing {
     Unloaded,
     Unlinked,
     Linked(ProviderIssues),
+}
+
+fn provider_transition_label(transition: ProviderIssueTransition) -> &'static str {
+    match transition {
+        ProviderIssueTransition::Reopen => copy::ISSUE_TRANSITION_OPEN,
+        ProviderIssueTransition::Close => copy::ISSUE_TRANSITION_CLOSED,
+        ProviderIssueTransition::CloseNotPlanned => copy::ISSUE_TRANSITION_NOT_PLANNED,
+    }
 }
 
 fn assignee(login: &str) -> TrackerAssignee {
@@ -337,8 +346,11 @@ impl ProviderEntry {
                 icon: None,
             },
             issue_type: None,
-            state: open
-                .then(|| TrackerField { name: copy::ISSUES_FILTER_OPEN.to_owned(), color: None }),
+            state: Some(TrackerField {
+                name: if open { copy::ISSUES_FILTER_OPEN } else { copy::ISSUES_FILTER_CLOSED }
+                    .to_owned(),
+                color: None,
+            }),
             state_category: if open {
                 TrackerStateCategory::Open
             } else {
@@ -361,7 +373,7 @@ impl ProviderEntry {
             latest_comment: None,
             details: issue.details.clone(),
         };
-        Self { preview, number: issue.number, origin: issue.source.into() }
+        Self { preview, number: issue.number, origin: issue.source.into(), kind: issue.source }
     }
 }
 
@@ -406,7 +418,7 @@ pub struct IssuesModel {
     provider_origin: Option<IssueOrigin>,
     cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
-    transitions: Vec<JiraTransition>,
+    transitions: Vec<IssueTransition>,
     transition_choice: usize,
     status_menu: bool,
     comment: String,
@@ -728,6 +740,20 @@ impl IssuesModel {
 
     fn is_mentioned(&self, issue: &TrackerIssuePreview) -> bool {
         self.branches.iter().any(|branch| mentions_issue(branch, &issue.issue_id))
+    }
+
+    pub fn provider_transitions(&self, index: usize) -> Option<Vec<IssueTransition>> {
+        let issue = *self.visible().get(index)?;
+        let kind = self.provider_entry(issue)?.kind;
+        Some(
+            ProviderIssueTransition::offered(kind)
+                .iter()
+                .map(|transition| IssueTransition {
+                    id: transition.id().to_owned(),
+                    name: provider_transition_label(*transition).to_owned(),
+                })
+                .collect(),
+        )
     }
 
     pub fn provider_target(&self, index: usize) -> Option<(ProviderRepository, u64)> {
@@ -1286,11 +1312,11 @@ impl IssuesModel {
         }
     }
 
-    pub fn transitions(&self) -> &[JiraTransition] {
+    pub fn transitions(&self) -> &[IssueTransition] {
         &self.transitions
     }
 
-    pub fn set_transitions(&mut self, target: &IssueTarget, transitions: Vec<JiraTransition>) {
+    pub fn set_transitions(&mut self, target: &IssueTarget, transitions: Vec<IssueTransition>) {
         if self.selected.as_ref() == Some(target) {
             self.transitions = transitions;
             self.transition_choice = 0;

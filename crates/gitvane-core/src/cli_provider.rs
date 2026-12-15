@@ -134,10 +134,34 @@ pub struct LinkedSyncReport {
     pub stale_remote_url: Option<StaleRemoteUrl>,
 }
 
+#[derive(Clone)]
+pub enum LinkedAccountLookup {
+    Linked(LinkedAccount),
+    NoProviderAccount,
+    NoRepositoryBinding,
+}
+
+impl LinkedAccountLookup {
+    pub fn into_linked(self) -> Result<LinkedAccount> {
+        match self {
+            Self::Linked(linked) => Ok(linked),
+            Self::NoProviderAccount => Err(missing(PROVIDER_ACCOUNT_TABLE, ACCOUNT_NOT_LINKED)),
+            Self::NoRepositoryBinding => Err(missing(PROVIDER_REPOSITORY_TABLE, LINK_UNVERIFIED)),
+        }
+    }
+}
+
 pub async fn resolve_linked_account(
     sql: &SqlStore,
     discovery: RepositoryLinkDiscovery,
 ) -> Result<LinkedAccount> {
+    find_linked_account(sql, discovery).await?.into_linked()
+}
+
+pub async fn find_linked_account(
+    sql: &SqlStore,
+    discovery: RepositoryLinkDiscovery,
+) -> Result<LinkedAccountLookup> {
     let canonical_git_dir = discovery.canonical_git_dir.clone();
     let (linked, linked_remote_id) = match resolve_forward_link(sql, discovery).await?.resolution {
         ForwardRepositoryLinkResolution::Resolved { repository } => (repository, None),
@@ -150,13 +174,13 @@ pub async fn resolve_linked_account(
         ForwardRepositoryLinkResolution::NoRemote
         | ForwardRepositoryLinkResolution::UnrecognizedRemotes
         | ForwardRepositoryLinkResolution::UnconnectedHost => {
-            return Err(missing(PROVIDER_ACCOUNT_TABLE, ACCOUNT_NOT_LINKED));
+            return Ok(LinkedAccountLookup::NoProviderAccount);
         }
         ForwardRepositoryLinkResolution::Unverified { repository, linked_remote_id: Some(id) } => {
             (repository, Some(id))
         }
         ForwardRepositoryLinkResolution::Unverified { linked_remote_id: None, .. } => {
-            return Err(missing(PROVIDER_REPOSITORY_TABLE, LINK_UNVERIFIED));
+            return Ok(LinkedAccountLookup::NoRepositoryBinding);
         }
         ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
             let (selected, remote_id) =
@@ -186,7 +210,12 @@ pub async fn resolve_linked_account(
         1 => matching.remove(0),
         _ => return Err(invalid(AMBIGUOUS_PROFILE)),
     };
-    Ok(LinkedAccount { profile, account, full_path: linked.full_path, linked_remote_id })
+    Ok(LinkedAccountLookup::Linked(LinkedAccount {
+        profile,
+        account,
+        full_path: linked.full_path,
+        linked_remote_id,
+    }))
 }
 
 async fn resolve_existing_link(

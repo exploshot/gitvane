@@ -2519,16 +2519,77 @@ fn adopted_remote_stack_on_an_unsupported_provider_stays_adopted_without_error()
     assert!(warnings.is_empty());
 }
 
+fn linked_provider_warnings(
+    data_dir: &Path,
+    repo_path: &Path,
+    runtime: &tokio::runtime::Runtime,
+) -> (bool, Vec<String>) {
+    let store = Arc::new(store::open_app_sql_store(data_dir).unwrap());
+    let session = workspace_runtime::dashboard_session::DashboardSession::open(
+        store,
+        shared_types::recent_repositories::RecentRepositoryProfile::Development,
+        Arc::new(workspace_runtime::dashboard_session::UnsupportedRemoteReopener),
+    )
+    .unwrap();
+    let warnings = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&warnings);
+    let sink: gitvane_core::stack_submission_session::CredentialWarningSink =
+        Arc::new(move |warning| sink.lock().unwrap().push(warning));
+    let provider = runtime.block_on(gitvane_core::remote_stacks::linked_provider(
+        &session,
+        repo_path.to_path_buf(),
+        sink,
+    ));
+    let collected = warnings.lock().unwrap().clone();
+    (provider.is_some(), collected)
+}
+
 #[test]
-fn adopted_remote_stack_skips_binding_silently_when_no_account_is_linked() {
-    use gitvane_core::remote_stacks::is_unlinked_provider;
-    let record_not_found = |table| Error::RecordNotFound { table, detail: String::new() };
-    assert!(is_unlinked_provider(&record_not_found(store::PROVIDER_ACCOUNT_TABLE)));
-    assert!(is_unlinked_provider(&record_not_found(store::PROVIDER_REPOSITORY_TABLE)));
-    assert!(!is_unlinked_provider(&record_not_found("other_table")));
-    assert!(!is_unlinked_provider(&Error::ProviderRepositoryIdentityChanged {
-        full_path: String::new()
-    }));
+fn linked_provider_is_silent_when_unlinked_and_warns_when_the_linked_account_is_disconnected() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let unlinked = common::repository();
+    let unlinked_data = tempfile::tempdir().unwrap();
+    let (provider_found, warnings) =
+        linked_provider_warnings(unlinked_data.path(), &unlinked.path, &runtime);
+    assert!(!provider_found);
+    assert!(warnings.is_empty());
+
+    let linked = common::repository();
+    linked.repo.remote(BIND_LAND_REMOTE, "https://github.com/group/project.git").unwrap();
+    let linked_data = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(linked_data.path()).unwrap();
+    let registered = runtime
+        .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").unwrap(),
+            origin: "https://github.com:443".to_owned(),
+            remote_account_id: "1".to_owned(),
+            credential_reference:
+                store::CredentialReference::parse("keychain:github.com/one").unwrap(),
+            login: Some("fixture".to_owned()),
+            remote_repository_id: "42".to_owned(),
+            display_name: "group/project".to_owned(),
+            full_path: "group/project".to_owned(),
+        }))
+        .unwrap();
+    runtime
+        .block_on(gitvane_core::repository_provider_links::persist_forward_link(
+            &sql,
+            linked.path.to_str().unwrap().to_owned(),
+            registered.repository,
+            shared_types::LinkedProviderRepository {
+                provider_account_id: registered.account.id.as_str().to_owned(),
+                host: "github.com".to_owned(),
+                full_path: "group/project".to_owned(),
+            },
+        ))
+        .unwrap();
+    drop(sql);
+    let (provider_found, warnings) =
+        linked_provider_warnings(linked_data.path(), &linked.path, &runtime);
+    assert!(!provider_found);
+    assert_eq!(warnings.len(), 1);
 }
 
 #[test]

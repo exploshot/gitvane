@@ -16,6 +16,7 @@ use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 
+use crate::cli_provider::LinkedAccountLookup;
 use crate::conflict_agent;
 use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
@@ -677,21 +678,43 @@ pub async fn reparent_onto_upstream(
         .await
 }
 
+async fn linked_account_lookup(
+    session: &DashboardSession,
+    path: PathBuf,
+) -> Result<LinkedAccountLookup> {
+    let sql = session.store();
+    let common = session.stack_identity(&path)?;
+    let found = session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            stack_submission_session::find_linked_account_blocking(&sql, &canonical, &common)
+        })
+        .await?;
+    Ok(found.lookup)
+}
+
 pub(crate) async fn submission_provider(
     session: &DashboardSession,
     path: PathBuf,
     warnings: CredentialWarningSink,
 ) -> Result<Arc<dyn SubmissionProvider>> {
-    let store = session.store();
-    let sql = Arc::clone(&store);
-    let common = session.stack_identity(&path)?;
-    let resolved = session
-        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            context.checkpoint()?;
-            stack_submission_session::resolve_linked_account_blocking(&sql, &canonical, &common)
-        })
-        .await?;
-    LinkedSubmissionProvider::open(resolved.linked, &store, None, warnings).await
+    let linked = linked_account_lookup(session, path).await?.into_linked()?;
+    LinkedSubmissionProvider::open(linked, &session.store(), None, warnings).await
+}
+
+pub(crate) async fn find_submission_provider(
+    session: &DashboardSession,
+    path: PathBuf,
+    warnings: CredentialWarningSink,
+) -> Result<Option<Arc<dyn SubmissionProvider>>> {
+    match linked_account_lookup(session, path).await? {
+        LinkedAccountLookup::Linked(linked) => Ok(Some(
+            LinkedSubmissionProvider::open(linked, &session.store(), None, warnings).await?,
+        )),
+        LinkedAccountLookup::NoProviderAccount | LinkedAccountLookup::NoRepositoryBinding => {
+            Ok(None)
+        }
+    }
 }
 
 pub async fn preview_submission(

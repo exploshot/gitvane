@@ -2,19 +2,20 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, Entity, Pixels, Role, SharedString, Stateful, Window, div, px, rgb,
+    AnyElement, App, Div, Entity, Pixels, Role, ScrollHandle, SharedString, Stateful, Window, div,
+    px, rgb,
 };
 
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    BadgeTone, badge, input_field, muted_text, named, press_if, pressable, scroll_column,
+    BadgeTone, badge, input_field, muted_text, named, press_if, pressable, scrollbar_frame,
     section_title,
 };
 use crate::copy;
 use crate::element_ids::{
     PALETTE_BODY_ID, PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR,
-    PALETTE_LIST_ID, PALETTE_SECTION_ID, PALETTE_SELECTOR, palette_row_selector,
+    PALETTE_LIST_ID, PALETTE_SELECTOR, palette_row_selector,
 };
 use crate::model::{CommandPalette, PaletteEntry, PaletteTarget};
 use crate::molecules::{disabled_reason, empty_state};
@@ -79,24 +80,22 @@ fn palette_rows(
     let mut offset = 0;
     entries
         .chunk_by(|left, right| left.section == right.section)
-        .enumerate()
-        .map(|(position, group)| {
+        .flat_map(|group| {
             let first = offset;
             offset += group.len();
-            let section = group[0].section;
-            let rows = group.iter().enumerate().map(|(within, entry)| {
+            let rows = group.iter().enumerate().map(move |(within, entry)| {
                 palette_row(entry, active == Some(first + within), on_pick).into_any_element()
             });
-            named(
-                div().id((PALETTE_SECTION_ID, position)).flex().flex_col().gap_2(),
-                Role::Group,
-                section,
-            )
-            .child(section_title(section))
-            .children(rows)
-            .into_any_element()
+            std::iter::once(section_title(group[0].section).into_any_element()).chain(rows)
         })
         .collect()
+}
+
+pub fn palette_child_index(entries: &[PaletteEntry], active: usize) -> Option<usize> {
+    let through = entries.get(..=active)?;
+    let groups = through.chunk_by(|left, right| left.section == right.section);
+    let (count, last) = groups.fold((0, 0), |(count, _), group| (count + 1, group.len()));
+    Some(active + count - usize::from(last == 1))
 }
 
 pub fn command_palette(
@@ -104,6 +103,7 @@ pub fn command_palette(
     palette: &CommandPalette,
     filter: &Entity<InputState>,
     max_height: Pixels,
+    scroll: &ScrollHandle,
     on_pick: &PickHandler,
 ) -> Stateful<Div> {
     let active = palette.active(entries.len());
@@ -130,7 +130,9 @@ pub fn command_palette(
         )))
         .children(empty)
         .children((!entries.is_empty()).then(|| {
-            scroll_column(PALETTE_BODY_ID).child(
+            scrollbar_frame(
+                PALETTE_BODY_ID,
+                scroll,
                 div()
                     .id(PALETTE_LIST_ID)
                     .role(Role::ListBox)

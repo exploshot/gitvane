@@ -8,8 +8,8 @@ use gitvane_core::remote_repository_events::RepositoryEvents;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Entity, EntityId, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Render, SharedString, Subscription, WeakEntity,
-    Window, deferred, div, px, rgb,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Render, ScrollHandle, SharedString, Subscription,
+    WeakEntity, Window, deferred, div, px, rgb,
 };
 use providers::avatar::AvatarFetcher;
 
@@ -240,6 +240,7 @@ pub struct AppShell {
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     palette: CommandPalette,
+    palette_scroll: ScrollHandle,
     palette_input: Option<SearchInput>,
     palette_return_focus: Option<FocusHandle>,
 }
@@ -326,6 +327,7 @@ impl AppShell {
             store: None,
             backend: None,
             palette: CommandPalette::default(),
+            palette_scroll: ScrollHandle::new(),
             palette_input: None,
             palette_return_focus: None,
         }
@@ -2281,10 +2283,12 @@ impl AppShell {
             let input =
                 SearchInput::new(copy::PALETTE_PLACEHOLDER, window, cx, |shell, query, _, cx| {
                     shell.palette.set_query(query);
+                    shell.reveal_palette_selection(cx);
                     cx.notify();
                 });
             input.focus(window, cx);
             self.palette_input = Some(input);
+            self.reveal_palette_selection(cx);
         } else {
             self.palette_input = None;
             match self.palette_return_focus.take() {
@@ -2396,7 +2400,19 @@ impl AppShell {
     fn step_palette(&mut self, step: PaletteStep, cx: &mut Context<Self>) {
         let count = self.palette_entries(cx).len();
         self.palette.step(step, count);
+        self.reveal_palette_selection(cx);
         cx.notify();
+    }
+
+    fn reveal_palette_selection(&self, cx: &App) {
+        let entries = self.palette_entries(cx);
+        let child = self
+            .palette
+            .active(entries.len())
+            .and_then(|active| palette_child_index(&entries, active));
+        if let Some(child) = child {
+            self.palette_scroll.scroll_to_item(child);
+        }
     }
 
     fn palette_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2649,6 +2665,7 @@ impl Render for AppShell {
                         &self.palette,
                         input.state(),
                         window.viewport_size().height * theme::OVERLAY_MAX_HEIGHT_FRACTION,
+                        &self.palette_scroll,
                         &on_pick,
                     ),
                     cx.listener(|this, _: &MouseDownEvent, window, cx| {

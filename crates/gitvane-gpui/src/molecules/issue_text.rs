@@ -3,13 +3,24 @@ use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::{
-    App, ElementId, HighlightStyle, InteractiveText, Pixels, Point, SharedString, StyledText, rgb,
+    App, ElementId, HighlightStyle, InteractiveText, Pixels, Point, SharedString, StyledText,
+    Window, rgb,
 };
 
 use crate::model::issue_ranges;
 use crate::theme;
 
-pub type IssueOpen = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum IssueClick {
+    Card,
+    Navigate,
+}
+
+pub fn issue_click(window: &Window, cx: &App) -> IssueClick {
+    if window.modifiers().secondary(cx) { IssueClick::Navigate } else { IssueClick::Card }
+}
+
+pub type IssueOpen = Rc<dyn Fn(&str, IssueClick, Point<Pixels>, &mut App)>;
 pub type IssueHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
 
 pub fn issue_text(text: impl Into<SharedString>, binding: ReferenceBinding) -> StyledText {
@@ -47,7 +58,7 @@ pub fn issue_links(
                 return;
             };
             cx.stop_propagation();
-            on_open(key, window.mouse_position(), cx)
+            on_open(key, issue_click(window, cx), window.mouse_position(), cx)
         })
         .on_hover(move |character, _, window, cx| {
             let next =

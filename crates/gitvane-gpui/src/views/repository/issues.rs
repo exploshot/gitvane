@@ -21,8 +21,8 @@ use crate::element_ids::{
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, failure_detail,
-    is_browsable, near_end,
+    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, RequestOutcome,
+    failure_detail, is_browsable, near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
@@ -231,12 +231,20 @@ impl RepositoryView {
         if !near_end(total, window.end, viewport) {
             return;
         }
-        if let Some((generation, cursor)) = self.issues.begin_more() {
+        self.load_next_issue_pages(cx);
+    }
+
+    fn load_next_issue_pages(&mut self, cx: &mut Context<Self>) -> bool {
+        let tracker = self.issues.begin_more();
+        let provider = self.issues.next_provider_page();
+        let started = tracker.is_some() || provider.is_some();
+        if let Some((generation, cursor)) = tracker {
             self.load_issues(generation, cursor, cx);
         }
-        if let Some((generation, cursor)) = self.issues.next_provider_page() {
+        if let Some((generation, cursor)) = provider {
             self.load_provider_issues(generation, cursor, cx);
         }
+        started
     }
 
     pub(super) fn observe_issue_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -334,6 +342,7 @@ impl RepositoryView {
                 Ok(Some(_)) => {}
                 Ok(None) => {
                     view.issues.apply_provider(generation, None, false);
+                    view.settle_requested_issue(cx);
                 }
                 Err(error) => {
                     view.provider_read_failed(generation, copy::PROVIDER_LINK_FAILURE, &error, cx);
@@ -367,6 +376,7 @@ impl RepositoryView {
                         view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                     }
                     view.restore_issue_anchor(anchor);
+                    view.settle_requested_issue(cx);
                 }
                 Err(error) => view.provider_read_failed(
                     generation,
@@ -401,6 +411,7 @@ impl RepositoryView {
         if self.issues.apply_provider_failed(generation, is_user_cancelled(error)) {
             self.report_read_error(summary, error, cx);
         }
+        self.settle_requested_issue(cx);
     }
 
     fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
@@ -448,6 +459,7 @@ impl RepositoryView {
                     if view.issues.apply_failed(generation, is_user_cancelled(&error)) {
                         view.report_read_error(copy::ISSUES_LOAD_FAILED, &error, cx);
                     }
+                    view.settle_requested_issue(cx);
                 }
             }
         });
@@ -484,12 +496,38 @@ impl RepositoryView {
             return;
         }
         self.restore_issue_anchor(anchor);
+        self.settle_requested_issue(cx);
         let (report_stale, fresh) = self.issues.unreported(stale, failures);
         if report_stale {
             self.warn(copy::ISSUES_STALE, None, cx);
         }
         if let Some(detail) = failure_detail(&fresh, &connections) {
             self.warn(copy::ISSUES_LIST_FAILURE, Some(detail), cx);
+        }
+    }
+
+    pub(super) fn open_issue_in_list(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.dismiss_issue_cards();
+        self.show_subview(RepositorySubview::Issues, cx);
+        self.issues.request(key);
+        self.settle_requested_issue(cx);
+    }
+
+    fn settle_requested_issue(&mut self, cx: &mut Context<Self>) {
+        match self.issues.settle_request() {
+            Some(RequestOutcome::Select(index)) => {
+                self.issues_action(IssuesAction::SelectIssue(index), cx)
+            }
+            Some(RequestOutcome::Missing(key)) => self.warn(copy::ISSUE_NOT_IN_LIST, Some(key), cx),
+            Some(RequestOutcome::Paging) => {
+                if !self.load_next_issue_pages(cx)
+                    && let Some(key) = self.issues.clear_request()
+                {
+                    self.warn(copy::ISSUE_NOT_IN_LIST, Some(key), cx);
+                }
+            }
+            Some(RequestOutcome::Waiting) => {}
+            None => {}
         }
     }
 

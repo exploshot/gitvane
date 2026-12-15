@@ -94,7 +94,7 @@ impl Render for Host {
             on_file: Rc::new(|_, _| {}),
             on_file_context: Rc::new(|_, _, _| {}),
             on_intent: Rc::new(|_, _| {}),
-            on_issue: Rc::new(|_, _, _| {}),
+            on_issue: Rc::new(|_, _, _, _| {}),
             on_issue_hover: Rc::new(|_, _, _, _| {}),
         };
         commit_detail(

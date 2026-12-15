@@ -8,7 +8,7 @@ use shared_types::TrackerIssueOutcome;
 use super::RepositoryView;
 use crate::copy;
 use crate::model::{CardView, PillCardBody};
-use crate::molecules::{SourcePick, SourcePicker};
+use crate::molecules::{IssueClick, SourcePick, SourcePicker};
 use crate::views::CardOpened;
 
 const ISSUE_SOURCES_EMPTY: &str = "no tracker returned an outcome for this issue";
@@ -20,18 +20,31 @@ enum IssueCardOrigin {
 }
 
 impl RepositoryView {
-    pub(super) fn open_issue_card(
+    pub(super) fn open_issue(
         &mut self,
         key: &str,
+        click: IssueClick,
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.card.dismiss();
-        self.blame_card.dismiss();
-        self.pill_card.dismiss();
+        match click {
+            IssueClick::Card => self.open_issue_card(key, pointer, cx),
+            IssueClick::Navigate => self.open_issue_in_list(key, cx),
+        }
+    }
+
+    fn open_issue_card(&mut self, key: &str, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        self.dismiss_issue_cards();
+        self.issues.clear_request();
         self.pill_card.track_pointer(pointer);
         self.pill_card.open_pinned(key.to_owned());
         self.load_issue_card(key, IssueCardOrigin::Click, cx);
+    }
+
+    pub(super) fn dismiss_issue_cards(&mut self) {
+        self.card.dismiss();
+        self.blame_card.dismiss();
+        self.pill_card.dismiss();
     }
 
     pub(super) fn hover_pill_card(

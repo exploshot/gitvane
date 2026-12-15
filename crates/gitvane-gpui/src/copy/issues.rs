@@ -135,6 +135,7 @@ pub const ISSUE_DESCRIPTION_JOB: &str = "Loading issue description";
 pub const ISSUE_DESCRIPTION_FAILED: &str = "Could not load the issue description";
 pub const ISSUE_PILL_JOB: &str = "Loading issue";
 pub const ISSUE_PILL_FAILURE: &str = "Could not load the issue";
+pub const ISSUE_NOT_IN_LIST: &str = "The issue is not in the loaded Issues list";
 pub const ISSUE_PILL_NOT_FOUND: &str = "The issue was not found in the tracker";
 pub const ISSUE_PILL_SIGN_IN: &str = "Sign in to the issue tracker to preview this issue";
 pub const ISSUE_PILL_UNAVAILABLE: &str = "The issue tracker could not be reached";

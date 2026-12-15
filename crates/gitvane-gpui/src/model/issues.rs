@@ -365,8 +365,19 @@ impl ProviderEntry {
     }
 }
 
+const REQUEST_PAGE_CAP: usize = 10;
+
+pub enum RequestOutcome {
+    Waiting,
+    Paging,
+    Select(usize),
+    Missing(String),
+}
+
 #[derive(Debug, Default)]
 pub struct IssuesModel {
+    requested: Option<String>,
+    requested_pages: usize,
     marks: BTreeMap<(String, String), i64>,
     marks_generation: u64,
     pub hide_reviewed: bool,
@@ -1085,6 +1096,40 @@ impl IssuesModel {
                 })
                 .collect(),
         )
+    }
+
+    pub fn request(&mut self, key: &str) {
+        self.requested = Some(key.to_owned());
+        self.requested_pages = 0;
+    }
+
+    pub fn clear_request(&mut self) -> Option<String> {
+        self.requested.take()
+    }
+
+    pub fn settle_request(&mut self) -> Option<RequestOutcome> {
+        let key = self.requested.clone()?;
+        let named = |issue: &TrackerIssuePreview| {
+            issue.issue_id.trim_start_matches('#').eq_ignore_ascii_case(key.trim_start_matches('#'))
+        };
+        let mut shown = self.visible().iter().position(|issue| named(issue));
+        if shown.is_none() && self.origins().any(|(issue, _)| named(issue)) {
+            self.set_draft(String::new());
+            self.hide_reviewed = false;
+            self.set_source(None);
+            shown = self.visible().iter().position(|issue| named(issue));
+        }
+        if shown.is_none() {
+            if self.tracker_paging.busy || self.provider_pending() {
+                return Some(RequestOutcome::Waiting);
+            }
+            if self.requested_pages < REQUEST_PAGE_CAP {
+                self.requested_pages += 1;
+                return Some(RequestOutcome::Paging);
+            }
+        }
+        self.requested = None;
+        Some(shown.map_or(RequestOutcome::Missing(key), RequestOutcome::Select))
     }
 
     pub fn target(&self, index: usize) -> Option<IssueTarget> {

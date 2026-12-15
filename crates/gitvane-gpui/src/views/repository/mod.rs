@@ -5027,6 +5027,7 @@ impl RepositoryView {
         }
         self.close_panels();
         self.close_subviews();
+        self.issues.clear_request();
         self.refresh_coupling(cx);
         self.dependencies_mut(DiffSlot::History).dismiss_detail();
         self.subview = subview;

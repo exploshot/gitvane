@@ -1,13 +1,13 @@
 pub mod agent_run_backend;
 pub mod atoms;
 pub mod avatar_images;
-pub mod byte_lru;
 pub mod copy;
 pub mod description_images;
 pub mod element_ids;
 pub mod flow_backend;
 pub mod instrumentation;
 pub mod jobs;
+pub mod lru;
 pub mod managed;
 pub mod messages;
 pub mod model;

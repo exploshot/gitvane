@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gitvane_core::{
     description_images::{DescriptionImage, DescriptionImageScope},
@@ -17,8 +17,8 @@ use tokio::runtime::Handle;
 
 use crate::{
     atoms::markdown_text,
-    byte_lru::ByteLru,
     copy,
+    lru::Lru,
     messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail},
     organisms::{FocusTrap, dismissable_overlay},
     runtime::run_read_on,
@@ -30,6 +30,7 @@ const VISIBLE_DESCRIPTIONS: usize = 2;
 const MAX_CACHED_IMAGES: usize = MAX_DESCRIPTION_IMAGES * VISIBLE_DESCRIPTIONS;
 const BYTES_PER_MIB: usize = 1024 * 1024;
 const CACHED_BYTE_BUDGET: usize = 192 * BYTES_PER_MIB;
+const ACTIVE_WINDOW: Duration = Duration::from_secs(10);
 const CACHE_TTL: Duration = Duration::from_secs(300);
 const REPORTED_SCOPE_LIMIT: usize = 64;
 const REPORTED_DETAIL_LIMIT: usize = 16;
@@ -239,15 +240,55 @@ struct Request {
     image: DescriptionImage,
 }
 
-struct Recent(ByteLru<Request>);
+struct Slot {
+    loaded: Instant,
+    touched: Instant,
+    bytes: usize,
+}
+
+struct Recent(Lru<Request, Slot>);
 
 impl Default for Recent {
     fn default() -> Self {
-        Self(ByteLru::new(MAX_CACHED_IMAGES, CACHED_BYTE_BUDGET, CACHE_TTL))
+        Self(Lru::new())
     }
 }
 
 impl Global for Recent {}
+
+impl Recent {
+    fn touch(&mut self, request: &Request) -> Vec<Request> {
+        let now = Instant::now();
+        let expired = match self.0.touch(request) {
+            Some(slot) if slot.loaded.elapsed() < CACHE_TTL => {
+                slot.touched = now;
+                return Vec::new();
+            }
+            Some(_) => true,
+            None => false,
+        };
+        self.0.remove(request);
+        self.0.insert(request.clone(), Slot { loaded: now, touched: now, bytes: 0 });
+        let mut evicted = self.0.trim(MAX_CACHED_IMAGES);
+        if expired {
+            evicted.push(request.clone());
+        }
+        evicted
+    }
+
+    fn record(&mut self, request: &Request, bytes: usize) -> Vec<Request> {
+        let Some(slot) = self.0.touch(request) else { return Vec::new() };
+        if slot.bytes == bytes {
+            return Vec::new();
+        }
+        slot.bytes = bytes;
+        self.0.trim_bytes(
+            CACHED_BYTE_BUDGET,
+            |slot| slot.bytes,
+            |slot| slot.touched.elapsed() < ACTIVE_WINDOW,
+        )
+    }
+}
 
 fn rendered_bytes(rendered: &RenderImage) -> usize {
     (0..rendered.frame_count()).filter_map(|frame| rendered.as_bytes(frame)).map(<[u8]>::len).sum()
@@ -288,22 +329,14 @@ impl Document {
         }
         self.images.insert(image.clone());
         let request = Request { scope: self.scope.clone(), image };
-        if cx.default_global::<Recent>().0.is_oversized(&request) {
-            return None;
-        }
-        for evicted in cx.default_global::<Recent>().0.touch(&request) {
+        for evicted in cx.default_global::<Recent>().touch(&request) {
             evict(&evicted, window, cx);
         }
         let loaded = window.use_asset::<Request>(&request, cx);
         if let Some(Ok(rendered)) = &loaded {
             let bytes = rendered_bytes(rendered);
-            let evicted = cx.default_global::<Recent>().0.record(&request, bytes);
-            let dropped_self = evicted.contains(&request);
-            for evicted in evicted {
+            for evicted in cx.default_global::<Recent>().record(&request, bytes) {
                 evict(&evicted, window, cx);
-            }
-            if dropped_self {
-                return None;
             }
         }
         loaded

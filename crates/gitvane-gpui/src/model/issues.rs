@@ -175,6 +175,9 @@ pub enum IssuesAction {
     LoadTransitions,
     ChooseTransition(usize),
     ApplyTransition,
+    OpenStatusMenu(usize),
+    PickStatus(usize),
+    CloseStatusMenu,
     PostComment,
     LinkPullRequest,
 }
@@ -185,6 +188,7 @@ impl IssuesAction {
             self,
             Self::LoadTransitions
                 | Self::ApplyTransition
+                | Self::OpenStatusMenu(_)
                 | Self::PostComment
                 | Self::LinkPullRequest
         )
@@ -393,6 +397,7 @@ pub struct IssuesModel {
     selected: Option<IssueTarget>,
     transitions: Vec<JiraTransition>,
     transition_choice: usize,
+    status_menu: bool,
     comment: String,
     pull_request_url: String,
     pull_request_title: String,
@@ -1141,8 +1146,7 @@ impl IssuesModel {
             };
         }
         self.selected = target;
-        self.transitions.clear();
-        self.transition_choice = 0;
+        self.clear_transitions();
         self.comment.clear();
         self.clear_pull_request();
         self.describe()
@@ -1150,6 +1154,7 @@ impl IssuesModel {
 
     pub fn deselect(&mut self) {
         self.selected = None;
+        self.status_menu = false;
         self.describe();
     }
 
@@ -1297,6 +1302,15 @@ impl IssuesModel {
     pub fn clear_transitions(&mut self) {
         self.transitions.clear();
         self.transition_choice = 0;
+        self.status_menu = false;
+    }
+
+    pub fn status_menu_open(&self) -> bool {
+        self.status_menu
+    }
+
+    pub fn set_status_menu(&mut self, open: bool) {
+        self.status_menu = open;
     }
 
     pub fn comment_body(&self) -> Option<String> {

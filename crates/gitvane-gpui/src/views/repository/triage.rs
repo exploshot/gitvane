@@ -729,6 +729,7 @@ impl RepositoryView {
                         issue,
                         triaged.then(|| reviewed(view, issue)),
                         pending,
+                        crate::molecules::state_pill(issue),
                     ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.triage.editor = None;

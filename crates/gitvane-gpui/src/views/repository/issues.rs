@@ -55,6 +55,7 @@ fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
 impl RepositoryView {
     pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
         if action.writes() && self.issues.write_busy() {
+            self.warn(copy::ISSUE_ACTION_BUSY, None, cx);
             return;
         }
         self.sync_issue_branches();
@@ -117,6 +118,25 @@ impl RepositoryView {
                 self.issues.chosen_transition_id().map(JiraIssueAction::Transition),
                 cx,
             ),
+            IssuesAction::OpenStatusMenu(index) => {
+                if self.issues.status_menu_open() && self.issues.selected_index() == Some(index) {
+                    self.issues.set_status_menu(false);
+                } else {
+                    self.issues_action(IssuesAction::SelectIssue(index), cx);
+                    self.issues.set_status_menu(true);
+                    self.issues_action(IssuesAction::LoadTransitions, cx);
+                }
+            }
+            IssuesAction::PickStatus(index) => {
+                self.issues.set_status_menu(false);
+                if index < self.issues.transitions().len() {
+                    self.issues.choose_transition(index);
+                    self.issues_action(IssuesAction::ApplyTransition, cx);
+                } else {
+                    self.warn(copy::REFUSAL_TARGET_CHANGED, None, cx);
+                }
+            }
+            IssuesAction::CloseStatusMenu => self.issues.set_status_menu(false),
             IssuesAction::PostComment => self.start_jira(
                 copy::JOB_COMMENTING_JIRA_ISSUE,
                 copy::JIRA_COMMENT_FAILED,
@@ -539,7 +559,10 @@ impl RepositoryView {
             view.issues.set_write_busy(false);
             match outcome {
                 Ok(value) => on_done(view, value, cx),
-                Err(error) => view.report_operation_error(failure, &error, cx),
+                Err(error) => {
+                    view.issues.set_status_menu(false);
+                    view.report_operation_error(failure, &error, cx)
+                }
             }
         });
     }
@@ -646,6 +669,7 @@ impl RepositoryView {
             sort: self.issues.sort(),
             cached: self.issues.cached_provider || self.issues.cached_tracker,
             hide_reviewed: self.issues.hide_reviewed,
+            status_menu: self.issues.status_menu_open(),
             review: rows.iter().find(|row| row.cursor).map(|row| row.reviewed == Some(true)),
             scope: self.issues.filter(),
             input,

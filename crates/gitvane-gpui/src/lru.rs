@@ -29,11 +29,14 @@ impl<K: Clone + Eq + Hash, V> Lru<K, V> {
         K: Borrow<Q>,
         Q: Eq + Hash + ?Sized,
     {
+        let (stored, (previous, _)) = self.entries.get_key_value(key)?;
+        let stored = stored.clone();
+        let previous = *previous;
         let tick = self.next_tick();
-        let (stored, entry) = self.entries.get_key_value_mut(key)?;
-        self.order.remove(&entry.0);
+        self.order.remove(&previous);
+        self.order.insert(tick, stored);
+        let entry = self.entries.get_mut(key)?;
         entry.0 = tick;
-        self.order.insert(tick, stored.clone());
         Some(&mut entry.1)
     }
 
@@ -71,10 +74,10 @@ impl<K: Clone + Eq + Hash, V> Lru<K, V> {
 
     pub fn trim(&mut self, limit: usize) -> Vec<K> {
         let mut evicted = Vec::new();
-        for _ in 0..self.entries.len().saturating_sub(limit) {
-            if let Some((key, _)) = self.pop_oldest() {
-                evicted.push(key);
-            }
+        while self.entries.len() > limit
+            && let Some((key, _)) = self.pop_oldest()
+        {
+            evicted.push(key);
         }
         evicted
     }
@@ -92,7 +95,7 @@ impl<K: Clone + Eq + Hash, V> Lru<K, V> {
             .filter_map(|key| {
                 self.entries
                     .get(key)
-                    .filter(|(_, value)| !protected(value))
+                    .filter(|(_, value)| !protected(value) && size(value) > 0)
                     .map(|(_, value)| (key.clone(), size(value)))
             })
             .collect();

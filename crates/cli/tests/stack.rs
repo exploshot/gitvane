@@ -2366,7 +2366,7 @@ fn unbound_adoption_fixture() -> (StackedFixture, String) {
         git_engine::STACK_ANCESTRY_MAX_COMMITS,
     )
     .unwrap();
-    let discovery = repository.discover_local_stacks_auto(&identity_text).unwrap();
+    let discovery = repository.discover_local_stacks(&identity_text, &trunk_branch).unwrap();
     assert_eq!(discovery.stacks.len(), 1);
     let candidate_id = discovery.stacks[0].stack().id.as_str().to_owned();
     let stacked = StackedFixture {

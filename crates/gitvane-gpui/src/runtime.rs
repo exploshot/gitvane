@@ -866,10 +866,10 @@ async fn repository_source(
         return Ok(RepositorySource::Local(path));
     }
     let remotes = session
-        .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
+        .load(path, ReadOperation::ResolveRepositoryProviderLink {})
         .await?
         .into_resolve_repository_provider_link()?;
-    Ok(RepositorySource::Remote { endpoint: path, remotes })
+    Ok(RepositorySource::Remote { remotes })
 }
 
 async fn linked_connection(
@@ -3511,7 +3511,7 @@ impl RepositoryRuntime {
         let source = self.dependencies.clone();
         run_read_on(&self.handle, async move {
             let remotes = session
-                .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
+                .load(path, ReadOperation::ResolveRepositoryProviderLink {})
                 .await?
                 .into_resolve_repository_provider_link()?;
             let provider_kind = match source {

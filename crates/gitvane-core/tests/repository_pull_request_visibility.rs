@@ -33,7 +33,6 @@ use store::{
 };
 
 const NULL_DEVICE: &str = "/dev/null";
-const REMOTE_ENDPOINT: &str = "remote://host/srv/widgets";
 const REMOTE_NAME: &str = "origin";
 const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
 const API_ORIGIN: &str = "https://api.github.com";
@@ -351,7 +350,6 @@ async fn a_remote_endpoint_resolves_its_provider_repository_from_the_daemon_remo
     let loaded = load_repository_pull_requests(
         &fixture.environment,
         RepositorySource::Remote {
-            endpoint: REMOTE_ENDPOINT.into(),
             remotes: vec![shared_types::RemoteEntry {
                 name: REMOTE_NAME.to_owned(),
                 sanitized_url: REMOTE_URL.to_owned(),

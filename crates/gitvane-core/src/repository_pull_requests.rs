@@ -352,7 +352,7 @@ struct Discovery {
 #[derive(Debug, Clone)]
 pub enum RepositorySource {
     Local(PathBuf),
-    Remote { endpoint: PathBuf, remotes: Vec<git_engine::RemoteEntry> },
+    Remote { remotes: Vec<git_engine::RemoteEntry> },
 }
 
 impl From<PathBuf> for RepositorySource {
@@ -372,7 +372,7 @@ impl RepositorySource {
     async fn forward_link(&self, store: &store::SqlStore) -> Result<ForwardRepositoryLinkOutcome> {
         match self {
             Self::Local(path) => resolve_forward_link(store, link_discovery(path).await?).await,
-            Self::Remote { remotes, .. } => resolve_remote_forward_link(store, remotes).await,
+            Self::Remote { remotes } => resolve_remote_forward_link(store, remotes).await,
         }
     }
 }

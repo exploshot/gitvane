@@ -102,14 +102,23 @@ $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
 override GATED_TARGETS := install-cli build-cli fmt lint test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
+override LEASE_WRAP := $(and $(filter $(GATED_TARGETS),$(MAKECMDGOALS)),$(strip $(shell python3 $(GATE_SCRIPT) precommand --label lease-config --sentinel __INVALID_DAGGER_VAR__ --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 $(GATE_SCRIPT) lease-enabled)))
+ifneq ($(filter __INVALID_DAGGER_VAR__,$(LEASE_WRAP)),)
+$(error Invalid broker lease settings)
+endif
 override GATE_WRAP :=
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
-ifneq ($(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held),held)
+ifneq ($(if $(LEASE_WRAP),held,$(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held)),held)
 override GATE_WRAP := 1
 endif
 endif
 
-ifeq ($(GATE_WRAP),1)
+ifeq ($(LEASE_WRAP),yes)
+.PHONY: $(MAKECMDGOALS) lease-wrapped
+$(MAKECMDGOALS): lease-wrapped
+lease-wrapped:
+	@python3 $(GATE_SCRIPT) lease-exec --goal "$(MAKECMDGOALS)"
+else ifeq ($(GATE_WRAP),1)
 .PHONY: $(MAKECMDGOALS) gate-wrapped
 $(MAKECMDGOALS): gate-wrapped
 gate-wrapped:

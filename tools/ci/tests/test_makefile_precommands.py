@@ -371,7 +371,9 @@ def scan_rendered(rendered, target, line, invocations, variables, inherited,
                 ['tools/ci/gate.py', 'lane'], ['tools/ci/gate.py', 'run'],
                 ['tools/ci/gate.py', 'verify'],
                 ['tools/ci/gate.py', 'locked-shell'],
-                ['$(GATE_SCRIPT)', 'locked-shell']):
+                ['$(GATE_SCRIPT)', 'locked-shell'],
+                ['tools/ci/gate.py', 'lease-exec'],
+                ['$(GATE_SCRIPT)', 'lease-exec']):
             start = False
             position += 1
             continue

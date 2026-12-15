@@ -78,6 +78,15 @@ FAST_GATE_LOG = '.gate.fast.log'
 FAST_GATE_STAMP = '.gate.fast.sha'
 ENV_FILES = ('.env.dagger', '.env.dagger.local')
 ENV_READER = ROOT / 'tools/ci/read_dagger_var.py'
+LEASE_CLIENT = ROOT / 'ci/dagger-lease/dagger-lease'
+LEASE_UNAVAILABLE_STATUS = 75
+LEASE_REPOSITORY = 'NGG'
+LEASE_ACTIVE_VARIABLE = 'DAGGER_LEASE_ACTIVE'
+LEASE_CONFIG_DIRECTORY = Path('.config/dagger-broker')
+LEASE_URL_FILE_NAME = 'url'
+LEASE_TOKEN_FILE_NAME = 'token'
+LEASE_UNSAFE_JOB_CHARACTERS = re.compile(r'[^a-z0-9]+')
+LEASE_FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 FLAKE = ROOT / 'flake.nix'
 ENGINE_VERSION = re.compile(r'^\s*daggerVersion = "([^"]+)";\s*$', re.MULTILINE)
 PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE)
@@ -266,17 +275,94 @@ def dagger_variable(name):
     return value
 
 
+def settings_available():
+    return (ROOT / '.git').exists() or any((ROOT / name).exists() for name in ENV_FILES)
+
+
+def lease_setting(name, environment):
+    return environment.get(name) or (dagger_variable(name) if settings_available() else '')
+
+
+def lease_url(environment, config_directory):
+    url = lease_setting('DAGGER_BROKER_URL', environment)
+    if url:
+        return url
+    explicit = lease_setting('DAGGER_BROKER_URL_FILE', environment)
+    path = Path(explicit) if explicit else config_directory / LEASE_URL_FILE_NAME
+    if not explicit and not path.is_file():
+        return ''
+    try:
+        return path.read_text().strip()
+    except (OSError, UnicodeError) as error:
+        raise ValueError('Cannot read the broker URL file') from error
+
+
+def lease_config(environment=None, home=None):
+    environment = os.environ if environment is None else environment
+    config_directory = (Path.home() if home is None else home) / LEASE_CONFIG_DIRECTORY
+    token_file = lease_setting('DAGGER_BROKER_TOKEN_FILE', environment)
+    default_token = config_directory / LEASE_TOKEN_FILE_NAME
+    if not token_file and default_token.is_file():
+        token_file = str(default_token)
+    url = lease_url(environment, config_directory)
+    return (url, token_file) if url and token_file else None
+
+
+def lease_enabled(args):
+    try:
+        enabled = LEASE_ACTIVE_VARIABLE not in os.environ and lease_config() is not None
+    except ValueError as error:
+        print(f'gate-lease: {error}', file=sys.stderr)
+        return 1
+    print('yes' if enabled else '')
+    return 0
+
+
+def lease_job_id(goal):
+    return f'desk-{os.getpid()}-{LEASE_UNSAFE_JOB_CHARACTERS.sub("-", goal.lower()).strip("-")}'
+
+
+def lease_exec(args):
+    try:
+        config = lease_config()
+    except ValueError as error:
+        print(f'gate-lease: {error}', file=sys.stderr)
+        return 1
+    if config is None:
+        print('gate-lease: broker is not configured', file=sys.stderr)
+        return 1
+    url, token_file = config
+    environment = os.environ.copy()
+    environment['DAGGER_BROKER_URL'] = url
+    environment['DAGGER_BROKER_TOKEN_FILE'] = token_file
+    environment[LEASE_ACTIVE_VARIABLE] = '1'
+    process = subprocess.Popen(
+        [sys.executable, str(LEASE_CLIENT), '--require', '--repo', LEASE_REPOSITORY,
+         '--job-id', lease_job_id(args.goal), '--', 'make', '--no-print-directory',
+         *args.goal.split()], env=environment)
+    previous = {signum: signal.signal(signum, lambda signum, _frame: process.send_signal(signum))
+                for signum in LEASE_FORWARDED_SIGNALS}
+    try:
+        status = process.wait()
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    if status == LEASE_UNAVAILABLE_STATUS:
+        print(f'gate-lease: no engine leased for {args.goal}; unverified, not retrying',
+              file=sys.stderr)
+    return status
+
+
 def routed_engine(args):
     environment = os.environ
     engine = args.engine or environment.get('_EXPERIMENTAL_DAGGER_RUNNER_HOST')
     optional_empty = environment.get('DAGGER_ENGINE_OPTIONAL') == 'yes' and not engine
-    settings_available = (ROOT / '.git').exists() or any((ROOT / name).exists() for name in ENV_FILES)
-    if not engine and settings_available and not optional_empty:
+    if not engine and settings_available() and not optional_empty:
         engine = dagger_variable('_EXPERIMENTAL_DAGGER_RUNNER_HOST')
     docker_host = args.docker_host
     if not args.engine and not docker_host:
         docker_host = environment.get('DOCKER_HOST')
-        if not docker_host and settings_available:
+        if not docker_host and settings_available():
             docker_host = dagger_variable('DOCKER_HOST')
     if not engine and not optional_empty:
         version = ENGINE_VERSION.search(FLAKE.read_text())
@@ -1605,6 +1691,9 @@ def main():
     check.add_argument('--engine', required=True)
     check.add_argument('--docker-host', default='')
     check.add_argument('--log', required=True)
+    commands.add_parser('lease-enabled')
+    leased = commands.add_parser('lease-exec')
+    leased.add_argument('--goal', required=True)
     path = commands.add_parser('lock-path')
     path.add_argument('--engine', required=True)
     path.add_argument('--docker-host', default='')
@@ -1664,7 +1753,8 @@ def main():
     if args.action == 'run':
         args.nested_gate = nests_lane(args.command)
     return {'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
-            'release': release, 'lock-path': lock_path, 'locked-shell': locked_shell,
+            'release': release, 'lease-enabled': lease_enabled, 'lease-exec': lease_exec,
+            'lock-path': lock_path, 'locked-shell': locked_shell,
             'lock-held': lock_held, 'session-exec': session_exec, 'run': run,
             'verify': verify, 'lane': lane}[args.action](args)
 

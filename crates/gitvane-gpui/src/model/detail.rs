@@ -40,7 +40,7 @@ fn is_trailer(line: &str) -> bool {
     })
 }
 
-fn with_trailer_breaks(body: &str) -> String {
+pub fn with_trailer_breaks(body: &str) -> String {
     let lines: Vec<&str> = body.lines().collect();
     let start = lines.iter().rposition(|line| line.trim().is_empty()).map_or(0, |at| at + 1);
     let trailers = start < lines.len() && lines[start..].iter().all(|line| is_trailer(line));

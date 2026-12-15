@@ -1,6 +1,7 @@
 use gitvane_gpui::model::with_trailer_breaks;
 
-const SOURCE: &str = "Route the health check\nthrough the proxy.\n\nSigned-off-by: A\nReviewed-by: B";
+const SOURCE: &str =
+    "Route the health check\nthrough the proxy.\n\nSigned-off-by: A\nReviewed-by: B";
 const EXPECTED: &str =
     "Route the health check\nthrough the proxy.\n\nSigned-off-by: A\\\nReviewed-by: B";
 

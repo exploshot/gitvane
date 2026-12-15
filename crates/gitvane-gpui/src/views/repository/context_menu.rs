@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, Point,
-    SharedString, Size, WeakEntity, Window, px,
+    SharedString, Size, WeakEntity, Window,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
@@ -725,7 +725,6 @@ impl RepositoryView {
             }
             ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
             ContextEffect::Issue(target, action) => self.act_on_issue(&target, action, cx),
-            ContextEffect::Saved(_) => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
             ContextEffect::Surface(surface) => self.open_surface(surface, cx),
             ContextEffect::Management(action) => self.management_action(action, cx),
             ContextEffect::FetchRemote(name) => self.fetch_remotes(vec![name], cx),
@@ -837,10 +836,9 @@ impl RepositoryView {
             field => Some(context_menu(
                 &ContextMenuView {
                     items: &items,
-                    picker: self.context.picker(),
+                    menu: &self.context,
                     position: self.context_position,
-                    max_height: window.viewport_size().height - px(theme::SPACE_12_PX * 2.0),
-                    highlight: self.context.highlight(),
+                    window,
                     focus: &self.context_focus,
                 },
                 field,

@@ -691,7 +691,6 @@ pub enum ContextEffect {
     Management(ManagementAction),
     FetchRemote(String),
     RemoveRemote(usize),
-    Saved(SavedAction),
     ToggleSection(RefSectionKind),
 }
 
@@ -1167,15 +1166,6 @@ fn effect_on_mainline(
             Ok(ContextEffect::Copy(branch.name.clone()))
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
-        (
-            ContextTarget::Saved(kind, row),
-            C::SavedEdit | C::SavedMoveUp | C::SavedMoveDown | C::SavedDelete,
-        ) => Ok(ContextEffect::Saved(match command {
-            C::SavedEdit => SavedAction::Edit(row.id.clone()),
-            C::SavedMoveUp => SavedAction::MoveView(row.id.clone(), ViewMove::Up),
-            C::SavedMoveDown => SavedAction::MoveView(row.id.clone(), ViewMove::Down),
-            _ => SavedAction::AskDelete(*kind, row.id.clone()),
-        })),
         (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
         (ContextTarget::Issue(target), C::OpenIssue) => {
             Ok(ContextEffect::Issue(target.clone(), IssuesAction::OpenIssue))
@@ -1796,6 +1786,22 @@ impl ContextMenu {
         let outcome = effect(&open.target, command, head)?;
         self.close();
         Ok(Some(outcome))
+    }
+
+    pub fn take_saved(&mut self, command: ContextCommand) -> Option<SavedAction> {
+        let ContextTarget::Saved(kind, row) = self.target()? else {
+            return None;
+        };
+        let id = row.id.clone();
+        let action = match command {
+            C::SavedEdit => SavedAction::Edit(id),
+            C::SavedMoveUp => SavedAction::MoveView(id, ViewMove::Up),
+            C::SavedMoveDown => SavedAction::MoveView(id, ViewMove::Down),
+            C::SavedDelete => SavedAction::AskDelete(*kind, id),
+            _ => return None,
+        };
+        self.close();
+        Some(action)
     }
 
     pub fn choose_mainline(&mut self, parent: u32) -> Result<(), OperationRefusal> {

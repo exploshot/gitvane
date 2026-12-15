@@ -13,7 +13,7 @@ use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollHandle, WeakEntity, Window, div,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
@@ -34,13 +34,13 @@ use crate::messages::{
     failure_detail,
 };
 use crate::model::{
-    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextMenu, ConversationComment,
-    EscapeStep, LocalPullRequestGroup, MergeShortcutKind, MultiplanAction, MultiplanChoice,
-    MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListQuery, PrListSort,
-    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
-    PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice, PullRequestRowView,
-    PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
-    RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
+    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ContextMenu,
+    ConversationComment, EscapeStep, LocalPullRequestGroup, MergeShortcutKind, MultiplanAction,
+    MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListQuery,
+    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
+    PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
+    Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items,
     cursor_target, escape_step, filter_chips, has_review_targets, is_browsable,
     local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
@@ -142,6 +142,7 @@ pub struct PullRequestPanel {
     inbox_filter: PrInboxFilter,
     saved: SavedPullRequests,
     saved_menu: ContextMenu,
+    saved_menu_items: Vec<(ContextItem, Option<SharedString>)>,
     saved_menu_position: Point<Pixels>,
     saved_menu_focus: FocusHandle,
     saved_menu_focus_pending: bool,
@@ -203,6 +204,7 @@ impl PullRequestPanel {
             inbox_filter: dashboard_default_filter(),
             saved: SavedPullRequests::default(),
             saved_menu: ContextMenu::default(),
+            saved_menu_items: Vec::new(),
             saved_menu_position: Point::default(),
             saved_menu_focus: cx.focus_handle(),
             saved_menu_focus_pending: false,

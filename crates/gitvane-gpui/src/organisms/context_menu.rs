@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, Div, FocusHandle, Pixels, Point, SharedString, anchored, deferred, div, px,
+    Anchor, AnyElement, Div, FocusHandle, Pixels, Point, SharedString, Window, anchored, deferred,
+    div, px,
 };
 
 use crate::atoms::{
@@ -15,7 +16,9 @@ use crate::element_ids::{
     CONTEXT_PROMPT_CANCEL_ID, CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_DOWN, KEY_END,
     KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_UP, context_item_id, context_mainline_id,
 };
-use crate::model::{ContextAction, ContextItem, HighlightStep, ManagementConfirmation, Picker};
+use crate::model::{
+    ContextAction, ContextItem, ContextMenu, HighlightStep, ManagementConfirmation, Picker,
+};
 use crate::molecules::{menu_highlight, menu_row, menu_separator, reason_menu_row};
 use crate::organisms::{FocusTrap, discard_confirmation, modal_frame};
 use crate::shortcuts::{CancelDialog, DIALOG_CONTEXT};
@@ -26,11 +29,16 @@ pub type ContextHandler = ActionHandler<ContextAction>;
 
 pub struct ContextMenuView<'a> {
     pub items: &'a [(ContextItem, Option<SharedString>)],
-    pub picker: Option<Picker<'a>>,
+    pub menu: &'a ContextMenu,
     pub position: Point<Pixels>,
-    pub max_height: Pixels,
-    pub highlight: Option<usize>,
+    pub window: &'a Window,
     pub focus: &'a FocusHandle,
+}
+
+impl ContextMenuView<'_> {
+    fn max_height(&self) -> Pixels {
+        self.window.viewport_size().height - px(theme::SPACE_12_PX * 2.0)
+    }
 }
 
 struct PickerEntry {
@@ -70,8 +78,8 @@ fn picker_entries(picker: Picker) -> (&'static str, Vec<PickerEntry>) {
 }
 
 fn highlighted_action(props: &ContextMenuView) -> Option<ContextAction> {
-    let index = props.highlight?;
-    match props.picker {
+    let index = props.menu.highlight()?;
+    match props.menu.picker() {
         Some(picker) => picker_entries(picker).1.get(index).map(|entry| entry.action),
         None => props
             .items
@@ -105,7 +113,7 @@ fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
             item.command.danger(),
             action_click(on_action, ContextAction::Activate(item.command)),
         );
-        let row = menu_highlight(row, props.highlight == Some(index));
+        let row = menu_highlight(row, props.menu.highlight() == Some(index));
         separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
     }))
 }
@@ -161,9 +169,9 @@ pub fn context_menu(
     let navigable = prompt_field.is_none();
     let enter = highlighted_action(props);
     let keyed = Rc::clone(on_action);
-    let body = match (prompt_field, props.picker) {
+    let body = match (prompt_field, props.menu.picker()) {
         (Some(field), _) => prompt(field, on_action),
-        (None, Some(picker)) => picker_rows(picker, props.highlight, on_action),
+        (None, Some(picker)) => picker_rows(picker, props.menu.highlight(), on_action),
         (None, None) => rows(props, on_action),
     };
     deferred(
@@ -183,7 +191,10 @@ pub fn context_menu(
                     })
                 })
                 .child(
-                    div().max_h(props.max_height).scroll_y_fit(CONTEXT_MENU_SCROLL_ID).child(body),
+                    div()
+                        .max_h(props.max_height())
+                        .scroll_y_fit(CONTEXT_MENU_SCROLL_ID)
+                        .child(body),
                 ),
         ),
     )

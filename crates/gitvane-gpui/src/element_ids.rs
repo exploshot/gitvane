@@ -2204,6 +2204,7 @@ pub const PR_ACTION_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 pub const REPO_PR_DETAIL_EMPTY_SELECTOR: &str = "repo-pr-detail-empty";
 pub const REPO_PR_DETAIL_SPLIT_HANDLE_ID: &str = "repo-pr-detail-split-handle";
+pub const REPO_PR_OPEN_REVIEW_ID: &str = "repo-pr-open-review";
 pub const REPO_PR_ASIDE_SELECTOR: &str = "repo-pr-aside";
 pub const REPO_PR_DETAIL_ID: &str = "repo-pr-detail";
 pub const REPO_PR_CONVERSATION_COMMENT_PREFIX: &str = "repo-pr-conversation-comment-";

@@ -534,15 +534,44 @@ fn refresh_reloads_the_panel_without_dropping_the_selection() {
 }
 
 #[test]
-fn an_unimportable_stack_notice_yields_no_attention_entry() {
+fn import_offers_yield_no_attention_entry() {
     use gitvane_core::remote_stacks::RemoteStackReadout;
     use gitvane_core::stack_panel::{StackImportOffer, StackPanelData};
     use gitvane_gpui::model::StackModel;
     use shared_types::{
-        ForeignStackTool, StackDiscoveryState, StackForeignSnapshot, StackImportPreview,
-        StackListing,
+        ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackDiscoveryState, StackForeignSnapshot,
+        StackId, StackImportPreview, StackListing, StackProvenance,
     };
 
+    let offer = |stacks: Vec<Stack>| StackImportOffer {
+        tool: ForeignStackTool::GhStack,
+        preview: StackImportPreview {
+            snapshot: StackForeignSnapshot {
+                tool: ForeignStackTool::GhStack,
+                location: String::new(),
+                detected_format: String::new(),
+                detected_version: String::new(),
+                digest: String::new(),
+            },
+            stacks,
+            unimportable: Vec::new(),
+            membership_choices: Vec::new(),
+            binding_hints: Vec::new(),
+            frozen_branches: Vec::new(),
+        },
+    };
+    let importable = Stack {
+        id: StackId::new(String::from("stack")),
+        repository_identity: String::new(),
+        trunk_branch: String::from("main"),
+        display_name: None,
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+    };
     let mut model = StackModel::default();
     model.set_data(
         StackPanelData {
@@ -563,22 +592,6 @@ fn an_unimportable_stack_notice_yields_no_attention_entry() {
         },
         0,
     );
-    model.set_imports(vec![StackImportOffer {
-        tool: ForeignStackTool::GhStack,
-        preview: StackImportPreview {
-            snapshot: StackForeignSnapshot {
-                tool: ForeignStackTool::GhStack,
-                location: String::new(),
-                detected_format: String::new(),
-                detected_version: String::new(),
-                digest: String::new(),
-            },
-            stacks: Vec::new(),
-            unimportable: Vec::new(),
-            membership_choices: Vec::new(),
-            binding_hints: Vec::new(),
-            frozen_branches: Vec::new(),
-        },
-    }]);
+    model.set_imports(vec![offer(Vec::new()), offer(vec![importable])]);
     assert!(model.attention().is_empty());
 }

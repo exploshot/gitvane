@@ -6,11 +6,9 @@ use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent};
 use gitvane_core::remote_stacks::RemoteStackGap;
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
-use super::operations::push_note;
 use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
-use crate::jobs::{JobAction, JobOutcome};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -101,18 +99,8 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            StackAction::ReviewImport(index) => {
-                if let Err(refusal) = self.stack.review_import(index) {
-                    self.refuse_management(refusal.line(), cx);
-                }
-            }
             StackAction::ToggleMembership(position) => {
                 if let Err(refusal) = self.stack.toggle_membership(position) {
-                    self.refuse_management(refusal.line(), cx);
-                }
-            }
-            StackAction::DismissImport(index) => {
-                if let Err(refusal) = self.stack.dismiss_import(index) {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
@@ -211,73 +199,34 @@ impl RepositoryView {
                 self.reveal_stack_history(index, Some(commit), cx);
             }
         }
-        self.sync_stack_jobs(cx);
+        self.announce_stack_attention(cx);
         cx.notify();
     }
 
-    pub(super) fn finish_stack_jobs_on_release(&self, cx: &mut Context<Self>) {
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        cx.on_release(move |view, cx| {
-            for (id, _) in &view.stack_jobs {
-                if let Err(error) =
-                    jobs.update(cx, |jobs, cx| jobs.finish(*id, JobOutcome::Cancelled, cx))
-                {
-                    push_note(&messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn sync_stack_jobs(&mut self, cx: &mut Context<Self>) {
+    fn announce_stack_attention(&mut self, cx: &mut Context<Self>) {
         let wanted = self.stack.attention();
-        let (kept, ended): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stack_jobs)
-            .into_iter()
-            .partition(|(_, tracked)| wanted.iter().any(|entry| entry.kind == tracked.kind));
-        for (id, _) in ended {
-            self.settle_stack_job(id, JobOutcome::Finished, cx);
-        }
-        self.stack_jobs = kept;
+        self.announced_stack_attention
+            .retain(|announced| wanted.iter().any(|entry| entry.kind == announced.kind));
         for attention in wanted {
-            let tracked =
-                self.stack_jobs.iter().position(|(_, tracked)| tracked.kind == attention.kind);
-            let label = match attention.entry.detail.is_empty() {
+            let announced = self.announced_stack_attention.iter().any(|announced| {
+                announced.kind == attention.kind && announced.entry.label == attention.entry.label
+            });
+            if announced {
+                continue;
+            }
+            let summary = match attention.entry.detail.is_empty() {
                 true => attention.entry.label.clone(),
                 false => [attention.entry.label.as_str(), attention.entry.detail.as_str()]
                     .join(copy::STACK_DETAIL_SEPARATOR),
             };
-            let actions: Vec<JobAction> = attention
-                .entry
-                .actions
-                .iter()
-                .map(|&(action, action_label)| {
-                    self.job_action(action_label, cx, move |view, cx| view.stack_action(action, cx))
-                })
-                .collect();
-            match tracked {
-                Some(index) if self.stack_jobs[index].1 == attention => {}
-                Some(index) => {
-                    let id = self.stack_jobs[index].0;
-                    if let Err(error) =
-                        self.jobs.update(cx, |jobs, cx| jobs.revise(id, label, actions, cx))
-                    {
-                        push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
-                    }
-                    self.stack_jobs[index].1 = attention;
-                }
-                None => {
-                    let id = self
-                        .jobs
-                        .update(cx, |jobs, cx| jobs.start_with_actions(label, actions, cx));
-                    self.stack_jobs.push((id, attention));
-                }
-            }
-        }
-    }
-
-    fn settle_stack_job(&self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) {
-        if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
-            push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+            let action = attention.entry.actions.first().map(|&(action, label)| {
+                self.retry_action(label, cx, move |view, cx| view.stack_action(action, cx))
+            });
+            self.messages.update(cx, |messages, cx| {
+                messages.push_severity(MessageSeverity::Info, summary, None, action, cx)
+            });
+            self.announced_stack_attention.retain(|announced| announced.kind != attention.kind);
+            self.announced_stack_attention.push(attention);
         }
     }
 
@@ -334,7 +283,7 @@ impl RepositoryView {
                         view.report_operation_error(copy::STACK_IMPORT_DETECT_FAILED, &error, cx);
                     }
                 }
-                view.sync_stack_jobs(cx);
+                view.announce_stack_attention(cx);
             },
         );
     }
@@ -394,7 +343,7 @@ impl RepositoryView {
                             view.load_stack_imports(generation, cx);
                         }
                         view.load_plan(cx);
-                        view.sync_stack_jobs(cx);
+                        view.announce_stack_attention(cx);
                         if view.stack.take_submission_preview_request() {
                             view.run_stack(view.stack.submission_plan(), cx);
                         }
@@ -511,7 +460,7 @@ impl RepositoryView {
                     }
                     if view.stack.admits(generation) {
                         view.stack.set_upstream(*check);
-                        view.sync_stack_jobs(cx);
+                        view.announce_stack_attention(cx);
                     }
                 }
                 Ok(StackOutcome::Submitted(receipt)) => {

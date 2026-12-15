@@ -412,7 +412,7 @@ pub struct RepositoryView {
     branch_review: BranchReviewModel,
     stack: StackModel,
     stack_plan: StackPlanModel,
-    stack_jobs: Vec<(u64, StackAttention)>,
+    announced_stack_attention: Vec<StackAttention>,
     issues: IssuesModel,
     triage: triage::Triage,
     issues_list_focus: FocusHandle,
@@ -620,7 +620,7 @@ impl RepositoryView {
             branch_review: BranchReviewModel::default(),
             stack: StackModel::default(),
             stack_plan: StackPlanModel::default(),
-            stack_jobs: Vec::new(),
+            announced_stack_attention: Vec::new(),
             issues: IssuesModel::default(),
             triage: triage::Triage::default(),
             issues_list_focus: cx.focus_handle(),
@@ -649,7 +649,6 @@ impl RepositoryView {
         .detach();
         view.dismiss_notices_on_release(cx);
         view.finish_operation_job_on_release(cx);
-        view.finish_stack_jobs_on_release(cx);
         view.load_workers(cx);
         view.load_host(cx);
         view.restore_pane_layout(cx);

@@ -75,11 +75,9 @@ pub enum StackAction {
     CheckoutRemote(usize),
     AdoptRemote(usize),
     Import(usize),
-    ReviewImport(usize),
     ToggleMembership(usize),
     CloseImportReview,
     OpenImport,
-    DismissImport(usize),
     OpenRename,
     OpenPlan,
     CloseForm,
@@ -508,7 +506,6 @@ pub struct StackModel {
     imports: Vec<StackImportOffer>,
     imports_detected: bool,
     import_review: Option<usize>,
-    dismissed_imports: Vec<(ForeignStackTool, String)>,
     preview: Option<StackPreview>,
     submission: Option<StackSubmissionPreview>,
     submission_preview_target: Option<String>,
@@ -547,28 +544,13 @@ fn moved_branches(preview: &StackImportPreview) -> Vec<&str> {
         .collect()
 }
 
-fn import_entry_action(index: usize, offer: &StackImportOffer) -> (StackAction, &'static str) {
-    if offer.preview.membership_choices.is_empty() {
-        (StackAction::Import(index), copy::STACK_ACTION_IMPORT)
-    } else {
-        (StackAction::ReviewImport(index), copy::STACK_ACTION_REVIEW_IMPORT)
-    }
-}
-
 fn import_summary_entry(
     offer: &StackImportOffer,
-    reoffered: bool,
     actions: Vec<(StackAction, &'static str)>,
 ) -> StackEntry {
-    let location = offer.preview.snapshot.location.clone();
     StackEntry {
         label: copy::stack_import_heading(offer.tool),
-        detail: match reoffered {
-            true => {
-                [location.as_str(), copy::STACK_REIMPORT_OFFER].join(copy::STACK_DETAIL_SEPARATOR)
-            }
-            false => location,
-        },
+        detail: offer.preview.snapshot.location.clone(),
         actions,
     }
 }
@@ -2221,12 +2203,7 @@ impl StackModel {
     }
 
     fn visible_imports(&self) -> impl Iterator<Item = (usize, &StackImportOffer)> {
-        self.imports.iter().enumerate().filter(|(_, offer)| {
-            let dismissed = self.dismissed_imports.iter().any(|(tool, digest)| {
-                *tool == offer.tool && *digest == offer.preview.snapshot.digest
-            });
-            !dismissed && !self.already_imported(offer)
-        })
+        self.imports.iter().enumerate().filter(|(_, offer)| !self.already_imported(offer))
     }
 
     fn already_imported(&self, offer: &StackImportOffer) -> bool {
@@ -2240,10 +2217,6 @@ impl StackModel {
                         && record.snapshot.digest == snapshot.digest
             )
         })
-    }
-
-    fn reoffered(&self, offer: &StackImportOffer) -> bool {
-        self.dismissed_imports.iter().any(|(tool, _)| *tool == offer.tool)
     }
 
     pub fn attention(&self) -> Vec<StackAttention> {
@@ -2276,24 +2249,7 @@ impl StackModel {
                 )],
             },
         });
-        self.import_entries().into_iter().chain(upstream).chain(recovery).collect()
-    }
-
-    fn import_entries(&self) -> Vec<StackAttention> {
-        self.visible_imports()
-            .filter(|(_, offer)| !offer.preview.stacks.is_empty())
-            .map(|(index, offer)| StackAttention {
-                kind: AttentionKind::Import(offer.tool),
-                entry: import_summary_entry(
-                    offer,
-                    self.reoffered(offer),
-                    vec![
-                        import_entry_action(index, offer),
-                        (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
-                    ],
-                ),
-            })
-            .collect()
+        upstream.into_iter().chain(recovery).collect()
     }
 
     fn import_review_entries(&self) -> Vec<StackEntry> {
@@ -2335,7 +2291,6 @@ impl StackModel {
         });
         let submit = import_summary_entry(
             offer,
-            self.reoffered(offer),
             vec![
                 (StackAction::Import(index), copy::STACK_ACTION_IMPORT),
                 (StackAction::CloseImportReview, copy::STACK_ACTION_DISMISS_IMPORT),
@@ -2348,16 +2303,6 @@ impl StackModel {
             .chain(hints)
             .chain([submit])
             .collect()
-    }
-
-    pub fn dismiss_import(&mut self, index: usize) -> Result<(), StackRefusal> {
-        let offer = self.imports.get(index).ok_or(StackRefusal::UnknownRow)?;
-        self.dismissed_imports.retain(|(tool, _)| *tool != offer.tool);
-        self.dismissed_imports.push((offer.tool, offer.preview.snapshot.digest.clone()));
-        if self.import_review == Some(index) {
-            self.import_review = None;
-        }
-        Ok(())
     }
 
     fn empty_state(&self, data: &StackPanelData) -> StackEmpty {

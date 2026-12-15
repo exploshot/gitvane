@@ -10,8 +10,6 @@ pub const STACK_EMPTY_CANDIDATES_REASON: &str =
 pub const STACK_EMPTY_IMPORTABLE_REASON: &str =
     "An importable stack was detected. Review its metadata or create a native stack.";
 pub const STACK_ACTION_DISMISS_IMPORT: &str = "Not now";
-pub const STACK_REIMPORT_OFFER: &str =
-    "The foreign stack changed. Review the updated import preview.";
 pub const STACK_IMPORT_HANDOFF_BANNER: &str = "Import keeps the recorded branch relationships. GitVane manages the stack after import; foreign tool metadata stays unchanged.";
 pub const STACK_IMPORT_FROZEN_EXPLANATION: &str =
     "Import keeps the source tool’s Frozen label and leaves these branch refs unchanged.";
@@ -132,7 +130,6 @@ pub const STACK_ACTION_HISTORY: &str = "Show in graph";
 pub const STACK_ACTION_SHOW_COMMITS: &str = "Commits";
 pub const STACK_ACTION_HIDE_COMMITS: &str = "Hide commits";
 pub const STACK_IMPORT_REVIEW: &str = "Import preview";
-pub const STACK_ACTION_REVIEW_IMPORT: &str = "Review import";
 pub const STACK_ACTION_KEEP_EXISTING: &str = "Keep in existing stack";
 pub const STACK_ACTION_KEEP_IMPORTED: &str = "Move to imported stack";
 pub const STACK_MEMBERSHIP_EXISTING: &str = "Stays in its existing stack";

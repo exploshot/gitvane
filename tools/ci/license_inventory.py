@@ -1,7 +1,13 @@
 import argparse
 import json
 from pathlib import Path
+import re
+import sys
 import tomllib
+
+CHECK_MODE = "--check-notices"
+ENTRY_PATTERN = re.compile(r"^(\S+@\S+) \|", re.MULTILINE)
+COUNT_PATTERN = re.compile(r"^Cargo packages: (\d+)$", re.MULTILINE)
 
 
 def inventory(lockfile: Path, metadata_file: Path) -> str:
@@ -28,7 +34,34 @@ def inventory(lockfile: Path, metadata_file: Path) -> str:
     return "\n".join(lines)
 
 
+def check_notices(lockfile: Path, notices: Path) -> int:
+    locked = tomllib.loads(lockfile.read_text()).get("package", [])
+    expected = {f"{item['name']}@{item['version']}" for item in locked}
+    if not expected:
+        raise ValueError("Cargo lock package population is empty")
+    text = notices.read_text()
+    listed = ENTRY_PATTERN.findall(text)
+    counts = COUNT_PATTERN.findall(text)
+    actual = set(listed)
+    problems = []
+    if expected - actual:
+        problems.append(f"missing from notices: {sorted(expected - actual)}")
+    if actual - expected:
+        problems.append(f"extra in notices: {sorted(actual - expected)}")
+    if len(listed) != len(actual):
+        problems.append("duplicate notice entries")
+    if counts != [str(len(expected))]:
+        problems.append(f"Cargo packages count {counts}, expected {len(expected)}")
+    if problems:
+        raise ValueError(f"{notices} is stale: " + "; ".join(problems))
+    return len(expected)
+
+
 def main() -> None:
+    if sys.argv[1:2] == [CHECK_MODE]:
+        lockfile, notices = (Path(argument) for argument in sys.argv[2:4])
+        print(f"notices current: {check_notices(lockfile, notices)} Cargo packages")
+        return
     parser = argparse.ArgumentParser()
     parser.add_argument("lockfile", type=Path)
     parser.add_argument("metadata", type=Path)

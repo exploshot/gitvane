@@ -41,7 +41,7 @@ use crate::molecules::{WindowControlHandler, perform_window_control, window_resi
 use crate::organisms::{
     FocusTrap, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction,
     TabPressHandler, TabScroll, TabStrip, command_palette, dismissable_overlay, icon_rail,
-    repository_recovery, shortcuts_modal, source_dialog, tab_strip,
+    palette_child_index, repository_recovery, shortcuts_modal, source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;

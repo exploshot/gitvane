@@ -7,8 +7,9 @@ use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
 use shared_types::{
-    CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkResolution,
-    LinkedProviderRepository, MappedProviderRepository, StaleRemoteUrl,
+    CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkOutcome,
+    ForwardRepositoryLinkResolution, LinkedProviderRepository, MappedProviderRepository,
+    StaleRemoteUrl,
 };
 use workspace_runtime::blocking::run_blocking;
 
@@ -23,7 +24,7 @@ use crate::pull_request_sync::SyncProgressSender;
 use crate::pull_requests::{
     list_cached_pull_requests_for_scope, normalize_pull_request, process_cache_snapshot,
 };
-use crate::repository_provider_links::{self, resolve_forward_link};
+use crate::repository_provider_links::{self, resolve_forward_link, resolve_remote_forward_link};
 
 pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
 pub const FIRST_PAGE: u32 = 0;
@@ -368,12 +369,10 @@ impl RepositorySource {
         }
     }
 
-    async fn discovery(&self) -> Result<repository_provider_links::RepositoryLinkDiscovery> {
+    async fn forward_link(&self, store: &store::SqlStore) -> Result<ForwardRepositoryLinkOutcome> {
         match self {
-            Self::Local(path) => link_discovery(path).await,
-            Self::Remote { endpoint, remotes } => {
-                repository_provider_links::repository_link_discovery_from_remotes(endpoint, remotes)
-            }
+            Self::Local(path) => resolve_forward_link(store, link_discovery(path).await?).await,
+            Self::Remote { remotes, .. } => resolve_remote_forward_link(store, remotes).await,
         }
     }
 }
@@ -409,9 +408,8 @@ pub(crate) async fn cached_repository(
     source: &RepositorySource,
 ) -> Result<Option<CachedRepository>> {
     let store = environment.store();
-    let discovery = source.discovery().await?;
     let ForwardRepositoryLinkResolution::Resolved { repository: linked } =
-        resolve_forward_link(store, discovery).await?.resolution
+        source.forward_link(store).await?.resolution
     else {
         return Ok(None);
     };
@@ -460,8 +458,7 @@ async fn discover(
     environment: &ProviderEnvironment,
     source: &RepositorySource,
 ) -> Result<Discovery> {
-    let discovery = source.discovery().await?;
-    let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
+    let outcome = source.forward_link(environment.store()).await?;
     let mut newly_cached = false;
     let mut unchecked_candidates = false;
     for candidate in unverified_candidates(&outcome.resolution) {
@@ -474,7 +471,7 @@ async fn discover(
     if !newly_cached {
         return Ok(Discovery { resolution: outcome.resolution, unchecked_candidates });
     }
-    let resolution = resolve_forward_link(environment.store(), discovery).await?.resolution;
+    let resolution = source.forward_link(environment.store()).await?.resolution;
     Ok(Discovery { resolution, unchecked_candidates })
 }
 

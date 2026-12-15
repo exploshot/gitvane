@@ -227,6 +227,8 @@ fn clicking_a_row_picks_it_and_closes_the_palette() {
     let mut mounted = mount(&mut cx, &tokio);
     let chord = mounted.chords[1].clone();
     mounted.press(&chord);
+    mounted.cx.simulate_input(copy::PALETTE_ACTION_DASHBOARD);
+    mounted.redraw();
     assert!(mounted.row_present(DASHBOARD_ROW_KEY));
     click_support::click(mounted.cx, palette_row_selector(DASHBOARD_ROW_KEY));
     mounted.redraw();

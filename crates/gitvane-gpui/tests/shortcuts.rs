@@ -226,7 +226,10 @@ fn zoom_actions_are_workspace_chords_without_a_context() {
     let workspace = registry
         .entries()
         .iter()
-        .filter(|entry| entry.group == "Workspace" && entry.id != OPEN_SHORTCUTS_ID)
+        .filter(|entry| {
+            entry.group == "Workspace"
+                && ![OPEN_SHORTCUTS_ID, CONFIRM_DIALOG_ID, CANCEL_DIALOG_ID].contains(&entry.id)
+        })
         .count();
     assert_eq!(workspace, expected.len());
     for (id, label) in expected {

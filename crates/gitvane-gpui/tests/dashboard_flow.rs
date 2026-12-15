@@ -109,6 +109,8 @@ const SECOND_TOAST: u64 = 1;
 const GRANT_TIME: i64 = 1;
 const TABLE_WINDOW_WIDTHS: [f32; 4] = [900., 1100., 1280., 1920.];
 const WINDOW_HEIGHT: f32 = 800.;
+const SHORT_WINDOW_HEIGHT: f32 = 360.;
+const CROWDED_REPOSITORIES: usize = 24;
 
 type RecentList = Arc<Mutex<Vec<RecentRepositoryEntry>>>;
 
@@ -1272,6 +1274,27 @@ fn dashboard_columns_stay_inside_the_window_from_900() {
         mounted.cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(WINDOW_HEIGHT)));
         mounted.redraw();
         assert_table_fits(&mut mounted, width);
+    }
+}
+
+#[test]
+fn dashboard_page_stays_inside_a_short_window_and_scrolls_its_panels() {
+    let entries = (0..CROWDED_REPOSITORIES)
+        .map(|index| local_entry(&format!("/work/crowded-{index}")))
+        .collect();
+    let fixture = fixture(entries);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(SHORT_WINDOW_HEIGHT)));
+    mounted.redraw();
+    for selector in [DASHBOARD_QUEUE_COLUMN_SELECTOR, DASHBOARD_ASIDE_COLUMN_SELECTOR] {
+        let column = located(&mut mounted, SHORT_WINDOW_HEIGHT, selector.to_owned());
+        assert!(
+            column.bottom() <= gpui::px(SHORT_WINDOW_HEIGHT),
+            "{selector} grew past the window"
+        );
     }
 }
 

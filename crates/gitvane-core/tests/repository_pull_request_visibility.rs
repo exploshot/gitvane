@@ -8,8 +8,8 @@ use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_pull_requests::{
-    NotLinkedReason, RepositoryPullRequests, candidate_not_visible,
-    load_remote_repository_pull_requests, load_repository_pull_requests,
+    NotLinkedReason, RepositoryPullRequests, RepositorySource, candidate_not_visible,
+    load_repository_pull_requests,
 };
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
@@ -348,13 +348,15 @@ async fn a_remote_endpoint_resolves_its_provider_repository_from_the_daemon_remo
     let fixture = fixture(RepositoryAnswer::Status(StatusCode::NOT_FOUND));
     sign_in(&fixture).await;
 
-    let loaded = load_remote_repository_pull_requests(
+    let loaded = load_repository_pull_requests(
         &fixture.environment,
-        REMOTE_ENDPOINT.into(),
-        vec![shared_types::RemoteEntry {
-            name: REMOTE_NAME.to_owned(),
-            sanitized_url: REMOTE_URL.to_owned(),
-        }],
+        RepositorySource::Remote {
+            endpoint: REMOTE_ENDPOINT.into(),
+            remotes: vec![shared_types::RemoteEntry {
+                name: REMOTE_NAME.to_owned(),
+                sanitized_url: REMOTE_URL.to_owned(),
+            }],
+        },
         None,
     )
     .await

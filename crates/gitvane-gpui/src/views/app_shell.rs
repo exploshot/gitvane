@@ -991,7 +991,8 @@ impl AppShell {
                                     reason: not_linked_line(*reason).to_owned(),
                                 });
                             }
-                            Some(LocalListing::Listed(_)) | None => {}
+                            Some(LocalListing::Listed(_) | LocalListing::RemoteEndpoint) | None => {
+                            }
                         }
                         groups.extend(LocalPullRequestGroup::of(path, label, &loaded));
                     }

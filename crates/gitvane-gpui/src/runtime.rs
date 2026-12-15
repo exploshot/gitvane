@@ -59,7 +59,7 @@ use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, load_remote_repository_pull_requests, load_repository_pull_requests,
+    RepositoryPullRequests, RepositorySource, load_repository_pull_requests,
     load_repository_pull_requests_page, repository_ci_insights, resolve_linked_repository,
     sync_repository_pull_requests,
 };
@@ -857,15 +857,30 @@ struct RunServicesSlot {
     bus: Option<BusService>,
 }
 
+async fn repository_source(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+) -> Result<RepositorySource> {
+    if !is_remote_path(&path) {
+        return Ok(RepositorySource::Local(path));
+    }
+    let remotes = session
+        .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
+        .await?
+        .into_resolve_repository_provider_link()?;
+    Ok(RepositorySource::Remote { endpoint: path, remotes })
+}
+
 async fn linked_connection(
+    session: &Arc<DashboardSession>,
     providers: Option<RepositoryProviders>,
     path: PathBuf,
 ) -> Result<Option<(ProviderRepository, Arc<Connection>)>> {
-    local_path(&path)?;
     let Some(providers) = providers else {
         return Ok(None);
     };
-    let Some(repository) = resolve_linked_repository(&providers.environment, path).await? else {
+    let source = repository_source(session, path).await?;
+    let Some(repository) = resolve_linked_repository(&providers.environment, source).await? else {
         return Ok(None);
     };
     let connection = providers.environment.provider().connection(&repository.connection_id).await?;
@@ -1155,16 +1170,9 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let providers = providers?;
-            let loaded = if is_remote_path(&path) {
-                let remotes = session
-                    .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
-                    .await?
-                    .into_resolve_repository_provider_link()?;
-                load_remote_repository_pull_requests(&providers.environment, path, remotes, state)
-                    .await?
-            } else {
-                load_repository_pull_requests(&providers.environment, path, state).await?
-            };
+            let source = repository_source(&session, path).await?;
+            let loaded =
+                load_repository_pull_requests(&providers.environment, source, state).await?;
             if let RepositoryPullRequests::Linked(linked) = &loaded {
                 sync_listed_pull_requests(&providers.sync, &linked.page.items).await?;
             }
@@ -1360,8 +1368,11 @@ impl RepositoryRuntime {
         path: PathBuf,
     ) -> RuntimeFuture<Option<(ProviderRepository, ProviderKind)>> {
         let providers = self.providers.clone();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let Some((repository, connection)) = linked_connection(providers, path).await? else {
+            let Some((repository, connection)) =
+                linked_connection(&session, providers, path).await?
+            else {
                 return Ok(None);
             };
             Ok(Some((repository, connection.account.kind)))
@@ -1373,8 +1384,11 @@ impl RepositoryRuntime {
         path: PathBuf,
     ) -> RuntimeFuture<Option<EmailLoginsOutcome>> {
         let providers = self.providers.clone();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let Some((repository, connection)) = linked_connection(providers, path).await? else {
+            let Some((repository, connection)) =
+                linked_connection(&session, providers, path).await?
+            else {
                 return Ok(None);
             };
             let identity = repository_identity(connection.adapter.scope(), &repository)?;
@@ -1389,9 +1403,11 @@ impl RepositoryRuntime {
         merge_request: bool,
     ) -> RuntimeFuture<ProviderReference> {
         let providers = self.providers();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let repository = resolve_linked_repository(&environment, path)
+            let source = repository_source(&session, path).await?;
+            let repository = resolve_linked_repository(&environment, source)
                 .await?
                 .ok_or(Error::RepositoryProviderNotLinked)?;
             let provider = environment.provider();
@@ -4237,9 +4253,12 @@ impl RepositoryRuntime {
             let Some(providers) = providers else { return Ok(None) };
             let intake = intake?;
             let bindings = tracker_bindings(&session, &intake, &path).await?;
-            let Some(mut links) =
-                gitvane_core::repository_pull_requests::triage_links(&providers.environment, path)
-                    .await?
+            let source = repository_source(&session, path).await?;
+            let Some(mut links) = gitvane_core::repository_pull_requests::triage_links(
+                &providers.environment,
+                &source,
+            )
+            .await?
             else {
                 return Ok(None);
             };

@@ -132,10 +132,10 @@ impl SideSyntax {
         if self.text.len() > theme::SYNTAX_SIDE_BYTES_LIMIT {
             return plain();
         }
-        let started = Instant::now();
         HIGHLIGHTERS.with_borrow_mut(|cache| {
             let highlighter =
                 cache.entry(self.language).or_insert_with(|| SyntaxHighlighter::new(self.language));
+            let started = Instant::now();
             if !highlighter.update(
                 None,
                 &Rope::from_str(&self.text),

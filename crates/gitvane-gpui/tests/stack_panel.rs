@@ -532,3 +532,53 @@ fn refresh_reloads_the_panel_without_dropping_the_selection() {
     });
     assert!(reloaded);
 }
+
+#[test]
+fn an_unimportable_stack_notice_yields_no_attention_entry() {
+    use gitvane_core::remote_stacks::RemoteStackReadout;
+    use gitvane_core::stack_panel::{StackImportOffer, StackPanelData};
+    use gitvane_gpui::model::StackModel;
+    use shared_types::{
+        ForeignStackTool, StackDiscoveryState, StackForeignSnapshot, StackImportPreview,
+        StackListing,
+    };
+
+    let mut model = StackModel::default();
+    model.set_data(
+        StackPanelData {
+            listing: StackListing {
+                stacks: Vec::new(),
+                candidates: Vec::new(),
+                rejected: Vec::new(),
+                discovery_state: StackDiscoveryState::Available,
+            },
+            operations: Vec::new(),
+            recoverable_operations: Vec::new(),
+            latest_operation: None,
+            selected: None,
+            summaries: Vec::new(),
+            reconciliations: Vec::new(),
+            restore_points: Vec::new(),
+            remote: RemoteStackReadout::default(),
+        },
+        0,
+    );
+    model.set_imports(vec![StackImportOffer {
+        tool: ForeignStackTool::GhStack,
+        preview: StackImportPreview {
+            snapshot: StackForeignSnapshot {
+                tool: ForeignStackTool::GhStack,
+                location: String::new(),
+                detected_format: String::new(),
+                detected_version: String::new(),
+                digest: String::new(),
+            },
+            stacks: Vec::new(),
+            unimportable: Vec::new(),
+            membership_choices: Vec::new(),
+            binding_hints: Vec::new(),
+            frozen_branches: Vec::new(),
+        },
+    }]);
+    assert!(model.attention().is_empty());
+}

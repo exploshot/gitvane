@@ -428,10 +428,6 @@ pub fn stack_import_heading(tool: shared_types::ForeignStackTool) -> String {
     format!("Import your {} stack", stack_tool_name(tool))
 }
 
-pub fn stack_nothing_importable(tool: shared_types::ForeignStackTool) -> String {
-    format!("A {} stack was found, but nothing in it can be imported.", stack_tool_name(tool))
-}
-
 pub fn stack_import_handoff(tool: shared_types::ForeignStackTool) -> String {
     let name = stack_tool_name(tool);
     format!(

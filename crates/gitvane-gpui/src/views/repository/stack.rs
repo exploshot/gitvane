@@ -116,7 +116,6 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            StackAction::DismissHandoff => self.stack.dismiss_handoff(),
             StackAction::CloseImportReview => self.stack.close_import_review(),
             StackAction::Recover(index) => self.run_stack(self.stack.recover_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
@@ -539,7 +538,7 @@ impl RepositoryView {
                         None => view.announce(copy::STACK_DONE, cx),
                     }
                     view.stack.forget_imports();
-                    view.stack.note_handoff(imported.record.snapshot.tool);
+                    view.announce(copy::stack_import_handoff(imported.record.snapshot.tool), cx);
                     view.stack.clear_preview();
                     view.reload(cx);
                 }

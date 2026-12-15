@@ -80,7 +80,6 @@ pub enum StackAction {
     CloseImportReview,
     OpenImport,
     DismissImport(usize),
-    DismissHandoff,
     OpenRename,
     OpenPlan,
     CloseForm,
@@ -277,7 +276,6 @@ impl StackRefusal {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AttentionKind {
     Import(ForeignStackTool),
-    Handoff,
     Upstream(Option<String>),
     Recovery,
 }
@@ -511,7 +509,6 @@ pub struct StackModel {
     imports_detected: bool,
     import_review: Option<usize>,
     dismissed_imports: Vec<(ForeignStackTool, String)>,
-    handoff: Option<ForeignStackTool>,
     preview: Option<StackPreview>,
     submission: Option<StackSubmissionPreview>,
     submission_preview_target: Option<String>,
@@ -605,10 +602,6 @@ fn distinct_branches(choices: &[StackMembershipChoice]) -> usize {
     names.sort_unstable();
     names.dedup();
     names.len()
-}
-
-fn notice_entry(label: String, action: (StackAction, &'static str)) -> StackEntry {
-    StackEntry { label, detail: String::new(), actions: vec![action] }
 }
 
 fn candidate_row(
@@ -2287,36 +2280,20 @@ impl StackModel {
     }
 
     fn import_entries(&self) -> Vec<StackAttention> {
-        let offers: Vec<StackAttention> = self
-            .visible_imports()
+        self.visible_imports()
+            .filter(|(_, offer)| !offer.preview.stacks.is_empty())
             .map(|(index, offer)| StackAttention {
                 kind: AttentionKind::Import(offer.tool),
-                entry: match offer.preview.stacks.is_empty() {
-                    true => notice_entry(
-                        copy::stack_nothing_importable(offer.tool),
+                entry: import_summary_entry(
+                    offer,
+                    self.reoffered(offer),
+                    vec![
+                        import_entry_action(index, offer),
                         (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
-                    ),
-                    false => import_summary_entry(
-                        offer,
-                        self.reoffered(offer),
-                        vec![
-                            import_entry_action(index, offer),
-                            (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
-                        ],
-                    ),
-                },
-            })
-            .collect();
-        match (offers.is_empty(), self.handoff) {
-            (true, Some(tool)) => vec![StackAttention {
-                kind: AttentionKind::Handoff,
-                entry: notice_entry(
-                    copy::stack_import_handoff(tool),
-                    (StackAction::DismissHandoff, copy::STACK_ACTION_DISMISS),
+                    ],
                 ),
-            }],
-            _ => offers,
-        }
+            })
+            .collect()
     }
 
     fn import_review_entries(&self) -> Vec<StackEntry> {
@@ -2381,14 +2358,6 @@ impl StackModel {
             self.import_review = None;
         }
         Ok(())
-    }
-
-    pub fn dismiss_handoff(&mut self) {
-        self.handoff = None;
-    }
-
-    pub fn note_handoff(&mut self, tool: ForeignStackTool) {
-        self.handoff = Some(tool);
     }
 
     fn empty_state(&self, data: &StackPanelData) -> StackEmpty {

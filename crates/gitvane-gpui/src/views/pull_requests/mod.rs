@@ -717,7 +717,7 @@ impl PullRequestPanel {
         let loading = match loading {
             Ok(loading) => loading,
             Err(error) => {
-                self.report_ci_failure(&error, cx);
+                self.report_conversation_failure(&error, cx);
                 return;
             }
         };
@@ -730,8 +730,8 @@ impl PullRequestPanel {
                 if panel.selected.as_deref() != Some(key.as_str()) {
                     return;
                 }
-                match outcome {
-                    Ok(page) => panel.conversation = Some(conversation_comments(page)),
+                match outcome.and_then(conversation_comments) {
+                    Ok(comments) => panel.conversation = Some(comments),
                     Err(error) => panel.report_conversation_failure(&error, cx),
                 }
             },
@@ -739,7 +739,7 @@ impl PullRequestPanel {
     }
 
     fn report_conversation_failure(&self, error: &Error, cx: &mut Context<Self>) {
-        let key = MessageKey::bare(copy::PR_CI_GROUP, MessageKind::PullRequestNotice);
+        let key = MessageKey::bare(copy::PR_CONVERSATION_GROUP, MessageKind::PullRequestNotice);
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed(
                 key,

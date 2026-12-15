@@ -189,6 +189,7 @@ pub const REPO_PR_SECTION_BRANCHES: &str = "Branches";
 pub const REPO_PR_SECTION_REVIEWERS: &str = "Reviewers";
 pub const REPO_PR_SECTION_CONVERSATION: &str = "Conversation";
 pub const REPO_PR_CONVERSATION_FAILED: &str = "Could not load the pull request conversation";
+pub const REPO_PR_CONVERSATION_TIMESTAMP_INVALID: &str = "Comment time is not a valid timestamp";
 pub const JOB_LOADING_REPO_PR_CONVERSATION: &str = "Loading pull request conversation";
 pub const REPO_PR_SECTION_CHECKS: &str = "Checks";
 pub const REPO_PR_SECTION_LABELS: &str = "Labels";

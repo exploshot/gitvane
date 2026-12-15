@@ -246,6 +246,8 @@ const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the pag
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
 const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
 const MAX_REFERENCE_FACT_PAGES: usize = 20;
+const COMMENT_PAGE_LIMIT: &str = "Provider comments exceed the page limit";
+const COMMENT_CURSOR_REPEATED: &str = "Provider comments repeated a page";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ReferenceCheckSelection {
@@ -999,7 +1001,23 @@ pub async fn load_provider_review_comments_impl(
     number: u64,
 ) -> Result<ProviderCommentPage, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
-    connection.comments(&repository, number, PageCursor::First).await
+    let mut cursor = PageCursor::First;
+    let mut visited = HashSet::new();
+    let mut items = Vec::new();
+    let mut pending_review = None;
+    for _ in 0..MAX_REFERENCE_FACT_PAGES {
+        let page = connection.comments(&repository, number, cursor).await?;
+        items.extend(page.items);
+        pending_review = pending_review.or(page.pending_review);
+        let Some(next) = page.next_cursor else {
+            return Ok(ProviderCommentPage { items, pending_review, next_cursor: None });
+        };
+        if !visited.insert(next.clone()) {
+            return Err(invalid(COMMENT_CURSOR_REPEATED));
+        }
+        cursor = PageCursor::from_next(&next)?;
+    }
+    Err(invalid(COMMENT_PAGE_LIMIT))
 }
 
 pub async fn load_provider_review_events_impl(

@@ -914,7 +914,6 @@ fn conversation_dtos(
     for comment in conversation.issue_comments {
         let thread_id = format!("{ISSUE_COMMENT_THREAD_PREFIX}{}", comment.comment.id);
         let mut item = comment_dto(comment.comment, Some(thread_id), None);
-        item.kind = Some(ProviderCommentKind::IssueComment);
         apply_comment_detail(&mut item, comment.detail);
         items.push(item);
     }
@@ -965,7 +964,7 @@ fn comment_dto(
             Some(diff_side_dto(anchor.side)),
             anchor.commit_oid,
         ),
-        None => (None, None, None, None, None),
+        None => (Some(ProviderCommentKind::IssueComment), None, None, None, None),
     };
     ProviderReviewComment {
         id: value.id,

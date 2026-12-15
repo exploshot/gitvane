@@ -981,10 +981,8 @@ impl RepositoryView {
             copy::JOB_LOADING_REPO_PR_CONVERSATION,
             loading,
             cx,
-            move |view, outcome, cx| match outcome {
-                Ok(page) => view
-                    .repository_pull_requests
-                    .apply_conversation(number, conversation_comments(page)),
+            move |view, outcome, cx| match outcome.and_then(conversation_comments) {
+                Ok(comments) => view.repository_pull_requests.apply_conversation(number, comments),
                 Err(error) => {
                     view.report_operation_error(copy::REPO_PR_CONVERSATION_FAILED, &error, cx)
                 }

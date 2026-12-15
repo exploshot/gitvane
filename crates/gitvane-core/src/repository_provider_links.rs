@@ -711,7 +711,7 @@ pub fn repository_link_discovery(
     repository_link_discovery_from_remotes(canonical_git_dir, &remotes)
 }
 
-fn repository_link_discovery_from_remotes(
+pub fn repository_link_discovery_from_remotes(
     canonical_git_dir: &Path,
     remotes: &[git_engine::RemoteEntry],
 ) -> shared_errors::Result<RepositoryLinkDiscovery> {

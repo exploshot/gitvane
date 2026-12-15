@@ -422,8 +422,17 @@ pub async fn triage_links(
     Ok(Some(TriageLinks { repository, kind, links, titles }))
 }
 
-async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
-    let discovery = link_discovery(path).await?;
+async fn discover(
+    environment: &ProviderEnvironment,
+    path: &Path,
+    remotes: Option<&[git_engine::RemoteEntry]>,
+) -> Result<Discovery> {
+    let discovery = match remotes {
+        Some(remotes) => {
+            repository_provider_links::repository_link_discovery_from_remotes(path, remotes)?
+        }
+        None => link_discovery(path).await?,
+    };
     let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
     let mut newly_cached = false;
     let mut unchecked_candidates = false;
@@ -441,8 +450,12 @@ async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Disc
     Ok(Discovery { resolution, unchecked_candidates })
 }
 
-async fn resolve(environment: &ProviderEnvironment, path: PathBuf) -> Result<Resolved> {
-    let discovery = discover(environment, &path).await?;
+async fn resolve(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+    remotes: Option<&[git_engine::RemoteEntry]>,
+) -> Result<Resolved> {
+    let discovery = discover(environment, &path, remotes).await?;
     match plan_link(discovery.resolution) {
         LinkPlan::NotLinked(NotLinkedReason::UnverifiedCandidate)
             if discovery.unchecked_candidates =>
@@ -467,8 +480,9 @@ async fn resolve(environment: &ProviderEnvironment, path: PathBuf) -> Result<Res
 async fn resolve_or_unavailable(
     environment: &ProviderEnvironment,
     path: PathBuf,
+    remotes: Option<&[git_engine::RemoteEntry]>,
 ) -> Result<Resolved> {
-    match resolve(environment, path).await {
+    match resolve(environment, path, remotes).await {
         Err(error) => match unavailable_reason(&error) {
             Some(reason) => Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(reason))),
             None => Err(error),
@@ -481,7 +495,7 @@ pub async fn resolve_linked_repository(
     environment: &ProviderEnvironment,
     path: PathBuf,
 ) -> Result<Option<ProviderRepository>> {
-    match resolve_or_unavailable(environment, path).await? {
+    match resolve_or_unavailable(environment, path, None).await? {
         Resolved::Connected(mapped, _) => Ok(Some(mapped.repository)),
         Resolved::Settled(_) | Resolved::Local(_) => Ok(None),
     }
@@ -492,7 +506,25 @@ pub async fn load_repository_pull_requests(
     path: PathBuf,
     state: Option<PrQueryState>,
 ) -> Result<RepositoryPullRequests> {
-    match resolve_or_unavailable(environment, path).await? {
+    load_pull_requests(environment, path, state, None).await
+}
+
+pub async fn load_remote_repository_pull_requests(
+    environment: &ProviderEnvironment,
+    endpoint: PathBuf,
+    remotes: Vec<git_engine::RemoteEntry>,
+    state: Option<PrQueryState>,
+) -> Result<RepositoryPullRequests> {
+    load_pull_requests(environment, endpoint, state, Some(&remotes)).await
+}
+
+async fn load_pull_requests(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+    state: Option<PrQueryState>,
+    remotes: Option<&[git_engine::RemoteEntry]>,
+) -> Result<RepositoryPullRequests> {
+    match resolve_or_unavailable(environment, path, remotes).await? {
         Resolved::Settled(settled) => Ok(settled),
         Resolved::Local(path) => Ok(RepositoryPullRequests::Local(list_local_records(path).await?)),
         Resolved::Connected(mapped, path) => {

@@ -59,8 +59,9 @@ use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
-    repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
+    RepositoryPullRequests, load_remote_repository_pull_requests, load_repository_pull_requests,
+    load_repository_pull_requests_page, repository_ci_insights, resolve_linked_repository,
+    sync_repository_pull_requests,
 };
 use gitvane_core::review_analysis::current_review_analysis_scope;
 use gitvane_core::review_analysis_start::{
@@ -1151,9 +1152,19 @@ impl RepositoryRuntime {
         state: Option<PrQueryState>,
     ) -> RuntimeFuture<RepositoryPullRequests> {
         let providers = self.providers();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let providers = providers?;
-            let loaded = load_repository_pull_requests(&providers.environment, path, state).await?;
+            let loaded = if is_remote_path(&path) {
+                let remotes = session
+                    .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
+                    .await?
+                    .into_resolve_repository_provider_link()?;
+                load_remote_repository_pull_requests(&providers.environment, path, remotes, state)
+                    .await?
+            } else {
+                load_repository_pull_requests(&providers.environment, path, state).await?
+            };
             if let RepositoryPullRequests::Linked(linked) = &loaded {
                 sync_listed_pull_requests(&providers.sync, &linked.page.items).await?;
             }

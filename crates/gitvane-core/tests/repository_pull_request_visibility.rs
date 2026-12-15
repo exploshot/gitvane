@@ -8,7 +8,8 @@ use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_pull_requests::{
-    NotLinkedReason, RepositoryPullRequests, candidate_not_visible, load_repository_pull_requests,
+    NotLinkedReason, RepositoryPullRequests, candidate_not_visible,
+    load_remote_repository_pull_requests, load_repository_pull_requests,
 };
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
@@ -32,6 +33,8 @@ use store::{
 };
 
 const NULL_DEVICE: &str = "/dev/null";
+const REMOTE_ENDPOINT: &str = "remote://host/srv/widgets";
+const REMOTE_NAME: &str = "origin";
 const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
 const API_ORIGIN: &str = "https://api.github.com";
 const WEB_ORIGIN: &str = "https://github.com";
@@ -338,4 +341,28 @@ async fn an_account_outside_the_session_is_not_asked_about_the_candidate() {
     assert!(matches!(loaded, RepositoryPullRequests::NotLinked(NotLinkedReason::SignInRequired)));
     assert_eq!(fixture.transport.repository_calls.load(Ordering::SeqCst), 0);
     assert_eq!(cached_count(&fixture, &account_id).await, 0);
+}
+
+#[tokio::test]
+async fn a_remote_endpoint_resolves_its_provider_repository_from_the_daemon_remotes() {
+    let fixture = fixture(RepositoryAnswer::Status(StatusCode::NOT_FOUND));
+    sign_in(&fixture).await;
+
+    let loaded = load_remote_repository_pull_requests(
+        &fixture.environment,
+        REMOTE_ENDPOINT.into(),
+        vec![shared_types::RemoteEntry {
+            name: REMOTE_NAME.to_owned(),
+            sanitized_url: REMOTE_URL.to_owned(),
+        }],
+        None,
+    )
+    .await
+    .expect("load");
+
+    assert!(matches!(
+        loaded,
+        RepositoryPullRequests::NotLinked(NotLinkedReason::UnverifiedCandidate)
+    ));
+    assert!(fixture.transport.repository_calls.load(Ordering::SeqCst) >= 1);
 }

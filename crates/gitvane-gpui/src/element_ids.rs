@@ -18,7 +18,9 @@ macro_rules! prefixed_id {
     };
 }
 
-pub const DASHBOARD_ROOT_ID: &str = "dashboard";
+pub const DASHBOARD_QUEUE_SCROLL_ID: &str = "dashboard-queue-scroll";
+pub const DASHBOARD_RECENTS_SCROLL_ID: &str = "dashboard-recents-scroll";
+pub const DASHBOARD_ACTIVITY_SCROLL_ID: &str = "dashboard-activity-scroll";
 pub const DASHBOARD_ROWS_SELECTOR: &str = "dashboard-rows";
 pub const DEPENDENCY_POLICY_DAYS_STEPPER_ID: &str = "dependency-policy-days";
 pub const QUEUE_SELECTOR: &str = "dashboard-queue";

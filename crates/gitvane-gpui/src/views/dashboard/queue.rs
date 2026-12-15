@@ -3,14 +3,14 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, SharedString, Stateful, Windo
 
 use super::{DashboardEvent, DashboardView};
 use crate::atoms::{
-    SurfaceVariant, badge, count_badge, icon, meta_text, press, secondary_button, surface,
-    tab_pill, text_action,
+    SurfaceVariant, badge, count_badge, icon, meta_text, press, scroll_column, secondary_button,
+    surface, tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    QUEUE_EMPTY_SELECTOR, QUEUE_FOOTER_ID, QUEUE_FOOTER_SELECTOR, QUEUE_RELEASE_OFFLINE_ID,
-    QUEUE_SELECTOR, QUEUE_TAKE_OFFLINE_ID, queue_action_selector, queue_filter_selector,
-    queue_row_selector,
+    DASHBOARD_QUEUE_SCROLL_ID, QUEUE_EMPTY_SELECTOR, QUEUE_FOOTER_ID, QUEUE_FOOTER_SELECTOR,
+    QUEUE_RELEASE_OFFLINE_ID, QUEUE_SELECTOR, QUEUE_TAKE_OFFLINE_ID, queue_action_selector,
+    queue_filter_selector, queue_row_selector,
 };
 use crate::model::{
     MultiplanChoice, PullRequestKey, PullRequestSummaryState, QueueGroup, QueueItem, SourceState,
@@ -149,8 +149,6 @@ impl DashboardView {
             .gap_3()
             .px(px(theme::SPACE_16_PX))
             .py(px(palette.row_padding_y_px))
-            .border_t_1()
-            .border_color(rgb(palette.panel_border))
             .when(selected, |row| row.shadow(vec![theme::focus_ring_shadow()]))
             .child(
                 div()
@@ -159,8 +157,6 @@ impl DashboardView {
                     .items_center()
                     .justify_center()
                     .size(px(theme::QUEUE_ROW_ICON_PX))
-                    .radius_md()
-                    .bg(rgb(palette.surface))
                     .child(icon(item.kind.icon(), item.kind.tone().color())),
             )
             .child(
@@ -257,9 +253,11 @@ impl DashboardView {
         };
         surface(SurfaceVariant::Standard)
             .debug_selector(|| QUEUE_SELECTOR.to_owned())
+            .flex_1()
+            .min_h_0()
             .child(panel_header(copy::QUEUE_TITLE))
             .child(self.render_queue_filters(&all_items, cx))
-            .child(body)
+            .child(scroll_column(DASHBOARD_QUEUE_SCROLL_ID).child(body))
             .child(self.render_queue_footer(cx))
     }
 }

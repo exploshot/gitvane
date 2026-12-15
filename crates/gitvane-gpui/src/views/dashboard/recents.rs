@@ -3,11 +3,11 @@ use gpui::{ClickEvent, Context, Div, Stateful, div, px};
 use workspace_runtime::dashboard::RowFailureSource;
 use workspace_runtime::dashboard_filter::EmptyReason;
 
-use crate::atoms::{SurfaceVariant, press, press_if, surface, text_action};
+use crate::atoms::{SurfaceVariant, press, press_if, scroll_column, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
-    DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REPOSITORIES_PANEL_SELECTOR,
-    SHOW_ALL_ACTION_ID, SORT_ACTIVITY_ID, SORT_NAME_ID,
+    DASHBOARD_RECENTS_SCROLL_ID, DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR,
+    REPOSITORIES_PANEL_SELECTOR, SHOW_ALL_ACTION_ID, SORT_ACTIVITY_ID, SORT_NAME_ID,
 };
 use crate::model::RowView;
 use crate::molecules::{empty_state, panel_header};
@@ -111,6 +111,8 @@ impl DashboardView {
         });
         surface(SurfaceVariant::Standard)
             .debug_selector(|| REPOSITORIES_PANEL_SELECTOR.to_owned())
+            .flex_1()
+            .min_h_0()
             .child(
                 panel_header(copy::REPOSITORIES_TITLE)
                     .child(self.render_sort(cx))
@@ -118,11 +120,13 @@ impl DashboardView {
             )
             .children(empty)
             .child(
-                div()
-                    .debug_selector(|| DASHBOARD_ROWS_SELECTOR.to_owned())
-                    .flex()
-                    .flex_col()
-                    .children(rows),
+                scroll_column(DASHBOARD_RECENTS_SCROLL_ID).child(
+                    div()
+                        .debug_selector(|| DASHBOARD_ROWS_SELECTOR.to_owned())
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                ),
             )
     }
 }

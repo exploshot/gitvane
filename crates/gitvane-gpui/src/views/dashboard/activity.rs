@@ -2,9 +2,9 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, SharedString, div, px};
 
 use super::DashboardView;
-use crate::atoms::{SurfaceVariant, badge, meta_text, progress_bar, surface};
+use crate::atoms::{SurfaceVariant, badge, meta_text, progress_bar, scroll_column, surface};
 use crate::copy;
-use crate::element_ids::ACTIVITY_PANEL_SELECTOR;
+use crate::element_ids::{ACTIVITY_PANEL_SELECTOR, DASHBOARD_ACTIVITY_SCROLL_ID};
 use crate::model::{MultiplanChoice, QueueTarget, RunRow, SourceState};
 use crate::molecules::{activity_row, panel_header};
 use crate::theme;
@@ -97,12 +97,25 @@ impl DashboardView {
         };
         surface(SurfaceVariant::Standard)
             .debug_selector(|| ACTIVITY_PANEL_SELECTOR.to_owned())
+            .flex_1()
+            .min_h_0()
             .child(panel_header(copy::ACTIVITY_TITLE))
             .child(
-                div().px(px(theme::SPACE_16_PX)).pb_2().child(meta_text(copy::ACTIVITY_PROGRAMMES)),
+                scroll_column(DASHBOARD_ACTIVITY_SCROLL_ID)
+                    .child(
+                        div()
+                            .px(px(theme::SPACE_16_PX))
+                            .pb_2()
+                            .child(meta_text(copy::ACTIVITY_PROGRAMMES)),
+                    )
+                    .children(programme_body)
+                    .child(
+                        div()
+                            .px(px(theme::SPACE_16_PX))
+                            .py_2()
+                            .child(meta_text(copy::ACTIVITY_RUNS)),
+                    )
+                    .children(run_body),
             )
-            .children(programme_body)
-            .child(div().px(px(theme::SPACE_16_PX)).py_2().child(meta_text(copy::ACTIVITY_RUNS)))
-            .children(run_body)
     }
 }

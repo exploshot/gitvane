@@ -30,11 +30,9 @@ use workspace_runtime::dashboard_actions::{RecentAction, recent_actions};
 use workspace_runtime::dashboard_filter::RecentFilter;
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
 
-use crate::atoms::{FocusRing, ScrollRegion, SearchInput};
+use crate::atoms::{FocusRing, SearchInput};
 use crate::copy;
-use crate::element_ids::{
-    DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
-};
+use crate::element_ids::{DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR};
 use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
 use crate::messages::{
@@ -1188,17 +1186,20 @@ impl Render for DashboardView {
             .gap(px(theme::SPACE_16_PX))
             .p(px(theme::SPACE_16_PX))
             .size_full()
-            .scroll_y(DASHBOARD_ROOT_ID)
+            .overflow_hidden()
             .child(self.render_header(cx))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_start()
+                    .flex_1()
+                    .min_h_0()
                     .gap(px(theme::GRID_GAP_PX))
                     .child(
                         div()
                             .debug_selector(|| DASHBOARD_QUEUE_COLUMN_SELECTOR.to_owned())
+                            .flex()
+                            .flex_col()
+                            .min_h_0()
                             .flex_grow_1()
                             .flex_basis(px(theme::QUEUE_COLUMN_BASIS_PX))
                             .min_w(px(theme::PANE_CENTRE_MIN_PX))
@@ -1209,6 +1210,7 @@ impl Render for DashboardView {
                             .debug_selector(|| DASHBOARD_ASIDE_COLUMN_SELECTOR.to_owned())
                             .flex()
                             .flex_col()
+                            .min_h_0()
                             .flex_grow_1()
                             .flex_basis(px(theme::PANE_CENTRE_MIN_PX))
                             .gap(px(theme::GRID_GAP_PX))

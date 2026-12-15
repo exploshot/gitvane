@@ -24,7 +24,7 @@ use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bind
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
-use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px};
+use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px, size};
 use gpui_platform::application;
 use providers::transport::SpendCaller;
 use shared_errors::Error;
@@ -222,6 +222,10 @@ fn main() {
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(TRAFFIC_LIGHT_X_PX), px(TRAFFIC_LIGHT_Y_PX))),
             }),
+            window_min_size: Some(size(
+                px(theme::WINDOW_MIN_WIDTH_PX),
+                px(theme::WINDOW_MIN_HEIGHT_PX),
+            )),
             app_owns_titlebar_drag: true,
             window_decorations: requested_decorations(),
             app_id: Some(APP_ID.into()),

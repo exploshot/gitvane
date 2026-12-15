@@ -328,7 +328,7 @@ impl RepositoryView {
         );
     }
 
-    fn local_review_workspace(&self, cx: &mut Context<Self>) -> Div {
+    fn local_review_workspace(&self, available_width: f32, cx: &mut Context<Self>) -> Div {
         let files = (self.review_diff.status() == DiffStatus::Ready)
             .then(|| self.review_diff.file_entries().to_vec());
         let view = self.local_review.view(files);
@@ -349,7 +349,7 @@ impl RepositoryView {
                 view: view.as_ref(),
                 availability: self.local_review.availability(),
                 tree_width: self.review_tree.width(),
-                side_width: self.review_side.width(),
+                side_width: self.review_side.fit_review_side(&self.review_tree, available_width),
                 diff,
             },
             gutters,
@@ -365,10 +365,11 @@ impl RepositoryView {
     pub(super) fn pull_requests_surface(
         &self,
         branches: &[BranchRef],
+        available_width: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         if self.local_review.is_open() {
-            return self.local_review_workspace(cx);
+            return self.local_review_workspace(available_width, cx);
         }
         let linked =
             matches!(self.pull_requests_body(), Some(RepositoryPullRequestsBody::Linked(_)));

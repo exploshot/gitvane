@@ -3575,7 +3575,9 @@ impl Render for ReviewView {
                 next_emphasised: self.submitted,
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
-                side_width: self.side.width(),
+                side_width: self
+                    .side
+                    .fit_review_side(&self.tree, f32::from(window.viewport_size().width)),
                 rows: self.model.rows(),
                 file_count: self.model.file_count(),
                 changed_total: self.model.changed_file_total(),

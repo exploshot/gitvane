@@ -5606,9 +5606,13 @@ impl RepositoryView {
             Some(overlay) => overlay.into_any_element(),
             None => match self.subview {
                 RepositorySubview::History => self.history_columns(cx).into_any_element(),
-                RepositorySubview::PullRequests => {
-                    self.pull_requests_surface(&data.branches, cx).into_any_element()
-                }
+                RepositorySubview::PullRequests => self
+                    .pull_requests_surface(
+                        &data.branches,
+                        f32::from(window.viewport_size().width) - self.sidebar.rendered_width(),
+                        cx,
+                    )
+                    .into_any_element(),
                 RepositorySubview::Stacks => {
                     Self::subview_body(self.subview, self.stack_panel(cx)).into_any_element()
                 }

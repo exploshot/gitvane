@@ -902,6 +902,7 @@ fn conversation_dtos(
             body: review.body,
             created_at,
             anchor: None,
+            issue_note: false,
         };
         let mut item = comment_dto(summary, Some(thread_id), None);
         item.head_oid = review.commit_oid;
@@ -914,6 +915,7 @@ fn conversation_dtos(
     for comment in conversation.issue_comments {
         let thread_id = format!("{ISSUE_COMMENT_THREAD_PREFIX}{}", comment.comment.id);
         let mut item = comment_dto(comment.comment, Some(thread_id), None);
+        item.kind = Some(ProviderCommentKind::IssueComment);
         apply_comment_detail(&mut item, comment.detail);
         items.push(item);
     }
@@ -964,7 +966,7 @@ fn comment_dto(
             Some(diff_side_dto(anchor.side)),
             anchor.commit_oid,
         ),
-        None => (Some(ProviderCommentKind::IssueComment), None, None, None, None),
+        None => (None, None, None, None, None),
     };
     ProviderReviewComment {
         id: value.id,
@@ -2748,7 +2750,12 @@ fn gitlab_comment_page(page: Page<domain::ReviewThread>) -> Result<ProviderComme
     let mut items = Vec::new();
     for thread in page.items {
         for comment in thread.comments {
-            items.push(comment_dto(comment, Some(thread.id.clone()), Some(thread.resolved)));
+            let issue_note = comment.issue_note;
+            let mut item = comment_dto(comment, Some(thread.id.clone()), Some(thread.resolved));
+            if issue_note {
+                item.kind = Some(ProviderCommentKind::IssueComment);
+            }
+            items.push(item);
         }
     }
     Ok(ProviderCommentPage {

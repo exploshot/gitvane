@@ -284,6 +284,7 @@ impl RawComment {
                 body: wire::prose_str(&self.body, "body")?,
                 created_at: Timestamp::parse(&self.created_at, "createdAt")?,
                 anchor,
+                issue_note: false,
             },
             detail: GithubCommentDetail {
                 node_id: Some(wire::bounded_text(&self.node_id, "id")?),

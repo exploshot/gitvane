@@ -2011,6 +2011,7 @@ pub fn parse_comment(value: &Value) -> Result<ReviewComment> {
         body: wire::prose(value, "body")?,
         created_at: Timestamp::from_field(value, "created_at")?,
         anchor: comment_anchor(value)?,
+        issue_note: wire::optional_object(value, "position")?.is_none(),
     })
 }
 

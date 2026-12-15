@@ -246,6 +246,7 @@ const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the pag
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
 const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
 const MAX_REFERENCE_FACT_PAGES: usize = 20;
+const MAX_COMMENT_PAGES: usize = 20;
 const COMMENT_PAGE_LIMIT: &str = "Provider comments exceed the page limit";
 const COMMENT_CURSOR_REPEATED: &str = "Provider comments repeated a page";
 
@@ -791,39 +792,64 @@ async fn reference_checks(
 }
 
 pub async fn collect_reference_check_pages<F, Fut>(
-    mut read: F,
+    read: F,
     selection: ReferenceCheckSelection,
 ) -> Result<ProviderCheckPage, Error>
 where
     F: FnMut(PageCursor) -> Fut,
     Fut: Future<Output = Result<ProviderCheckPage, Error>>,
 {
-    let mut cursor = PageCursor::First;
-    let mut visited = HashSet::new();
+    let pages = collect_cursor_pages(
+        read,
+        |page| page.next_cursor.clone(),
+        MAX_REFERENCE_FACT_PAGES,
+        (REFERENCE_FACT_CURSOR_REPEATED, REFERENCE_FACT_PAGE_LIMIT),
+    )
+    .await?;
     let mut contexts = HashSet::new();
     let mut items = Vec::new();
     let mut diagnostics = Vec::new();
-    for _ in 0..MAX_REFERENCE_FACT_PAGES {
-        let page = read(cursor).await?;
+    for page in pages {
         items.extend(page.items.into_iter().filter(|item| {
             selection != ReferenceCheckSelection::LatestByContext
                 || contexts.insert(item.name.clone())
         }));
         diagnostics.extend(page.diagnostics);
-        let Some(next) = page.next_cursor else {
-            let items = if selection == ReferenceCheckSelection::CurrentPipeline {
-                current_pipeline(items)?
-            } else {
-                items
-            };
-            return Ok(ProviderCheckPage { items, next_cursor: None, diagnostics });
+    }
+    let items = if selection == ReferenceCheckSelection::CurrentPipeline {
+        current_pipeline(items)?
+    } else {
+        items
+    };
+    Ok(ProviderCheckPage { items, next_cursor: None, diagnostics })
+}
+
+async fn collect_cursor_pages<P, F, Fut>(
+    mut read: F,
+    next_cursor: impl Fn(&P) -> Option<String>,
+    page_limit: usize,
+    (repeated, exceeded): (&str, &str),
+) -> Result<Vec<P>, Error>
+where
+    F: FnMut(PageCursor) -> Fut,
+    Fut: Future<Output = Result<P, Error>>,
+{
+    let mut cursor = PageCursor::First;
+    let mut visited = HashSet::new();
+    let mut pages = Vec::new();
+    for _ in 0..page_limit {
+        let page = read(cursor).await?;
+        let next = next_cursor(&page);
+        pages.push(page);
+        let Some(next) = next else {
+            return Ok(pages);
         };
         if !visited.insert(next.clone()) {
-            return Err(invalid(REFERENCE_FACT_CURSOR_REPEATED));
+            return Err(invalid(repeated));
         }
         cursor = PageCursor::from_next(&next)?;
     }
-    Err(invalid(REFERENCE_FACT_PAGE_LIMIT))
+    Err(invalid(exceeded))
 }
 
 fn current_pipeline(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
@@ -1001,23 +1027,20 @@ pub async fn load_provider_review_comments_impl(
     number: u64,
 ) -> Result<ProviderCommentPage, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
-    let mut cursor = PageCursor::First;
-    let mut visited = HashSet::new();
+    let pages = collect_cursor_pages(
+        |cursor| connection.comments(&repository, number, cursor),
+        |page| page.next_cursor.clone(),
+        MAX_COMMENT_PAGES,
+        (COMMENT_CURSOR_REPEATED, COMMENT_PAGE_LIMIT),
+    )
+    .await?;
     let mut items = Vec::new();
     let mut pending_review = None;
-    for _ in 0..MAX_REFERENCE_FACT_PAGES {
-        let page = connection.comments(&repository, number, cursor).await?;
+    for page in pages {
         items.extend(page.items);
         pending_review = pending_review.or(page.pending_review);
-        let Some(next) = page.next_cursor else {
-            return Ok(ProviderCommentPage { items, pending_review, next_cursor: None });
-        };
-        if !visited.insert(next.clone()) {
-            return Err(invalid(COMMENT_CURSOR_REPEATED));
-        }
-        cursor = PageCursor::from_next(&next)?;
     }
-    Err(invalid(COMMENT_PAGE_LIMIT))
+    Ok(ProviderCommentPage { items, pending_review, next_cursor: None })
 }
 
 pub async fn load_provider_review_events_impl(

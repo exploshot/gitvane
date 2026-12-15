@@ -20,7 +20,7 @@ use crate::theme;
 
 const INITIALS_LENGTH: usize = 2;
 const TRAILER_SEPARATOR: &str = ": ";
-const MARKDOWN_HARD_BREAK: &str = "\";
+const MARKDOWN_HARD_BREAK: &str = "\\";
 
 #[derive(Debug, Clone)]
 pub struct CommitHeader {

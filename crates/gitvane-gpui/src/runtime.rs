@@ -2712,7 +2712,7 @@ impl RepositoryRuntime {
                 }
                 StackPlan::Import(tool, preview) => {
                     let outcome =
-                        stack_panel::confirm_import(&session, path, tool, *preview).await?;
+                        stack_panel::confirm_import(&session, path, tool, *preview, sink).await?;
                     return Ok(StackOutcome::Imported(Box::new(outcome)));
                 }
                 StackPlan::Checkout(target) => {

@@ -19,7 +19,7 @@ use workspace_runtime::jobs::MutationInterruption;
 use crate::conflict_agent;
 use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
-use crate::remote_stacks::{RemoteStackReadout, read_remote_stacks};
+use crate::remote_stacks::{RemoteStackReadout, linked_provider, read_remote_stacks};
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
 use crate::stack_import_binding::ImportProviderObservations;
 use crate::stack_plan;
@@ -562,19 +562,35 @@ pub async fn confirm_import(
     path: PathBuf,
     tool: ForeignStackTool,
     preview: StackImportPreview,
+    warnings: CredentialWarningSink,
 ) -> Result<StackImportOutcome> {
     let store = session.store();
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    let provider = linked_provider(session, path.clone(), Arc::clone(&warnings)).await;
     session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-            let choices = preview.membership_choices.clone();
-            stack_commands::confirm_stack_import_impl(
-                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
-                tool,
-                preview,
-                choices,
-                ImportProviderObservations { observations: Vec::new(), issues: Vec::new() },
-                None,
-            )
+            let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
+            match provider {
+                Some(provider) => stack_provider_binding::confirm_import_and_bind_impl(
+                    scope,
+                    tool,
+                    preview,
+                    provider.as_ref(),
+                    &repo_path,
+                    &warnings,
+                ),
+                None => {
+                    let choices = preview.membership_choices.clone();
+                    stack_commands::confirm_stack_import_impl(
+                        scope,
+                        tool,
+                        preview,
+                        choices,
+                        ImportProviderObservations { observations: Vec::new(), issues: Vec::new() },
+                        None,
+                    )
+                }
+            }
         })
         .await
 }

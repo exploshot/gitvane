@@ -2437,6 +2437,74 @@ fn adopted_remote_stack_branches_link_to_their_pull_requests() {
 }
 
 #[test]
+fn imported_stack_nodes_bind_to_their_pull_requests() {
+    let (stacked, _) = unbound_adoption_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let metadata = serde_json::json!({
+        "schemaVersion": 1,
+        "repository": "group/project",
+        "stacks": [{
+            "id": "stack-1",
+            "trunk": { "branch": stacked.trunk_branch },
+            "branches": [{ "branch": stacked.node_branch, "head": tip }]
+        }]
+    });
+    std::fs::write(stacked.fixture.path.join(".git").join("gh-stack"), metadata.to_string())
+        .unwrap();
+    let replies = (0..2)
+        .flat_map(|_| {
+            [
+                submission_repository_response(),
+                submission_list_response(
+                    &stacked.node_branch,
+                    &stacked.trunk_branch,
+                    tip,
+                    BIND_OPEN_PR_NUMBER,
+                ),
+            ]
+        })
+        .collect();
+    let (store, provider, canonical, runtime) =
+        bind_provider_fixture(&stacked, SubmissionTransport::new(replies));
+    let _runtime_guard = runtime.enter();
+    let repo_path = stacked.fixture.path.to_str().unwrap();
+    let preview = gitvane_core::stack_commands::preview_stack_import_impl(
+        &STACK_SERVICES,
+        Arc::clone(&store),
+        repo_path.to_owned(),
+        shared_types::ForeignStackTool::GhStack,
+        canonical.clone(),
+    )
+    .unwrap()
+    .unwrap();
+    let sink: gitvane_core::stack_submission_session::CredentialWarningSink =
+        Arc::new(|warning| panic!("{warning}"));
+    let outcome = gitvane_core::stack_provider_binding::confirm_import_and_bind_impl(
+        gitvane_core::stack_commands::StackExecutionScope {
+            services: &STACK_SERVICES,
+            store: Arc::clone(&store),
+            canonical,
+        },
+        shared_types::ForeignStackTool::GhStack,
+        preview,
+        &provider,
+        repo_path,
+        &sink,
+    )
+    .unwrap();
+    assert_eq!(outcome.imported_stacks.len(), 1);
+    assert_eq!(
+        outcome.imported_stacks[0].nodes[0]
+            .provider_binding
+            .as_ref()
+            .unwrap()
+            .change_request_number,
+        BIND_OPEN_PR_NUMBER
+    );
+}
+
+#[test]
 fn adopted_remote_stack_on_an_unsupported_provider_stays_adopted_without_error() {
     let (stacked, candidate_id) = unbound_adoption_fixture();
     let (store, mut provider, canonical, runtime) =

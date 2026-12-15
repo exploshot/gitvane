@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use shared_errors::{Error, Result, StackRejection};
+use shared_errors::{Error, Result};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::{BranchCreateRequest, Stack, StackListing};
 use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE};
@@ -18,7 +18,7 @@ use crate::stack_commands::{
     self, LOCAL_BRANCH_REF_PREFIX, STACK_SERVICES, StackAdoptionRequest, StackJobContext,
 };
 use crate::stack_panel::{adopt_candidate, read_stack_listing, submission_provider};
-use crate::stack_provider_binding::bind_stack_provider_impl;
+use crate::stack_provider_binding::bind_best_effort;
 use crate::stack_submission::SubmissionProvider;
 use crate::stack_submission_session::CredentialWarningSink;
 
@@ -277,8 +277,8 @@ pub async fn adopt_remote_stack(
         })
         .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_NOT_ADOPTABLE.to_owned() })?;
     let candidate_id = candidate.stack.id.as_str().to_owned();
-    match submission_provider(session, path.clone(), Arc::clone(&warnings)).await {
-        Ok(provider) => {
+    match linked_provider(session, path.clone(), Arc::clone(&warnings)).await {
+        Some(provider) => {
             let store = session.store();
             let repo_path = stack_commands::path_to_utf8_owned(&path)?;
             session
@@ -299,11 +299,22 @@ pub async fn adopt_remote_stack(
                 )
                 .await
         }
+        None => adopt_candidate(session, path, candidate_id, None).await,
+    }
+}
+
+pub async fn linked_provider(
+    session: &DashboardSession,
+    path: PathBuf,
+    warnings: CredentialWarningSink,
+) -> Option<Arc<dyn SubmissionProvider>> {
+    match submission_provider(session, path, Arc::clone(&warnings)).await {
+        Ok(provider) => Some(provider),
         Err(error) => {
             if !is_unlinked_provider(&error) {
                 warnings(error.to_string());
             }
-            adopt_candidate(session, path, candidate_id, None).await
+            None
         }
     }
 }
@@ -333,14 +344,7 @@ pub fn adopt_and_bind_impl(
         canonical.to_path_buf(),
         context,
     )?;
-    match bind_stack_provider_impl(store, provider, repo_path, canonical, adopted.id.as_str()) {
-        Ok(bound) => Ok(bound),
-        Err(Error::Stack { reason: StackRejection::LandProviderUnsupported { .. } }) => Ok(adopted),
-        Err(error) => {
-            warnings(error.to_string());
-            Ok(adopted)
-        }
-    }
+    Ok(bind_best_effort(store, provider, repo_path, canonical, adopted, warnings))
 }
 
 fn branches_to_create(

@@ -5,12 +5,19 @@ use providers::contract::dto::ChangeRequestState;
 use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::provider::ProviderKind;
-use shared_types::{Stack, StackId, StackImportBindingHint, StackImportVerificationReason};
+use shared_types::{
+    ForeignStackTool, Stack, StackId, StackImportBindingHint, StackImportOutcome,
+    StackImportPreview, StackImportVerificationReason,
+};
 
+use crate::stack_commands::{StackExecutionScope, confirm_stack_import_impl};
 use crate::stack_convert::{stack_to_stored, stack_with_import_to_dto};
-use crate::stack_import_binding::{StackImportProviderObservation, bind_import_hints_to_stacks};
+use crate::stack_import_binding::{
+    ImportProviderObservations, StackImportProviderObservation, bind_import_hints_to_stacks,
+};
 use crate::stack_journal::block_on;
 use crate::stack_submission::{SubmissionProvider, bound_repositories, load_stack, now_unix_ms};
+use crate::stack_submission_session::CredentialWarningSink;
 
 const MAX_BIND_PROVIDER_PAGES: usize = 100;
 const PAGE_LIMIT_EXCEEDED: &str = "provider pull request list exceeded the binding page limit";
@@ -210,6 +217,51 @@ pub fn bind_stack_provider_impl(
     let preview =
         preview_stack_provider_binding_impl(store, provider, repo_path, canonical, stack_id)?;
     confirm_stack_provider_binding_impl(store, provider, repo_path, canonical, preview)
+}
+
+pub fn bind_best_effort(
+    store: &Arc<store::SqlStore>,
+    provider: &dyn SubmissionProvider,
+    repo_path: &str,
+    canonical: &Path,
+    stack: Stack,
+    warnings: &CredentialWarningSink,
+) -> Stack {
+    match bind_stack_provider_impl(store, provider, repo_path, canonical, stack.id.as_str()) {
+        Ok(bound) => bound,
+        Err(Error::Stack { reason: StackRejection::LandProviderUnsupported { .. } }) => stack,
+        Err(error) => {
+            warnings(error.to_string());
+            stack
+        }
+    }
+}
+
+pub fn confirm_import_and_bind_impl(
+    scope: StackExecutionScope<'_>,
+    tool: ForeignStackTool,
+    preview: StackImportPreview,
+    provider: &dyn SubmissionProvider,
+    repo_path: &str,
+    warnings: &CredentialWarningSink,
+) -> Result<StackImportOutcome> {
+    let store = Arc::clone(&scope.store);
+    let canonical = scope.canonical.clone();
+    let choices = preview.membership_choices.clone();
+    let mut outcome = confirm_stack_import_impl(
+        scope,
+        tool,
+        preview,
+        choices,
+        ImportProviderObservations { observations: Vec::new(), issues: Vec::new() },
+        None,
+    )?;
+    outcome.imported_stacks = outcome
+        .imported_stacks
+        .into_iter()
+        .map(|stack| bind_best_effort(&store, provider, repo_path, &canonical, stack, warnings))
+        .collect();
+    Ok(outcome)
 }
 
 pub fn confirm_stack_provider_binding_impl(

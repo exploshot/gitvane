@@ -7,6 +7,7 @@ let
   src = pkgs.lib.cleanSource ../.;
   vendor = pkgs.lib.cleanSource (../. + "/vendor");
   dummySrc = craneLib.mkDummySrc {
+    cleanCargoTomlFilter = path: path != [ "test" ] && craneLib.filters.cargoTomlDefault path;
     src = pkgs.lib.cleanSourceWith {
       inherit src;
       filter = path: type: type != "directory" || baseNameOf path != "vendor";

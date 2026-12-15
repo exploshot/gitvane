@@ -382,8 +382,8 @@ name = "core_flow_smoke"
 path = "tests/core_flow_smoke.rs"
 
 [[test]]
-name = "commit_message_reflow"
-path = "tests/commit_message_reflow.rs"
+name = "commit_trailer_breaks"
+path = "tests/commit_trailer_breaks.rs"
 
 [[test]]
 name = "review_submit_outbox"

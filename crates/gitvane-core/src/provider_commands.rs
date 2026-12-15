@@ -257,7 +257,6 @@ const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the pag
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
 const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
 const MAX_REFERENCE_FACT_PAGES: usize = 20;
-const MAX_COMMENT_PAGES: usize = 20;
 const COMMENT_PAGE_LIMIT: &str = "Provider comments exceed the page limit";
 const COMMENT_CURSOR_REPEATED: &str = "Provider comments repeated a page";
 
@@ -1055,7 +1054,7 @@ pub async fn load_provider_review_comments_impl(
     let pages = collect_cursor_pages(
         |cursor| connection.comments(&repository, number, cursor),
         |page| page.next_cursor.clone(),
-        MAX_COMMENT_PAGES,
+        MAX_REFERENCE_FACT_PAGES,
         (COMMENT_CURSOR_REPEATED, COMMENT_PAGE_LIMIT),
     )
     .await?;
@@ -1063,7 +1062,7 @@ pub async fn load_provider_review_comments_impl(
     let mut pending_review = None;
     for page in pages {
         items.extend(page.items);
-        pending_review = pending_review.or(page.pending_review);
+        pending_review = page.pending_review.or(pending_review);
     }
     Ok(ProviderCommentPage { items, pending_review, next_cursor: None })
 }

@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -63,6 +64,42 @@ class DeskLeaseConfig(unittest.TestCase):
             self.resolve({'DAGGER_BROKER_URL_FILE': '/missing/url', 'DAGGER_BROKER_TOKEN_FILE': TOKEN_FILE})
 
 
+class DeskLeaseVerdict(unittest.TestCase):
+    def run_in_tree(self, goal, status):
+        args = gate.argparse.Namespace(goal=goal)
+        with tempfile.TemporaryDirectory() as tree:
+            previous = os.getcwd()
+            os.chdir(tree)
+            try:
+                for name in ('.gate.sha', '.gate.fast.sha'):
+                    Path(name).write_text('stale\n')
+                for name in ('.gate.log', '.gate.fast.log'):
+                    Path(name).write_text(f'{gate.GREEN}\n')
+                with mock.patch.object(gate, 'lease_config', return_value=(URL, TOKEN_FILE)), \
+                        mock.patch.object(gate.subprocess, 'Popen', return_value=FakeProcess(status)), \
+                        mock.patch('sys.stderr'):
+                    gate.lease_exec(args)
+                return {name: (Path(name).read_text() if Path(name).exists() else None)
+                        for name in ('.gate.sha', '.gate.fast.sha', '.gate.log', '.gate.fast.log')}
+            finally:
+                os.chdir(previous)
+
+    def test_exit_75_invalidates_fast_evidence(self):
+        state = self.run_in_tree('verify-fast', gate.LEASE_UNAVAILABLE_STATUS)
+        self.assertIsNone(state['.gate.fast.sha'])
+        self.assertTrue(state['.gate.fast.log'].startswith(gate.RED))
+        self.assertEqual(state['.gate.sha'], 'stale\n')
+
+    def test_exit_75_invalidates_full_evidence(self):
+        state = self.run_in_tree('verify', gate.LEASE_UNAVAILABLE_STATUS)
+        self.assertIsNone(state['.gate.sha'])
+        self.assertTrue(state['.gate.log'].startswith(gate.RED))
+
+    def test_other_goals_leave_evidence(self):
+        state = self.run_in_tree('lint', gate.LEASE_UNAVAILABLE_STATUS)
+        self.assertEqual(state['.gate.sha'], 'stale\n')
+
+
 class DeskLeaseExec(unittest.TestCase):
     def run_exec(self, status):
         args = gate.argparse.Namespace(goal='verify-fast verify')
@@ -78,6 +115,13 @@ class DeskLeaseExec(unittest.TestCase):
         written = ''.join(call.args[0] for call in stderr.write.call_args_list)
         self.assertIn('unverified', written)
         self.assertNotIn(gate.GREEN, written)
+
+    def test_disabled_by_off_switch(self):
+        with mock.patch.dict(gate.os.environ, {'DAGGER_LEASE': '0'}), \
+                mock.patch.object(gate, 'lease_config', return_value=(URL, TOKEN_FILE)), \
+                mock.patch('builtins.print') as printed:
+            self.assertEqual(gate.lease_enabled(None), 0)
+        printed.assert_called_once_with('')
 
     def test_disabled_when_already_leased(self):
         with mock.patch.dict(gate.os.environ, {gate.LEASE_ACTIVE_VARIABLE: '1'}), \

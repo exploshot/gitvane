@@ -80,6 +80,7 @@ ENV_FILES = ('.env.dagger', '.env.dagger.local')
 ENV_READER = ROOT / 'tools/ci/read_dagger_var.py'
 LEASE_CLIENT = ROOT / 'ci/dagger-lease/dagger-lease'
 LEASE_UNAVAILABLE_STATUS = 75
+LEASE_OFF = '0'
 LEASE_REPOSITORY = 'NGG'
 LEASE_ACTIVE_VARIABLE = 'DAGGER_LEASE_ACTIVE'
 LEASE_CONFIG_DIRECTORY = Path('.config/dagger-broker')
@@ -310,7 +311,9 @@ def lease_config(environment=None, home=None):
 
 def lease_enabled(args):
     try:
-        enabled = LEASE_ACTIVE_VARIABLE not in os.environ and lease_config() is not None
+        enabled = (LEASE_ACTIVE_VARIABLE not in os.environ
+                   and lease_setting('DAGGER_LEASE', os.environ) != LEASE_OFF
+                   and lease_config() is not None)
     except ValueError as error:
         print(f'gate-lease: {error}', file=sys.stderr)
         return 1
@@ -322,16 +325,20 @@ def lease_job_id(goal):
     return f'desk-{os.getpid()}-{LEASE_UNSAFE_JOB_CHARACTERS.sub("-", goal.lower()).strip("-")}'
 
 
+def invalidate_verification(goal, log, message):
+    if goal in ('verify', 'verify-fast'):
+        Path(FAST_GATE_STAMP if goal == 'verify-fast' else '.gate.sha').unlink(missing_ok=True)
+        verdict(log, RED, message)
+
+
 def lease_exec(args):
+    log = FAST_GATE_LOG if args.goal == 'verify-fast' else '.gate.log'
+    invalidate_verification(args.goal, log, 'Gate verification has not completed')
     try:
-        config = lease_config()
+        url, token_file = lease_config()
     except ValueError as error:
         print(f'gate-lease: {error}', file=sys.stderr)
         return 1
-    if config is None:
-        print('gate-lease: broker is not configured', file=sys.stderr)
-        return 1
-    url, token_file = config
     environment = os.environ.copy()
     environment['DAGGER_BROKER_URL'] = url
     environment['DAGGER_BROKER_TOKEN_FILE'] = token_file
@@ -348,6 +355,7 @@ def lease_exec(args):
         for signum, handler in previous.items():
             signal.signal(signum, handler)
     if status == LEASE_UNAVAILABLE_STATUS:
+        invalidate_verification(args.goal, log, 'No engine leased; verification not run')
         print(f'gate-lease: no engine leased for {args.goal}; unverified, not retrying',
               file=sys.stderr)
     return status
@@ -643,10 +651,8 @@ def locked_shell(args):
         log_token = SILENCE_LOG.set(wrapper_log)
         make_options = os.environ.get('MAKEFLAGS', '').split(' ', 1)[0]
         dry_run = not make_options.startswith('-') and 'n' in make_options
-        if selected_log and not dry_run and args.goal in ('verify', 'verify-fast'):
-            stamp = Path('.gate.fast.sha' if args.goal == 'verify-fast' else '.gate.sha')
-            stamp.unlink(missing_ok=True)
-            verdict(log, RED, 'Gate verification has not completed')
+        if selected_log and not dry_run:
+            invalidate_verification(args.goal, log, 'Gate verification has not completed')
         supervised = argparse.Namespace(log=wrapper_log, raw=raw,
                                         silence_seconds=getattr(args, 'silence_seconds',
                                                                 PROBE_DEFAULT_SECONDS),

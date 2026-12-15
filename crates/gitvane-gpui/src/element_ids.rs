@@ -2149,7 +2149,6 @@ pub const REVIEW_COMPOSER_CANCEL_ID: &str = "review-composer-cancel";
 pub const REVIEW_SUBMIT_CANCEL_ID: &str = "review-submit-cancel";
 pub const REVIEW_SUBMIT_CONFIRM_ID: &str = "review-submit-confirm";
 pub const REPO_PR_DESCRIPTION_ID: &str = "repo-pr-description";
-pub const REPO_PR_OPEN_BROWSER_ID: &str = "repo-pr-open-browser";
 const OUTBOX_CONFLICT_PREFIX: &str = "outbox-conflict-";
 const OUTBOX_ACTION_PREFIX: &str = "outbox-action-";
 
@@ -2194,8 +2193,6 @@ pub const REPO_PR_MORE_ID: &str = "repo-pr-more";
 pub const REPO_PR_REVIEWER_INPUT_ID: &str = "repo-pr-reviewer-input";
 pub const REPO_PR_REVIEWER_REMOVE_PREFIX: &str = "repo-pr-reviewer-remove-";
 pub const REPO_PR_ACTION_PREFIX: &str = "repo-pr-action-";
-pub const REPO_PR_VERDICT_PREFIX: &str = "repo-pr-verdict-";
-pub const REPO_PR_VERDICT_MENU_SLUG: &str = "menu";
 pub const REPO_PR_MERGE_METHODS_ID: &str = "repo-pr-merge-methods";
 pub const PR_ACTION_CONFIRM_ID: &str = "repo-pr-action-confirm";
 pub const PR_ACTION_CANCEL_ID: &str = "repo-pr-action-cancel";
@@ -2207,7 +2204,6 @@ pub const PR_ACTION_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 pub const REPO_PR_DETAIL_EMPTY_SELECTOR: &str = "repo-pr-detail-empty";
 pub const REPO_PR_DETAIL_SPLIT_HANDLE_ID: &str = "repo-pr-detail-split-handle";
-pub const REPO_PR_OPEN_REVIEW_ID: &str = "repo-pr-open-review";
 pub const REPO_PR_ASIDE_SELECTOR: &str = "repo-pr-aside";
 pub const REPO_PR_DETAIL_ID: &str = "repo-pr-detail";
 pub const REPO_PR_CONVERSATION_COMMENT_PREFIX: &str = "repo-pr-conversation-comment-";

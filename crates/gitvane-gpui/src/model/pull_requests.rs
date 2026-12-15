@@ -371,7 +371,6 @@ pub enum PullRequestBarAction {
     PickReviewer(String),
     DismissReviewerSuggestions,
     RemoveReviewer(String),
-    SetVerdictMenu(bool),
     OpenVerdict(ReviewVerdict),
     TypeVerdictBody(String),
     SubmitVerdict,

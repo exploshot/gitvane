@@ -12,8 +12,8 @@ use crate::copy;
 use crate::element_ids::{
     PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
     REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
-    REPO_PR_OPEN_BROWSER_ID, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX,
-    REPO_PR_REVIEWER_SUGGESTIONS_ID, repo_pr_reviewer_suggestion_id, verdict_id,
+    REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID,
+    repo_pr_reviewer_suggestion_id, verdict_id,
 };
 use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, ManagementConfirmation,
@@ -111,16 +111,6 @@ fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -
                 .items_center()
                 .gap_2()
                 .child(meta_text(copy::pr_number(row.number)))
-                .child(icon_button(
-                    REPO_PR_OPEN_BROWSER_ID,
-                    IconName::ExternalLink,
-                    copy::REPO_PR_OPEN_BROWSER,
-                    IconButtonKind::Compact,
-                    press(action_click(
-                        on_action,
-                        RepositoryPullRequestsAction::bar(PullRequestBarAction::OpenInBrowser),
-                    )),
-                ))
                 .children(state.map(|pill| badge(pill.label, pill.tone)))
                 .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone)))
                 .children(

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
-use super::menu_row::{menu_row, reason_menu_row};
+use super::menu_row::{menu_row, menu_separator, reason_menu_row};
 use super::popover::{DropdownAlign, dropdown_host};
 use super::split_button::split_button;
 use crate::atoms::{
@@ -13,7 +13,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_ACTION_PREFIX, REPO_PR_MERGE_METHODS_ID, REPO_PR_MORE_ID, REPO_PR_OPEN_REVIEW_ID,
-    REPO_PR_VERDICT_MENU_SLUG, REPO_PR_VERDICT_PREFIX, choice_id, verdict_id,
+    choice_id, verdict_id,
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
@@ -22,10 +22,31 @@ use crate::model::{
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-fn overflow_entries(
+type OverflowEntry = (&'static str, PullRequestBarAction, Option<&'static str>);
+
+fn overflow_groups(
     row: &PullRequestRowView,
     view: &PullRequestBarView,
-) -> Vec<(&'static str, PullRequestBarAction, Option<&'static str>)> {
+    open_review_listed: bool,
+) -> Vec<Vec<OverflowEntry>> {
+    let listed = |control: PullRequestControl| {
+        control
+            .applies_to(row)
+            .then(|| (control.label(), control.bar_action(), control_block(control, row, view)))
+    };
+    let review = (open_review_listed && !view.review_open).then_some((
+        copy::REPO_PR_OPEN_REVIEW,
+        PullRequestBarAction::OpenReview,
+        None,
+    ));
+    let verdicts_listed = PullRequestControl::Review.applies_to(row) && !view.review_open;
+    let verdicts = ReviewVerdict::ALL.into_iter().filter(|_| verdicts_listed).map(|verdict| {
+        (
+            verdict.label(),
+            PullRequestBarAction::OpenVerdict(verdict),
+            verdict_control_block(verdict, row, view),
+        )
+    });
     let copies = [
         row.web_url.clone().map(|url| (copy::REPO_PR_COPY_LINK, url)),
         Some((copy::REPO_PR_COPY_REFERENCE, row.reference.clone())),
@@ -33,43 +54,57 @@ fn overflow_entries(
     .into_iter()
     .flatten()
     .map(|(label, text)| (label, PullRequestBarAction::Copy(text), None));
-    let branch = PullRequestControl::Checkout;
-    let go_to_branch = row.head.as_ref().map(|_| {
-        (copy::REPO_PR_GO_TO_BRANCH, branch.bar_action(), control_block(branch, row, view))
-    });
     let take_offline = (!view.local_repository_open).then_some((
         copy::OFFLINE_TAKE_ACTION,
         PullRequestBarAction::TakeOffline,
         None,
     ));
-    copies
-        .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser, None)])
-        .chain(take_offline)
-        .chain(go_to_branch)
-        .collect()
+    [
+        review.into_iter().collect::<Vec<_>>(),
+        verdicts.collect(),
+        [PullRequestControl::Checkout, PullRequestControl::Close]
+            .into_iter()
+            .filter_map(listed)
+            .collect(),
+        copies
+            .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser, None)])
+            .chain(take_offline)
+            .collect(),
+    ]
+    .into_iter()
+    .filter(|group| !group.is_empty())
+    .collect()
 }
 
 fn overflow_menu<A: Clone + 'static>(
     row: &PullRequestRowView,
     view: &PullRequestBarView,
+    open_review_listed: bool,
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
     let panel = view.overflow_open.then(|| {
-        v_flex()
-            .children(overflow_entries(row, view).into_iter().enumerate().map(
-                |(index, (label, action, blocked))| {
-                    reason_menu_row(
-                        choice_id(REPO_PR_MORE_ID, index),
-                        label,
-                        blocked.map(SharedString::from),
-                        None,
-                        false,
-                        action_click(on_action, wrap(action)),
-                    )
-                },
-            ))
-            .into_any_element()
+        let mut index = 0;
+        let mut rows = v_flex();
+        for (group_index, group) in
+            overflow_groups(row, view, open_review_listed).into_iter().enumerate()
+        {
+            if group_index > 0 {
+                rows = rows.child(menu_separator());
+            }
+            for (label, action, blocked) in group {
+                rows = rows.child(reason_menu_row(
+                    choice_id(REPO_PR_MORE_ID, index),
+                    label,
+                    blocked.map(SharedString::from),
+                    None,
+                    false,
+                    action_click(on_action, wrap(action)),
+                ));
+                index += 1;
+            }
+        }
+        rows.into_any_element()
     });
     let dismiss = Rc::clone(on_action);
     let trigger = icon_button(
@@ -89,55 +124,6 @@ fn overflow_menu<A: Clone + 'static>(
         theme::MENU_WIDTH_PX,
         DropdownAlign::End,
         move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetOverflow(false)), cx),
-    )
-}
-
-fn review_menu<A: Clone + 'static>(
-    row: &PullRequestRowView,
-    view: &PullRequestBarView,
-    wrap: fn(PullRequestBarAction) -> A,
-    on_action: &ActionHandler<A>,
-) -> Div {
-    let control = PullRequestControl::Review;
-    let blocked = control_block(control, row, view);
-    let panel = view.verdict_menu_open.then(|| {
-        v_flex()
-            .children(ReviewVerdict::ALL.into_iter().map(|verdict| {
-                reason_menu_row(
-                    verdict_id(REPO_PR_VERDICT_PREFIX, verdict.slug()),
-                    verdict.label(),
-                    verdict_control_block(verdict, row, view).map(SharedString::from),
-                    None,
-                    false,
-                    action_click(on_action, wrap(PullRequestBarAction::OpenVerdict(verdict))),
-                )
-            }))
-            .into_any_element()
-    });
-    let dismiss = Rc::clone(on_action);
-    let id = verdict_id(REPO_PR_ACTION_PREFIX, control.slug());
-    let selector = id.to_string();
-    let trigger = button(
-        ButtonKind::Secondary,
-        id,
-        control.label(),
-        press_if(
-            blocked.is_none(),
-            action_click(
-                on_action,
-                wrap(PullRequestBarAction::SetVerdictMenu(!view.verdict_menu_open)),
-            ),
-        ),
-    )
-    .debug_selector(move || selector.clone())
-    .when_some(blocked, |button, reason| button.hint(reason));
-    dropdown_host(
-        verdict_id(REPO_PR_VERDICT_PREFIX, REPO_PR_VERDICT_MENU_SLUG),
-        trigger,
-        panel,
-        theme::MENU_WIDTH_PX,
-        DropdownAlign::Start,
-        move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetVerdictMenu(false)), cx),
     )
 }
 
@@ -276,7 +262,7 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    use PullRequestControl::{Checkout, Close, MarkReady, Merge, Reopen};
+    use PullRequestControl::{MarkReady, Merge, Reopen};
     let blocked = |control| control_block(control, row, view);
     let merge_block = blocked(Merge);
     let primary = match [MarkReady, Reopen].into_iter().find(|control| control.applies_to(row)) {
@@ -293,36 +279,23 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         ),
         None => None,
     };
-    let review_kind =
-        if Merge.applies_to(row) && merge_block.is_some() && !MarkReady.applies_to(row) {
-            ButtonKind::Primary
-        } else {
-            ButtonKind::Secondary
-        };
-    let open_review = button(
-        review_kind,
-        REPO_PR_OPEN_REVIEW_ID,
-        copy::REPO_PR_OPEN_REVIEW,
-        press(action_click(on_action, wrap(PullRequestBarAction::OpenReview))),
-    )
-    .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned());
+    let open_review_primary =
+        Merge.applies_to(row) && merge_block.is_some() && !MarkReady.applies_to(row);
+    let open_review = (open_review_primary && !view.review_open).then(|| {
+        button(
+            ButtonKind::Primary,
+            REPO_PR_OPEN_REVIEW_ID,
+            copy::REPO_PR_OPEN_REVIEW,
+            press(action_click(on_action, wrap(PullRequestBarAction::OpenReview))),
+        )
+        .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned())
+    });
     div()
         .flex()
+        .min_w_0()
         .items_center()
         .gap_2()
         .children(primary)
-        .children((!view.review_open).then_some(open_review))
-        .children(
-            (PullRequestControl::Review.applies_to(row) && !view.review_open)
-                .then(|| review_menu(row, view, wrap, on_action)),
-        )
-        .children(Checkout.applies_to(row).then(|| {
-            control_button(Checkout, ButtonKind::Secondary, blocked(Checkout), wrap, on_action)
-        }))
-        .children(
-            Close
-                .applies_to(row)
-                .then(|| control_button(Close, ButtonKind::Ghost, blocked(Close), wrap, on_action)),
-        )
-        .child(overflow_menu(row, view, wrap, on_action))
+        .children(open_review)
+        .child(overflow_menu(row, view, !open_review_primary, wrap, on_action))
 }

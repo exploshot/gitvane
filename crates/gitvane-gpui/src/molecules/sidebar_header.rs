@@ -4,9 +4,8 @@ use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Window, div, px, rgb}
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, TooltipExt, icon_button, press};
 use crate::copy;
 use crate::element_ids::{
-    SIDEBAR_FETCH_ALL_ID, SIDEBAR_HEADER_SELECTOR, SIDEBAR_MORE_ID, SIDEBAR_NAME_ID,
-    SIDEBAR_NEW_BRANCH_ID, SIDEBAR_RAIL_HEAD_ID, SIDEBAR_RAIL_SELECTOR, SIDEBAR_RAIL_STASHES_ID,
-    SIDEBAR_RAIL_WORKTREES_ID, SIDEBAR_TOGGLE_ID,
+    SIDEBAR_HEADER_SELECTOR, SIDEBAR_MORE_ID, SIDEBAR_NAME_ID, SIDEBAR_NEW_BRANCH_ID,
+    SIDEBAR_RAIL_HEAD_ID, SIDEBAR_RAIL_SELECTOR, SIDEBAR_TOGGLE_ID,
 };
 use crate::theme;
 
@@ -20,7 +19,6 @@ pub fn sidebar_header(
     view: SidebarHeader,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     new_branch: Option<ClickHandler>,
-    fetch_all: Option<ClickHandler>,
     more: Option<ClickHandler>,
 ) -> Div {
     let SidebarHeader { name, path, collapsed } = view;
@@ -62,12 +60,6 @@ pub fn sidebar_header(
                         .children(name.map(|name| SharedString::from(name.to_owned()))),
                 )
                 .child(header_button(
-                    SIDEBAR_FETCH_ALL_ID,
-                    IconName::Download,
-                    copy::SIDEBAR_FETCH_ALL,
-                    fetch_all,
-                ))
-                .child(header_button(
                     SIDEBAR_NEW_BRANCH_ID,
                     IconName::Plus,
                     copy::SIDEBAR_NEW_BRANCH,
@@ -91,11 +83,7 @@ fn header_button(
     icon_button(id, name, label, IconButtonKind::Compact, on_click)
 }
 
-pub fn sidebar_rail(
-    reveal_head: Option<ClickHandler>,
-    stashes: Option<ClickHandler>,
-    worktrees: Option<ClickHandler>,
-) -> Div {
+pub fn sidebar_rail(reveal_head: Option<ClickHandler>) -> Div {
     div()
         .debug_selector(|| SIDEBAR_RAIL_SELECTOR.to_owned())
         .flex()
@@ -109,17 +97,5 @@ pub fn sidebar_rail(
             IconName::GitBranch,
             copy::SIDEBAR_REVEAL_HEAD,
             reveal_head,
-        ))
-        .child(header_button(
-            SIDEBAR_RAIL_STASHES_ID,
-            IconName::Archive,
-            copy::SECTION_STASHES,
-            stashes,
-        ))
-        .child(header_button(
-            SIDEBAR_RAIL_WORKTREES_ID,
-            IconName::FolderTree,
-            copy::SECTION_WORKTREES,
-            worktrees,
         ))
 }

@@ -84,15 +84,15 @@ use crate::model::{
     RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SavedRow, SectionStates,
-    SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect, SourcePhase,
-    SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel, StashCommand, StashDropStep,
-    StashPart, StashPreview, SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness,
+    SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitLayout, SplitSide, StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart,
+    StashPreview, SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness,
     WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
     WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
     commit_prefix, contains_revision, current_worktree, message_notices, next_hit, reorder_block,
-    row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label,
-    tracker_index, unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts,
-    worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label, tracker_index,
+    unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
@@ -2038,24 +2038,6 @@ impl RepositoryView {
             if let Some(section) = sections.iter().find(|section| section.kind == kind) {
                 let expanded = section.expanded(&self.section_states);
                 self.section_states.insert(kind, !expanded);
-            }
-        }
-        cx.notify();
-    }
-
-    pub(super) fn open_section(&mut self, kind: RefSectionKind, cx: &mut Context<Self>) {
-        self.section_states.insert(kind, true);
-        if self.sidebar.is_collapsed() {
-            self.sidebar.toggle();
-        }
-        if let RepositoryState::Ready(data) = &self.state {
-            let sections = self.sidebar_sections(data);
-            let stops = sidebar_stops(&sections, &self.section_states, &self.collapsed_folders);
-            let header = stops.iter().find(|stop| stop.target == SidebarTarget::Section(kind));
-            if let Some(header) = header {
-                let offset = self.sidebar_scroll.offset();
-                let top = -(header.row as f32 * theme::ROW_H_PX);
-                self.sidebar_scroll.set_offset(gpui::point(offset.x, px(top)));
             }
         }
         cx.notify();

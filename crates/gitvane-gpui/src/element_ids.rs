@@ -1558,8 +1558,6 @@ pub const CONTEXT_SLUG_RESTORE_FILE: &str = "restore-file";
 pub const CONTEXT_SLUG_IGNORE_FILE: &str = "ignore-file";
 pub const CONTEXT_SLUG_OPEN_SETTINGS: &str = "open-settings";
 pub const CONTEXT_SLUG_OPEN_RELEASE: &str = "open-release";
-pub const CONTEXT_SLUG_MANAGE_WORKTREES: &str = "manage-worktrees";
-pub const CONTEXT_SLUG_REFRESH_SUBMODULES: &str = "refresh-submodules";
 pub const CONTEXT_SLUG_FETCH_REMOTE: &str = "fetch-remote";
 pub const CONTEXT_SLUG_COPY_REMOTE_URL: &str = "copy-remote-url";
 pub const CONTEXT_SLUG_EDIT_REMOTE: &str = "edit-remote";
@@ -2352,13 +2350,10 @@ const STASH_POP_PREFIX: &str = "stash-pop-";
 const STASH_DROP_PREFIX: &str = "stash-drop-";
 const STASH_DROP_YES_PREFIX: &str = "stash-drop-yes-";
 const STASH_DROP_CANCEL_PREFIX: &str = "stash-drop-cancel-";
-pub const SIDEBAR_FETCH_ALL_ID: &str = "sidebar-fetch-all";
 pub const SIDEBAR_MORE_ID: &str = "sidebar-more";
 pub const SIDEBAR_NAME_ID: &str = "sidebar-name";
 pub const SIDEBAR_RAIL_SELECTOR: &str = "sidebar-rail";
 pub const SIDEBAR_RAIL_HEAD_ID: &str = "sidebar-rail-head";
-pub const SIDEBAR_RAIL_STASHES_ID: &str = "sidebar-rail-stashes";
-pub const SIDEBAR_RAIL_WORKTREES_ID: &str = "sidebar-rail-worktrees";
 pub fn ref_folder_selector(key: &str) -> String {
     format!("{REF_FOLDER_PREFIX}{key}")
 }

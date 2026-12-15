@@ -242,8 +242,6 @@ pub enum ContextTarget {
     Sections(SidebarLayout),
     Header {
         tags: Option<usize>,
-        submodules_loading: bool,
-        managing_worktrees: bool,
     },
     Folder {
         prefix: String,
@@ -328,8 +326,6 @@ pub enum ContextCommand {
     IgnoreFile,
     OpenSettings,
     OpenRelease,
-    ManageWorktrees,
-    RefreshSubmodules,
     ExpandAllFolders,
     CollapseAllFolders,
     CopyFolderPrefix,
@@ -419,8 +415,6 @@ impl ContextCommand {
             Self::IgnoreFile => copy::MENU_IGNORE_FILE,
             Self::OpenSettings => copy::REPOSITORY_SETTINGS,
             Self::OpenRelease => copy::PALETTE_ACTION_RELEASE,
-            Self::ManageWorktrees => copy::SECTION_ACTION_WORKTREES,
-            Self::RefreshSubmodules => copy::SECTION_ACTION_SUBMODULES,
             Self::ExpandAllFolders => copy::MENU_EXPAND_ALL_FOLDERS,
             Self::CollapseAllFolders => copy::MENU_COLLAPSE_ALL_FOLDERS,
             Self::CopyFolderPrefix => copy::MENU_COPY_FOLDER_PREFIX,
@@ -503,8 +497,6 @@ impl ContextCommand {
             Self::IgnoreFile => ids::CONTEXT_SLUG_IGNORE_FILE,
             Self::OpenSettings => ids::CONTEXT_SLUG_OPEN_SETTINGS,
             Self::OpenRelease => ids::CONTEXT_SLUG_OPEN_RELEASE,
-            Self::ManageWorktrees => ids::CONTEXT_SLUG_MANAGE_WORKTREES,
-            Self::RefreshSubmodules => ids::CONTEXT_SLUG_REFRESH_SUBMODULES,
             Self::ExpandAllFolders => ids::CONTEXT_SLUG_EXPAND_ALL_FOLDERS,
             Self::CollapseAllFolders => ids::CONTEXT_SLUG_COLLAPSE_ALL_FOLDERS,
             Self::CopyFolderPrefix => ids::CONTEXT_SLUG_COPY_FOLDER_PREFIX,
@@ -859,9 +851,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
         ContextTarget::Commit { .. } => &[COMMIT_GROUPS],
         ContextTarget::WorkingFile { .. } => &[WORKING_FILE_GROUPS],
-        ContextTarget::Header { .. } => {
-            &[&[&[C::OpenSettings, C::OpenRelease, C::ManageWorktrees, C::RefreshSubmodules]]]
-        }
+        ContextTarget::Header { .. } => &[&[&[C::OpenSettings, C::OpenRelease]]],
         ContextTarget::Sections(_) => &[SECTION_GROUPS],
         ContextTarget::Worktree { .. } => &[WORKTREE_GROUPS],
         ContextTarget::Folder { .. } => &[&[
@@ -1005,12 +995,6 @@ fn blocked(
             Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),
             None => Some(copy::RELEASE_TAGS_UNAVAILABLE),
         },
-        (ContextTarget::Header { submodules_loading, .. }, C::RefreshSubmodules) => {
-            needs(!*submodules_loading, copy::MENU_REASON_SUBMODULES_LOADING)
-        }
-        (ContextTarget::Header { managing_worktrees, .. }, C::ManageWorktrees) => {
-            needs(!*managing_worktrees, copy::MENU_REASON_WORKTREES_OPEN)
-        }
         (
             ContextTarget::Worktree { current, locked, branch, .. },
             C::RemoveWorktree | C::RemoveWorktreeWithBranch,
@@ -1311,12 +1295,6 @@ fn effect_on_mainline(
         }
         (ContextTarget::Header { .. }, C::OpenRelease) => {
             Ok(ContextEffect::Surface(RepositorySurface::Releases))
-        }
-        (ContextTarget::Header { .. }, C::ManageWorktrees) => {
-            Ok(ContextEffect::Surface(RepositorySurface::Worktrees))
-        }
-        (ContextTarget::Header { .. }, C::RefreshSubmodules) => {
-            Ok(ContextEffect::Management(ManagementAction::RefreshSubmodules))
         }
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
             plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })

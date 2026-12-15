@@ -23,12 +23,10 @@ pub(super) enum HistorySidebarEvent {
     ToggleSidebar,
     NewBranch,
     ToggleSection(RefSectionKind),
-    OpenSection(RefSectionKind),
     ToggleFolder(String),
     FetchRemote(String),
     RowAction(String),
     StashDrop(StashDropStep, String),
-    FetchAll,
     OpenMenu(Point<Pixels>),
     MoveSection(RefSectionKind, RefSectionKind),
     OpenSectionMenu(Point<Pixels>),
@@ -96,8 +94,6 @@ impl Render for HistorySidebar {
             new_branch: forward!(entity; () => HistorySidebarEvent::NewBranch),
             toggle_section: forward!(entity; (kind: RefSectionKind) =>
                 HistorySidebarEvent::ToggleSection(kind)),
-            open_section: forward!(entity; (kind: RefSectionKind) =>
-                HistorySidebarEvent::OpenSection(kind)),
             toggle_folder: forward!(entity; (key: &str) =>
                 HistorySidebarEvent::ToggleFolder(key.to_owned())),
             fetch_remote: forward!(entity; (remote: &str) =>
@@ -106,7 +102,6 @@ impl Render for HistorySidebar {
                 HistorySidebarEvent::RowAction(row.to_owned())),
             stash_drop: forward!(entity; (step: StashDropStep, row: &str) =>
                 HistorySidebarEvent::StashDrop(step, row.to_owned())),
-            fetch_all: forward!(entity; () => HistorySidebarEvent::FetchAll),
             open_menu: forward!(entity; (position: Point<Pixels>) =>
                 HistorySidebarEvent::OpenMenu(position)),
             move_section: forward!(entity; (dragged: RefSectionKind, target: RefSectionKind) =>

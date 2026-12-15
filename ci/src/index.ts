@@ -853,9 +853,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const jobs = await this.probedCargoJobs(source)
     const prepared = this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME))
       .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
+      .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
       .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
     const unprivileged = this.rustTestContainer(prepared)
-      .withExec([...LANE_POPULATION, 'consolidated'])
+      .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST, LEASE_TEST_MANIFEST])
     const shards = await this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, VERIFY_TIMEOUT_MS)
     const docs = await unprivileged
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
@@ -1429,10 +1430,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       acceptanceBase = rust
       rust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
       repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
+      rust = repositoryLeaseRust.withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
       repositoryLeaseRust = this.rustTestContainer(repositoryLeaseRust)
-      rust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
       rust = this.rustTestContainer(rust)
-        .withExec([...LANE_POPULATION, 'consolidated'])
+        .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST, LEASE_TEST_MANIFEST])
       rustTestShards = rust
     }
     const workspaceRust = (): Container => tests

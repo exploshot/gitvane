@@ -23,6 +23,7 @@ POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
 HARNESS_PATH = re.compile(r'^\s*Running (\S+)')
 TEST_RESULT = re.compile(r'^test (\S+) \.\.\. \w+')
 COMPILER_ARTIFACT = 'compiler-artifact'
+LIST_ARGUMENT = '--list'
 EXPECTED_IGNORED_TESTS = {
     'workspace-runtime/workspace_runtime_integration': (
         'local_clone::clone_repository_helper',
@@ -215,7 +216,6 @@ SERIAL_BUDGET_TESTS = {
     ),
 }
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
-LISTED_BINARY = re.compile(r'^\s*Running .+ \(.*/deps/(\w+)-[0-9a-f]+\)$')
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 88),
@@ -317,8 +317,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'jira_triage', 2),
     ('store', 'owned_remote_data', 11),
 )
-TOOLS_CI_TEST_COUNT = 923
-TOOLS_CI_TEST_DIGEST = '6d2daaa81cefdcc956aa032d374bf7630948f63e629c5c89b3833a51224651a8'
+TOOLS_CI_TEST_COUNT = 925
+TOOLS_CI_TEST_DIGEST = '20539c46d9b331814ec2554b6d291f9effd53d4bdc9a0eb92a3087c01ab0399b'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -809,15 +809,11 @@ def expected_discovered(package, target, expected, features=None, skip=None):
     return expected
 
 
-def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
-    arguments = ['--locked', '-p', package]
-    if features is not None:
-        arguments.extend(['--features', features])
-    arguments.extend(['--test', target, '--', '--list'])
+def assert_discovered(package, target, expected, listing, features=None, skip=None):
     if skip is not None:
-        arguments.extend(['--skip', skip])
+        listing = skipped_listing(listing, skip)
     expected = expected_discovered(package, target, expected, features, skip)
-    check_listing(package, target, expected, cargo(arguments, launcher), features, skip)
+    check_listing(package, target, expected, listing, features, skip)
 
 
 def check_listing(package, target, expected, output, features=None, skip=None):
@@ -879,21 +875,6 @@ def assert_inventory_targets_exist():
         raise ValueError(f'test name inventory keys without a discovered target: {sorted(unknown)}')
 
 
-def listing_sections(output):
-    sections = {}
-    current = None
-    for line in output.splitlines():
-        binary = LISTED_BINARY.fullmatch(line)
-        if binary:
-            current = binary.group(1)
-            if current in sections:
-                raise ValueError(f'{current}: listed by more than one test binary')
-            sections[current] = []
-        elif current is not None:
-            sections[current].append(line)
-    return {target: '\n'.join(lines) for target, lines in sections.items()}
-
-
 def skipped_listing(listing, skip):
     kept = [
         line for line in listing.splitlines()
@@ -904,28 +885,18 @@ def skipped_listing(listing, skip):
     return '\n'.join([*kept, f'{count} tests, 0 benchmarks'])
 
 
-def listing_groups(requests):
-    groups = {}
-    for package, target, _, _ in requests:
-        targets = groups.setdefault(package, [])
-        if target not in targets:
-            targets.append(target)
-    return groups
-
-
-def group_listings(package, targets, launcher=None):
-    arguments = ['--locked', '-p', package]
-    for target in targets:
-        arguments.extend(['--test', target])
-    arguments.extend(['--', '--list'])
-    sections = listing_sections(cargo(arguments, launcher))
-    if set(sections) != set(targets):
-        raise ValueError(
-            f'{package}: listed test binaries differ from the selection: '
-            f'missing {sorted(set(targets) - set(sections))}, '
-            f'unexpected {sorted(set(sections) - set(targets))}'
-        )
-    return {(package, target): sections[target] for target in targets}
+def prepared_listing(manifest, package, target):
+    matches = [binary for binary in manifest['binaries']
+               if (binary['package'], binary['target']) == (package, target)]
+    if len(matches) != 1:
+        raise ValueError(f'{package}/{target}: {len(matches)} prepared test executables')
+    binary = matches[0]
+    result = subprocess.run([binary['executable'], LIST_ARGUMENT], cwd=binary['cwd'],
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            check=False)
+    if result.returncode:
+        raise ValueError(f'{binary["executable"]} exited {result.returncode}: {result.stderr}')
+    return result.stdout
 
 
 def consolidated_requests():
@@ -939,19 +910,17 @@ def consolidated_requests():
     return requests
 
 
-def consolidated(launcher=None):
+def consolidated(workspace_manifest, lease_manifest):
     assert_inventory_targets_exist()
+    workspace = json.loads(Path(workspace_manifest).read_text())
+    lease = json.loads(Path(lease_manifest).read_text())
     requests = consolidated_requests()
-    listings = {}
-    for package, targets in listing_groups(requests).items():
-        listings.update(group_listings(package, targets, launcher))
+    if not requests:
+        raise ValueError('no consolidated test population requested')
     for package, target, expected, skip in requests:
-        listing = listings[(package, target)]
-        if skip is not None:
-            listing = skipped_listing(listing, skip)
-        check_listing(package, target, expected_discovered(package, target, expected, None, skip), listing, None, skip)
+        assert_discovered(package, target, expected, prepared_listing(workspace, package, target), None, skip)
     package, target, features, expected = FEATURE_TESTS
-    assert_discovered(package, target, expected, features=features, launcher=launcher)
+    assert_discovered(package, target, expected, prepared_listing(lease, package, target), features)
 
 
 def main(argv, launcher=None):
@@ -976,9 +945,9 @@ def main(argv, launcher=None):
             raise ValueError('platform mode requires a target triple, comma-separated sources and cargo arguments')
         target_platform(rest[0], rest[1].split(SOURCE_SEPARATOR), rest[2:], launcher)
     elif mode == 'consolidated':
-        if rest:
-            raise ValueError('consolidated mode takes no arguments')
-        consolidated(launcher)
+        if len(rest) != 2:
+            raise ValueError('consolidated mode requires the workspace and lease manifests')
+        consolidated(*rest)
     else:
         raise ValueError(f'unknown lane population mode: {mode}')
 

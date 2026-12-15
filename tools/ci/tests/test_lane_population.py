@@ -2,6 +2,7 @@ import ast
 import importlib.util
 import hashlib
 import io
+import json
 import re
 import tempfile
 import tomllib
@@ -541,14 +542,6 @@ pub(crate) fn conditional() {}
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         requests = module.consolidated_requests()
         self.assertEqual(len(requests), len(module.CONSOLIDATED_TESTS) + len(module.FILTERED_TESTS) + len(module.ADDITIONAL_TESTS))
-        groups = module.listing_groups(requests)
-        self.assertEqual(set(groups), {package for package, _, _, _ in requests})
-        listed = [(package, target) for package, targets in groups.items() for target in targets]
-        self.assertEqual(len(listed), len(set(listed)))
-        self.assertEqual(set(listed), {(package, target) for package, target, _, _ in requests})
-        with mock.patch.object(module, 'cargo', return_value=''):
-            with self.assertRaisesRegex(ValueError, 'listed test binaries differ'):
-                module.group_listings('agents', groups['agents'])
         self.assertEqual(
             module.expected_discovered.__code__.co_varnames[:module.expected_discovered.__code__.co_argcount],
             ('package', 'target', 'expected', 'features', 'skip'),
@@ -556,46 +549,67 @@ pub(crate) fn conditional() {}
         code = module.assert_discovered.__code__
         self.assertEqual(
             code.co_varnames[:code.co_argcount],
-            ('package', 'target', 'expected', 'features', 'skip', 'launcher'),
+            ('package', 'target', 'expected', 'listing', 'features', 'skip'),
         )
 
-    def test_consolidated_lists_each_package_in_one_isolated_cargo_call(self):
+    def write_manifests(self, directory, binaries=None):
+        workspace = [
+            {'package': package, 'target': target, 'executable': f'/x/{target}', 'cwd': '/c'}
+            for package, target, _, _ in module.consolidated_requests()
+        ] if binaries is None else binaries
+        lease = [{'package': module.FEATURE_TESTS[0], 'target': module.FEATURE_TESTS[1],
+                  'executable': '/x/lease', 'cwd': '/c'}]
+        paths = []
+        for name, content in (('workspace.json', workspace), ('lease.json', lease)):
+            path = Path(directory) / name
+            path.write_text(json.dumps({'binaries': content}))
+            paths.append(str(path))
+        return paths
+
+    def test_consolidated_lists_prepared_executables_without_invoking_cargo(self):
         requests = module.consolidated_requests()
-        groups = module.listing_groups(requests)
-        calls = []
+        listed = []
 
-        def listing(arguments, launcher=None):
-            calls.append(arguments)
-            wanted = [arguments[index + 1] for index, argument in enumerate(arguments) if argument == '--test']
-            return ''.join(
-                f'     Running tests/{target}.rs (target/debug/deps/{target}-0123456789abcdef)\n'
-                f'{target}::one: test\n{target}::two: test\n\n2 tests, 0 benchmarks\n'
-                for target in wanted
-            )
+        def listing(manifest, package, target):
+            listed.append((package, target))
+            return f'{target}::one: test\n\n1 test, 0 benchmarks\n'
 
-        with mock.patch.object(module, 'cargo', side_effect=listing):
-            with mock.patch.object(module, 'check_listing') as checked:
-                with mock.patch.object(module, 'assert_discovered') as feature:
-                    module.consolidated()
-        self.assertEqual(len(calls), len(groups))
-        self.assertEqual(checked.call_count, len(requests))
-        feature.assert_called_once()
-        for arguments in calls:
-            self.assertEqual(arguments.count('--list'), 1)
-            self.assertEqual(arguments.count('-p'), 1)
-            self.assertNotIn('--skip', arguments)
-        skipped = [call for call in checked.call_args_list if call.args[5] is not None]
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self.write_manifests(directory)
+            with mock.patch.object(module, 'prepared_listing', side_effect=listing):
+                with mock.patch.object(module, 'assert_discovered') as checked:
+                    with mock.patch.object(module, 'cargo') as cargo:
+                        module.consolidated(*paths)
+        cargo.assert_not_called()
+        self.assertEqual(checked.call_count, len(requests) + 1)
+        self.assertEqual(len(listed), len(requests) + 1)
+        skipped = [call for call in checked.call_args_list[:-1] if call.args[5] is not None]
         self.assertEqual(len(skipped), len(module.FILTERED_TESTS))
+        self.assertGreater(len(skipped), 0)
 
-    def test_a_missing_or_unexpected_listed_binary_fails_loudly(self):
-        targets = ['alpha', 'beta']
-        only_alpha = '     Running tests/alpha.rs (target/debug/deps/alpha-0123456789abcdef)\na::t: test\n\n1 test, 0 benchmarks\n'
-        with mock.patch.object(module, 'cargo', return_value=only_alpha):
-            with self.assertRaisesRegex(ValueError, "missing \\['beta'\\]"):
-                module.group_listings('sample', targets)
-        twice = only_alpha + only_alpha
-        with self.assertRaisesRegex(ValueError, 'more than one test binary'):
-            module.listing_sections(twice)
+    def test_a_missing_or_ambiguous_prepared_executable_fails_loudly(self):
+        entry = {'package': 'sample', 'target': 'alpha', 'executable': '/x/alpha', 'cwd': '/c'}
+        with self.assertRaisesRegex(ValueError, '0 prepared test executables'):
+            module.prepared_listing({'binaries': []}, 'sample', 'alpha')
+        with self.assertRaisesRegex(ValueError, '2 prepared test executables'):
+            module.prepared_listing({'binaries': [entry, dict(entry, executable='/x/other')]}, 'sample', 'alpha')
+
+    def test_prepared_listing_runs_the_executable_and_reports_its_failure(self):
+        entry = {'package': 'sample', 'target': 'alpha', 'executable': '/x/alpha', 'cwd': '/c'}
+        done = mock.Mock(returncode=0, stdout='a: test\n', stderr='')
+        with mock.patch.object(module.subprocess, 'run', return_value=done) as run:
+            self.assertEqual(module.prepared_listing({'binaries': [entry]}, 'sample', 'alpha'), 'a: test\n')
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ['/x/alpha', '--list'])
+        self.assertEqual(run.call_args.kwargs['cwd'], '/c')
+        failed = mock.Mock(returncode=3, stdout='', stderr='boom')
+        with mock.patch.object(module.subprocess, 'run', return_value=failed):
+            with self.assertRaisesRegex(ValueError, 'exited 3'):
+                module.prepared_listing({'binaries': [entry]}, 'sample', 'alpha')
+
+    def test_an_empty_listing_fails_the_population_check(self):
+        with self.assertRaisesRegex(ValueError, 'expected 2 discovered tests'):
+            module.assert_discovered('sample', 'alpha', 2, '\n0 tests, 0 benchmarks\n')
 
     def test_skip_filters_names_like_libtest_and_recounts(self):
         listing = 'a::keep: test\nb::drop_me: test\n\n2 tests, 0 benchmarks\n'
@@ -669,27 +683,25 @@ pub(crate) fn conditional() {}
         name = 'branch_hygiene::cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches'
         listing = f'{name}: test\n\n1 test, 0 benchmarks\n'
         empty_digest = hashlib.sha256(b'').hexdigest()
-        with mock.patch.object(module, 'cargo', return_value=listing):
-            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'workspace-runtime': empty_digest}):
-                with mock.patch.dict(module.MACOS_CONSOLIDATED_TESTS, {'workspace-runtime': 1}):
-                    with mock.patch.dict(module.MACOS_NAME_DIGESTS, {'workspace-runtime': empty_digest}):
-                        with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
-                            module.assert_discovered(
-                                'workspace-runtime', 'workspace_runtime_integration', 1,
-                            )
+        with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'workspace-runtime': empty_digest}):
+            with mock.patch.dict(module.MACOS_CONSOLIDATED_TESTS, {'workspace-runtime': 1}):
+                with mock.patch.dict(module.MACOS_NAME_DIGESTS, {'workspace-runtime': empty_digest}):
+                    with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
+                        module.assert_discovered(
+                            'workspace-runtime', 'workspace_runtime_integration', 1, listing,
+                        )
 
     def test_renamed_push_test_is_approved_by_the_inventory_digest(self):
         name = 'help::push_help_describes_source_and_destination'
         listing = f'{name}: test\n\n1 test, 0 benchmarks\n'
         digest = hashlib.sha256(name.rsplit('::', 1)[-1].encode()).hexdigest()
-        with mock.patch.object(module, 'cargo', return_value=listing):
-            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'gitvane-cli': digest}):
-                with mock.patch.dict(module.ADDED_TEST_NAMES, {'gitvane-cli': ()}):
-                    with mock.patch.dict(module.MACOS_CONSOLIDATED_TESTS, {'gitvane-cli': 1}):
-                        with mock.patch.dict(module.MACOS_NAME_DIGESTS, {'gitvane-cli': digest}):
-                            with redirect_stdout(io.StringIO()) as output:
-                                module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
-                self.assertIn('gitvane-cli discovered 1 tests', output.getvalue())
+        with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'gitvane-cli': digest}):
+            with mock.patch.dict(module.ADDED_TEST_NAMES, {'gitvane-cli': ()}):
+                with mock.patch.dict(module.MACOS_CONSOLIDATED_TESTS, {'gitvane-cli': 1}):
+                    with mock.patch.dict(module.MACOS_NAME_DIGESTS, {'gitvane-cli': digest}):
+                        with redirect_stdout(io.StringIO()) as output:
+                            module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1, listing)
+        self.assertIn('gitvane-cli discovered 1 tests', output.getvalue())
 
     @mock.patch.dict(module.ADDED_TEST_NAMES, {'git-engine': ()})
     @mock.patch.object(module.sys, 'platform', 'linux')
@@ -702,18 +714,16 @@ pub(crate) fn conditional() {}
         digest = hashlib.sha256('\n'.join(approved).encode()).hexdigest()
         listing = '\n'.join(f'{name}: test' for name in names)
         listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
-        with mock.patch.object(module, 'cargo', return_value=listing):
-            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
-                with redirect_stdout(io.StringIO()) as output:
-                    module.assert_discovered('git-engine', 'git_engine_integration', len(names))
-                self.assertIn(f'git-engine discovered {len(names)} tests', output.getvalue())
+        with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
+            with redirect_stdout(io.StringIO()) as output:
+                module.assert_discovered('git-engine', 'git_engine_integration', len(names), listing)
+        self.assertIn(f'git-engine discovered {len(names)} tests', output.getvalue())
         names[-1] = 'graph_pages::first_page_parent_does_not_scan_a_resolved_unrelated_branch'
         listing = '\n'.join(f'{name}: test' for name in names)
         listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
-        with mock.patch.object(module, 'cargo', return_value=listing):
-            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
-                with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
-                    module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+        with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
+            with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
+                module.assert_discovered('git-engine', 'git_engine_integration', len(names), listing)
 
     def test_store_inventory_matches_the_merged_modules(self):
         root = Path(__file__).resolve().parents[3]

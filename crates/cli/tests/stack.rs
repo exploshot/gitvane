@@ -2519,12 +2519,13 @@ fn imported_stack_nodes_bind_to_their_pull_requests() {
     let _runtime_guard = runtime.enter();
     let canonical = stacked.fixture.path.canonicalize().unwrap();
     let repo_path = stacked.fixture.path.to_str().unwrap();
+    let identity_path = git_engine::repository_identity(repo_path).unwrap();
     let preview = gitvane_core::stack_commands::preview_stack_import_impl(
         &STACK_SERVICES,
         Arc::clone(&store),
         repo_path.to_owned(),
         shared_types::ForeignStackTool::GhStack,
-        canonical.clone(),
+        identity_path,
     )
     .unwrap()
     .unwrap();

@@ -2645,7 +2645,13 @@ impl Render for AppShell {
             });
             deferred(
                 dismissable_overlay(
-                    command_palette(&entries, &self.palette, input.state(), &on_pick),
+                    command_palette(
+                        &entries,
+                        &self.palette,
+                        input.state(),
+                        window.viewport_size().height * theme::PALETTE_MAX_HEIGHT_FRACTION,
+                        &on_pick,
+                    ),
                     cx.listener(|this, _: &MouseDownEvent, window, cx| {
                         this.toggle_palette(window, cx)
                     }),

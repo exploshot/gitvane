@@ -1,17 +1,20 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Entity, Role, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{
+    AnyElement, App, Div, Entity, Pixels, Role, SharedString, Stateful, Window, div, px, rgb,
+};
 
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    BadgeTone, badge, input_field, muted_text, named, press_if, pressable, section_title,
+    BadgeTone, badge, input_field, muted_text, named, press_if, pressable, scroll_column,
+    section_title,
 };
 use crate::copy;
 use crate::element_ids::{
-    PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR, PALETTE_LIST_ID,
-    PALETTE_SECTION_ID, PALETTE_SELECTOR, palette_row_selector,
+    PALETTE_BODY_ID, PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR,
+    PALETTE_LIST_ID, PALETTE_SECTION_ID, PALETTE_SELECTOR, palette_row_selector,
 };
 use crate::model::{CommandPalette, PaletteEntry, PaletteTarget};
 use crate::molecules::{disabled_reason, empty_state};
@@ -100,6 +103,7 @@ pub fn command_palette(
     entries: &[PaletteEntry],
     palette: &CommandPalette,
     filter: &Entity<InputState>,
+    max_height: Pixels,
     on_pick: &PickHandler,
 ) -> Stateful<Div> {
     let active = palette.active(entries.len());
@@ -113,6 +117,7 @@ pub fn command_palette(
         .flex_col()
         .gap_2()
         .w(px(theme::PALETTE_WIDTH_PX))
+        .max_h(max_height)
         .p_3()
         .radius_md()
         .border_1()
@@ -125,13 +130,15 @@ pub fn command_palette(
         )))
         .children(empty)
         .children((!entries.is_empty()).then(|| {
-            div()
-                .id(PALETTE_LIST_ID)
-                .role(Role::ListBox)
-                .aria_label(copy::PALETTE_LABEL)
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(palette_rows(entries, active, on_pick))
+            scroll_column(PALETTE_BODY_ID).child(
+                div()
+                    .id(PALETTE_LIST_ID)
+                    .role(Role::ListBox)
+                    .aria_label(copy::PALETTE_LABEL)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(palette_rows(entries, active, on_pick)),
+            )
         }))
 }

@@ -28,6 +28,7 @@ const MINUS: &str = "-";
 const SHORT_WINDOW_WIDTH_PX: f32 = 900.0;
 const SHORT_WINDOW_HEIGHT_PX: f32 = 300.0;
 const WHEEL_STEP_PX: f32 = 200.0;
+const PALETTE_SCROLL_TO_END_PX: f32 = 100000.0;
 
 #[test]
 fn commands_list_every_entry_except_the_palette_itself() {
@@ -227,7 +228,12 @@ fn clicking_a_row_picks_it_and_closes_the_palette() {
     let mut mounted = mount(&mut cx, &tokio);
     let chord = mounted.chords[1].clone();
     mounted.press(&chord);
-    mounted.cx.simulate_input(copy::PALETTE_ACTION_DASHBOARD);
+    let palette = support::bounds(mounted.cx, PALETTE_SELECTOR.to_owned()).expect("palette");
+    mounted.cx.simulate_event(ScrollEvent {
+        position: palette.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-PALETTE_SCROLL_TO_END_PX))),
+        ..Default::default()
+    });
     mounted.redraw();
     assert!(mounted.row_present(DASHBOARD_ROW_KEY));
     click_support::click(mounted.cx, palette_row_selector(DASHBOARD_ROW_KEY));

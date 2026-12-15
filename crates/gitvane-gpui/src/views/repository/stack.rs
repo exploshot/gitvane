@@ -486,10 +486,15 @@ impl RepositoryView {
         let done_line = plan.done_line();
         let reloads_on_failure =
             matches!(plan, StackPlan::Submit(_) | StackPlan::RecoverSubmission(_));
+        let warning_title = if matches!(plan, StackPlan::AdoptRemote { .. }) {
+            copy::STACK_ADOPT_BIND_WARNING
+        } else {
+            copy::STACK_CREDENTIAL_WARNING
+        };
         let (sink, warnings) = credential_warning_sink();
         let working = self.runtime.run_stack_plan(self.path.clone(), plan, sink);
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
-            view.warn_credentials(drain_warnings(warnings), cx);
+            view.warn_stack(warning_title, drain_warnings(warnings), cx);
             match outcome {
                 Ok(StackOutcome::Previewed(preview)) => {
                     if view.stack.admits(generation) {
@@ -594,9 +599,9 @@ impl RepositoryView {
         }
     }
 
-    fn warn_credentials(&mut self, warnings: Vec<String>, cx: &mut Context<Self>) {
+    fn warn_stack(&mut self, title: &'static str, warnings: Vec<String>, cx: &mut Context<Self>) {
         for warning in warnings {
-            self.warn(copy::STACK_CREDENTIAL_WARNING, Some(warning), cx);
+            self.warn(title, Some(warning), cx);
         }
     }
 

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::{BranchCreateRequest, Stack, StackListing};
+use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
@@ -299,10 +300,20 @@ pub async fn adopt_remote_stack(
                 .await
         }
         Err(error) => {
-            warnings(error.to_string());
+            if !is_unlinked_provider(&error) {
+                warnings(error.to_string());
+            }
             adopt_candidate(session, path, candidate_id, None).await
         }
     }
+}
+
+pub fn is_unlinked_provider(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::RecordNotFound { table, .. }
+            if *table == PROVIDER_ACCOUNT_TABLE || *table == PROVIDER_REPOSITORY_TABLE
+    )
 }
 
 pub fn adopt_and_bind_impl(

@@ -2452,6 +2452,18 @@ fn adopted_remote_stack_on_an_unsupported_provider_stays_adopted_without_error()
 }
 
 #[test]
+fn adopted_remote_stack_skips_binding_silently_when_no_account_is_linked() {
+    use gitvane_core::remote_stacks::is_unlinked_provider;
+    let record_not_found = |table| Error::RecordNotFound { table, detail: String::new() };
+    assert!(is_unlinked_provider(&record_not_found(store::PROVIDER_ACCOUNT_TABLE)));
+    assert!(is_unlinked_provider(&record_not_found(store::PROVIDER_REPOSITORY_TABLE)));
+    assert!(!is_unlinked_provider(&record_not_found("other_table")));
+    assert!(!is_unlinked_provider(&Error::ProviderRepositoryIdentityChanged {
+        full_path: String::new()
+    }));
+}
+
+#[test]
 fn bind_provider_confirmation_uses_repository_identity_for_a_non_bare_checkout() {
     use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
     use shared_types::provider::{

@@ -1,18 +1,24 @@
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, StackRejection};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
-use shared_types::{BranchCreateRequest, StackListing};
+use shared_types::{BranchCreateRequest, Stack, StackListing};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::MutationOperation;
 
 use crate::pull_requests::normalize_pull_request;
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::repository_pull_requests::{LinkPlan, NotLinkedReason, link_discovery, plan_link};
-use crate::stack_commands::{self, LOCAL_BRANCH_REF_PREFIX};
-use crate::stack_panel::{adopt_candidate, bind_provider, read_stack_listing};
+use crate::stack_commands::{
+    self, LOCAL_BRANCH_REF_PREFIX, STACK_SERVICES, StackAdoptionRequest, StackJobContext,
+};
+use crate::stack_panel::{adopt_candidate, read_stack_listing, submission_provider};
+use crate::stack_provider_binding::bind_stack_provider_impl;
+use crate::stack_submission::SubmissionProvider;
 use crate::stack_submission_session::CredentialWarningSink;
 
 pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
@@ -242,7 +248,7 @@ pub async fn adopt_remote_stack(
     remote_name: String,
     branches: Vec<String>,
     warnings: CredentialWarningSink,
-) -> Result<shared_types::Stack> {
+) -> Result<Stack> {
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
     let missing = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
         let (remote_name, branches) = (remote_name.clone(), branches.clone());
@@ -269,10 +275,61 @@ pub async fn adopt_remote_stack(
             branches.iter().all(|branch| names.contains(branch.as_str()))
         })
         .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_NOT_ADOPTABLE.to_owned() })?;
-    let adopted =
-        adopt_candidate(session, path.clone(), candidate.stack.id.as_str().to_owned(), None)
-            .await?;
-    bind_provider(session, path, adopted.id.as_str().to_owned(), warnings).await
+    let candidate_id = candidate.stack.id.as_str().to_owned();
+    match submission_provider(session, path.clone(), Arc::clone(&warnings)).await {
+        Ok(provider) => {
+            let store = session.store();
+            let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+            session
+                .stack_mutation(
+                    path,
+                    MutationInterruption::Unsupported,
+                    move |canonical, context| {
+                        adopt_and_bind_impl(
+                            &store,
+                            provider.as_ref(),
+                            &repo_path,
+                            &canonical,
+                            candidate_id,
+                            &context,
+                            &warnings,
+                        )
+                    },
+                )
+                .await
+        }
+        Err(error) => {
+            warnings(error.to_string());
+            adopt_candidate(session, path, candidate_id, None).await
+        }
+    }
+}
+
+pub fn adopt_and_bind_impl(
+    store: &Arc<store::SqlStore>,
+    provider: &dyn SubmissionProvider,
+    repo_path: &str,
+    canonical: &Path,
+    candidate_id: String,
+    context: &dyn StackJobContext,
+    warnings: &CredentialWarningSink,
+) -> Result<Stack> {
+    let adopted = stack_commands::adopt_stack_candidate_impl(
+        &STACK_SERVICES,
+        Arc::clone(store),
+        repo_path.to_owned(),
+        StackAdoptionRequest { candidate_id, into_stack_id: None, trunk_branch: None },
+        canonical.to_path_buf(),
+        context,
+    )?;
+    match bind_stack_provider_impl(store, provider, repo_path, canonical, adopted.id.as_str()) {
+        Ok(bound) => Ok(bound),
+        Err(Error::Stack { reason: StackRejection::LandProviderUnsupported { .. } }) => Ok(adopted),
+        Err(error) => {
+            warnings(error.to_string());
+            Ok(adopted)
+        }
+    }
 }
 
 fn branches_to_create(

@@ -126,7 +126,7 @@ pub use commit_graph::{
 pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{
-    ContextHandler, ContextMenuView, confirmation_modal, context_menu, reword_modal,
+    ContextHandler, ContextHost, confirmation_modal, context_menu, reword_modal,
 };
 pub use dependency_chips::dependency_chips;
 pub use dependency_config_dialog::dependency_config_dialog;

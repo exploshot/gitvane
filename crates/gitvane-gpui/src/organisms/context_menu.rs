@@ -1,4 +1,5 @@
 use gpui::prelude::*;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use gpui::{
@@ -17,7 +18,8 @@ use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_UP, context_item_id, context_mainline_id,
 };
 use crate::model::{
-    ContextAction, ContextItem, ContextMenu, HighlightStep, ManagementConfirmation, Picker,
+    ContextAction, ContextItem, ContextMenu, ContextTarget, HighlightStep, ManagementConfirmation,
+    Picker,
 };
 use crate::molecules::{menu_highlight, menu_row, menu_separator, reason_menu_row};
 use crate::organisms::{FocusTrap, discard_confirmation, modal_frame};
@@ -27,17 +29,45 @@ use gpui_base::v_flex;
 
 pub type ContextHandler = ActionHandler<ContextAction>;
 
-pub struct ContextMenuView<'a> {
-    pub items: &'a [(ContextItem, Option<SharedString>)],
-    pub menu: &'a ContextMenu,
-    pub position: Point<Pixels>,
-    pub window: &'a Window,
-    pub focus: &'a FocusHandle,
+pub struct ContextHost {
+    menu: ContextMenu,
+    position: Point<Pixels>,
+    pub focus: FocusHandle,
+    pub focus_pending: bool,
 }
 
-impl ContextMenuView<'_> {
-    fn max_height(&self) -> Pixels {
-        self.window.viewport_size().height - px(theme::SPACE_12_PX * 2.0)
+impl ContextHost {
+    pub fn new(focus: FocusHandle) -> Self {
+        Self {
+            menu: ContextMenu::default(),
+            position: Point::default(),
+            focus,
+            focus_pending: false,
+        }
+    }
+
+    pub fn show(&mut self, target: ContextTarget, position: Point<Pixels>) {
+        self.menu.open(target);
+        self.position = position;
+        self.focus_pending = true;
+    }
+
+    pub fn take_focus_pending(&mut self) -> bool {
+        std::mem::take(&mut self.focus_pending)
+    }
+}
+
+impl Deref for ContextHost {
+    type Target = ContextMenu;
+
+    fn deref(&self) -> &ContextMenu {
+        &self.menu
+    }
+}
+
+impl DerefMut for ContextHost {
+    fn deref_mut(&mut self) -> &mut ContextMenu {
+        &mut self.menu
     }
 }
 
@@ -77,12 +107,13 @@ fn picker_entries(picker: Picker) -> (&'static str, Vec<PickerEntry>) {
     }
 }
 
-fn highlighted_action(props: &ContextMenuView) -> Option<ContextAction> {
-    let index = props.menu.highlight()?;
-    match props.menu.picker() {
+type MenuItems = [(ContextItem, Option<SharedString>)];
+
+fn highlighted_action(host: &ContextHost, items: &MenuItems) -> Option<ContextAction> {
+    let index = host.highlight()?;
+    match host.picker() {
         Some(picker) => picker_entries(picker).1.get(index).map(|entry| entry.action),
-        None => props
-            .items
+        None => items
             .get(index)
             .map(|(item, _)| item)
             .filter(|item| item.enabled)
@@ -102,8 +133,8 @@ fn key_action(key: &str, enter: Option<ContextAction>) -> Option<ContextAction> 
     }
 }
 
-fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
-    v_flex().children(props.items.iter().enumerate().flat_map(|(index, (item, shortcut))| {
+fn rows(host: &ContextHost, items: &MenuItems, on_action: &ContextHandler) -> Div {
+    v_flex().children(items.iter().enumerate().flat_map(|(index, (item, shortcut))| {
         let separator = item.separated.then(menu_separator);
         let row = reason_menu_row(
             context_item_id(item.command.slug()),
@@ -113,7 +144,7 @@ fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
             item.command.danger(),
             action_click(on_action, ContextAction::Activate(item.command)),
         );
-        let row = menu_highlight(row, props.menu.highlight() == Some(index));
+        let row = menu_highlight(row, host.highlight() == Some(index));
         separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
     }))
 }
@@ -161,21 +192,23 @@ fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
 }
 
 pub fn context_menu(
-    props: &ContextMenuView,
+    host: &ContextHost,
+    items: &MenuItems,
+    window: &Window,
     prompt_field: Option<AnyElement>,
     on_action: &ContextHandler,
 ) -> AnyElement {
     let dismiss = Rc::clone(on_action);
     let navigable = prompt_field.is_none();
-    let enter = highlighted_action(props);
+    let enter = highlighted_action(host, items);
     let keyed = Rc::clone(on_action);
-    let body = match (prompt_field, props.menu.picker()) {
+    let body = match (prompt_field, host.picker()) {
         (Some(field), _) => prompt(field, on_action),
-        (None, Some(picker)) => picker_rows(picker, props.menu.highlight(), on_action),
-        (None, None) => rows(props, on_action),
+        (None, Some(picker)) => picker_rows(picker, host.highlight(), on_action),
+        (None, None) => rows(host, items, on_action),
     };
     deferred(
-        anchored().position(props.position).anchor(Anchor::TopLeft).switch_vertically().child(
+        anchored().position(host.position).anchor(Anchor::TopLeft).switch_vertically().child(
             surface(SurfaceVariant::Menu)
                 .id(CONTEXT_MENU_ID)
                 .debug_selector(|| CONTEXT_MENU_SELECTOR.to_owned())
@@ -183,7 +216,7 @@ pub fn context_menu(
                 .w(px(theme::CONTEXT_MENU_WIDTH_PX))
                 .on_mouse_down_out(move |_, _, cx| dismiss(ContextAction::Dismiss, cx))
                 .when(navigable, |menu| {
-                    menu.trap_focus(props.focus).on_key_down(move |event, _, cx| {
+                    menu.trap_focus(&host.focus).on_key_down(move |event, _, cx| {
                         if let Some(action) = key_action(&event.keystroke.key, enter) {
                             keyed(action, cx);
                             cx.stop_propagation();
@@ -192,7 +225,7 @@ pub fn context_menu(
                 })
                 .child(
                     div()
-                        .max_h(props.max_height())
+                        .max_h(window.viewport_size().height - px(theme::SPACE_12_PX * 2.0))
                         .scroll_y_fit(CONTEXT_MENU_SCROLL_ID)
                         .child(body),
                 ),

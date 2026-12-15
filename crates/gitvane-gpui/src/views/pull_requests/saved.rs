@@ -1,11 +1,10 @@
 use std::future::Future;
-use std::rc::Rc;
 
 use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
 use gpui::{AnyElement, Context, Entity, KeyDownEvent, Pixels, Point, Window};
 use shared_errors::{Error, Result};
 
-use super::PullRequestPanel;
+use super::{PullRequestPanel, forward};
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 use crate::jobs::BackgroundJobs;
@@ -14,7 +13,7 @@ use crate::model::{
     ContextAction, ContextTarget, SavedAction, SavedField, SavedKind, SavedRow, ViewEditor,
     ViewMove, items as context_items, without_chip,
 };
-use crate::organisms::{ContextHandler, ContextMenuView, context_menu};
+use crate::organisms::context_menu;
 
 impl PullRequestPanel {
     pub(super) fn open_saved_menu(
@@ -24,9 +23,7 @@ impl PullRequestPanel {
     ) {
         self.saved_menu_items =
             context_items(&target, None).into_iter().map(|item| (item, None)).collect();
-        self.saved_menu.open(target);
-        self.saved_menu_position = position;
-        self.saved_menu_focus_pending = true;
+        self.saved_menu.show(target, position);
         cx.notify();
     }
 
@@ -60,24 +57,11 @@ impl PullRequestPanel {
         }
         let enabled = self.saved_menu_enabled();
         self.saved_menu.seed_highlight(&enabled);
-        if std::mem::take(&mut self.saved_menu_focus_pending) {
-            window.focus(&self.saved_menu_focus, cx);
+        if self.saved_menu.take_focus_pending() {
+            window.focus(&self.saved_menu.focus, cx);
         }
-        let entity = cx.entity();
-        let handler: ContextHandler = Rc::new(move |action, cx| {
-            entity.update(cx, |this, cx| this.saved_menu_action(action, cx))
-        });
-        Some(context_menu(
-            &ContextMenuView {
-                items: &self.saved_menu_items,
-                menu: &self.saved_menu,
-                position: self.saved_menu_position,
-                window,
-                focus: &self.saved_menu_focus,
-            },
-            None,
-            &handler,
-        ))
+        let handler = forward(cx.entity(), Self::saved_menu_action);
+        Some(context_menu(&self.saved_menu, &self.saved_menu_items, window, None, &handler))
     }
 
     pub fn with_jobs(&mut self, jobs: Entity<BackgroundJobs>) {

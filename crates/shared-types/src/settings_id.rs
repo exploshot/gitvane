@@ -2,6 +2,7 @@
 pub enum SettingId {
     RestoreSessionOnLaunch,
     FeedbackEmail,
+    FeedbackIdentified,
     Density,
     Theme,
     Accent,
@@ -51,6 +52,7 @@ impl SettingId {
         match self {
             Self::RestoreSessionOnLaunch => "general.restoreSessionOnLaunch",
             Self::FeedbackEmail => "feedback.lastEmail",
+            Self::FeedbackIdentified => "feedback.identified",
             Self::Density => "appearance.density",
             Self::Theme => "appearance.theme",
             Self::Accent => "appearance.accent",

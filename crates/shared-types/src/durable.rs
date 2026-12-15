@@ -210,7 +210,9 @@ pub fn check_keyboard_bindings(
     use shared_errors::SettingsEditRejection as Rejection;
     let mut seen: Vec<(&str, &str)> = Vec::new();
     for (id, chord) in bindings {
-        if !crate::shortcut_ids::SHORTCUT_IDS.contains(&id.as_str()) {
+        if !crate::shortcut_ids::SHORTCUT_IDS.contains(&id.as_str())
+            && !crate::shortcut_ids::RETIRED_SHORTCUT_IDS.contains(&id.as_str())
+        {
             return Err(Rejection::UnknownShortcut);
         }
         if chord == KEYBOARD_UNBOUND {

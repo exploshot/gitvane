@@ -93,3 +93,13 @@ pub const SHORTCUT_IDS: [&str; 46] = [
     ISSUE_START_WORK_ID,
     ISSUE_OPEN_IN_PROVIDER_ID,
 ];
+
+// see NGG-4109
+pub const RETIRED_SHORTCUT_IDS: [&str; 6] = [
+    "review-next-step",
+    "review-previous-step",
+    "review-mode-comments",
+    "navigation-show-home",
+    "graph-commit-details",
+    "navigation-open-global-search",
+];

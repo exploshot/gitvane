@@ -41,10 +41,9 @@ use crate::model::{
     PullRequestKey, PullRequestKeys, PullRequestNotice, PullRequestRowView, PullRequestStateFilter,
     PullRequestSummaryState, QuestionAction, QueueItem, Rect, RepositoryAction,
     RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget, ReviewerPool,
-    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items,
-    conversation_comments, cursor_target, escape_step, filter_chips, has_review_targets,
-    is_browsable, local_pull_request_count, pull_request_notices, review_targets,
-    row_has_conflicts, sync_failure_detail,
+    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
+    escape_step, filter_chips, has_review_targets, is_browsable, local_pull_request_count,
+    pull_request_notices, review_targets, row_has_conflicts, sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, OutboxConflicts,
@@ -712,7 +711,7 @@ impl PullRequestPanel {
 
     fn load_conversation(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
         let loading = ReviewTarget::from_row(row).repository().and_then(|repository| {
-            Ok(self.runtime.repositories()?.provider_review_comments(repository, row.number))
+            Ok(self.runtime.repositories()?.provider_review_conversation(repository, row.number))
         });
         let loading = match loading {
             Ok(loading) => loading,
@@ -730,7 +729,7 @@ impl PullRequestPanel {
                 if panel.selected.as_deref() != Some(key.as_str()) {
                     return;
                 }
-                match outcome.and_then(conversation_comments) {
+                match outcome {
                     Ok(comments) => panel.conversation = Some(comments),
                     Err(error) => panel.report_conversation_failure(&error, cx),
                 }

@@ -183,10 +183,11 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
-    PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
-    RangeSummary, RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget,
-    StackOutcome, StackPlan, commit_range,
+    AccountViews, ConversationComment, FlowDecision, InspectionRequest, Listing,
+    LocalPullRequestDraft, MarkChange, PageRequest, PreviewRuntimeState, PreviewTarget,
+    ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
+    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
+    commit_range, conversation_comments,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -1498,6 +1499,15 @@ impl RepositoryRuntime {
             )
             .await
         })
+    }
+
+    pub fn provider_review_conversation(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<Vec<ConversationComment>> {
+        let comments = self.provider_review_comments(repository, number);
+        Box::pin(async move { conversation_comments(comments.await?) })
     }
 
     pub fn write_provider_review_comment(

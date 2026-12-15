@@ -30,7 +30,7 @@ use crate::model::{
     PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
     PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
-    ReviewerPool, conversation_comments, escape_step, near_end, sync_outcome,
+    ReviewerPool, escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -976,12 +976,12 @@ impl RepositoryView {
         number: u64,
         cx: &mut Context<Self>,
     ) {
-        let loading = self.runtime.provider_review_comments(repository, number);
+        let loading = self.runtime.provider_review_conversation(repository, number);
         self.spawn_tracked(
             copy::JOB_LOADING_REPO_PR_CONVERSATION,
             loading,
             cx,
-            move |view, outcome, cx| match outcome.and_then(conversation_comments) {
+            move |view, outcome, cx| match outcome {
                 Ok(comments) => view.repository_pull_requests.apply_conversation(number, comments),
                 Err(error) => {
                     view.report_operation_error(copy::REPO_PR_CONVERSATION_FAILED, &error, cx)

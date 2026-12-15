@@ -3511,7 +3511,7 @@ impl RepositoryRuntime {
         let source = self.dependencies.clone();
         run_read_on(&self.handle, async move {
             let remotes = session
-                .load(path, ReadOperation::ResolveRepositoryProviderLink {})
+                .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
                 .await?
                 .into_resolve_repository_provider_link()?;
             let provider_kind = match source {

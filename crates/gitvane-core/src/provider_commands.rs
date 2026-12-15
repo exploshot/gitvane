@@ -256,7 +256,7 @@ const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires Gi
 const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the page limit";
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
 const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
-const MAX_REFERENCE_FACT_PAGES: usize = 20;
+const MAX_PROVIDER_PAGES: usize = 20;
 const COMMENT_PAGE_LIMIT: &str = "Provider comments exceed the page limit";
 const COMMENT_CURSOR_REPEATED: &str = "Provider comments repeated a page";
 
@@ -826,7 +826,7 @@ where
     let pages = collect_cursor_pages(
         read,
         |page| page.next_cursor.clone(),
-        MAX_REFERENCE_FACT_PAGES,
+        MAX_PROVIDER_PAGES,
         (REFERENCE_FACT_CURSOR_REPEATED, REFERENCE_FACT_PAGE_LIMIT),
     )
     .await?;
@@ -1054,7 +1054,7 @@ pub async fn load_provider_review_comments_impl(
     let pages = collect_cursor_pages(
         |cursor| connection.comments(&repository, number, cursor),
         |page| page.next_cursor.clone(),
-        MAX_REFERENCE_FACT_PAGES,
+        MAX_PROVIDER_PAGES,
         (COMMENT_CURSOR_REPEATED, COMMENT_PAGE_LIMIT),
     )
     .await?;

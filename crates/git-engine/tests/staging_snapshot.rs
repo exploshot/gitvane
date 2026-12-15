@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use git2::{Repository, Signature};
 use shared_errors::Error;
@@ -8,6 +9,7 @@ const SELECTED: &str = "selected.txt";
 const TRACKED_IGNORED: &str = "target/retained.txt";
 const OLD: &[u8] = b"old\n";
 const NEW: &[u8] = b"new\n";
+const STAT_DISTINCT_SECONDS: u64 = 2;
 const EDITED: &[u8] = b"edited after the diff loaded\n";
 const OPERATIONS: [Operation; 3] = [Operation::Stage, Operation::Unstage, Operation::Discard];
 
@@ -54,7 +56,14 @@ impl Fixture {
         fixture.repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[]).unwrap();
         drop(tree);
         fixture.write(SELECTED, NEW);
+        fixture.make_stat_distinct(SELECTED);
         fixture
+    }
+
+    fn make_stat_distinct(&self, path: &str) {
+        let file =
+            std::fs::OpenOptions::new().write(true).open(self.directory.path().join(path)).unwrap();
+        file.set_modified(SystemTime::now() + Duration::from_secs(STAT_DISTINCT_SECONDS)).unwrap();
     }
 
     fn path(&self) -> &str {

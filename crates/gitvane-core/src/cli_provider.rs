@@ -136,7 +136,7 @@ pub struct LinkedSyncReport {
 
 #[derive(Clone)]
 pub enum LinkedAccountLookup {
-    Linked(LinkedAccount),
+    Linked(Box<LinkedAccount>),
     NoProviderAccount,
     NoRepositoryBinding,
 }
@@ -144,7 +144,7 @@ pub enum LinkedAccountLookup {
 impl LinkedAccountLookup {
     pub fn into_linked(self) -> Result<LinkedAccount> {
         match self {
-            Self::Linked(linked) => Ok(linked),
+            Self::Linked(linked) => Ok(*linked),
             Self::NoProviderAccount => Err(missing(PROVIDER_ACCOUNT_TABLE, ACCOUNT_NOT_LINKED)),
             Self::NoRepositoryBinding => Err(missing(PROVIDER_REPOSITORY_TABLE, LINK_UNVERIFIED)),
         }
@@ -210,12 +210,12 @@ pub async fn find_linked_account(
         1 => matching.remove(0),
         _ => return Err(invalid(AMBIGUOUS_PROFILE)),
     };
-    Ok(LinkedAccountLookup::Linked(LinkedAccount {
+    Ok(LinkedAccountLookup::Linked(Box::new(LinkedAccount {
         profile,
         account,
         full_path: linked.full_path,
         linked_remote_id,
-    }))
+    })))
 }
 
 async fn resolve_existing_link(

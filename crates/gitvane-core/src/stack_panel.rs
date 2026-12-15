@@ -709,7 +709,7 @@ pub(crate) async fn find_submission_provider(
 ) -> Result<Option<Arc<dyn SubmissionProvider>>> {
     match linked_account_lookup(session, path).await? {
         LinkedAccountLookup::Linked(linked) => Ok(Some(
-            LinkedSubmissionProvider::open(linked, &session.store(), None, warnings).await?,
+            LinkedSubmissionProvider::open(*linked, &session.store(), None, warnings).await?,
         )),
         LinkedAccountLookup::NoProviderAccount | LinkedAccountLookup::NoRepositoryBinding => {
             Ok(None)

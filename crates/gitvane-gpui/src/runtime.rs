@@ -2659,7 +2659,7 @@ impl RepositoryRuntime {
                         .await?;
                 }
                 StackPlan::AdoptRemote { remote_name, branches } => {
-                    adopt_remote_stack(&session, path, remote_name, branches).await?;
+                    adopt_remote_stack(&session, path, remote_name, branches, sink).await?;
                 }
                 StackPlan::Rename(stack, name) => {
                     stack_panel::rename_stack(&session, path, stack, name).await?;

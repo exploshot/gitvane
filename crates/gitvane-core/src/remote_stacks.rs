@@ -12,7 +12,8 @@ use crate::pull_requests::normalize_pull_request;
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::repository_pull_requests::{LinkPlan, NotLinkedReason, link_discovery, plan_link};
 use crate::stack_commands::{self, LOCAL_BRANCH_REF_PREFIX};
-use crate::stack_panel::{adopt_candidate, read_stack_listing};
+use crate::stack_panel::{adopt_candidate, bind_provider, read_stack_listing};
+use crate::stack_submission_session::CredentialWarningSink;
 
 pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
 const REMOTE_STACK_ADOPT_PLAN: &str = "remote_stack_adopt_plan";
@@ -240,6 +241,7 @@ pub async fn adopt_remote_stack(
     path: PathBuf,
     remote_name: String,
     branches: Vec<String>,
+    warnings: CredentialWarningSink,
 ) -> Result<shared_types::Stack> {
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
     let missing = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
@@ -267,7 +269,10 @@ pub async fn adopt_remote_stack(
             branches.iter().all(|branch| names.contains(branch.as_str()))
         })
         .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_NOT_ADOPTABLE.to_owned() })?;
-    adopt_candidate(session, path, candidate.stack.id.as_str().to_owned(), None).await
+    let adopted =
+        adopt_candidate(session, path.clone(), candidate.stack.id.as_str().to_owned(), None)
+            .await?;
+    bind_provider(session, path, adopted.id.as_str().to_owned(), warnings).await
 }
 
 fn branches_to_create(

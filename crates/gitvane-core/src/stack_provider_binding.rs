@@ -200,6 +200,18 @@ pub fn preview_stack_provider_binding_impl(
     Ok(StackProviderBindPreview { original, bound, store_revision })
 }
 
+pub fn bind_stack_provider_impl(
+    store: &Arc<store::SqlStore>,
+    provider: &dyn SubmissionProvider,
+    repo_path: &str,
+    canonical: &Path,
+    stack_id: &str,
+) -> Result<Stack> {
+    let preview =
+        preview_stack_provider_binding_impl(store, provider, repo_path, canonical, stack_id)?;
+    confirm_stack_provider_binding_impl(store, provider, repo_path, canonical, preview)
+}
+
 pub fn confirm_stack_provider_binding_impl(
     store: &Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,

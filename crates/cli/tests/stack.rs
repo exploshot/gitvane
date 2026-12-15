@@ -2354,6 +2354,45 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
 }
 
 #[test]
+fn adopted_remote_stack_branches_link_to_their_pull_requests() {
+    let stacked = stacked_fixture();
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    let tip = head["nodes"][0]["tipOid"].as_str().unwrap();
+    let replies = vec![
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+        submission_repository_response(),
+        submission_list_response(
+            &stacked.node_branch,
+            &stacked.trunk_branch,
+            tip,
+            BIND_OPEN_PR_NUMBER,
+        ),
+    ];
+    let transport = SubmissionTransport::new(replies);
+    let (store, provider, canonical, runtime) = bind_provider_fixture(&stacked, transport);
+    let _runtime_guard = runtime.enter();
+    let bound = gitvane_core::stack_provider_binding::bind_stack_provider_impl(
+        &store,
+        &provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        &stacked.stack_id,
+    )
+    .unwrap();
+    assert_eq!(bound.nodes.len(), 1);
+    assert_eq!(
+        bound.nodes[0].provider_binding.as_ref().unwrap().change_request_number,
+        BIND_OPEN_PR_NUMBER
+    );
+}
+
+#[test]
 fn bind_provider_confirmation_uses_repository_identity_for_a_non_bare_checkout() {
     use gitvane_core::stack_provider_binding::preview_stack_provider_binding_impl;
     use shared_types::provider::{

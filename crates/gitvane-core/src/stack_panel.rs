@@ -23,6 +23,7 @@ use crate::remote_stacks::{RemoteStackReadout, read_remote_stacks};
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
 use crate::stack_import_binding::ImportProviderObservations;
 use crate::stack_plan;
+use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
     self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
@@ -669,6 +670,29 @@ pub async fn reparent_onto_upstream(
                 repo_path,
                 plan,
                 None,
+            )
+        })
+        .await
+}
+
+pub async fn bind_provider(
+    session: &DashboardSession,
+    path: PathBuf,
+    stack_id: String,
+    warnings: CredentialWarningSink,
+) -> Result<Stack> {
+    let store = session.store();
+    let provider = submission_provider(session, path.clone(), warnings).await?;
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            stack_provider_binding::bind_stack_provider_impl(
+                &store,
+                provider.as_ref(),
+                &repo_path,
+                &canonical,
+                &stack_id,
             )
         })
         .await

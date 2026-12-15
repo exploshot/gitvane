@@ -271,19 +271,6 @@ impl StackRefusal {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum AttentionKind {
-    Import(ForeignStackTool),
-    Upstream(Option<String>),
-    Recovery,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct StackAttention {
-    pub kind: AttentionKind,
-    pub entry: StackEntry,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackEntry {
     pub label: String,
@@ -474,6 +461,7 @@ pub struct StackSections {
     pub restore_points: Vec<StackRestoreRow>,
     pub restore_overflow: Option<String>,
     pub restores_loaded: bool,
+    pub attention: Vec<StackEntry>,
     pub recoveries: Vec<StackEntry>,
     pub show_recoveries: bool,
     pub upstream_matched: StackGrid,
@@ -2219,35 +2207,26 @@ impl StackModel {
         })
     }
 
-    pub fn attention(&self) -> Vec<StackAttention> {
+    pub fn attention(&self) -> Vec<StackEntry> {
         let Some(data) = &self.data else {
             return Vec::new();
         };
-        let upstream = self.upstream.as_ref().map(|check| StackAttention {
-            kind: AttentionKind::Upstream(
-                check
-                    .banner
-                    .as_ref()
-                    .map(|banner| banner.plan.stack_id.clone())
-                    .or_else(|| self.selected_id()),
-            ),
-            entry: upstream_entry(check, &data.listing.stacks, self.upstream_review),
-        });
+        let upstream = self
+            .upstream
+            .as_ref()
+            .map(|check| upstream_entry(check, &data.listing.stacks, self.upstream_review));
         let count = data.operations.len() + data.recoverable_operations.len();
-        let recovery = (count > 0).then(|| StackAttention {
-            kind: AttentionKind::Recovery,
-            entry: StackEntry {
-                label: copy::stack_recovery_count(count),
-                detail: String::new(),
-                actions: vec![(
-                    StackAction::ToggleRecoveries,
-                    if self.show_recoveries {
-                        copy::STACK_RECOVERY_HIDE
-                    } else {
-                        copy::STACK_RECOVERY_REVIEW
-                    },
-                )],
-            },
+        let recovery = (count > 0).then(|| StackEntry {
+            label: copy::stack_recovery_count(count),
+            detail: String::new(),
+            actions: vec![(
+                StackAction::ToggleRecoveries,
+                if self.show_recoveries {
+                    copy::STACK_RECOVERY_HIDE
+                } else {
+                    copy::STACK_RECOVERY_REVIEW
+                },
+            )],
         });
         upstream.into_iter().chain(recovery).collect()
     }
@@ -2318,7 +2297,7 @@ impl StackModel {
                 (false, true) => copy::STACK_EMPTY_IMPORTABLE_REASON,
                 (false, false) => copy::STACK_EMPTY_REASON,
             },
-            can_import: !importable,
+            can_import: importable,
         }
     }
 
@@ -2619,6 +2598,7 @@ impl StackModel {
                 .collect(),
             restore_overflow: self.restore_overflow(data),
             restores_loaded: self.restores_loaded,
+            attention: self.attention(),
             recoveries: if self.show_recoveries { recovery_entries(data) } else { Vec::new() },
             show_recoveries: self.show_recoveries,
             ..StackSections::default()

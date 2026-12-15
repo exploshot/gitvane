@@ -533,14 +533,47 @@ fn refresh_reloads_the_panel_without_dropping_the_selection() {
     assert!(reloaded);
 }
 
-#[test]
-fn import_offers_yield_no_attention_entry() {
+fn empty_panel_model() -> gitvane_gpui::model::StackModel {
     use gitvane_core::remote_stacks::RemoteStackReadout;
-    use gitvane_core::stack_panel::{StackImportOffer, StackPanelData};
-    use gitvane_gpui::model::StackModel;
+    use gitvane_core::stack_panel::StackPanelData;
+    use shared_types::{StackDiscoveryState, StackListing};
+
+    let mut model = gitvane_gpui::model::StackModel::default();
+    model.set_data(
+        StackPanelData {
+            listing: StackListing {
+                stacks: Vec::new(),
+                candidates: Vec::new(),
+                rejected: Vec::new(),
+                discovery_state: StackDiscoveryState::Available,
+            },
+            operations: Vec::new(),
+            recoverable_operations: Vec::new(),
+            latest_operation: None,
+            selected: None,
+            summaries: Vec::new(),
+            reconciliations: Vec::new(),
+            restore_points: Vec::new(),
+            remote: RemoteStackReadout::default(),
+        },
+        0,
+    );
+    model
+}
+
+fn panel_sections(model: &gitvane_gpui::model::StackModel) -> Box<StackSections> {
+    match model.body(0) {
+        StackBody::Sections(sections) => sections,
+        other => panic!("expected sections, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_importable_offer_enables_import_and_raises_no_attention() {
+    use gitvane_core::stack_panel::StackImportOffer;
     use shared_types::{
-        ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackDiscoveryState, StackForeignSnapshot,
-        StackId, StackImportPreview, StackListing, StackProvenance,
+        ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackForeignSnapshot, StackId,
+        StackImportPreview, StackProvenance,
     };
 
     let offer = |stacks: Vec<Stack>| StackImportOffer {
@@ -572,26 +605,52 @@ fn import_offers_yield_no_attention_entry() {
         native_chain_overrides: Vec::new(),
         frozen_branches: Vec::new(),
     };
-    let mut model = StackModel::default();
-    model.set_data(
-        StackPanelData {
-            listing: StackListing {
-                stacks: Vec::new(),
-                candidates: Vec::new(),
-                rejected: Vec::new(),
-                discovery_state: StackDiscoveryState::Available,
-            },
-            operations: Vec::new(),
-            recoverable_operations: Vec::new(),
-            latest_operation: None,
-            selected: None,
-            summaries: Vec::new(),
-            reconciliations: Vec::new(),
-            restore_points: Vec::new(),
-            remote: RemoteStackReadout::default(),
-        },
-        0,
-    );
+    let mut model = empty_panel_model();
+    model.set_imports(vec![offer(Vec::new())]);
+    assert!(!panel_sections(&model).empty.can_import);
     model.set_imports(vec![offer(Vec::new()), offer(vec![importable])]);
-    assert!(model.attention().is_empty());
+    let sections = panel_sections(&model);
+    assert!(sections.empty.can_import);
+    assert!(sections.attention.is_empty());
+}
+
+#[test]
+fn an_upstream_merge_keeps_every_action_in_the_panel() {
+    use gitvane_core::stack_commands::ReparentStackPlan;
+    use gitvane_core::stack_panel::{StackUpstreamMergeBanner, StackUpstreamMergeCheck};
+    use gitvane_gpui::model::StackAction;
+    use shared_types::{StackEdge, StackMergeDetection, StackMergeKind};
+
+    let mut model = empty_panel_model();
+    model.set_upstream(StackUpstreamMergeCheck {
+        banner: Some(StackUpstreamMergeBanner {
+            plan: ReparentStackPlan {
+                stack_id: String::from("stack"),
+                edge: StackEdge {
+                    child_branch: String::from("child"),
+                    parent_branch: String::from("parent"),
+                    fork_oid: String::new(),
+                    primary: true,
+                },
+                upstream_branch: String::from("main"),
+                recorded_parent_tip_oid: String::new(),
+                detection: StackMergeDetection::Merged {
+                    merge_kind: StackMergeKind::Squash,
+                    matched: Vec::new(),
+                },
+            },
+        }),
+        incomplete: false,
+    });
+    let attention = panel_sections(&model).attention;
+    assert_eq!(attention.len(), 1);
+    let actions: Vec<StackAction> =
+        attention[0].actions.iter().map(|(action, _)| *action).collect();
+    for wanted in [
+        StackAction::ReparentUpstream,
+        StackAction::ToggleUpstreamReview,
+        StackAction::DismissUpstream,
+    ] {
+        assert!(actions.contains(&wanted));
+    }
 }

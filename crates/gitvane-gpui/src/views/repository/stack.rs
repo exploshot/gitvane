@@ -1,4 +1,3 @@
-use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent};
@@ -199,35 +198,7 @@ impl RepositoryView {
                 self.reveal_stack_history(index, Some(commit), cx);
             }
         }
-        self.announce_stack_attention(cx);
         cx.notify();
-    }
-
-    fn announce_stack_attention(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.stack.attention();
-        self.announced_stack_attention
-            .retain(|announced| wanted.iter().any(|entry| entry.kind == announced.kind));
-        for attention in wanted {
-            let announced = self.announced_stack_attention.iter().any(|announced| {
-                announced.kind == attention.kind && announced.entry.label == attention.entry.label
-            });
-            if announced {
-                continue;
-            }
-            let summary = match attention.entry.detail.is_empty() {
-                true => attention.entry.label.clone(),
-                false => [attention.entry.label.as_str(), attention.entry.detail.as_str()]
-                    .join(copy::STACK_DETAIL_SEPARATOR),
-            };
-            let action = attention.entry.actions.first().map(|&(action, label)| {
-                self.retry_action(label, cx, move |view, cx| view.stack_action(action, cx))
-            });
-            self.messages.update(cx, |messages, cx| {
-                messages.push_severity(MessageSeverity::Info, summary, None, action, cx)
-            });
-            self.announced_stack_attention.retain(|announced| announced.kind != attention.kind);
-            self.announced_stack_attention.push(attention);
-        }
     }
 
     fn step_stack_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -283,7 +254,6 @@ impl RepositoryView {
                         view.report_operation_error(copy::STACK_IMPORT_DETECT_FAILED, &error, cx);
                     }
                 }
-                view.announce_stack_attention(cx);
             },
         );
     }
@@ -343,7 +313,6 @@ impl RepositoryView {
                             view.load_stack_imports(generation, cx);
                         }
                         view.load_plan(cx);
-                        view.announce_stack_attention(cx);
                         if view.stack.take_submission_preview_request() {
                             view.run_stack(view.stack.submission_plan(), cx);
                         }
@@ -460,7 +429,6 @@ impl RepositoryView {
                     }
                     if view.stack.admits(generation) {
                         view.stack.set_upstream(*check);
-                        view.announce_stack_attention(cx);
                     }
                 }
                 Ok(StackOutcome::Submitted(receipt)) => {

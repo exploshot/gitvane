@@ -20,8 +20,9 @@ use crate::element_ids::{
     STACK_PREVIEW_ID, STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID,
     STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
     STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
-    STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR, stack_import_review_action_id,
-    stack_import_review_id, stack_mode_id, stack_rejected_action_id, stack_rejected_id,
+    STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR, stack_attention_action_id, stack_attention_id,
+    stack_import_review_action_id, stack_import_review_id, stack_mode_id, stack_rejected_action_id,
+    stack_rejected_id,
 };
 use crate::model::{StackAction, StackEmpty, StackMode, StackModeTab, StackSections, StackTitle};
 use crate::molecules::{centred_empty_state, stack_grid};
@@ -222,6 +223,13 @@ pub fn centre_column(
             stack_grid(STACK_MERGE_MATCHED_SELECTOR, &sections.upstream_matched),
         ))
         .children(stack_grid(STACK_MERGE_UNMATCHED_SELECTOR, &sections.upstream_unmatched))
+        .children(entry_section(
+            copy::STACK_ATTENTION_TITLE,
+            &sections.attention,
+            stack_attention_id,
+            stack_attention_action_id,
+            on_action,
+        ))
         .children(candidate_section(&sections.candidates, on_action))
         .children(entry_section(
             copy::STACK_IMPORT_REVIEW,

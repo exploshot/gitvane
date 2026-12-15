@@ -129,6 +129,7 @@ pub const STACK_FORM_SAVE_NAME: &str = "Save name";
 pub const STACK_ACTION_HISTORY: &str = "Show in graph";
 pub const STACK_ACTION_SHOW_COMMITS: &str = "Commits";
 pub const STACK_ACTION_HIDE_COMMITS: &str = "Hide commits";
+pub const STACK_ATTENTION_TITLE: &str = "Needs attention";
 pub const STACK_IMPORT_REVIEW: &str = "Import preview";
 pub const STACK_ACTION_KEEP_EXISTING: &str = "Keep in existing stack";
 pub const STACK_ACTION_KEEP_IMPORTED: &str = "Move to imported stack";

@@ -1842,6 +1842,7 @@ const STACK_RESTORE_PREFIX: &str = "stack-restore-";
 const STACK_RESTORE_BRANCHES_PREFIX: &str = "stack-restore-branches-";
 pub const STACK_RESTORE_OVERFLOW_ID: &str = "stack-restore-overflow";
 pub const STACK_RESTORE_EMPTY_SELECTOR: &str = "stack-restore-empty";
+const STACK_ATTENTION_PREFIX: &str = "stack-attention-";
 const STACK_IMPORT_REVIEW_PREFIX: &str = "stack-import-review-";
 const STACK_REJECTED_PREFIX: &str = "stack-rejected-";
 const STACK_PAUSE_PREFIX: &str = "stack-pause-";
@@ -1867,6 +1868,7 @@ indexed_stack_ids! {
     stack_branch_id, stack_branch_action_id, STACK_BRANCH_PREFIX;
     stack_operation_id, stack_operation_action_id, STACK_OPERATION_PREFIX;
     stack_candidate_id, stack_candidate_action_id, STACK_CANDIDATE_PREFIX;
+    stack_attention_id, stack_attention_action_id, STACK_ATTENTION_PREFIX;
     stack_import_review_id, stack_import_review_action_id, STACK_IMPORT_REVIEW_PREFIX;
     stack_rejected_id, stack_rejected_action_id, STACK_REJECTED_PREFIX;
     stack_restore_id, stack_restore_action_id, STACK_RESTORE_PREFIX;

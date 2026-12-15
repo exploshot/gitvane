@@ -54,6 +54,10 @@ name = "ref_row"
 path = "tests/ref_row.rs"
 
 [[test]]
+name = "byte_lru"
+path = "tests/byte_lru.rs"
+
+[[test]]
 name = "recent_display"
 path = "tests/recent_display.rs"
 

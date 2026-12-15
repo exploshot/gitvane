@@ -1,6 +1,7 @@
 pub mod agent_run_backend;
 pub mod atoms;
 pub mod avatar_images;
+pub mod byte_lru;
 pub mod copy;
 pub mod description_images;
 pub mod element_ids;

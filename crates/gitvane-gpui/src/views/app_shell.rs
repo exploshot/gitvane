@@ -2626,8 +2626,7 @@ impl Render for AppShell {
                                 cx.global::<ShortcutRegistry>(),
                                 footer.shortcuts_query(),
                                 &filter,
-                                window.viewport_size().height
-                                    * theme::SHORTCUTS_MODAL_MAX_HEIGHT_FRACTION,
+                                window.viewport_size().height * theme::OVERLAY_MAX_HEIGHT_FRACTION,
                                 move |_: &ClickEvent, window, cx| {
                                     footer_entity.update(cx, |footer, cx| {
                                         footer.toggle_shortcuts(window, cx)
@@ -2649,7 +2648,7 @@ impl Render for AppShell {
                         &entries,
                         &self.palette,
                         input.state(),
-                        window.viewport_size().height * theme::PALETTE_MAX_HEIGHT_FRACTION,
+                        window.viewport_size().height * theme::OVERLAY_MAX_HEIGHT_FRACTION,
                         &on_pick,
                     ),
                     cx.listener(|this, _: &MouseDownEvent, window, cx| {

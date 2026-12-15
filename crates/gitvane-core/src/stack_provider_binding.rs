@@ -227,7 +227,14 @@ pub fn bind_best_effort(
     stack: Stack,
     warnings: &CredentialWarningSink,
 ) -> Stack {
-    match bind_stack_provider_impl(store, provider, repo_path, canonical, stack.id.as_str()) {
+    let identity = match git_engine::repository_identity(repo_path) {
+        Ok(identity) => identity,
+        Err(error) => {
+            warnings(error.to_string());
+            return stack;
+        }
+    };
+    match bind_stack_provider_impl(store, provider, repo_path, &identity, stack.id.as_str()) {
         Ok(bound) => bound,
         Err(Error::Stack { reason: StackRejection::LandProviderUnsupported { .. } }) => stack,
         Err(error) => {

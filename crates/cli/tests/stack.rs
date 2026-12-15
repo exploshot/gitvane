@@ -2463,8 +2463,8 @@ fn adopt_with_provider(
     candidate_id: String,
     store: &Arc<store::SqlStore>,
     provider: &RecoverySubmissionProvider,
-    canonical: &Path,
 ) -> (shared_types::Stack, Vec<String>) {
+    let canonical = stacked.fixture.path.canonicalize().unwrap();
     let warnings = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::clone(&warnings);
     let sink: gitvane_core::stack_submission_session::CredentialWarningSink =
@@ -2473,7 +2473,7 @@ fn adopt_with_provider(
         store,
         provider,
         stacked.fixture.path.to_str().unwrap(),
-        canonical,
+        &canonical,
         candidate_id,
         &NoCancellation,
         &sink,
@@ -2487,11 +2487,10 @@ fn adopt_with_provider(
 fn adopted_remote_stack_branches_link_to_their_pull_requests() {
     let (stacked, candidate_id) = unbound_adoption_fixture();
     let replies = adoption_stack_replies(&stacked);
-    let (store, provider, canonical, runtime) =
+    let (store, provider, _, runtime) =
         bind_provider_fixture(&stacked, SubmissionTransport::new(replies));
     let _runtime_guard = runtime.enter();
-    let (adopted, warnings) =
-        adopt_with_provider(&stacked, candidate_id, &store, &provider, &canonical);
+    let (adopted, warnings) = adopt_with_provider(&stacked, candidate_id, &store, &provider);
     assert_nodes_bound_to_their_pull_requests(&adopted, &stacked);
     assert!(warnings.is_empty());
 }
@@ -2515,9 +2514,10 @@ fn imported_stack_nodes_bind_to_their_pull_requests() {
     std::fs::write(stacked.fixture.path.join(".git").join("gh-stack"), metadata.to_string())
         .unwrap();
     let replies = adoption_stack_replies(&stacked);
-    let (store, provider, canonical, runtime) =
+    let (store, provider, _, runtime) =
         bind_provider_fixture(&stacked, SubmissionTransport::new(replies));
     let _runtime_guard = runtime.enter();
+    let canonical = stacked.fixture.path.canonicalize().unwrap();
     let repo_path = stacked.fixture.path.to_str().unwrap();
     let preview = gitvane_core::stack_commands::preview_stack_import_impl(
         &STACK_SERVICES,
@@ -2550,13 +2550,12 @@ fn imported_stack_nodes_bind_to_their_pull_requests() {
 #[test]
 fn adopted_remote_stack_on_an_unsupported_provider_stays_adopted_without_error() {
     let (stacked, candidate_id) = unbound_adoption_fixture();
-    let (store, mut provider, canonical, runtime) =
+    let (store, mut provider, _, runtime) =
         bind_provider_fixture(&stacked, SubmissionTransport::new(Vec::new()));
     provider.account.kind = shared_types::provider::ProviderKind::GitLab;
     provider.repository.provider = shared_types::provider::ProviderKind::GitLab;
     let _runtime_guard = runtime.enter();
-    let (adopted, warnings) =
-        adopt_with_provider(&stacked, candidate_id, &store, &provider, &canonical);
+    let (adopted, warnings) = adopt_with_provider(&stacked, candidate_id, &store, &provider);
     assert_eq!(adopted.nodes.len(), 2);
     assert!(adopted.nodes.iter().all(|node| node.provider_binding.is_none()));
     assert!(warnings.is_empty());
@@ -2575,6 +2574,7 @@ fn linked_provider_warnings(
         Arc::new(workspace_runtime::dashboard_session::UnsupportedRemoteReopener),
     )
     .unwrap();
+    runtime.block_on(session.open_repository(repo_path.to_path_buf())).unwrap();
     let warnings = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::clone(&warnings);
     let sink: gitvane_core::stack_submission_session::CredentialWarningSink =

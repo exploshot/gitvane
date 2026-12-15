@@ -6,7 +6,7 @@ const ADMITTED_READ_MODULES: [&str; 3] = ["graph_pages.rs", "commit_graph.rs", "
 const MIN_CHECKED_REOPENS: usize = 4;
 const CHECKED_OPENS: [&str; 2] = ["open_repository", "open_captured_repository"];
 const MIN_SOURCE_FILES: usize = 40;
-const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 9] = [
+const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 10] = [
     ("repository.rs", 12),
     ("rebase.rs", 1),
     ("submodules/mod.rs", 1),
@@ -16,6 +16,7 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 9] = [
     ("stack_push.rs", 1),
     ("local_pull_request_merge.rs", 2),
     ("agent_snapshot.rs", 3),
+    ("submodule_removal.rs", 2),
 ];
 
 #[derive(Default)]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """dagger-lease: lease a Dagger engine from the CL-810 broker, run a command against it, release.
 
-    dagger-lease [--repo OWNER/NAME] [--job-id ID] [--wait SECONDS] [--require] -- COMMAND [ARG...]
+    dagger-lease [--repo OWNER/NAME] [--job-id ID] [--wait SECONDS] [--platform P] [--require] -- COMMAND [ARG...]
 
 Environment (nothing secret on the command line):
   DAGGER_BROKER_URL         broker base URL, e.g. http://host:8480        (required)
@@ -12,6 +12,13 @@ Environment (nothing secret on the command line):
   DAGGER_TRUST              trusted|untrusted. Sent as "trust" (the broker derives the class from the token
                             and answers 403 on a mismatch). UNSET MEANS UNTRUSTED for the fallback decision
                             (fail closed): only DAGGER_TRUST=trusted may use DAGGER_FALLBACK_URL
+  DAGGER_PLATFORM           required engine platform, e.g. linux/arm64 (same as --platform; arm64, aarch64, amd64 and
+                            x86_64 are accepted and normalised). Sent as "platform": the broker only places the
+                            lease on an engine of exactly that platform, queues while those are busy, and refuses
+                            (HTTP 422) when it has none: a mismatched engine is never handed out. Unset: any engine.
+  DAGGER_FALLBACK_PLATFORM  platform of DAGGER_FALLBACK_URL. With a required platform the fallback is used only
+                            if this is set, equals the required platform and DAGGER_TRUST=trusted; otherwise
+                            the client exits 75 (with or without --require) instead of running on a wrong engine
   DAGGER_LEASE_WAIT         seconds to wait for a slot (default 120)
   DAGGER_LEASE_PROXY        optional proxy for the broker calls AND the engine: socks5://host:port (SOCKS5, name
                             resolved by the proxy) or http://host:port (HTTP CONNECT), e.g. the userspace
@@ -63,6 +70,25 @@ RUNNER_VAR = "_EXPERIMENTAL_DAGGER_RUNNER_HOST"
 EX_TEMPFAIL = 75
 TOKEN_RE = re.compile(r"[A-Za-z0-9_.~+/=-]{32,512}")
 CORROBORATE_WAIT = 20  # seconds the second lease may wait before giving up the corroboration
+
+
+PLATFORM_RE = re.compile(r"[a-z0-9]{2,16}/[a-z0-9]{2,16}(/[a-z0-9]{1,16})?")
+PLATFORM_ALIASES = {"aarch64": "arm64", "x86_64": "amd64", "x86-64": "amd64"}
+
+
+def normalize_platform(v):
+    """'' -> None; 'arm64' -> 'linux/arm64'; 'linux/aarch64' -> 'linux/arm64'. ValueError if malformed (value not echoed)."""
+    v = (v or "").strip().lower()
+    if not v:
+        return None
+    if "/" not in v:
+        v = "linux/" + v
+    parts = v.split("/")
+    parts[1] = PLATFORM_ALIASES.get(parts[1], parts[1])
+    v = "/".join(parts)
+    if not PLATFORM_RE.fullmatch(v):
+        raise ValueError("bad platform")
+    return v
 
 
 def log(msg):
@@ -359,11 +385,13 @@ class Lease:
         self.broker.call("POST", f"/lease/{self.id}/engine-ok")
 
 
-def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15):
+def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15, platform=None):
     """Returns (Lease, None) or (None, reason). A 429 is retried once after Retry-After inside the wait."""
     body = {"repo": repo, "job_id": job_id, "runner": runner, "wait": wait}
     if trust:
         body["trust"] = trust
+    if platform:
+        body["platform"] = platform
     if exclude:
         body["exclude"] = sorted(exclude)
     st, obj, hdr = broker.call("POST", "/lease", body, timeout=wait + deadline_pad)
@@ -379,9 +407,9 @@ def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15)
     return None, f"HTTP {st}" + (f" ({obj['error']})" if obj.get("error") else "")
 
 
-def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None):
+def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None, platform=None):
     """Lease an engine that this host can reach. Returns (Lease|None, engine_url|None, note)."""
-    lease, why = acquire(broker, repo, job_id, runner, wait, trust, ())
+    lease, why = acquire(broker, repo, job_id, runner, wait, trust, (), platform=platform)
     if not lease:
         return None, None, why
     if reachable(lease.url, proxy=proxy):
@@ -391,7 +419,7 @@ def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None):
     log(f"engine {first} is not reachable from this host; checking another engine before reporting it")
     # C1: hold the first lease (a report needs it) and prove this host's network works by reaching a second
     # engine. No report without that proof: a runner with a broken network must not cool a healthy engine.
-    lease2, why = acquire(broker, repo, job_id, runner, min(wait, CORROBORATE_WAIT), trust, {first})
+    lease2, why = acquire(broker, repo, job_id, runner, min(wait, CORROBORATE_WAIT), trust, {first}, platform=platform)
     if not lease2:
         lease.release()
         return None, None, f"engine {first} unreachable, no second engine to compare ({why}); not reported"
@@ -417,7 +445,7 @@ def main(argv, env=os.environ):
             break
         if a == "--require":
             args["require"] = True
-        elif a in ("--repo", "--job-id", "--wait") and i + 1 < len(argv):
+        elif a in ("--repo", "--job-id", "--wait", "--platform") and i + 1 < len(argv):
             args[a[2:].replace("-", "_")] = argv[i + 1]
             i += 1
         else:
@@ -425,7 +453,7 @@ def main(argv, env=os.environ):
             return 2
         i += 1
     if not cmd:
-        log("usage: dagger-lease [--repo R] [--job-id J] [--wait S] [--require] -- COMMAND [ARG...]")
+        log("usage: dagger-lease [--repo R] [--job-id J] [--wait S] [--platform P] [--require] -- COMMAND [ARG...]")
         return 2
 
     broker_url = env.get("DAGGER_BROKER_URL", "")
@@ -454,6 +482,12 @@ def main(argv, env=os.environ):
         log("bad wait")
         return 2
     fallback = env.get("DAGGER_FALLBACK_URL", "")
+    try:
+        platform = normalize_platform(args.get("platform") or env.get("DAGGER_PLATFORM"))
+        fallback_platform = normalize_platform(env.get("DAGGER_FALLBACK_PLATFORM"))
+    except ValueError:  # never echo the value
+        log("platform must look like linux/amd64 or linux/arm64; not running")
+        return 2
     try:
         proxy, ignored = proxy_from_env(env)
     except ValueError:  # never echo the value
@@ -484,7 +518,7 @@ def main(argv, env=os.environ):
         if broker_url and token and repo:
             try:
                 lease, engine_url, note = pick_engine(Broker(broker_url, token, proxy=proxy), repo, job_id, runner,
-                                                      wait, trust, proxy)
+                                                      wait, trust, proxy, platform)
             except ValueError:  # bad DAGGER_BROKER_URL; the text of an exception is never logged (C2)
                 lease, note = None, "DAGGER_BROKER_URL must be http(s)://host[:port]"
         else:
@@ -494,6 +528,11 @@ def main(argv, env=os.environ):
                 log(note)
         else:
             log(f"no leased engine ({note})")
+            if platform and not (fallback and trust == "trusted" and fallback_platform == platform):
+                # a platform was required: the fallback is only usable if it is declared to have it; never run
+                # an aarch64 job on an amd64 engine "to try" (it fails late and hides the cause)
+                log(f"no engine with platform {platform} and no matching fallback (DAGGER_FALLBACK_PLATFORM); not running")
+                return EX_TEMPFAIL
             if fallback and trust == "trusted":  # S-C3: unset DAGGER_TRUST is untrusted: fail closed
                 engine_url = fallback
                 log("using the fallback engine")

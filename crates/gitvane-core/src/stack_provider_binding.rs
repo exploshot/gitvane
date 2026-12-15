@@ -241,7 +241,7 @@ pub fn confirm_import_and_bind_impl(
     scope: StackExecutionScope<'_>,
     tool: ForeignStackTool,
     preview: StackImportPreview,
-    provider: &dyn SubmissionProvider,
+    provider: Option<&dyn SubmissionProvider>,
     repo_path: &str,
     warnings: &CredentialWarningSink,
 ) -> Result<StackImportOutcome> {
@@ -256,6 +256,9 @@ pub fn confirm_import_and_bind_impl(
         ImportProviderObservations { observations: Vec::new(), issues: Vec::new() },
         None,
     )?;
+    let Some(provider) = provider else {
+        return Ok(outcome);
+    };
     outcome.imported_stacks = outcome
         .imported_stacks
         .into_iter()

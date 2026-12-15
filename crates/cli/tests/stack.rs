@@ -2488,7 +2488,7 @@ fn imported_stack_nodes_bind_to_their_pull_requests() {
         },
         shared_types::ForeignStackTool::GhStack,
         preview,
-        &provider,
+        Some(&provider),
         repo_path,
         &sink,
     )

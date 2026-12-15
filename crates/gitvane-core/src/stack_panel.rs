@@ -21,8 +21,8 @@ use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
 use crate::remote_stacks::{RemoteStackReadout, linked_provider, read_remote_stacks};
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
-use crate::stack_import_binding::ImportProviderObservations;
 use crate::stack_plan;
+use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
     self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
@@ -570,27 +570,14 @@ pub async fn confirm_import(
     session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
             let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
-            match provider {
-                Some(provider) => stack_provider_binding::confirm_import_and_bind_impl(
-                    scope,
-                    tool,
-                    preview,
-                    provider.as_ref(),
-                    &repo_path,
-                    &warnings,
-                ),
-                None => {
-                    let choices = preview.membership_choices.clone();
-                    stack_commands::confirm_stack_import_impl(
-                        scope,
-                        tool,
-                        preview,
-                        choices,
-                        ImportProviderObservations { observations: Vec::new(), issues: Vec::new() },
-                        None,
-                    )
-                }
-            }
+            stack_provider_binding::confirm_import_and_bind_impl(
+                scope,
+                tool,
+                preview,
+                provider.as_deref(),
+                &repo_path,
+                &warnings,
+            )
         })
         .await
 }

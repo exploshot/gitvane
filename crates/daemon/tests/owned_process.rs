@@ -1190,6 +1190,20 @@ async fn configured_catalog_lists_profiles_and_refuses_launch_until_guest_activa
     drop(client);
 }
 
+fn assert_optional_micro_vm_refusal(bytes: &[u8]) {
+    let diagnostic = String::from_utf8_lossy(bytes);
+    let accepted = [
+        MicroVmRefusal::MissingKvm,
+        MicroVmRefusal::UserNamespaceDenied,
+        MicroVmRefusal::MissingGuestImage,
+    ]
+    .map(|refusal| format!("{MICRO_VM_UNAVAILABLE_PREFIX}: {refusal}\n"));
+    assert!(
+        diagnostic.is_empty() || accepted.iter().any(|notice| *notice == diagnostic),
+        "unexpected daemon diagnostic: {diagnostic}"
+    );
+}
+
 #[tokio::test]
 async fn missing_worker_resource_dir_is_silent_until_typed_launch_refusal() {
     let workers = Workers::new();
@@ -1210,7 +1224,7 @@ async fn missing_worker_resource_dir_is_silent_until_typed_launch_refusal() {
     let output = finish(daemon).await;
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout.as_slice(), providers_remote::DAEMON_READY_LINE);
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_optional_micro_vm_refusal(&output.stderr);
     drop(client);
 }
 

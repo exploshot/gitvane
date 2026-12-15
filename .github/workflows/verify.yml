@@ -78,7 +78,7 @@ jobs:
       - name: Run verification gate
         run: |
           set -euo pipefail
-          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- dagger --mod ci call --cache-slot=b verify --source=. --progress plain
+          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- dagger --mod ci call --cache-slot=b verify --source=. --verify-minutes=60 --progress plain
 
       - name: Leave tailnet
         if: always()

@@ -223,7 +223,6 @@ pub fn bind_best_effort(
     store: &Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,
     repo_path: &str,
-    canonical: &Path,
     stack: Stack,
     warnings: &CredentialWarningSink,
 ) -> Stack {
@@ -253,7 +252,6 @@ pub fn confirm_import_and_bind_impl(
     warnings: &CredentialWarningSink,
 ) -> Result<StackImportOutcome> {
     let store = Arc::clone(&scope.store);
-    let canonical = scope.canonical.clone();
     let choices = preview.membership_choices.clone();
     let mut outcome = confirm_stack_import_impl(
         scope,
@@ -269,7 +267,7 @@ pub fn confirm_import_and_bind_impl(
     outcome.imported_stacks = outcome
         .imported_stacks
         .into_iter()
-        .map(|stack| bind_best_effort(&store, provider, repo_path, &canonical, stack, warnings))
+        .map(|stack| bind_best_effort(&store, provider, repo_path, stack, warnings))
         .collect();
     Ok(outcome)
 }

@@ -333,7 +333,7 @@ pub fn adopt_and_bind_impl(
         canonical.to_path_buf(),
         context,
     )?;
-    Ok(bind_best_effort(store, provider, repo_path, canonical, adopted, warnings))
+    Ok(bind_best_effort(store, provider, repo_path, adopted, warnings))
 }
 
 fn branches_to_create(

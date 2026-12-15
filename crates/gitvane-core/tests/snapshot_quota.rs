@@ -100,11 +100,12 @@ async fn seed_snapshots(sql: &store::SqlStore, entries: [(u64, bool, i64); 4]) -
     .await
     .expect("repository stored");
     for (number, pinned, opened_at) in entries {
+        let key = PullRequestSnapshotKey {
+            provider_repository_id: repository_id.as_str().to_owned(),
+            number,
+        };
         sql.cache_pull_request_snapshot(PullRequestSnapshotManifest {
-            key: PullRequestSnapshotKey {
-                provider_repository_id: repository_id.as_str().to_owned(),
-                number,
-            },
+            key: key.clone(),
             provider_account_id: account_id.as_str().to_owned(),
             head_oid: "a".repeat(40),
             base_oid: None,
@@ -115,6 +116,9 @@ async fn seed_snapshots(sql: &store::SqlStore, entries: [(u64, bool, i64); 4]) -
         })
         .await
         .expect("snapshot stored");
+        if pinned {
+            sql.set_pull_request_snapshot_pinned(key, true).await.expect("snapshot pinned");
+        }
     }
     repository_id.as_str().to_owned()
 }

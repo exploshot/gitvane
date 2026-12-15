@@ -203,14 +203,6 @@ impl IssueIntake {
         self.service.jira_attachment(connection, id, limit).await
     }
 
-    pub async fn transitions(
-        &self,
-        connection: TrackerConnection,
-        key: String,
-    ) -> Result<Vec<IssueTransition>> {
-        self.service.issue_transitions(connection, key).await
-    }
-
     pub async fn list(
         &self,
         repo_path: &str,

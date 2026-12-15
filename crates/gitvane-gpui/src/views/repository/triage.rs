@@ -336,7 +336,12 @@ impl RepositoryView {
                     let Some(connection) = state.connections.first().cloned() else { return };
                     let generation = state.generation;
                     let key = issue.issue_id.clone();
-                    let work = self.runtime.triage_transitions(connection, key.clone());
+                    let work = self.runtime.jira_action(
+                        self.path.clone(),
+                        connection.connection_id.clone(),
+                        key.clone(),
+                        gitvane_core::issue_trackers::JiraIssueAction::Transitions,
+                    );
                     self.focus_search(TRIAGE_INPUT_ID, cx);
                     self.spawn_tracked(
                         copy::JOB_LOADING_ISSUE_TRANSITIONS,

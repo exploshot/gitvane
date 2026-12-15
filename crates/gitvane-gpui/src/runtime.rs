@@ -4247,15 +4247,6 @@ impl RepositoryRuntime {
         let intake = self.issue_intake();
         run_on(&self.handle, async move { intake?.triage(connection, action).await })
     }
-
-    pub fn triage_transitions(
-        &self,
-        connection: shared_types::TrackerConnection,
-        key: String,
-    ) -> RuntimeFuture<Vec<IssueTransition>> {
-        let intake = self.issue_intake();
-        run_on(&self.handle, async move { intake?.transitions(connection, key).await })
-    }
 }
 
 impl RepositoryRuntime {

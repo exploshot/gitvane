@@ -87,14 +87,14 @@ fn single_line<'a>(value: &'a str, limit: usize, name: &str) -> Result<&'a str> 
 
 pub fn parse_state_names(value: &Value) -> Result<Vec<String>> {
     let fields = wire::root_list(value, "customFields")?;
-    let state = fields
-        .iter()
-        .find(|row| {
-            wire::object(row, "field")
-                .and_then(|field| wire::text(field, "name"))
-                .is_ok_and(|name| name == STATE_FIELD)
-        })
-        .ok_or_else(|| wire::rejected(STATE_VALUES_REJECTED))?;
+    let mut state = None;
+    for row in fields {
+        if wire::text(wire::object(row, "field")?, "name")? == STATE_FIELD {
+            state = Some(row);
+            break;
+        }
+    }
+    let state = state.ok_or_else(|| wire::rejected(STATE_VALUES_REJECTED))?;
     let values = wire::list(wire::object(state, "bundle")?, "values")?;
     if values.len() > MAX_STATE_VALUES {
         return Err(wire::rejected(STATE_VALUES_REJECTED));

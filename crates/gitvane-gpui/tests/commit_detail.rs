@@ -540,6 +540,7 @@ impl Render for HeaderHost {
 }
 
 fn mount_header(cx: &mut TestAppContext, header: CommitHeader) -> &mut VisualTestContext {
+    cx.update(gpui_component::init);
     let (_, window) = cx.add_window_view(move |_, _| HeaderHost { header });
     support::redraw(window);
     window

@@ -789,6 +789,7 @@ pub const DETAIL_MERGE_NOTE_SELECTOR: &str = "detail-merge-note";
 pub const DETAIL_MISSING_SHA_SELECTOR: &str = "detail-missing-sha";
 pub const DETAIL_HASH_COPIED_SELECTOR: &str = "detail-hash-copied";
 pub const DETAIL_IDENTITY_SELECTOR: &str = "detail-identity";
+pub const DETAIL_BODY_ID: &str = "detail-body-markdown";
 pub const DETAIL_BODY_SELECTOR: &str = "detail-body";
 pub const DETAIL_FILES_EYEBROW_SELECTOR: &str = "detail-files-eyebrow";
 pub const DETAIL_SUMMARY_SELECTOR: &str = "detail-summary";

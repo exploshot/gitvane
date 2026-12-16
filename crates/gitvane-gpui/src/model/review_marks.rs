@@ -9,14 +9,14 @@ pub type MarkChange = (ReviewNodeId, bool);
 
 pub struct ReviewMarksSnapshot {
     pub scope: ReviewAnalysisScope,
-    pub file_ids: HashMap<String, String>,
+    pub paths: HashMap<String, String>,
     pub marks: ReviewMarkSet,
 }
 
 #[derive(Debug, Default)]
 pub struct ReviewMarks {
     scope: Option<ReviewAnalysisScope>,
-    file_ids: HashMap<String, String>,
+    paths: HashMap<String, String>,
     reviewed: BTreeSet<ReviewNodeId>,
 }
 
@@ -29,12 +29,8 @@ impl ReviewMarks {
         self.scope.as_ref()
     }
 
-    pub fn file_id(&self, path: &str) -> Option<&str> {
-        self.file_ids.get(path).map(String::as_str)
-    }
-
     pub fn is_reviewed(&self, path: &str) -> bool {
-        self.file_id(path).is_some_and(|file_id| self.file_marked(file_id))
+        self.reviewed.contains(&file_node(path))
     }
 
     pub fn progress(&self, nodes: &[ReviewNodeId]) -> NodeProgress {
@@ -44,14 +40,17 @@ impl ReviewMarks {
         }
     }
 
-    pub fn file_changes(&self, file_id: &str) -> Vec<MarkChange> {
-        if !self.file_marked(file_id) {
-            return vec![(file_node(file_id), true)];
+    pub fn file_changes(&self, path: &str) -> Vec<MarkChange> {
+        if !self.is_reviewed(path) {
+            return vec![(file_node(path), true)];
         }
-        self.reviewed
+        let sections = self
+            .reviewed
             .iter()
-            .filter(|node| node_file(node) == file_id)
-            .map(|node| (node.clone(), false))
+            .filter(|node| self.paths.get(node_file(node)).is_some_and(|owner| owner == path));
+        std::iter::once(file_node(path))
+            .chain(sections.cloned())
+            .map(|node| (node, false))
             .collect()
     }
 
@@ -63,8 +62,8 @@ impl ReviewMarks {
         let reviewed = !self.progress(nodes).complete();
         let mut changes: Vec<MarkChange> = nodes
             .iter()
-            .filter(|node| self.reviewed.contains(*node) != reviewed)
-            .map(|node| (node.clone(), reviewed))
+            .filter(|node| self.reviewed.contains(&self.canonical(node)) != reviewed)
+            .map(|node| (self.canonical(node), reviewed))
             .collect();
         let files: BTreeSet<&str> = nodes
             .iter()
@@ -77,7 +76,7 @@ impl ReviewMarks {
                 let complete =
                     siblings.iter().all(|sibling| nodes.contains(sibling) || self.covers(sibling));
                 if complete && !self.file_marked(file_id) {
-                    changes.push((file_node(file_id), true));
+                    changes.push((self.canonical_file(file_id), true));
                 }
             } else if self.file_marked(file_id) {
                 changes.extend(
@@ -88,7 +87,7 @@ impl ReviewMarks {
                         })
                         .map(|sibling| (sibling, true)),
                 );
-                changes.push((file_node(file_id), false));
+                changes.push((self.canonical_file(file_id), false));
             }
         }
         changes
@@ -96,7 +95,7 @@ impl ReviewMarks {
 
     pub fn apply_snapshot(&mut self, snapshot: ReviewMarksSnapshot) {
         self.scope = Some(snapshot.scope);
-        self.file_ids = snapshot.file_ids;
+        self.paths = snapshot.paths;
         self.apply_set(&snapshot.marks);
     }
 
@@ -108,12 +107,23 @@ impl ReviewMarks {
         *self = Self::default();
     }
 
+    fn canonical_file(&self, file_id: &str) -> ReviewNodeId {
+        file_node(self.paths.get(file_id).map_or(file_id, String::as_str))
+    }
+
+    fn canonical(&self, node: &ReviewNodeId) -> ReviewNodeId {
+        match node {
+            ReviewNodeId::File { file_id } => self.canonical_file(file_id),
+            ReviewNodeId::Section { .. } => node.clone(),
+        }
+    }
+
     fn file_marked(&self, file_id: &str) -> bool {
-        self.reviewed.contains(&file_node(file_id))
+        self.reviewed.contains(&self.canonical_file(file_id))
     }
 
     fn covers(&self, node: &ReviewNodeId) -> bool {
-        self.reviewed.contains(node) || self.file_marked(node_file(node))
+        self.reviewed.contains(&self.canonical(node)) || self.file_marked(node_file(node))
     }
 }
 

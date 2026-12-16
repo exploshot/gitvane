@@ -1,8 +1,7 @@
 pub const JOB_LOADING_REVIEW: &str = "Loading pull request review";
 pub const JOB_LOADING_REVIEW_STATUS: &str = "Loading pull request checks";
 pub const REVIEW_MARK_LABEL: &str = "Reviewed";
-pub const REVIEW_MARK_UNAVAILABLE: &str =
-    "Marking needs the review analysis. Open the Constellation to run it.";
+pub const REVIEW_MARK_UNAVAILABLE: &str = "Review marks have not loaded yet";
 pub const JOB_SAVING_REVIEW_MARK: &str = "Saving review mark";
 pub const REVIEW_MARK_FAILED: &str = "Could not save the review mark";
 pub const JOB_LOADING_REVIEW_HOTSPOTS: &str = "Loading file hotspots";

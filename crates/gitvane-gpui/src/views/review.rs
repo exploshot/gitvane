@@ -1340,12 +1340,15 @@ impl ReviewView {
     }
 
     fn toggle_reviewed(&mut self, cx: &mut Context<Self>) {
-        if let Some((scope, changes)) = self.model.selected_mark_request() {
-            let advance = (self.model.selected_reviewed() == Some(false))
-                .then_some(self.model.selected())
-                .flatten()
-                .map(Advance::File);
-            self.save_marks(scope, changes, advance, cx);
+        match self.model.selected_mark_request() {
+            Ok((scope, changes)) => {
+                let advance = (self.model.selected_reviewed() == Some(false))
+                    .then_some(self.model.selected())
+                    .flatten()
+                    .map(Advance::File);
+                self.save_marks(scope, changes, advance, cx);
+            }
+            Err(error) => self.report(copy::REVIEW_MARK_FAILED, &error, cx),
         }
     }
 

@@ -43,6 +43,7 @@ const REVIEW_CHANGED_FILE_COUNT_OUT_OF_RANGE: &str =
     "Review changed file count exceeds storage range";
 const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
     "Review analysis scope does not match the stored pull request";
+const REVIEW_MARK_PATH_INVALID: &str = "Review mark file path is invalid";
 const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the current analysis";
 const REVIEW_ANALYSIS_RECORD_TABLE: &str = "review_analysis";
 const REVIEW_DIFF_TASK_ENDED: &str = "review file diff task ended";
@@ -345,6 +346,13 @@ pub async fn get_review_file_diff_for_review(
     Ok(diff)
 }
 
+fn review_provider_kind(kind: store::StoredProviderKind) -> shared_types::provider::ProviderKind {
+    match kind {
+        store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
+        store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+    }
+}
+
 fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
 }
@@ -633,6 +641,37 @@ pub fn project_review_file(
     )
 }
 
+pub async fn review_mark_scope(
+    review: &WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+) -> Result<ReviewAnalysisScope, Error> {
+    let (account, repository, pull_request) =
+        resolve_review_record(review, store, provider).await?;
+    let base_oid = pull_request.base_oid.as_ref().ok_or_else(missing)?;
+    Ok(ReviewAnalysisScope {
+        provider_kind: review_provider_kind(account.provider_kind),
+        provider_account_id: account.id.as_str().to_owned(),
+        provider_repository_id: repository.id.as_str().to_owned(),
+        pull_request_id: pull_request.id.as_str().to_owned(),
+        base_oid: base_oid.as_str().to_owned(),
+        head_oid: pull_request.head_oid.as_str().to_owned(),
+    })
+}
+
+fn validate_review_mark_path(path: &str) -> Result<(), Error> {
+    let unsafe_path = path.is_empty()
+        || path.len() > store::MAX_REVIEW_MARK_NODE_ID_BYTES
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path.contains(|character: char| character.is_control() || character == '\\')
+        || path.split('/').any(|segment| matches!(segment, "" | "." | ".."));
+    if unsafe_path {
+        return Err(invalid(REVIEW_MARK_PATH_INVALID));
+    }
+    Ok(())
+}
+
 pub async fn validate_review_mark_scope(
     review: &WorkspaceReview,
     scope: &ReviewAnalysisScope,
@@ -640,40 +679,28 @@ pub async fn validate_review_mark_scope(
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
 ) -> Result<Option<String>, Error> {
-    let current = current_review_analysis_scope(review, store, provider).await?;
-    if current != *scope {
+    if review_mark_scope(review, store, provider).await? != *scope {
         return Err(invalid(REVIEW_FILE_REPOSITORY_MISMATCH));
     }
     match node_id {
         Some(ReviewNodeId::File { file_id }) => {
-            if store.get_review_analysis_file(scope.clone(), file_id.clone()).await?.is_some() {
-                return Ok(None);
-            }
+            validate_review_mark_path(file_id)?;
+            Ok(None)
         }
         Some(ReviewNodeId::Section { file_id, section_id }) => {
-            if let Some(section) = store
-                .get_review_analysis_file(scope.clone(), file_id.clone())
+            let current = current_review_analysis_scope(review, store, provider).await?;
+            store
+                .get_review_analysis_file(current, file_id.clone())
                 .await?
                 .and_then(|file| file.section_tree)
                 .and_then(|tree| {
                     tree.sections.into_iter().find(|section| &section.id == section_id)
                 })
-            {
-                return Ok(Some(section.content_anchor));
-            }
+                .map(|section| Some(section.content_anchor))
+                .ok_or_else(|| invalid(REVIEW_MARK_NODE_UNKNOWN))
         }
-        None => {
-            return store
-                .get_review_analysis_manifest(scope.clone())
-                .await?
-                .map(|_| None)
-                .ok_or_else(missing);
-        }
+        None => Ok(None),
     }
-    if !store.has_review_analysis(scope.clone()).await? {
-        return Err(missing());
-    }
-    Err(invalid(REVIEW_MARK_NODE_UNKNOWN))
 }
 
 fn inbox_identity(row: &PrInboxRow) -> (String, String, String) {
@@ -710,10 +737,7 @@ pub fn inbox_rows(
             is_draft: row.is_draft,
             connection_id: connection_id.clone(),
             provider_account_id: row.provider_account_id.as_str().to_string(),
-            provider_kind: match row.provider_kind {
-                store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
-                store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
-            },
+            provider_kind: review_provider_kind(row.provider_kind),
             provider_host: row.provider_host.as_str().to_string(),
             repository_remote_id: row.repository_remote_id,
             repository_full_path: row.repository_full_path,

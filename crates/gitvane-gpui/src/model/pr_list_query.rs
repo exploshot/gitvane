@@ -199,7 +199,7 @@ impl ReviewBucket {
         }
     }
 
-    fn of(
+    pub(super) fn of(
         decision: Option<PrReviewDecision>,
         reviewer_states: &[Option<PullRequestReviewerDisplayState>],
     ) -> Self {

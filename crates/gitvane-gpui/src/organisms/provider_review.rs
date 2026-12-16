@@ -158,7 +158,6 @@ pub struct ReviewWorkspace<'a> {
     pub stack: &'a [ReviewStackLayer],
     pub stack_designation: Option<&'a str>,
     pub list: Option<(usize, usize)>,
-    pub next_emphasised: bool,
     pub issue_entries: &'a [IssueMenuEntry],
     pub link_available: bool,
     pub analysis_busy: bool,
@@ -377,7 +376,6 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
             .hint(hint)
             .into_any_element()
     };
-    let next_kind = if props.next_emphasised { ButtonKind::Primary } else { ButtonKind::Secondary };
     (position > 1)
         .then(|| {
             step(
@@ -397,7 +395,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
                 REVIEW_LIST_NEXT_ID,
                 copy::STACK_WALK_NEXT,
                 copy::REVIEW_LIST_NEXT_HINT,
-                next_kind,
+                ButtonKind::Secondary,
                 1,
             )
         }))

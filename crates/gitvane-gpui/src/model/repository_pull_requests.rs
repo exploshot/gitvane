@@ -44,6 +44,7 @@ use super::pull_requests::{
     row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
+use super::review_actions::ReviewVerdict;
 use super::reviewer_suggestions::ReviewerPool;
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -1095,6 +1096,14 @@ impl RepositoryPullRequestsModel {
         }
         let auto_sync = !self.sync_backoff;
         Some((self.begin_reload(), auto_sync))
+    }
+
+    pub fn apply_review_verdict(&mut self, number: u64, verdict: ReviewVerdict) {
+        if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body
+            && let Some(row) = view.rows.iter_mut().find(|row| row.number == number)
+        {
+            row.apply_review_verdict(verdict);
+        }
     }
 
     pub fn is_linked_to(&self, repository: &ProviderRepository) -> bool {

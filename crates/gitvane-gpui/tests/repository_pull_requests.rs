@@ -781,3 +781,24 @@ fn a_re_requested_review_after_changes_requested_is_review_required() {
         ReviewBucket::Changes
     );
 }
+
+#[test]
+fn a_confirmed_approval_is_applied_to_the_loaded_row_at_once() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.apply_review_verdict(FIRST_KEY, ReviewVerdict::Approve);
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    let approved = view.row(FIRST_KEY).expect("approved row");
+    assert_eq!(approved.facts.review, ReviewBucket::Approved);
+    assert_eq!(
+        approved.detail.decision.as_ref().map(|pill| pill.label.as_str()),
+        Some(copy::PR_FACET_REVIEW_APPROVED)
+    );
+    assert!(approved.pills.iter().any(|pill| pill.label == copy::PR_FACET_REVIEW_APPROVED));
+    assert_ne!(
+        view.row(NUMBER_SECOND as u64).expect("other row").facts.review,
+        ReviewBucket::Approved
+    );
+}

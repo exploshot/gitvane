@@ -16,7 +16,7 @@ import time
 import unittest
 from unittest import mock
 from process_bounds import (LOAD_MARGIN_SECONDS, PROCESS_START_SECONDS, ceiling,
-                            outlasting)
+                            outlasting, startup_proven_silence)
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -36,18 +36,7 @@ READ_CHUNK_BYTES = 65536
 EXPECTED_WORKTREES = 3
 EXPECTED_LOCK_FILES = 2
 WRAPPER_SILENCE_SECONDS = 1.5
-STARTUP_HEADROOM_FACTOR = 10
 NESTED_LANE_START_DELAY_SECONDS = 0.3
-
-
-def interpreter_start_seconds():
-    started = time.monotonic()
-    subprocess.run([sys.executable, '-c', 'pass'], timeout=PROCESS_START_SECONDS, check=True)
-    return time.monotonic() - started
-
-
-def startup_proven_silence(floor_seconds):
-    return max(floor_seconds, interpreter_start_seconds() * STARTUP_HEADROOM_FACTOR)
 
 
 class GateLockTests(unittest.TestCase):
@@ -149,7 +138,7 @@ class GateLockTests(unittest.TestCase):
                                     timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertLess(elapsed, ceiling(silence))
+            self.assertLess(elapsed, outlasting(silence))
             self.assertTrue(marker.exists())
             self.assertFalse(gate.group_alive(int(marker.read_text())))
             self.assertEqual((root / f'{lock.name}.verdict.log').read_text().splitlines()[0],

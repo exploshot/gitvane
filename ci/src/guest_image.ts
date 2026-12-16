@@ -18,7 +18,7 @@ const CLOSURE_TOP_COUNT = 20
 const EXPECTED_BASE_PACKAGES = 11
 const EXPECTED_LAYERS = 4
 
-export async function guestImage(source: Directory, requestedArch: string, rebuild: boolean): Promise<Directory> {
+export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
   const enginePlatform = await dag.defaultPlatform()
   const arch = selectNativeGuestArchitecture(requestedArch, enginePlatform)
   const imagePackage = NATIVE_GUEST_IMAGE_PACKAGE
@@ -29,9 +29,6 @@ export async function guestImage(source: Directory, requestedArch: string, rebui
     .withWorkdir('/src')
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
     .withExec(['sh', '-ec', `image=$(nix build -L --no-link --print-out-paths .#packages.${arch}.${imagePackage})
-      if ${rebuild}; then
-        nix build -L --rebuild --no-link .#packages.${arch}.${imagePackage}
-      fi
       python=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
       nix-store -qR --include-outputs $(nix path-info --derivation .#packages.${arch}.${imagePackage} .#packages.${arch}.guest-image-report-python) > /tmp/guest-build-closure
       xargs nix-store --check-validity --print-invalid < /tmp/guest-build-closure > /tmp/guest-build-invalid

@@ -311,8 +311,8 @@ export class Ci {
   }
 
   @func()
-  async guestImage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = '', rebuild: boolean = false): Promise<Directory> {
-    return guestImage(source, arch, rebuild)
+  async guestImage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = ''): Promise<Directory> {
+    return guestImage(source, arch)
   }
 
   @func()

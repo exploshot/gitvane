@@ -394,7 +394,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIsNotNone(lane)
         self.assertIn("'tools/e2e/**'", mounted.group(1))
         self.assertIn("'test_auto_scale_incus.py'", lane.group(1))
-        self.assertIn('ciTests: () => this.ciTests(source, runId)', self.text)
+        self.assertIn('ciTests: () => this.ciTests(source, runId, sizing.cargoJobs)', self.text)
         suite = unittest.TestLoader().discover(str(ROOT / 'tools/e2e/tests'))
         pending = [suite]
         discovered = set()

@@ -166,7 +166,7 @@ class SourceFilters(unittest.TestCase):
         body = ts_source.function_body(source, ts_source.VERIFY_SIGNATURE)
         runners = ts_source.lane_runners(body)
         self.assertGreater(len(runners), 0)
-        self.assertEqual(runners.get('ciTests'), 'this.ciTests(source, runId)')
+        self.assertEqual(runners.get('ciTests'), 'this.ciTests(source, runId, sizing.cargoJobs)')
         self.assertIn("'lease-test-support'", (ROOT / 'tools/ci/lane_population.py').read_text())
         self.assertIn("LANE_POPULATION, LANE_POPULATION_HEADERS", source)
         includes = self.ci_array('CI_TEST_SOURCE')
@@ -174,7 +174,7 @@ class SourceFilters(unittest.TestCase):
         self.assertIn('ci/src/index.ts', includes)
         self.assertIn('Makefile', includes)
         self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
-        self.assertIn("test.id().startswith('test_source_filters.MountedSourceFilters.')", source)
+        self.assertIn("PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs)", source)
 
     def test_docs_suite_is_mounted_and_discovered(self):
         source = CI_SOURCE.read_text()

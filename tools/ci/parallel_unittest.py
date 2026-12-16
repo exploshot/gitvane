@@ -113,6 +113,7 @@ def main():
     unit.add_argument('--summary', required=True)
     unit.add_argument('names', nargs='+')
     arguments = parser.parse_args()
+    sys.path.insert(0, os.getcwd())
     if arguments.command == 'run':
         if arguments.jobs < 1:
             raise SystemExit('parallel unittest: --jobs must be positive')

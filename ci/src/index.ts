@@ -151,6 +151,7 @@ const HOOK_TESTS = '.claude/hooks/tests'
 const SHIM_TESTS = 'tools/shims/tests'
 const DOC_TESTS = 'docs/tests'
 const CI_TOOL_TESTS = 'tools/ci/tests'
+const CI_TESTS = 'ci/tests'
 const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
@@ -1262,7 +1263,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+  async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
+    const jobs = await this.probedCargoJobs(source, cargoJobs)
     const crossSerialization = this.withLaneRunId(
       dag.container()
         .from(NODE_IMAGE)
@@ -1304,7 +1306,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs'])
       .withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])
-      .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or any(test.id().startswith('test_source_filters.MountedSourceFilters.') for test, _ in result.skipped))"])
+      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs)])
       .withExec(['python3', 'tools/ci/license_inventory.py', '--check-notices', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt'])
       .withExec(['python3', '-c', discoveryProbe(DOC_TESTS, 'architecture docs')])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', DOC_TESTS])
@@ -1481,7 +1483,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       gitCredentialAttributes: () => this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs),
       youtrackTests: () => this.youtrackTests(source, runId),
       hookTests: () => this.hookTests(source, runId),
-      ciTests: () => this.ciTests(source, runId),
+      ciTests: () => this.ciTests(source, runId, sizing.cargoJobs),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
     }
     const macosClippyRunner = macosSdk === undefined

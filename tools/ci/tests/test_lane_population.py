@@ -157,6 +157,11 @@ def additional_count(package, target):
 
 
 class LanePopulationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.repin = repin_module()
+        cls.names_by_key = cls.repin.run_names(module)
+
     def assert_elapsed_budget(self, body, expected):
         source = f'#[test] fn budget() {{ {body} }}'
         names = elapsed_budget_names(source, module.source_parser(), set())
@@ -238,7 +243,7 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertEqual(set(found) - pinned, set())
 
     def test_repin_check_fails_on_a_stale_aarch64_lane_pin(self):
-        repin = repin_module()
+        repin = self.repin
         source = MODULE_PATH.read_text()
         stale = re.sub(r"(AARCH64_LINUX_CONSOLIDATED_TESTS = \{[^}]*?: )\d+",
                        r"\g<1>1", source)
@@ -246,7 +251,8 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         with tempfile.TemporaryDirectory() as directory:
             lane_copy = Path(directory) / 'lane_population.py'
             lane_copy.write_text(stale)
-            with mock.patch.object(repin, 'LANE_PATH', lane_copy):
+            with mock.patch.object(repin, 'LANE_PATH', lane_copy), \
+                    mock.patch.object(repin, 'run_names', return_value=self.names_by_key):
                 updated = repin.updated_files(module)[lane_copy]
         self.assertNotEqual(updated, stale)
         self.assertEqual(
@@ -254,7 +260,7 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
             module.AARCH64_LINUX_CONSOLIDATED_TESTS)
 
     def test_repin_check_fails_on_a_stale_aarch64_lane_digest(self):
-        repin = repin_module()
+        repin = self.repin
         source = MODULE_PATH.read_text()
         stale = re.sub(r"(AARCH64_LINUX_NAME_DIGESTS = \{[^}]*?: ')[0-9a-f]+",
                        r"\g<1>" + '0' * 64, source)
@@ -262,7 +268,8 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         with tempfile.TemporaryDirectory() as directory:
             lane_copy = Path(directory) / 'lane_population.py'
             lane_copy.write_text(stale)
-            with mock.patch.object(repin, 'LANE_PATH', lane_copy):
+            with mock.patch.object(repin, 'LANE_PATH', lane_copy), \
+                    mock.patch.object(repin, 'run_names', return_value=self.names_by_key):
                 updated = repin.updated_files(module)[lane_copy]
         self.assertNotEqual(updated, stale)
         self.assertEqual(
@@ -270,13 +277,7 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
             module.AARCH64_LINUX_NAME_DIGESTS)
 
     def test_workspace_runtime_pins_match_repin_population(self):
-        repin_path = MODULE_PATH.with_name('repin.py')
-        spec = importlib.util.spec_from_file_location('repin_for_workspace_runtime', repin_path)
-        self.assertIsNotNone(spec)
-        self.assertIsNotNone(spec.loader)
-        repin = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(repin)
-        consolidated, _, _, feature, macos_feature, digests, macos_digests, _, _, _, _ = repin.populate(module, repin.run_names(module))
+        consolidated, _, _, feature, macos_feature, digests, macos_digests, _, _, _, _ = self.repin.populate(module, self.names_by_key)
         self.assertGreater(consolidated['workspace-runtime'][1], 0)
         self.assertGreater(feature[3], 0)
         self.assertGreater(macos_feature[('workspace-runtime', 'lease-test-support')], 0)

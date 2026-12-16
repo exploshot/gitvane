@@ -141,7 +141,7 @@ class RustLaneWiringTests(unittest.TestCase):
 
     def test_rust_chain_no_longer_runs_tool_tests_serially(self):
         self.assertNotIn("'unittest', 'discover', '-s', 'tools/ci/tests'", self.source)
-        self.assertEqual(self.source.count('PARALLEL_UNITTEST'), 2)
+        self.assertEqual(self.source.count('PARALLEL_UNITTEST'), 3)
 
 
 if __name__ == '__main__':

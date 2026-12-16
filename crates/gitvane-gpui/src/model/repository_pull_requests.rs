@@ -44,6 +44,7 @@ use super::pull_requests::{
     row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
+use super::review_actions::ReviewVerdict;
 use super::reviewer_suggestions::ReviewerPool;
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -792,11 +793,6 @@ impl RepositoryPullRequestsModel {
         }
     }
 
-    fn viewer_login(&self) -> Option<&str> {
-        let repository = self.repository.as_ref()?;
-        self.accounts.viewers.get(&repository.connection_id).map(String::as_str)
-    }
-
     pub fn open_count(&self) -> OpenCount {
         if self.loading {
             return OpenCount::Loading;
@@ -840,8 +836,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn begin_view_naming(&mut self) -> Result<()> {
-        let login = self.viewer_login().map(str::to_owned);
-        self.views.begin_naming(&self.filter.parsed, login.as_deref())
+        self.views.begin_naming(&self.filter.parsed)
     }
 
     pub fn edit_view_name(&mut self, text: String) {
@@ -853,7 +848,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn prepare_view_save(&self) -> Result<(String, SavedPrViewInput)> {
-        self.views.prepare_save(&self.filter.parsed, self.viewer_login())
+        self.views.prepare_save(&self.filter.parsed)
     }
 
     pub fn view_account(&self) -> Result<String> {
@@ -865,7 +860,7 @@ impl RepositoryPullRequestsModel {
         Some((self.gate.current(), repository.connection_id.clone()))
     }
 
-    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) {
+    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Vec<Error> {
         let repository_id = match &self.body {
             Some(RepositoryPullRequestsBody::Linked(view)) => {
                 view.rows.first().map(|row| row.facts.repository_id.as_str())
@@ -876,8 +871,9 @@ impl RepositoryPullRequestsModel {
             .repository
             .as_ref()
             .map(|repository| OpenRepository { full_path: &repository.full_path, repository_id });
-        self.views.apply(loaded, open.as_ref());
+        let refusals = self.views.apply(loaded, open.as_ref());
         self.refresh_counts();
+        refusals
     }
 
     pub fn generation(&self) -> u64 {
@@ -1095,6 +1091,14 @@ impl RepositoryPullRequestsModel {
         }
         let auto_sync = !self.sync_backoff;
         Some((self.begin_reload(), auto_sync))
+    }
+
+    pub fn apply_review_verdict(&mut self, number: u64, verdict: ReviewVerdict) {
+        if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body
+            && let Some(row) = view.rows.iter_mut().find(|row| row.number == number)
+        {
+            row.apply_review_verdict(verdict);
+        }
     }
 
     pub fn is_linked_to(&self, repository: &ProviderRepository) -> bool {

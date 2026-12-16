@@ -361,6 +361,7 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
                     stack_size: Some(3),
                     stack_name: None,
                     created_at: None,
+                    closed_at: None,
                     mergeability: None,
                 },
             }],

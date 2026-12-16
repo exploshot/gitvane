@@ -41,8 +41,8 @@ use crate::model::{
     PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice, PullRequestRowView,
     PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
     RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
-    ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items,
-    cursor_target, escape_step, filter_chips, has_review_targets, is_browsable,
+    ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
+    check_items, cursor_target, escape_step, filter_chips, has_review_targets, is_browsable,
     local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
     sync_failure_detail,
 };
@@ -666,6 +666,27 @@ impl PullRequestPanel {
             _ => None,
         };
         card.into_iter().flat_map(|card| card.groups.iter()).flat_map(|group| group.rows.iter())
+    }
+
+    pub fn apply_submitted_review(
+        &mut self,
+        target: &ReviewTarget,
+        verdict: ReviewVerdict,
+        cx: &mut Context<Self>,
+    ) {
+        if let PullRequestCardState::Ready(card) = &mut self.state {
+            card.groups
+                .iter_mut()
+                .flat_map(|group| group.rows.iter_mut())
+                .filter(|row| {
+                    row.connection_id == target.connection_id
+                        && row.repository_remote_id == target.remote_id
+                        && row.number == target.number
+                })
+                .for_each(|row| row.apply_review_verdict(verdict));
+        }
+        self.sweep(cx);
+        cx.notify();
     }
 
     pub fn rows(&self) -> Vec<PullRequestRowView> {

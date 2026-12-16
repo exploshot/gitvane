@@ -16,10 +16,15 @@ override GATE_PRECOMMAND := python3 tools/ci/gate.py precommand --label make-rec
 
 override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
 override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES GATE_VERIFY_MINUTES VERIFY_REPORT_ALL GITVANE_ACCOUNT_RELAY_URL_BUILD
-override DAGGER_SETTINGS := $(if $(wildcard .git $(DAGGER_ENV_FILES)),$(strip $(shell python3 tools/ci/gate.py precommand --label dagger-settings --sentinel __INVALID_DAGGER_VAR__ --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 tools/ci/read_dagger_var.py --settings $(DAGGER_SETTING_NAMES) -- $(DAGGER_ENV_FILES))))
+override SPACE_MARK := @SP@
+override FACT_PREFIX := FACT.
+override GATE_SETTINGS := $(shell python3 $(GATE_SCRIPT) settings --silence-seconds $(call shell-quote,$(parse-silence)) --space-mark $(SPACE_MARK) $(if $(wildcard .git $(DAGGER_ENV_FILES)),--dagger-names $(DAGGER_SETTING_NAMES)) $(if $(wildcard .git),--git-paths))
+override gate-fact = $(subst $(SPACE_MARK), ,$(patsubst $(FACT_PREFIX)$(1)=%,%,$(filter $(FACT_PREFIX)$(1)=%,$(GATE_SETTINGS))))
+ifeq ($(call gate-fact,OK),)
+$(error Cannot resolve gate settings)
+endif
+override DAGGER_SETTINGS := $(filter-out $(FACT_PREFIX)%,$(GATE_SETTINGS))
 override read-dagger-var = $(patsubst $(1)=%,%,$(filter $(1)=%,$(DAGGER_SETTINGS)))
-override GATE_PATH_RESULT :=
-override git-path = $(eval override GATE_PATH_RESULT := $(strip $(shell python3 tools/ci/gate.py precommand --label git-path --sentinel __INVALID_GIT_PATH__ --silence-seconds $(call shell-quote,$(parse-silence)) -- git rev-parse --git-path "$(1)")))$(if $(filter __INVALID_GIT_PATH__,$(GATE_PATH_RESULT)),$(error Cannot resolve Git path $(1)),$(if $(GATE_PATH_RESULT),$(GATE_PATH_RESULT),$(error Empty Git path $(1))))
 
 DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
 DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
@@ -69,9 +74,11 @@ override WATCH_DAGGER_CALL := python3 $(GATE_SCRIPT) lane --managed --engine "$(
 override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci$(DAGGER_CACHE_SLOT_ARG)
 override LANE_CACHE_BUST := $(call read-dagger-var,LANE_CACHE_BUST)
 override LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell $(GATE_PRECOMMAND) python3 -c 'import uuid; print(uuid.uuid4())'),)
-override GATE_LOCK = $(strip $(shell python3 tools/ci/gate.py precommand --label lock-path --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 $(GATE_SCRIPT) lock-path --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST)) --cache-slot $(call shell-quote,$(DAGGER_CACHE_SLOT))))
-override GATE_EVIDENCE_LOCK = $(call git-path,gate.evidence.lock)
-override GATE_RAW_LOG = $(call git-path,gate.raw.log)
+override GATE_STATE = $(shell python3 $(GATE_SCRIPT) gate-state --silence-seconds $(call shell-quote,$(parse-silence)) --space-mark $(SPACE_MARK) --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST)) --cache-slot $(call shell-quote,$(DAGGER_CACHE_SLOT)) $(if $(filter command line,$(origin DAGGER_ENGINE)),,--lease))
+override gate-state = $(subst $(SPACE_MARK), ,$(patsubst $(FACT_PREFIX)$(1)=%,%,$(filter $(FACT_PREFIX)$(1)=%,$(GATE_STATE))))
+override GATE_LOCK = $(call gate-state,LOCK)
+override GATE_EVIDENCE_LOCK = $(or $(call gate-fact,EVIDENCE_LOCK),$(error Cannot resolve Git path gate.evidence.lock))
+override GATE_RAW_LOG = $(or $(call gate-fact,RAW_LOG),$(error Cannot resolve Git path gate.raw.log))
 override GATE_LOG := .gate.log
 override GATE_SHA := .gate.sha
 override GATE_FAST_LOG := .gate.fast.log
@@ -102,14 +109,23 @@ $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
 override GATED_TARGETS := install-cli build-cli fmt lint test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
-override LEASE_WRAP := $(and $(filter $(GATED_TARGETS),$(MAKECMDGOALS)),$(if $(filter command line,$(origin DAGGER_ENGINE)),,yes),$(strip $(shell python3 $(GATE_SCRIPT) precommand --label lease-config --sentinel __INVALID_DAGGER_VAR__ --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 $(GATE_SCRIPT) lease-enabled)))
-ifneq ($(filter __INVALID_DAGGER_VAR__,$(LEASE_WRAP)),)
-$(error Invalid broker lease settings)
-endif
+override LEASE_WRAP :=
 override GATE_WRAP :=
+override GATE_HELD :=
+override GATE_LOCK_OWNER := $(GATE_LOCK_OWNER)
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
-ifneq ($(if $(LEASE_WRAP),held,$(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held)),held)
+override GATE_STATE := $(GATE_STATE)
+ifeq ($(call gate-state,OK),)
+$(error Invalid gate lock or broker lease settings)
+endif
+override LEASE_WRAP := $(call gate-state,LEASE)
+override GATE_EVIDENCE_LOCK := $(GATE_EVIDENCE_LOCK)
+override GATE_HELD := $(if $(LEASE_WRAP)$(GATE_LOCK_OWNER),$(if $(LEASE_WRAP),,$(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held)))
+ifeq ($(LEASE_WRAP)$(GATE_HELD),)
 override GATE_WRAP := 1
+endif
+ifneq ($(GATE_HELD),)
+override GATE_PRECOMMAND :=
 endif
 endif
 
@@ -138,8 +154,8 @@ repin:
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
 
-override GATE_HOST_OS := $(shell $(GATE_PRECOMMAND) uname -s)
-override GATE_HOST_ARCH := $(shell $(GATE_PRECOMMAND) uname -m)
+override GATE_HOST_OS := $(call gate-fact,HOST_OS)
+override GATE_HOST_ARCH := $(call gate-fact,HOST_ARCH)
 CLI_HOST_OS ?= $(GATE_HOST_OS)
 CLI_HOST_ARCH ?= $(GATE_HOST_ARCH)
 CLI_HOST_TARGET = $(if $(filter Darwin,$(CLI_HOST_OS)),aarch64-apple-darwin,$(if $(filter Linux,$(CLI_HOST_OS)),$(if $(filter x86_64 amd64,$(CLI_HOST_ARCH)),x86_64-unknown-linux-gnu,$(if $(filter aarch64 arm64,$(CLI_HOST_ARCH)),aarch64-unknown-linux-gnu,)),))
@@ -308,7 +324,6 @@ test-ci:
 	$(DAGGER_RUN) ci-tests --source=.
 
 GUEST_IMAGE_ARCH ?=
-GUEST_IMAGE_REBUILD ?= false
 ifeq ($(origin GUEST_IMAGE_DEV_REGISTRY),undefined)
 GUEST_IMAGE_DEV_REGISTRY := $(shell $(GATE_PRECOMMAND) python3 tools/ci/read_guest_registry.py .env.guest-registry)
 endif
@@ -317,7 +332,7 @@ export GUEST_IMAGE_DEV_REGISTRY
 guest-image:
 	@set -eu; \
 	$(GATE_PRECOMMAND) mkdir -p dist/guest-images; \
-	$(DAGGER_RUN) guest-image --source=. --arch="$(GUEST_IMAGE_ARCH)" --rebuild="$(GUEST_IMAGE_REBUILD)" export --path="dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)"; \
+	$(DAGGER_RUN) guest-image --source=. --arch="$(GUEST_IMAGE_ARCH)" export --path="dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)"; \
 	$(GATE_PRECOMMAND) python3 nix/verify-guest-kernel.py "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/kernel" "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/kernel.config" "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/kernel.required.config" "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/manifest.json"
 
 GUEST_IMAGE_PINS_FILE ?=
@@ -387,6 +402,11 @@ verify-fast:
 	$(GATE_PRECOMMAND) rm -f "$(GATE_FAST_LOG)" "$(GATE_FAST_SHA)"; \
 	status=$$(python3 tools/ci/gate.py precommand --label git-status --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git status --porcelain --untracked-files=all); \
 	if [ -z "$$status" ]; then \
+		list=$$($(GATE_PRECOMMAND) mktemp); trap '$(GATE_PRECOMMAND) rm -f "$$list"' EXIT; \
+		base=$$(python3 tools/ci/gate.py precommand --label merge-base --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git merge-base origin/main HEAD 2>/dev/null) \
+			&& python3 tools/ci/gate.py precommand --label changed-paths --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git diff --name-only --no-renames "$$base" > "$$list" \
+			|| : > "$$list"; \
+		set -- "$$@" "--changed-paths=$$list"; \
 		python3 tools/ci/gate.py verify --fast --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_FAST_LOG)" --stamp "$(GATE_FAST_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_LANE_ARGS) "$$@"; \
 	else \
 		python3 tools/ci/gate.py run --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_LANE_ARGS) "$$@"; \

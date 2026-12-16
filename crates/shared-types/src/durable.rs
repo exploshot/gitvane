@@ -45,6 +45,15 @@ pub enum DiffLayout {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum AfterReviewSubmit {
+    #[default]
+    OpenNext,
+    Close,
+    KeepOpen,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GraphHoverLineage {
     #[default]
     Ancestors,
@@ -487,6 +496,7 @@ pub struct AppSettings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
     pub diff_layout: DiffLayout,
+    pub after_review_submit: AfterReviewSubmit,
     pub review_order: crate::review_order::ReviewOrderRules,
     pub dependency_insights: crate::dependency_insights::DependencyInsightSettings,
     pub branch_integration: BranchIntegrationSettings,

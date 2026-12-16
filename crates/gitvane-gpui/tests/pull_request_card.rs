@@ -9,8 +9,8 @@ use gitvane_core::dashboard_pull_requests::{
 use gitvane_gpui::atoms::{BadgeTone, pull_request_state_visual};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    PullRequestCardState, PullRequestRowView, SavedField, SavedPullRequests, filter_label,
-    is_browsable, notice_text, pull_request_notices, updated_ago,
+    PrListQuery, PullRequestCardState, PullRequestRowView, SavedField, SavedPullRequests,
+    filter_label, is_browsable, notice_text, pull_request_notices, updated_ago,
 };
 use gitvane_gpui::theme;
 use shared_types::PrQueryState;
@@ -343,4 +343,12 @@ fn draft_dashboard_row_uses_the_muted_state_icon() {
     let state = view.detail.state.as_ref().expect("state");
     let (_, color) = pull_request_state_visual(state, view.detail.draft);
     assert_eq!(color, theme::palette().text_muted);
+}
+
+#[test]
+fn branch_and_label_values_keep_their_case() {
+    let query = PrListQuery::parse("head:Feature/X label:Bug");
+    let values: Vec<&str> =
+        query.terms.iter().flat_map(|term| term.values.iter()).map(String::as_str).collect();
+    assert_eq!(values, ["Feature/X", "Bug"]);
 }

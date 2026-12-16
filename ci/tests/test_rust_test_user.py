@@ -123,7 +123,7 @@ class RustTestUserTests(unittest.TestCase):
         self.assertLess(verify_lane.index("SHARDED_CARGO_TESTS, 'run-root'"), verify_lane.index('this.rustTestContainer(rust)'))
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", package_lane)
         invocation = source.split('private packageTestInvocation(', 1)[1].split('\n  }', 1)[0]
-        self.assertIn('const rootTests = ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)', invocation)
+        self.assertIn('const rootTests = rootOnlyTests(packageName, target => target === testTarget)', invocation)
         self.assertIn('const rootOnlyTarget = rootTests.length > 0', invocation)
         self.assertIn("rootSkips.flatMap(name => ['--skip', name])", invocation)
         self.assertIn('if (invocation.rootTests.length > 0)', package_lane)

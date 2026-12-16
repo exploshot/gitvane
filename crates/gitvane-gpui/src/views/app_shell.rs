@@ -70,8 +70,9 @@ use crate::views::{
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
+use shared_types::AfterReviewSubmit;
 use shared_types::endpoint::is_remote_endpoint;
-use shared_types::provider::{ProviderKind, ProviderRepository};
+use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{
     RemoteDirectoryListing, RemoteDirectoryRequest, RemoteRepositoryEvent,
@@ -652,12 +653,31 @@ impl AppShell {
         }
     }
 
-    fn reload_pull_request_lists(&self, repository: &ProviderRepository, cx: &mut Context<Self>) {
+    fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
+        self.close_tab_for(key, cx);
+        match self.review_origins.remove(key) {
+            Some(ReviewOrigin::Tab(origin)) => match self.tabs.index_of(&origin) {
+                Some(index) => self.select_tab(index, cx),
+                None => self.travel(ShellHistory::back, cx),
+            },
+            Some(ReviewOrigin::Page(page)) => self.select_page(page, cx),
+            None => self.travel(ShellHistory::back, cx),
+        }
+    }
+
+    fn apply_submitted_review(
+        &self,
+        target: &ReviewTarget,
+        verdict: ReviewVerdict,
+        cx: &mut Context<Self>,
+    ) {
         for view in self.open_repository_views() {
-            view.update(cx, |view, cx| view.reload_linked_pull_requests(repository, cx));
+            if view.read(cx).is_linked_to_target(target) {
+                view.update(cx, |view, cx| view.apply_submitted_review(target.number, verdict, cx));
+            }
         }
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
-            panel.update(cx, |panel, cx| panel.sweep(cx));
+            panel.update(cx, |panel, cx| panel.apply_submitted_review(target, verdict, cx));
         }
     }
 
@@ -811,25 +831,23 @@ impl AppShell {
         let view =
             cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, linked_repository, cx));
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
-            ReviewEvent::Closed => {
-                this.close_tab_for(&key, cx);
-                match this.review_origins.remove(&key) {
-                    Some(ReviewOrigin::Tab(origin)) => match this.tabs.index_of(&origin) {
-                        Some(index) => this.select_tab(index, cx),
-                        None => this.travel(ShellHistory::back, cx),
-                    },
-                    Some(ReviewOrigin::Page(page)) => this.select_page(page, cx),
-                    None => this.travel(ShellHistory::back, cx),
-                }
-            }
+            ReviewEvent::Closed => this.close_review(&key, cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             ReviewEvent::StepReview(target) => this.step_review(&key, target.clone(), cx),
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, review.clone(), cx)
             }
-            ReviewEvent::PullRequestsResynced(repository) => {
-                this.reload_pull_request_lists(repository, cx)
+            ReviewEvent::Submitted { target, verdict } => {
+                this.apply_submitted_review(target, *verdict, cx);
+                match this.review_after_submit(cx) {
+                    Some(AfterReviewSubmit::OpenNext) => match target.list_neighbour(1) {
+                        Some(next) => this.step_review(&key, next, cx),
+                        None => this.close_review(&key, cx),
+                    },
+                    Some(AfterReviewSubmit::Close) => this.close_review(&key, cx),
+                    Some(AfterReviewSubmit::KeepOpen) | None => {}
+                }
             }
             ReviewEvent::OfflineStateChanged => this.refresh_offline_marks(cx),
         })
@@ -839,6 +857,24 @@ impl AppShell {
         }
         self.select_page(ShellPage::Workspace, cx);
         self.tab_changed(cx);
+    }
+
+    fn review_after_submit(&mut self, cx: &mut Context<Self>) -> Option<AfterReviewSubmit> {
+        let Some(store) = self.store.clone() else {
+            self.report(
+                copy::SETTINGS_APPLY_FAILED,
+                Error::Validation { reason: copy::SETTINGS_STORE_UNAVAILABLE.to_owned() },
+                cx,
+            );
+            return None;
+        };
+        match app_settings(&store) {
+            Ok(settings) => Some(settings.after_review_submit),
+            Err(error) => {
+                self.report(copy::SETTINGS_APPLY_FAILED, error, cx);
+                None
+            }
+        }
     }
 
     fn step_review(&mut self, from: &TabKey, target: ReviewTarget, cx: &mut Context<Self>) {

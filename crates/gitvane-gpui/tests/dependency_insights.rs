@@ -180,7 +180,7 @@ fn unreadable_manifests_get_their_own_notice_group() {
 fn manifest_insight() -> DependencyInsight {
     DependencyInsight {
         identity: DependencyIdentity {
-            ecosystem: Ecosystem::Cargo,
+            ecosystem: Ecosystem::CratesIo,
             name: "serde".to_owned(),
             alias_of: None,
             source: PackageSource::Registry,

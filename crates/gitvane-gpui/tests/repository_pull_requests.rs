@@ -713,6 +713,40 @@ fn saved_views_resolve_the_repo_term_against_the_open_repository_without_message
     );
 }
 
+fn saved_filter_for(query: &str) -> PrQuery {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.apply_account_views(Some(AccountViews {
+        account_id: "account".to_owned(),
+        views: Vec::new(),
+        last_sort_order: None,
+    }));
+    model.set_query(query.to_owned());
+    model.begin_view_naming().expect("saved view accepts the query");
+    model.edit_view_name("drafts".to_owned());
+    model.prepare_view_save().expect("prepared save").1.filter
+}
+
+fn rendered_chip_query(filter: PrQuery) -> String {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.apply_account_views(Some(AccountViews {
+        account_id: "account".to_owned(),
+        views: vec![SavedPrViewDto { filter, ..repository_view(OWN_VIEW, FULL_PATH) }],
+        last_sort_order: Some(0),
+    }));
+    model.view_chips().into_iter().find(|chip| chip.name == OWN_VIEW).expect("view chip").query
+}
+
+#[test]
+fn saved_views_translate_draft_filters_and_render_them_back() {
+    assert_eq!(saved_filter_for("is:draft"), PrQuery::IsDraft(true));
+    assert_eq!(saved_filter_for("-is:draft"), PrQuery::Not(Box::new(PrQuery::IsDraft(true))));
+    assert_eq!(rendered_chip_query(PrQuery::IsDraft(true)), "is:draft");
+    assert_eq!(rendered_chip_query(PrQuery::Not(Box::new(PrQuery::IsDraft(true)))), "-is:draft");
+    assert_eq!(rendered_chip_query(PrQuery::IsDraft(false)), "-is:draft");
+}
+
 #[test]
 fn stacked_on_resolves_a_parent_that_is_not_on_the_loaded_page() {
     let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {

@@ -4,10 +4,11 @@ use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewInput};
 
 use super::invalid;
 use super::pr_list_query::{
-    IS_CLOSED, IS_CONFLICT, IS_LOCKED, IS_MERGED, IS_OPEN, IS_STACKED, KEY_ASSIGNEE, KEY_AUTHOR,
-    KEY_CI, KEY_HEAD_OID, KEY_IS, KEY_LABEL, KEY_REPO, KEY_REPO_ID, KEY_REVIEW_REQUESTED,
-    KEY_SEPARATOR, KEY_STACKED_ON, MAX_TOKEN_CHARS, NEGATION_PREFIX, PrListQuery, QUOTE, QueryTerm,
-    TEXT_SEPARATOR, TermKey, VALUE_SEPARATOR, VIEWER_ALIAS, Validity,
+    IS_CLOSED, IS_CONFLICT, IS_DRAFT, IS_LOCKED, IS_MERGED, IS_OPEN, IS_STACKED, KEY_ASSIGNEE,
+    KEY_AUTHOR, KEY_CI, KEY_HEAD_OID, KEY_IS, KEY_LABEL, KEY_REPO, KEY_REPO_ID,
+    KEY_REVIEW_REQUESTED, KEY_SEPARATOR, KEY_STACKED_ON, MAX_TOKEN_CHARS, NEGATION_PREFIX,
+    PrListQuery, QUOTE, QueryTerm, TEXT_SEPARATOR, TermKey, VALUE_SEPARATOR, VIEWER_ALIAS,
+    Validity,
 };
 use super::repository_pull_requests::{LinkedView, PullRequestStateFilter, count_text};
 use super::saved_pull_requests::{ClauseField, SAVED_NAME_MAX_CHARS, boolean, checked_name};
@@ -243,6 +244,7 @@ impl ClauseField {
         match self {
             Self::HasConflict => flag(IS_CONFLICT),
             Self::IsStacked => flag(IS_STACKED),
+            Self::IsDraft => flag(IS_DRAFT),
             _ => FIELD_KEYS
                 .iter()
                 .find(|(field, ..)| *field == self)
@@ -257,6 +259,7 @@ impl ClauseField {
             }
             (TermKey::Is, IS_CONFLICT) => Some((Self::HasConflict, TRUE)),
             (TermKey::Is, IS_STACKED) => Some((Self::IsStacked, TRUE)),
+            (TermKey::Is, IS_DRAFT) => Some((Self::IsDraft, TRUE)),
             (TermKey::Is, _) => None,
             _ => FIELD_KEYS
                 .iter()

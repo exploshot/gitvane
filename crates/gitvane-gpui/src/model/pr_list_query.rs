@@ -63,7 +63,7 @@ pub(super) const IS_LOCKED: &str = "locked";
 pub(super) const IS_CONFLICT: &str = "conflict";
 pub(super) const IS_STACKED: &str = "stacked";
 const STATE_VALUES: [&str; 3] = [IS_OPEN, IS_CLOSED, IS_MERGED];
-const IS_DRAFT: &str = "draft";
+pub(super) const IS_DRAFT: &str = "draft";
 
 const CI_SUCCESS: &str = "success";
 const CI_FAILURE: &str = "failure";

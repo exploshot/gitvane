@@ -457,6 +457,23 @@ async fn drafts_are_listed_and_flagged() {
 }
 
 #[tokio::test]
+async fn ngg_4163_inbox_rows_carry_the_pull_request_description() {
+    const DESCRIPTION: &str = "Fixes the flaky sync";
+    let scope = cloud_scope();
+    let mut node = Node::open(7101, 3, 42, "octocat/hello-world").json();
+    node["body"] = json!(DESCRIPTION);
+    let transport = ScriptedTransport::new(vec![search_reply(vec![node], None)]);
+    let adapter = adapter(&scope, transport.clone());
+
+    let page = fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
+
+    assert_eq!(page.items().len(), 1);
+    assert_eq!(page.items()[0].item.display.description.as_deref(), Some(DESCRIPTION));
+    let query = transport.bodies()[0]["query"].as_str().expect("query").to_owned();
+    assert!(query.contains("body"));
+}
+
+#[tokio::test]
 async fn archived_repositories_and_closed_pull_requests_are_excluded() {
     let scope = cloud_scope();
     let mut archived = Node::open(8001, 1, 44, "octocat/old");

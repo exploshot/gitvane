@@ -60,7 +60,7 @@ def run_unit(start, names):
     return names, completed, elapsed, result
 
 
-def run(start, pattern, jobs):
+def run(start, pattern, jobs, fail_on_skip):
     started = time.monotonic()
     discovered, units = plan(start, pattern)
     totals = dict.fromkeys(RESULT_FIELDS, 0)
@@ -83,6 +83,8 @@ def run(start, pattern, jobs):
     print(f'Ran {totals["run"]} tests in {time.monotonic() - started:.3f}s')
     if totals['run'] != discovered:
         failed.append(f'ran {totals["run"]} of {discovered} discovered tests')
+    if fail_on_skip and totals['skipped']:
+        failed.append(f'{totals["skipped"]} skipped tests')
     if failed:
         print('FAILED: ' + ', '.join(failed))
         return 1
@@ -108,6 +110,7 @@ def main():
     discover.add_argument('--start', required=True)
     discover.add_argument('--pattern', default='test*.py')
     discover.add_argument('--jobs', type=int, required=True)
+    discover.add_argument('--fail-on-skip', action='store_true')
     unit = commands.add_parser('unit')
     unit.add_argument('--start', required=True)
     unit.add_argument('--summary', required=True)
@@ -117,7 +120,7 @@ def main():
     if arguments.command == 'run':
         if arguments.jobs < 1:
             raise SystemExit('parallel unittest: --jobs must be positive')
-        return run(arguments.start, arguments.pattern, arguments.jobs)
+        return run(arguments.start, arguments.pattern, arguments.jobs, arguments.fail_on_skip)
     return run_names(arguments.start, arguments.summary, arguments.names)
 
 

@@ -174,7 +174,7 @@ class SourceFilters(unittest.TestCase):
         self.assertIn('ci/src/index.ts', includes)
         self.assertIn('Makefile', includes)
         self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
-        self.assertIn("PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs)", source)
+        self.assertIn("PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs), '--fail-on-skip'", source)
 
     def test_docs_suite_is_mounted_and_discovered(self):
         source = CI_SOURCE.read_text()

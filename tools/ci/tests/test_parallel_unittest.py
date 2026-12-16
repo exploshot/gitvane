@@ -74,9 +74,9 @@ class ParallelUnittestTests(unittest.TestCase):
     def write(self, name, body):
         (self.start / name).write_text(textwrap.dedent(body))
 
-    def run_suite(self):
+    def run_suite(self, *options):
         return subprocess.run([sys.executable, str(SCRIPT), 'run', '--start', str(self.start),
-                               '--jobs', JOBS], capture_output=True, text=True, check=False)
+                               '--jobs', JOBS, *options], capture_output=True, text=True, check=False)
 
     def summary(self, completed):
         match = SUMMARY.search(completed.stdout)
@@ -101,6 +101,13 @@ class ParallelUnittestTests(unittest.TestCase):
         self.assertEqual(self.summary(completed), (4, 4, 4, 1, 0, 1))
         self.assertIn('fixture failure', completed.stdout + completed.stderr)
         self.assertIn('FAILED: test_failing.Broken.test_fails', completed.stdout)
+
+    def test_a_skipped_test_fails_the_run_only_with_fail_on_skip(self):
+        self.write('test_passing.py', PASSING)
+        self.assertEqual(self.run_suite().returncode, 0)
+        completed = self.run_suite('--fail-on-skip')
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn('FAILED: 1 skipped tests', completed.stdout)
 
     def test_an_unimportable_module_fails_discovery(self):
         self.write('test_passing.py', PASSING)

@@ -1306,7 +1306,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs'])
       .withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])
-      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs)])
+      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs), '--fail-on-skip'])
       .withExec(['python3', 'tools/ci/license_inventory.py', '--check-notices', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt'])
       .withExec(['python3', '-c', discoveryProbe(DOC_TESTS, 'architecture docs')])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', DOC_TESTS])

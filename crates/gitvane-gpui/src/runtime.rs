@@ -64,7 +64,7 @@ use gitvane_core::repository_pull_requests::{
     load_repository_pull_requests_page, repository_ci_insights, resolve_linked_repository,
     sync_repository_pull_requests,
 };
-use gitvane_core::review_analysis::current_review_analysis_scope;
+use gitvane_core::review_analysis::{current_review_analysis_scope, review_mark_scope};
 use gitvane_core::review_analysis_start::{
     ReviewObservers, ReviewPageSink, ReviewProgressSink, start_review_analysis,
 };
@@ -1670,25 +1670,25 @@ impl RepositoryRuntime {
     pub fn review_marks_snapshot(
         &self,
         review: WorkspaceReview,
-    ) -> RuntimeFuture<Option<ReviewMarksSnapshot>> {
+    ) -> RuntimeFuture<ReviewMarksSnapshot> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
             let store = environment.store();
             let provider = environment.provider();
-            let Some((scope, manifest)) =
+            let scope = review_mark_scope(&review, store, provider).await?;
+            let mut paths = HashMap::new();
+            if let Some((analysis_scope, manifest)) =
                 complete_review_analysis(&review, store, provider).await?
-            else {
-                return Ok(None);
-            };
-            let mut file_ids = HashMap::new();
-            each_stored_page(store, &scope, &manifest, |page| {
-                file_ids.extend(page.files.into_iter().map(|file| (file.path, file.id)));
-                Ok(())
-            })
-            .await?;
+            {
+                each_stored_page(store, &analysis_scope, &manifest, |page| {
+                    paths.extend(page.files.into_iter().map(|file| (file.id, file.path)));
+                    Ok(())
+                })
+                .await?;
+            }
             let marks = list_review_marks_impl(store, provider, &review, scope.clone()).await?;
-            Ok(Some(ReviewMarksSnapshot { scope, file_ids, marks }))
+            Ok(ReviewMarksSnapshot { scope, paths, marks })
         })
     }
 

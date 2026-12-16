@@ -147,15 +147,13 @@ class ZeroTestRefusalTests(unittest.TestCase):
     def run_package(self, outputs):
         completed = [subprocess.CompletedProcess([], 0, stdout=output) for output in outputs]
         with mock.patch.object(package_test.subprocess, 'run', side_effect=completed):
-            return package_test.run('store', 'cache_roles')
+            return package_test.run('store', ['cache_roles'])
 
     def test_a_target_that_ran_no_tests_is_refused(self):
-        self.assertEqual(self.run_package(['test result: ok. 0 passed; 0 failed\n']), 1)
+        self.assertEqual(self.run_package([section('cache_roles', 0)]), 1)
 
     def test_a_target_that_passed_tests_is_accepted(self):
-        output = 'test result: ok. 3 passed; 0 failed\n'
-        self.assertEqual(package_passed(output), 3)
-        self.assertEqual(self.run_package([output]), 0)
+        self.assertEqual(self.run_package([section('cache_roles', 3)]), 0)
 
 
 class DiscoveryFailureTests(unittest.TestCase):
@@ -169,8 +167,9 @@ class DiscoveryFailureTests(unittest.TestCase):
         self.assertIn('cargo snapshot: lock_wait', str(raised.exception))
 
 
-def package_passed(output):
-    return package_test.passed_count(output)
+def section(name, passed):
+    return (f'     Running tests/{name}.rs (target/debug/deps/{name}-0123abcd)\n'
+            f'test result: ok. {passed} passed; 0 failed\n')
 
 
 if __name__ == '__main__':

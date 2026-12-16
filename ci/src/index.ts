@@ -909,7 +909,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       : resourceBootstrapTest ? ['--', ...(filter.length === 0 ? [] : [filter]), '--test-threads=1']
       : filter.length === 0 ? [] : ['--', filter]
     const command = filter.length === 0 && !resourceBootstrapTest
-      ? ['python3', PACKAGE_TEST_RUNNER, packageName, testTarget, ...rootSkips]
+      ? ['python3', PACKAGE_TEST_RUNNER, packageName, testTarget, ...(rootSkips.length === 0 ? [] : ['--', ...rootSkips])]
       : [...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs]
     return { command, rootTests }
   }
@@ -1383,11 +1383,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private laneGateSteps(clippied: Container, lane: LaneGate): Container {
-    let steps = this.withStructuralHelper(this.rustTestContainer(clippied))
-    for (const target of lane.testTargets) {
-      steps = steps.withExec(this.packageTestInvocation(lane.packageName, target).command)
-    }
-    return steps
+    return this.withStructuralHelper(this.rustTestContainer(clippied))
+      .withExec(['python3', PACKAGE_TEST_RUNNER, lane.packageName, ...lane.testTargets])
   }
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS): Promise<string> {

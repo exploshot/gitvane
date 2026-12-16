@@ -602,7 +602,7 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn("'test'", body)
         self.assertNotIn('MUSL_GATED_TEST', body)
         self.assertIn('const nativeTarget = await this.nativeMuslTarget()', body)
-        self.assertIn('this.muslContainer(source, nativeTarget, cache,', body)
+        self.assertIn('this.muslContainer(source, nativeTarget, nativeCache,', body)
         self.assertIn("'--bin', 'verify_daemon_bundle', '--target', nativeTarget]", body)
         self.assertIn("'install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL]", body)
         self.assertIn("nativeBuilder.file(DAEMON_VERIFY_TOOL)", body)

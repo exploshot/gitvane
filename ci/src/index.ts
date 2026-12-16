@@ -522,11 +522,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const profile = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_PROFILE
     const output = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_OUTPUT
     const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`
-    const cache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`
-    const nativeBuilder = this.muslContainer(source, nativeTarget, cache, await this.probedReleaseCargoJobs(source))
+    const nativeCache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${nativeTarget}-${DAEMON_RELEASE_CACHE}`
+    const nativeBuilder = this.muslContainer(source, nativeTarget, nativeCache, await this.probedReleaseCargoJobs(source))
       .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', 'verify_daemon_bundle', '--target', nativeTarget])
       .withExec(['install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL])
-    const base = cross ? this.muslCrossContainer(nativeBuilder, nativeTarget, target) : nativeBuilder
+    const base = cross
+      ? this.withCargoTargetCache(this.muslCrossContainer(nativeBuilder, nativeTarget, target), `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`)
+      : nativeBuilder
     const builder = base
       .with(withDevGuestPins(devGuestPins))
       .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bins', '--target', target, ...(cross ? ['--features', DAEMON_MUSL_CROSS_FEATURE] : [])])
@@ -1628,7 +1630,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-    const builder = base
+    const builder = this.withCargoTargetCache(base, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-daemon-${profile}`)
       .with(withDevGuestPins(devGuestPins))
       .withExec(['cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])

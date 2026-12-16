@@ -21,6 +21,7 @@ CACHE_BUILDER_METHODS = (
     'macosClippy',
     'gpuiMacosReleaseBinaryBody',
 )
+DERIVED_CACHE_BUILDER_METHODS = ('daemonBuildBody', 'daemonMacosBuildBody')
 CRATES = ('alpha', 'beta')
 MANIFEST = '.gitvane-cargo-content-v3.json'
 FAKE_CARGO = '''#!/usr/bin/env python3
@@ -244,7 +245,8 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         mounts = re.findall(r'\.withMountedCache\(CARGO_TARGET_PATH,', source)
         builders = re.findall(r'this\.withCargoTargetCache\(', source)
         self.assertGreaterEqual(len(builders), MIN_CACHE_BUILDERS)
-        self.assertEqual(len(builders), len(CACHE_BUILDER_METHODS))
+        self.assertEqual(
+            len(builders), len(CACHE_BUILDER_METHODS) + len(DERIVED_CACHE_BUILDER_METHODS))
         self.assertEqual(len(mounts), 1)
         self.assertIn(".withExec(['python3', CARGO_CONTENT_FRESHNESS, 'install'])", source)
         self.assertIn("const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'", source)
@@ -265,6 +267,14 @@ class CargoCacheFreshnessTests(unittest.TestCase):
                 self.assertIsNotNone(builder)
                 self.assertLess(container.start(), mount.start())
                 self.assertLess(mount.start(), builder.start())
+        for name in DERIVED_CACHE_BUILDER_METHODS:
+            with self.subTest(derived=name):
+                matches = [(index, match) for index, match in enumerate(methods)
+                           if match.group(1) == name]
+                self.assertEqual(len(matches), 1)
+                index, match = matches[0]
+                end = methods[index + 1].start() if index + 1 < len(methods) else len(source)
+                self.assertEqual(source[match.start():end].count('this.withCargoTargetCache('), 1)
 
 
 if __name__ == '__main__':

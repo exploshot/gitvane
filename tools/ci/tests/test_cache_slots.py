@@ -29,7 +29,7 @@ CONTROL_OPERATORS = {';', '&&', '||', '|', '&', ';;'}
 SLOT = 'a'
 SLOT_OPTION = '--cache-slot'
 SLOT_FLAG = f'{SLOT_OPTION}={SLOT}'
-MIN_CARGO_TARGET_NAMES = 10
+MIN_CARGO_TARGET_NAMES = 11
 EXPECTED_CARGO_TARGET_MOUNTS = 1
 ENGINE = 'docker-container://fixture-engine'
 DOCKER_HOST = 'ssh://fixture-host'
@@ -156,7 +156,7 @@ class CacheSlotTests(unittest.TestCase):
     def test_daemon_template_requires_a_mounted_cache_argument(self):
         source = CARGO_SOURCE_PATH.read_text()
         templates, mounts = structure.cargo_volume_templates(source)
-        disconnected = source.replace('this.muslContainer(source, nativeTarget, cache,',
+        disconnected = source.replace('this.muslContainer(source, nativeTarget, nativeCache,',
                                       'this.muslContainer(source, nativeTarget, CARGO_TARGET_VOLUME,', 1)
         disconnected_templates, disconnected_mounts = structure.cargo_volume_templates(disconnected)
         self.assertEqual(len(templates), MIN_CARGO_TARGET_NAMES)

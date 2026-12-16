@@ -4,6 +4,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import cargo_test_targets
 import lane_population
 import lane_targets
 
@@ -14,6 +15,8 @@ PASSED_TEST = re.compile(r'^test (\w+)::.* \.\.\. ok$', re.MULTILINE)
 PASSED_RESULT = re.compile(r'^test result: ok\. (\d+) passed', re.MULTILINE)
 MINIMUM_PASSED_TESTS = 1
 SERIAL_THREADS = '--test-threads=1'
+SERIAL_TARGETS = frozenset({('providers-remote', 'ssh_bootstrap')})
+LIB_HEADER_PREFIX = 'unittests '
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 
 
@@ -46,32 +49,44 @@ def budget_names(package, target, command):
     return pinned
 
 
+def declared_targets(package):
+    if package not in cargo_test_targets.PACKAGES:
+        return None
+    return cargo_test_targets.declared_test_targets(package)
+
+
 def run(package, targets, root_skips=()):
     pinned = {target: budget_names(package, target, test_command(package, [target]))
               for target in targets}
     if any(set(names) & set(root_skips) for names in pinned.values()):
         raise ValueError('serial budget tests overlap root-only tests')
+    declared = declared_targets(package)
     skips = [argument for name in root_skips for argument in ('--skip', name)]
     ordinary = [target for target in targets if not pinned[target]]
     failed = False
-    if ordinary:
-        failed |= not run_group(package, ordinary, [*test_command(package, ordinary),
-                                                     *(['--', *skips] if skips else [])])
+    serial = [target for target in ordinary if (package, target) in SERIAL_TARGETS]
+    parallel = [target for target in ordinary if target not in serial]
+    for group, threads in ((parallel, []), (serial, [SERIAL_THREADS])):
+        tail = [*threads, *skips]
+        if group:
+            failed |= not run_group(package, group, [*test_command(package, group),
+                                                      *(['--', *tail] if tail else [])],
+                                    declared=declared)
     for target in targets:
         if pinned[target]:
-            failed |= not run_pinned(package, target, pinned[target], skips)
+            failed |= not run_pinned(package, target, pinned[target], skips, declared)
     return int(failed)
 
 
-def run_pinned(package, target, pinned, skips):
+def run_pinned(package, target, pinned, skips, declared):
     command = test_command(package, [target])
     ordinary = [*command, '--', *skips, *(argument for name in pinned
                                            for argument in ('--skip', name))]
     serial = [*command, '--', SERIAL_THREADS, '--exact', *pinned]
-    return run_group(package, [target], ordinary, serial)
+    return run_group(package, [target], ordinary, serial, declared)
 
 
-def run_group(package, targets, command, serial=None):
+def run_group(package, targets, command, serial=None, declared=None):
     sections = Counter()
     modules = Counter()
     failed = False
@@ -84,7 +99,9 @@ def run_group(package, targets, command, serial=None):
     if failed:
         return False
     for target in targets:
-        count = sections[target] if target in sections else modules[target]
+        is_module = declared is not None and target != lane_targets.LIB_TARGET \
+            and target not in declared
+        count = modules[target] if is_module else sections[target]
         if count < MINIMUM_PASSED_TESTS:
             print(f'package tests: {package}/{target} ran {count} tests', file=sys.stderr)
             return False
@@ -96,7 +113,7 @@ def passed_counts(output, sections, modules):
     for header, section in zip(headers, BINARY_HEADER.split(output)[2::2]):
         results = PASSED_RESULT.findall(section)
         name = BINARY_NAME.search(header)
-        key = lane_targets.LIB_TARGET if 'unittests' in header else name and name.group(1)
+        key = lane_targets.LIB_TARGET if header.startswith(LIB_HEADER_PREFIX) else name and name.group(1)
         if results and key:
             sections[key] += sum(map(int, results))
         modules.update(PASSED_TEST.findall(section))

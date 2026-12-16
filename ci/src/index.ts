@@ -137,6 +137,12 @@ const ROOT_ONLY_TESTS = [
   { package: STORE_PACKAGE, target: STORE_INTEGRATION_TEST, name: `${STORE_PERMISSION_TEST_PREFIX}${ROOT_OWNERSHIP_TEST}` },
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
+const rootOnlyTests = (packageName: string, selects: (target: string) => boolean) =>
+  ROOT_ONLY_TESTS.filter(test => test.package === packageName && selects(test.target))
+const laneRootSkips = (packageName: string) => {
+  const names = rootOnlyTests(packageName, () => true).map(test => test.name)
+  return names.length === 0 ? [] : ['--', ...names]
+}
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
 const RUST_SOURCE = ['CLAUDE.md', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/ci/gate_summary.py', 'tools/ci/tests/fixtures/gate/**', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-dev-entitlements.plist', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh']
@@ -900,7 +906,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private packageTestInvocation(packageName: string, testTarget: string, filter: string = '') {
-    const rootTests = ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)
+    const rootTests = rootOnlyTests(packageName, target => target === testTarget)
     const rootOnlyTarget = rootTests.length > 0
     const rootSkips = rootTests.map(test => test.name)
     const resourceBootstrapTest = packageName === REMOTE_LIVE_PACKAGE && testTarget === REMOTE_BOOTSTRAP_TEST
@@ -1384,7 +1390,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private laneGateSteps(clippied: Container, lane: LaneGate): Container {
     return this.withStructuralHelper(this.rustTestContainer(clippied))
-      .withExec(['python3', PACKAGE_TEST_RUNNER, lane.packageName, ...lane.testTargets])
+      .withExec(['python3', PACKAGE_TEST_RUNNER, lane.packageName, ...lane.testTargets, ...laneRootSkips(lane.packageName)])
   }
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS): Promise<string> {

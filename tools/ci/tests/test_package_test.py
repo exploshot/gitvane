@@ -22,6 +22,12 @@ def consolidated(modules):
 
 
 class PackageTestLaneTests(unittest.TestCase):
+    def setUp(self):
+        patched = mock.patch.object(package_test, 'declared_targets',
+                                    return_value={'a': [], 'b': []})
+        patched.start()
+        self.addCleanup(patched.stop)
+
     def run_package(self, targets, output):
         completed = subprocess.CompletedProcess([], 0, stdout=output)
         with mock.patch.object(package_test.subprocess, 'run', return_value=completed) as run:
@@ -46,7 +52,9 @@ class PackageTestLaneTests(unittest.TestCase):
         self.assertEqual(self.run_package(['a', 'b'], section('a', 2) + header)[0], 1)
 
     def test_the_lib_target_selects_lib(self):
-        status, run = self.run_package(['lib', 'a'], '     Running unittests src/lib.rs (target/debug/deps/store-0123abcd)\ntest result: ok. 4 passed; 0 failed\n' + section('a', 1))
+        lib = ('     Running unittests src/lib.rs (target/debug/deps/store-0123abcd)\n'
+               'test result: ok. 4 passed; 0 failed\n')
+        status, run = self.run_package(['lib', 'a'], lib + section('a', 1))
         self.assertEqual(status, 0)
         self.assertEqual(run.call_args.args[0][-3:], ['--lib', '--test', 'a'])
 
@@ -59,8 +67,33 @@ class PackageTestLaneTests(unittest.TestCase):
         self.assertEqual(self.run_package(['m', 'n'], consolidated({'m': 2}))[0], 1)
 
     def test_a_module_with_zero_passed_tests_fails(self):
-        output = consolidated({'m': 2}).replace('test result', 'test other::x ... ignored\ntest result')
+        ignored = 'test other::x ... ignored\ntest result'
+        output = consolidated({'m': 2}).replace('test result', ignored)
         self.assertEqual(self.run_package(['m', 'other'], output)[0], 1)
+
+    def test_an_integration_file_named_unittests_is_not_the_lib(self):
+        header = '     Running tests/unittests_x.rs (target/debug/deps/unittests_x-0123abcd)\n'
+        output = header + 'test result: ok. 4 passed; 0 failed\n' + section('a', 1)
+        self.assertEqual(self.run_package(['lib', 'a'], output)[0], 1)
+
+    def test_a_zero_test_module_named_like_the_binary_fails(self):
+        ignored = 'test store_integration::x ... ignored\ntest result'
+        output = consolidated({'m': 2}).replace('test result', ignored)
+        with mock.patch.object(package_test, 'budget_names', return_value=()):
+            status = self.run_package(['m', 'store_integration'], output)[0]
+        self.assertEqual(status, 1)
+
+    def test_the_bootstrap_target_runs_on_one_thread_and_others_do_not(self):
+        output = section('ssh_bootstrap', 1) + section('a', 1)
+        declared = {'ssh_bootstrap': [], 'a': []}
+        completed = subprocess.CompletedProcess([], 0, stdout=output)
+        with mock.patch.object(package_test.subprocess, 'run', return_value=completed) as run, \
+                mock.patch.object(package_test, 'declared_targets', return_value=declared), \
+                mock.patch.object(package_test.sys.stdout, 'write'):
+            status = package_test.run('providers-remote', ['ssh_bootstrap', 'a'])
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(status, 0)
+        self.assertEqual([command[-1] == '--test-threads=1' for command in commands], [False, True])
 
 
 if __name__ == '__main__':

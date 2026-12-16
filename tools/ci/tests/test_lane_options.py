@@ -146,7 +146,9 @@ class LaneTargetTests(unittest.TestCase):
 class ZeroTestRefusalTests(unittest.TestCase):
     def run_package(self, outputs):
         completed = [subprocess.CompletedProcess([], 0, stdout=output) for output in outputs]
-        with mock.patch.object(package_test.subprocess, 'run', side_effect=completed):
+        declared = {'cache_roles': []}
+        with mock.patch.object(package_test.subprocess, 'run', side_effect=completed), \
+                mock.patch.object(package_test, 'declared_targets', return_value=declared):
             return package_test.run('store', ['cache_roles'])
 
     def test_a_target_that_ran_no_tests_is_refused(self):

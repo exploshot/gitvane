@@ -198,6 +198,7 @@ impl Node {
             "fullDatabaseId": self.id.to_string(),
             "number": self.number,
             "title": format!("PR {}", self.number),
+            "body": "",
             "state": self.state,
             "isDraft": self.draft,
             "headRefOid": OID_A,

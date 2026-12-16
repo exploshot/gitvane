@@ -274,7 +274,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'pull_request_card', 14),
     ('gitvane-gpui', 'window_placement', 9),
     ('gitvane-gpui', 'repository_model', 61),
-    ('gitvane-gpui', 'repository_pull_requests', 28),
+    ('gitvane-gpui', 'repository_pull_requests', 30),
     ('gitvane-core', 'repository_pull_requests', 4),
     ('gitvane-gpui', 'commit_graph', 97),
     ('gitvane-gpui', 'diff_viewer', 24),
@@ -392,7 +392,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/window_placement': '810db3f8c17145fe1c39bdb0110fcb53979287c26812a4a80fb1a5fd7b3f1d22',
     'gitvane-gpui/pull_request_card': 'cd6d5edafe965b591259a4b7384548d4832af361761bb9a64192c07fb075d08f',
     'gitvane-gpui/repository_model': 'c498f4e3e6a4f06c6efba80523701bf61bef31bf35f75127614c68867024a51d',
-    'gitvane-gpui/repository_pull_requests': '3fc735cc190498c4f3842385b8d7c36f9b23ec2752a6e7d57767d6d3f4944c3c',
+    'gitvane-gpui/repository_pull_requests': 'e36912e7b3aeb643dc6a7edad33a704a6839c1fdd5b40b1cc816a8513ce2f973',
     'gitvane-gpui/diff_viewer': '872ff08a96893e405b39246d78900f046bd48f08b1026f6b34849d0c7a54565a',
     'gitvane-gpui/diff_presentation': 'a2436d89838d267aad907488a3b5ae4da716e5e4017ae8ba0515dbc208d3a13a',
     'gitvane-gpui/diff_context': 'e2997d273566a1df5a2949eddc558dfe90139efc79344d99c102cdf0705d5715',
@@ -521,6 +521,7 @@ ADDED_TEST_NAMES = {
         'graph_pages::streamed_wide_graph_externalizes_state_and_renders_across_pages',
     ),
     'store': (
+        'sql_saved_view_filter::unknown_data_never_matches_a_predicate_so_its_negation_includes_it',
         'sql_pull_request_sync::ingest_page_failure_leaves_rows_and_revision_unchanged',
         'engine_safety::a_commit_from_another_handle_advances_the_subscribed_counter',
         'engine_safety::a_burst_of_foreign_commits_is_published_up_to_the_last_one',
@@ -573,7 +574,6 @@ ADDED_TEST_NAMES = {
         'settings_watch::recovering_the_same_valid_content_after_an_invalid_write_emits_changed_again',
         'settings_watch::a_global_only_key_in_a_repository_file_is_rejected_and_the_override_stays_empty',
         'settings_watch::a_repository_override_shadows_global_only_for_repository_scope_keys',
-        'sql_saved_view_filter::unknown_data_never_matches_a_predicate_so_its_negation_includes_it',
     ),
     'shared-types': (
         'pr_query::qualifier_variants_round_trip_and_ranges_are_validated',

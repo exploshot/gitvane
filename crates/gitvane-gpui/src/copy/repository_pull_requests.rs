@@ -97,7 +97,11 @@ pub const PR_FACET_SORT: &str = "Sort";
 pub const PR_FACET_SORT_PREFIX: &str = "Sort: ";
 pub const PR_FACET_EMPTY: &str = "No matching values in the loaded pull requests.";
 pub const PR_QUERY_HINT_UNKNOWN: &str = "Unknown qualifier";
-pub const PR_QUERY_HINT_UNSUPPORTED: &str = "is not supported by GitVane";
+pub const REPO_PR_SEARCH_REFUSED: &str = "Search refused";
+pub const PR_VIEW_NEGATED_ANYTHING: &str =
+    "is:pr matches every pull request and cannot be negated.";
+pub const PR_VIEW_GROUP_UNBALANCED: &str = "Parentheses are not balanced.";
+pub const PR_VIEW_GROUP_TOO_DEEP: &str = "Parentheses are nested too deeply.";
 pub const PR_QUERY_HINT_INVALID: &str = "is not a valid value";
 pub const PR_QUERY_HINT_DID_YOU_MEAN: &str = "— did you mean";
 pub const PR_QUERY_HINT_QUESTION: &str = "?";

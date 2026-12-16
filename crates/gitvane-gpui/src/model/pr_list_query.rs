@@ -14,12 +14,12 @@ use shared_types::text_safety::is_bidi_control;
 use super::detail::initials;
 use super::invalid;
 use super::pr_qualifiers::{
-    Built, IS_CLOSED, IS_MERGED, IS_OPEN, KEY_ASSIGNEE, KEY_AUTHOR, KEY_CI, KEY_IS, KEY_LABEL,
-    KEY_REVIEW, KEY_REVIEW_REQUESTED, KEY_REVIEWED_BY, KEY_SORT, KEY_TEXT, Qualifier,
-    REVIEW_APPROVED, REVIEW_CHANGES, REVIEW_NONE, REVIEW_REQUIRED, is_approved, listed_qualifiers,
+    Built, IS_OPEN, KEY_ASSIGNEE, KEY_AUTHOR, KEY_CI, KEY_IS, KEY_LABEL, KEY_REVIEW,
+    KEY_REVIEW_REQUESTED, KEY_REVIEWED_BY, KEY_SORT, KEY_TEXT, Qualifier, REVIEW_APPROVED,
+    REVIEW_CHANGES, REVIEW_NONE, REVIEW_REQUIRED, STATE_VALUES, is_approved, listed_qualifiers,
     qualifier, qualifier_for, qualifier_names,
 };
-use super::pr_query_expr::{Expr, lex};
+use super::pr_query_expr::{Expr, GroupFault, lex};
 use super::pull_requests::{PullRequestRowView, ci_tone};
 use super::stack::{CiState, ci_state};
 use crate::atoms::{AvatarSource, BadgeTone};
@@ -47,17 +47,15 @@ pub(super) const QUOTE: char = '"';
 pub(super) const REFERENCE_PREFIX: char = '#';
 pub(super) const TEXT_SEPARATOR: &str = " ";
 
-const CI_SUCCESS: &str = "success";
-const CI_FAILURE: &str = "failure";
-const CI_PENDING: &str = "pending";
+pub(super) const CI_SUCCESS: &str = "success";
+pub(super) const CI_FAILURE: &str = "failure";
+pub(super) const CI_PENDING: &str = "pending";
 
-const SORT_NEWEST: &str = "newest";
-const SORT_OLDEST: &str = "oldest";
-const SORT_UPDATED: &str = "updated";
-const SORT_COMMENTS: &str = "comments";
-const SORT_SIZE: &str = "size";
-
-const STATE_VALUES: [&str; 3] = [IS_OPEN, IS_CLOSED, IS_MERGED];
+pub(super) const SORT_NEWEST: &str = "newest";
+pub(super) const SORT_OLDEST: &str = "oldest";
+pub(super) const SORT_UPDATED: &str = "updated";
+pub(super) const SORT_COMMENTS: &str = "comments";
+pub(super) const SORT_SIZE: &str = "size";
 
 pub(super) trait Vocabulary: Sized + Copy + PartialEq + 'static {
     const ALL: &'static [Self];
@@ -66,10 +64,6 @@ pub(super) trait Vocabulary: Sized + Copy + PartialEq + 'static {
 
     fn parse(value: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|candidate| candidate.value() == value)
-    }
-
-    fn names() -> Vec<&'static str> {
-        Self::ALL.iter().map(|candidate| candidate.value()).collect()
     }
 }
 
@@ -248,7 +242,9 @@ pub struct RowFacts {
     pub head: Option<String>,
     pub ci: Option<CiBucket>,
     pub labels: Vec<String>,
+    pub labels_known: bool,
     pub assignees: Vec<String>,
+    pub assignees_known: bool,
     pub reviewers: Vec<ReviewerFact>,
     pub stack: Option<String>,
     pub conflicting: bool,
@@ -258,6 +254,7 @@ pub struct RowFacts {
     pub comment_count: Option<i64>,
     pub created_at: Option<i64>,
     pub updated_at: Option<i64>,
+    pub closed_at: Option<i64>,
     pub search_text: String,
 }
 
@@ -316,12 +313,14 @@ impl RowFacts {
                 .flatten()
                 .map(|label| label.name.to_lowercase())
                 .collect(),
+            labels_known: display.labels.is_some(),
             assignees: display
                 .assignees
                 .iter()
                 .flatten()
                 .map(|assignee| assignee.login.to_lowercase())
                 .collect(),
+            assignees_known: display.assignees.is_some(),
             reviewers,
             stack: display.stack_name.as_deref().map(str::to_lowercase),
             conflicting: display.mergeability == Some(PullRequestMergeability::Conflicting),
@@ -331,6 +330,7 @@ impl RowFacts {
             comment_count: display.comment_count,
             created_at: display.created_at,
             updated_at: pull_request.provider_updated_at,
+            closed_at: display.closed_at,
             search_text,
         }
     }
@@ -464,15 +464,13 @@ fn validity_of(row: &Qualifier, values: &[String], built: &[Built]) -> Validity 
     let Some(position) = built.iter().position(|item| *item == Built::Invalid) else {
         return Validity::Valid;
     };
-    let allowed = (row.values)();
-    let suggestion = values.get(position).and_then(|invalid| nearest(invalid, &allowed));
+    let suggestion = values.get(position).and_then(|invalid| nearest(invalid, row.values));
     Validity::InvalidValue { suggestion }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HintProblem {
     UnknownQualifier(String),
-    UnsupportedQualifier(String),
     InvalidValue(String),
 }
 
@@ -501,7 +499,7 @@ fn fix_at(input: &str, span: Range<usize>, replacement: String) -> Option<TokenF
 impl QueryTerm {
     fn hint(&self, input: &str) -> Option<QueryHint> {
         match &self.validity {
-            Validity::Valid => None,
+            Validity::Valid | Validity::Unsupported => None,
             Validity::Unknown => {
                 let start =
                     self.span.start + usize::from(self.negated) * NEGATION_PREFIX.len_utf8();
@@ -509,10 +507,6 @@ impl QueryTerm {
                     .and_then(|key| fix_at(input, start..start + self.name.len(), key));
                 Some(QueryHint { problem: HintProblem::UnknownQualifier(self.name.clone()), fix })
             }
-            Validity::Unsupported => Some(QueryHint {
-                problem: HintProblem::UnsupportedQualifier(self.name.clone()),
-                fix: None,
-            }),
             Validity::InvalidValue { suggestion } => {
                 let position = self.built.iter().position(|item| *item == Built::Invalid)?;
                 let fix = suggestion.as_ref().filter(|_| !self.was_cut()).and_then(|suggestion| {
@@ -599,7 +593,8 @@ impl QueryTerm {
     }
 
     fn neutral(&self) -> bool {
-        !self.built.is_empty() && self.built.iter().all(|item| *item == Built::Neutral)
+        !self.built.is_empty()
+            && self.built.iter().all(|item| *item == Built::Query(PrQuery::Anything))
     }
 
     fn verdict(&self, row: &PullRequestRowView) -> Option<bool> {
@@ -654,6 +649,37 @@ pub struct PrListQuery {
     pub terms: Vec<QueryTerm>,
     pub sort: PrListSort,
     expr: Option<Expr>,
+    refusal: Option<Refusal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Refusal {
+    Unsupported(String),
+    NegatedAnything,
+    Group(GroupFault),
+}
+
+impl Refusal {
+    fn of(terms: &[QueryTerm], fault: Option<GroupFault>) -> Option<Self> {
+        fault.map(Self::Group).or_else(|| {
+            terms.iter().find_map(|term| {
+                if term.validity == Validity::Unsupported {
+                    Some(Self::Unsupported(term.name.clone()))
+                } else {
+                    (term.negated && term.neutral()).then_some(Self::NegatedAnything)
+                }
+            })
+        })
+    }
+
+    fn error(&self) -> Error {
+        invalid(&match self {
+            Self::Unsupported(name) => copy::pr_view_unsupported(name),
+            Self::NegatedAnything => copy::PR_VIEW_NEGATED_ANYTHING.to_owned(),
+            Self::Group(GroupFault::Unbalanced) => copy::PR_VIEW_GROUP_UNBALANCED.to_owned(),
+            Self::Group(GroupFault::TooDeep) => copy::PR_VIEW_GROUP_TOO_DEEP.to_owned(),
+        })
+    }
 }
 
 fn refused(term: &QueryTerm) -> Error {
@@ -677,19 +703,23 @@ impl PrListQuery {
         for applied in terms.iter().filter_map(QueryTerm::sort) {
             sort = applied;
         }
-        Self { terms, sort, expr: lexed.parse() }
+        let refusal = Refusal::of(&terms, lexed.fault);
+        Self { terms, sort, expr: lexed.parse(), refusal }
+    }
+
+    pub fn refusal(&self) -> Option<Error> {
+        self.refusal.as_ref().map(Refusal::error)
     }
 
     pub(super) fn to_pr_query(&self) -> Result<PrQuery> {
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
         for term in &self.terms {
             let listed_only = term.key == TermKey::Sort
                 || term.built.iter().any(|item| matches!(item, Built::Fact(_) | Built::Sort(_)));
-            match term.validity {
-                Validity::Valid if !listed_only => {}
-                Validity::Unsupported => {
-                    return Err(invalid(&copy::pr_view_unsupported(&term.name)));
-                }
-                _ => return Err(refused(term)),
+            if term.validity != Validity::Valid || listed_only {
+                return Err(refused(term));
             }
         }
         let leaf = |index: usize| self.terms.get(index).and_then(QueryTerm::query);
@@ -734,9 +764,10 @@ impl PrListQuery {
     }
 
     pub fn admits(&self, row: &PullRequestRowView) -> bool {
-        self.expr.as_ref().is_none_or(|expr| {
-            expr.eval(&|index| self.terms.get(index)?.verdict(row)) != Some(false)
-        })
+        self.refusal.is_none()
+            && self.expr.as_ref().is_none_or(|expr| {
+                expr.eval(&|index| self.terms.get(index)?.verdict(row)) != Some(false)
+            })
     }
 
     pub fn without_state(&self) -> Self {
@@ -860,11 +891,7 @@ fn reviewer_logins(
     )
 }
 
-fn value_candidates(
-    key: TermKey,
-    fixed: Vec<&'static str>,
-    rows: &[&PullRequestRowView],
-) -> Vec<String> {
+fn value_candidates(key: TermKey, fixed: &[&str], rows: &[&PullRequestRowView]) -> Vec<String> {
     let facts = || rows.iter().map(|row| &row.facts);
     let viewer = || std::iter::once(VIEWER_ALIAS.to_owned());
     match key {
@@ -891,12 +918,12 @@ fn value_candidates(
         TermKey::Base => distinct(facts().filter_map(|fact| fact.base.clone())),
         TermKey::Head => distinct(facts().filter_map(|fact| fact.head.clone())),
         TermKey::Stack => distinct(facts().filter_map(|fact| fact.stack.clone())),
-        _ => fixed.into_iter().map(str::to_owned).collect(),
+        _ => fixed.iter().map(|value| (*value).to_owned()).collect(),
     }
 }
 
-fn vocabulary_of(key: TermKey) -> Vec<&'static str> {
-    qualifier_for(key).map_or_else(Vec::new, |row| (row.values)())
+fn vocabulary_of(key: TermKey) -> &'static [&'static str] {
+    qualifier_for(key).map_or(&[][..], |row| row.values)
 }
 
 fn occurrences(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Option<usize> {
@@ -1313,8 +1340,8 @@ fn values(
     end: usize,
     rows: &[&PullRequestRowView],
 ) -> Option<Vec<Suggestion>> {
-    let (key, fixed) = qualifier(name)
-        .map_or_else(|| (TermKey::Unknown, Vec::new()), |row| (row.key, (row.values)()));
+    let (key, fixed) =
+        qualifier(name).map_or((TermKey::Unknown, &[][..]), |row| (row.key, row.values));
     let typed = rest.get(piece_ranges(rest).last()?.start..)?;
     if typed.starts_with(QUOTE) {
         return Some(Vec::new());

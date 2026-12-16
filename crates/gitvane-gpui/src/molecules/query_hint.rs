@@ -25,10 +25,6 @@ pub fn query_hint<A: Clone + 'static>(
             .gap(px(theme::SPACE_6_PX))
             .child(hint_text(copy::PR_QUERY_HINT_UNKNOWN))
             .child(mono_text(name.clone(), token_color)),
-        HintProblem::UnsupportedQualifier(name) => h_flex()
-            .gap(px(theme::SPACE_6_PX))
-            .child(mono_text(name.clone(), token_color))
-            .child(hint_text(copy::PR_QUERY_HINT_UNSUPPORTED)),
         HintProblem::InvalidValue(value) => h_flex()
             .gap(px(theme::SPACE_6_PX))
             .child(mono_text(value.clone(), token_color))

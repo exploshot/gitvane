@@ -6,9 +6,15 @@ use super::pr_list_query::{NEGATION_PREFIX, token_spans};
 
 pub(super) const KEYWORD_AND: &str = "AND";
 pub(super) const KEYWORD_OR: &str = "OR";
-const GROUP_OPEN: char = '(';
-const GROUP_CLOSE: char = ')';
+pub(super) const GROUP_OPEN: char = '(';
+pub(super) const GROUP_CLOSE: char = ')';
 const MAX_GROUP_DEPTH: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GroupFault {
+    Unbalanced,
+    TooDeep,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Token {
@@ -22,6 +28,7 @@ enum Token {
 pub(super) struct Lexed {
     tokens: Vec<Token>,
     pub words: Vec<Range<usize>>,
+    pub fault: Option<GroupFault>,
 }
 
 fn count(text: &str, wanted: char) -> usize {
@@ -32,15 +39,20 @@ pub(super) fn lex(input: &str) -> Lexed {
     let mut tokens = Vec::new();
     let mut words = Vec::new();
     let mut depth = 0;
+    let mut fault = None;
     for span in token_spans(input) {
         let (mut start, mut end) = (span.start, span.end);
-        while depth < MAX_GROUP_DEPTH {
+        loop {
             let Some(rest) = input.get(start..end) else { break };
             let (negated, body) = match rest.strip_prefix(NEGATION_PREFIX) {
                 Some(body) => (true, body),
                 None => (false, rest),
             };
             let Some(after) = body.strip_prefix(GROUP_OPEN) else { break };
+            if depth == MAX_GROUP_DEPTH {
+                fault.get_or_insert(GroupFault::TooDeep);
+                break;
+            }
             start = end - after.len();
             tokens.push(Token::Open { negated });
             depth += 1;
@@ -48,25 +60,36 @@ pub(super) fn lex(input: &str) -> Lexed {
         let mut closes = 0;
         while let Some(rest) = input.get(start..end) {
             let surplus = count(rest, GROUP_CLOSE) > count(rest, GROUP_OPEN);
-            if !(surplus && rest.ends_with(GROUP_CLOSE) && closes < depth) {
+            if !(surplus && rest.ends_with(GROUP_CLOSE)) {
+                break;
+            }
+            if closes == depth {
+                fault.get_or_insert(GroupFault::Unbalanced);
                 break;
             }
             end -= GROUP_CLOSE.len_utf8();
             closes += 1;
         }
-        match input.get(start..end) {
-            Some("") | None => {}
-            Some(KEYWORD_AND) => tokens.push(Token::And),
-            Some(KEYWORD_OR) => tokens.push(Token::Or),
-            Some(_) => {
-                tokens.push(Token::Word(words.len()));
-                words.push(start..end);
+        if start < end {
+            match input.get(start..end) {
+                Some(KEYWORD_AND) => tokens.push(Token::And),
+                Some(KEYWORD_OR) => tokens.push(Token::Or),
+                Some(_) => {
+                    tokens.push(Token::Word(words.len()));
+                    words.push(start..end);
+                }
+                None => {
+                    fault.get_or_insert(GroupFault::Unbalanced);
+                }
             }
         }
         tokens.extend(std::iter::repeat_n(Token::Close, closes));
         depth -= closes;
     }
-    Lexed { tokens, words }
+    if depth > 0 {
+        fault.get_or_insert(GroupFault::Unbalanced);
+    }
+    Lexed { tokens, words, fault }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

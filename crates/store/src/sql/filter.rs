@@ -216,7 +216,8 @@ pub fn unsupported_predicate(query: &PrQuery) -> Option<UnsupportedPredicate> {
             children.iter().find_map(unsupported_predicate)
         }
         PrQuery::Not(child) => unsupported_predicate(child),
-        PrQuery::Author(_)
+        PrQuery::Anything
+        | PrQuery::Author(_)
         | PrQuery::State(_)
         | PrQuery::Label(_)
         | PrQuery::RepoPattern(_)

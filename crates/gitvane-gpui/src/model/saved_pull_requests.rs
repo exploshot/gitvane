@@ -16,7 +16,7 @@ use super::pr_qualifiers::{
     Built, KEY_APPROVED_BY, KEY_ASSIGNEE, KEY_AUTHOR, KEY_BASE, KEY_CI, KEY_CLOSED, KEY_COMMENTS,
     KEY_CREATED, KEY_HEAD, KEY_HEAD_OID, KEY_INVOLVES, KEY_IS, KEY_LABEL, KEY_MERGED, KEY_REPO,
     KEY_REPO_ID, KEY_REVIEW, KEY_REVIEW_REQUESTED, KEY_REVIEWED_BY, KEY_STACKED_ON, KEY_TEXT,
-    KEY_UPDATED, decompose, qualifier,
+    KEY_UPDATED, STATE_VALUES, decompose, qualifier,
 };
 use super::{PrFacet, PrListSort, PullRequestStateFilter};
 use super::{form_focus::FieldFocus, invalid};
@@ -332,6 +332,7 @@ impl ClauseField {
             .find(
                 |field| matches!(field.shape(), Shape::Named(name) if name == atom.qualifier.name),
             )
+            .filter(|field| *field != Self::State || STATE_VALUES.contains(&atom.value.as_str()))
             .map(|field| (field, atom.value))
     }
 
@@ -339,7 +340,11 @@ impl ClauseField {
         match self.shape() {
             Shape::Flag(make) => Ok(make(boolean(value)?)),
             Shape::Named(name) => match qualifier(name).map(|row| row.build_checked(value)) {
-                Some(Built::Query(query)) => Ok(query),
+                Some(Built::Query(query))
+                    if self != Self::State || STATE_VALUES.contains(&value) =>
+                {
+                    Ok(query)
+                }
                 _ if self == Self::State => Err(invalid(copy::SAVED_STATE_INVALID)),
                 _ => Err(invalid(copy::SAVED_VALUE_INVALID)),
             },

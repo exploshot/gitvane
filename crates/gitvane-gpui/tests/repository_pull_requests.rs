@@ -810,6 +810,15 @@ fn every_qualifier_saves_renders_and_parses_back_to_the_same_query() {
         ("my-reaction:eyes", None, false),
         ("milestone:v1", None, false),
         ("no:milestone", None, false),
+        ("is:pr", Some(PrQuery::Anything), true),
+        ("-is:pr", None, false),
+        ("(author:octocat", None, false),
+        ("author:octocat)", None, false),
+        (
+            "is:pr OR author:octocat",
+            Some(PrQuery::Or(vec![PrQuery::Anything, PrQuery::Author("octocat".to_owned())])),
+            true,
+        ),
         (
             "author:a OR (label:b label:c)",
             Some(PrQuery::Or(vec![
@@ -908,4 +917,46 @@ fn a_re_requested_review_after_changes_requested_is_review_required() {
         blocked_view.row(FIRST_KEY).expect("blocked row").facts.review,
         ReviewBucket::Changes
     );
+}
+
+fn visible_numbers(model: &RepositoryPullRequestsModel) -> Vec<u64> {
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    view.visible(model.filter()).iter().map(|row| row.number).collect()
+}
+
+#[test]
+fn merged_and_closed_filters_read_the_close_timestamp_of_the_row() {
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    listing.page.items[0].state = PrQueryState::Merged;
+    listing.page.items[0].display.closed_at = Some(DAY_START + 10);
+    listing.page.items[1].state = PrQueryState::Closed;
+    listing.page.items[1].display.closed_at = Some(DAY_START + 20);
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
+    model.set_query("merged:2024-01-01".to_owned());
+    assert_eq!(visible_numbers(&model), vec![FIRST_KEY]);
+    model.set_query("closed:2024-01-01".to_owned());
+    assert_eq!(visible_numbers(&model).len(), EXPECTED_ROWS);
+    model.set_query("closed:2030-01-01".to_owned());
+    assert!(visible_numbers(&model).is_empty());
+}
+
+#[test]
+fn refused_searches_show_no_rows_and_carry_a_typed_error() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.set_query(String::new());
+    assert_eq!(visible_numbers(&model).len(), EXPECTED_ROWS);
+    for query in ["milestone:v1", "-is:pr", "(author:octo", "author:octo)"] {
+        model.set_query(query.to_owned());
+        assert!(model.filter().parsed.refusal().is_some(), "{query}");
+        assert!(visible_numbers(&model).is_empty(), "{query}");
+    }
+    model.set_query("is:pr OR author:nobody".to_owned());
+    assert!(model.filter().parsed.refusal().is_none());
+    assert_eq!(visible_numbers(&model).len(), EXPECTED_ROWS);
 }

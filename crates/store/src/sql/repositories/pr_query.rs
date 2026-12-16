@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use shared_errors::{Error, Result};
+use shared_types::pr_query::PrQueryRangeField;
 use shared_types::pr_query::repository_matches_pattern;
-use shared_types::{PR_QUERY_EMPTY_GROUP, PrQuery, PrQueryRange, PrQueryReview};
+use shared_types::{PR_QUERY_EMPTY_GROUP, PrQuery, PrQueryReview};
 
 use crate::engine::Snapshot;
 use crate::sql::db_models::{PullRequestFilterView, StoredPullRequest};
@@ -28,6 +29,7 @@ use crate::sql::types::{
 };
 
 const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encoded";
+const NOT_A_RANGE: &str = "pull request query clause is not a range";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,16 +79,12 @@ pub(crate) struct QueryEvaluator<'a> {
     stored: RefCell<Option<Rc<StoredPullRequest>>>,
 }
 
-fn loaded<'c, T>(cell: &'c OnceCell<T>, load: impl FnOnce() -> Result<T>) -> Result<&'c T> {
+fn loaded<T>(cell: &OnceCell<T>, load: impl FnOnce() -> Result<T>) -> Result<&T> {
     if let Some(value) = cell.get() {
         return Ok(value);
     }
     let value = load()?;
     Ok(cell.get_or_init(|| value))
-}
-
-fn within(range: &PrQueryRange, value: Option<i64>) -> bool {
-    value.is_some_and(|value| range.contains(value))
 }
 
 impl<'a> QueryEvaluator<'a> {
@@ -143,6 +141,7 @@ impl<'a> QueryEvaluator<'a> {
             PrQuery::And(children) => self.group(repository, pull_request, children, true),
             PrQuery::Or(children) => self.group(repository, pull_request, children, false),
             PrQuery::Not(inner) => Ok(!self.evaluate(repository, pull_request, inner)?),
+            PrQuery::Anything => Ok(true),
             PrQuery::Author(login) => self.authored_by(repository, pull_request, login),
             PrQuery::State(state) => Ok(pull_request.state == stored_pull_request_state(state)),
             PrQuery::Label(label) => {
@@ -196,19 +195,32 @@ impl<'a> QueryEvaluator<'a> {
                 has_entries(pull_request.assignees_json.as_deref(), *value)
             }
             PrQuery::HasLabel(value) => has_entries(pull_request.labels_json.as_deref(), *value),
-            PrQuery::Created(range) => Ok(within(range, self.stored_of(pull_request)?.created_at)),
-            PrQuery::Updated(range) => Ok(within(range, pull_request.provider_updated_at)),
-            PrQuery::Merged(range) => Ok(pull_request.state == PullRequestState::Merged
-                && within(range, self.stored_of(pull_request)?.closed_at)),
-            PrQuery::Closed(range) => Ok(within(range, self.stored_of(pull_request)?.closed_at)),
-            PrQuery::Comments(range) => {
-                let stored = self.stored_of(pull_request)?;
-                let Some(raw) = stored.display_json.as_deref() else {
-                    return Ok(false);
-                };
-                Ok(within(range, deserialize_pull_request_display(raw)?.comment_count))
-            }
+            PrQuery::Created(_)
+            | PrQuery::Updated(_)
+            | PrQuery::Merged(_)
+            | PrQuery::Closed(_)
+            | PrQuery::Comments(_) => self.in_range(pull_request, query),
         }
+    }
+
+    fn in_range(&self, pull_request: &PullRequestFilterView, query: &PrQuery) -> Result<bool> {
+        let (field, range) =
+            query.ranged().ok_or_else(|| Error::Validation { reason: NOT_A_RANGE.to_string() })?;
+        let value = match field {
+            PrQueryRangeField::Created => self.stored_of(pull_request)?.created_at,
+            PrQueryRangeField::Updated => pull_request.provider_updated_at,
+            PrQueryRangeField::Merged if pull_request.state != PullRequestState::Merged => None,
+            PrQueryRangeField::Merged | PrQueryRangeField::Closed => {
+                self.stored_of(pull_request)?.closed_at
+            }
+            PrQueryRangeField::Comments => {
+                match self.stored_of(pull_request)?.display_json.as_deref() {
+                    Some(raw) => deserialize_pull_request_display(raw)?.comment_count,
+                    None => None,
+                }
+            }
+        };
+        Ok(value.is_some_and(|value| range.contains(value)))
     }
 
     fn group(

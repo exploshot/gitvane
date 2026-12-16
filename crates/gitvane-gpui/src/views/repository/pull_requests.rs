@@ -603,7 +603,14 @@ impl RepositoryView {
 
     fn set_pull_request_query(&mut self, query: String, cx: &mut Context<Self>) {
         self.repository_pull_requests.set_query(query);
+        self.report_pull_request_search_refusal(cx);
         self.walk_repository_pull_request_search(cx);
+    }
+
+    fn report_pull_request_search_refusal(&mut self, cx: &mut Context<Self>) {
+        if let Some(error) = self.repository_pull_requests.filter().parsed.refusal() {
+            self.report_operation_error(copy::REPO_PR_SEARCH_REFUSED, &error, cx);
+        }
     }
 
     pub(super) fn debounce_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
@@ -611,7 +618,10 @@ impl RepositoryView {
             Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(theme::REPO_PR_SEARCH_DEBOUNCE).await;
                 if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| view.walk_repository_pull_request_search(cx));
+                    view.update(cx, |view, cx| {
+                        view.report_pull_request_search_refusal(cx);
+                        view.walk_repository_pull_request_search(cx)
+                    });
                 }
             }));
     }

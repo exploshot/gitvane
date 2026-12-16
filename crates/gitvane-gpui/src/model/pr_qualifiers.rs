@@ -1,15 +1,17 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use shared_types::pr_query::{
-    PrQuery, PrQueryRange, PrQueryReview, PrQueryState, repository_matches_pattern,
+    PrQuery, PrQueryRange, PrQueryRangeField, PrQueryReview, PrQueryState,
+    repository_matches_pattern,
 };
 use shared_types::pull_request_ipc::PullRequestReviewerDisplayState;
 
 use super::pr_list_query::{
-    CiBucket, KEY_SEPARATOR, NEGATION_PREFIX, PrListSort, QUOTE, REFERENCE_PREFIX, ReviewBucket,
-    TEXT_SEPARATOR, TermKey, VALUE_SEPARATOR, VIEWER_ALIAS, Vocabulary, has_reviewed, is_requested,
-    reviewer_matches,
+    CI_FAILURE, CI_PENDING, CI_SUCCESS, KEY_SEPARATOR, NEGATION_PREFIX, PrListSort, QUOTE,
+    REFERENCE_PREFIX, ReviewBucket, SORT_COMMENTS, SORT_NEWEST, SORT_OLDEST, SORT_SIZE,
+    SORT_UPDATED, TEXT_SEPARATOR, TermKey, VALUE_SEPARATOR, VIEWER_ALIAS, Vocabulary, has_reviewed,
+    is_requested, reviewer_matches,
 };
-use super::pr_query_expr::{KEYWORD_AND, KEYWORD_OR};
+use super::pr_query_expr::{GROUP_CLOSE, GROUP_OPEN, KEYWORD_AND, KEYWORD_OR};
 use super::pull_requests::PullRequestRowView;
 use super::times::SECONDS_PER_DAY;
 use crate::copy;
@@ -59,7 +61,7 @@ const IS_DRAFT: &str = "draft";
 const IS_PR: &str = "pr";
 const IS_VALUES: [&str; 8] =
     [IS_OPEN, IS_CLOSED, IS_MERGED, IS_LOCKED, IS_DRAFT, IS_CONFLICT, IS_STACKED, IS_PR];
-const STATE_VALUES: [&str; 4] = [IS_OPEN, IS_CLOSED, IS_MERGED, IS_LOCKED];
+pub(super) const STATE_VALUES: [&str; 4] = [IS_OPEN, IS_CLOSED, IS_MERGED, IS_LOCKED];
 
 const YES: &str = "yes";
 const NO: &str = "no";
@@ -74,6 +76,10 @@ pub(super) const REVIEW_CHANGES: &str = "changes";
 const REVIEW_CHANGES_REQUESTED: &str = "changes_requested";
 pub(super) const REVIEW_REQUIRED: &str = "required";
 pub(super) const REVIEW_NONE: &str = "none";
+const REVIEW_VALUES: [&str; 5] =
+    [REVIEW_NONE, REVIEW_REQUIRED, REVIEW_APPROVED, REVIEW_CHANGES, REVIEW_CHANGES_REQUESTED];
+const CI_VALUES: [&str; 3] = [CI_FAILURE, CI_SUCCESS, CI_PENDING];
+const SORT_VALUES: [&str; 5] = [SORT_NEWEST, SORT_OLDEST, SORT_UPDATED, SORT_COMMENTS, SORT_SIZE];
 
 const DATE_FORMAT: &str = "%Y-%m-%d";
 const RANGE_SEPARATOR: &str = "..";
@@ -82,8 +88,6 @@ const AT_LEAST: &str = ">=";
 const AT_MOST: &str = "<=";
 const ABOVE: &str = ">";
 const BELOW: &str = "<";
-const GROUP_OPEN: char = '(';
-const GROUP_CLOSE: char = ')';
 const OR_SEPARATOR: &str = " OR ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,7 +115,6 @@ pub(super) enum Built {
     Query(PrQuery),
     Fact(Fact),
     Sort(PrListSort),
-    Neutral,
     Unsupported,
     Invalid,
 }
@@ -121,7 +124,6 @@ impl Built {
         match self {
             Self::Query(query) => admits(query, row),
             Self::Fact(fact) => fact.admits(row),
-            Self::Neutral => true,
             Self::Sort(_) | Self::Unsupported | Self::Invalid => false,
         }
     }
@@ -139,7 +141,7 @@ pub(super) struct Qualifier {
     pub aliases: &'static [&'static str],
     pub key: TermKey,
     pub description: &'static str,
-    pub values: fn() -> Vec<&'static str>,
+    pub values: &'static [&'static str],
     pub build: fn(&str) -> Built,
     decompose: fn(&PrQuery) -> Option<(String, bool)>,
 }
@@ -150,8 +152,7 @@ impl Qualifier {
     }
 
     pub(super) fn build_checked(&self, value: &str) -> Built {
-        let allowed = (self.values)();
-        if allowed.is_empty() || allowed.contains(&value) {
+        if self.values.is_empty() || self.values.contains(&value) {
             (self.build)(value)
         } else {
             Built::Invalid
@@ -161,32 +162,6 @@ impl Qualifier {
     pub(super) fn names(&self) -> impl Iterator<Item = &'static str> {
         std::iter::once(self.name).chain(self.aliases.iter().copied())
     }
-}
-
-fn no_values() -> Vec<&'static str> {
-    Vec::new()
-}
-
-fn is_values() -> Vec<&'static str> {
-    IS_VALUES.to_vec()
-}
-
-fn state_values() -> Vec<&'static str> {
-    STATE_VALUES.to_vec()
-}
-
-fn draft_values() -> Vec<&'static str> {
-    DRAFT_VALUES.to_vec()
-}
-
-fn no_qualifier_values() -> Vec<&'static str> {
-    NO_VALUES.to_vec()
-}
-
-fn review_values() -> Vec<&'static str> {
-    let mut values = ReviewBucket::names();
-    values.push(REVIEW_CHANGES_REQUESTED);
-    values
 }
 
 fn flag_decomposition(value: &str, wanted: bool) -> Option<(String, bool)> {
@@ -215,13 +190,14 @@ fn build_is(value: &str) -> Built {
         IS_DRAFT => PrQuery::IsDraft(true),
         IS_CONFLICT => PrQuery::HasConflict(true),
         IS_STACKED => PrQuery::IsStacked(true),
-        IS_PR => return Built::Neutral,
+        IS_PR => PrQuery::Anything,
         _ => return Built::Invalid,
     })
 }
 
 fn decompose_is(query: &PrQuery) -> Option<(String, bool)> {
     match query {
+        PrQuery::Anything => Some((IS_PR.to_owned(), false)),
         PrQuery::State(state) => Some((state_token(state).to_owned(), false)),
         PrQuery::IsDraft(wanted) => flag_decomposition(IS_DRAFT, *wanted),
         PrQuery::HasConflict(wanted) => flag_decomposition(IS_CONFLICT, *wanted),
@@ -383,7 +359,7 @@ macro_rules! text_row {
             aliases: $aliases,
             key: $key,
             description: $description,
-            values: no_values,
+            values: &[],
             build: |value| Built::Query(PrQuery::$variant(value.to_owned())),
             decompose: |query| match query {
                 PrQuery::$variant(value) => Some((value.clone(), false)),
@@ -400,7 +376,7 @@ macro_rules! range_row {
             aliases: &[],
             key: TermKey::Range,
             description: $description,
-            values: no_values,
+            values: &[],
             build: |value| range_built(value, $kind, PrQuery::$variant),
             decompose: |query| match query {
                 PrQuery::$variant(range) => render_range(range, $kind).map(|text| (text, false)),
@@ -417,7 +393,7 @@ macro_rules! fact_row {
             aliases: &[],
             key: $key,
             description: $description,
-            values: no_values,
+            values: &[],
             build: |value| Built::Fact(Fact::$variant(value.to_owned())),
             decompose: no_decomposition,
         }
@@ -430,7 +406,7 @@ static QUALIFIERS: &[Qualifier] = &[
         aliases: &[],
         key: TermKey::Is,
         description: copy::PR_QUERY_DESC_IS,
-        values: is_values,
+        values: &IS_VALUES,
         build: build_is,
         decompose: decompose_is,
     },
@@ -439,7 +415,7 @@ static QUALIFIERS: &[Qualifier] = &[
         aliases: &[],
         key: TermKey::Is,
         description: copy::PR_QUERY_DESC_STATE,
-        values: state_values,
+        values: &STATE_VALUES,
         build: build_is,
         decompose: no_decomposition,
     },
@@ -448,7 +424,7 @@ static QUALIFIERS: &[Qualifier] = &[
         aliases: &[ALIAS_WIP],
         key: TermKey::Draft,
         description: copy::PR_QUERY_DESC_DRAFT,
-        values: draft_values,
+        values: &DRAFT_VALUES,
         build: build_draft,
         decompose: no_decomposition,
     },
@@ -457,7 +433,7 @@ static QUALIFIERS: &[Qualifier] = &[
         aliases: &[],
         key: TermKey::No,
         description: copy::PR_QUERY_DESC_NO,
-        values: no_qualifier_values,
+        values: &NO_VALUES,
         build: build_no,
         decompose: decompose_no,
     },
@@ -497,7 +473,7 @@ static QUALIFIERS: &[Qualifier] = &[
         aliases: &[ALIAS_STATUS],
         key: TermKey::Ci,
         description: copy::PR_QUERY_DESC_CI,
-        values: CiBucket::names,
+        values: &CI_VALUES,
         build: |value| Built::Query(PrQuery::CiStatus(value.to_owned())),
         decompose: |query| match query {
             PrQuery::CiStatus(value) => Some((value.clone(), false)),
@@ -509,7 +485,7 @@ static QUALIFIERS: &[Qualifier] = &[
         aliases: &[],
         key: TermKey::Review,
         description: copy::PR_QUERY_DESC_REVIEW,
-        values: review_values,
+        values: &REVIEW_VALUES,
         build: build_review,
         decompose: |query| match query {
             PrQuery::Review(review) => Some((review_token(review).to_owned(), false)),
@@ -546,7 +522,7 @@ static QUALIFIERS: &[Qualifier] = &[
         aliases: &[],
         key: TermKey::Sort,
         description: copy::PR_QUERY_DESC_SORT,
-        values: PrListSort::names,
+        values: &SORT_VALUES,
         build: build_sort,
         decompose: no_decomposition,
     },
@@ -560,7 +536,7 @@ static QUALIFIERS: &[Qualifier] = &[
         aliases: &ALIASES_UNSUPPORTED,
         key: TermKey::Unsupported,
         description: copy::PR_QUERY_DESC_UNSUPPORTED,
-        values: no_values,
+        values: &[],
         build: |_| Built::Unsupported,
         decompose: no_decomposition,
     },
@@ -656,13 +632,38 @@ pub(super) fn admits(query: &PrQuery, row: &PullRequestRowView) -> bool {
         PrQuery::HeadBranch(branch) => same(facts.head.as_deref(), branch),
         PrQuery::BaseBranch(branch) => same(facts.base.as_deref(), branch),
         PrQuery::Review(review) => facts.review == review_bucket(review),
-        PrQuery::HasAssignee(wanted) => !facts.assignees.is_empty() == *wanted,
-        PrQuery::HasLabel(wanted) => !facts.labels.is_empty() == *wanted,
-        PrQuery::Created(range) => facts.created_at.is_some_and(|at| range.contains(at)),
-        PrQuery::Updated(range) => facts.updated_at.is_some_and(|at| range.contains(at)),
-        PrQuery::Comments(range) => facts.comment_count.is_some_and(|count| range.contains(count)),
-        PrQuery::Merged(_) | PrQuery::Closed(_) => false,
+        PrQuery::HasAssignee(wanted) => {
+            facts.assignees_known && !facts.assignees.is_empty() == *wanted
+        }
+        PrQuery::HasLabel(wanted) => facts.labels_known && !facts.labels.is_empty() == *wanted,
+        PrQuery::Created(_)
+        | PrQuery::Updated(_)
+        | PrQuery::Merged(_)
+        | PrQuery::Closed(_)
+        | PrQuery::Comments(_) => in_range(query, row),
+        PrQuery::Anything => true,
     }
+}
+
+fn in_range(query: &PrQuery, row: &PullRequestRowView) -> bool {
+    let facts = &row.facts;
+    let Some((field, range)) = query.ranged() else {
+        return false;
+    };
+    let value = match field {
+        PrQueryRangeField::Created => facts.created_at,
+        PrQueryRangeField::Updated => facts.updated_at,
+        PrQueryRangeField::Comments => facts.comment_count,
+        PrQueryRangeField::Closed => facts.closed_at,
+        PrQueryRangeField::Merged => {
+            if row.detail.state == Some(PrQueryState::Merged) {
+                facts.closed_at
+            } else {
+                None
+            }
+        }
+    };
+    value.is_some_and(|at| range.contains(at))
 }
 
 fn value_text(value: &str) -> Option<String> {

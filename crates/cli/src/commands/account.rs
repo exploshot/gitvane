@@ -277,7 +277,7 @@ fn announce_enrollment(enrollment: &GitVaneEnrollment) -> Result<(), Failure> {
 }
 
 async fn run_gitvane(command: GitvaneAccountCommand) -> Result<Output, Failure> {
-    let service = gitvane_core::gitvane_account::account_service()?;
+    let service = gitvane_core::gitvane_account::account_service(crate::BUILD_ACCOUNT_RELAY_URL)?;
     match command {
         GitvaneAccountCommand::Status => {
             let status = service.status().await?;

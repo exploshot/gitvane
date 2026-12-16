@@ -497,7 +497,15 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, move |view, outcome, cx| {
             if view.repository_pull_requests.admits(generation) {
                 match outcome {
-                    Ok(loaded) => view.repository_pull_requests.apply_account_views(loaded),
+                    Ok(loaded) => {
+                        for refusal in view.repository_pull_requests.apply_account_views(loaded) {
+                            view.report_operation_error(
+                                copy::SAVED_VIEW_UNRENDERABLE,
+                                &refusal,
+                                cx,
+                            );
+                        }
+                    }
                     Err(error) => view.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx),
                 }
             }
@@ -603,7 +611,20 @@ impl RepositoryView {
 
     fn set_pull_request_query(&mut self, query: String, cx: &mut Context<Self>) {
         self.repository_pull_requests.set_query(query);
+        self.report_pull_request_search_refusal(cx);
         self.walk_repository_pull_request_search(cx);
+    }
+
+    fn report_pull_request_search_refusal(&mut self, cx: &mut Context<Self>) {
+        let refusal = self.repository_pull_requests.filter().parsed.refusal();
+        let text = refusal.as_ref().map(ToString::to_string);
+        if text == self.reported_pr_search_refusal {
+            return;
+        }
+        self.reported_pr_search_refusal = text;
+        if let Some(error) = refusal {
+            self.report_operation_error(copy::REPO_PR_SEARCH_REFUSED, &error, cx);
+        }
     }
 
     pub(super) fn debounce_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
@@ -611,7 +632,10 @@ impl RepositoryView {
             Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(theme::REPO_PR_SEARCH_DEBOUNCE).await;
                 if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| view.walk_repository_pull_request_search(cx));
+                    view.update(cx, |view, cx| {
+                        view.report_pull_request_search_refusal(cx);
+                        view.walk_repository_pull_request_search(cx)
+                    });
                 }
             }));
     }

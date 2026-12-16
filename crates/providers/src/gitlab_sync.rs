@@ -831,6 +831,7 @@ fn parse_gitlab_record(
             stack_size: None,
             stack_name: None,
             created_at: facts.created_at,
+            closed_at: None,
             mergeability: PullRequestMergeability::from_conflict(facts.has_conflict),
         },
     })

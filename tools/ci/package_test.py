@@ -1,75 +1,134 @@
 import re
 import subprocess
 import sys
+import time
+from collections import Counter
 from pathlib import Path
 
+import cargo_test_targets
 import lane_population
 import lane_targets
 
 
+BINARY_HEADER = re.compile(r'^\s*Running (.+)$', re.MULTILINE)
+BINARY_NAME = re.compile(r'deps/(\w+)-[0-9a-f]+\)')
+PASSED_TEST = re.compile(r'^test (\w+)::.* \.\.\. ok$', re.MULTILINE)
+PASSED_NAME = re.compile(r'^test (\S+) \.\.\. ok$', re.MULTILINE)
 PASSED_RESULT = re.compile(r'^test result: ok\. (\d+) passed', re.MULTILINE)
 MINIMUM_PASSED_TESTS = 1
 SERIAL_THREADS = '--test-threads=1'
+SERIAL_TARGETS = frozenset({('providers-remote', 'ssh_bootstrap')})
+LIB_HEADER_PREFIX = 'unittests '
+FINISHED_MESSAGE = 'package tests: {label} finished in {seconds:.0f}s (exit {code})'
+MISSING_MESSAGE = 'package tests: {package} serial budget tests did not pass: {missing}'
+RAN_MESSAGE = 'package tests: {package}/{target} ran {count} tests'
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 
 
-def test_command(package, target):
-    selector = ['--lib'] if target == lane_targets.LIB_TARGET else ['--test', target]
-    return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, *selector]
+def test_command(package, targets):
+    selectors = [argument for target in targets
+                 for argument in (['--lib'] if target == lane_targets.LIB_TARGET
+                                  else ['--test', target])]
+    return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, *selectors]
 
 
-def budget_names(package, target, command):
+def pinned_names(package, target):
     pinned = lane_population.SERIAL_BUDGET_TESTS.get(f'{package}/{target}', ())
-    if not pinned:
-        return ()
     if len(pinned) != len(set(pinned)):
         raise ValueError('duplicate serial budget test names')
-    listing = subprocess.run([*command, '--', '--list'], capture_output=True, text=True,
-                             check=False)
-    if listing.returncode:
-        raise ValueError(
-            f'test discovery failed: {listing.stderr}{listing.stdout}')
-    names = lane_population.DISCOVERED_TEST.findall(listing.stdout)
-    summaries = lane_population.DISCOVERED_SUMMARY.findall(listing.stdout)
-    if (len(summaries) != 1 or not names or len(names) != len(set(names))
-            or sum(map(int, summaries[0])) != len(names)):
-        raise ValueError('test discovery inventory is invalid')
-    missing = set(pinned) - set(names)
-    if missing:
-        raise ValueError(f'serial budget tests are missing: {sorted(missing)}')
     return pinned
 
 
-def run(package, target, root_skips=()):
-    command = test_command(package, target)
-    pinned = budget_names(package, target, command)
-    if set(pinned) & set(root_skips):
+def declared_targets(package):
+    if package not in cargo_test_targets.PACKAGES:
+        return None
+    return cargo_test_targets.declared_test_targets(package)
+
+
+def run(package, targets, root_skips=()):
+    pinned = {target: pinned_names(package, target) for target in targets}
+    budget = [name for names in pinned.values() for name in names]
+    if set(budget) & set(root_skips):
         raise ValueError('serial budget tests overlap root-only tests')
-    skips = [argument for name in (*pinned, *root_skips)
-             for argument in ('--skip', name)]
-    ordinary = [*command, '--', *skips] if skips else command
+    declared = declared_targets(package)
+    bounded = [target for target in targets if pinned[target]]
+    serial = [target for target in targets
+              if not pinned[target] and (package, target) in SERIAL_TARGETS]
+    parallel = [target for target in targets if target not in serial and target not in bounded]
     failed = False
-    passed = 0
-    serial = [*command, '--', SERIAL_THREADS, '--exact', *pinned] if pinned else None
-    for invocation in filter(None, (ordinary, serial)):
-        completed = subprocess.run(invocation, check=False, stdout=subprocess.PIPE, text=True)
-        sys.stdout.write(completed.stdout)
-        failed |= completed.returncode != 0
-        passed += passed_count(completed.stdout)
-    if not failed and passed < MINIMUM_PASSED_TESTS:
-        print(f'package tests: {package}/{target} ran {passed} tests', file=sys.stderr)
-        return 1
+    groups = [(parallel, [], root_skips), (serial, [SERIAL_THREADS], root_skips),
+              *(([target], [], [*root_skips, *pinned[target]]) for target in bounded)]
+    for group, threads, names in groups:
+        arguments = [*threads, *(argument for name in names for argument in ('--skip', name))]
+        if group:
+            failed |= not run_group(package, group, [*test_command(package, group),
+                                                      *(['--', *arguments] if arguments else [])],
+                                    declared=declared)
+    if bounded:
+        exact = [*test_command(package, bounded), '--', SERIAL_THREADS, '--exact', *budget]
+        failed |= not run_group(package, bounded, exact, declared=declared, expected=budget)
     return int(failed)
 
 
-def passed_count(output):
-    return sum(int(count) for count in PASSED_RESULT.findall(output))
+def stream(invocation, label):
+    started = time.monotonic()
+    child = subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True)
+    lines = []
+    for line in child.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        lines.append(line)
+    child.wait()
+    print(FINISHED_MESSAGE.format(label=label, seconds=time.monotonic() - started,
+                                  code=child.returncode), flush=True)
+    return child.returncode, ''.join(lines)
+
+
+def run_group(package, targets, command, declared=None, expected=()):
+    sections = Counter()
+    modules = Counter()
+    label = f'{package}/{",".join(targets)}'
+    code, output = stream(command, label)
+    passed_counts(output, sections, modules)
+    if code:
+        return False
+    passed = set(PASSED_NAME.findall(output))
+    missing = sorted(set(expected) - passed)
+    if missing:
+        print(MISSING_MESSAGE.format(package=package, missing=missing), file=sys.stderr)
+        return False
+    for target in targets:
+        is_module = declared is not None and target != lane_targets.LIB_TARGET \
+            and target not in declared
+        count = modules[target] if is_module else sections[target]
+        if target == lane_targets.LIB_TARGET and target in sections:
+            continue
+        if count < MINIMUM_PASSED_TESTS:
+            print(RAN_MESSAGE.format(package=package, target=target, count=count),
+                  file=sys.stderr)
+            return False
+    return True
+
+
+def passed_counts(output, sections, modules):
+    headers = BINARY_HEADER.findall(output)
+    for header, section in zip(headers, BINARY_HEADER.split(output)[2::2]):
+        results = PASSED_RESULT.findall(section)
+        name = BINARY_NAME.search(header)
+        is_lib = header.startswith(LIB_HEADER_PREFIX)
+        key = lane_targets.LIB_TARGET if is_lib else name and name.group(1)
+        if results and key:
+            sections[key] += sum(map(int, results))
+        modules.update(PASSED_TEST.findall(section))
 
 
 if __name__ == '__main__':
     if len(sys.argv) < 3:
-        raise SystemExit('usage: package_test.py PACKAGE TARGET [ROOT_SKIP ...]')
+        raise SystemExit('usage: package_test.py PACKAGE TARGET [TARGET ...] [-- ROOT_SKIP ...]')
+    arguments = sys.argv[2:]
+    split = arguments.index('--') if '--' in arguments else len(arguments)
     try:
-        raise SystemExit(run(sys.argv[1], sys.argv[2], sys.argv[3:]))
+        raise SystemExit(run(sys.argv[1], arguments[:split], arguments[split + 1:]))
     except ValueError as error:
         raise SystemExit(f'package tests: {error}') from error

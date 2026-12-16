@@ -10,6 +10,7 @@ query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!,
         title
         state
         isDraft
+        body
         headRefOid
         baseRefOid
         headRefName

@@ -582,24 +582,20 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertLess(source.index('python=$(nix build'), source.index(copy))
         self.assertLess(source.index(copy), source.index('cp -R "$image"/.'))
 
-    def test_rebuild_is_opt_in_and_matches_publish_condition(self):
+    def test_guest_build_has_no_rebuild_pass_and_stays_under_the_cap(self):
         source = DAGGER.read_text()
         entrypoint = (ROOT / 'ci/src/index.ts').read_text()
         makefile = (ROOT / 'Makefile').read_text()
         workflow = WORKFLOW.read_text()
-        self.assertIn('rebuild: boolean = false', entrypoint)
-        self.assertIn('return guestImage(source, arch, rebuild)', entrypoint)
-        self.assertIn('rebuild: boolean', source)
-        self.assertRegex(source, r'if \$\{rebuild\}; then\s+nix build -L --rebuild --no-link [^\n]+\s+fi')
-        self.assertEqual(source.count('nix build -L --rebuild --no-link'), 1)
-        self.assertIn('GUEST_IMAGE_REBUILD ?= false', makefile)
-        self.assertIn('--rebuild="$(GUEST_IMAGE_REBUILD)"', makefile)
+        self.assertNotIn('rebuild', entrypoint.split('async guestImage', 1)[1].split('\n', 1)[0])
+        self.assertIn('return guestImage(source, arch)', entrypoint)
+        self.assertNotIn('--rebuild', source)
+        self.assertNotIn('GUEST_IMAGE_REBUILD', makefile + workflow)
         publish = workflow.split('\n  publish:', 1)[1]
         publish_conditions = re.findall(r'^    if: (.+)$', publish, re.MULTILINE)
         build_steps = re.findall(r'^' + re.escape(LEASE) + r'make -f Makefile -f "\$RUNNER_TEMP/guest-image\.override\.mk" guest-image (.+)$', workflow, re.MULTILINE)
         self.assertEqual(len(publish_conditions), 1)
         self.assertEqual(len(build_steps), 1)
-        self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
         dagger_run = 'dagger --mod ci call --cache-slot=b --progress plain'
         self.assertIn(f"DAGGER_RUN='{dagger_run}'", build_steps[0])
         override_lines = [line for line in workflow.splitlines()

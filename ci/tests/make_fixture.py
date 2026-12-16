@@ -3,7 +3,8 @@ import os
 import shlex
 import shutil
 import subprocess
-import sys
+
+from tools.ci.tests.gate_lock_probe import gate_lock_run
 
 
 class FixtureRepositoryError(RuntimeError):
@@ -28,9 +29,8 @@ def initialize_fixture_repository(root):
 def fixture_gate_lock(root, engine):
     gate = Path(root) / 'tools/ci/gate.py'
     try:
-        result = subprocess.run(
-            [sys.executable, str(gate), 'lock-path', '--engine', engine],
-            cwd=root, capture_output=True, text=True, check=True)
+        result = gate_lock_run(gate, root, engine)
+        result.check_returncode()
     except (OSError, subprocess.CalledProcessError) as error:
         raise FixtureRepositoryError(f'Cannot resolve Makefile fixture gate lock at {root}') from error
     lock = Path(result.stdout.strip())

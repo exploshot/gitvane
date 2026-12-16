@@ -73,7 +73,7 @@ use crate::views::diff_images::load_diff_images;
 use crate::views::{
     RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
     pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
-    spawn_reviewer_search,
+    spawn_reviewer_search, spawn_token_releases,
 };
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
@@ -1922,6 +1922,7 @@ impl ReviewView {
                 match view.dependencies.settle(generation, outcome) {
                     DependencySettled::Applied(reasons) => {
                         view.focus_dependency_tokens();
+                        view.load_token_releases(cx);
                         if let Some(reasons) = reasons {
                             view.report_diagnostics(copy::DEPENDENCY_FAILED, &reasons, cx);
                         }
@@ -1934,6 +1935,21 @@ impl ReviewView {
                 cx.notify();
             },
         );
+    }
+
+    fn load_token_releases(&mut self, cx: &mut Context<Self>) {
+        if let (Some(linked), Some(load)) =
+            (self.linked.as_ref(), self.dependencies.begin_token_releases())
+        {
+            let env = (&self.jobs, &self.messages, &self.runtime);
+            spawn_token_releases(
+                env,
+                &linked.path,
+                load,
+                |view: &mut Self| &mut view.dependencies,
+                cx,
+            );
+        }
     }
 
     fn dismiss_dependency_card(&mut self) {

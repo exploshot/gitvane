@@ -1,13 +1,22 @@
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Deferred, IntoElement, Pixels, Point, WeakEntity, Window,
+    App, AsyncApp, ClickEvent, Context, Deferred, Entity, IntoElement, Pixels, Point, WeakEntity,
+    Window,
 };
 
 use crate::atoms::{HoverHandler, TokenHover};
-use crate::model::{CardTimer, CommitCard, DependencyCardView, TokenPointer};
+use crate::copy;
+use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with};
+use crate::messages::MessageCentre;
+use crate::model::{
+    CardTimer, CommitCard, DependencyCardView, DependencyInsightsModel, TokenPointer,
+    TokenReleaseLoad,
+};
 use crate::molecules::{DetailsAction, dependency_hovercard, hovercard_host};
+use crate::runtime::RepositoryRuntime;
 use crate::theme;
 
 pub(crate) type CardOpened<V> = fn(&mut V, &str, &mut Context<V>);
@@ -111,4 +120,40 @@ fn spawn_card_timer<V: 'static>(
         }
     })
     .detach();
+}
+
+pub(crate) fn spawn_token_releases<V: 'static>(
+    (jobs, messages, runtime): (
+        &Entity<BackgroundJobs>,
+        &Entity<MessageCentre>,
+        &RepositoryRuntime,
+    ),
+    path: &Path,
+    load: TokenReleaseLoad,
+    model: impl Fn(&mut V) -> &mut DependencyInsightsModel + 'static,
+    cx: &mut Context<V>,
+) {
+    let generation = load.generation;
+    let fetching = runtime.dependency_releases(path, load.rows, load.latest, generation);
+    let reporter = messages.clone();
+    spawn_tracked_with(
+        jobs.clone(),
+        messages.clone(),
+        Some(copy::JOB_FETCHING_DEPENDENCY_RELEASES),
+        JobTracking::finished(),
+        fetching,
+        cx,
+        move |view, outcome, cx| {
+            let failure = match outcome {
+                Ok(fetch) => model(view).apply_token_releases(generation, fetch),
+                Err(error) => Some(error).filter(|_| model(view).token_releases_admit(generation)),
+            };
+            if let Some(error) = failure {
+                reporter.update(cx, |messages, cx| {
+                    messages.push_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx)
+                });
+            }
+            cx.notify();
+        },
+    );
 }

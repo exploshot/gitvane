@@ -20,6 +20,7 @@ pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView
 pub use feedback::FeedbackView;
 pub(crate) use hover_card::{
     CardOpened, dependency_card_host, dependency_token_hover, drive_hover_card,
+    spawn_token_releases,
 };
 pub use pull_request_commands::{
     pull_request_command_work, spawn_merge_options, spawn_pull_request_command,

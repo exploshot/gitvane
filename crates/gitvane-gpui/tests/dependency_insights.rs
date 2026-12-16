@@ -1,11 +1,14 @@
 use gitvane_core::dependency_local::{
-    DependencyDiffSummary, DependencyFileSummary, summarize_file,
+    DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow, FetchedReleases,
+    ReleaseFetch, ReleaseStatus, summarize_file,
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{DependencyInsightsModel, read_notices};
 use shared_types::{
-    DEPENDENCY_INSIGHT_STATUSES, DependencyInsightStatus, DependencyInventory,
-    DependencyInventoryRead, DependencyNotice,
+    AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES, DeclaredConstraint,
+    DependencyIdentity, DependencyInsight, DependencyInsightStatus, DependencyInventory,
+    DependencyInventoryRead, DependencyNotice, Ecosystem, PackageSource, ReleaseAvailability,
+    ResolutionState, ResolvedVersion, SourceSpan,
 };
 
 const HEAD: &str = "abc";
@@ -172,4 +175,74 @@ fn unreadable_manifests_get_their_own_notice_group() {
     let manifest = groups.iter().find(|group| group.summary == copy::DEPENDENCY_MANIFEST_NOTICE);
     assert_eq!(lockfile.map(|group| group.detail.len()), Some(1));
     assert_eq!(manifest.map(|group| group.detail.len()), Some(1));
+}
+
+fn manifest_insight() -> DependencyInsight {
+    DependencyInsight {
+        identity: DependencyIdentity {
+            ecosystem: Ecosystem::Cargo,
+            name: "serde".to_owned(),
+            alias_of: None,
+            source: PackageSource::Registry,
+            version: None,
+            manifest_path: MANIFEST.to_owned(),
+            workspace_root: String::new(),
+        },
+        declared: DeclaredConstraint {
+            raw: "1.0.1".to_owned(),
+            span: Some(SourceSpan { byte_start: 8, byte_end: 15, line: 3, column: 9 }),
+            kind: ConstraintKind::Exact,
+        },
+        resolved: Some(ResolvedVersion {
+            version: "1.0.1".to_owned(),
+            span: None,
+            lockfile_path: "Cargo.lock".to_owned(),
+        }),
+        resolution_state: ResolutionState::Resolved,
+        unsupported_reason: None,
+        failure_reason: None,
+        findings: Vec::new(),
+        releases: ReleaseAvailability::default(),
+        provenance: AdvisoryProvenance::default(),
+        status: DependencyInsightStatus::Unknown,
+    }
+}
+
+#[test]
+fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
+    let insight = manifest_insight();
+    let mut model = scoped();
+    let load = model.begin(&[MANIFEST.to_owned()]).expect("a manifest was changed");
+    let mut loaded = summary(None);
+    loaded.insights = vec![insight.clone()];
+    model.apply(load.generation, loaded);
+    model.focus_tokens(MANIFEST);
+    let text = "serde = \"1.0.1\"";
+    let tokens = model.line_tokens(MANIFEST, Some(3), text);
+    let before = &model.token_card(&tokens[0].key).expect("card").row.release;
+    assert!(!before.contains("1.0.9"));
+
+    let releases = model.begin_token_releases().expect("a resolved row needs releases");
+    let fetch = ReleaseFetch::Fetched(FetchedReleases {
+        rows: vec![DependencyReleaseRow {
+            identity: insight.identity,
+            resolved_version: "1.0.1".to_owned(),
+            latest: "1.0.9".to_owned(),
+            wanted: None,
+            update: None,
+            status: ReleaseStatus::PolicyEvaluationFailed,
+            latest_release_day: None,
+            release_days: Default::default(),
+        }],
+        failed: Default::default(),
+        no_stable_release: 0,
+        unchecked: 0,
+        policy_failure: None,
+        today: 0,
+        fetched_at_millis: 0,
+    });
+    assert!(model.apply_token_releases(releases.generation, fetch).is_none());
+    let tokens = model.line_tokens(MANIFEST, Some(3), text);
+    let after = &model.token_card(&tokens[0].key).expect("card").row.release;
+    assert!(after.contains("1.0.9"));
 }

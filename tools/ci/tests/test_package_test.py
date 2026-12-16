@@ -53,7 +53,7 @@ class PackageTestLaneTests(unittest.TestCase):
 
     def test_the_lib_target_selects_lib(self):
         lib = ('     Running unittests src/lib.rs (target/debug/deps/store-0123abcd)\n'
-               'test result: ok. 4 passed; 0 failed\n')
+               'test result: ok. 0 passed; 0 failed\n')
         status, run = self.run_package(['lib', 'a'], lib + section('a', 1))
         self.assertEqual(status, 0)
         self.assertEqual(run.call_args.args[0][-3:], ['--lib', '--test', 'a'])

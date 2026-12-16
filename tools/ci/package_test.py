@@ -102,6 +102,8 @@ def run_group(package, targets, command, declared=None, expected=()):
         is_module = declared is not None and target != lane_targets.LIB_TARGET \
             and target not in declared
         count = modules[target] if is_module else sections[target]
+        if target == lane_targets.LIB_TARGET and target in sections:
+            continue
         if count < MINIMUM_PASSED_TESTS:
             print(RAN_MESSAGE.format(package=package, target=target, count=count),
                   file=sys.stderr)

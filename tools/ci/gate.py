@@ -7,6 +7,7 @@ import ctypes
 import errno
 import fcntl
 import hashlib
+import importlib.util
 import math
 import os
 from pathlib import Path, PurePosixPath
@@ -78,6 +79,9 @@ FAST_GATE_LOG = '.gate.fast.log'
 FAST_GATE_STAMP = '.gate.fast.sha'
 ENV_FILES = ('.env.dagger', '.env.dagger.local')
 ENV_READER = ROOT / 'tools/ci/read_dagger_var.py'
+MAKE_FACT_PREFIX = 'FACT.'
+EVIDENCE_LOCK_NAME = 'gate.evidence.lock'
+RAW_LOG_NAME = 'gate.raw.log'
 LEASE_CLIENT = ROOT / 'ci/dagger-lease/dagger-lease'
 LEASE_UNAVAILABLE_STATUS = 75
 LEASE_OFF = '0'
@@ -313,16 +317,10 @@ def lease_config(environment=None, home=None):
     return (url, token_file) if url and token_file else None
 
 
-def lease_enabled(args):
-    try:
-        enabled = (LEASE_ACTIVE_VARIABLE not in os.environ
-                   and lease_setting('DAGGER_LEASE', os.environ) != LEASE_OFF
-                   and lease_config() is not None)
-    except ValueError as error:
-        print(f'gate-lease: {error}', file=sys.stderr)
-        return 1
-    print('yes' if enabled else '')
-    return 0
+def lease_active():
+    return (LEASE_ACTIVE_VARIABLE not in os.environ
+            and lease_setting('DAGGER_LEASE', os.environ) != LEASE_OFF
+            and lease_config() is not None)
 
 
 def lease_job_id(goal):
@@ -571,8 +569,8 @@ def cache_slot_argument(value):
         raise argparse.ArgumentTypeError(str(error)) from error
 
 
-def lock_path(args):
-    slot = cache_slot(args.cache_slot)
+def gate_lock(engine, docker_host, cache_slot_value):
+    slot = cache_slot(cache_slot_value)
     try:
         result = probe_command(['git', 'rev-parse', '--git-common-dir'], text=True, check=True)
     except (OSError, subprocess.SubprocessError) as error:
@@ -582,15 +580,74 @@ def lock_path(args):
     common_dir = Path(result.stdout.strip()).resolve()
     if not common_dir.is_dir():
         raise GitRepositoryUnavailable(f'Git common directory is unavailable: {common_dir}')
-    docker_host = args.docker_host if urlparse(args.engine).scheme in {
+    docker_host = docker_host if urlparse(engine).scheme in {
         'docker-container', 'docker-image',
     } else ''
-    identity = f'{args.engine}\0{docker_host}'
+    identity = f'{engine}\0{docker_host}'
     if slot:
         identity += f'\0{slot}'
     key = hashlib.sha256(identity.encode()).hexdigest()
-    print(common_dir / f'gate.{key}.lock')
+    return common_dir / f'gate.{key}.lock'
+
+
+def lock_path(args):
+    print(gate_lock(args.engine, args.docker_host, args.cache_slot))
     return 0
+
+
+def make_fact(name, value, space_mark):
+    if space_mark in value or any(character.isspace() and character != ' ' for character in value):
+        raise ValueError(f'{name} cannot be passed to make: {value!r}')
+    return f'{MAKE_FACT_PREFIX}{name}={value.replace(" ", space_mark)}'
+
+
+def probe_text(command):
+    return probe_command(command, text=True, check=True).stdout.strip()
+
+
+def dagger_settings(names):
+    spec = importlib.util.spec_from_file_location('read_dagger_var', ENV_READER)
+    reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reader)
+    return reader.main(['--settings', *names, '--', *ENV_FILES])
+
+
+def make_facts(args, collect):
+    token = SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
+    try:
+        facts = collect()
+    except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout,
+            GitRepositoryUnavailable) as error:
+        print(f'{args.action}: {error}', file=sys.stderr)
+        return 1
+    finally:
+        SILENCE_DEADLINE.reset(token)
+    print(' '.join([*facts, make_fact('OK', '1', args.space_mark)]))
+    return 0
+
+
+def settings(args):
+    def collect():
+        facts = [dagger_settings(args.dagger_names)] if args.dagger_names else []
+        facts.append(make_fact('HOST_OS', probe_text(['uname', '-s']), args.space_mark))
+        facts.append(make_fact('HOST_ARCH', probe_text(['uname', '-m']), args.space_mark))
+        if args.git_paths:
+            for name, git_name in (('EVIDENCE_LOCK', EVIDENCE_LOCK_NAME), ('RAW_LOG', RAW_LOG_NAME)):
+                path = probe_text(['git', 'rev-parse', '--git-path', git_name])
+                if not path:
+                    raise ValueError(f'Cannot resolve Git path {git_name}')
+                facts.append(make_fact(name, path, args.space_mark))
+        return facts
+    return make_facts(args, collect)
+
+
+def gate_state(args):
+    def collect():
+        lock = gate_lock(args.engine, args.docker_host, args.cache_slot)
+        leased = args.lease and lease_active()
+        return [make_fact('LOCK', str(lock), args.space_mark),
+                make_fact('LEASE', 'yes' if leased else '', args.space_mark)]
+    return make_facts(args, collect)
 
 
 def locked_shell(args):
@@ -1750,7 +1807,18 @@ def main():
     check.add_argument('--engine', required=True)
     check.add_argument('--docker-host', default='')
     check.add_argument('--log', required=True)
-    commands.add_parser('lease-enabled')
+    for action in ('settings', 'gate-state'):
+        facts = commands.add_parser(action)
+        facts.add_argument('--silence-seconds', required=True, type=silence_seconds)
+        facts.add_argument('--space-mark', required=True)
+        if action == 'settings':
+            facts.add_argument('--dagger-names', nargs='+', default=[])
+            facts.add_argument('--git-paths', action='store_true')
+        else:
+            facts.add_argument('--engine', required=True)
+            facts.add_argument('--docker-host', default='')
+            facts.add_argument('--cache-slot', default='', type=cache_slot_argument)
+            facts.add_argument('--lease', action='store_true')
     leased = commands.add_parser('lease-exec')
     leased.add_argument('--goal', required=True)
     path = commands.add_parser('lock-path')
@@ -1812,7 +1880,8 @@ def main():
     if args.action == 'run':
         args.nested_gate = nests_lane(args.command)
     return {'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
-            'release': release, 'lease-enabled': lease_enabled, 'lease-exec': lease_exec,
+            'release': release, 'settings': settings,
+            'gate-state': gate_state, 'lease-exec': lease_exec,
             'lock-path': lock_path, 'locked-shell': locked_shell,
             'lock-held': lock_held, 'session-exec': session_exec, 'run': run,
             'verify': verify, 'lane': lane}[args.action](args)

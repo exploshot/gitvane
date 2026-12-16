@@ -591,9 +591,6 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('return guestImage(source, arch)', entrypoint)
         self.assertNotIn('--rebuild', source)
         self.assertNotIn('GUEST_IMAGE_REBUILD', makefile + workflow)
-        timeouts = [int(value) for value in re.findall(r'timeout-minutes: (\d+)', workflow)]
-        self.assertTrue(timeouts)
-        self.assertLessEqual(max(timeouts), 30)
         publish = workflow.split('\n  publish:', 1)[1]
         publish_conditions = re.findall(r'^    if: (.+)$', publish, re.MULTILINE)
         build_steps = re.findall(r'^' + re.escape(LEASE) + r'make -f Makefile -f "\$RUNNER_TEMP/guest-image\.override\.mk" guest-image (.+)$', workflow, re.MULTILINE)

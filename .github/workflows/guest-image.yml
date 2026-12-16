@@ -168,6 +168,7 @@ jobs:
     needs: guest-image
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: [arc-next-git-gui]
+    timeout-minutes: 30
     outputs:
       pins: ${{ steps.release.outputs.pins }}
       digest_pins: ${{ steps.release.outputs.digest_pins }}

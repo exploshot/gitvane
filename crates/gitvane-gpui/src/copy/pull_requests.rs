@@ -159,6 +159,12 @@ pub const SAVED_LOAD_FAILED: &str = "Could not load saved filters and views";
 pub const SAVED_SAVE_FAILED: &str = "Could not save";
 pub const SAVED_DELETE_FAILED: &str = "Could not delete";
 pub const SAVED_PREVIEW_FAILED: &str = "Could not count matching pull requests";
+pub const SAVED_VIEW_UNRENDERABLE: &str = "A saved view cannot be shown";
+
+pub fn saved_view_unrenderable(name: &str) -> String {
+    format!("The saved view \"{name}\" cannot be written as a query")
+}
+
 pub const SAVED_INVALID: &str = "The query is not valid";
 pub const SAVED_RAW_HELP: &str = "Edit the complete saved view query.";
 pub const SAVED_INVALID_CLAUSE: &str = "This condition is not supported.";

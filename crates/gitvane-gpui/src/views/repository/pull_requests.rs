@@ -497,7 +497,15 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, move |view, outcome, cx| {
             if view.repository_pull_requests.admits(generation) {
                 match outcome {
-                    Ok(loaded) => view.repository_pull_requests.apply_account_views(loaded),
+                    Ok(loaded) => {
+                        for refusal in view.repository_pull_requests.apply_account_views(loaded) {
+                            view.report_operation_error(
+                                copy::SAVED_VIEW_UNRENDERABLE,
+                                &refusal,
+                                cx,
+                            );
+                        }
+                    }
                     Err(error) => view.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx),
                 }
             }

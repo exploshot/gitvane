@@ -859,7 +859,7 @@ impl RepositoryPullRequestsModel {
         Some((self.gate.current(), repository.connection_id.clone()))
     }
 
-    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) {
+    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Vec<Error> {
         let repository_id = match &self.body {
             Some(RepositoryPullRequestsBody::Linked(view)) => {
                 view.rows.first().map(|row| row.facts.repository_id.as_str())
@@ -870,8 +870,9 @@ impl RepositoryPullRequestsModel {
             .repository
             .as_ref()
             .map(|repository| OpenRepository { full_path: &repository.full_path, repository_id });
-        self.views.apply(loaded, open.as_ref());
+        let refusals = self.views.apply(loaded, open.as_ref());
         self.refresh_counts();
+        refusals
     }
 
     pub fn generation(&self) -> u64 {

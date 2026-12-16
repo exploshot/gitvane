@@ -1073,7 +1073,7 @@ fn appendable(name: &str, value: &str) -> bool {
         && format!("{name}{KEY_SEPARATOR}{}", quoted(value)).chars().count() <= MAX_TOKEN_CHARS
 }
 
-fn append_token(input: &str, name: &str, value: &str) -> Result<String, FacetRefusal> {
+fn append_token(input: &str, name: &str, value: &str) -> std::result::Result<String, FacetRefusal> {
     let head = input.trim_end();
     let separator = if head.is_empty() { "" } else { TEXT_SEPARATOR };
     let token = format!("{name}{KEY_SEPARATOR}{}", quoted(value));
@@ -1247,7 +1247,7 @@ impl PrListQuery {
         input: &str,
         option: FacetKey,
         value: &str,
-    ) -> Result<String, FacetRefusal> {
+    ) -> std::result::Result<String, FacetRefusal> {
         let mut applied = input.to_owned();
         if option.key == TermKey::Sort {
             let sorts = self.terms.iter().filter(|term| term.key == option.key && !term.negated);

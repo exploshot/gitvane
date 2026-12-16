@@ -1,4 +1,4 @@
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::pr_query::{PrQuery, repository_matches_pattern};
 use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewInput};
 
@@ -124,21 +124,31 @@ impl PrSavedViews {
         Ok((account_id, SavedPrViewInput { id: None, name, filter, sort_order }))
     }
 
-    pub fn apply(&mut self, loaded: Option<AccountViews>, open: Option<&OpenRepository>) {
+    pub fn apply(
+        &mut self,
+        loaded: Option<AccountViews>,
+        open: Option<&OpenRepository>,
+    ) -> Vec<Error> {
         let (account_id, views, last_sort_order) = match loaded {
             Some(account) => (Some(account.account_id), account.views, account.last_sort_order),
             None => (None, Vec::new(), None),
         };
         self.last_sort_order = last_sort_order;
-        self.custom = views
-            .into_iter()
-            .filter_map(|view| {
-                let query = render_in(&view.filter, open?)?;
-                Some(CustomView { id: view.id, name: view.name, query })
-            })
-            .collect();
+        let mut refusals = Vec::new();
+        self.custom = Vec::new();
+        for view in views {
+            let Some(open) = open else { continue };
+            match render_in(&view.filter, open, &view.name) {
+                Ok(Some(query)) => {
+                    self.custom.push(CustomView { id: view.id, name: view.name, query });
+                }
+                Ok(None) => {}
+                Err(refusal) => refusals.push(refusal),
+            }
+        }
         self.account_id = account_id;
         self.counts.clear();
+        refusals
     }
 
     pub fn chips(
@@ -270,10 +280,12 @@ fn resolve(query: &PrQuery, open: &OpenRepository) -> Presence {
     }
 }
 
-fn render_in(query: &PrQuery, open: &OpenRepository) -> Option<String> {
+fn render_in(query: &PrQuery, open: &OpenRepository, name: &str) -> Result<Option<String>> {
     match resolve(query, open) {
-        Presence::Never => None,
-        Presence::Always => Some(String::new()),
-        Presence::Query(resolved) => render(&resolved),
+        Presence::Never => Ok(None),
+        Presence::Always => Ok(Some(String::new())),
+        Presence::Query(resolved) => {
+            render(&resolved).map(Some).ok_or_else(|| invalid(&copy::saved_view_unrenderable(name)))
+        }
     }
 }

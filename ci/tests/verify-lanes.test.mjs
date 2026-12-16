@@ -13,8 +13,8 @@ test('the production lane list starts Cargo work before other lanes', () => {
   assert.equal(CARGO_LANE_NAMES.size, 7)
   assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'gitCredentialAttributes', 'licenseAudit', 'productionCheck'])
   assert.equal(VERIFY_LANE_NAMES[0], 'rust')
-  assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
-  assert.equal(VERIFY_LANE_NAMES[2], 'muslDaemonTests')
+  assert.equal(VERIFY_LANE_NAMES[1], 'muslDaemonTests')
+  assert.equal(VERIFY_LANE_NAMES[2], 'muslClippy')
   assert.equal(VERIFY_LANE_NAMES[3], 'gitCredentialAttributes')
 })
 

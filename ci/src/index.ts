@@ -119,7 +119,8 @@ const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const RUST_TEST_SHARDS = 4
-const MAX_CONCURRENT_TEST_SHARDS = 2
+const MAX_CONCURRENT_TEST_SHARDS = 4
+const SHARD_TEST_THREAD_JOB_FACTOR = 2
 const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_HOME = `/home/${RUST_TEST_USER}`
 const RUST_TEST_GIT_NAME = 'Rust test runner'
@@ -193,6 +194,10 @@ const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
 const DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
 const GUEST_PINS_RELEASE_LTO_VARIABLE = 'CARGO_PROFILE_RELEASE_LTO'
 const GUEST_PINS_RELEASE_LTO = 'off'
+const GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE = 'CARGO_PROFILE_RELEASE_OPT_LEVEL'
+const GUEST_PINS_RELEASE_OPT_LEVEL = '0'
+const GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE = 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS'
+const GUEST_PINS_RELEASE_CODEGEN_UNITS = '256'
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
 const MACOS_RELEASE_LTO = 'thin'
 const MACOS_RELEASE_CODEGEN_UNITS = '16'
@@ -1021,7 +1026,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const frozen = prepared.withoutMount(CARGO_TARGET_PATH)
       .withDirectory(CARGO_TARGET_PATH, prepared.directory(`${SHARDED_TEST_COPY_ROOT}/${inventory.mode}`))
       .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])
-    const shardContainers = Array.from({ length: count }, (_, index) => frozen.withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs, concurrentShards)))
+    const shardContainers = Array.from({ length: count }, (_, index) => frozen.withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs * SHARD_TEST_THREAD_JOB_FACTOR, concurrentShards)))
       .withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]))
     const output = await verifyLanes(shardContainers.map((shard, index) => ({
       name: `shard-${index}`,
@@ -1403,8 +1408,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-      .withExec(CLIPPY_ALL_TARGETS)
-      .withExec(CLIPPY_PRODUCTION_TARGETS)
+    if (!tests) rust = rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS)
     let acceptanceBase: Container | undefined
     let rustTestShards: Container | undefined
 
@@ -1416,12 +1420,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
       rustTestShards = rust
     }
+    const clippyLane = (): Promise<string> => rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS).stdout()
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
-        .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])
+        .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'gitvane-daemon', '--bin', 'gitvane-daemon'])
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
-        .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'gitvane-daemon', '--bin', 'gitvane-daemon'])
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/gitvane-daemon`, '/e2e-output/gitvane-daemon'])
         .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
@@ -1431,22 +1435,30 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const preparedShards = rustTestShards
       const acceptance = acceptanceBase
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
-      return verifyLanes([
-        ...(preparedShards === undefined ? [] : [{ name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs) }]),
+      const volumeLanes = [
+        ...(preparedShards === undefined ? [] : [{ name: 'clippy', run: clippyLane }]),
         { name: 'workspace', run: () => workspaceRust().stdout() },
         ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: async () => {
           const releaseJobs = await this.probedReleaseCargoJobs(source)
           return acceptance
             .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/dev_guest_image_pins.txt')
-            .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
+            .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
             .withEnvVariable('CARGO_BUILD_JOBS', String(releaseJobs))
             .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/missing-dev-pins.txt')
             .withEnvVariable(GUEST_PINS_RELEASE_LTO_VARIABLE, GUEST_PINS_RELEASE_LTO)
+            .withEnvVariable(GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE, GUEST_PINS_RELEASE_OPT_LEVEL)
+            .withEnvVariable(GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE, GUEST_PINS_RELEASE_CODEGEN_UNITS)
             .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
             .stdout()
         } }]),
         ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() }]),
-      ], { maxConcurrent: 1, reportAll: true, timeoutMs })
+      ]
+      const volumeChain = (): Promise<string> => verifyLanes(volumeLanes, { maxConcurrent: 1, reportAll: true, timeoutMs })
+      if (preparedShards === undefined) return volumeChain()
+      return verifyLanes([
+        { name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs) },
+        { name: 'volume', run: volumeChain },
+      ], { maxConcurrent: 2, reportAll: true, timeoutMs })
     }
 
     const ciToolTests = (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)

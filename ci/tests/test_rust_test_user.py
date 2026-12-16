@@ -53,7 +53,9 @@ class RustTestUserTests(unittest.TestCase):
         self.assertNotIn('UNPRIVILEGED_WORKSPACE_TEST_ARGS', source)
         workspace_invocations = re.findall(r"\.withExec\(\[\.\.\.CARGO_SNAPSHOT, 'test', [^\n]*'--workspace'[^\n]*", source)
         self.assertGreaterEqual(len(workspace_invocations), 2)
-        self.assertTrue(all("'--doc'" in invocation for invocation in workspace_invocations))
+        guest_pins = "'--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'"
+        self.assertTrue(all("'--doc'" in invocation or guest_pins in invocation for invocation in workspace_invocations))
+        self.assertEqual(sum(guest_pins in invocation for invocation in workspace_invocations), 1)
 
     def test_serial_budget_phase_follows_shards_and_accounts_population(self):
         source = CI_SOURCE.read_text()

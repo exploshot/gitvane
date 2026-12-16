@@ -4,10 +4,6 @@ import sys
 import unittest
 from pathlib import Path
 
-INPUTS = (
-    'tools/ci/verify_guest_release_index.py',
-)
-
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))

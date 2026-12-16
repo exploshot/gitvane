@@ -11,12 +11,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-INPUTS = (
-    'ci/src/index.ts',
-    'ci/src/sharded_cargo_paths.json',
-    'tools/ci/sharded_cargo_tests.py',
-)
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'sharded_cargo_tests.py'
 sys.path.insert(0, str(SCRIPT.parent))

@@ -3,16 +3,6 @@ import re
 import unittest
 from pathlib import Path
 
-INPUTS = (
-    'crates/agents/src/microvm/linux.rs',
-    'crates/agents/src/microvm/preview.rs',
-    'crates/cli/src/commands/preview.rs',
-    'crates/git-engine/src/agent_worktrees.rs',
-    'crates/gitvane-core/src/agent_run_setup.rs',
-    'crates/workspace-runtime/src/agent_run_microvm.rs',
-    'packaging/linux/apparmor/gitvane',
-)
-
 
 ROOT = Path(__file__).resolve().parents[3]
 PROFILE = ROOT / 'packaging/linux/apparmor/gitvane'

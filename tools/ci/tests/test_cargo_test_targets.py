@@ -3,10 +3,6 @@ import sys
 import unittest
 from unittest import mock
 
-INPUTS = (
-    'tools/ci/**',
-)
-
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 import cargo_test_targets

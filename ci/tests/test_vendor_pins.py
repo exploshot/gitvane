@@ -5,13 +5,6 @@ import tarfile
 import tempfile
 import unittest
 
-INPUTS = (
-    'Cargo.toml',
-    'ci/src/**',
-    'tools/ci/vendor_pins.py',
-    'vendor/**',
-)
-
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('vendor_pins', ROOT / 'tools/ci/vendor_pins.py')
 pins = importlib.util.module_from_spec(SPEC)

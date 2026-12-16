@@ -6,11 +6,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-INPUTS = (
-    'ci/src/verify-lanes.ts',
-    'tools/ci/gate.py',
-)
-
 SPEC = importlib.util.spec_from_file_location('gate', Path(__file__).resolve().parents[1] / 'gate.py')
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)

@@ -13,15 +13,6 @@ import time
 import unittest
 from process_bounds import PROCESS_START_SECONDS
 
-INPUTS = (
-    'crates/agents/src/microvm/session/**',
-    'nix/agent-guest-image.nix',
-    'nix/guest-mcp-channel.h',
-    'nix/guest-profile-control.h',
-    'nix/guest-sha256.h',
-    'nix/guest-task-service.c',
-)
-
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'

@@ -17,16 +17,6 @@ from types import SimpleNamespace
 from gate_lock_probe import gate_lock_run
 from process_bounds import PROCESS_START_SECONDS, ceiling, outlasting
 
-INPUTS = (
-    'Makefile',
-    'ci/**',
-    'crates/providers/graphql/octokit/**',
-    'nix/**',
-    'tools/ci/gate.py',
-    'tools/ci/gate_summary.py',
-    'tools/ci/read_dagger_var.py',
-)
-
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
 CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',

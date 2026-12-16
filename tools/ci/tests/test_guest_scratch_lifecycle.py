@@ -1,12 +1,6 @@
 import unittest
 from pathlib import Path
 
-INPUTS = (
-    'crates/agents/tests/agents/overlay.rs',
-    'crates/agents/tests/agents/share.rs',
-    'tools/benchmarks/microvm/live_guest.rs',
-)
-
 
 ROOT = Path(__file__).resolve().parents[3]
 OVERLAY = ROOT / 'crates/agents/tests/agents/overlay.rs'

@@ -2,14 +2,6 @@ from pathlib import Path
 import re
 import unittest
 
-INPUTS = (
-    'Cargo.toml',
-    'Makefile',
-    'ci/src/index.ts',
-    'ci/src/verify-lane-names.ts',
-    'crates/agents/src/microvm/mod.rs',
-)
-
 
 ROOT = Path(__file__).resolve().parents[3]
 MAKEFILE = ROOT / 'Makefile'

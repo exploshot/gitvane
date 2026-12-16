@@ -6,11 +6,6 @@ import textwrap
 import unittest
 from pathlib import Path
 
-INPUTS = (
-    'ci/**',
-    'tools/ci/parallel_unittest.py',
-)
-
 SCRIPT = Path(__file__).resolve().parents[1] / 'parallel_unittest.py'
 INDEX = Path(__file__).resolve().parents[3] / 'ci' / 'src' / 'index.ts'
 JOBS = '4'
@@ -135,8 +130,19 @@ class ParallelUnittestTests(unittest.TestCase):
         self.assertIn('--jobs must be positive', completed.stderr)
 
 
-def declaring(inputs):
-    return PASSING.replace('@unittest.skip(\'fixture\')\n    def test_skipped(self):\n        pass\n', '') + f'\nINPUTS = {inputs!r}\n'
+def reading(*paths, extra=()):
+    reads = ''.join(f'\n        Path({path!r}).exists()' for path in paths) or '\n        pass'
+    declared = f'\nINPUTS = {tuple(extra)!r}\n' if extra else ''
+    return f'''
+import unittest
+from pathlib import Path
+{declared}
+class Case(unittest.TestCase):
+    def test_one(self):{reads}
+
+    def test_two(self):
+        pass
+'''
 
 
 class SelectionTests(unittest.TestCase):
@@ -145,8 +151,11 @@ class SelectionTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         (self.root / 'tests').mkdir()
-        self.write('test_first.py', declaring(('src/first.py',)))
-        self.write('test_second.py', declaring(('src/second/**',)))
+        for path in ('src/first.py', 'src/second/deep/file.rs', 'other.txt', 'unrelated.txt'):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text('x')
+        self.write('test_first.py', reading('src/first.py'))
+        self.write('test_second.py', reading('src/second'))
 
     def write(self, name, body):
         (self.root / 'tests' / name).write_text(textwrap.dedent(body))
@@ -162,29 +171,52 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         return int(SUMMARY.search(completed.stdout).group(2))
 
-    def test_selects_only_the_module_whose_inputs_changed(self):
+    def test_selects_only_the_module_whose_derived_inputs_changed(self):
         self.assertEqual(self.discovered(self.run_changed('src/first.py')), 2)
         self.assertEqual(self.discovered(self.run_changed('src/second/deep/file.rs')), 2)
-        self.assertEqual(self.discovered(self.run_changed('src/first.py', 'src/second/x')), 4)
+        self.assertEqual(self.discovered(self.run_changed('src/first.py', 'src/second/deep/file.rs')), 4)
 
     def test_a_changed_test_module_selects_itself(self):
         self.assertEqual(self.discovered(self.run_changed('tests/test_second.py')), 2)
+
+    def test_declared_inputs_extend_the_derived_ones(self):
+        self.write('test_extra.py', reading('src/first.py', extra=('other.txt',)))
+        self.assertEqual(self.discovered(self.run_changed('other.txt')), 2)
+        self.assertEqual(self.discovered(self.run_changed('src/first.py')), 4)
 
     def test_no_changed_paths_runs_everything(self):
         self.assertEqual(self.discovered(self.run_changed()), 4)
 
     def test_paths_outside_every_input_fail_closed_to_everything(self):
-        self.assertEqual(self.discovered(self.run_changed('unrelated/file.txt')), 4)
+        self.assertEqual(self.discovered(self.run_changed('unrelated.txt')), 4)
 
-    def test_runner_index_and_helper_changes_run_everything(self):
+    def test_runner_deriver_index_and_helper_changes_run_everything(self):
         self.write('helper.py', 'VALUE = 1\n')
-        for path in ('tools/ci/parallel_unittest.py', 'ci/src/index.ts', 'tests/helper.py'):
+        for path in ('tools/ci/parallel_unittest.py', 'tools/ci/declared_inputs.py', 'ci/src/index.ts', 'tests/helper.py'):
             with self.subTest(path=path):
                 self.assertEqual(self.discovered(self.run_changed('src/first.py', path)), 4)
 
-    def test_a_module_without_inputs_runs_everything(self):
-        self.write('test_undeclared.py', PASSING.replace("    @unittest.skip('fixture')\n    def test_skipped(self):\n        pass\n", ''))
-        self.assertEqual(self.discovered(self.run_changed('src/first.py')), 6)
+    def test_a_module_deriving_no_inputs_always_runs(self):
+        self.write('test_blind.py', reading())
+        self.assertEqual(self.discovered(self.run_changed('src/first.py')), 4)
+
+    def test_a_module_whose_derivation_raises_always_runs(self):
+        self.write('test_broken.py', reading('src/first.py') + '\nINPUTS = 1\n')
+        self.assertEqual(self.discovered(self.run_changed('src/second/deep/file.rs')), 4)
+
+
+class ChangedPathsWiringTests(unittest.TestCase):
+    def test_only_verify_fast_passes_the_changed_paths(self):
+        make = (INDEX.parents[2] / 'Makefile').read_text()
+        fast = make.split('\nverify-fast:', 1)[1].split('\nverify:', 1)[0]
+        full = make.split('\nverify:', 1)[1].split('\n.PHONY', 1)[0]
+        self.assertIn('--changed-paths=', fast)
+        self.assertNotIn('--changed-paths', full)
+
+    def test_both_python_test_lanes_receive_the_changed_paths(self):
+        source = INDEX.read_text()
+        self.assertEqual(source.count("'--changed-paths', CHANGED_PATHS_FILE"), 2)
+        self.assertIn('this.ciTests(source, runId, sizing.cargoJobs, changedPaths)', source)
 
 
 class RustLaneWiringTests(unittest.TestCase):
@@ -193,9 +225,9 @@ class RustLaneWiringTests(unittest.TestCase):
 
     def test_ci_tool_tests_run_in_parallel_beside_cargo(self):
         self.assertIn("const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'", self.source)
-        self.assertRegex(self.source, r"const ciToolTests = [^\n]*\n\s*\.withExec\(\['python3', "
+        self.assertRegex(self.source, r"const ciToolTests = [^\n]*\n\s*\.withNewFile\(CHANGED_PATHS_FILE, changedPaths\)\n\s*\.withExec\(\['python3', "
                                       r"PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, "
-                                      r"'--jobs', String\(sizing\.cargoJobs\)\]\)")
+                                      r"'--jobs', String\(sizing\.cargoJobs\), '--changed-paths', CHANGED_PATHS_FILE\]\)")
         lanes = re.search(r'const rustSubLanes = \[(.*?)\n\s*\]', self.source, re.S)
         self.assertIsNotNone(lanes)
         names = re.findall(r"name: '(\w+)'", lanes.group(1))

@@ -3,12 +3,6 @@ from pathlib import Path
 
 import yaml
 
-INPUTS = (
-    '.github/**',
-    'tools/ci/publish_guest_image_dev.py',
-    'tools/ci/pull_guest_image_dev.py',
-)
-
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / '.github' / 'workflows' / 'guest-image.yml'

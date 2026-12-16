@@ -9,25 +9,6 @@ import tempfile
 import tomllib
 import unittest
 
-INPUTS = (
-    'Cargo.lock',
-    'Cargo.toml',
-    'ci/src/index.ts',
-    'crates/agent-mcp/**',
-    'crates/agents/Cargo.toml',
-    'crates/agents/tests/**',
-    'crates/cli/**',
-    'crates/daemon-binding/tests/worker_binding.rs',
-    'crates/git-engine/**',
-    'crates/gitvane-core/tests/**',
-    'crates/providers/**',
-    'crates/shared-types/**',
-    'crates/store/**',
-    'crates/workspace-runtime/**',
-    'tools/ci/lane_population.py',
-    'tools/ci/repin.py',
-)
-
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {

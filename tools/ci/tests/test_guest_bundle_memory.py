@@ -4,8 +4,6 @@ from pathlib import Path
 
 from guest_bundle_memory import memory_snapshot, task_group
 
-INPUTS = ()
-
 
 PAGE_BYTES = 4096
 CURRENT_BYTES = 3 * PAGE_BYTES

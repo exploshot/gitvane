@@ -9,11 +9,6 @@ import unittest
 
 from gate_lock_probe import gate_lock_run
 
-INPUTS = (
-    'Makefile',
-    'tools/ci/**',
-)
-
 
 ROOT = Path(__file__).resolve().parents[3]
 GUARDED_GIT_SECONDS = 'GIT_SECONDS = 5'

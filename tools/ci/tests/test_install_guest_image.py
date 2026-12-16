@@ -9,12 +9,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-INPUTS = (
-    'crates/**',
-    'tools/ci/guest_image_pins.py',
-    'tools/ci/install_guest_image.py',
-)
-
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'install_guest_image.py'
 SPEC = importlib.util.spec_from_file_location('install_guest_image', MODULE_PATH)

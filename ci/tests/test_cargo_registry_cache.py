@@ -9,11 +9,6 @@ import sys
 import tempfile
 import unittest
 
-INPUTS = (
-    'ci/src/index.ts',
-    'tools/ci/typescript_tokens.py',
-)
-
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'ci/src/index.ts'
@@ -274,7 +269,7 @@ class CargoRegistryCache(unittest.TestCase):
                 else:
                     self.assertEqual(len(calls), 1, name)
                     if name == 'verify':
-                        parameters = [*parameters[:-3], 'lane', 'timeoutMs']
+                        parameters = [*parameters[:-4], 'lane', 'timeoutMs', 'changedPaths']
                     self.assertEqual([value.strip() for value in calls[0].split(',')], parameters, name)
         self.assertEqual(methods['cargoLock'].count('this.fetchCargoRegistry('), 0)
         self.assertIn('return this.cargoLockBody(source)', methods['cargoLock'])

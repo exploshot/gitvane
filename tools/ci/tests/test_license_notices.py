@@ -3,12 +3,6 @@ from pathlib import Path
 import tempfile
 import unittest
 
-INPUTS = (
-    'Cargo.lock',
-    'THIRD_PARTY_NOTICES.txt',
-    'tools/ci/license_inventory.py',
-)
-
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location('license_inventory', ROOT / 'tools/ci/license_inventory.py')

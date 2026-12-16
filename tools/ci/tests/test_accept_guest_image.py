@@ -11,10 +11,6 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-INPUTS = (
-    'tools/ci/accept_guest_image.py',
-)
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'accept_guest_image.py'
 SPEC = importlib.util.spec_from_file_location('accept_guest_image', SCRIPT)

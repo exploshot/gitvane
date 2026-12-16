@@ -6,10 +6,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-INPUTS = (
-    'tools/ci/validate_guest_image.py',
-)
-
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'validate_guest_image.py'
 SPEC = importlib.util.spec_from_file_location('validate_guest_image', MODULE_PATH)

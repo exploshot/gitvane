@@ -3,13 +3,6 @@ import subprocess
 import unittest
 from pathlib import Path
 
-INPUTS = (
-    'Makefile',
-    'ci/src/index.ts',
-    'flake.nix',
-    'nix/gitvane-gpui.nix',
-)
-
 
 
 ROOT = Path(__file__).resolve().parents[3]

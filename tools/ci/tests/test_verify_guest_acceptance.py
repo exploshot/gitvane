@@ -5,10 +5,6 @@ from pathlib import Path
 import tempfile
 import unittest
 
-INPUTS = (
-    'tools/ci/verify_guest_acceptance.py',
-)
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'verify_guest_acceptance.py'
 SPEC = importlib.util.spec_from_file_location('verify_guest_acceptance', SCRIPT)

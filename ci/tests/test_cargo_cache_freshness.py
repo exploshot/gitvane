@@ -9,14 +9,6 @@ import sys
 import tempfile
 import unittest
 
-INPUTS = (
-    'Cargo.toml',
-    'ci/src/index.ts',
-    'crates/**',
-    'tools/ci/cargo_cache_freshness.py',
-    'tools/ci/cargo_snapshot.py',
-)
-
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tools/ci/cargo_cache_freshness.py'

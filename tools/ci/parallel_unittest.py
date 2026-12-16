@@ -12,10 +12,12 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import declared_inputs
+
 RESULT_FIELDS = ('run', 'failures', 'errors', 'skipped', 'unexpected_successes')
 CLASS_FIXTURES = ('setUpClass', 'tearDownClass')
 MODULE_FIXTURES = ('setUpModule', 'tearDownModule')
-RUN_ALL_PATHS = ('tools/ci/parallel_unittest.py', 'ci/src/index.ts')
+RUN_ALL_PATHS = ('tools/ci/parallel_unittest.py', 'tools/ci/declared_inputs.py', 'ci/src/index.ts')
 
 
 def flatten(suite):
@@ -40,20 +42,27 @@ def module_path(module):
     return Path(sys.modules[module].__file__).resolve().relative_to(Path.cwd()).as_posix()
 
 
+def module_inputs(module):
+    path = Path(sys.modules[module].__file__).resolve()
+    try:
+        return declared_inputs.inputs(Path.cwd(), path, getattr(sys.modules[module], 'INPUTS', ()))
+    except (OSError, SyntaxError, TypeError, ValueError):
+        return set()
+
+
+def affected(module, changed):
+    inputs = module_inputs(module)
+    return not inputs or module_path(module) in changed \
+        or any(fnmatch.fnmatchcase(path, glob) for path in changed for glob in inputs)
+
+
 def select(tests, start, changed):
-    modules = sorted({type(test).__module__ for test in tests})
     helpers = {path.relative_to(Path.cwd()).as_posix()
                for path in Path(start).resolve().glob('*.py') if not path.name.startswith('test_')}
-    inputs = {module: getattr(sys.modules[module], 'INPUTS', None) for module in modules}
-    if not changed or any(path in RUN_ALL_PATHS or path in helpers for path in changed) \
-            or any(declared is None for declared in inputs.values()):
+    if not changed or changed & (helpers | set(RUN_ALL_PATHS)):
         return tests
-    selected = {module for module, declared in inputs.items()
-                if module_path(module) in changed
-                or any(fnmatch.fnmatchcase(path, glob) for path in changed for glob in declared)}
-    if not selected:
-        return tests
-    return [test for test in tests if type(test).__module__ in selected]
+    selected = {module for module in {type(test).__module__ for test in tests} if affected(module, changed)}
+    return [test for test in tests if type(test).__module__ in selected] or tests
 
 
 def plan(start, pattern, changed):

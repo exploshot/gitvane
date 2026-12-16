@@ -8,10 +8,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-INPUTS = (
-    'tools/ci/**',
-)
-
 SCRIPT = Path(__file__).resolve().parents[1] / 'read_dagger_var.py'
 SPEC = importlib.util.spec_from_file_location('read_dagger_var', SCRIPT)
 reader = importlib.util.module_from_spec(SPEC)

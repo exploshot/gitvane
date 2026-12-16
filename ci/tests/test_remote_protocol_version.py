@@ -3,11 +3,6 @@ from pathlib import Path
 import re
 import unittest
 
-INPUTS = (
-    'ci/src/index.ts',
-    'crates/shared-types/src/remote_protocol.rs',
-)
-
 
 ROOT = Path(__file__).resolve().parents[2]
 

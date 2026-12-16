@@ -12,15 +12,6 @@ import unittest
 from make_fixture import fixture_gate_lock, initialize_fixture_repository, install_dagger_fixture
 from tools.ci import install_cli
 
-INPUTS = (
-    'Makefile',
-    'nix/**',
-    'tools/ci/gate.py',
-    'tools/ci/install_cli.py',
-    'tools/ci/read_dagger_var.py',
-    'tools/ci/read_guest_registry.py',
-)
-
 ROOT = Path(__file__).resolve().parents[2]
 
 

@@ -6,10 +6,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-INPUTS = (
-    'tools/ci/gate_summary.py',
-)
-
 SPEC = importlib.util.spec_from_file_location('gate_summary', Path(__file__).resolve().parents[1] / 'gate_summary.py')
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)

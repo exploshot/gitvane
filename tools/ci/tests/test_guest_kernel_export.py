@@ -7,14 +7,6 @@ import tempfile
 from textwrap import dedent
 import unittest
 
-INPUTS = (
-    'Makefile',
-    'ci/src/guest_image.ts',
-    'ci/src/index.ts',
-    'nix/agent-guest-image.nix',
-    'nix/verify-guest-kernel.py',
-)
-
 
 ROOT = Path(__file__).resolve().parents[3]
 IMAGE = ROOT / "nix/agent-guest-image.nix"

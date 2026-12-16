@@ -5,10 +5,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-INPUTS = (
-    'tools/ci/guest_image_pins.py',
-)
-
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'guest_image_pins.py'
 SPEC = importlib.util.spec_from_file_location('guest_image_pins', MODULE_PATH)

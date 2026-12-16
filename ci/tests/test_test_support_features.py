@@ -2,11 +2,6 @@ from pathlib import Path
 import tomllib
 import unittest
 
-INPUTS = (
-    'Cargo.toml',
-    'crates/**',
-)
-
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_SUPPORT_FEATURES = ('test-support', 'lease-test-support')

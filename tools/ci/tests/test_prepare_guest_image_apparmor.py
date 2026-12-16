@@ -3,10 +3,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-INPUTS = (
-    'tools/ci/prepare_guest_image_apparmor.py',
-)
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'prepare_guest_image_apparmor.py'
 UNCONFINED_SHUTDOWN_RULE = 'signal (receive) set=(term, int) peer=unconfined,'

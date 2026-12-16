@@ -12,10 +12,6 @@ import unittest
 from unittest import mock
 from process_bounds import PROCESS_START_SECONDS, startup_proven_silence
 
-INPUTS = (
-    'tools/ci/gate.py',
-)
-
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
 SPEC = importlib.util.spec_from_file_location('gate_completion', SOURCE)

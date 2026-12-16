@@ -5,10 +5,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-INPUTS = (
-    'tools/ci/resource_observation.py',
-)
-
 SCRIPT = Path(__file__).resolve().parents[1] / 'resource_observation.py'
 SPEC = importlib.util.spec_from_file_location('resource_observation', SCRIPT)
 resource = importlib.util.module_from_spec(SPEC)

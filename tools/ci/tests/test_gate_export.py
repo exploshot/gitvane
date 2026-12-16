@@ -13,10 +13,6 @@ import unittest
 from unittest import mock
 from process_bounds import PROCESS_START_SECONDS
 
-INPUTS = (
-    'tools/ci/gate.py',
-)
-
 
 GATE = Path(__file__).resolve().parents[1] / 'gate.py'
 SPEC = importlib.util.spec_from_file_location('gate_export', GATE)

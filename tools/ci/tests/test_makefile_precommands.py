@@ -4,11 +4,6 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
-INPUTS = (
-    'Makefile',
-    'tools/ci/gate.py',
-)
-
 
 MAKEFILE = Path(__file__).resolve().parents[3] / 'Makefile'
 TARGET = re.compile(r'^([A-Za-z0-9_.-]+):(?!=)')

@@ -14,14 +14,6 @@ from unittest.mock import patch
 import ts_source
 from tools.ci import install_cli
 
-INPUTS = (
-    'Makefile',
-    'ci/src/index.ts',
-    'crates/cli/src/main.rs',
-    'crates/cli/src/release_lease.rs',
-    'tools/ci/install_cli.py',
-)
-
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / 'tools/ci/install_cli.py'

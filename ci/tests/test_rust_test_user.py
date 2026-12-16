@@ -3,16 +3,6 @@ from pathlib import Path
 import re
 import unittest
 
-INPUTS = (
-    'ci/src/index.ts',
-    'crates/cli/tests/stash.rs',
-    'crates/git-engine/tests/ssh_transport.rs',
-    'crates/git-engine/tests/stashes.rs',
-    'crates/store/tests/sql_permissions.rs',
-    'tools/ci/rust_test_runner.py',
-    'tools/ci/sharded_cargo_tests.py',
-)
-
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_SOURCE = ROOT / 'ci/src/index.ts'

@@ -4,11 +4,6 @@ from pathlib import Path
 
 from ts_source import method_body
 
-INPUTS = (
-    'Makefile',
-    'ci/src/index.ts',
-)
-
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_DAEMON_BUILDERS = {'daemonBuild', 'daemonMacosBuild'}

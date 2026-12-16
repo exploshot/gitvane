@@ -9,10 +9,6 @@ from threading import Thread
 import unittest
 from urllib.parse import parse_qs, urlparse
 
-INPUTS = (
-    'tools/ci/macos_sdk_artifact.py',
-)
-
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'macos_sdk_artifact.py'

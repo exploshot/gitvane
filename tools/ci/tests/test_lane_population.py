@@ -11,13 +11,6 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-INPUTS = (
-    'Cargo.toml',
-    'crates/**',
-    'tools/ci/lane_population.py',
-    'tools/ci/repin.py',
-)
-
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'lane_population.py'
 SPEC = importlib.util.spec_from_file_location('lane_population', MODULE_PATH)

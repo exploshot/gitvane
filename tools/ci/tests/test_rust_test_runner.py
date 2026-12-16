@@ -10,12 +10,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-INPUTS = (
-    'tools/ci/rust_test_runner.py',
-    'tools/ci/sharded_cargo_tests.py',
-    'tools/ci/soak.py',
-)
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'rust_test_runner.py'
 sys.path.insert(0, str(SCRIPT.parent))

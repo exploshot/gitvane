@@ -1,10 +1,6 @@
 import unittest
 from pathlib import Path
 
-INPUTS = (
-    'nix/guest-task-service.c',
-)
-
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'

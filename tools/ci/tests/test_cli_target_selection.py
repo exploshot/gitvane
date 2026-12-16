@@ -16,7 +16,7 @@ class CliTargetSelectionTests(unittest.TestCase):
             root = Path(temporary)
             shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
             (root / 'tools/ci').mkdir(parents=True)
-            for name in ('gate.py', 'read_dagger_var.py'):
+            for name in ('gate.py',):
                 shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
             binary = root / 'bin'
             binary.mkdir()

@@ -12,6 +12,15 @@ from unittest.mock import MagicMock, patch
 
 from make_fixture import fixture_gate_lock, initialize_fixture_repository, install_dagger_fixture
 
+INPUTS = (
+    'Cargo.toml',
+    'Makefile',
+    'nix/**',
+    'tools/ci/daemon_bundle.py',
+    'tools/ci/gate.py',
+    'tools/ci/read_dagger_var.py',
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('daemon_bundle', ROOT / 'tools/ci/daemon_bundle.py')
 bundle = importlib.util.module_from_spec(SPEC)

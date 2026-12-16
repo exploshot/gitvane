@@ -3,6 +3,11 @@ import re
 import tomllib
 import unittest
 
+INPUTS = (
+    'ci/src/index.ts',
+    'rust-toolchain.toml',
+)
+
 
 SOURCE = Path(__file__).resolve().parents[1] / 'src/index.ts'
 

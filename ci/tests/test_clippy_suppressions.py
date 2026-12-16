@@ -2,6 +2,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
+INPUTS = (
+    'ci/src/**',
+    'crates/**',
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 

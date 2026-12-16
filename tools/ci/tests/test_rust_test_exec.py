@@ -12,6 +12,12 @@ import unittest
 from contextlib import redirect_stderr
 from unittest import mock
 
+INPUTS = (
+    'ci/src/index.ts',
+    'tools/ci/rust_test_exec.py',
+    'tools/ci/rust_test_runner.py',
+)
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'rust_test_exec.py'
 SPEC = importlib.util.spec_from_file_location('rust_test_exec', SCRIPT)

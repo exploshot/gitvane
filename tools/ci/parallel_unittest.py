@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import fnmatch
 import json
 import os
 import subprocess
@@ -14,6 +15,7 @@ from pathlib import Path
 RESULT_FIELDS = ('run', 'failures', 'errors', 'skipped', 'unexpected_successes')
 CLASS_FIXTURES = ('setUpClass', 'tearDownClass')
 MODULE_FIXTURES = ('setUpModule', 'tearDownModule')
+RUN_ALL_PATHS = ('tools/ci/parallel_unittest.py', 'ci/src/index.ts')
 
 
 def flatten(suite):
@@ -34,11 +36,32 @@ def unit_key(test):
     return test.id()
 
 
-def plan(start, pattern):
+def module_path(module):
+    return Path(sys.modules[module].__file__).resolve().relative_to(Path.cwd()).as_posix()
+
+
+def select(tests, start, changed):
+    modules = sorted({type(test).__module__ for test in tests})
+    helpers = {path.relative_to(Path.cwd()).as_posix()
+               for path in Path(start).resolve().glob('*.py') if not path.name.startswith('test_')}
+    inputs = {module: getattr(sys.modules[module], 'INPUTS', None) for module in modules}
+    if not changed or any(path in RUN_ALL_PATHS or path in helpers for path in changed) \
+            or any(declared is None for declared in inputs.values()):
+        return tests
+    selected = {module for module, declared in inputs.items()
+                if module_path(module) in changed
+                or any(fnmatch.fnmatchcase(path, glob) for path in changed for glob in declared)}
+    if not selected:
+        return tests
+    return [test for test in tests if type(test).__module__ in selected]
+
+
+def plan(start, pattern, changed):
     loader = unittest.TestLoader()
     tests = list(flatten(loader.discover(start, pattern=pattern)))
     if loader.errors:
         raise SystemExit('\n'.join(['parallel unittest: discovery failed', *loader.errors]))
+    tests = select(tests, start, changed)
     if not tests:
         raise SystemExit(f'parallel unittest: no tests discovered under {start}')
     units = defaultdict(list)
@@ -60,9 +83,9 @@ def run_unit(start, names):
     return names, completed, elapsed, result
 
 
-def run(start, pattern, jobs, fail_on_skip):
+def run(start, pattern, jobs, fail_on_skip, changed):
     started = time.monotonic()
-    discovered, units = plan(start, pattern)
+    discovered, units = plan(start, pattern, changed)
     totals = dict.fromkeys(RESULT_FIELDS, 0)
     module_elapsed = defaultdict(float)
     failed = []
@@ -111,6 +134,7 @@ def main():
     discover.add_argument('--pattern', default='test*.py')
     discover.add_argument('--jobs', type=int, required=True)
     discover.add_argument('--fail-on-skip', action='store_true')
+    discover.add_argument('--changed-paths')
     unit = commands.add_parser('unit')
     unit.add_argument('--start', required=True)
     unit.add_argument('--summary', required=True)
@@ -120,7 +144,8 @@ def main():
     if arguments.command == 'run':
         if arguments.jobs < 1:
             raise SystemExit('parallel unittest: --jobs must be positive')
-        return run(arguments.start, arguments.pattern, arguments.jobs, arguments.fail_on_skip)
+        changed = set(Path(arguments.changed_paths).read_text().split()) if arguments.changed_paths else set()
+        return run(arguments.start, arguments.pattern, arguments.jobs, arguments.fail_on_skip, changed)
     return run_names(arguments.start, arguments.summary, arguments.names)
 
 

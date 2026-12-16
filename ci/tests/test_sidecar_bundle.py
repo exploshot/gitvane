@@ -2,6 +2,15 @@ import re
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    'ci/src/index.ts',
+    'ci/src/sidecar_bundle.ts',
+    'flake.nix',
+    'nix/agent-sidecars.nix',
+    'packaging/linux/apparmor/gitvane',
+    'packaging/linux/apparmor/postinst',
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 FLAKE = ROOT / 'flake.nix'

@@ -13,6 +13,12 @@ from enum import IntEnum
 from pathlib import Path
 from process_bounds import PROCESS_START_SECONDS
 
+INPUTS = (
+    'crates/agents/src/microvm/session/worker.rs',
+    'nix/guest-task-service.c',
+    'tools/ci/repin.py',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'

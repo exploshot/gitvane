@@ -12,6 +12,17 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
+INPUTS = (
+    'crates/agents/tests/agents/backend.rs',
+    'crates/agents/tests/agents/main.rs',
+    'crates/agents/tests/agents/overlay.rs',
+    'crates/agents/tests/agents/session.rs',
+    'crates/agents/tests/agents/share.rs',
+    'tools/benchmarks/microvm/run_live_tests.py',
+    'tools/ci/lane_population.py',
+    'tools/ci/repin.py',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 RUNNER = ROOT / 'tools/benchmarks/microvm/run_live_tests.py'

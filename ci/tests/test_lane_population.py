@@ -11,6 +11,21 @@ import unittest
 
 from ci.tests import ts_source
 
+INPUTS = (
+    '.claude/hooks/tests/**',
+    'Cargo.toml',
+    'Makefile',
+    'ci/src/index.ts',
+    'ci/src/verify-lane-names.ts',
+    'crates/cli/**',
+    'crates/daemon/**',
+    'crates/providers/remote/tests/daemon_artifact.rs',
+    'crates/shared-types/tests/daemon_artifact.rs',
+    'tools/ci/gate.py',
+    'tools/ci/lane_population.py',
+    'tools/e2e/tests/**',
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('lane_population', ROOT / 'tools/ci/lane_population.py')
 population = importlib.util.module_from_spec(SPEC)

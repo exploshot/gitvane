@@ -9,6 +9,14 @@ import unittest
 from pathlib import Path
 from process_bounds import PROCESS_START_SECONDS
 
+INPUTS = (
+    'Makefile',
+    'ci/**',
+    'flake.nix',
+    'nix/**',
+    'tools/ci/**',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 MAKEFILE = ROOT / 'Makefile'

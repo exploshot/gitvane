@@ -4,6 +4,10 @@ import unittest
 
 import yaml
 
+INPUTS = (
+    '.github/workflows/**',
+)
+
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / '.github/workflows'
 EXPECTED_WORKFLOWS = 3

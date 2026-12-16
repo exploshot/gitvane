@@ -3,6 +3,10 @@ import unittest
 
 import ts_source
 
+INPUTS = (
+    'ci/src/index.ts',
+)
+
 
 SOURCE = Path(__file__).resolve().parents[1] / 'src/index.ts'
 EXPECTED_GNU_TARGETS = ('X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU')

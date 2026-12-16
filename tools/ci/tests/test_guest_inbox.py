@@ -2,6 +2,18 @@ import json
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    'crates/agent-mcp/src/inbox.rs',
+    'crates/agents/src/microvm/protocol.rs',
+    'crates/agents/src/microvm/session/**',
+    'nix/agent-guest-image.nix',
+    'nix/guest-commands.json',
+    'nix/guest-inbox.h',
+    'nix/guest-mcp-channel.h',
+    'nix/guest-mcp-relay.c',
+    'nix/guest-task-service.c',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 DOORBELL_METHOD = 'notifications/tools/list_changed'

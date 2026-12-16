@@ -17,6 +17,10 @@ from pathlib import Path
 from unittest import mock
 from types import SimpleNamespace
 
+INPUTS = (
+    'nix/**',
+)
+
 
 MODULE_PATH = Path(__file__).resolve().parents[3] / 'nix' / 'guest-egress.py'
 SPEC = importlib.util.spec_from_file_location('guest_egress', MODULE_PATH)

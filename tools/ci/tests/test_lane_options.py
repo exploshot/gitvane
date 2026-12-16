@@ -7,6 +7,12 @@ import sys
 import unittest
 from unittest import mock
 
+INPUTS = (
+    'Makefile',
+    'ci/**',
+    'tools/ci/**',
+)
+
 ROOT = Path(__file__).resolve().parents[3]
 GATE_PATH = ROOT / 'tools/ci/gate.py'
 INDEX_PATH = ROOT / 'ci/src/index.ts'

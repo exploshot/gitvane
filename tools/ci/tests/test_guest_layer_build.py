@@ -9,6 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+INPUTS = (
+    'nix/guest-layer-build.py',
+    'tools/**',
+)
+
 
 MODULE_PATH = Path(__file__).resolve().parents[3] / 'nix/guest-layer-build.py'
 SPEC = importlib.util.spec_from_file_location('guest_layer_build', MODULE_PATH)

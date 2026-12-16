@@ -5,6 +5,12 @@ import tempfile
 import tomllib
 import unittest
 
+INPUTS = (
+    'Cargo.lock',
+    'Cargo.toml',
+    'tools/ci/license_inventory.py',
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY_SPEC = importlib.util.spec_from_file_location('license_inventory', ROOT / 'tools/ci/license_inventory.py')

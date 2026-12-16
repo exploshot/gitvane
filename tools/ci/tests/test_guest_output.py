@@ -3,6 +3,13 @@ import unittest
 from pathlib import Path
 from tools.ci.tests.guest_cli_resume import check_guest_cli_resume
 
+INPUTS = (
+    'crates/agents/src/microvm/session/**',
+    'crates/workspace-runtime/src/local_checks.rs',
+    'nix/guest-task-service.c',
+    'tools/benchmarks/microvm/harness.rs',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 

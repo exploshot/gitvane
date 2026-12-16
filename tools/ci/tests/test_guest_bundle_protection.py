@@ -16,6 +16,11 @@ from guest_bundle_delivery import (
 )
 from guest_cli_resume import WORKSPACE_AGENT_GIT, cli_request
 
+INPUTS = (
+    'nix/agent-guest-image.nix',
+    'nix/guest-profile-control.h',
+)
+
 
 CONTENT = b'verified bundle'
 HASH_BLOCK_BYTES = 64

@@ -6,6 +6,11 @@ import textwrap
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    'ci/**',
+    'tools/ci/parallel_unittest.py',
+)
+
 SCRIPT = Path(__file__).resolve().parents[1] / 'parallel_unittest.py'
 INDEX = Path(__file__).resolve().parents[3] / 'ci' / 'src' / 'index.ts'
 JOBS = '4'
@@ -128,6 +133,58 @@ class ParallelUnittestTests(unittest.TestCase):
                                     '--jobs', '0'], capture_output=True, text=True, check=False)
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn('--jobs must be positive', completed.stderr)
+
+
+def declaring(inputs):
+    return PASSING.replace('@unittest.skip(\'fixture\')\n    def test_skipped(self):\n        pass\n', '') + f'\nINPUTS = {inputs!r}\n'
+
+
+class SelectionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        (self.root / 'tests').mkdir()
+        self.write('test_first.py', declaring(('src/first.py',)))
+        self.write('test_second.py', declaring(('src/second/**',)))
+
+    def write(self, name, body):
+        (self.root / 'tests' / name).write_text(textwrap.dedent(body))
+
+    def run_changed(self, *changed):
+        paths = self.root / 'changed.txt'
+        paths.write_text('\n'.join(changed))
+        return subprocess.run([sys.executable, str(SCRIPT), 'run', '--start', 'tests', '--jobs', JOBS,
+                               '--changed-paths', str(paths)], capture_output=True, text=True,
+                              check=False, cwd=self.root)
+
+    def discovered(self, completed):
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        return int(SUMMARY.search(completed.stdout).group(2))
+
+    def test_selects_only_the_module_whose_inputs_changed(self):
+        self.assertEqual(self.discovered(self.run_changed('src/first.py')), 2)
+        self.assertEqual(self.discovered(self.run_changed('src/second/deep/file.rs')), 2)
+        self.assertEqual(self.discovered(self.run_changed('src/first.py', 'src/second/x')), 4)
+
+    def test_a_changed_test_module_selects_itself(self):
+        self.assertEqual(self.discovered(self.run_changed('tests/test_second.py')), 2)
+
+    def test_no_changed_paths_runs_everything(self):
+        self.assertEqual(self.discovered(self.run_changed()), 4)
+
+    def test_paths_outside_every_input_fail_closed_to_everything(self):
+        self.assertEqual(self.discovered(self.run_changed('unrelated/file.txt')), 4)
+
+    def test_runner_index_and_helper_changes_run_everything(self):
+        self.write('helper.py', 'VALUE = 1\n')
+        for path in ('tools/ci/parallel_unittest.py', 'ci/src/index.ts', 'tests/helper.py'):
+            with self.subTest(path=path):
+                self.assertEqual(self.discovered(self.run_changed('src/first.py', path)), 4)
+
+    def test_a_module_without_inputs_runs_everything(self):
+        self.write('test_undeclared.py', PASSING.replace("    @unittest.skip('fixture')\n    def test_skipped(self):\n        pass\n", ''))
+        self.assertEqual(self.discovered(self.run_changed('src/first.py')), 6)
 
 
 class RustLaneWiringTests(unittest.TestCase):

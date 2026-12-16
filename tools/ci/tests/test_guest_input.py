@@ -1,6 +1,12 @@
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    'nix/agent-guest-image.nix',
+    'nix/guest-input.h',
+    'nix/guest-task-service.c',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 

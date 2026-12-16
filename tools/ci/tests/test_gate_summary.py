@@ -7,6 +7,12 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+INPUTS = (
+    'ci/src/index.ts',
+    'tools/ci/gate.py',
+    'tools/ci/gate_summary.py',
+)
+
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'gate_summary.py'
 ROOT = Path(__file__).resolve().parents[3]

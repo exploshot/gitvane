@@ -19,6 +19,11 @@ from gate_lock_probe import gate_lock_run
 from process_bounds import (LOAD_MARGIN_SECONDS, PROCESS_START_SECONDS, ceiling,
                             outlasting, startup_proven_silence)
 
+INPUTS = (
+    'Makefile',
+    'tools/ci/**',
+)
+
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
 ROOT = SOURCE.parents[2]

@@ -13,6 +13,12 @@ from unittest import mock
 from gate_lock_probe import gate_lock_run
 from process_bounds import PROCESS_START_SECONDS
 
+INPUTS = (
+    'Makefile',
+    'ci/**',
+    'tools/ci/**',
+)
+
 ROOT = Path(__file__).resolve().parents[3]
 GATE_PATH = ROOT / 'tools/ci/gate.py'
 MAKE_PATH = ROOT / 'Makefile'

@@ -14,6 +14,11 @@ import unittest
 import test_guest_profile_control as profile
 from process_bounds import PROCESS_START_SECONDS
 
+INPUTS = (
+    'nix/guest-inbox.h',
+    'nix/guest-mcp-relay.c',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 RELAY = ROOT / 'nix/guest-mcp-relay.c'

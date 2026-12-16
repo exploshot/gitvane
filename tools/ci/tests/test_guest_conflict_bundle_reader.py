@@ -13,6 +13,11 @@ import unittest
 from unittest import mock
 from process_bounds import PROCESS_START_SECONDS
 
+INPUTS = (
+    'nix/guest-conflict-bundle-reader.py',
+    'tools/**',
+)
+
 
 MODULE_PATH = Path(__file__).resolve().parents[3] / 'nix/guest-conflict-bundle-reader.py'
 SPEC = importlib.util.spec_from_file_location('bundle_reader', MODULE_PATH)

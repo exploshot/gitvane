@@ -3,6 +3,15 @@ import re
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    'Cargo.toml',
+    'crates/agents/src/microvm/linux.rs',
+    'crates/agents/src/microvm/macos.rs',
+    'nix/agent-guest-image.nix',
+    'nix/verify-guest-kernel.py',
+    'tools/ci/validate_guest_image.py',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 IMAGE = ROOT / 'nix/agent-guest-image.nix'

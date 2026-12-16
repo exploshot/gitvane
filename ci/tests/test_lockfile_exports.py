@@ -8,6 +8,13 @@ import unittest
 
 from make_fixture import initialize_fixture_repository, install_dagger_fixture
 
+INPUTS = (
+    'Makefile',
+    'nix/**',
+    'tools/ci/gate.py',
+    'tools/ci/read_dagger_var.py',
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = ROOT / "Makefile"

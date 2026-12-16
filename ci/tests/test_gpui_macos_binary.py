@@ -3,6 +3,15 @@ import tomllib
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    'Makefile',
+    'ci/src/index.ts',
+    'crates/gitvane-gpui/Cargo.toml',
+    'tools/ci/gpui_macos_sign.sh',
+    'tools/ci/gpui_macos_validate.py',
+    'vendor/gpui-pre-platform/Cargo.toml',
+)
+
 
 
 ROOT = Path(__file__).resolve().parents[2]

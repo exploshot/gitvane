@@ -3,6 +3,10 @@ from pathlib import Path
 
 import yaml
 
+INPUTS = (
+    '.github/**',
+)
+
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / '.github' / 'workflows'
 EXPECTED_WORKFLOWS = 3

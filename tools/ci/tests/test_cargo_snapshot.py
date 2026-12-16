@@ -14,6 +14,16 @@ import tomllib
 import unittest
 from process_bounds import PROCESS_START_SECONDS
 
+INPUTS = (
+    '.cargo/**',
+    'Cargo.toml',
+    'ci/**',
+    'crates/**',
+    'rust-toolchain.toml',
+    'tools/**',
+    'vendor/**',
+)
+
 SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
 REPO_ROOT = SCRIPT.parents[2]
 INVALID_FUTURE_MTIME_OFFSET_NS = 24 * 60 * 60 * 1_000_000_000

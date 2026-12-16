@@ -3,6 +3,11 @@ from pathlib import Path
 import re
 import unittest
 
+INPUTS = (
+    '.github/rulesets/verified-protected-branches.json',
+    '.github/workflows/verify.yml',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 RULESET = ROOT / '.github/rulesets/verified-protected-branches.json'

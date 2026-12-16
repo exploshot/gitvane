@@ -4,6 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    'tools/ci/verify_static_elf.py',
+)
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'verify_static_elf.py'
 SPEC = importlib.util.spec_from_file_location('verify_static_elf', SCRIPT)

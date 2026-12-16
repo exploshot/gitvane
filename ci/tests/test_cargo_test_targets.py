@@ -2,6 +2,10 @@ import importlib.util
 from pathlib import Path
 import unittest
 
+INPUTS = (
+    'tools/ci/cargo_test_targets.py',
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('cargo_test_targets', ROOT / 'tools/ci/cargo_test_targets.py')

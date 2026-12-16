@@ -2,6 +2,16 @@ from pathlib import Path
 import re
 import unittest
 
+INPUTS = (
+    'Cargo.toml',
+    'Makefile',
+    'ci/src/index.ts',
+    'ci/src/resource-sizing.ts',
+    'ci/src/verify-lane-names.ts',
+    'ci/src/verify-lanes.ts',
+    'tools/ci/**',
+)
+
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / 'ci/src/index.ts'
 MAKEFILE = ROOT / 'Makefile'

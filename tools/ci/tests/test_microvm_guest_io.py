@@ -6,6 +6,10 @@ import unittest
 from io import BytesIO
 from unittest.mock import patch
 
+INPUTS = (
+    'tools/benchmarks/microvm/guest_io.py',
+)
+
 
 SOURCE = Path(__file__).resolve().parents[2] / "benchmarks/microvm/guest_io.py"
 SPEC = importlib.util.spec_from_file_location("microvm_guest_io", SOURCE)

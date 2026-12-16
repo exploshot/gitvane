@@ -2,6 +2,11 @@ import re
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    'Makefile',
+    'ci/src/index.ts',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 

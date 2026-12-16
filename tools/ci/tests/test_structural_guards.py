@@ -2,6 +2,16 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    'crates/gitvane-core/src/outbox_replay.rs',
+    'crates/gitvane-core/src/stack_commands.rs',
+    'crates/gitvane-gpui/src/views/app_shell.rs',
+    'crates/store/src/outbox.rs',
+    'crates/store/src/sql/worker.rs',
+    'crates/workspace-runtime/src/multiplan.rs',
+    'tools/ci/structural_guards.py',
+)
+
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'structural_guards.py'
 SPEC = importlib.util.spec_from_file_location('structural_guards', MODULE_PATH)
 assert SPEC is not None

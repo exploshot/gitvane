@@ -2,6 +2,10 @@ import importlib.util
 from pathlib import Path
 import unittest
 
+INPUTS = (
+    'tools/ci/check_daemon_bundle_contents.py',
+)
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'check_daemon_bundle_contents.py'
 SPEC = importlib.util.spec_from_file_location('check_daemon_bundle_contents', SCRIPT)

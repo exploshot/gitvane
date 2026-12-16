@@ -15,6 +15,14 @@ from unittest import mock
 from tools.ci import guest_image_pins, install_guest_image, publish_guest_image_dev, pull_guest_image_dev
 from tools.ci import guest_image_registry
 
+INPUTS = (
+    'tools/ci/guest_image_pins.py',
+    'tools/ci/guest_image_registry.py',
+    'tools/ci/install_guest_image.py',
+    'tools/ci/publish_guest_image_dev.py',
+    'tools/ci/pull_guest_image_dev.py',
+)
+
 
 ARCHITECTURE = 'x86_64-linux'
 DISK = b'hsqsimage'

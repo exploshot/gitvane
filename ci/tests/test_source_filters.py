@@ -5,7 +5,28 @@ from pathlib import Path
 import re
 import unittest
 
+import declared_inputs
 import ts_source
+
+INPUTS = (
+    'ci/tests/test_*.py',
+    'tools/ci/tests/test_*.py',
+    '.claude/**',
+    'CLAUDE.md',
+    'Cargo.toml',
+    'Makefile',
+    'README.md',
+    'ci/src/guest_image.ts',
+    'ci/src/index.ts',
+    'ci/src/sidecar_bundle.ts',
+    'crates/agents/src/lib.rs',
+    'crates/cli/src/commands/mod.rs',
+    'crates/store/src/schema.rs',
+    'docs/install-testers.md',
+    'nix/**',
+    'tools/ci/lane_population.py',
+    'tools/youtrack/**',
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_SOURCE = ROOT / 'ci/src/index.ts'
@@ -204,6 +225,32 @@ class SourceFilters(unittest.TestCase):
         for text in samples:
             with self.subTest(text=text), self.assertRaises(AssertionError):
                 self.read_array(text, r'const SOURCE_IGNORE = (\[[^\]]*\])')
+
+
+class DeclaredInputs(unittest.TestCase):
+    def test_every_test_module_declares_inputs(self):
+        modules = declared_inputs.test_modules()
+        self.assertGreaterEqual(len(modules), len(list((ROOT / 'ci/tests').glob('test_*.py'))))
+        self.assertEqual([m.name for m in modules if declared_inputs.declared(m) is None], [])
+
+    def test_declared_inputs_cover_every_referenced_file(self):
+        for module in declared_inputs.test_modules():
+            inputs = declared_inputs.declared(module)
+            with self.subTest(module=module.name):
+                undeclared = {
+                    path for path in declared_inputs.referenced(module)
+                    if not any(fnmatch.fnmatchcase(path, glob) for glob in inputs)
+                }
+                self.assertEqual(undeclared, set())
+
+    def test_declared_inputs_of_ci_tests_are_mounted(self):
+        files = {path.relative_to(ROOT).as_posix() for path in ROOT.rglob('*')
+                 if path.is_file() and '.git' not in path.relative_to(ROOT).parts}
+        self.assertGreater(len(files), 0)
+        for module in sorted((ROOT / 'ci/tests').glob('test_*.py')):
+            for glob in declared_inputs.declared(module):
+                with self.subTest(module=module.name, glob=glob):
+                    self.assertTrue(any(fnmatch.fnmatchcase(path, glob) for path in files))
 
 
 class MountedSourceFilters(unittest.TestCase):

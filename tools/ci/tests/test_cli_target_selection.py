@@ -5,6 +5,11 @@ import subprocess
 import tempfile
 import unittest
 
+INPUTS = (
+    'Makefile',
+    'tools/ci/**',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 MAKE = shutil.which('make')

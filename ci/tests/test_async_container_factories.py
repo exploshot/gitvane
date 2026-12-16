@@ -2,6 +2,10 @@ from pathlib import Path
 import re
 import unittest
 
+INPUTS = (
+    'ci/src/**',
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_DIRECTORY = ROOT / 'ci/src'

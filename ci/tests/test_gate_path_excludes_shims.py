@@ -2,6 +2,11 @@ import re
 from pathlib import Path
 import unittest
 
+INPUTS = (
+    'ci/src/index.ts',
+    'tools/shims/**',
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 CI_SOURCE = ROOT / 'ci/src/index.ts'
 SHIM_TOKEN = 'tools/shims'

@@ -6,6 +6,10 @@ import subprocess
 import tempfile
 import unittest
 
+INPUTS = (
+    'tools/**',
+)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'tools/macos-dev-codesign-runner.sh'

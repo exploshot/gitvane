@@ -4,6 +4,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+INPUTS = (
+    'crates/workspace-runtime/**',
+    'tools/ci/repin.py',
+)
+
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'repin.py'
 SPEC = importlib.util.spec_from_file_location('repin', MODULE_PATH)

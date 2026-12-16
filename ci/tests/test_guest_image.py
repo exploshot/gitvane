@@ -12,6 +12,28 @@ import tempfile
 import unittest
 from pathlib import Path
 
+INPUTS = (
+    '.github/workflows/guest-image.yml',
+    'Makefile',
+    'ci/src/guest_image.ts',
+    'ci/src/index.ts',
+    'ci/src/sidecar_bundle.ts',
+    'crates/agents/src/microvm/backend.rs',
+    'crates/agents/src/microvm/linux.rs',
+    'crates/agents/src/microvm/macos.rs',
+    'crates/agents/src/microvm/preview.rs',
+    'crates/agents/src/microvm/session/**',
+    'crates/agents/tests/fixtures/guest_mount_report.json',
+    'crates/agents/tests/fixtures/guest_session_hello.bin',
+    'crates/agents/tests/fixtures/guest_session_output.bin',
+    'crates/agents/tests/fixtures/guest_task_start.bin',
+    'flake.lock',
+    'flake.nix',
+    'nix/**',
+    'rust-toolchain.toml',
+    'tools/ci/validate_guest_image.py',
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 FLAKE = ROOT / 'flake.nix'

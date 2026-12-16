@@ -7,6 +7,10 @@ import threading
 import unittest
 from unittest.mock import patch
 
+INPUTS = (
+    'tools/ci/acceptance/**',
+)
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'acceptance' / 'run_parallel.py'
 SPEC = importlib.util.spec_from_file_location('run_parallel', SCRIPT)

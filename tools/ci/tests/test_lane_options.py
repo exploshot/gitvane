@@ -75,6 +75,29 @@ class LaneOptionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.canonical_verify_command(misplaced, fast=True)
 
+    def test_fast_verify_accepts_changed_paths_as_the_final_argument(self):
+        changed = '--changed-paths=/x/list'
+        arguments = ['--run-id=fixture', '--cargo-jobs=4', *LANE_ARGUMENTS, '--macos-sdk=/sdk', changed]
+        validate(arguments)
+        gate.canonical_verify_command([*BASE, 'verify', '--source=.', '--tests=false', *arguments], fast=True)
+        validate(['--run-id=fixture', changed])
+
+    def test_verify_refuses_duplicate_empty_and_misplaced_changed_paths(self):
+        changed = '--changed-paths=/x/list'
+        refused = (
+            ['--run-id=fixture', changed, changed],
+            ['--run-id=fixture', '--changed-paths='],
+            [changed, '--run-id=fixture'],
+            ['--run-id=fixture', changed, '--macos-sdk=/sdk'],
+        )
+        for arguments in refused:
+            with self.subTest(arguments=arguments):
+                with self.assertRaises(ValueError):
+                    validate(arguments)
+                with self.assertRaises(ValueError):
+                    gate.canonical_verify_command(
+                        [*BASE, 'verify', '--source=.', '--tests=false', *arguments], fast=True)
+
     def test_lane_gate_names_every_refusal_before_it_returns_a_lane(self):
         body = lane_gate_body()
         positions = [body.index(message) for message in REFUSALS]

@@ -107,7 +107,8 @@ LANE_PACKAGE_OPTION, LANE_TESTS_OPTION = VERIFY_LANE_OPTIONS = ('--lane-package=
 LANE_STAMP = '.gate.lane.{package}'
 LANE_PACKAGE_NAME = re.compile(r'[A-Za-z0-9_-]+')
 LANE_TARGET_SEPARATOR = re.compile(r'[\s,]+')
-VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', *VERIFY_LANE_OPTIONS)
+CHANGED_PATHS_OPTION = '--changed-paths='
+VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', CHANGED_PATHS_OPTION, *VERIFY_LANE_OPTIONS)
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -1597,7 +1598,7 @@ def validate_verify_command(args):
     if options.count(SOURCE_ARGUMENT) != 1:
         raise ValueError('Verification requires exactly one source argument')
     seen = set()
-    for option in options:
+    for index, option in enumerate(options):
         if option == SOURCE_ARGUMENT:
             continue
         if option == '--tests=false' and Path(args.stamp).name != '.gate.sha':
@@ -1608,6 +1609,8 @@ def validate_verify_command(args):
                     if option.startswith(prefix)), None)
         if key is None or key in seen:
             raise ValueError(f'Unsupported verification argument: {option}')
+        if key == CHANGED_PATHS_OPTION and (index != len(options) - 1 or option == CHANGED_PATHS_OPTION):
+            raise ValueError(f'Invalid verification argument: {option}')
         if key in VERIFY_NUMERIC_OPTIONS and not re.fullmatch(r'[1-9][0-9]*', option[len(key):]):
             raise ValueError(f'Invalid verification argument: {option}')
         if key == VERIFY_MINUTES_OPTION and int(option[len(key):]) > MAX_VERIFY_MINUTES:
@@ -1645,6 +1648,8 @@ def canonical_verify_command(command, source=None, fast=False):
     if remaining[:1] == ['--report-all=true']:
         remaining = remaining[1:]
     if remaining and remaining[0].startswith('--macos-sdk='):
+        remaining = remaining[1:]
+    if remaining and remaining[0].startswith(CHANGED_PATHS_OPTION) and remaining[0] != CHANGED_PATHS_OPTION:
         remaining = remaining[1:]
     if remaining:
         raise ValueError('verify received a noncanonical Dagger argument')

@@ -932,8 +932,14 @@ fn a_re_requested_review_after_changes_requested_is_review_required() {
 
 #[test]
 fn a_confirmed_approval_is_applied_to_the_loaded_row_at_once() {
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    for item in &mut listing.page.items {
+        item.review_decision = Some(PrReviewDecision::ReviewRequired);
+    }
     let mut model = RepositoryPullRequestsModel::default();
-    load(&mut model, &linked(false, false));
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
     model.apply_review_verdict(FIRST_KEY, ReviewVerdict::Approve);
     let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
         panic!("linked body");

@@ -154,11 +154,13 @@ impl<'a> QueryEvaluator<'a> {
             PrQuery::RepoPattern(text) => {
                 Ok(repository_matches_pattern(&repository.display_name, text))
             }
-            PrQuery::RepoIdEquals(text) => Ok(repository.id.as_str() == text.as_str()),
+            PrQuery::RepoIdEquals(text) => Ok(repository.id.as_str().eq_ignore_ascii_case(text)),
             PrQuery::TitleContains(text) => {
                 Ok(pull_request.title.to_lowercase().contains(&text.to_lowercase()))
             }
-            PrQuery::HeadOidEquals(text) => Ok(pull_request.head_oid.as_str() == text.as_str()),
+            PrQuery::HeadOidEquals(text) => {
+                Ok(pull_request.head_oid.as_str().eq_ignore_ascii_case(text))
+            }
             PrQuery::ReviewRequested(login) => {
                 self.review_requested(repository, pull_request, login)
             }

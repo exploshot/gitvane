@@ -848,6 +848,14 @@ fn every_qualifier_saves_renders_and_parses_back_to_the_same_query() {
         let rendered = rendered_chip_query(filter.clone());
         assert_eq!(saved_filter_if_accepted(&rendered), Some(filter), "{input} -> {rendered}");
     }
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    listing.page.items[0].display.stack_name = Some("Alpha".to_owned());
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
+    model.set_query("stack:Alpha".to_owned());
+    assert_eq!(visible_numbers(&model), vec![FIRST_KEY]);
 }
 
 #[test]

@@ -99,7 +99,9 @@ pub(super) enum Fact {
 impl Fact {
     fn admits(&self, row: &PullRequestRowView) -> bool {
         match self {
-            Self::Stack(name) => row.facts.stack.as_deref() == Some(name.as_str()),
+            Self::Stack(name) => {
+                row.facts.stack.as_deref().is_some_and(|held| held.eq_ignore_ascii_case(name))
+            }
             Self::TeamReviewRequested(team) if team == VIEWER_ALIAS => {
                 row.viewer.team_review_requested
             }

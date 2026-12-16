@@ -104,6 +104,7 @@ async fn provider_display_survives_cache_reopen() {
         stack_size: Some(3),
         stack_name: None,
         created_at: Some(1_700_000_000),
+        closed_at: None,
         mergeability: Some(PullRequestMergeability::Mergeable),
     };
     store.upsert_pull_request(record.clone()).await.expect("write display");

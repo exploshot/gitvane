@@ -222,10 +222,10 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2496),
     'agents': ('agents_integration', 605),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1023),
+    'store': ('store_integration', 1024),
     'providers': ('providers_integration', 1086),
     'shared-errors': ('shared_errors_integration', 61),
-    'shared-types': ('shared_types_integration', 523),
+    'shared-types': ('shared_types_integration', 524),
     'workspace-runtime': ('workspace_runtime_integration', 1883),
     'gitvane-cli': ('gitvane_cli_integration', 1574),
 }
@@ -233,7 +233,7 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 585,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 606, 'git-engine': 2492, 'shared-types': 524, 'workspace-runtime': 1886, 'gitvane-cli': 1574}
+MACOS_CONSOLIDATED_TESTS = {'agents': 606, 'git-engine': 2492, 'shared-types': 525, 'workspace-runtime': 1886, 'gitvane-cli': 1574}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1909}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 20),
@@ -271,10 +271,10 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'times', 1),
     ('gitvane-gpui', 'icons', 5),
     ('gitvane-gpui', 'ref_row', 3),
-    ('gitvane-gpui', 'pull_request_card', 14),
+    ('gitvane-gpui', 'pull_request_card', 15),
     ('gitvane-gpui', 'window_placement', 9),
     ('gitvane-gpui', 'repository_model', 61),
-    ('gitvane-gpui', 'repository_pull_requests', 27),
+    ('gitvane-gpui', 'repository_pull_requests', 30),
     ('gitvane-core', 'repository_pull_requests', 4),
     ('gitvane-gpui', 'commit_graph', 97),
     ('gitvane-gpui', 'diff_viewer', 24),
@@ -390,9 +390,9 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/icons': '0e103ca4dac7029bc93db616113e56004548339b1cef8d9c31e98eb46740afa5',
     'gitvane-gpui/times': '28dca4c4225cbb23f4ecf7e970ed10af8b704f64a90a8042fa6821fbf8c1b4ba',
     'gitvane-gpui/window_placement': '810db3f8c17145fe1c39bdb0110fcb53979287c26812a4a80fb1a5fd7b3f1d22',
-    'gitvane-gpui/pull_request_card': 'cd6d5edafe965b591259a4b7384548d4832af361761bb9a64192c07fb075d08f',
+    'gitvane-gpui/pull_request_card': '3cc13274548f4a608f988a569c90cfeb8c634141c902fa6a69a0ba40b68e68bb',
     'gitvane-gpui/repository_model': 'c498f4e3e6a4f06c6efba80523701bf61bef31bf35f75127614c68867024a51d',
-    'gitvane-gpui/repository_pull_requests': 'd246e709b231d13c7233dd10b808cef5e98d0afc6af81419d71b26fad1fea285',
+    'gitvane-gpui/repository_pull_requests': 'e36912e7b3aeb643dc6a7edad33a704a6839c1fdd5b40b1cc816a8513ce2f973',
     'gitvane-gpui/diff_viewer': '872ff08a96893e405b39246d78900f046bd48f08b1026f6b34849d0c7a54565a',
     'gitvane-gpui/diff_presentation': 'a2436d89838d267aad907488a3b5ae4da716e5e4017ae8ba0515dbc208d3a13a',
     'gitvane-gpui/diff_context': 'e2997d273566a1df5a2949eddc558dfe90139efc79344d99c102cdf0705d5715',
@@ -443,7 +443,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2495),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1022),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1023),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -492,6 +492,7 @@ ADDED_TEST_NAMES = {
         'unavailable_account_row_without_an_origin_has_no_web_url',
         'card_is_hidden_without_provider_accounts',
         'group_views_carry_notices_and_empty_lines',
+        'branch_and_label_values_keep_their_case',
     ),
     'gitvane-gpui/repository_model': (
         'sections_follow_the_fixed_order',
@@ -521,6 +522,7 @@ ADDED_TEST_NAMES = {
         'graph_pages::streamed_wide_graph_externalizes_state_and_renders_across_pages',
     ),
     'store': (
+        'sql_saved_view_filter::unknown_data_never_matches_a_predicate_so_its_negation_includes_it',
         'sql_pull_request_sync::ingest_page_failure_leaves_rows_and_revision_unchanged',
         'engine_safety::a_commit_from_another_handle_advances_the_subscribed_counter',
         'engine_safety::a_burst_of_foreign_commits_is_published_up_to_the_last_one',
@@ -575,6 +577,7 @@ ADDED_TEST_NAMES = {
         'settings_watch::a_repository_override_shadows_global_only_for_repository_scope_keys',
     ),
     'shared-types': (
+        'pr_query::qualifier_variants_round_trip_and_ranges_are_validated',
         'agent_tooling::credential_prefix_decodes_every_production_marker_at_every_escape_split',
         'agent_tooling::credential_prefix_preserves_literal_and_malformed_escape_detection',
         'agent_tooling::credential_prefix_retains_decoded_markers_across_long_ignored_separators',

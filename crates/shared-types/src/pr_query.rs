@@ -20,8 +20,11 @@ const TOO_MANY_CLAUSES: &str = "pull request query clause count exceeds its budg
 const EMPTY_TEXT: &str = "pull request query text must not be empty";
 const OVERSIZED_TEXT: &str = "pull request query text exceeds its stored budget";
 const CONTROL_TEXT: &str = "pull request query text must not contain control characters";
+const EMPTY_RANGE: &str = "pull request query range needs at least one bound";
+const INVERTED_RANGE: &str = "pull request query range minimum exceeds its maximum";
 const ENCODE_FAILURE: &str = "pull request query could not be encoded";
 const DECODE_FAILURE: &str = "pull request query could not be decoded";
+const UNHANDLED_VARIANT: &str = "pull request query clause kind has no decoder";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -30,6 +33,47 @@ pub enum PrQueryState {
     Merged,
     Closed,
     Locked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum PrQueryReview {
+    None,
+    Required,
+    Approved,
+    ChangesRequested,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrQueryRange {
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+}
+
+impl PrQueryRange {
+    pub fn validated(&self) -> Result<()> {
+        match (self.min, self.max) {
+            (None, None) => Err(Error::Validation { reason: EMPTY_RANGE.to_string() }),
+            (Some(min), Some(max)) if min > max => {
+                Err(Error::Validation { reason: INVERTED_RANGE.to_string() })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn contains(&self, value: i64) -> bool {
+        self.min.is_none_or(|min| value >= min) && self.max.is_none_or(|max| value <= max)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrQueryRangeField {
+    Created,
+    Updated,
+    Merged,
+    Closed,
+    Comments,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -52,6 +96,20 @@ pub enum PrQuery {
     IsStacked(bool),
     IsDraft(bool),
     StackedOnMyBranches(String),
+    HeadBranch(String),
+    BaseBranch(String),
+    ReviewedBy(String),
+    ApprovedBy(String),
+    Involves(String),
+    Review(PrQueryReview),
+    HasAssignee(bool),
+    HasLabel(bool),
+    Created(PrQueryRange),
+    Updated(PrQueryRange),
+    Merged(PrQueryRange),
+    Closed(PrQueryRange),
+    Comments(PrQueryRange),
+    Anything,
 }
 
 #[derive(serde::Deserialize)]
@@ -74,6 +132,20 @@ enum PrQueryVariant {
     IsStacked,
     IsDraft,
     StackedOnMyBranches,
+    HeadBranch,
+    BaseBranch,
+    ReviewedBy,
+    ApprovedBy,
+    Involves,
+    Review,
+    HasAssignee,
+    HasLabel,
+    Created,
+    Updated,
+    Merged,
+    Closed,
+    Comments,
+    Anything,
 }
 
 const PR_QUERY_VARIANTS: &[&str] = &[
@@ -94,6 +166,20 @@ const PR_QUERY_VARIANTS: &[&str] = &[
     "isStacked",
     "isDraft",
     "stackedOnMyBranches",
+    "headBranch",
+    "baseBranch",
+    "reviewedBy",
+    "approvedBy",
+    "involves",
+    "review",
+    "hasAssignee",
+    "hasLabel",
+    "created",
+    "updated",
+    "merged",
+    "closed",
+    "comments",
+    "anything",
 ];
 
 struct PrQuerySeed<'a> {
@@ -161,42 +247,70 @@ impl<'de> Visitor<'de> for PrQueryVisitor<'_> {
             PrQueryVariant::Not => {
                 access.newtype_variant_seed(child).map(|query| PrQuery::Not(Box::new(query)))
             }
-            PrQueryVariant::Author => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
-                .map(PrQuery::Author),
+            PrQueryVariant::Anything => access.unit_variant().map(|()| PrQuery::Anything),
             PrQueryVariant::State => access.newtype_variant().map(PrQuery::State),
-            PrQueryVariant::Label => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_LABEL_BYTES })
-                .map(PrQuery::Label),
-            PrQueryVariant::RepoPattern => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
-                .map(PrQuery::RepoPattern),
-            PrQueryVariant::RepoIdEquals => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
-                .map(PrQuery::RepoIdEquals),
-            PrQueryVariant::TitleContains => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
-                .map(PrQuery::TitleContains),
-            PrQueryVariant::HeadOidEquals => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
-                .map(PrQuery::HeadOidEquals),
-            PrQueryVariant::Assignee => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
-                .map(PrQuery::Assignee),
-            PrQueryVariant::ReviewRequested => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
-                .map(PrQuery::ReviewRequested),
-            PrQueryVariant::CiStatus => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
-                .map(PrQuery::CiStatus),
             PrQueryVariant::HasConflict => access.newtype_variant().map(PrQuery::HasConflict),
             PrQueryVariant::IsStacked => access.newtype_variant().map(PrQuery::IsStacked),
             PrQueryVariant::IsDraft => access.newtype_variant().map(PrQuery::IsDraft),
-            PrQueryVariant::StackedOnMyBranches => access
-                .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
-                .map(PrQuery::StackedOnMyBranches),
+            PrQueryVariant::Review => access.newtype_variant().map(PrQuery::Review),
+            PrQueryVariant::HasAssignee => access.newtype_variant().map(PrQuery::HasAssignee),
+            PrQueryVariant::HasLabel => access.newtype_variant().map(PrQuery::HasLabel),
+            PrQueryVariant::Created => bounded_range(access).map(PrQuery::Created),
+            PrQueryVariant::Updated => bounded_range(access).map(PrQuery::Updated),
+            PrQueryVariant::Merged => bounded_range(access).map(PrQuery::Merged),
+            PrQueryVariant::Closed => bounded_range(access).map(PrQuery::Closed),
+            PrQueryVariant::Comments => bounded_range(access).map(PrQuery::Comments),
+            text => {
+                let (make, budget) =
+                    text_clause(text).ok_or_else(|| de::Error::custom(UNHANDLED_VARIANT))?;
+                bounded_text(access, budget).map(make)
+            }
         }
     }
+}
+
+type TextClause = fn(String) -> PrQuery;
+
+fn sized(make: TextClause, budget: usize) -> Option<(TextClause, usize)> {
+    Some((make, budget))
+}
+
+fn text_clause(variant: PrQueryVariant) -> Option<(TextClause, usize)> {
+    let text = PR_QUERY_MAX_TEXT_BYTES;
+    match variant {
+        PrQueryVariant::Label => sized(PrQuery::Label, PR_QUERY_MAX_LABEL_BYTES),
+        PrQueryVariant::Author => sized(PrQuery::Author, text),
+        PrQueryVariant::RepoPattern => sized(PrQuery::RepoPattern, text),
+        PrQueryVariant::RepoIdEquals => sized(PrQuery::RepoIdEquals, text),
+        PrQueryVariant::TitleContains => sized(PrQuery::TitleContains, text),
+        PrQueryVariant::HeadOidEquals => sized(PrQuery::HeadOidEquals, text),
+        PrQueryVariant::Assignee => sized(PrQuery::Assignee, text),
+        PrQueryVariant::ReviewRequested => sized(PrQuery::ReviewRequested, text),
+        PrQueryVariant::CiStatus => sized(PrQuery::CiStatus, text),
+        PrQueryVariant::StackedOnMyBranches => sized(PrQuery::StackedOnMyBranches, text),
+        PrQueryVariant::HeadBranch => sized(PrQuery::HeadBranch, text),
+        PrQueryVariant::BaseBranch => sized(PrQuery::BaseBranch, text),
+        PrQueryVariant::ReviewedBy => sized(PrQuery::ReviewedBy, text),
+        PrQueryVariant::ApprovedBy => sized(PrQuery::ApprovedBy, text),
+        PrQueryVariant::Involves => sized(PrQuery::Involves, text),
+        _ => None,
+    }
+}
+
+fn bounded_text<'de, A>(access: A, budget: usize) -> std::result::Result<String, A::Error>
+where
+    A: VariantAccess<'de>,
+{
+    access.newtype_variant_seed(PrQueryTextSeed { budget })
+}
+
+fn bounded_range<'de, A>(access: A) -> std::result::Result<PrQueryRange, A::Error>
+where
+    A: VariantAccess<'de>,
+{
+    let range: PrQueryRange = access.newtype_variant()?;
+    range.validated().map_err(de::Error::custom)?;
+    Ok(range)
 }
 
 struct PrQueryGroupSeed<'a> {
@@ -287,6 +401,17 @@ impl<'de> Visitor<'de> for PrQueryTextVisitor {
 }
 
 impl PrQuery {
+    pub fn ranged(&self) -> Option<(PrQueryRangeField, &PrQueryRange)> {
+        match self {
+            Self::Created(range) => Some((PrQueryRangeField::Created, range)),
+            Self::Updated(range) => Some((PrQueryRangeField::Updated, range)),
+            Self::Merged(range) => Some((PrQueryRangeField::Merged, range)),
+            Self::Closed(range) => Some((PrQueryRangeField::Closed, range)),
+            Self::Comments(range) => Some((PrQueryRangeField::Comments, range)),
+            _ => None,
+        }
+    }
+
     pub fn validated(&self) -> Result<()> {
         let mut clauses = 0usize;
         self.walk(ROOT_DEPTH, &mut clauses)
@@ -324,7 +449,19 @@ impl PrQuery {
                 Ok(())
             }
             Self::Not(clause) => clause.walk(depth + 1, clauses),
-            Self::State(_) | Self::HasConflict(_) | Self::IsStacked(_) | Self::IsDraft(_) => Ok(()),
+            Self::Anything
+            | Self::State(_)
+            | Self::HasConflict(_)
+            | Self::IsStacked(_)
+            | Self::IsDraft(_)
+            | Self::HasAssignee(_)
+            | Self::HasLabel(_)
+            | Self::Review(_) => Ok(()),
+            Self::Created(range)
+            | Self::Updated(range)
+            | Self::Merged(range)
+            | Self::Closed(range)
+            | Self::Comments(range) => range.validated(),
             Self::Label(text) => validate_text(text, PR_QUERY_MAX_LABEL_BYTES),
             Self::Author(text)
             | Self::RepoPattern(text)
@@ -333,8 +470,13 @@ impl PrQuery {
             | Self::HeadOidEquals(text)
             | Self::Assignee(text)
             | Self::ReviewRequested(text)
-            | Self::CiStatus(text) => validate_text(text, PR_QUERY_MAX_TEXT_BYTES),
-            Self::StackedOnMyBranches(text) => validate_text(text, PR_QUERY_MAX_TEXT_BYTES),
+            | Self::CiStatus(text)
+            | Self::StackedOnMyBranches(text)
+            | Self::HeadBranch(text)
+            | Self::BaseBranch(text)
+            | Self::ReviewedBy(text)
+            | Self::ApprovedBy(text)
+            | Self::Involves(text) => validate_text(text, PR_QUERY_MAX_TEXT_BYTES),
         }
     }
 }

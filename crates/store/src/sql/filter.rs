@@ -216,20 +216,34 @@ pub fn unsupported_predicate(query: &PrQuery) -> Option<UnsupportedPredicate> {
             children.iter().find_map(unsupported_predicate)
         }
         PrQuery::Not(child) => unsupported_predicate(child),
-        PrQuery::Author(_)
+        PrQuery::Anything
+        | PrQuery::Author(_)
         | PrQuery::State(_)
         | PrQuery::Label(_)
         | PrQuery::RepoPattern(_)
         | PrQuery::RepoIdEquals(_)
         | PrQuery::TitleContains(_)
         | PrQuery::HeadOidEquals(_)
-        | PrQuery::ReviewRequested(_) => None,
-        PrQuery::Assignee(_)
+        | PrQuery::ReviewRequested(_)
+        | PrQuery::Assignee(_)
         | PrQuery::CiStatus(_)
         | PrQuery::HasConflict(_)
         | PrQuery::IsStacked(_)
-        | PrQuery::IsDraft(_) => None,
-        PrQuery::StackedOnMyBranches(_) => None,
+        | PrQuery::IsDraft(_)
+        | PrQuery::StackedOnMyBranches(_)
+        | PrQuery::HeadBranch(_)
+        | PrQuery::BaseBranch(_)
+        | PrQuery::ReviewedBy(_)
+        | PrQuery::ApprovedBy(_)
+        | PrQuery::Involves(_)
+        | PrQuery::Review(_)
+        | PrQuery::HasAssignee(_)
+        | PrQuery::HasLabel(_)
+        | PrQuery::Created(_)
+        | PrQuery::Updated(_)
+        | PrQuery::Merged(_)
+        | PrQuery::Closed(_)
+        | PrQuery::Comments(_) => None,
     }
 }
 

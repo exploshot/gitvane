@@ -441,6 +441,7 @@ pub struct ViewerSignals {
     pub team_review_requested: bool,
     pub authored: bool,
     pub reviewed: bool,
+    pub approved: bool,
     pub assigned: bool,
     pub stacked_on: bool,
 }
@@ -476,6 +477,11 @@ impl ViewerSignals {
                 reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
                     && is_viewer(&reviewer.login)
                     && has_reviewed(reviewer.state)
+            }),
+            approved: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
+                reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+                    && is_viewer(&reviewer.login)
+                    && reviewer.state == Some(PullRequestReviewerDisplayState::Approved)
             }),
             assigned: pull_request
                 .display

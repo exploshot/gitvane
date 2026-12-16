@@ -771,7 +771,7 @@ pub fn list_pull_request_inbox(
             identities.insert(account.clone(), (record.provider_kind, record.host));
         }
     }
-    let evaluator = QueryEvaluator::new(snapshot)?;
+    let evaluator = QueryEvaluator::new(snapshot);
     let mut matched = matching_members(snapshot, &evaluator, &accounts, filter)?;
 
     let state_counts = PrInboxStateCounts {

@@ -90,6 +90,8 @@ mod outbox_conflicts;
 mod ownership_gaps;
 mod person_picture;
 mod pr_list_query;
+mod pr_qualifiers;
+mod pr_query_expr;
 mod pr_saved_views;
 mod preview_comparison;
 mod preview_runtime;
@@ -409,6 +411,7 @@ pub use pr_list_query::{
     PrListSort, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion, TermKey, TokenFix,
     Validity, open_only_query, suggestions,
 };
+pub use pr_qualifiers::qualifier_names;
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;

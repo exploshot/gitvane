@@ -226,6 +226,7 @@ fn provider_display_fields_and_unavailable_values_round_trip_through_ipc() {
         stack_size: Some(3),
         stack_name: None,
         created_at: Some(1_700_000_000),
+        closed_at: None,
         mergeability: Some(PullRequestMergeability::Conflicting),
     };
     let unavailable = sample_normalized_pr(2);

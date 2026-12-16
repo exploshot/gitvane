@@ -18,7 +18,7 @@ HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
 PUBLIC_SOURCE_FUNCTIONS = 50
-NAMED_NOT_READ = ('tools/shims/**', 'tools/youtrack/**', 'tools/youtrack/yt')
+NAMED_NOT_READ = ('tools/shims/**', 'tools/youtrack/**', 'tools/youtrack/yt', '.cargo/**', 'crates/providers/graphql/octokit/**')
 
 
 class SourceFilters(unittest.TestCase):
@@ -210,15 +210,16 @@ class SourceFilters(unittest.TestCase):
                 self.read_array(text, r'const SOURCE_IGNORE = (\[[^\]]*\])')
 
     def test_every_derived_input_is_mounted_in_the_ci_test_container(self):
-        mounted = self.read_array(CI_SOURCE.read_text(), r'const CI_TEST_SOURCE = (\[[^\]]*\])')
-        modules = sorted(ROOT.glob('ci/tests/test_*.py'))
-        self.assertGreater(len(modules), 0)
-        for module in modules:
-            for path in declared_inputs.inputs(ROOT, module, ()) - set(NAMED_NOT_READ):
-                files = [path] if not path.endswith('/**') else [
-                    file.relative_to(ROOT).as_posix() for file in (ROOT / path[:-3]).rglob('*') if file.is_file()]
-                with self.subTest(module=module.name, path=path):
-                    self.assertTrue(any(fnmatch.fnmatchcase(file, glob) for file in files for glob in mounted))
+        for constant, pattern in (('CI_TEST_SOURCE', 'ci/tests/test_*.py'), ('RUST_SOURCE', 'tools/ci/tests/test_*.py')):
+            mounted = self.read_array(CI_SOURCE.read_text(), rf'const {constant} = (\[[^\]]*\])')
+            modules = sorted(ROOT.glob(pattern))
+            self.assertGreater(len(modules), 0)
+            for module in modules:
+                for path in declared_inputs.inputs(ROOT, module, ()) - set(NAMED_NOT_READ):
+                    files = [path] if not path.endswith('/**') else [
+                        file.relative_to(ROOT).as_posix() for file in (ROOT / path[:-3]).rglob('*') if file.is_file()]
+                    with self.subTest(module=module.name, path=path):
+                        self.assertTrue(any(fnmatch.fnmatchcase(file, glob) for file in files for glob in mounted))
 
     def test_no_test_module_derives_an_empty_input_set(self):
         modules = [*ROOT.glob('ci/tests/test_*.py'), *ROOT.glob('tools/ci/tests/test_*.py')]

@@ -196,6 +196,15 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.discovered(self.run_changed('src/first.py', path)), 4)
 
+    def test_imports_are_followed_transitively(self):
+        (self.root / 'chain_a.py').write_text('import chain_b\n')
+        (self.root / 'chain_b.py').write_text('from pathlib import Path\nPath("src/second")\n')
+        self.write('test_chain.py', 'import unittest\nimport chain_a\n\nclass Case(unittest.TestCase):\n    def test_one(self):\n        pass\n')
+        self.assertEqual(self.discovered(self.run_changed('src/second/deep/file.rs')), 3)
+
+    def test_deleted_and_renamed_away_paths_fail_closed(self):
+        self.assertEqual(self.discovered(self.run_changed('src/first.py', 'src/gone.py')), 4)
+
     def test_a_module_deriving_no_inputs_always_runs(self):
         self.write('test_blind.py', reading())
         self.assertEqual(self.discovered(self.run_changed('src/first.py')), 4)
@@ -210,7 +219,7 @@ class ChangedPathsWiringTests(unittest.TestCase):
         make = (INDEX.parents[2] / 'Makefile').read_text()
         fast = make.split('\nverify-fast:', 1)[1].split('\nverify:', 1)[0]
         full = make.split('\nverify:', 1)[1].split('\n.PHONY', 1)[0]
-        self.assertIn('--changed-paths=', fast)
+        self.assertIn('--changed-paths=$$list', fast)
         self.assertNotIn('--changed-paths', full)
 
     def test_both_python_test_lanes_receive_the_changed_paths(self):
@@ -225,7 +234,7 @@ class RustLaneWiringTests(unittest.TestCase):
 
     def test_ci_tool_tests_run_in_parallel_beside_cargo(self):
         self.assertIn("const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'", self.source)
-        self.assertRegex(self.source, r"const ciToolTests = [^\n]*\n\s*\.withNewFile\(CHANGED_PATHS_FILE, changedPaths\)\n\s*\.withExec\(\['python3', "
+        self.assertRegex(self.source, r"const ciToolTests = [^\n]*\n\s*\.withFile\(CHANGED_PATHS_FILE, changedPaths \?\? emptyChangedPaths\(\)\)\n\s*\.withExec\(\['python3', "
                                       r"PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, "
                                       r"'--jobs', String\(sizing\.cargoJobs\), '--changed-paths', CHANGED_PATHS_FILE\]\)")
         lanes = re.search(r'const rustSubLanes = \[(.*?)\n\s*\]', self.source, re.S)

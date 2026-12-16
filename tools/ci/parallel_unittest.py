@@ -50,19 +50,24 @@ def module_inputs(module):
         return set()
 
 
-def affected(module, changed):
-    inputs = module_inputs(module)
-    return not inputs or module_path(module) in changed \
-        or any(fnmatch.fnmatchcase(path, glob) for path in changed for glob in inputs)
-
-
 def select(tests, start, changed):
     helpers = {path.relative_to(Path.cwd()).as_posix()
                for path in Path(start).resolve().glob('*.py') if not path.name.startswith('test_')}
     if not changed or changed & (helpers | set(RUN_ALL_PATHS)):
         return tests
-    selected = {module for module in {type(test).__module__ for test in tests} if affected(module, changed)}
-    return [test for test in tests if type(test).__module__ in selected] or tests
+    try:
+        paths = {module: module_path(module) for module in {type(test).__module__ for test in tests}}
+    except ValueError:
+        return tests
+    inputs = {module: module_inputs(module) for module in paths}
+
+    def matches(module, path):
+        return path == paths[module] or any(fnmatch.fnmatchcase(path, glob) for glob in inputs[module])
+
+    if any(not any(matches(module, path) for module in paths) for path in changed):
+        return tests
+    selected = {module for module in paths if not inputs[module] or any(matches(module, path) for path in changed)}
+    return [test for test in tests if type(test).__module__ in selected]
 
 
 def plan(start, pattern, changed):

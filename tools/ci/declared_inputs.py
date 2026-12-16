@@ -1,17 +1,26 @@
 import ast
 from pathlib import Path
 
-IMPORT_DIRECTORIES = ('', 'tools/ci', 'tools/youtrack', '.claude/hooks', 'ci/tests', 'tools/ci/tests')
+IMPORT_DIRECTORIES = ('', 'tools/ci', 'tools/e2e', 'tools/shims', 'tools/youtrack', '.claude/hooks', 'ci/src', 'ci/tests', 'tools/ci/tests')
 MAX_LITERAL = 200
 
 
 def referenced(root, module):
     found = set()
-    for node in ast.walk(ast.parse(module.read_text())):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            found.update(resolve(root, module, node.value))
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            found.update(imported(root, node))
+    pending = [module]
+    visited = set()
+    while pending:
+        current = pending.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        for node in ast.walk(ast.parse(current.read_text())):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                found.update(resolve(root, current, node.value))
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                for path in imported(root, node):
+                    found.add(path)
+                    pending.append(root / path)
     return found
 
 

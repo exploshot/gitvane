@@ -154,6 +154,7 @@ const CI_TOOL_TESTS = 'tools/ci/tests'
 const CI_TESTS = 'ci/tests'
 const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'
 const CHANGED_PATHS_FILE = '/tmp/changed-paths'
+const emptyChangedPaths = (): File => dag.directory().withNewFile('changed-paths', '').file('changed-paths')
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
@@ -1264,7 +1265,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0, changedPaths: string = ''): Promise<string> {
+  async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0, changedPaths?: File): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
     const crossSerialization = this.withLaneRunId(
       dag.container()
@@ -1307,7 +1308,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs'])
       .withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])
-      .withNewFile(CHANGED_PATHS_FILE, changedPaths)
+      .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
       .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs), '--fail-on-skip', '--changed-paths', CHANGED_PATHS_FILE])
       .withExec(['python3', 'tools/ci/license_inventory.py', '--check-notices', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt'])
       .withExec(['python3', '-c', discoveryProbe(DOC_TESTS, 'architecture docs')])
@@ -1357,7 +1358,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lanePackage: string = '', laneTests: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths: string = ''): Promise<string> {
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lanePackage: string = '', laneTests: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File): Promise<string> {
     const timeoutMs = verifyTimeoutMs(verifyMinutes)
     const lane = this.laneGate(tests, lanePackage, laneTests)
     const gate = async (): Promise<string> => {
@@ -1397,7 +1398,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', PACKAGE_TEST_RUNNER, lane.packageName, ...lane.testTargets, ...laneRootSkips(lane.packageName)])
   }
 
-  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths: string = ''): Promise<string> {
+  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
@@ -1471,7 +1472,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
 
     const ciToolTests = (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
-      .withNewFile(CHANGED_PATHS_FILE, changedPaths)
+      .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
       .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(sizing.cargoJobs), '--changed-paths', CHANGED_PATHS_FILE])
       .stdout()
     const rustSubLanes = [

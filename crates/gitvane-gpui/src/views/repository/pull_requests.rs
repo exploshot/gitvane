@@ -616,7 +616,13 @@ impl RepositoryView {
     }
 
     fn report_pull_request_search_refusal(&mut self, cx: &mut Context<Self>) {
-        if let Some(error) = self.repository_pull_requests.filter().parsed.refusal() {
+        let refusal = self.repository_pull_requests.filter().parsed.refusal();
+        let text = refusal.as_ref().map(ToString::to_string);
+        if text == self.reported_pr_search_refusal {
+            return;
+        }
+        self.reported_pr_search_refusal = text;
+        if let Some(error) = refusal {
             self.report_operation_error(copy::REPO_PR_SEARCH_REFUSED, &error, cx);
         }
     }

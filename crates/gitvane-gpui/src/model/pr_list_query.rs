@@ -418,12 +418,13 @@ fn piece_ranges(raw: &str) -> Vec<Range<usize>> {
     ranges
 }
 
-fn value_pieces(raw: &str) -> Vec<(String, Range<usize>)> {
+fn value_pieces(raw: &str, fold: bool) -> Vec<(String, Range<usize>)> {
     piece_ranges(raw)
         .into_iter()
         .filter_map(|range| {
             let value = raw.get(range.clone())?.trim_matches(QUOTE).trim();
-            (!value.is_empty()).then(|| (value.to_lowercase(), range))
+            let value = if fold { value.to_lowercase() } else { value.to_owned() };
+            (!value.is_empty()).then_some((value, range))
         })
         .collect()
 }
@@ -548,7 +549,8 @@ impl QueryTerm {
         };
         let name = name.to_lowercase();
         let raw_start = span.start + token.len() - raw.len();
-        let (values, value_spans): (Vec<String>, Vec<Range<usize>>) = value_pieces(raw)
+        let fold = qualifier(&name).is_some_and(|row| !row.values.is_empty());
+        let (values, value_spans): (Vec<String>, Vec<Range<usize>>) = value_pieces(raw, fold)
             .into_iter()
             .map(|(value, range)| (value, raw_start + range.start..raw_start + range.end))
             .unzip();
@@ -949,7 +951,7 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
             value,
             rows.iter()
                 .flat_map(|row| row.detail.assignees.iter().flatten())
-                .find(|assignee| assignee.login.to_lowercase() == value)
+                .find(|assignee| assignee.login.eq_ignore_ascii_case(value))
                 .and_then(|assignee| assignee.avatar.clone()),
         )),
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
@@ -958,7 +960,7 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
             .iter()
             .filter_map(|row| row.detail.labels.as_ref())
             .flatten()
-            .find(|label| label.name.to_lowercase() == value)
+            .find(|label| label.name.eq_ignore_ascii_case(value))
             .and_then(|label| label.color)
             .map(Adornment::Swatch),
         _ => None,
@@ -1230,7 +1232,7 @@ impl PrListQuery {
                 continue;
             };
             let key = *key;
-            for value in term.values.iter().filter(|value| value.contains(&needle)) {
+            for value in term.values.iter().filter(|value| value.to_lowercase().contains(&needle)) {
                 let listed =
                     options.iter().any(|option| option.key == key && option.value == *value);
                 if key.key != TermKey::Sort && !listed {

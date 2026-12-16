@@ -145,8 +145,11 @@ impl<'a> QueryEvaluator<'a> {
             PrQuery::Author(login) => self.authored_by(repository, pull_request, login),
             PrQuery::State(state) => Ok(pull_request.state == stored_pull_request_state(state)),
             PrQuery::Label(label) => {
-                let needle = json_needle(label)?;
-                Ok(pull_request.labels_json.as_ref().is_some_and(|labels| labels.contains(&needle)))
+                let needle = json_needle(label)?.to_lowercase();
+                Ok(pull_request
+                    .labels_json
+                    .as_ref()
+                    .is_some_and(|labels| labels.to_lowercase().contains(&needle)))
             }
             PrQuery::RepoPattern(text) => {
                 Ok(repository_matches_pattern(&repository.display_name, text))
@@ -184,12 +187,14 @@ impl<'a> QueryEvaluator<'a> {
                 };
                 self.stacked_on(repository, pull_request, login, base)
             }
-            PrQuery::HeadBranch(name) => {
-                Ok(pull_request.head_ref_name.as_deref() == Some(name.as_str()))
-            }
-            PrQuery::BaseBranch(name) => {
-                Ok(pull_request.base_ref_name.as_deref() == Some(name.as_str()))
-            }
+            PrQuery::HeadBranch(name) => Ok(pull_request
+                .head_ref_name
+                .as_deref()
+                .is_some_and(|held| held.eq_ignore_ascii_case(name))),
+            PrQuery::BaseBranch(name) => Ok(pull_request
+                .base_ref_name
+                .as_deref()
+                .is_some_and(|held| held.eq_ignore_ascii_case(name))),
             PrQuery::Review(review) => Ok(review_matches(*review, pull_request.review_decision)),
             PrQuery::HasAssignee(value) => {
                 has_entries(pull_request.assignees_json.as_deref(), *value)

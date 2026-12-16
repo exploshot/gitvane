@@ -42,8 +42,7 @@ pub(super) fn lex(input: &str) -> Lexed {
     let mut fault = None;
     for span in token_spans(input) {
         let (mut start, mut end) = (span.start, span.end);
-        loop {
-            let Some(rest) = input.get(start..end) else { break };
+        while let Some(rest) = input.get(start..end) {
             let (negated, body) = match rest.strip_prefix(NEGATION_PREFIX) {
                 Some(body) => (true, body),
                 None => (false, rest),

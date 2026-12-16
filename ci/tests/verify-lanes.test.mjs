@@ -339,9 +339,10 @@ test('unbounded lanes start at once and leave the bounded slots free', async () 
   await run
 })
 
-test('the verification budget defaults to 45 minutes and rejects minutes outside 1 to the maximum', () => {
+test('the verification budget defaults to 30 minutes and rejects minutes outside 1 to the maximum', () => {
   assert.equal(verifyTimeoutMs(DEFAULT_VERIFY_MINUTES), VERIFY_TIMEOUT_MS)
-  assert.equal(verifyTimeoutMs(60), 60 * 60 * 1000)
+  assert.equal(DEFAULT_VERIFY_MINUTES, MAX_VERIFY_MINUTES)
+  assert.equal(MAX_VERIFY_MINUTES, 30)
   assert.equal(verifyTimeoutMs(MAX_VERIFY_MINUTES), MAX_VERIFY_MINUTES * 60 * 1000)
   for (const minutes of [0, -2, 1.5, Number.NaN, MAX_VERIFY_MINUTES + 1]) {
     assert.throws(() => verifyTimeoutMs(minutes), /positive safe integer/)

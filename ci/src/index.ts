@@ -206,6 +206,7 @@ const DAEMON_ZIG_CC_MODE = '755'
 const DAEMON_CROSS_PACKAGES = ['py3-pip', 'perl']
 const DAEMON_OPENSSL_VENDOR_ENABLED = '0'
 const DAEMON_TEST_CACHE = 'rust-1.98-test'
+const DAEMON_CHECK_CACHE = 'rust-1.98-check'
 const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'
 const CARGO_REAL_ACCEPTANCE_JOBS = '1'
 const SOAK_SCRIPT = 'tools/ci/soak.py'
@@ -554,7 +555,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async muslClippyBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
-    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_TEST_CACHE}`, jobs), runId)
+    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_CHECK_CACHE}`, jobs), runId)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--message-format=json', '--', '-D', 'warnings'])
       .stdout()

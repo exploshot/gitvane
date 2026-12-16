@@ -94,7 +94,8 @@ PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE)
 CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
 CACHE_SLOT_OPTION = '--cache-slot='
 VERIFY_MINUTES_OPTION = '--verify-minutes='
-DEFAULT_VERIFY_MINUTES = 45
+DEFAULT_VERIFY_MINUTES = 30
+MAX_VERIFY_MINUTES = DEFAULT_VERIFY_MINUTES
 VERIFY_GRACE_SECONDS = 900
 SECONDS_PER_MINUTE = 60
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=', '--verify-minutes=')
@@ -1222,7 +1223,7 @@ def run(args):
                             message = (f'Verification outlived its budget of {wall_seconds}s; '
                                        f'command pid={process.pid} still running; '
                                        f'open output streams={len(streams)}; '
-                                       'recover: raise GATE_VERIFY_MINUTES or inspect the lane report')
+                                       f'the gate exceeded the {MAX_VERIFY_MINUTES}-minute cap; fix the slow lanes, see the lane report')
                         else:
                             message = (f'No {activity} for {args.silence_seconds:g}s; '
                                        f'command pid={process.pid} still running; '
@@ -1556,6 +1557,8 @@ def validate_verify_command(args):
             raise ValueError(f'Unsupported verification argument: {option}')
         if key in VERIFY_NUMERIC_OPTIONS and not re.fullmatch(r'[1-9][0-9]*', option[len(key):]):
             raise ValueError(f'Invalid verification argument: {option}')
+        if key == VERIFY_MINUTES_OPTION and int(option[len(key):]) > MAX_VERIFY_MINUTES:
+            raise ValueError(f'Verification budget exceeds {MAX_VERIFY_MINUTES} minutes: {option}')
         seen.add(key)
 
 

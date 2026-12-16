@@ -51,10 +51,14 @@ class LaneOptionTests(unittest.TestCase):
         gate.canonical_verify_command(canonical, fast=True)
 
     def test_verify_accepts_the_verify_minutes_budget_after_the_sizing_options(self):
-        sizing = ['--cargo-jobs=4', '--lane-concurrency=2', '--verify-minutes=60']
+        sizing = ['--cargo-jobs=4', '--lane-concurrency=2', '--verify-minutes=30']
         validate(['--run-id=fixture', *sizing])
         canonical = [*BASE, 'verify', '--source=.', '--run-id=fixture', *sizing]
         gate.canonical_verify_command(canonical)
+
+    def test_verify_refuses_a_budget_above_the_maximum(self):
+        with self.assertRaisesRegex(ValueError, 'exceeds'):
+            validate(['--run-id=fixture', f'--verify-minutes={gate.MAX_VERIFY_MINUTES + 1}'])
 
     def test_verify_refuses_repeated_unknown_and_misplaced_lane_options(self):
         refused = (

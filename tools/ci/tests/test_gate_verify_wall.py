@@ -10,7 +10,7 @@ SPEC = importlib.util.spec_from_file_location('gate', Path(__file__).resolve().p
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 TS_SOURCE = Path(__file__).resolve().parents[3] / 'ci/src/verify-lanes.ts'
-BUDGET_MINUTES = 60
+BUDGET_MINUTES = 30
 MIN_PREPARATION_GRACE_SECONDS = 600
 
 

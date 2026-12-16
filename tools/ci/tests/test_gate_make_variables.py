@@ -488,7 +488,7 @@ endif
 
     def test_command_line_verify_minutes_beat_the_file_and_are_validated(self):
         cases = (
-            ('60', 0, "--verify-minutes='60'"),
+            ('29', 0, "--verify-minutes='29'"),
             ('', 0, "--verify-minutes='30'"),
             ('abc', 2, 'Invalid .env.dagger assignment'),
             ('1.5', 2, 'Invalid .env.dagger assignment'),

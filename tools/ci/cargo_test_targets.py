@@ -122,32 +122,38 @@ def commands(arguments):
                              '--bin', '--bench', '--example', '--manifest-path',
                              '--message-format', '--jobs', '-j', '--color'):
             positional = before.pop()
-    commands = []
-    for target in selected:
-        if target == '--lib':
-            commands.append(['test', *before, '--lib',
-                             *([positional] if positional else []),
-                             *(['--', *after] if after else [])])
-        elif target in declared_test_targets(package):
-            features = declared_test_targets(package)[target]
-            commands.append(['test', *before, '--test', target,
-                             *(['--features', ','.join(features)] if features else []),
-                             *([positional] if positional else []),
-                             *(['--', *after] if after else [])])
+    declared = declared_test_targets(package)
+    ambiguous = positional is not None or bool(after and not after[0].startswith('-'))
+    groups = {}
+    for index, target in enumerate(selected):
+        if target == '--lib' or target in declared:
+            key = ('test', tuple(declared.get(target, ())))
         else:
             module_exists(package, target)
-            filters = list(after)
-            if positional is not None:
-                before_filter = f'{target}::{positional}'
-            else:
-                before_filter = None
-            if before_filter is None and filters and not filters[0].startswith('-'):
-                filters[0] = f'{target}::{filters[0]}'
-            elif before_filter is None:
-                filters.insert(0, f'{target}::')
+            key = ('module',)
+        groups.setdefault(key + ((index,) if ambiguous else ()), []).append(target)
+    tail = ['--', *after] if after else []
+    commands = []
+    for key, members in groups.items():
+        if key[0] == 'module':
+            before_filter, filters = module_filters(members, positional, after)
             commands.append(['test', *before, '--test', consolidated,
                              *([before_filter] if before_filter else []), '--', *filters])
+        else:
+            flags = [argument for target in members
+                     for argument in (['--lib'] if target == '--lib' else ['--test', target])]
+            commands.append(['test', *before, *flags,
+                             *(['--features', ','.join(key[1])] if key[1] else []),
+                             *([positional] if positional else []), *tail])
     return commands
+
+
+def module_filters(modules, positional, after):
+    if positional is not None:
+        return f'{modules[0]}::{positional}', list(after)
+    if after and not after[0].startswith('-'):
+        return None, [f'{modules[0]}::{after[0]}', *after[1:]]
+    return None, [*(f'{module}::' for module in modules), *after]
 
 
 def main(arguments):

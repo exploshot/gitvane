@@ -1,14 +1,16 @@
 import re
 import subprocess
 import sys
-from itertools import zip_longest
+from collections import Counter
 from pathlib import Path
 
 import lane_population
 import lane_targets
 
 
-BINARY_HEADER = re.compile(r'^\s*Running .+$', re.MULTILINE)
+BINARY_HEADER = re.compile(r'^\s*Running (.+)$', re.MULTILINE)
+BINARY_NAME = re.compile(r'deps/(\w+)-[0-9a-f]+\)')
+PASSED_TEST = re.compile(r'^test (\w+)::.* \.\.\. ok$', re.MULTILINE)
 PASSED_RESULT = re.compile(r'^test result: ok\. (\d+) passed', re.MULTILINE)
 MINIMUM_PASSED_TESTS = 1
 SERIAL_THREADS = '--test-threads=1'
@@ -70,29 +72,34 @@ def run_pinned(package, target, pinned, skips):
 
 
 def run_group(package, targets, command, serial=None):
-    counts = []
+    sections = Counter()
+    modules = Counter()
     failed = False
     for invocation in filter(None, (command, serial)):
         completed = subprocess.run(invocation, check=False, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True)
         sys.stdout.write(completed.stdout)
         failed |= completed.returncode != 0
-        counts.append(section_counts(completed.stdout))
+        passed_counts(completed.stdout, sections, modules)
     if failed:
         return False
-    if serial:
-        counts = [[sum(count or 0 for group in counts for count in group)]]
-    for target, count in zip_longest(targets, counts[0]):
-        if count is None or count < MINIMUM_PASSED_TESTS or target is None:
+    for target in targets:
+        count = sections[target] if target in sections else modules[target]
+        if count < MINIMUM_PASSED_TESTS:
             print(f'package tests: {package}/{target} ran {count} tests', file=sys.stderr)
             return False
     return True
 
 
-def section_counts(output):
-    sections = BINARY_HEADER.split(output)[1:]
-    return [sum(map(int, PASSED_RESULT.findall(section))) if PASSED_RESULT.search(section)
-            else None for section in sections]
+def passed_counts(output, sections, modules):
+    headers = BINARY_HEADER.findall(output)
+    for header, section in zip(headers, BINARY_HEADER.split(output)[2::2]):
+        results = PASSED_RESULT.findall(section)
+        name = BINARY_NAME.search(header)
+        key = lane_targets.LIB_TARGET if 'unittests' in header else name and name.group(1)
+        if results and key:
+            sections[key] += sum(map(int, results))
+        modules.update(PASSED_TEST.findall(section))
 
 
 if __name__ == '__main__':

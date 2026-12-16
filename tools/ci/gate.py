@@ -590,11 +590,6 @@ def gate_lock(engine, docker_host, cache_slot_value):
     return common_dir / f'gate.{key}.lock'
 
 
-def lock_path(args):
-    print(gate_lock(args.engine, args.docker_host, args.cache_slot))
-    return 0
-
-
 def make_fact(name, value, space_mark):
     if space_mark in value or any(character.isspace() and character != ' ' for character in value):
         raise ValueError(f'{name} cannot be passed to make: {value!r}')
@@ -1398,8 +1393,6 @@ def precommand(args):
         if stderr:
             sys.stderr.buffer.write(stderr)
         print(f'gate-precommand: {args.label} failed ({error})', file=sys.stderr)
-        if args.sentinel:
-            print(args.sentinel)
         return 1
     finally:
         SILENCE_DEADLINE.reset(token)
@@ -1800,7 +1793,6 @@ def main():
     commands = parser.add_subparsers(dest='action', required=True)
     before = commands.add_parser('precommand')
     before.add_argument('--label', required=True)
-    before.add_argument('--sentinel', default='')
     before.add_argument('--silence-seconds', required=True, type=silence_seconds)
     before.add_argument('command', nargs=argparse.REMAINDER)
     check = commands.add_parser('preflight')
@@ -1821,10 +1813,6 @@ def main():
             facts.add_argument('--lease', action='store_true')
     leased = commands.add_parser('lease-exec')
     leased.add_argument('--goal', required=True)
-    path = commands.add_parser('lock-path')
-    path.add_argument('--engine', required=True)
-    path.add_argument('--docker-host', default='')
-    path.add_argument('--cache-slot', default='', type=cache_slot_argument)
     hold = commands.add_parser('locked-shell')
     hold.add_argument('--lock', required=True)
     hold.add_argument('--evidence-lock', required=True)
@@ -1882,7 +1870,7 @@ def main():
     return {'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
             'release': release, 'settings': settings,
             'gate-state': gate_state, 'lease-exec': lease_exec,
-            'lock-path': lock_path, 'locked-shell': locked_shell,
+            'locked-shell': locked_shell,
             'lock-held': lock_held, 'session-exec': session_exec, 'run': run,
             'verify': verify, 'lane': lane}[args.action](args)
 

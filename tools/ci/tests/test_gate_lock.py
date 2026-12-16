@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+from gate_lock_probe import gate_lock_run
 from process_bounds import (LOAD_MARGIN_SECONDS, PROCESS_START_SECONDS, ceiling,
                             outlasting, startup_proven_silence)
 
@@ -436,9 +437,7 @@ class GateLockTests(unittest.TestCase):
             probe = root / 'probe.mk'
             probe.write_text('print-gate-lock:\n\t@printf "%s\\n" "$(GATE_LOCK)"\n')
             engine = 'tcp://fixture.invalid:1234'
-            expected = subprocess.run([sys.executable, str(SOURCE), 'lock-path',
-                                       '--engine', engine, '--docker-host', ''], cwd=root,
-                                      capture_output=True, text=True, check=True).stdout.strip()
+            expected = gate_lock_run(SOURCE, root, engine).stdout.strip()
             override = str(root / 'other.lock')
             cases = (
                 ({'GATE_LOCK': override}, ()),
@@ -505,10 +504,7 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual(worktrees, {repository.resolve(), first.resolve(), second.resolve()})
 
             def path(cwd, engine):
-                result = subprocess.run([sys.executable, str(SOURCE), 'lock-path', '--engine', engine,
-                                         '--docker-host', 'ssh://host'], cwd=cwd,
-                                        capture_output=True, text=True, check=True)
-                return Path(result.stdout.strip())
+                return Path(gate_lock_run(SOURCE, cwd, engine, 'ssh://host').stdout.strip())
 
             shared = path(first, 'docker-container://engine')
             self.assertEqual(shared, path(second, 'docker-container://engine'))

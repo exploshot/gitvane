@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from make_fixture import initialize_fixture_repository
+from make_fixture import gate_lock_run, initialize_fixture_repository
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,12 +41,11 @@ class LinkedWorktreeCiTests(unittest.TestCase):
             shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
             reader = gate.with_name('read_dagger_var.py')
             shutil.copyfile(ROOT / 'tools/ci/read_dagger_var.py', reader)
-            command = [sys.executable, str(gate), 'lock-path', '--engine', ENGINE]
-            failed = subprocess.run(command, cwd=fixture, capture_output=True, text=True)
+            failed = gate_lock_run(gate, fixture, ENGINE)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn('GitRepositoryUnavailable', failed.stderr)
             initialize_fixture_repository(fixture)
-            passed = subprocess.run(command, cwd=fixture, capture_output=True, text=True)
+            passed = gate_lock_run(gate, fixture, ENGINE)
             self.assertEqual(passed.returncode, 0, passed.stderr)
             lock = Path(passed.stdout.strip())
             self.assertEqual(lock.parent, (fixture / '.git').resolve())

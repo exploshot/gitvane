@@ -6,6 +6,14 @@ import subprocess
 import sys
 
 
+GATE_LOCK_SNIPPET = 'import sys; sys.path.insert(0, sys.argv[1]); import gate; print(gate.gate_lock(*sys.argv[2:]))'
+
+
+def gate_lock_run(gate, cwd, engine):
+    return subprocess.run([sys.executable, '-c', GATE_LOCK_SNIPPET, str(gate.parent), engine, '', ''],
+                          cwd=cwd, capture_output=True, text=True)
+
+
 class FixtureRepositoryError(RuntimeError):
     pass
 
@@ -28,9 +36,8 @@ def initialize_fixture_repository(root):
 def fixture_gate_lock(root, engine):
     gate = Path(root) / 'tools/ci/gate.py'
     try:
-        result = subprocess.run(
-            [sys.executable, str(gate), 'lock-path', '--engine', engine],
-            cwd=root, capture_output=True, text=True, check=True)
+        result = gate_lock_run(gate, root, engine)
+        result.check_returncode()
     except (OSError, subprocess.CalledProcessError) as error:
         raise FixtureRepositoryError(f'Cannot resolve Makefile fixture gate lock at {root}') from error
     lock = Path(result.stdout.strip())

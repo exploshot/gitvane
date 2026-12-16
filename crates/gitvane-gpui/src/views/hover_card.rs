@@ -146,7 +146,7 @@ pub(crate) fn spawn_token_releases<V: 'static>(
         move |view, outcome, cx| {
             let failure = match outcome {
                 Ok(fetch) => model(view).apply_token_releases(generation, fetch),
-                Err(error) => Some(error).filter(|_| model(view).token_releases_admit(generation)),
+                Err(error) => model(view).token_releases_admit(generation).then_some(error),
             };
             if let Some(error) = failure {
                 reporter.update(cx, |messages, cx| {

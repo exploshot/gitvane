@@ -792,11 +792,6 @@ impl RepositoryPullRequestsModel {
         }
     }
 
-    fn viewer_login(&self) -> Option<&str> {
-        let repository = self.repository.as_ref()?;
-        self.accounts.viewers.get(&repository.connection_id).map(String::as_str)
-    }
-
     pub fn open_count(&self) -> OpenCount {
         if self.loading {
             return OpenCount::Loading;
@@ -840,8 +835,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn begin_view_naming(&mut self) -> Result<()> {
-        let login = self.viewer_login().map(str::to_owned);
-        self.views.begin_naming(&self.filter.parsed, login.as_deref())
+        self.views.begin_naming(&self.filter.parsed)
     }
 
     pub fn edit_view_name(&mut self, text: String) {
@@ -853,7 +847,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn prepare_view_save(&self) -> Result<(String, SavedPrViewInput)> {
-        self.views.prepare_save(&self.filter.parsed, self.viewer_login())
+        self.views.prepare_save(&self.filter.parsed)
     }
 
     pub fn view_account(&self) -> Result<String> {

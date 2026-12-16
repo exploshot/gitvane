@@ -97,6 +97,7 @@ pub const PR_FACET_SORT: &str = "Sort";
 pub const PR_FACET_SORT_PREFIX: &str = "Sort: ";
 pub const PR_FACET_EMPTY: &str = "No matching values in the loaded pull requests.";
 pub const PR_QUERY_HINT_UNKNOWN: &str = "Unknown qualifier";
+pub const PR_QUERY_HINT_UNSUPPORTED: &str = "is not supported by GitVane";
 pub const PR_QUERY_HINT_INVALID: &str = "is not a valid value";
 pub const PR_QUERY_HINT_DID_YOU_MEAN: &str = "— did you mean";
 pub const PR_QUERY_HINT_QUESTION: &str = "?";
@@ -114,6 +115,21 @@ pub const PR_QUERY_DESC_BASE: &str = "Target branch";
 pub const PR_QUERY_DESC_HEAD: &str = "Source branch";
 pub const PR_QUERY_DESC_STACK: &str = "Member of a PR stack";
 pub const PR_QUERY_DESC_SORT: &str = "Sort order";
+pub const PR_QUERY_DESC_STATE: &str = "Open, closed, merged or locked";
+pub const PR_QUERY_DESC_DRAFT: &str = "Draft pull requests (yes or no)";
+pub const PR_QUERY_DESC_NO: &str = "Missing assignee or label";
+pub const PR_QUERY_DESC_APPROVED_BY: &str = "Approved by a user";
+pub const PR_QUERY_DESC_INVOLVES: &str = "Authored, assigned or reviewed by a user";
+pub const PR_QUERY_DESC_REPO: &str = "Repository name contains";
+pub const PR_QUERY_DESC_REPO_ID: &str = "Provider repository id";
+pub const PR_QUERY_DESC_HEAD_OID: &str = "Head commit id";
+pub const PR_QUERY_DESC_STACKED_ON: &str = "Stacked on a user's branches";
+pub const PR_QUERY_DESC_CREATED: &str = "Created date or range";
+pub const PR_QUERY_DESC_UPDATED: &str = "Updated date or range";
+pub const PR_QUERY_DESC_MERGED: &str = "Merged date or range";
+pub const PR_QUERY_DESC_CLOSED: &str = "Closed date or range";
+pub const PR_QUERY_DESC_COMMENTS: &str = "Comment count or range";
+pub const PR_QUERY_DESC_UNSUPPORTED: &str = "Not supported";
 pub const REPO_PR_STATE_OPEN: &str = "Open";
 pub const REPO_PR_STATE_CLOSED: &str = "Closed";
 pub const REPO_PR_STATE_MERGED: &str = "Merged";
@@ -288,7 +304,12 @@ pub const PR_HEADER_SCOPE_TITLE: &str = "View";
 pub const REPO_PR_SCOPE_CUSTOM: &str = "Custom";
 pub const PR_VIEW_REMOVE: &str = "\u{d7}";
 pub const PR_VIEW_REFUSED_PREFIX: &str = "A saved view cannot hold this qualifier: ";
+pub const PR_VIEW_UNSUPPORTED_PREFIX: &str = "GitVane does not support the qualifier: ";
 pub const PR_VIEW_EMPTY_QUERY: &str = "Enter a filter before saving a view.";
+
+pub fn pr_view_unsupported(qualifier: &str) -> String {
+    format!("{PR_VIEW_UNSUPPORTED_PREFIX}{qualifier}")
+}
 
 pub fn pr_view_refused(qualifier: &str) -> String {
     format!("{PR_VIEW_REFUSED_PREFIX}{qualifier}")

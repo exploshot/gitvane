@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestFilter, dashboard_default_filter};
 use serde_json::Value;
 use shared_errors::{Error, Result};
-use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{
     PrInboxFilter, SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterRejectionDto,
 };
@@ -12,6 +12,12 @@ use shared_types::saved_pr_view_ipc::{
     SavedPrViewRejectionReason,
 };
 
+use super::pr_qualifiers::{
+    Built, KEY_APPROVED_BY, KEY_ASSIGNEE, KEY_AUTHOR, KEY_BASE, KEY_CI, KEY_CLOSED, KEY_COMMENTS,
+    KEY_CREATED, KEY_HEAD, KEY_HEAD_OID, KEY_INVOLVES, KEY_IS, KEY_LABEL, KEY_MERGED, KEY_REPO,
+    KEY_REPO_ID, KEY_REVIEW, KEY_REVIEW_REQUESTED, KEY_REVIEWED_BY, KEY_STACKED_ON, KEY_TEXT,
+    KEY_UPDATED, decompose, qualifier,
+};
 use super::{PrFacet, PrListSort, PullRequestStateFilter};
 use super::{form_focus::FieldFocus, invalid};
 use crate::copy;
@@ -19,13 +25,6 @@ use crate::copy;
 pub const SAVED_NAME_MAX_CHARS: usize = 120;
 const OR_KEY: &str = "or";
 const AND_KEY: &str = "and";
-
-const STATE_TOKENS: [(&str, PrQueryState); 4] = [
-    ("open", PrQueryState::Open),
-    ("merged", PrQueryState::Merged),
-    ("closed", PrQueryState::Closed),
-    ("locked", PrQueryState::Locked),
-];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedViewEntry {
@@ -184,10 +183,28 @@ pub enum ClauseField {
     IsStacked,
     IsDraft,
     StackedOnMyBranches,
+    ReviewedBy,
+    ApprovedBy,
+    Involves,
+    Base,
+    Head,
+    Review,
+    HasAssignee,
+    HasLabel,
+    Created,
+    Updated,
+    Merged,
+    Closed,
+    Comments,
+}
+
+enum Shape {
+    Flag(fn(bool) -> PrQuery),
+    Named(&'static str),
 }
 
 impl ClauseField {
-    pub const ORDERED: [Self; 14] = [
+    pub const ORDERED: [Self; 27] = [
         Self::State,
         Self::Author,
         Self::Label,
@@ -202,7 +219,52 @@ impl ClauseField {
         Self::IsStacked,
         Self::IsDraft,
         Self::StackedOnMyBranches,
+        Self::ReviewedBy,
+        Self::ApprovedBy,
+        Self::Involves,
+        Self::Base,
+        Self::Head,
+        Self::Review,
+        Self::HasAssignee,
+        Self::HasLabel,
+        Self::Created,
+        Self::Updated,
+        Self::Merged,
+        Self::Closed,
+        Self::Comments,
     ];
+
+    fn shape(self) -> Shape {
+        match self {
+            Self::HasConflict => Shape::Flag(PrQuery::HasConflict),
+            Self::IsStacked => Shape::Flag(PrQuery::IsStacked),
+            Self::IsDraft => Shape::Flag(PrQuery::IsDraft),
+            Self::HasAssignee => Shape::Flag(PrQuery::HasAssignee),
+            Self::HasLabel => Shape::Flag(PrQuery::HasLabel),
+            Self::State => Shape::Named(KEY_IS),
+            Self::Author => Shape::Named(KEY_AUTHOR),
+            Self::Label => Shape::Named(KEY_LABEL),
+            Self::TitleContains => Shape::Named(KEY_TEXT),
+            Self::RepoPattern => Shape::Named(KEY_REPO),
+            Self::RepoId => Shape::Named(KEY_REPO_ID),
+            Self::HeadOid => Shape::Named(KEY_HEAD_OID),
+            Self::Assignee => Shape::Named(KEY_ASSIGNEE),
+            Self::ReviewRequested => Shape::Named(KEY_REVIEW_REQUESTED),
+            Self::CiStatus => Shape::Named(KEY_CI),
+            Self::StackedOnMyBranches => Shape::Named(KEY_STACKED_ON),
+            Self::ReviewedBy => Shape::Named(KEY_REVIEWED_BY),
+            Self::ApprovedBy => Shape::Named(KEY_APPROVED_BY),
+            Self::Involves => Shape::Named(KEY_INVOLVES),
+            Self::Base => Shape::Named(KEY_BASE),
+            Self::Head => Shape::Named(KEY_HEAD),
+            Self::Review => Shape::Named(KEY_REVIEW),
+            Self::Created => Shape::Named(KEY_CREATED),
+            Self::Updated => Shape::Named(KEY_UPDATED),
+            Self::Merged => Shape::Named(KEY_MERGED),
+            Self::Closed => Shape::Named(KEY_CLOSED),
+            Self::Comments => Shape::Named(KEY_COMMENTS),
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -220,64 +282,68 @@ impl ClauseField {
             Self::IsStacked => copy::SAVED_FIELD_STACKED,
             Self::IsDraft => copy::SAVED_FIELD_DRAFT,
             Self::StackedOnMyBranches => copy::SAVED_FIELD_STACKED_ON_MINE,
+            Self::ReviewedBy => copy::SAVED_FIELD_REVIEWED_BY,
+            Self::ApprovedBy => copy::SAVED_FIELD_APPROVED_BY,
+            Self::Involves => copy::SAVED_FIELD_INVOLVES,
+            Self::Base => copy::SAVED_FIELD_BASE,
+            Self::Head => copy::SAVED_FIELD_HEAD_BRANCH,
+            Self::Review => copy::SAVED_FIELD_REVIEW,
+            Self::HasAssignee => copy::SAVED_FIELD_HAS_ASSIGNEE,
+            Self::HasLabel => copy::SAVED_FIELD_HAS_LABEL,
+            Self::Created => copy::SAVED_FIELD_CREATED,
+            Self::Updated => copy::SAVED_FIELD_UPDATED,
+            Self::Merged => copy::SAVED_FIELD_MERGED,
+            Self::Closed => copy::SAVED_FIELD_CLOSED,
+            Self::Comments => copy::SAVED_FIELD_COMMENTS,
         }
     }
 
     pub fn placeholder(self) -> &'static str {
         match self {
             Self::State => copy::SAVED_STATE_PLACEHOLDER,
-            Self::HasConflict | Self::IsStacked | Self::IsDraft => copy::SAVED_BOOLEAN_PLACEHOLDER,
+            Self::HasConflict
+            | Self::IsStacked
+            | Self::IsDraft
+            | Self::HasAssignee
+            | Self::HasLabel => copy::SAVED_BOOLEAN_PLACEHOLDER,
+            Self::Created | Self::Updated | Self::Merged | Self::Closed => {
+                copy::SAVED_DATE_PLACEHOLDER
+            }
+            Self::Comments => copy::SAVED_COUNT_PLACEHOLDER,
             _ => copy::SAVED_VALUE_PLACEHOLDER,
         }
     }
 
     pub(super) fn of(query: &PrQuery) -> Option<(Self, String)> {
-        Some(match query {
-            PrQuery::State(state) => {
-                let token = STATE_TOKENS.iter().find(|(_, candidate)| candidate == state)?.0;
-                (Self::State, token.to_owned())
-            }
-            PrQuery::HasConflict(value) => (Self::HasConflict, value.to_string()),
-            PrQuery::IsStacked(value) => (Self::IsStacked, value.to_string()),
-            PrQuery::IsDraft(value) => (Self::IsDraft, value.to_string()),
-            PrQuery::Author(value) => (Self::Author, value.clone()),
-            PrQuery::Label(value) => (Self::Label, value.clone()),
-            PrQuery::TitleContains(value) => (Self::TitleContains, value.clone()),
-            PrQuery::RepoPattern(value) => (Self::RepoPattern, value.clone()),
-            PrQuery::RepoIdEquals(value) => (Self::RepoId, value.clone()),
-            PrQuery::HeadOidEquals(value) => (Self::HeadOid, value.clone()),
-            PrQuery::Assignee(value) => (Self::Assignee, value.clone()),
-            PrQuery::ReviewRequested(value) => (Self::ReviewRequested, value.clone()),
-            PrQuery::CiStatus(value) => (Self::CiStatus, value.clone()),
-            PrQuery::StackedOnMyBranches(value) => (Self::StackedOnMyBranches, value.clone()),
-            PrQuery::And(_) | PrQuery::Or(_) | PrQuery::Not(_) => return None,
-        })
+        let flag = match query {
+            PrQuery::HasConflict(value) => Some((Self::HasConflict, *value)),
+            PrQuery::IsStacked(value) => Some((Self::IsStacked, *value)),
+            PrQuery::IsDraft(value) => Some((Self::IsDraft, *value)),
+            PrQuery::HasAssignee(value) => Some((Self::HasAssignee, *value)),
+            PrQuery::HasLabel(value) => Some((Self::HasLabel, *value)),
+            _ => None,
+        };
+        if let Some((field, value)) = flag {
+            return Some((field, value.to_string()));
+        }
+        let atom = decompose(query).filter(|atom| !atom.flipped)?;
+        Self::ORDERED
+            .into_iter()
+            .find(
+                |field| matches!(field.shape(), Shape::Named(name) if name == atom.qualifier.name),
+            )
+            .map(|field| (field, atom.value))
     }
 
     pub(super) fn query(self, value: &str) -> Result<PrQuery> {
-        let text = value.to_owned();
-        Ok(match self {
-            Self::State => PrQuery::State(
-                STATE_TOKENS
-                    .iter()
-                    .find(|(token, _)| *token == value)
-                    .map(|(_, state)| state.clone())
-                    .ok_or_else(|| invalid(copy::SAVED_STATE_INVALID))?,
-            ),
-            Self::HasConflict => PrQuery::HasConflict(boolean(value)?),
-            Self::IsStacked => PrQuery::IsStacked(boolean(value)?),
-            Self::IsDraft => PrQuery::IsDraft(boolean(value)?),
-            Self::Author => PrQuery::Author(text),
-            Self::Label => PrQuery::Label(text),
-            Self::TitleContains => PrQuery::TitleContains(text),
-            Self::RepoPattern => PrQuery::RepoPattern(text),
-            Self::RepoId => PrQuery::RepoIdEquals(text),
-            Self::HeadOid => PrQuery::HeadOidEquals(text),
-            Self::Assignee => PrQuery::Assignee(text),
-            Self::ReviewRequested => PrQuery::ReviewRequested(text),
-            Self::CiStatus => PrQuery::CiStatus(text),
-            Self::StackedOnMyBranches => PrQuery::StackedOnMyBranches(text),
-        })
+        match self.shape() {
+            Shape::Flag(make) => Ok(make(boolean(value)?)),
+            Shape::Named(name) => match qualifier(name).map(|row| row.build_checked(value)) {
+                Some(Built::Query(query)) => Ok(query),
+                _ if self == Self::State => Err(invalid(copy::SAVED_STATE_INVALID)),
+                _ => Err(invalid(copy::SAVED_VALUE_INVALID)),
+            },
+        }
     }
 }
 

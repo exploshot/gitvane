@@ -13,7 +13,6 @@ class CargoCacheKeyTests(unittest.TestCase):
         expected = {
             'CARGO_TARGET_VOLUME': 'default',
             'CARGO_SHARDED_TEST_VOLUME': 'sharded-tests-snapshot-v1',
-            'CARGO_LEASE_TEST_VOLUME': 'lease-tests-v1',
         }
         actual = dict(re.findall(
             r'^const (CARGO_\w+_VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`$',
@@ -62,7 +61,7 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertGreaterEqual(len(mounts), 10)
         for mount in mounts:
             self.assertNotRegex(mount, r'runId|Date\.now|Math\.random|sourceDigest|LANE_CACHE_BUST')
-        self.assertIn('[CARGO_SHARDED_TEST_VOLUME, CARGO_LEASE_TEST_VOLUME].includes(cacheVolume) ? { sharing: CacheSharingMode.Locked } : {}', source)
+        self.assertIn('cacheVolume === CARGO_SHARDED_TEST_VOLUME ? { sharing: CacheSharingMode.Locked } : {}', source)
         self.assertIn('.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)', source)
         self.assertIn('return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name', source)
         self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME))', source)

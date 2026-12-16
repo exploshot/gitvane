@@ -106,7 +106,6 @@ const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
-const CARGO_LEASE_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-lease-tests-v1`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
@@ -119,7 +118,6 @@ const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
-const LEASE_TEST_MANIFEST = '/tmp/lease-test-manifest.json'
 const RUST_TEST_SHARDS = 4
 const MAX_CONCURRENT_TEST_SHARDS = 2
 const RUST_TEST_USER = 'rust-test'
@@ -449,7 +447,7 @@ export class Ci {
   }
 
   private withCargoTargetCache(container: Container, cacheVolume: string): Container {
-    const options = [CARGO_SHARDED_TEST_VOLUME, CARGO_LEASE_TEST_VOLUME].includes(cacheVolume) ? { sharing: CacheSharingMode.Locked } : {}
+    const options = cacheVolume === CARGO_SHARDED_TEST_VOLUME ? { sharing: CacheSharingMode.Locked } : {}
     return container
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)
@@ -1007,28 +1005,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
-  @func()
-  async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.repositoryLeaseTestsBody(source, runId, cargoJobs)
-  }
-
-  private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = 0, timeoutMs: number = VERIFY_TIMEOUT_MS): Promise<string> {
-    const jobs = await this.probedCargoJobs(source, cargoJobs)
-    const prepared = this.rustTestContainer(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_LEASE_TEST_VOLUME)), runId)
-      .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease']))
-      .withExec([...LANE_POPULATION, 'lease', LEASE_TEST_MANIFEST])
-    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, timeoutMs)
-  }
-
   private async runPreparedTestShards(prepared: Container, manifest: string, requestedCount: number, cargoJobs: number, timeoutMs: number): Promise<string> {
     const inventory = JSON.parse(await prepared.file(manifest).contents()) as { mode: string, selected: number, serialSelected: number, selectedBinaries: number, binaries: unknown[] }
     if (!Number.isSafeInteger(inventory.selected) || inventory.selected < 1
-      || !Number.isSafeInteger(inventory.serialSelected) || inventory.serialSelected < 0
-      || (inventory.mode === 'workspace' && inventory.serialSelected < 1)
+      || !Number.isSafeInteger(inventory.serialSelected) || inventory.serialSelected < 1
       || inventory.serialSelected >= inventory.selected
       || !Number.isSafeInteger(inventory.selectedBinaries) || inventory.selectedBinaries < 1
-      || !['workspace', 'lease'].includes(inventory.mode)
+      || inventory.mode !== 'workspace'
       || !Array.isArray(inventory.binaries) || inventory.selectedBinaries > inventory.binaries.length) {
       throw new Error('invalid shard inventory')
     }
@@ -1053,7 +1036,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       || populations.reduce((total, population) => total + Number(population[3]), 0) !== inventory.selected - inventory.serialSelected) {
       throw new Error('shard populations do not equal the discovered test inventory')
     }
-    if (inventory.mode === 'lease') return output
     const serialContainer = frozen.withExec(['python3', SHARDED_CARGO_TESTS, 'run-serial', manifest])
     const serial = await serialContainer.stdout()
     const serialPopulation = [...serial.matchAll(/^LANE_POPULATION serial selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+)$/gm)]
@@ -1483,7 +1465,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       hookTests: () => this.hookTests(source, runId),
       ciTests: () => this.ciTests(source, runId),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
-      repositoryLeaseTests: () => this.repositoryLeaseTestsBody(source, runId, sizing.cargoJobs, timeoutMs),
     }
     const macosClippyRunner = macosSdk === undefined
       ? undefined

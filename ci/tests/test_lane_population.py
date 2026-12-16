@@ -760,19 +760,6 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('test-review-scale:', makefile)
         self.assertIn('review-scale-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
 
-    def test_repository_lease_lane_compiles_once_and_derives_shards(self):
-        body = self.lane('repositoryLeaseTests')
-        self.assertEqual(body.count('.withExec('), 2)
-        self.assertIn("SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'", body)
-        self.assertIn(".withExec([...LANE_POPULATION, 'lease', LEASE_TEST_MANIFEST])", body)
-        self.assertIn('CARGO_LEASE_TEST_VOLUME', body)
-        self.assertNotIn('CARGO_SHARDED_TEST_VOLUME', body)
-        self.assertEqual(self.text.count('CARGO_LEASE_TEST_VOLUME'), 3)
-        self.assertIn('this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, timeoutMs)', body)
-        self.assertIn('const count = Math.min(requestedCount, inventory.selectedBinaries)', self.text)
-        self.assertNotIn('LEASE_TEST_SHARDS', self.text)
-        self.assertEqual(self.text.count("'prepare', LEASE_TEST_MANIFEST, 'lease'"), 1)
-
     def test_no_lease_prepare_is_chained_onto_the_workspace_chain(self):
         for body in (self.lane('testBody'), ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)):
             self.assertIn("'prepare', RUST_TEST_MANIFEST, 'workspace'", body)
@@ -809,9 +796,6 @@ class LaneWiring(unittest.TestCase):
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
-                if name == 'repositoryLeaseTests':
-                    self.assertEqual(expression, 'this.repositoryLeaseTestsBody(source, runId, sizing.cargoJobs, timeoutMs)')
-                    continue
                 self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs)?\)$')
                 called = re.match(r'^this\.(\w+)\(', expression)
                 self.assertIsNotNone(called)
@@ -833,10 +817,6 @@ class LaneWiring(unittest.TestCase):
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
-                if name == 'repositoryLeaseTests':
-                    self.assertEqual(runners[name], 'this.repositoryLeaseTestsBody(source, runId, sizing.cargoJobs, timeoutMs)')
-                    checked += 1
-                    continue
                 method = re.fullmatch(r'this\.(\w+)\(source, runId(?:, sizing\.cargoJobs)?\)', runners[name])
                 self.assertIsNotNone(method)
                 lane_body = self.lane(method.group(1))

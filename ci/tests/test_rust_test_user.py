@@ -60,7 +60,6 @@ class RustTestUserTests(unittest.TestCase):
         body = source.split('private async runPreparedTestShards(', 1)[1].split('\n  }', 1)[0]
         self.assertLess(body.index('await verifyLanes('), body.index("'run-serial', manifest"))
         self.assertIn('inventory.selected - inventory.serialSelected', body)
-        self.assertIn('if (inventory.mode === \'lease\') return output', body)
         self.assertIn('Number(serialPopulation[0][2]) !== inventory.serialSelected', body)
         self.assertIn('Number(serialPopulation[0][3]) + Number(serialPopulation[0][4])', body)
 

@@ -18,10 +18,6 @@ SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 EXCLUDED_PACKAGE = 'ngg'
 BINARY_TIMEOUT_SECONDS = 600
 WORKSPACE_ARGS = ('--locked', '--workspace', '--exclude', EXCLUDED_PACKAGE, '--no-fail-fast')
-LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
-              'lease-test-support', '--test', 'workspace_runtime_integration',
-              '--no-fail-fast')
-LEASE_PREFIXES = ('repository_leases::', 'lease_gate::')
 TEST_NAME = re.compile(r'^(.+): (?:test|benchmark)$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 TEST_SUMMARY = re.compile(
@@ -37,10 +33,9 @@ TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
 COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
 COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
-MIN_SELECTED_TESTS = {'workspace': sum(count for _, count in lane_population.CONSOLIDATED_TESTS.values()), 'lease': 40}
+MIN_SELECTED_TESTS = {'workspace': sum(count for _, count in lane_population.CONSOLIDATED_TESTS.values())}
 MIN_TEST_BINARIES = {
     'workspace': len(lane_population.CONSOLIDATED_TESTS) + len(lane_population.ADDITIONAL_TESTS),
-    'lease': 1,
     'package': 1,
 }
 OUTPUT_TAIL_LINES = 8
@@ -89,8 +84,6 @@ def test_names(executable, cwd):
 
 def selected_names(binary, mode, skips):
     names = binary['names']
-    if mode == 'lease':
-        return [name for name in names if name.startswith(LEASE_PREFIXES)]
     return [name for name in names if name.rsplit('::', 1)[-1] not in skips]
 
 
@@ -225,7 +218,7 @@ def validate_manifest_executables(manifest):
 
 
 def prepare(path, mode, root_tests=(), package=None, target=None):
-    if mode not in ('workspace', 'lease', 'package'):
+    if mode not in ('workspace', 'package'):
         raise ValueError(f'unknown test mode: {mode}')
     if mode == 'package' and (not package or not target):
         raise ValueError('package test mode requires a package and target')
@@ -233,8 +226,6 @@ def prepare(path, mode, root_tests=(), package=None, target=None):
     packages = package_metadata()
     if mode == 'workspace':
         args = WORKSPACE_ARGS
-    elif mode == 'lease':
-        args = LEASE_ARGS
     else:
         args = ('--locked', '-p', package, '--test', target)
     command = [sys.executable, str(SNAPSHOT), 'test', *args,
@@ -544,7 +535,7 @@ def record_executed(record, binary, passed, ignored):
 
 def run(path, shard, shard_count):
     manifest = json.loads(Path(path).read_text())
-    if manifest['mode'] not in ('workspace', 'lease'):
+    if manifest['mode'] != 'workspace':
         raise ValueError('unknown test mode in shard manifest')
     selections = shard_selections(manifest, shard_count)
     if shard < 0 or shard >= len(selections):
@@ -673,8 +664,6 @@ def main(arguments):
     if len(arguments) >= 3 and arguments[0] == 'prepare':
         if arguments[2] == 'workspace' and len(arguments) == 4:
             prepare(arguments[1], arguments[2], json.loads(arguments[3]))
-        elif arguments[2] == 'lease' and len(arguments) == 3:
-            prepare(arguments[1], arguments[2])
         elif arguments[2] == 'package' and len(arguments) == 6:
             prepare(arguments[1], arguments[2], json.loads(arguments[5]),
                     arguments[3], arguments[4])

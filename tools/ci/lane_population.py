@@ -317,8 +317,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'jira_triage', 2),
     ('store', 'owned_remote_data', 11),
 )
-TOOLS_CI_TEST_COUNT = 929
-TOOLS_CI_TEST_DIGEST = 'fe690ccfd738c804cd0a8979adbe2c88626f62a2b2ae9f0c72f092b13331e0d3'
+TOOLS_CI_TEST_COUNT = 928
+TOOLS_CI_TEST_DIGEST = 'e40abcbb787861bfc609d5845e1393138bc939c6dc2703e5153e55144503dce7'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -924,12 +924,6 @@ def consolidated(workspace_manifest):
         assert_discovered(package, target, expected, prepared_listing(workspace, package, target), features, skip)
 
 
-def lease_population(lease_manifest):
-    lease = json.loads(Path(lease_manifest).read_text())
-    package, target, features, expected = FEATURE_TESTS
-    assert_discovered(package, target, expected, prepared_listing(lease, package, target), features)
-
-
 def main(argv, launcher=None):
     if not argv:
         raise ValueError('lane population requires a mode')
@@ -955,10 +949,6 @@ def main(argv, launcher=None):
         if len(rest) != 1:
             raise ValueError('consolidated mode requires the workspace manifest')
         consolidated(*rest)
-    elif mode == 'lease':
-        if len(rest) != 1:
-            raise ValueError('lease mode requires the lease manifest')
-        lease_population(*rest)
     else:
         raise ValueError(f'unknown lane population mode: {mode}')
 

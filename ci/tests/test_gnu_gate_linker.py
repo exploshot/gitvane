@@ -23,7 +23,7 @@ class GnuGateLinkerTests(unittest.TestCase):
         self.assertIn(".withEnvVariable(`CARGO_TARGET_${target}_RUSTFLAGS`, '-C link-arg=-fuse-ld=mold')", gate_linker)
         self.assertIn('for (const target of GNU_RUST_TARGETS)', gate_linker)
 
-        for name in ('clippy', 'test', 'verify', 'gitCredentialAttributes', 'repositoryLeaseTests'):
+        for name in ('clippy', 'test', 'verify', 'gitCredentialAttributes'):
             with self.subTest(name=name):
                 body = ts_source.method_body(source, 'verifyBody' if name == 'verify' else name)
                 self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(', body)

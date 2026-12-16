@@ -9,14 +9,13 @@ const stuck = () => new Promise(() => {})
 
 test('the production lane list starts Cargo work before other lanes', () => {
   assert.ok(VERIFY_LANE_NAMES.length > 0)
-  assert.equal(VERIFY_LANE_NAMES.length, 9)
-  assert.equal(CARGO_LANE_NAMES.size, 8)
-  assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'licenseAudit', 'productionCheck'])
+  assert.equal(VERIFY_LANE_NAMES.length, 8)
+  assert.equal(CARGO_LANE_NAMES.size, 7)
+  assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'gitCredentialAttributes', 'licenseAudit', 'productionCheck'])
   assert.equal(VERIFY_LANE_NAMES[0], 'rust')
   assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
   assert.equal(VERIFY_LANE_NAMES[2], 'muslDaemonTests')
-  assert.equal(VERIFY_LANE_NAMES[3], 'repositoryLeaseTests')
-  assert.equal(VERIFY_LANE_NAMES[4], 'gitCredentialAttributes')
+  assert.equal(VERIFY_LANE_NAMES[3], 'gitCredentialAttributes')
 })
 
 test('verify-fast pairs the workspace lane with the production check and the CI tests', () => {

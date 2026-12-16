@@ -14,7 +14,7 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 51
+PUBLIC_SOURCE_FUNCTIONS = 50
 
 
 class SourceFilters(unittest.TestCase):
@@ -167,15 +167,13 @@ class SourceFilters(unittest.TestCase):
         runners = ts_source.lane_runners(body)
         self.assertGreater(len(runners), 0)
         self.assertEqual(runners.get('ciTests'), 'this.ciTests(source, runId)')
-        self.assertEqual(runners.get('repositoryLeaseTests'), 'this.repositoryLeaseTestsBody(source, runId, sizing.cargoJobs, timeoutMs)')
-        self.assertIn("'lease-test-support'", (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text())
+        self.assertIn("'lease-test-support'", (ROOT / 'tools/ci/lane_population.py').read_text())
         self.assertIn("LANE_POPULATION, LANE_POPULATION_HEADERS", source)
         includes = self.ci_array('CI_TEST_SOURCE')
         self.assertIn('ci/tests/**', includes)
         self.assertIn('ci/src/index.ts', includes)
         self.assertIn('Makefile', includes)
         self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
-        self.assertIn('repository-lease-tests --source=.', (ROOT / 'Makefile').read_text())
         self.assertIn("test.id().startswith('test_source_filters.MountedSourceFilters.')", source)
 
     def test_docs_suite_is_mounted_and_discovered(self):

@@ -4,7 +4,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 MIN_VERIFY_LANE_CALLS = 3
-MIN_SHARD_CALLERS = 3
+MIN_SHARD_CALLERS = 2
 
 
 class VerifyBudgetTests(unittest.TestCase):

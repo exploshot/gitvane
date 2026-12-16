@@ -224,7 +224,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('await this.engineCapacity(source, runId)', verify)
         self.assertIn('? VERIFY_LANE_NAMES', verify)
         self.assertIn('CARGO_LANE_NAMES', verify)
-        for name in ['muslClippy', 'muslDaemonTests', 'repositoryLeaseTests']:
+        for name in ['muslClippy', 'muslDaemonTests']:
             self.assertIn('cargoJobs: number = 0', self.method(source, name))
 
     def test_make_and_docs_expose_positive_shared_engine_overrides(self):
@@ -262,12 +262,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
     def test_cargo_feature_lanes_share_only_compatible_target_volumes(self):
         source = SOURCE.read_text()
         volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
-        self.assertEqual(len(volumes), 3)
-        self.assertEqual(len({key for _, key in volumes}), 3)
+        self.assertEqual(len(volumes), 2)
+        self.assertEqual(len({key for _, key in volumes}), 2)
         self.assertIn("CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
         self.assertEqual(source.count("'release-default'"), 1)
-        self.assertIn('const jobs = await this.probedCargoJobs(source, cargoJobs)', self.method(source, 'repositoryLeaseTests'))
-        self.assertIn('this.rustToolchainContainer(source, jobs, CARGO_LEASE_TEST_VOLUME)', self.method(source, 'repositoryLeaseTests'))
         verify = self.method(source, 'verify')
         self.assertIn(
             'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
@@ -293,11 +291,9 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('maxConcurrent: 1, reportAll: true', verify)
         self.assertNotIn(".withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])", verify)
         precompile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])"
-        lease_compile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])"
         discovery = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST"
         execution = 'this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs)'
         self.assertEqual(verify.count(precompile), 1)
-        self.assertEqual(verify.count(lease_compile), 0)
         self.assertLess(verify.index(precompile), verify.index("SHARDED_CARGO_TESTS, 'run-root'"))
         self.assertLess(verify.index("SHARDED_CARGO_TESTS, 'run-root'"), verify.index('rust = this.rustTestContainer(rust)'))
         self.assertLess(verify.index(discovery), verify.index('rust = this.rustTestContainer(rust)'))
@@ -329,10 +325,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
         names = re.search(r'export const CARGO_LANE_NAMES = new Set<.*?>\(\[(.*?)\]\)', lane_source, re.DOTALL)
         self.assertIsNotNone(names)
         cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
-        self.assertEqual(len(cargo_lanes), 7)
+        self.assertEqual(len(cargo_lanes), 6)
         self.assertEqual(
             set(cargo_lanes),
-            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'licenseAudit'},
+            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'gitCredentialAttributes', 'licenseAudit'},
         )
         self.assertIn('  PRODUCTION_CHECK_LANE,\n', names.group(1))
         self.assertIn('laneNames, CARGO_LANE_NAMES', self.method(source, 'verify'))

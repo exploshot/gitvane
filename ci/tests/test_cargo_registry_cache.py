@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'ci/src/index.ts'
 PUBLIC_ENTRY_FLOOR = 40
-REGISTRY_ENTRY_FLOOR = 40
+REGISTRY_ENTRY_FLOOR = 39
 INLINE_REGISTRY_ENTRIES = ('gpuiMacosBundle', 'licenseNotices', 'gpuiLinuxReleaseBinary')
 ENTRY_DELEGATES = {'gpuiLinuxDeb': 'gpuiLinuxReleaseBinary'}
 PRIVATE_BODY_FLOOR = 30

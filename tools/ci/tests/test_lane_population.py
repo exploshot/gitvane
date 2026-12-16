@@ -557,14 +557,9 @@ pub(crate) fn conditional() {}
             {'package': package, 'target': target, 'executable': f'/x/{target}', 'cwd': '/c'}
             for package, target, _, _ in module.consolidated_requests()
         ] if binaries is None else binaries
-        lease = [{'package': module.FEATURE_TESTS[0], 'target': module.FEATURE_TESTS[1],
-                  'executable': '/x/lease', 'cwd': '/c'}]
-        paths = []
-        for name, content in (('workspace.json', workspace), ('lease.json', lease)):
-            path = Path(directory) / name
-            path.write_text(json.dumps({'binaries': content}))
-            paths.append(str(path))
-        return paths
+        path = Path(directory) / 'workspace.json'
+        path.write_text(json.dumps({'binaries': workspace}))
+        return [str(path)]
 
     def test_consolidated_lists_prepared_executables_without_invoking_cargo(self):
         requests = module.consolidated_requests()
@@ -580,12 +575,10 @@ pub(crate) fn conditional() {}
                 with mock.patch.object(module, 'assert_discovered') as checked:
                     with mock.patch.object(module, 'cargo') as cargo:
                         module.consolidated(paths[0])
-                        module.lease_population(paths[1])
         cargo.assert_not_called()
-        self.assertEqual(checked.call_count, len(requests) + 1)
-        self.assertEqual(len(listed), len(requests) + 1)
-        self.assertEqual(listed[-1], module.FEATURE_TESTS[:2])
-        skipped = [call for call in checked.call_args_list[:-1] if call.args[5] is not None]
+        self.assertEqual(checked.call_count, len(requests))
+        self.assertEqual(len(listed), len(requests))
+        skipped = [call for call in checked.call_args_list if call.args[5] is not None]
         self.assertEqual(len(skipped), len(module.FILTERED_TESTS))
         self.assertGreater(len(skipped), 0)
 

@@ -126,6 +126,10 @@ name = "reviewer_suggestions"
 path = "tests/reviewer_suggestions.rs"
 
 [[test]]
+name = "review_mark_unavailable"
+path = "tests/review_mark_unavailable.rs"
+
+[[test]]
 name = "review_sidebar_row"
 path = "tests/review_sidebar_row.rs"
 

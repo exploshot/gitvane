@@ -108,6 +108,8 @@ $(error Invalid broker lease settings)
 endif
 override GATE_WRAP :=
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
+override GATE_LOCK := $(GATE_LOCK)
+override GATE_EVIDENCE_LOCK := $(GATE_EVIDENCE_LOCK)
 ifneq ($(if $(LEASE_WRAP),held,$(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held)),held)
 override GATE_WRAP := 1
 endif

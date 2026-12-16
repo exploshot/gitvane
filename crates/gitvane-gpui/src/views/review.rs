@@ -46,7 +46,7 @@ use crate::model::{
     StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
     canvas_centre, failure_detail, files_failure_reportable, is_browsable, node_file,
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
-    split_status_diagnostics, sync_outcome, thread_slot,
+    split_status_diagnostics, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -65,7 +65,6 @@ use crate::organisms::{
     review_submit_dialog, review_workspace, scrim_modal, stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
-use crate::pull_requests::ProviderRequestMode;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
 use crate::theme;
@@ -82,8 +81,7 @@ use shared_types::provider::{
     ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::{
-    DiffLine, DiffSide, DiffTarget, PrSyncSummary, ReviewAnalysisScope, ReviewNodeId,
-    ReviewRepositoryProgress,
+    DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -125,7 +123,7 @@ pub enum ReviewEvent {
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
-    PullRequestsResynced(ProviderRepository),
+    Submitted { target: ReviewTarget, verdict: ReviewVerdict },
     OfflineStateChanged,
 }
 
@@ -167,7 +165,6 @@ pub struct ReviewView {
     noticed: HashSet<ReviewNotice>,
     credential_pending: bool,
     overflow_open: bool,
-    submitted: bool,
     verdict_menu_open: bool,
     issue_read: u64,
     issue_writes_pending: usize,
@@ -246,7 +243,6 @@ impl ReviewView {
             noticed: HashSet::new(),
             credential_pending: false,
             overflow_open: false,
-            submitted: false,
             verdict_menu_open: false,
             issue_read: 0,
             issue_writes_pending: 0,
@@ -1692,7 +1688,7 @@ impl ReviewView {
         match self.drafts.begin_submit(&request, verdict) {
             SubmitRoute::Draft(plan) => {
                 let submitting = self.runtime.submit_review_draft(*plan);
-                self.track_submission(submitting, synced_repository, Some(unsent), cx);
+                self.track_submission(submitting, verdict, Some(unsent), cx);
             }
             SubmitRoute::Plain => self.queue_review(request, synced_repository, unsent, cx),
             SubmitRoute::Refused(reason) => {
@@ -1712,6 +1708,7 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         let number = request.number;
+        let verdict = unsent.verdict;
         let queueing = self.runtime.queue_provider_review(request);
         let runtime = self.runtime.clone();
         self.spawn_tracked(None, queueing, cx, move |view, outcome, cx| match outcome {
@@ -1721,7 +1718,7 @@ impl ReviewView {
                     runtime.replay_pull_request_outbox(repository.clone(), pull_request_id, number);
                 let confirmed =
                     Box::pin(async move { replaying.await.and_then(replay_held).map(|()| true) });
-                view.track_submission(confirmed, repository, None, cx);
+                view.track_submission(confirmed, verdict, None, cx);
             }
             Err(error) => {
                 view.drafts.finish_operation();
@@ -1735,7 +1732,7 @@ impl ReviewView {
     fn track_submission(
         &mut self,
         submitting: RuntimeFuture<bool>,
-        repository: ProviderRepository,
+        verdict: ReviewVerdict,
         unsent: Option<UnsentReview>,
         cx: &mut Context<Self>,
     ) {
@@ -1756,9 +1753,10 @@ impl ReviewView {
                 view.drafts.finish_operation();
                 match outcome {
                     Ok(()) => {
-                        view.submitted = true;
-                        view.resync_pull_requests(repository, cx);
-                        view.load(cx);
+                        cx.emit(ReviewEvent::Submitted {
+                            target: view.model.target().clone(),
+                            verdict,
+                        });
                     }
                     Err(error) => {
                         if let Some(unsent) = unsent {
@@ -1777,48 +1775,6 @@ impl ReviewView {
         let form = self.model.form_mut();
         form.open(unsent.verdict);
         form.set_body(unsent.body);
-    }
-
-    fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
-        let syncing = self.runtime.sync_repository_pull_requests(
-            repository.clone(),
-            None,
-            ProviderRequestMode::Interactive,
-        );
-        self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
-            match outcome {
-                Ok(summary) => {
-                    view.replay_outbox(&repository, &summary, cx);
-                    let outcome = sync_outcome(&summary);
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
-                    });
-                    if outcome.reload {
-                        cx.emit(ReviewEvent::PullRequestsResynced(repository));
-                    }
-                }
-                Err(error) => view.report(copy::REPO_PR_SYNC_FAILED, &error, cx),
-            }
-            cx.emit(ReviewEvent::OfflineStateChanged);
-        });
-    }
-
-    fn replay_outbox(
-        &mut self,
-        repository: &ProviderRepository,
-        summary: &PrSyncSummary,
-        cx: &mut Context<Self>,
-    ) {
-        let PrSyncSummary::Synced { provider_account_id, .. } = summary else {
-            return;
-        };
-        let replaying =
-            self.runtime.replay_repository_outbox(repository.clone(), provider_account_id.clone());
-        self.spawn_tracked(copy::JOB_REPLAYING_OUTBOX, replaying, cx, |view, outcome, cx| {
-            if let Err(error) = outcome.and_then(replay_held) {
-                view.report(copy::OUTBOX_REPLAY_FAILED, &error, cx);
-            }
-        });
     }
 
     fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -3575,7 +3531,6 @@ impl Render for ReviewView {
                 stack: self.stack.layers(),
                 stack_designation: target.stack_designation.as_deref(),
                 list: target.list_position(),
-                next_emphasised: self.submitted,
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
                 side_width: self

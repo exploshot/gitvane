@@ -30,7 +30,7 @@ use crate::model::{
     PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
     PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
-    ReviewerPool, escape_step, near_end, sync_outcome,
+    ReviewVerdict, ReviewerPool, escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -673,6 +673,17 @@ impl RepositoryView {
 
     pub(crate) fn is_linked_to_target(&self, target: &ReviewTarget) -> bool {
         self.repository_pull_requests.is_linked_to_remote(&target.connection_id, &target.remote_id)
+    }
+
+    pub(crate) fn apply_submitted_review(
+        &mut self,
+        number: u64,
+        verdict: ReviewVerdict,
+        cx: &mut Context<Self>,
+    ) {
+        self.repository_pull_requests.apply_review_verdict(number, verdict);
+        self.pull_requests_action(RepositoryPullRequestsAction::Sync, cx);
+        cx.notify();
     }
 
     pub(crate) fn reviewer_pool(&self, row: &PullRequestRowView) -> ReviewerPool {

@@ -302,6 +302,11 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::ContentWidth, Appearance, choice(&[Fluid, Readable])),
     SettingDescriptor::global(SettingId::GraphHoverLineage, Appearance, choice(&[Ancestors, Descendants, Both, Off])),
     SettingDescriptor::global(SettingId::DiffLayout, Review, choice(&[Unified, Split])),
+    SettingDescriptor::global(
+        SettingId::AfterReviewSubmit,
+        Review,
+        choice(&[OpenNextReview, CloseReview, KeepReviewOpen]),
+    ),
     SettingDescriptor::global(SettingId::ReviewOrder, Review, ReviewOrder),
     SettingDescriptor::global(SettingId::DependencyNetworkMode, Dependencies, choice(&[Offline, Online])),
     SettingDescriptor::global(SettingId::EnabledEcosystems, Dependencies, Ecosystems),

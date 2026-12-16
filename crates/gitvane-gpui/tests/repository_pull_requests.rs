@@ -42,7 +42,9 @@ const OWN_VIEW: &str = "mine here";
 const OTHER_VIEW: &str = "mine elsewhere";
 const OTHER_REPOSITORY: &str = "someone/else";
 const SECONDS_PER_DAY: i64 = 86_400;
+
 const DAY_START: i64 = 1_704_067_200;
+
 const MIN_SAVED_CASES: usize = 30;
 const MIXED_VIEW: &str = "mixed fields";
 const OTHER_ID_VIEW: &str = "other id";
@@ -767,6 +769,7 @@ fn saved_views_translate_draft_filters_and_render_them_back() {
 }
 
 #[test]
+
 fn every_qualifier_saves_renders_and_parses_back_to_the_same_query() {
     let negated = |query| Some(PrQuery::Not(Box::new(query)));
     let text = |build: fn(String) -> PrQuery, value: &str| Some(build(value.to_owned()));
@@ -927,6 +930,33 @@ fn a_re_requested_review_after_changes_requested_is_review_required() {
     );
 }
 
+#[test]
+fn a_confirmed_approval_is_applied_to_the_loaded_row_at_once() {
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    for item in &mut listing.page.items {
+        item.review_decision = Some(PrReviewDecision::ReviewRequired);
+    }
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
+    model.apply_review_verdict(FIRST_KEY, ReviewVerdict::Approve);
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    let approved = view.row(FIRST_KEY).expect("approved row");
+    assert_eq!(approved.facts.review, ReviewBucket::Approved);
+    assert_eq!(
+        approved.detail.decision.as_ref().map(|pill| pill.label.as_str()),
+        Some(copy::PR_FACET_REVIEW_APPROVED)
+    );
+    assert!(approved.pills.iter().any(|pill| pill.label == copy::PR_FACET_REVIEW_APPROVED));
+    assert_ne!(
+        view.row(NUMBER_SECOND as u64).expect("other row").facts.review,
+        ReviewBucket::Approved
+    );
+}
+
 fn visible_numbers(model: &RepositoryPullRequestsModel) -> Vec<u64> {
     let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
         panic!("linked body");
@@ -935,6 +965,7 @@ fn visible_numbers(model: &RepositoryPullRequestsModel) -> Vec<u64> {
 }
 
 #[test]
+
 fn merged_and_closed_filters_read_the_close_timestamp_of_the_row() {
     let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
         panic!("linked fixture");
@@ -954,6 +985,7 @@ fn merged_and_closed_filters_read_the_close_timestamp_of_the_row() {
 }
 
 #[test]
+
 fn refused_searches_show_no_rows_and_carry_a_typed_error() {
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &linked(false, false));

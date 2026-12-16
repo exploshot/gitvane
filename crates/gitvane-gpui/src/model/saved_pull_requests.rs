@@ -182,11 +182,12 @@ pub enum ClauseField {
     CiStatus,
     HasConflict,
     IsStacked,
+    IsDraft,
     StackedOnMyBranches,
 }
 
 impl ClauseField {
-    pub const ORDERED: [Self; 13] = [
+    pub const ORDERED: [Self; 14] = [
         Self::State,
         Self::Author,
         Self::Label,
@@ -199,6 +200,7 @@ impl ClauseField {
         Self::CiStatus,
         Self::HasConflict,
         Self::IsStacked,
+        Self::IsDraft,
         Self::StackedOnMyBranches,
     ];
 
@@ -216,6 +218,7 @@ impl ClauseField {
             Self::CiStatus => copy::SAVED_FIELD_CI,
             Self::HasConflict => copy::SAVED_FIELD_CONFLICT,
             Self::IsStacked => copy::SAVED_FIELD_STACKED,
+            Self::IsDraft => copy::SAVED_FIELD_DRAFT,
             Self::StackedOnMyBranches => copy::SAVED_FIELD_STACKED_ON_MINE,
         }
     }
@@ -223,7 +226,7 @@ impl ClauseField {
     pub fn placeholder(self) -> &'static str {
         match self {
             Self::State => copy::SAVED_STATE_PLACEHOLDER,
-            Self::HasConflict | Self::IsStacked => copy::SAVED_BOOLEAN_PLACEHOLDER,
+            Self::HasConflict | Self::IsStacked | Self::IsDraft => copy::SAVED_BOOLEAN_PLACEHOLDER,
             _ => copy::SAVED_VALUE_PLACEHOLDER,
         }
     }
@@ -236,6 +239,7 @@ impl ClauseField {
             }
             PrQuery::HasConflict(value) => (Self::HasConflict, value.to_string()),
             PrQuery::IsStacked(value) => (Self::IsStacked, value.to_string()),
+            PrQuery::IsDraft(value) => (Self::IsDraft, value.to_string()),
             PrQuery::Author(value) => (Self::Author, value.clone()),
             PrQuery::Label(value) => (Self::Label, value.clone()),
             PrQuery::TitleContains(value) => (Self::TitleContains, value.clone()),
@@ -262,6 +266,7 @@ impl ClauseField {
             ),
             Self::HasConflict => PrQuery::HasConflict(boolean(value)?),
             Self::IsStacked => PrQuery::IsStacked(boolean(value)?),
+            Self::IsDraft => PrQuery::IsDraft(boolean(value)?),
             Self::Author => PrQuery::Author(text),
             Self::Label => PrQuery::Label(text),
             Self::TitleContains => PrQuery::TitleContains(text),

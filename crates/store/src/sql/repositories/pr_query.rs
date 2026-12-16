@@ -12,6 +12,7 @@ use crate::sql::filter::stored_pull_request_state;
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::presets::CURRENT_ACCOUNT_IDENTITY;
 use crate::sql::provider_account_teams;
+use crate::sql::pull_request_inbox::draft_states;
 use crate::sql::records::{ProviderRepositoryRecord, PullRequestRecord, fold_login};
 use crate::sql::repositories::{
     provider_account, provider_repository, pull_request, pull_request_reviewer, repository,
@@ -49,6 +50,7 @@ pub(crate) struct QueryEvaluator<'a> {
     local_branches: BTreeMap<RecordId, BTreeSet<String>>,
     siblings: RefCell<BTreeMap<RecordId, Rc<Vec<PullRequestFilterView>>>>,
     account_logins: BTreeMap<RecordId, Option<String>>,
+    drafts: BTreeMap<RecordId, bool>,
 }
 
 impl<'a> QueryEvaluator<'a> {
@@ -61,6 +63,7 @@ impl<'a> QueryEvaluator<'a> {
                 .into_iter()
                 .map(|account| (account.id, account.login))
                 .collect(),
+            drafts: draft_states(snapshot)?,
         })
     }
 
@@ -148,6 +151,10 @@ impl<'a> QueryEvaluator<'a> {
             PrQuery::IsStacked(value) => Ok(pull_request
                 .is_stacked
                 .is_some_and(|stored| polarity(stored == *value, positive))),
+            PrQuery::IsDraft(value) => Ok(self
+                .drafts
+                .get(&pull_request.id)
+                .is_some_and(|stored| polarity(stored == value, positive))),
             PrQuery::StackedOnMyBranches(login) => {
                 let Some(base) = pull_request.base_ref_name.as_deref() else {
                     return Ok(false);

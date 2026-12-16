@@ -227,7 +227,8 @@ pub fn unsupported_predicate(query: &PrQuery) -> Option<UnsupportedPredicate> {
         PrQuery::Assignee(_)
         | PrQuery::CiStatus(_)
         | PrQuery::HasConflict(_)
-        | PrQuery::IsStacked(_) => None,
+        | PrQuery::IsStacked(_)
+        | PrQuery::IsDraft(_) => None,
         PrQuery::StackedOnMyBranches(_) => None,
     }
 }

@@ -630,6 +630,14 @@ pub(crate) fn finish_pull_request_inbox_sweep(
     })
 }
 
+pub(crate) fn draft_states(snapshot: &Snapshot) -> Result<BTreeMap<RecordId, bool>> {
+    Ok(snapshot
+        .scan_prefix(&PULL_REQUEST_INBOX_ENTRIES, &RecordKey::new())?
+        .into_iter()
+        .map(|(_, entry)| (entry.value.pull_request_id, entry.value.is_draft))
+        .collect())
+}
+
 struct InboxMatch {
     stored: PullRequestFilterView,
     repository: ProviderRepositoryRecord,

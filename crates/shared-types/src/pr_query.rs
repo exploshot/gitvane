@@ -50,6 +50,7 @@ pub enum PrQuery {
     CiStatus(String),
     HasConflict(bool),
     IsStacked(bool),
+    IsDraft(bool),
     StackedOnMyBranches(String),
 }
 
@@ -71,6 +72,7 @@ enum PrQueryVariant {
     CiStatus,
     HasConflict,
     IsStacked,
+    IsDraft,
     StackedOnMyBranches,
 }
 
@@ -90,6 +92,7 @@ const PR_QUERY_VARIANTS: &[&str] = &[
     "ciStatus",
     "hasConflict",
     "isStacked",
+    "isDraft",
     "stackedOnMyBranches",
 ];
 
@@ -188,6 +191,7 @@ impl<'de> Visitor<'de> for PrQueryVisitor<'_> {
                 .map(PrQuery::CiStatus),
             PrQueryVariant::HasConflict => access.newtype_variant().map(PrQuery::HasConflict),
             PrQueryVariant::IsStacked => access.newtype_variant().map(PrQuery::IsStacked),
+            PrQueryVariant::IsDraft => access.newtype_variant().map(PrQuery::IsDraft),
             PrQueryVariant::StackedOnMyBranches => access
                 .newtype_variant_seed(PrQueryTextSeed { budget: PR_QUERY_MAX_TEXT_BYTES })
                 .map(PrQuery::StackedOnMyBranches),
@@ -320,7 +324,7 @@ impl PrQuery {
                 Ok(())
             }
             Self::Not(clause) => clause.walk(depth + 1, clauses),
-            Self::State(_) | Self::HasConflict(_) | Self::IsStacked(_) => Ok(()),
+            Self::State(_) | Self::HasConflict(_) | Self::IsStacked(_) | Self::IsDraft(_) => Ok(()),
             Self::Label(text) => validate_text(text, PR_QUERY_MAX_LABEL_BYTES),
             Self::Author(text)
             | Self::RepoPattern(text)

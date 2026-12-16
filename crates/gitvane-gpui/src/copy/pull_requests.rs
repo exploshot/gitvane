@@ -125,6 +125,7 @@ pub const SAVED_FIELD_HEAD: &str = "Head commit";
 pub const SAVED_FIELD_CI: &str = "CI status";
 pub const SAVED_FIELD_CONFLICT: &str = "Has conflict";
 pub const SAVED_FIELD_STACKED: &str = "Is stacked";
+pub const SAVED_FIELD_DRAFT: &str = "Is draft";
 pub const SAVED_FIELD_STACKED_ON_MINE: &str = "Stacked on my branches";
 pub const SAVED_VALUE_PLACEHOLDER: &str = "Value";
 pub const SAVED_STATE_PLACEHOLDER: &str = "open, merged, closed or locked";

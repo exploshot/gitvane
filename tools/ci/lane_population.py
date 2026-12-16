@@ -222,7 +222,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2496),
     'agents': ('agents_integration', 605),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1022),
+    'store': ('store_integration', 1023),
     'providers': ('providers_integration', 1086),
     'shared-errors': ('shared_errors_integration', 61),
     'shared-types': ('shared_types_integration', 523),
@@ -274,7 +274,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'pull_request_card', 14),
     ('gitvane-gpui', 'window_placement', 9),
     ('gitvane-gpui', 'repository_model', 61),
-    ('gitvane-gpui', 'repository_pull_requests', 26),
+    ('gitvane-gpui', 'repository_pull_requests', 27),
     ('gitvane-core', 'repository_pull_requests', 4),
     ('gitvane-gpui', 'commit_graph', 97),
     ('gitvane-gpui', 'diff_viewer', 24),
@@ -364,7 +364,7 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': 'f552a2b2763904af3a86e10ecbb9cbcf4e8ec994dc1399ae3bdae2e0410ecbf0',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'ac8fe2a9cf7e84636ea1e6e6b7ce08015da88fcecefac9e5cc43fc94bd1ba3ae',
-    'store': 'c2c6f230d42f39e87576685c88968e24b3f59f011bbfcd8722ba48ac3273e0cc',
+    'store': 'd2257aa24bae9e5014db865d76e74bd09318e617c3b056a1c6c0862fc5e2f2aa',
     'providers': '6d2f65cd041056ea4f0f5d59b64093d049adec0077f0c6a10896fc8fc2cbc281',
     'shared-errors': 'ca720818a0c0499d300c0212fd3e830830876ff0ec15ebee23fe2ed831b81699',
     'shared-types': '708731cc9e9ad4482ca134c15df416eba5cf8bde3ae84d9c33f832c9ea6b2a55',
@@ -392,7 +392,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/window_placement': '810db3f8c17145fe1c39bdb0110fcb53979287c26812a4a80fb1a5fd7b3f1d22',
     'gitvane-gpui/pull_request_card': 'cd6d5edafe965b591259a4b7384548d4832af361761bb9a64192c07fb075d08f',
     'gitvane-gpui/repository_model': 'c498f4e3e6a4f06c6efba80523701bf61bef31bf35f75127614c68867024a51d',
-    'gitvane-gpui/repository_pull_requests': 'f75a7eeeba86fba6b815e2610b42b32f64ae57ad682710d993872d7d73dde47f',
+    'gitvane-gpui/repository_pull_requests': 'd246e709b231d13c7233dd10b808cef5e98d0afc6af81419d71b26fad1fea285',
     'gitvane-gpui/diff_viewer': '872ff08a96893e405b39246d78900f046bd48f08b1026f6b34849d0c7a54565a',
     'gitvane-gpui/diff_presentation': 'a2436d89838d267aad907488a3b5ae4da716e5e4017ae8ba0515dbc208d3a13a',
     'gitvane-gpui/diff_context': 'e2997d273566a1df5a2949eddc558dfe90139efc79344d99c102cdf0705d5715',
@@ -443,7 +443,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2495),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1021),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1022),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

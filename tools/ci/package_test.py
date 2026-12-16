@@ -19,6 +19,9 @@ MINIMUM_PASSED_TESTS = 1
 SERIAL_THREADS = '--test-threads=1'
 SERIAL_TARGETS = frozenset({('providers-remote', 'ssh_bootstrap')})
 LIB_HEADER_PREFIX = 'unittests '
+FINISHED_MESSAGE = 'package tests: {label} finished in {seconds:.0f}s (exit {code})'
+MISSING_MESSAGE = 'package tests: {package} serial budget tests did not pass: {missing}'
+RAN_MESSAGE = 'package tests: {package}/{target} ran {count} tests'
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 
 
@@ -48,15 +51,15 @@ def run(package, targets, root_skips=()):
     if set(budget) & set(root_skips):
         raise ValueError('serial budget tests overlap root-only tests')
     declared = declared_targets(package)
-    skips = [argument for name in [*root_skips, *budget] for argument in ('--skip', name)]
     bounded = [target for target in targets if pinned[target]]
     serial = [target for target in targets
               if not pinned[target] and (package, target) in SERIAL_TARGETS]
-    parallel = [target for target in targets if target not in serial]
+    parallel = [target for target in targets if target not in serial and target not in bounded]
     failed = False
-    for group, threads, tail in ((parallel, [], skips),
-                                 (serial, [SERIAL_THREADS], skips)):
-        arguments = [*threads, *tail]
+    groups = [(parallel, [], root_skips), (serial, [SERIAL_THREADS], root_skips),
+              *(([target], [], [*root_skips, *pinned[target]]) for target in bounded)]
+    for group, threads, names in groups:
+        arguments = [*threads, *(argument for name in names for argument in ('--skip', name))]
         if group:
             failed |= not run_group(package, group, [*test_command(package, group),
                                                       *(['--', *arguments] if arguments else [])],
@@ -77,8 +80,8 @@ def stream(invocation, label):
         sys.stdout.flush()
         lines.append(line)
     child.wait()
-    print(f'package tests: {label} finished in {time.monotonic() - started:.0f}s '
-          f'(exit {child.returncode})', flush=True)
+    print(FINISHED_MESSAGE.format(label=label, seconds=time.monotonic() - started,
+                                  code=child.returncode), flush=True)
     return child.returncode, ''.join(lines)
 
 
@@ -93,15 +96,15 @@ def run_group(package, targets, command, declared=None, expected=()):
     passed = set(PASSED_NAME.findall(output))
     missing = sorted(set(expected) - passed)
     if missing:
-        print(f'package tests: {package} serial budget tests did not pass: {missing}',
-              file=sys.stderr)
+        print(MISSING_MESSAGE.format(package=package, missing=missing), file=sys.stderr)
         return False
     for target in targets:
         is_module = declared is not None and target != lane_targets.LIB_TARGET \
             and target not in declared
         count = modules[target] if is_module else sections[target]
         if count < MINIMUM_PASSED_TESTS:
-            print(f'package tests: {package}/{target} ran {count} tests', file=sys.stderr)
+            print(RAN_MESSAGE.format(package=package, target=target, count=count),
+                  file=sys.stderr)
             return False
     return True
 

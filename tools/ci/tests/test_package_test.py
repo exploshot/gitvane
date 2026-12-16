@@ -1,5 +1,4 @@
 from pathlib import Path
-import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -7,20 +6,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 import package_test
+from fake_child import FakeChild
 
 
 def section(name, passed):
     return (f'     Running tests/{name}.rs (target/debug/deps/{name}-0123abcd)\n'
             f'test result: ok. {passed} passed; 0 failed\n')
-
-
-class FakeChild:
-    def __init__(self, output, code=0):
-        self.stdout = iter(output.splitlines(keepends=True))
-        self.returncode = code
-
-    def wait(self):
-        return self.returncode
 
 
 def consolidated(modules):
@@ -115,8 +106,11 @@ class PackageTestLaneTests(unittest.TestCase):
             status = package_test.run('providers-remote', ['a', 'b'])
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(status, 0)
-        self.assertEqual(len(commands), 2)
-        self.assertIn('--exact', commands[1])
+        self.assertEqual(len(commands), 3)
+        self.assertIn('--exact', commands[-1])
+        self.assertEqual([command[command.index('--skip') + 1] for command in commands[:2]],
+                         ['x_one', 'y_one'])
+        self.assertTrue(all(command.count('--skip') == 1 for command in commands[:2]))
 
     def test_a_pinned_test_that_did_not_pass_fails(self):
         pins = {'store/a': ('x_one',)}

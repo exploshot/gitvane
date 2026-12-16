@@ -3,7 +3,6 @@ from contextlib import chdir
 import importlib.util
 from pathlib import Path
 import re
-import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -26,6 +25,7 @@ REFUSALS = (
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 import lane_targets
 import package_test
+from fake_child import FakeChild
 
 spec = importlib.util.spec_from_file_location('gate_lane_options', GATE_PATH)
 gate = importlib.util.module_from_spec(spec)
@@ -120,6 +120,19 @@ class LaneStampTests(unittest.TestCase):
         body = gate.lane_stamp_body(args, 'def', 'abc\na\nb\n')
         self.assertEqual(body.split(), ['def', 'b', 'c'])
 
+    def test_a_red_rerun_drops_its_targets_from_the_same_revision_stamp(self):
+        green = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
+                                '--lane-tests=a b'])
+        red = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store', '--lane-tests=b'])
+        stamped = gate.lane_stamp_body(green, 'abc')
+        self.assertEqual(gate.lane_stamp_without_run(red, 'abc', stamped).split(), ['abc', 'a'])
+
+    def test_a_red_rerun_of_every_target_leaves_no_stamp(self):
+        green = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store', '--lane-tests=a'])
+        stamped = gate.lane_stamp_body(green, 'abc')
+        self.assertEqual(gate.lane_stamp_without_run(green, 'abc', stamped), '')
+        self.assertEqual(gate.lane_stamp_without_run(green, 'def', stamped), '')
+
     def test_a_run_without_lane_options_writes_no_lane_stamp(self):
         self.assertIsNone(gate.lane_stamp_path(self.arguments([*BASE, *FAST_VERIFY])))
 
@@ -153,15 +166,6 @@ class LaneTargetTests(unittest.TestCase):
         with chdir(ROOT):
             lane_targets.check('gitvane-cli', ['lib', 'gitvane_cli_integration'], self.WORKSPACE)
         self.assertIn('no test targets', self.refusal('bare', ['lib']))
-
-
-class FakeChild:
-    def __init__(self, output):
-        self.stdout = iter(output.splitlines(keepends=True))
-        self.returncode = 0
-
-    def wait(self):
-        return self.returncode
 
 
 class ZeroTestRefusalTests(unittest.TestCase):

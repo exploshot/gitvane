@@ -3,15 +3,8 @@ import os
 import shlex
 import shutil
 import subprocess
-import sys
 
-
-GATE_LOCK_SNIPPET = 'import sys; sys.path.insert(0, sys.argv[1]); import gate; print(gate.gate_lock(*sys.argv[2:]))'
-
-
-def gate_lock_run(gate, cwd, engine):
-    return subprocess.run([sys.executable, '-c', GATE_LOCK_SNIPPET, str(gate.parent), engine, '', ''],
-                          cwd=cwd, capture_output=True, text=True)
+from tools.ci.tests.gate_lock_probe import gate_lock_run
 
 
 class FixtureRepositoryError(RuntimeError):

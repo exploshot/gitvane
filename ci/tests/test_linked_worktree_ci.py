@@ -5,7 +5,8 @@ import sys
 import tempfile
 import unittest
 
-from make_fixture import gate_lock_run, initialize_fixture_repository
+from make_fixture import initialize_fixture_repository
+from tools.ci.tests.gate_lock_probe import gate_lock_run
 
 
 ROOT = Path(__file__).resolve().parents[2]

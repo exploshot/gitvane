@@ -394,7 +394,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIsNotNone(lane)
         self.assertIn("'tools/e2e/**'", mounted.group(1))
         self.assertIn("'test_auto_scale_incus.py'", lane.group(1))
-        self.assertIn('ciTests: () => this.ciTests(source, runId)', self.text)
+        self.assertIn('ciTests: () => this.ciTests(source, runId, sizing.cargoJobs, changedPaths)', self.text)
         suite = unittest.TestLoader().discover(str(ROOT / 'tools/e2e/tests'))
         pending = [suite]
         discovered = set()
@@ -602,7 +602,7 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn("'test'", body)
         self.assertNotIn('MUSL_GATED_TEST', body)
         self.assertIn('const nativeTarget = await this.nativeMuslTarget()', body)
-        self.assertIn('this.muslContainer(source, nativeTarget, cache,', body)
+        self.assertIn('this.muslContainer(source, nativeTarget, nativeCache,', body)
         self.assertIn("'--bin', 'verify_daemon_bundle', '--target', nativeTarget]", body)
         self.assertIn("'install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL]", body)
         self.assertIn("nativeBuilder.file(DAEMON_VERIFY_TOOL)", body)
@@ -796,7 +796,7 @@ class LaneWiring(unittest.TestCase):
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
-                self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs)?\)$')
+                self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs(?:, changedPaths)?)?\)$')
                 called = re.match(r'^this\.(\w+)\(', expression)
                 self.assertIsNotNone(called)
                 if called.group(1).endswith('Body'):
@@ -817,7 +817,7 @@ class LaneWiring(unittest.TestCase):
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
-                method = re.fullmatch(r'this\.(\w+)\(source, runId(?:, sizing\.cargoJobs)?\)', runners[name])
+                method = re.fullmatch(r'this\.(\w+)\(source, runId(?:, sizing\.cargoJobs(?:, changedPaths)?)?\)', runners[name])
                 self.assertIsNotNone(method)
                 lane_body = self.lane(method.group(1))
                 if name == 'licenseAudit':

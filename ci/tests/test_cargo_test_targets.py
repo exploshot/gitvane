@@ -15,12 +15,11 @@ class ConsolidatedTargetSelection(unittest.TestCase):
             'test', '--locked', '-p', 'git-engine', '--test', 'local_pull_request',
             '--test', 'review_diff_evidence', '--no-fail-fast',
         ])
-        self.assertEqual(len(selected), 2)
-        self.assertEqual([command[-1] for command in selected],
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0][-2:],
                          ['local_pull_request::', 'review_diff_evidence::'])
-        for command in selected:
-            self.assertIn('git_engine_integration', command)
-            self.assertIn('--no-fail-fast', command)
+        self.assertIn('git_engine_integration', selected[0])
+        self.assertIn('--no-fail-fast', selected[0])
 
     def test_exact_filter_is_qualified_by_former_crate_root(self):
         selected = targets.commands([

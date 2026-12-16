@@ -10,15 +10,15 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
-from process_bounds import PROCESS_START_SECONDS
+from process_bounds import PROCESS_START_SECONDS, startup_proven_silence
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
 SPEC = importlib.util.spec_from_file_location('gate_completion', SOURCE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
-SILENCE_SECONDS = 0.5
-TEST_DEADLINE_SECONDS = 4
+SILENCE_SECONDS = startup_proven_silence(0.5)
+TEST_DEADLINE_SECONDS = PROCESS_START_SECONDS
 GROUP_EXIT_POLL_SECONDS = 0.01
 UNBOUNDED_SECONDS = 3600
 FAKE_CLOCK_STEP_SECONDS = 10

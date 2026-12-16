@@ -11,7 +11,7 @@ EXPECTED_DAEMON_DISPATCHES = {'daemon-build', 'daemon-macos-build'}
 EXPECTED_MUSL_TARGETS = {'x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl'}
 DEV_PINS_ARGUMENT = '$(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)")'
 DEV_PINS_BRANCH = re.compile(
-    r'const builder = base\s*\.with\(withDevGuestPins\(devGuestPins\)\)'
+    r'const builder = (?:base|this\.withCargoTargetCache\(base, [^\n]+\))\s*\.with\(withDevGuestPins\(devGuestPins\)\)'
 )
 
 
@@ -44,7 +44,8 @@ class DaemonDevGuestPinsTests(unittest.TestCase):
         self.assertEqual({constants[key] for key in keys}, EXPECTED_MUSL_TARGETS)
         self.assertIn('this.muslPlatform(target)', method_body(source, 'daemonBuildBody'))
         body = method_body(source, 'daemonBuild')
-        self.assertIn('const base = cross ? this.muslCrossContainer(nativeBuilder, nativeTarget, target) : nativeBuilder', body)
+        self.assertIn('? this.withCargoTargetCache(this.muslCrossContainer(nativeBuilder, nativeTarget, target),', body)
+        self.assertIn(': nativeBuilder', body)
         self.assertIn('const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`', body)
         self.assertIn('`${buildOutput}/${DAEMON_BINARY}`', body)
         self.assertIn('.withFile(DAEMON_EXPECTED_GUEST_PINS_PATH, devGuestPins === undefined ? source.file(DAEMON_RELEASE_GUEST_PINS_SOURCE) : devGuestPins)', body)

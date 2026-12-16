@@ -492,7 +492,6 @@ async fn gitlab_inbox_page_derives_stack_membership_without_repository_sync() {
     child.pull_request.facts.head_ref_name = Some("child-branch".to_string());
     child.pull_request.facts.base_ref_name = Some("parent-branch".to_string());
     let page = [parent, child];
-    assert_eq!(page.len(), 2);
     let applied =
         apply(&store, &begun, &page, BASE_TIMESTAMP + STEP).await.expect("inbox page applied");
     assert_eq!(applied.applied, page.len());
@@ -1259,4 +1258,41 @@ async fn first_pull_requests_of_a_repository_registered_in_the_same_page_are_rea
     cached_titles.sort_unstable();
     assert_eq!(cached_titles.len(), items.len());
     assert_eq!(cached_titles, vec!["pr-first", "pr-second"]);
+}
+
+#[tokio::test]
+async fn a_negated_draft_query_survives_storage_and_matches_the_typed_draft_filter() {
+    let directory = scratch();
+    let store = open_with_accounts(directory.path()).await;
+    let account = first_account_id();
+    let begun = begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP).await;
+    let draft = Item { is_draft: true, ..open_item("wip", 1, NEWER_UPDATED_AT) };
+    let ready = open_item("ready", 2, NEWER_UPDATED_AT);
+    let page = [observe(&draft), observe(&ready)];
+    assert_eq!(page.len(), 2);
+    apply(&store, &begun, &page, BASE_TIMESTAMP + STEP).await.expect("inbox page applied");
+
+    let negated = PrQuery::Not(Box::new(PrQuery::IsDraft(true)));
+    let stored = serde_json::to_string(&negated).expect("query encoded");
+    let reopened = PrQuery::from_validated_json(&stored).expect("negated draft query validates");
+    assert_eq!(reopened, negated);
+
+    let accounts = std::slice::from_ref(&account);
+    let everything = PrInboxFilter { query: None, include_drafts: true };
+    assert_eq!(
+        titles(
+            &list(&store, accounts, PullRequestInboxBucket::Authored, &everything, LIST_LIMIT)
+                .await
+        )
+        .len(),
+        page.len()
+    );
+    let typed = PrInboxFilter { query: None, include_drafts: false };
+    let saved = PrInboxFilter { query: Some(reopened), include_drafts: true };
+    let by_typed =
+        list(&store, accounts, PullRequestInboxBucket::Authored, &typed, LIST_LIMIT).await;
+    let by_saved =
+        list(&store, accounts, PullRequestInboxBucket::Authored, &saved, LIST_LIMIT).await;
+    assert_eq!(titles(&by_typed), vec!["ready".to_string()]);
+    assert_eq!(titles(&by_saved), titles(&by_typed));
 }

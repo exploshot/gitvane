@@ -3,7 +3,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use shared_types::pr_query::{PrQueryState, repository_matches_pattern};
+use shared_errors::{Error, Result};
+use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrReviewDecision, PullRequestMergeability,
     PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
@@ -11,6 +12,14 @@ use shared_types::pull_request_ipc::{
 use shared_types::text_safety::is_bidi_control;
 
 use super::detail::initials;
+use super::invalid;
+use super::pr_qualifiers::{
+    Built, IS_OPEN, KEY_ASSIGNEE, KEY_AUTHOR, KEY_CI, KEY_IS, KEY_LABEL, KEY_REVIEW,
+    KEY_REVIEW_REQUESTED, KEY_REVIEWED_BY, KEY_SORT, KEY_TEXT, Qualifier, REVIEW_APPROVED,
+    REVIEW_CHANGES, REVIEW_NONE, REVIEW_REQUIRED, STATE_VALUES, is_approved, listed_qualifiers,
+    qualifier, qualifier_for, qualifier_names,
+};
+use super::pr_query_expr::{Expr, GroupFault, lex};
 use super::pull_requests::{PullRequestRowView, ci_tone};
 use super::stack::{CiState, ci_state};
 use crate::atoms::{AvatarSource, BadgeTone};
@@ -35,97 +44,26 @@ pub(super) const NEGATION_PREFIX: char = '-';
 pub(super) const KEY_SEPARATOR: char = ':';
 pub(super) const VALUE_SEPARATOR: char = ',';
 pub(super) const QUOTE: char = '"';
-const REFERENCE_PREFIX: char = '#';
+pub(super) const REFERENCE_PREFIX: char = '#';
 pub(super) const TEXT_SEPARATOR: &str = " ";
 
-pub(super) const KEY_IS: &str = "is";
-pub(super) const KEY_AUTHOR: &str = "author";
-pub(super) const KEY_ASSIGNEE: &str = "assignee";
-pub(super) const KEY_REVIEW_REQUESTED: &str = "review-requested";
-const KEY_TEAM_REVIEW_REQUESTED: &str = "team-review-requested";
-const KEY_REVIEWED_BY: &str = "reviewed-by";
-pub(super) const KEY_LABEL: &str = "label";
-pub(super) const KEY_CI: &str = "ci";
-const KEY_REVIEW: &str = "review";
-const KEY_BASE: &str = "base";
-const KEY_HEAD: &str = "head";
-const KEY_STACK: &str = "stack";
-pub(super) const KEY_REPO: &str = "repo";
-pub(super) const KEY_REPO_ID: &str = "repo-id";
-pub(super) const KEY_HEAD_OID: &str = "head-oid";
-pub(super) const KEY_STACKED_ON: &str = "stacked-on";
-const KEY_SORT: &str = "sort";
+pub(super) const CI_SUCCESS: &str = "success";
+pub(super) const CI_FAILURE: &str = "failure";
+pub(super) const CI_PENDING: &str = "pending";
 
-pub(super) const IS_OPEN: &str = "open";
-pub(super) const IS_CLOSED: &str = "closed";
-pub(super) const IS_MERGED: &str = "merged";
-pub(super) const IS_LOCKED: &str = "locked";
-pub(super) const IS_CONFLICT: &str = "conflict";
-pub(super) const IS_STACKED: &str = "stacked";
-const STATE_VALUES: [&str; 3] = [IS_OPEN, IS_CLOSED, IS_MERGED];
-const IS_DRAFT: &str = "draft";
+pub(super) const SORT_NEWEST: &str = "newest";
+pub(super) const SORT_OLDEST: &str = "oldest";
+pub(super) const SORT_UPDATED: &str = "updated";
+pub(super) const SORT_COMMENTS: &str = "comments";
+pub(super) const SORT_SIZE: &str = "size";
 
-const CI_SUCCESS: &str = "success";
-const CI_FAILURE: &str = "failure";
-const CI_PENDING: &str = "pending";
-
-const REVIEW_APPROVED: &str = "approved";
-const REVIEW_CHANGES: &str = "changes";
-const REVIEW_REQUIRED: &str = "required";
-const REVIEW_NONE: &str = "none";
-
-const SORT_NEWEST: &str = "newest";
-const SORT_OLDEST: &str = "oldest";
-const SORT_UPDATED: &str = "updated";
-const SORT_COMMENTS: &str = "comments";
-const SORT_SIZE: &str = "size";
-
-trait Vocabulary: Sized + Copy + PartialEq + 'static {
+pub(super) trait Vocabulary: Sized + Copy + PartialEq + 'static {
     const ALL: &'static [Self];
 
     fn value(self) -> &'static str;
 
     fn parse(value: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|candidate| candidate.value() == value)
-    }
-
-    fn names() -> Vec<&'static str> {
-        Self::ALL.iter().map(|candidate| candidate.value()).collect()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum IsValue {
-    Open,
-    Closed,
-    Merged,
-    Locked,
-    Draft,
-    Conflict,
-    Stacked,
-}
-
-impl Vocabulary for IsValue {
-    const ALL: &'static [Self] = &[
-        Self::Open,
-        Self::Closed,
-        Self::Merged,
-        Self::Locked,
-        Self::Draft,
-        Self::Conflict,
-        Self::Stacked,
-    ];
-
-    fn value(self) -> &'static str {
-        match self {
-            Self::Open => IS_OPEN,
-            Self::Closed => IS_CLOSED,
-            Self::Merged => IS_MERGED,
-            Self::Locked => IS_LOCKED,
-            Self::Draft => IS_DRAFT,
-            Self::Conflict => IS_CONFLICT,
-            Self::Stacked => IS_STACKED,
-        }
     }
 }
 
@@ -304,7 +242,9 @@ pub struct RowFacts {
     pub head: Option<String>,
     pub ci: Option<CiBucket>,
     pub labels: Vec<String>,
+    pub labels_known: bool,
     pub assignees: Vec<String>,
+    pub assignees_known: bool,
     pub reviewers: Vec<ReviewerFact>,
     pub stack: Option<String>,
     pub conflicting: bool,
@@ -312,7 +252,9 @@ pub struct RowFacts {
     pub stacked_on: Vec<String>,
     pub review: ReviewBucket,
     pub comment_count: Option<i64>,
+    pub created_at: Option<i64>,
     pub updated_at: Option<i64>,
+    pub closed_at: Option<i64>,
     pub search_text: String,
 }
 
@@ -371,12 +313,14 @@ impl RowFacts {
                 .flatten()
                 .map(|label| label.name.to_lowercase())
                 .collect(),
+            labels_known: display.labels.is_some(),
             assignees: display
                 .assignees
                 .iter()
                 .flatten()
                 .map(|assignee| assignee.login.to_lowercase())
                 .collect(),
+            assignees_known: display.assignees.is_some(),
             reviewers,
             stack: display.stack_name.as_deref().map(str::to_lowercase),
             conflicting: display.mergeability == Some(PullRequestMergeability::Conflicting),
@@ -384,32 +328,37 @@ impl RowFacts {
             stacked_on: Vec::new(),
             review: ReviewBucket::of(pull_request.review_decision, &reviewer_states),
             comment_count: display.comment_count,
+            created_at: display.created_at,
             updated_at: pull_request.provider_updated_at,
+            closed_at: display.closed_at,
             search_text,
         }
     }
 }
 
-fn reviewer_matches(
+pub(super) fn reviewer_matches(
     facts: &RowFacts,
     team: bool,
     login: &str,
     state: fn(Option<PullRequestReviewerDisplayState>) -> bool,
 ) -> bool {
-    facts
-        .reviewers
-        .iter()
-        .any(|reviewer| reviewer.team == team && reviewer.login == login && state(reviewer.state))
+    facts.reviewers.iter().any(|reviewer| {
+        reviewer.team == team && reviewer.login.eq_ignore_ascii_case(login) && state(reviewer.state)
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TermKey {
     Is,
+    Draft,
+    No,
     Author,
     Assignee,
     ReviewRequested,
     TeamReviewRequested,
     ReviewedBy,
+    ApprovedBy,
+    Involves,
     Label,
     Ci,
     Review,
@@ -421,89 +370,17 @@ pub enum TermKey {
     HeadOid,
     StackedOn,
     Sort,
+    Range,
+    Unsupported,
     Text,
     Unknown,
-}
-
-impl TermKey {
-    fn from_name(name: &str) -> Self {
-        match name {
-            KEY_IS => Self::Is,
-            KEY_AUTHOR => Self::Author,
-            KEY_ASSIGNEE => Self::Assignee,
-            KEY_REVIEW_REQUESTED => Self::ReviewRequested,
-            KEY_TEAM_REVIEW_REQUESTED => Self::TeamReviewRequested,
-            KEY_REVIEWED_BY => Self::ReviewedBy,
-            KEY_LABEL => Self::Label,
-            KEY_CI => Self::Ci,
-            KEY_REVIEW => Self::Review,
-            KEY_BASE => Self::Base,
-            KEY_HEAD => Self::Head,
-            KEY_STACK => Self::Stack,
-            KEY_REPO => Self::Repo,
-            KEY_REPO_ID => Self::RepoId,
-            KEY_HEAD_OID => Self::HeadOid,
-            KEY_STACKED_ON => Self::StackedOn,
-            KEY_SORT => Self::Sort,
-            _ => Self::Unknown,
-        }
-    }
-
-    fn allowed(self) -> Option<Vec<&'static str>> {
-        match self {
-            Self::Is => Some(IsValue::names()),
-            Self::Ci => Some(CiBucket::names()),
-            Self::Review => Some(ReviewBucket::names()),
-            Self::Sort => Some(PrListSort::names()),
-            _ => None,
-        }
-    }
-
-    fn matches(self, value: &str, row: &PullRequestRowView) -> bool {
-        let is_viewer = value == VIEWER_ALIAS;
-        let facts = &row.facts;
-        let same = |field: &Option<String>| field.as_deref() == Some(value);
-        match self {
-            Self::Is => IsValue::parse(value).is_some_and(|wanted| match wanted {
-                IsValue::Draft => row.detail.draft,
-                IsValue::Open => row.detail.state == Some(PrQueryState::Open),
-                IsValue::Closed => row.detail.state == Some(PrQueryState::Closed),
-                IsValue::Merged => row.detail.state == Some(PrQueryState::Merged),
-                IsValue::Locked => row.detail.state == Some(PrQueryState::Locked),
-                IsValue::Conflict => facts.conflicting,
-                IsValue::Stacked => facts.stack.is_some(),
-            }),
-            Self::Author if is_viewer => row.viewer.authored,
-            Self::Author => same(&facts.author),
-            Self::Assignee if is_viewer => row.viewer.assigned,
-            Self::Assignee => facts.assignees.iter().any(|assignee| assignee == value),
-            Self::ReviewRequested if is_viewer => row.viewer.review_requested,
-            Self::ReviewRequested => reviewer_matches(facts, false, value, is_requested),
-            Self::TeamReviewRequested if is_viewer => row.viewer.team_review_requested,
-            Self::TeamReviewRequested => reviewer_matches(facts, true, value, is_requested),
-            Self::ReviewedBy if is_viewer => row.viewer.reviewed,
-            Self::ReviewedBy => reviewer_matches(facts, false, value, has_reviewed),
-            Self::Label => facts.labels.iter().any(|label| label == value),
-            Self::Ci => CiBucket::parse(value).is_some_and(|wanted| facts.ci == Some(wanted)),
-            Self::Review => ReviewBucket::parse(value) == Some(facts.review),
-            Self::Base => same(&facts.base),
-            Self::Head => same(&facts.head),
-            Self::Stack => same(&facts.stack),
-            Self::Repo => repository_matches_pattern(&row.repository, value),
-            Self::RepoId => facts.repository_id == value,
-            Self::HeadOid => row.head.as_ref().is_some_and(|head| head.oid.to_lowercase() == value),
-            Self::Text => facts.search_text.contains(value),
-            Self::StackedOn if is_viewer => row.viewer.stacked_on,
-            Self::StackedOn => facts.stacked_on.iter().any(|author| author == value),
-            Self::Sort | Self::Unknown => false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Validity {
     Valid,
     Unknown,
+    Unsupported,
     InvalidValue { suggestion: Option<String> },
 }
 
@@ -517,6 +394,8 @@ pub struct QueryTerm {
     pub negated: bool,
     pub span: Range<usize>,
     pub validity: Validity,
+    built: Vec<Built>,
+    ignored: bool,
 }
 
 fn is_key_name(name: &str) -> bool {
@@ -539,12 +418,13 @@ fn piece_ranges(raw: &str) -> Vec<Range<usize>> {
     ranges
 }
 
-fn value_pieces(raw: &str) -> Vec<(String, Range<usize>)> {
+fn value_pieces(raw: &str, fold: bool) -> Vec<(String, Range<usize>)> {
     piece_ranges(raw)
         .into_iter()
         .filter_map(|range| {
             let value = raw.get(range.clone())?.trim_matches(QUOTE).trim();
-            (!value.is_empty()).then(|| (value.to_lowercase(), range))
+            let value = if fold { value.to_lowercase() } else { value.to_owned() };
+            (!value.is_empty()).then_some((value, range))
         })
         .collect()
 }
@@ -578,17 +458,15 @@ fn nearest(word: &str, candidates: &[&str]) -> Option<String> {
         .map(|(_, candidate)| candidate.to_owned())
 }
 
-fn validity_of(key: TermKey, values: &[String]) -> Validity {
-    if key == TermKey::Unknown {
-        return Validity::Unknown;
+fn validity_of(row: &Qualifier, values: &[String], built: &[Built]) -> Validity {
+    if built.contains(&Built::Unsupported) {
+        return Validity::Unsupported;
     }
-    let Some(allowed) = key.allowed() else {
+    let Some(position) = built.iter().position(|item| *item == Built::Invalid) else {
         return Validity::Valid;
     };
-    match values.iter().find(|value| !allowed.contains(&value.as_str())) {
-        Some(invalid) => Validity::InvalidValue { suggestion: nearest(invalid, &allowed) },
-        None => Validity::Valid,
-    }
+    let suggestion = values.get(position).and_then(|invalid| nearest(invalid, row.values));
+    Validity::InvalidValue { suggestion }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -622,19 +500,16 @@ fn fix_at(input: &str, span: Range<usize>, replacement: String) -> Option<TokenF
 impl QueryTerm {
     fn hint(&self, input: &str) -> Option<QueryHint> {
         match &self.validity {
-            Validity::Valid => None,
+            Validity::Valid | Validity::Unsupported => None,
             Validity::Unknown => {
                 let start =
                     self.span.start + usize::from(self.negated) * NEGATION_PREFIX.len_utf8();
-                let keys: Vec<&str> = QUALIFIERS.iter().map(|(key, _)| *key).collect();
-                let fix = nearest(&self.name, &keys)
+                let fix = nearest(&self.name, &qualifier_names())
                     .and_then(|key| fix_at(input, start..start + self.name.len(), key));
                 Some(QueryHint { problem: HintProblem::UnknownQualifier(self.name.clone()), fix })
             }
             Validity::InvalidValue { suggestion } => {
-                let allowed = self.key.allowed()?;
-                let position =
-                    self.values.iter().position(|value| !allowed.contains(&value.as_str()))?;
+                let position = self.built.iter().position(|item| *item == Built::Invalid)?;
                 let fix = suggestion.as_ref().filter(|_| !self.was_cut()).and_then(|suggestion| {
                     fix_at(input, self.value_spans.get(position)?.clone(), suggestion.clone())
                 });
@@ -651,40 +526,54 @@ impl QueryTerm {
             Some(rest) => (true, rest),
             None => (false, token),
         };
-        match unsigned.split_once(KEY_SEPARATOR) {
-            Some((name, raw)) if is_key_name(name) => {
-                let key = TermKey::from_name(&name.to_lowercase());
-                let raw_start = span.start + token.len() - raw.len();
-                let (values, value_spans): (Vec<String>, Vec<Range<usize>>) = value_pieces(raw)
-                    .into_iter()
-                    .map(|(value, range)| (value, raw_start + range.start..raw_start + range.end))
-                    .unzip();
-                let validity = validity_of(key, &values);
-                Self {
-                    text: text.to_owned(),
-                    key,
-                    name: name.to_lowercase(),
-                    values,
-                    value_spans,
-                    negated,
-                    span,
-                    validity,
-                }
+        let named = unsigned.split_once(KEY_SEPARATOR).filter(|(name, _)| is_key_name(name));
+        let Some((name, raw)) = named else {
+            let free = unsigned.trim_matches(QUOTE).trim_start_matches(REFERENCE_PREFIX);
+            let values: Vec<String> =
+                Some(fold_case(free)).filter(|free| !free.is_empty()).into_iter().collect();
+            let built = qualifier(KEY_TEXT).map_or_else(Vec::new, |row| {
+                values.iter().map(|value| (row.build)(value)).collect()
+            });
+            return Self {
+                text: text.to_owned(),
+                key: TermKey::Text,
+                name: String::new(),
+                values,
+                value_spans: Vec::new(),
+                negated,
+                span,
+                validity: Validity::Valid,
+                built,
+                ignored: false,
+            };
+        };
+        let name = name.to_lowercase();
+        let raw_start = span.start + token.len() - raw.len();
+        let fold = qualifier(&name).is_some_and(|row| !row.values.is_empty());
+        let (values, value_spans): (Vec<String>, Vec<Range<usize>>) = value_pieces(raw, fold)
+            .into_iter()
+            .map(|(value, range)| (value, raw_start + range.start..raw_start + range.end))
+            .unzip();
+        let (key, built, validity) = match qualifier(&name) {
+            Some(row) => {
+                let built: Vec<Built> =
+                    values.iter().map(|value| row.build_checked(value)).collect();
+                let validity = validity_of(row, &values, &built);
+                (row.key, built, validity)
             }
-            _ => {
-                let free = token.trim_matches(QUOTE).trim_start_matches(REFERENCE_PREFIX);
-                let values = Some(fold_case(free)).filter(|free| !free.is_empty());
-                Self {
-                    text: text.to_owned(),
-                    key: TermKey::Text,
-                    name: String::new(),
-                    values: values.into_iter().collect(),
-                    value_spans: Vec::new(),
-                    negated: false,
-                    span,
-                    validity: Validity::Valid,
-                }
-            }
+            None => (TermKey::Unknown, Vec::new(), Validity::Unknown),
+        };
+        Self {
+            text: text.to_owned(),
+            key,
+            name,
+            values,
+            value_spans,
+            negated,
+            span,
+            validity,
+            built,
+            ignored: false,
         }
     }
 
@@ -699,11 +588,29 @@ impl QueryTerm {
     }
 
     fn constrains(&self) -> bool {
-        self.validity == Validity::Valid && !self.values.is_empty() && self.key != TermKey::Sort
+        self.validity == Validity::Valid
+            && !self.ignored
+            && !self.values.is_empty()
+            && self.key != TermKey::Sort
     }
 
-    fn matches(&self, row: &PullRequestRowView) -> bool {
-        self.values.iter().any(|value| self.key.matches(value, row))
+    fn neutral(&self) -> bool {
+        !self.built.is_empty()
+            && self.built.iter().all(|item| *item == Built::Query(PrQuery::Anything))
+    }
+
+    fn verdict(&self, row: &PullRequestRowView) -> Option<bool> {
+        self.constrains().then(|| self.built.iter().any(|item| item.admits(row)) != self.negated)
+    }
+
+    fn query(&self) -> Option<PrQuery> {
+        let mut queries: Vec<PrQuery> = self.built.iter().filter_map(Built::query).collect();
+        let joined = match queries.len() {
+            0 => return None,
+            1 => queries.pop()?,
+            _ => PrQuery::Or(queries),
+        };
+        Some(if self.negated { PrQuery::Not(Box::new(joined)) } else { joined })
     }
 
     fn sort(&self) -> Option<PrListSort> {
@@ -713,7 +620,7 @@ impl QueryTerm {
     }
 }
 
-fn token_spans(input: &str) -> Vec<Range<usize>> {
+pub(super) fn token_spans(input: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut start: Option<usize> = None;
     let mut quoted = false;
@@ -743,40 +650,88 @@ fn token_spans(input: &str) -> Vec<Range<usize>> {
 pub struct PrListQuery {
     pub terms: Vec<QueryTerm>,
     pub sort: PrListSort,
-    required: Vec<Vec<QueryTerm>>,
-    excluded: Vec<QueryTerm>,
+    expr: Option<Expr>,
+    refusal: Option<Refusal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Refusal {
+    Unsupported(String),
+    NegatedAnything,
+    Group(GroupFault),
+}
+
+impl Refusal {
+    fn of(terms: &[QueryTerm], fault: Option<GroupFault>) -> Option<Self> {
+        fault.map(Self::Group).or_else(|| {
+            terms.iter().find_map(|term| {
+                if term.validity == Validity::Unsupported {
+                    Some(Self::Unsupported(term.name.clone()))
+                } else {
+                    (term.negated && term.neutral()).then_some(Self::NegatedAnything)
+                }
+            })
+        })
+    }
+
+    fn error(&self) -> Error {
+        invalid(&match self {
+            Self::Unsupported(name) => copy::pr_view_unsupported(name),
+            Self::NegatedAnything => copy::PR_VIEW_NEGATED_ANYTHING.to_owned(),
+            Self::Group(GroupFault::Unbalanced) => copy::PR_VIEW_GROUP_UNBALANCED.to_owned(),
+            Self::Group(GroupFault::TooDeep) => copy::PR_VIEW_GROUP_TOO_DEEP.to_owned(),
+        })
+    }
+}
+
+fn refused(term: &QueryTerm) -> Error {
+    let token: String = term.text.chars().take(MAX_TOKEN_CHARS).collect();
+    invalid(&copy::pr_view_refused(&escape_control(&token)))
 }
 
 impl PrListQuery {
     pub fn parse(input: &str) -> Self {
-        let terms: Vec<QueryTerm> = token_spans(input)
-            .into_iter()
-            .map(|span| {
-                let text = &input[span.clone()];
+        let lexed = lex(input);
+        let terms: Vec<QueryTerm> = lexed
+            .words
+            .iter()
+            .filter_map(|span| {
+                let text = input.get(span.clone())?;
                 let token: String = text.chars().take(MAX_TOKEN_CHARS).collect();
-                QueryTerm::parse(span, text, &token)
+                Some(QueryTerm::parse(span.clone(), text, &token))
             })
             .collect();
         let mut sort = PrListSort::default();
         for applied in terms.iter().filter_map(QueryTerm::sort) {
             sort = applied;
         }
-        let mut required: Vec<Vec<QueryTerm>> = Vec::new();
-        let mut excluded = Vec::new();
-        for term in terms.iter().filter(|term| term.constrains()) {
-            let shared = term.key != TermKey::Text;
-            if term.negated {
-                excluded.push(term.clone());
-            } else if let Some(group) = required
-                .iter_mut()
-                .find(|group| shared && group.first().is_some_and(|first| first.key == term.key))
-            {
-                group.push(term.clone());
-            } else {
-                required.push(vec![term.clone()]);
+        let refusal = Refusal::of(&terms, lexed.fault);
+        Self { terms, sort, expr: lexed.parse(), refusal }
+    }
+
+    pub fn refusal(&self) -> Option<Error> {
+        self.refusal.as_ref().map(Refusal::error)
+    }
+
+    pub(super) fn to_pr_query(&self) -> Result<PrQuery> {
+        if let Some(error) = self.refusal() {
+            return Err(error);
+        }
+        for term in &self.terms {
+            let listed_only = term.key == TermKey::Sort
+                || term.built.iter().any(|item| matches!(item, Built::Fact(_) | Built::Sort(_)));
+            if term.validity != Validity::Valid || listed_only {
+                return Err(refused(term));
             }
         }
-        Self { terms, sort, required, excluded }
+        let leaf = |index: usize| self.terms.get(index).and_then(QueryTerm::query);
+        let query = self
+            .expr
+            .as_ref()
+            .and_then(|expr| expr.to_query(&leaf))
+            .ok_or_else(|| invalid(copy::PR_VIEW_EMPTY_QUERY))?;
+        query.validated()?;
+        Ok(query)
     }
 
     pub fn hint(&self, input: &str) -> Option<QueryHint> {
@@ -785,7 +740,9 @@ impl PrListQuery {
     }
 
     pub fn narrows_beyond_state(&self) -> bool {
-        self.terms.iter().any(|term| term.constrains() && !term.negated && !term.is_state_filter())
+        self.terms.iter().any(|term| {
+            term.constrains() && !term.negated && !term.is_state_filter() && !term.neutral()
+        })
     }
 
     pub fn title_marks(&self, title: &str) -> Vec<Range<usize>> {
@@ -809,8 +766,10 @@ impl PrListQuery {
     }
 
     pub fn admits(&self, row: &PullRequestRowView) -> bool {
-        self.required.iter().all(|group| group.iter().any(|term| term.matches(row)))
-            && self.excluded.iter().all(|term| !term.matches(row))
+        self.refusal.is_none()
+            && self.expr.as_ref().is_none_or(|expr| {
+                expr.eval(&|index| self.terms.get(index)?.verdict(row)) != Some(false)
+            })
     }
 
     pub fn without_state(&self) -> Self {
@@ -818,13 +777,12 @@ impl PrListQuery {
     }
 
     fn without(&self, dropped: impl Fn(&QueryTerm) -> bool) -> Self {
-        let kept: Vec<&str> = self
-            .terms
-            .iter()
-            .filter(|term| !dropped(term))
-            .map(|term| term.text.as_str())
-            .collect();
-        Self::parse(&kept.join(TEXT_SEPARATOR))
+        let mut kept = self.clone();
+        for term in &mut kept.terms {
+            let drop = dropped(term);
+            term.ignored |= drop;
+        }
+        kept
     }
 
     pub fn sort(&self, rows: &mut [&PullRequestRowView]) {
@@ -861,22 +819,6 @@ fn needle_marks<'a>(text: &'a str, needle: &'a str) -> impl Iterator<Item = Rang
 fn row_size(row: &PullRequestRowView) -> Option<i64> {
     row.detail.change.map(|change| change.additions.saturating_add(change.deletions))
 }
-
-const QUALIFIERS: [(&str, &str); 13] = [
-    (KEY_IS, copy::PR_QUERY_DESC_IS),
-    (KEY_AUTHOR, copy::PR_QUERY_DESC_AUTHOR),
-    (KEY_ASSIGNEE, copy::PR_QUERY_DESC_ASSIGNEE),
-    (KEY_REVIEW_REQUESTED, copy::PR_QUERY_DESC_REVIEW_REQUESTED),
-    (KEY_TEAM_REVIEW_REQUESTED, copy::PR_QUERY_DESC_TEAM_REVIEW_REQUESTED),
-    (KEY_REVIEWED_BY, copy::PR_QUERY_DESC_REVIEWED_BY),
-    (KEY_LABEL, copy::PR_QUERY_DESC_LABEL),
-    (KEY_CI, copy::PR_QUERY_DESC_CI),
-    (KEY_REVIEW, copy::PR_QUERY_DESC_REVIEW),
-    (KEY_BASE, copy::PR_QUERY_DESC_BASE),
-    (KEY_HEAD, copy::PR_QUERY_DESC_HEAD),
-    (KEY_STACK, copy::PR_QUERY_DESC_STACK),
-    (KEY_SORT, copy::PR_QUERY_DESC_SORT),
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Adornment {
@@ -938,10 +880,6 @@ fn distinct(values: impl Iterator<Item = String>) -> Vec<String> {
     values.collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-fn vocabulary_names<V: Vocabulary>() -> Vec<String> {
-    V::names().into_iter().map(str::to_owned).collect()
-}
-
 fn reviewer_logins(
     rows: &[&PullRequestRowView],
     team: bool,
@@ -955,17 +893,18 @@ fn reviewer_logins(
     )
 }
 
-fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
+fn value_candidates(key: TermKey, fixed: &[&str], rows: &[&PullRequestRowView]) -> Vec<String> {
     let facts = || rows.iter().map(|row| &row.facts);
     let viewer = || std::iter::once(VIEWER_ALIAS.to_owned());
     match key {
-        TermKey::Is => vocabulary_names::<IsValue>(),
-        TermKey::Ci => vocabulary_names::<CiBucket>(),
-        TermKey::Review => vocabulary_names::<ReviewBucket>(),
-        TermKey::Sort => vocabulary_names::<PrListSort>(),
         TermKey::Author => {
             viewer().chain(distinct(facts().filter_map(|fact| fact.author.clone()))).collect()
         }
+        TermKey::Involves => viewer()
+            .chain(distinct(
+                facts().flat_map(|fact| fact.author.iter().chain(&fact.assignees).cloned()),
+            ))
+            .collect(),
         TermKey::Assignee => viewer()
             .chain(distinct(facts().flat_map(|fact| fact.assignees.iter().cloned())))
             .collect(),
@@ -973,6 +912,7 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
             viewer().chain(reviewer_logins(rows, false, is_requested)).collect()
         }
         TermKey::ReviewedBy => viewer().chain(reviewer_logins(rows, false, has_reviewed)).collect(),
+        TermKey::ApprovedBy => viewer().chain(reviewer_logins(rows, false, is_approved)).collect(),
         TermKey::TeamReviewRequested => {
             viewer().chain(reviewer_logins(rows, true, is_requested)).collect()
         }
@@ -980,17 +920,20 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
         TermKey::Base => distinct(facts().filter_map(|fact| fact.base.clone())),
         TermKey::Head => distinct(facts().filter_map(|fact| fact.head.clone())),
         TermKey::Stack => distinct(facts().filter_map(|fact| fact.stack.clone())),
-        TermKey::Repo
-        | TermKey::RepoId
-        | TermKey::HeadOid
-        | TermKey::StackedOn
-        | TermKey::Text
-        | TermKey::Unknown => Vec::new(),
+        _ => fixed.iter().map(|value| (*value).to_owned()).collect(),
     }
 }
 
+fn vocabulary_of(key: TermKey) -> &'static [&'static str] {
+    qualifier_for(key).map_or(&[][..], |row| row.values)
+}
+
 fn occurrences(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Option<usize> {
-    (key != TermKey::Sort).then(|| rows.iter().filter(|row| key.matches(value, row)).count())
+    if key == TermKey::Sort {
+        return None;
+    }
+    let built = qualifier_for(key)?.build_checked(value);
+    Some(rows.iter().filter(|row| built.admits(row)).count())
 }
 
 fn person_adornment(value: &str, avatar: Option<AvatarSource>) -> Adornment {
@@ -999,14 +942,16 @@ fn person_adornment(value: &str, avatar: Option<AvatarSource>) -> Adornment {
 
 fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Option<Adornment> {
     match key {
-        TermKey::Author | TermKey::ReviewRequested | TermKey::ReviewedBy => {
-            Some(person_adornment(value, None))
-        }
+        TermKey::Author
+        | TermKey::ReviewRequested
+        | TermKey::ReviewedBy
+        | TermKey::ApprovedBy
+        | TermKey::Involves => Some(person_adornment(value, None)),
         TermKey::Assignee => Some(person_adornment(
             value,
             rows.iter()
                 .flat_map(|row| row.detail.assignees.iter().flatten())
-                .find(|assignee| assignee.login.to_lowercase() == value)
+                .find(|assignee| assignee.login.eq_ignore_ascii_case(value))
                 .and_then(|assignee| assignee.avatar.clone()),
         )),
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
@@ -1015,7 +960,7 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
             .iter()
             .filter_map(|row| row.detail.labels.as_ref())
             .flatten()
-            .find(|label| label.name.to_lowercase() == value)
+            .find(|label| label.name.eq_ignore_ascii_case(value))
             .and_then(|label| label.color)
             .map(Adornment::Swatch),
         _ => None,
@@ -1130,7 +1075,7 @@ fn appendable(name: &str, value: &str) -> bool {
         && format!("{name}{KEY_SEPARATOR}{}", quoted(value)).chars().count() <= MAX_TOKEN_CHARS
 }
 
-fn append_token(input: &str, name: &str, value: &str) -> Result<String, FacetRefusal> {
+fn append_token(input: &str, name: &str, value: &str) -> std::result::Result<String, FacetRefusal> {
     let head = input.trim_end();
     let separator = if head.is_empty() { "" } else { TEXT_SEPARATOR };
     let token = format!("{name}{KEY_SEPARATOR}{}", quoted(value));
@@ -1164,7 +1109,7 @@ fn labelled_candidates(option: FacetKey, rows: &[&PullRequestRowView]) -> Vec<(S
         TermKey::Ci => labelled(CiBucket::label),
         TermKey::Review => labelled(ReviewBucket::label),
         TermKey::Sort => labelled(PrListSort::label),
-        key => value_candidates(key, rows)
+        key => value_candidates(key, vocabulary_of(key), rows)
             .into_iter()
             .map(|value| (value_label(key, &value), value))
             .collect(),
@@ -1287,7 +1232,7 @@ impl PrListQuery {
                 continue;
             };
             let key = *key;
-            for value in term.values.iter().filter(|value| value.contains(&needle)) {
+            for value in term.values.iter().filter(|value| value.to_lowercase().contains(&needle)) {
                 let listed =
                     options.iter().any(|option| option.key == key && option.value == *value);
                 if key.key != TermKey::Sort && !listed {
@@ -1304,7 +1249,7 @@ impl PrListQuery {
         input: &str,
         option: FacetKey,
         value: &str,
-    ) -> Result<String, FacetRefusal> {
+    ) -> std::result::Result<String, FacetRefusal> {
         let mut applied = input.to_owned();
         if option.key == TermKey::Sort {
             let sorts = self.terms.iter().filter(|term| term.key == option.key && !term.negated);
@@ -1330,7 +1275,26 @@ impl PrListQuery {
         for term in holders.into_iter().rev() {
             applied = without_value(&applied, term, value).ok_or(FacetRefusal::NotEditable)?;
         }
-        if selecting { append_token(&applied, option.name, value) } else { Ok(applied) }
+        if !selecting {
+            return Ok(applied);
+        }
+        match self.extended(&applied, option, value) {
+            Some(extended) => Ok(extended),
+            None => append_token(&applied, option.name, value),
+        }
+    }
+
+    fn extended(&self, input: &str, option: FacetKey, value: &str) -> Option<String> {
+        let term = self.terms.iter().find(|term| {
+            term.key == option.key && !term.negated && term.validity == Validity::Valid
+        })?;
+        let last = term.value_spans.last()?;
+        let addition = format!("{VALUE_SEPARATOR}{}", quoted(value));
+        let fits = term.text.chars().count() + addition.chars().count() <= MAX_TOKEN_CHARS;
+        (fits && input.get(term.span.clone())? == term.text).then(|| {
+            let (head, tail) = input.split_at(last.end);
+            format!("{head}{addition}{tail}")
+        })
     }
 }
 
@@ -1343,8 +1307,7 @@ pub fn suggestions(
         return None;
     }
     let span =
-        match token_spans(input).into_iter().find(|span| (span.start..=span.end).contains(&cursor))
-        {
+        match lex(input).words.into_iter().find(|span| (span.start..=span.end).contains(&cursor)) {
             Some(span) => span,
             None => cursor..cursor,
         };
@@ -1362,13 +1325,12 @@ pub fn suggestions(
 
 fn qualifiers(input: &str, prefix: &str, replace: Range<usize>) -> Option<Vec<Suggestion>> {
     let splice = Splice { input, replace };
-    QUALIFIERS
-        .iter()
-        .filter(|(name, _)| name.starts_with(prefix))
-        .map(|(name, description)| {
+    listed_qualifiers()
+        .filter(|row| row.key != TermKey::Unsupported && row.name.starts_with(prefix))
+        .map(|row| {
             splice
-                .suggestion(format!("{name}{KEY_SEPARATOR}"), false)
-                .map(|suggestion| Suggestion { description: Some(description), ..suggestion })
+                .suggestion(format!("{}{KEY_SEPARATOR}", row.name), false)
+                .map(|suggestion| Suggestion { description: Some(row.description), ..suggestion })
         })
         .collect()
 }
@@ -1380,14 +1342,15 @@ fn values(
     end: usize,
     rows: &[&PullRequestRowView],
 ) -> Option<Vec<Suggestion>> {
-    let key = TermKey::from_name(name);
+    let (key, fixed) =
+        qualifier(name).map_or((TermKey::Unknown, &[][..]), |row| (row.key, row.values));
     let typed = rest.get(piece_ranges(rest).last()?.start..)?;
     if typed.starts_with(QUOTE) {
         return Some(Vec::new());
     }
     let splice = Splice { input, replace: end - typed.len()..end };
     let prefix = typed.to_lowercase();
-    let mut items = value_candidates(key, rows)
+    let mut items = value_candidates(key, fixed, rows)
         .into_iter()
         .filter(|value| value.starts_with(&prefix) && is_plain_value(value))
         .map(|value| {

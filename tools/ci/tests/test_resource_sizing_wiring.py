@@ -229,7 +229,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
 
     def test_make_and_docs_expose_positive_shared_engine_overrides(self):
         make = MAKEFILE.read_text()
-        self.assertIn('read_dagger_var.py', make)
+        self.assertIn('$(GATE_SCRIPT) settings --silence-seconds', make)
         self.assertIn('GATE_SIZING_ARGS', make)
         self.assertIn('__INVALID_DAGGER_VAR__', make)
         self.assertIn('GATE_CARGO_JOBS', make)

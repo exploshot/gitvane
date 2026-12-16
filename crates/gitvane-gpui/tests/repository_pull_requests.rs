@@ -9,15 +9,15 @@ use gitvane_gpui::element_ids::SCROLLBAR_OVERLAY_SELECTOR;
 use gitvane_gpui::model::{
     AccountViews, CiInsightsBody, PullRequestRowView, PullRequestStateFilter,
     RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
-    ReviewVerdict, SEARCH_WALK_MAX_PAGES, body_block, ci_unavailable_line, sync_outcome,
-    verdict_block,
+    ReviewVerdict, SEARCH_WALK_MAX_PAGES, body_block, ci_unavailable_line, qualifier_names,
+    sync_outcome, verdict_block,
 };
 use gitvane_gpui::organisms::pull_request_browser;
 use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
 use pull_request_support::{CI_LABEL, FULL_PATH, NOW, pull_request, repository};
-use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::pr_query::{PrQuery, PrQueryRange, PrQueryReview, PrQueryState};
 use shared_types::provider::ProviderReviewAction;
 use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus, PrSyncSummary,
@@ -41,6 +41,9 @@ const VIEW_AUTHOR: &str = "octocat";
 const OWN_VIEW: &str = "mine here";
 const OTHER_VIEW: &str = "mine elsewhere";
 const OTHER_REPOSITORY: &str = "someone/else";
+const SECONDS_PER_DAY: i64 = 86_400;
+const DAY_START: i64 = 1_704_067_200;
+const MIN_SAVED_CASES: usize = 30;
 const MIXED_VIEW: &str = "mixed fields";
 const OTHER_ID_VIEW: &str = "other id";
 const CHECK_NAME: &str = "unit";
@@ -706,11 +709,153 @@ fn saved_views_resolve_the_repo_term_against_the_open_repository_without_message
     let chips = model.view_chips();
     let own = chips.iter().find(|chip| chip.name == OWN_VIEW).expect("own view chip");
     assert_eq!(own.query, format!("author:{VIEW_AUTHOR}"));
-    assert!(
-        chips
-            .iter()
-            .all(|chip| ![OTHER_VIEW, MIXED_VIEW, OTHER_ID_VIEW].contains(&chip.name.as_str()))
-    );
+    assert!(chips.iter().all(|chip| ![OTHER_VIEW, OTHER_ID_VIEW].contains(&chip.name.as_str())));
+    let mixed = chips.iter().find(|chip| chip.name == MIXED_VIEW).expect("mixed view chip");
+    assert_eq!(mixed.query, format!("author:{VIEW_AUTHOR} OR label:{CHECK_NAME}"));
+}
+
+fn saved_filter_for(query: &str) -> PrQuery {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.apply_account_views(Some(AccountViews {
+        account_id: "account".to_owned(),
+        views: Vec::new(),
+        last_sort_order: None,
+    }));
+    model.set_query(query.to_owned());
+    model.begin_view_naming().expect("saved view accepts the query");
+    model.edit_view_name("drafts".to_owned());
+    model.prepare_view_save().expect("prepared save").1.filter
+}
+
+fn saved_filter_if_accepted(query: &str) -> Option<PrQuery> {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.apply_account_views(Some(AccountViews {
+        account_id: "account".to_owned(),
+        views: Vec::new(),
+        last_sort_order: None,
+    }));
+    model.set_query(query.to_owned());
+    model.begin_view_naming().ok()?;
+    model.edit_view_name("round trip".to_owned());
+    model.prepare_view_save().ok().map(|(_, input)| input.filter)
+}
+
+fn day_range(day_start: i64) -> PrQueryRange {
+    PrQueryRange { min: Some(day_start), max: Some(day_start + SECONDS_PER_DAY - 1) }
+}
+
+fn rendered_chip_query(filter: PrQuery) -> String {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.apply_account_views(Some(AccountViews {
+        account_id: "account".to_owned(),
+        views: vec![SavedPrViewDto { filter, ..repository_view(OWN_VIEW, FULL_PATH) }],
+        last_sort_order: Some(0),
+    }));
+    model.view_chips().into_iter().find(|chip| chip.name == OWN_VIEW).expect("view chip").query
+}
+
+#[test]
+fn saved_views_translate_draft_filters_and_render_them_back() {
+    assert_eq!(saved_filter_for("is:draft"), PrQuery::IsDraft(true));
+    assert_eq!(saved_filter_for("-is:draft"), PrQuery::Not(Box::new(PrQuery::IsDraft(true))));
+    assert_eq!(rendered_chip_query(PrQuery::IsDraft(true)), "is:draft");
+    assert_eq!(rendered_chip_query(PrQuery::Not(Box::new(PrQuery::IsDraft(true)))), "-is:draft");
+    assert_eq!(rendered_chip_query(PrQuery::IsDraft(false)), "-is:draft");
+}
+
+#[test]
+fn every_qualifier_saves_renders_and_parses_back_to_the_same_query() {
+    let negated = |query| Some(PrQuery::Not(Box::new(query)));
+    let text = |build: fn(String) -> PrQuery, value: &str| Some(build(value.to_owned()));
+    let count = PrQueryRange { min: Some(5), max: None };
+    let cases: Vec<(&str, Option<PrQuery>, bool)> = vec![
+        ("is:draft", Some(PrQuery::IsDraft(true)), true),
+        ("-is:draft", negated(PrQuery::IsDraft(true)), true),
+        ("is:merged", Some(PrQuery::State(PrQueryState::Merged)), true),
+        ("state:closed", Some(PrQuery::State(PrQueryState::Closed)), true),
+        ("draft:yes", Some(PrQuery::IsDraft(true)), true),
+        ("wip:no", negated(PrQuery::IsDraft(true)), true),
+        ("no:assignee", Some(PrQuery::HasAssignee(false)), true),
+        ("author:octocat", text(PrQuery::Author, "octocat"), true),
+        ("assignee:octocat", text(PrQuery::Assignee, "octocat"), true),
+        ("review-requested:octocat", text(PrQuery::ReviewRequested, "octocat"), true),
+        ("team-review-requested:core", None, false),
+        ("reviewed-by:octocat", text(PrQuery::ReviewedBy, "octocat"), true),
+        ("approved-by:octocat", text(PrQuery::ApprovedBy, "octocat"), true),
+        ("involves:octocat", text(PrQuery::Involves, "octocat"), true),
+        ("label:unit", text(PrQuery::Label, "unit"), true),
+        ("ci:success", text(PrQuery::CiStatus, "success"), true),
+        ("status:success", text(PrQuery::CiStatus, "success"), true),
+        ("review:approved", Some(PrQuery::Review(PrQueryReview::Approved)), true),
+        ("base:main", text(PrQuery::BaseBranch, "main"), true),
+        ("target-branch:main", text(PrQuery::BaseBranch, "main"), true),
+        ("head:topic", text(PrQuery::HeadBranch, "topic"), true),
+        ("source-branch:topic", text(PrQuery::HeadBranch, "topic"), true),
+        ("stack:alpha", None, false),
+        ("repo:elsewhere", text(PrQuery::RepoPattern, "elsewhere"), false),
+        ("repo-id:other", text(PrQuery::RepoIdEquals, "other"), false),
+        ("head-oid:abc123", text(PrQuery::HeadOidEquals, "abc123"), true),
+        ("stacked-on:main", text(PrQuery::StackedOnMyBranches, "main"), true),
+        ("sort:created", None, false),
+        ("created:2024-01-01", Some(PrQuery::Created(day_range(DAY_START))), true),
+        ("updated:2024-01-01", Some(PrQuery::Updated(day_range(DAY_START))), true),
+        ("merged:2024-01-01", Some(PrQuery::Merged(day_range(DAY_START))), true),
+        ("closed:2024-01-01", Some(PrQuery::Closed(day_range(DAY_START))), true),
+        ("comments:>=5", Some(PrQuery::Comments(count)), true),
+        ("mentions:octocat", None, false),
+        ("commenter:octocat", None, false),
+        ("my-reaction:eyes", None, false),
+        ("milestone:v1", None, false),
+        ("no:milestone", None, false),
+        ("is:pr", Some(PrQuery::Anything), true),
+        ("-is:pr", None, false),
+        ("(author:octocat", None, false),
+        ("author:octocat)", None, false),
+        (
+            "is:pr OR author:octocat",
+            Some(PrQuery::Or(vec![PrQuery::Anything, PrQuery::Author("octocat".to_owned())])),
+            true,
+        ),
+        (
+            "author:a OR (label:b label:c)",
+            Some(PrQuery::Or(vec![
+                PrQuery::Author("a".to_owned()),
+                PrQuery::And(vec![PrQuery::Label("b".to_owned()), PrQuery::Label("c".to_owned())]),
+            ])),
+            true,
+        ),
+        (
+            "label:a,b",
+            Some(PrQuery::Or(vec![PrQuery::Label("a".to_owned()), PrQuery::Label("b".to_owned())])),
+            true,
+        ),
+    ];
+    assert!(cases.len() >= qualifier_names().len());
+    for name in qualifier_names() {
+        let prefixes = [format!("{name}:"), format!("-{name}:"), format!("({name}:")];
+        assert!(
+            cases.iter().any(|(input, _, _)| prefixes.iter().any(|prefix| input.contains(prefix))),
+            "no case exercises {name}"
+        );
+    }
+    assert!(cases.iter().filter(|(_, expected, _)| expected.is_some()).count() >= MIN_SAVED_CASES);
+    for (input, expected, renders) in cases {
+        assert_eq!(saved_filter_if_accepted(input), expected, "{input}");
+        let Some(filter) = expected.filter(|_| renders) else { continue };
+        let rendered = rendered_chip_query(filter.clone());
+        assert_eq!(saved_filter_if_accepted(&rendered), Some(filter), "{input} -> {rendered}");
+    }
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    listing.page.items[0].display.stack_name = Some("Alpha".to_owned());
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
+    model.set_query("stack:Alpha".to_owned());
+    assert_eq!(visible_numbers(&model), vec![FIRST_KEY]);
 }
 
 #[test]
@@ -780,4 +925,46 @@ fn a_re_requested_review_after_changes_requested_is_review_required() {
         blocked_view.row(FIRST_KEY).expect("blocked row").facts.review,
         ReviewBucket::Changes
     );
+}
+
+fn visible_numbers(model: &RepositoryPullRequestsModel) -> Vec<u64> {
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    view.visible(model.filter()).iter().map(|row| row.number).collect()
+}
+
+#[test]
+fn merged_and_closed_filters_read_the_close_timestamp_of_the_row() {
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    listing.page.items[0].state = PrQueryState::Merged;
+    listing.page.items[0].display.closed_at = Some(DAY_START + 10);
+    listing.page.items[1].state = PrQueryState::Closed;
+    listing.page.items[1].display.closed_at = Some(DAY_START + 20);
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
+    model.set_query("merged:2024-01-01".to_owned());
+    assert_eq!(visible_numbers(&model), vec![FIRST_KEY]);
+    model.set_query("closed:2024-01-01".to_owned());
+    assert_eq!(visible_numbers(&model).len(), EXPECTED_ROWS);
+    model.set_query("closed:2030-01-01".to_owned());
+    assert!(visible_numbers(&model).is_empty());
+}
+
+#[test]
+fn refused_searches_show_no_rows_and_carry_a_typed_error() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    model.set_query(String::new());
+    assert_eq!(visible_numbers(&model).len(), EXPECTED_ROWS);
+    for query in ["milestone:v1", "-is:pr", "(author:octo", "author:octo)"] {
+        model.set_query(query.to_owned());
+        assert!(model.filter().parsed.refusal().is_some(), "{query}");
+        assert!(visible_numbers(&model).is_empty(), "{query}");
+    }
+    model.set_query("is:pr OR author:nobody".to_owned());
+    assert!(model.filter().parsed.refusal().is_none());
+    assert_eq!(visible_numbers(&model).len(), EXPECTED_ROWS);
 }

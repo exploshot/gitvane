@@ -48,6 +48,9 @@ use crate::model::{
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
+const BUILD_ACCOUNT_RELAY_URL: Option<&str> = option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
+const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
+
 pub type AgentStatusLoader =
     Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<AgentSettingsStatus> + Send + Sync>;
 
@@ -305,7 +308,9 @@ impl ManagedBackend {
     }
 
     pub fn with_gitvane_account(mut self) -> Self {
-        self.gitvane_account = account_service().map(Arc::new).map_err(|error| error.to_string());
+        self.gitvane_account = account_service(BUILD_ACCOUNT_RELAY_URL)
+            .map(Arc::new)
+            .map_err(|error| error.to_string());
         self
     }
 
@@ -664,7 +669,7 @@ impl ManagedBackend {
                         let identity = store::store_identity(&cache, &store)?;
                         Ok(about_rows(
                             copy::APPLICATION_NAME,
-                            gitvane_core::build_identity::version_label(),
+                            &gitvane_core::build_identity::version_label(BUILD_COMMIT),
                             &data_dir,
                             &settings_file,
                             &identity,

@@ -118,17 +118,13 @@ class DeskLeaseExec(unittest.TestCase):
 
     def test_disabled_by_off_switch(self):
         with mock.patch.dict(gate.os.environ, {'DAGGER_LEASE': '0'}), \
-                mock.patch.object(gate, 'lease_config', return_value=(URL, TOKEN_FILE)), \
-                mock.patch('builtins.print') as printed:
-            self.assertEqual(gate.lease_enabled(None), 0)
-        printed.assert_called_once_with('')
+                mock.patch.object(gate, 'lease_config', return_value=(URL, TOKEN_FILE)):
+            self.assertFalse(gate.lease_active())
 
     def test_disabled_when_already_leased(self):
         with mock.patch.dict(gate.os.environ, {gate.LEASE_ACTIVE_VARIABLE: '1'}), \
-                mock.patch.object(gate, 'lease_config', return_value=(URL, TOKEN_FILE)), \
-                mock.patch('builtins.print') as printed:
-            self.assertEqual(gate.lease_enabled(None), 0)
-        printed.assert_called_once_with('')
+                mock.patch.object(gate, 'lease_config', return_value=(URL, TOKEN_FILE)):
+            self.assertFalse(gate.lease_active())
 
     def test_command_requires_lease_and_hides_secrets(self):
         _, popen = self.run_exec(0)

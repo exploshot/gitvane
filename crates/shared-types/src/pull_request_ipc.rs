@@ -98,6 +98,7 @@ pub struct PullRequestDisplay {
     pub stack_size: Option<i64>,
     pub stack_name: Option<String>,
     pub created_at: Option<i64>,
+    pub closed_at: Option<i64>,
     pub mergeability: Option<PullRequestMergeability>,
 }
 

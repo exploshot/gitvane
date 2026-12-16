@@ -404,6 +404,8 @@ def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15,
         st, obj, hdr = broker.call("POST", "/lease", body, timeout=wait + deadline_pad)
     if st == 200 and obj.get("lease_id") and obj.get("engine_url"):
         return Lease(broker, obj), None
+    if st == 409:  # the broker's last-engine guard: nothing but the excluded engine could serve this platform
+        return None, "no other engine of this pool and platform exists"
     return None, f"HTTP {st}" + (f" ({obj['error']})" if obj.get("error") else "")
 
 

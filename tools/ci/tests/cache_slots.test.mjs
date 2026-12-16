@@ -5,7 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const SOURCE = readFileSync(new URL('../../../ci/src/index.ts', import.meta.url), 'utf8')
-const MIN_CARGO_TARGET_NAMES = 10
+const MIN_CARGO_TARGET_NAMES = 11
 const METHOD_START = '  private cargoTargetVolume(name: string): string {'
 const METHOD_END = '\n  }\n'
 const CARGO_TARGET_MOUNT = '.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)'
@@ -30,6 +30,7 @@ const EXPECTED_DEFAULT_NAMES = [
   'ngg-cargo-target-rust-1.98.0-macos-build',
   'ngg-cargo-target-rust-1.98.0-microvm-measurement-fixture-target',
   'ngg-cargo-target-rust-1.98.0-test-binaries-fixture-arch',
+  'ngg-daemon-fixture-native-fixture-native-rust-1.98-daemon-release',
   'ngg-daemon-fixture-native-fixture-target-rust-1.98-daemon-release',
   'ngg-daemon-x86_64-unknown-linux-musl-rust-1.98-check',
   'ngg-daemon-fixture-target-rust-1.98-test',

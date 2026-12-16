@@ -98,6 +98,20 @@ class LaneOptionTests(unittest.TestCase):
         self.assertGreaterEqual(makefile.count('$(GATE_LANE_ARGS)'), 2)
 
 
+class LaneStampTests(unittest.TestCase):
+    def arguments(self, command):
+        return argparse.Namespace(command=command, stamp=FAST_STAMP)
+
+    def test_the_stamp_is_keyed_by_package_and_records_the_invocation_targets(self):
+        args = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
+                               '--lane-tests=b a,c'])
+        self.assertEqual(gate.lane_stamp_path(args), Path('.gate.lane.store'))
+        self.assertEqual(gate.lane_stamp_body(args, 'abc').split(), ['abc', 'a', 'b', 'c'])
+
+    def test_a_run_without_lane_options_writes_no_lane_stamp(self):
+        self.assertIsNone(gate.lane_stamp_path(self.arguments([*BASE, *FAST_VERIFY])))
+
+
 class LaneTargetTests(unittest.TestCase):
     WORKSPACE = {
         'gitvane-cli': [{'name': 'gitvane_cli_integration', 'kind': ['test']}, {'name': 'gitvane_cli', 'kind': ['lib']}],

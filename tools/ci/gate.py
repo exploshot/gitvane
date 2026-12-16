@@ -99,7 +99,10 @@ MAX_VERIFY_MINUTES = DEFAULT_VERIFY_MINUTES
 VERIFY_GRACE_SECONDS = 900
 SECONDS_PER_MINUTE = 60
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=', '--verify-minutes=')
-VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
+LANE_PACKAGE_OPTION, LANE_TESTS_OPTION = VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
+LANE_STAMP = '.gate.lane.{package}'
+LANE_PACKAGE_NAME = re.compile(r'[A-Za-z0-9_-]+')
+LANE_TARGET_SEPARATOR = re.compile(r'[\s,]+')
 VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', *VERIFY_LANE_OPTIONS)
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
@@ -1597,6 +1600,23 @@ def canonical_verify_command(command, source=None, fast=False):
         raise ValueError('verify received a noncanonical Dagger argument')
 
 
+def lane_option(command, option):
+    values = [argument[len(option):] for argument in command if argument.startswith(option)]
+    return values[0] if values else ''
+
+
+def lane_stamp_path(args):
+    package = lane_option(args.command, LANE_PACKAGE_OPTION)
+    if package and not LANE_PACKAGE_NAME.fullmatch(package):
+        raise ValueError(f'lane package {package!r} is not a package name')
+    return Path(args.stamp).with_name(LANE_STAMP.format(package=package)) if package else None
+
+
+def lane_stamp_body(args, revision):
+    targets = LANE_TARGET_SEPARATOR.split(lane_option(args.command, LANE_TESTS_OPTION))
+    return '\n'.join([revision, *sorted(filter(None, targets))]) + '\n'
+
+
 def verify(args):
     token = SILENCE_DEADLINE.set(time.monotonic() + getattr(args, 'silence_seconds', PROBE_DEFAULT_SECONDS))
     log_token = SILENCE_LOG.set(args.log)
@@ -1617,6 +1637,7 @@ def verify_revision(args, finish_preparation):
     log = Path(args.log)
     raw = Path(args.raw)
     stamp.unlink(missing_ok=True)
+    lane_path = None
     verdict(log, RED, f'Gate verification has not completed; inspect {raw}')
     if getattr(args, 'managed', False):
         try:
@@ -1630,6 +1651,9 @@ def verify_revision(args, finish_preparation):
         if fast and (stamp.name != FAST_GATE_STAMP or log.name != FAST_GATE_LOG):
             raise ValueError('fast verification requires fast evidence paths')
         canonical_verify_command(args.command, fast=fast)
+        lane_path = lane_stamp_path(args)
+        if lane_path:
+            lane_path.unlink(missing_ok=True)
         revision = git('rev-parse', '--verify', 'HEAD^{commit}')
         tree = git('rev-parse', '--verify', revision + '^{tree}')
         if git('status', '--porcelain', '--untracked-files=all'):
@@ -1678,9 +1702,13 @@ def verify_revision(args, finish_preparation):
         output = raw.read_bytes()
         log.write_bytes(f'{GREEN}\nfailing tests: none\n'.encode() + output)
         stamp.write_text(revision + '\n')
+        if lane_path:
+            lane_path.write_text(lane_stamp_body(args, revision))
         raw.unlink()
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         stamp.unlink(missing_ok=True)
+        if lane_path:
+            lane_path.unlink(missing_ok=True)
         verdict(log, RED, f'Verification evidence rejected ({error})')
         print(f'verify: {error}', file=sys.stderr)
         return 1

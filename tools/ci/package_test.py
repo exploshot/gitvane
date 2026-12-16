@@ -1,6 +1,7 @@
 import re
 import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import lane_targets
 BINARY_HEADER = re.compile(r'^\s*Running (.+)$', re.MULTILINE)
 BINARY_NAME = re.compile(r'deps/(\w+)-[0-9a-f]+\)')
 PASSED_TEST = re.compile(r'^test (\w+)::.* \.\.\. ok$', re.MULTILINE)
+PASSED_NAME = re.compile(r'^test (\S+) \.\.\. ok$', re.MULTILINE)
 PASSED_RESULT = re.compile(r'^test result: ok\. (\d+) passed', re.MULTILINE)
 MINIMUM_PASSED_TESTS = 1
 SERIAL_THREADS = '--test-threads=1'
@@ -27,25 +29,10 @@ def test_command(package, targets):
     return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, *selectors]
 
 
-def budget_names(package, target, command):
+def pinned_names(package, target):
     pinned = lane_population.SERIAL_BUDGET_TESTS.get(f'{package}/{target}', ())
-    if not pinned:
-        return ()
     if len(pinned) != len(set(pinned)):
         raise ValueError('duplicate serial budget test names')
-    listing = subprocess.run([*command, '--', '--list'], capture_output=True, text=True,
-                             check=False)
-    if listing.returncode:
-        raise ValueError(
-            f'test discovery failed: {listing.stderr}{listing.stdout}')
-    names = lane_population.DISCOVERED_TEST.findall(listing.stdout)
-    summaries = lane_population.DISCOVERED_SUMMARY.findall(listing.stdout)
-    if (len(summaries) != 1 or not names or len(names) != len(set(names))
-            or sum(map(int, summaries[0])) != len(names)):
-        raise ValueError('test discovery inventory is invalid')
-    missing = set(pinned) - set(names)
-    if missing:
-        raise ValueError(f'serial budget tests are missing: {sorted(missing)}')
     return pinned
 
 
@@ -56,47 +43,58 @@ def declared_targets(package):
 
 
 def run(package, targets, root_skips=()):
-    pinned = {target: budget_names(package, target, test_command(package, [target]))
-              for target in targets}
-    if any(set(names) & set(root_skips) for names in pinned.values()):
+    pinned = {target: pinned_names(package, target) for target in targets}
+    budget = [name for names in pinned.values() for name in names]
+    if set(budget) & set(root_skips):
         raise ValueError('serial budget tests overlap root-only tests')
     declared = declared_targets(package)
-    skips = [argument for name in root_skips for argument in ('--skip', name)]
-    ordinary = [target for target in targets if not pinned[target]]
+    skips = [argument for name in [*root_skips, *budget] for argument in ('--skip', name)]
+    bounded = [target for target in targets if pinned[target]]
+    serial = [target for target in targets
+              if not pinned[target] and (package, target) in SERIAL_TARGETS]
+    parallel = [target for target in targets if target not in serial]
     failed = False
-    serial = [target for target in ordinary if (package, target) in SERIAL_TARGETS]
-    parallel = [target for target in ordinary if target not in serial]
-    for group, threads in ((parallel, []), (serial, [SERIAL_THREADS])):
-        tail = [*threads, *skips]
+    for group, threads, tail in ((parallel, [], skips),
+                                 (serial, [SERIAL_THREADS], skips)):
+        arguments = [*threads, *tail]
         if group:
             failed |= not run_group(package, group, [*test_command(package, group),
-                                                      *(['--', *tail] if tail else [])],
+                                                      *(['--', *arguments] if arguments else [])],
                                     declared=declared)
-    for target in targets:
-        if pinned[target]:
-            failed |= not run_pinned(package, target, pinned[target], skips, declared)
+    if bounded:
+        exact = [*test_command(package, bounded), '--', SERIAL_THREADS, '--exact', *budget]
+        failed |= not run_group(package, bounded, exact, declared=declared, expected=budget)
     return int(failed)
 
 
-def run_pinned(package, target, pinned, skips, declared):
-    command = test_command(package, [target])
-    ordinary = [*command, '--', *skips, *(argument for name in pinned
-                                           for argument in ('--skip', name))]
-    serial = [*command, '--', SERIAL_THREADS, '--exact', *pinned]
-    return run_group(package, [target], ordinary, serial, declared)
+def stream(invocation, label):
+    started = time.monotonic()
+    child = subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True)
+    lines = []
+    for line in child.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        lines.append(line)
+    child.wait()
+    print(f'package tests: {label} finished in {time.monotonic() - started:.0f}s '
+          f'(exit {child.returncode})', flush=True)
+    return child.returncode, ''.join(lines)
 
 
-def run_group(package, targets, command, serial=None, declared=None):
+def run_group(package, targets, command, declared=None, expected=()):
     sections = Counter()
     modules = Counter()
-    failed = False
-    for invocation in filter(None, (command, serial)):
-        completed = subprocess.run(invocation, check=False, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, text=True)
-        sys.stdout.write(completed.stdout)
-        failed |= completed.returncode != 0
-        passed_counts(completed.stdout, sections, modules)
-    if failed:
+    label = f'{package}/{",".join(targets)}'
+    code, output = stream(command, label)
+    passed_counts(output, sections, modules)
+    if code:
+        return False
+    passed = set(PASSED_NAME.findall(output))
+    missing = sorted(set(expected) - passed)
+    if missing:
+        print(f'package tests: {package} serial budget tests did not pass: {missing}',
+              file=sys.stderr)
         return False
     for target in targets:
         is_module = declared is not None and target != lane_targets.LIB_TARGET \

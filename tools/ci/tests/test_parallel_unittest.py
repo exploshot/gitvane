@@ -204,6 +204,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_deleted_and_renamed_away_paths_fail_closed(self):
         self.assertEqual(self.discovered(self.run_changed('src/first.py', 'src/gone.py')), 4)
+        self.assertEqual(self.discovered(self.run_changed('src/second/gone.rs')), 4)
 
     def test_a_module_deriving_no_inputs_always_runs(self):
         self.write('test_blind.py', reading())

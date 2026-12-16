@@ -64,7 +64,8 @@ def select(tests, start, changed):
     def matches(module, path):
         return path == paths[module] or any(fnmatch.fnmatchcase(path, glob) for glob in inputs[module])
 
-    if any(not any(matches(module, path) for module in paths) for path in changed):
+    if any(not (Path.cwd() / path).exists() or not any(matches(module, path) for module in paths)
+           for path in changed):
         return tests
     selected = {module for module in paths if not inputs[module] or any(matches(module, path) for path in changed)}
     return [test for test in tests if type(test).__module__ in selected]

@@ -1612,9 +1612,25 @@ def lane_stamp_path(args):
     return Path(args.stamp).with_name(LANE_STAMP.format(package=package)) if package else None
 
 
-def lane_stamp_body(args, revision):
-    targets = LANE_TARGET_SEPARATOR.split(lane_option(args.command, LANE_TESTS_OPTION))
-    return '\n'.join([revision, *sorted(filter(None, targets))]) + '\n'
+def lane_run_targets(args):
+    return set(filter(None, LANE_TARGET_SEPARATOR.split(
+        lane_option(args.command, LANE_TESTS_OPTION))))
+
+
+def lane_stamp_without_run(args, revision, existing):
+    previous = existing.splitlines()
+    if not previous or previous[0] != revision:
+        return ''
+    remaining = set(filter(None, previous[1:])) - lane_run_targets(args)
+    return '\n'.join([revision, *sorted(remaining)]) + '\n' if remaining else ''
+
+
+def lane_stamp_body(args, revision, existing=''):
+    targets = lane_run_targets(args)
+    previous = existing.splitlines()
+    if previous and previous[0] == revision:
+        targets.update(filter(None, previous[1:]))
+    return '\n'.join([revision, *sorted(targets)]) + '\n'
 
 
 def verify(args):
@@ -1638,6 +1654,7 @@ def verify_revision(args, finish_preparation):
     raw = Path(args.raw)
     stamp.unlink(missing_ok=True)
     lane_path = None
+    previous_lane = ''
     verdict(log, RED, f'Gate verification has not completed; inspect {raw}')
     if getattr(args, 'managed', False):
         try:
@@ -1652,12 +1669,17 @@ def verify_revision(args, finish_preparation):
             raise ValueError('fast verification requires fast evidence paths')
         canonical_verify_command(args.command, fast=fast)
         lane_path = lane_stamp_path(args)
-        if lane_path:
-            lane_path.unlink(missing_ok=True)
+        previous_lane = lane_path.read_text() if lane_path and lane_path.exists() else ''
         revision = git('rev-parse', '--verify', 'HEAD^{commit}')
         tree = git('rev-parse', '--verify', revision + '^{tree}')
         if git('status', '--porcelain', '--untracked-files=all'):
             raise ValueError('verify refuses a dirty tree: commit or stash first')
+        if lane_path:
+            previous_lane = lane_stamp_without_run(args, revision, previous_lane)
+            if previous_lane:
+                lane_path.write_text(previous_lane)
+            else:
+                lane_path.unlink(missing_ok=True)
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         verdict(log, RED, str(error))
         print(f'verify: {error}', file=sys.stderr)
@@ -1703,7 +1725,7 @@ def verify_revision(args, finish_preparation):
         log.write_bytes(f'{GREEN}\nfailing tests: none\n'.encode() + output)
         stamp.write_text(revision + '\n')
         if lane_path:
-            lane_path.write_text(lane_stamp_body(args, revision))
+            lane_path.write_text(lane_stamp_body(args, revision, previous_lane))
         raw.unlink()
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         stamp.unlink(missing_ok=True)

@@ -1,5 +1,4 @@
 from pathlib import Path
-import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -7,6 +6,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 import package_test
+from fake_child import FakeChild
 
 
 def section(name, passed):
@@ -29,8 +29,8 @@ class PackageTestLaneTests(unittest.TestCase):
         self.addCleanup(patched.stop)
 
     def run_package(self, targets, output):
-        completed = subprocess.CompletedProcess([], 0, stdout=output)
-        with mock.patch.object(package_test.subprocess, 'run', return_value=completed) as run:
+        with mock.patch.object(package_test.subprocess, 'Popen',
+                               return_value=FakeChild(output)) as run:
             with mock.patch.object(package_test.sys.stdout, 'write'):
                 return package_test.run('store', targets), run
 
@@ -79,21 +79,43 @@ class PackageTestLaneTests(unittest.TestCase):
     def test_a_zero_test_module_named_like_the_binary_fails(self):
         ignored = 'test store_integration::x ... ignored\ntest result'
         output = consolidated({'m': 2}).replace('test result', ignored)
-        with mock.patch.object(package_test, 'budget_names', return_value=()):
-            status = self.run_package(['m', 'store_integration'], output)[0]
+        status = self.run_package(['m', 'store_integration'], output)[0]
         self.assertEqual(status, 1)
 
     def test_the_bootstrap_target_runs_on_one_thread_and_others_do_not(self):
         output = section('ssh_bootstrap', 1) + section('a', 1)
         declared = {'ssh_bootstrap': [], 'a': []}
-        completed = subprocess.CompletedProcess([], 0, stdout=output)
-        with mock.patch.object(package_test.subprocess, 'run', return_value=completed) as run, \
+        with mock.patch.object(package_test.subprocess, 'Popen',
+                               side_effect=lambda *a, **k: FakeChild(output)) as run, \
                 mock.patch.object(package_test, 'declared_targets', return_value=declared), \
                 mock.patch.object(package_test.sys.stdout, 'write'):
             status = package_test.run('providers-remote', ['ssh_bootstrap', 'a'])
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(status, 0)
         self.assertEqual([command[-1] == '--test-threads=1' for command in commands], [False, True])
+
+    def test_pinned_targets_share_one_serial_invocation_without_discovery(self):
+        output = section('a', 1) + section('b', 1) + 'test x_one ... ok\ntest y_one ... ok\n'
+        pins = {'providers-remote/a': ('x_one',), 'providers-remote/b': ('y_one',)}
+        declared = {'a': [], 'b': []}
+        with mock.patch.object(package_test.subprocess, 'Popen',
+                               side_effect=lambda *a, **k: FakeChild(output)) as run, \
+                mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', pins), \
+                mock.patch.object(package_test, 'declared_targets', return_value=declared), \
+                mock.patch.object(package_test.sys.stdout, 'write'):
+            status = package_test.run('providers-remote', ['a', 'b'])
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(status, 0)
+        self.assertEqual(len(commands), 3)
+        self.assertIn('--exact', commands[-1])
+        self.assertEqual([command[command.index('--skip') + 1] for command in commands[:2]],
+                         ['x_one', 'y_one'])
+        self.assertTrue(all(command.count('--skip') == 1 for command in commands[:2]))
+
+    def test_a_pinned_test_that_did_not_pass_fails(self):
+        pins = {'store/a': ('x_one',)}
+        with mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', pins):
+            self.assertEqual(self.run_package(['a'], section('a', 1))[0], 1)
 
 
 if __name__ == '__main__':

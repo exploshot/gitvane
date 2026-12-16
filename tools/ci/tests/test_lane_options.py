@@ -3,7 +3,6 @@ from contextlib import chdir
 import importlib.util
 from pathlib import Path
 import re
-import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -26,6 +25,7 @@ REFUSALS = (
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 import lane_targets
 import package_test
+from fake_child import FakeChild
 
 spec = importlib.util.spec_from_file_location('gate_lane_options', GATE_PATH)
 gate = importlib.util.module_from_spec(spec)
@@ -108,6 +108,31 @@ class LaneStampTests(unittest.TestCase):
         self.assertEqual(gate.lane_stamp_path(args), Path('.gate.lane.store'))
         self.assertEqual(gate.lane_stamp_body(args, 'abc').split(), ['abc', 'a', 'b', 'c'])
 
+    def test_a_stamp_of_the_same_revision_merges_its_targets(self):
+        args = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
+                               '--lane-tests=c b'])
+        body = gate.lane_stamp_body(args, 'abc', 'abc\na\nb\n')
+        self.assertEqual(body.split(), ['abc', 'a', 'b', 'c'])
+
+    def test_a_stamp_of_another_revision_is_replaced(self):
+        args = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
+                               '--lane-tests=c b'])
+        body = gate.lane_stamp_body(args, 'def', 'abc\na\nb\n')
+        self.assertEqual(body.split(), ['def', 'b', 'c'])
+
+    def test_a_red_rerun_drops_its_targets_from_the_same_revision_stamp(self):
+        green = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
+                                '--lane-tests=a b'])
+        red = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store', '--lane-tests=b'])
+        stamped = gate.lane_stamp_body(green, 'abc')
+        self.assertEqual(gate.lane_stamp_without_run(red, 'abc', stamped).split(), ['abc', 'a'])
+
+    def test_a_red_rerun_of_every_target_leaves_no_stamp(self):
+        green = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store', '--lane-tests=a'])
+        stamped = gate.lane_stamp_body(green, 'abc')
+        self.assertEqual(gate.lane_stamp_without_run(green, 'abc', stamped), '')
+        self.assertEqual(gate.lane_stamp_without_run(green, 'def', stamped), '')
+
     def test_a_run_without_lane_options_writes_no_lane_stamp(self):
         self.assertIsNone(gate.lane_stamp_path(self.arguments([*BASE, *FAST_VERIFY])))
 
@@ -145,9 +170,9 @@ class LaneTargetTests(unittest.TestCase):
 
 class ZeroTestRefusalTests(unittest.TestCase):
     def run_package(self, outputs):
-        completed = [subprocess.CompletedProcess([], 0, stdout=output) for output in outputs]
+        children = [FakeChild(output) for output in outputs]
         declared = {'cache_roles': []}
-        with mock.patch.object(package_test.subprocess, 'run', side_effect=completed), \
+        with mock.patch.object(package_test.subprocess, 'Popen', side_effect=children), \
                 mock.patch.object(package_test, 'declared_targets', return_value=declared):
             return package_test.run('store', ['cache_roles'])
 
@@ -157,16 +182,12 @@ class ZeroTestRefusalTests(unittest.TestCase):
     def test_a_target_that_passed_tests_is_accepted(self):
         self.assertEqual(self.run_package([section('cache_roles', 3)]), 0)
 
-
-class DiscoveryFailureTests(unittest.TestCase):
-    def test_a_discovery_failure_reports_stdout_and_stderr(self):
-        listing = subprocess.CompletedProcess([], 101, stdout='error[E0432]: unresolved import\n',
-                                              stderr='cargo snapshot: lock_wait\n')
-        with mock.patch.object(package_test.subprocess, 'run', return_value=listing):
-            with self.assertRaises(ValueError) as raised:
-                package_test.budget_names('daemon-binding', 'watch_binding', ['cargo'])
-        self.assertIn('error[E0432]: unresolved import', str(raised.exception))
-        self.assertIn('cargo snapshot: lock_wait', str(raised.exception))
+    def test_output_streams_line_by_line_with_an_elapsed_line_per_group(self):
+        with mock.patch.object(package_test.sys.stdout, 'write') as write:
+            self.run_package([section('cache_roles', 3)])
+        written = ''.join(call.args[0] for call in write.call_args_list)
+        self.assertIn('test result: ok. 3 passed', written)
+        self.assertIn('store/cache_roles finished in', written)
 
 
 def section(name, passed):

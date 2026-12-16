@@ -113,7 +113,8 @@ def passed_counts(output, sections, modules):
     for header, section in zip(headers, BINARY_HEADER.split(output)[2::2]):
         results = PASSED_RESULT.findall(section)
         name = BINARY_NAME.search(header)
-        key = lane_targets.LIB_TARGET if header.startswith(LIB_HEADER_PREFIX) else name and name.group(1)
+        is_lib = header.startswith(LIB_HEADER_PREFIX)
+        key = lane_targets.LIB_TARGET if is_lib else name and name.group(1)
         if results and key:
             sections[key] += sum(map(int, results))
         modules.update(PASSED_TEST.findall(section))

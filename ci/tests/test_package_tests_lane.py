@@ -22,7 +22,8 @@ class PackageTestsLane(unittest.TestCase):
                             re.DOTALL)
         self.assertEqual(len(bodies), 1)
         body = bodies[0]
-        self.assertIn("ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)", source)
+        self.assertIn("ROOT_ONLY_TESTS.filter(test => test.package === packageName && selects(test.target))", source)
+        self.assertIn("rootOnlyTests(packageName, target => target === testTarget)", source)
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(invocation.rootTests)", body)
         self.assertNotIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace'", body)
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", body)
@@ -43,7 +44,7 @@ class PackageTestsLane(unittest.TestCase):
         self.assertLess(helper.group().index(helper_build), helper.group().index(helper_present))
         invocation = re.search(r'private packageTestInvocation\(.*?\n  \}', source, re.DOTALL)
         self.assertIsNotNone(invocation)
-        self.assertIn("['python3', PACKAGE_TEST_RUNNER, packageName, testTarget, ...rootSkips]", invocation.group())
+        self.assertIn("['python3', PACKAGE_TEST_RUNNER, packageName, testTarget, ...(rootSkips.length === 0 ? [] : ['--', ...rootSkips])]", invocation.group())
         self.assertIn("[...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs]", invocation.group())
         self.assertLess(body.index('this.withStructuralHelper('), body.index('.withExec(invocation.command)'))
 
@@ -59,8 +60,8 @@ class PackageTestsLane(unittest.TestCase):
         with mock.patch.dict(package_test.lane_population.SERIAL_BUDGET_TESTS,
                              {key: pinned}, clear=True), \
                 mock.patch.object(package_test.subprocess, 'run', side_effect=completed) as run:
-            self.assertEqual(package_test.run('agents', 'agents_integration'), 1)
-        command = package_test.test_command('agents', 'agents_integration')
+            self.assertEqual(package_test.run('agents', ['agents_integration']), 1)
+        command = package_test.test_command('agents', ['agents_integration'])
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             [*command, '--', '--list'],
             [*command, '--', '--skip', pinned[0], '--skip', pinned[1]],
@@ -76,7 +77,7 @@ class PackageTestsLane(unittest.TestCase):
                 mock.patch.object(package_test.subprocess, 'run',
                                   return_value=mock.Mock(returncode=0, stdout=listing)) as run:
             with self.assertRaisesRegex(ValueError, 'serial budget tests are missing'):
-                package_test.run('workspace-runtime', 'workspace_runtime_integration')
+                package_test.run('workspace-runtime', ['workspace_runtime_integration'])
         self.assertEqual(run.call_count, 1)
 
 

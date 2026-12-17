@@ -80,6 +80,7 @@ mod managed;
 mod management;
 mod menu_highlight;
 mod mermaid_flowchart;
+mod mermaid_sequence;
 mod message_rows;
 mod model_form;
 mod multiplan;
@@ -379,6 +380,7 @@ pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use mermaid_flowchart::{
     DiagramShape, Flowchart, FlowchartLayout, MermaidError, PlacedEdge, PlacedNode,
 };
+pub use mermaid_sequence::{SequenceDiagram, SequenceLayout};
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use multiplan::{

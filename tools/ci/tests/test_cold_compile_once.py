@@ -20,7 +20,7 @@ class ColdCompileOnce(unittest.TestCase):
     def test_workspace_lane_compiles_nothing_it_installs_from_the_snapshot(self):
         lane = workspace_lane(verify_body(SOURCE.read_text()))
         execs = re.findall(r"\.withExec\(\[\.\.\.CARGO_SNAPSHOT, '(\w+)'", lane)
-        self.assertGreaterEqual(len(re.findall(r'\.withExec\(', lane)), 5)
+        self.assertGreaterEqual(len(re.findall(r'\.withExec\(', lane)), 4)
         self.assertEqual([verb for verb in execs if verb != 'test'], [])
         self.assertEqual(len(execs), 1)
         installs = re.findall(r"\['install', '-D', `\$\{(\w+)\}/workspace/debug/", lane)

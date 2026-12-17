@@ -5,11 +5,14 @@ use std::sync::Arc;
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
-use shared_types::{BranchCreateRequest, Stack, StackListing, StackProviderBinding};
+use shared_types::{BranchCreateRequest, FetchRequest, Stack, StackListing, StackProviderBinding};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::transport::TransportOperation;
+
+use providers::git_config_credentials::GitConfigCredentials;
 
 use crate::pull_requests::normalize_pull_request;
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
@@ -22,6 +25,7 @@ use crate::stack_panel::{adopt_candidate, find_submission_provider, read_stack_l
 use crate::stack_provider_binding::bind_best_effort;
 use crate::stack_submission::SubmissionProvider;
 use crate::stack_submission_session::CredentialWarningSink;
+use crate::team_document_endpoint::local_key_vault;
 
 pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
 const REMOTE_STACK_ADOPT_PLAN: &str = "remote_stack_adopt_plan";
@@ -314,6 +318,7 @@ pub async fn adopt_remote_stack(
     branches: Vec<String>,
     warnings: CredentialWarningSink,
 ) -> Result<Stack> {
+    fetch_member_heads(session, &path, &remote_name, &branches, &warnings).await?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
     let missing = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
         let (remote_name, branches) = (remote_name.clone(), branches.clone());
@@ -367,6 +372,43 @@ pub async fn adopt_remote_stack(
     }
 }
 
+async fn fetch_member_heads(
+    session: &DashboardSession,
+    path: &Path,
+    remote_name: &str,
+    branches: &[String],
+    warnings: &CredentialWarningSink,
+) -> Result<()> {
+    let refspecs = branches
+        .iter()
+        .map(|branch| {
+            format!(
+                "+{LOCAL_BRANCH_REF_PREFIX}{branch}:{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch}"
+            )
+        })
+        .collect();
+    let request = FetchRequest {
+        remote_name: remote_name.to_owned(),
+        refspecs,
+        prune: false,
+        download_tags: false,
+    };
+    let settlement = session
+        .transport(
+            path.to_path_buf(),
+            TransportOperation::Fetch { request },
+            Arc::new(GitConfigCredentials),
+            Arc::new(local_key_vault()),
+            None,
+        )
+        .await;
+    if let Some(warning) = settlement.warning {
+        warnings(warning);
+    }
+    settlement.result?.into_fetch_remote()?;
+    Ok(())
+}
+
 pub async fn linked_provider(
     session: &DashboardSession,
     path: PathBuf,
@@ -411,7 +453,14 @@ fn branches_to_create(
         let remote_oid = git_engine::resolve_revision(
             repo_path,
             &format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch}"),
-        )?;
+        )
+        .map_err(|error| match error {
+            Error::RevisionNotFound { .. } => Error::RemoteBranchUnavailable {
+                branch_name: branch.clone(),
+                remote_name: remote_name.to_owned(),
+            },
+            other => other,
+        })?;
         match git_engine::resolve_revision(repo_path, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
         {
             Ok(local_oid) if local_oid == remote_oid => {}

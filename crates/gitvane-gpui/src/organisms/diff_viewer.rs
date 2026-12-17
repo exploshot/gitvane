@@ -17,8 +17,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DIFF_BLAME_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID,
-    DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID,
+    DIFF_BLAME_ID, DIFF_BLAME_UNAVAILABLE_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR,
+    DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID,
     DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID,
     DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID,
     DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
@@ -116,12 +116,11 @@ pub struct ReviewMarkControl<'a> {
 #[derive(Clone, Copy)]
 pub struct BlameTools<'a> {
     pub revision: &'a str,
-    pub on_blame: &'a FocusAction,
+    pub on_blame: Option<&'a FocusAction>,
     pub on_blame_hover: &'a IssueHover,
     pub blame_highlight: Option<&'a str>,
     pub blame: &'a BlameModel,
     pub picture_of: &'a dyn Fn(&str) -> Option<AvatarSource>,
-    pub scroll: &'a ScrollHandle,
 }
 
 #[derive(Clone, Copy)]
@@ -590,24 +589,45 @@ fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAct
     segmented_control(vec![view_segment(id, label, active, move |_, _, cx| action(cx))])
 }
 
+fn blame_toggle(tools: BlameTools) -> Stateful<Div> {
+    let segment = match tools.on_blame {
+        Some(action) => {
+            let action = Rc::clone(action);
+            view_segment(
+                DIFF_BLAME_ID,
+                copy::DETAIL_BLAME,
+                tools.blame.enabled(),
+                move |_, _, cx| action(cx),
+            )
+        }
+        None => Segment {
+            id: SharedString::from(DIFF_BLAME_ID),
+            label: SharedString::from(copy::DETAIL_BLAME),
+            active: false,
+            focus: None,
+            on_click: None,
+        },
+    };
+    segmented_control(vec![segment])
+        .id(DIFF_BLAME_UNAVAILABLE_ID)
+        .when(tools.on_blame.is_none(), |control| control.hint(copy::BLAME_NEEDS_REPOSITORY))
+}
+
 fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {
     toggle(DIFF_WRAP_ID, copy::DIFF_WRAP, model.flow().wrap(), on_wrap)
 }
 
 fn inspect_toggles(props: &DiffViewer) -> Div {
-    h_flex()
-        .gap(px(theme::SPACE_8_PX))
-        .children(props.blame.map(|tools| {
-            toggle(DIFF_BLAME_ID, copy::DETAIL_BLAME, tools.blame.enabled(), tools.on_blame)
-        }))
-        .children(props.tools.map(|tools| {
+    h_flex().gap(px(theme::SPACE_8_PX)).children(props.blame.map(blame_toggle)).children(
+        props.tools.map(|tools| {
             toggle(
                 DIFF_HISTORY_ID,
                 copy::DETAIL_HISTORY,
                 tools.inspection.is_open(),
                 tools.on_history,
             )
-        }))
+        }),
+    )
 }
 
 fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful<Div> {
@@ -793,16 +813,16 @@ fn blame_file_row(tools: BlameTools, line: &BlameLine) -> AnyElement {
     gutter_row(line_cell(tools, line, false), text).into_any_element()
 }
 
-fn blame_file_body(tools: BlameTools) -> AnyElement {
+fn blame_file_body(tools: BlameTools, scroll: &ScrollHandle) -> AnyElement {
     let blame = tools.blame;
     if blame.is_empty() {
         return notice_body(copy::INSPECTION_NO_LINES, None);
     }
     let total = blame.len();
-    let window = scrolled_rows(tools.scroll, total, theme::ROW_H_DENSE_PX);
+    let window = scrolled_rows(scroll, total, theme::ROW_H_DENSE_PX);
     let rows =
         blame.visible(window.clone()).iter().map(|line| blame_file_row(tools, line)).collect();
-    inspection_list(tools.scroll, total, window, rows)
+    inspection_list(scroll, total, window, rows)
 }
 
 fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement {
@@ -858,7 +878,7 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let file_mode = props.model.mode() == DiffMode::File;
     let body = match (props.tools, active_blame(props)) {
         (Some(tools), _) if tools.inspection.is_open() => inspection_body(tools),
-        (Some(_), Some(blame)) if file_mode => blame_file_body(blame),
+        (Some(tools), Some(blame)) if file_mode => blame_file_body(blame, tools.inspection_scroll),
         (Some(tools), None) if file_mode => file_body(tools.file),
         _ => diff_body(props, &heights, top),
     };

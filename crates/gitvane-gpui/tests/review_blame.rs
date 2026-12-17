@@ -1,159 +1,68 @@
 use std::rc::Rc;
 
-use gitvane_gpui::atoms::AvatarSource;
-use gitvane_gpui::element_ids::{DIFF_MARKER_SELECTOR, diff_line_selector};
-use gitvane_gpui::model::{Before, BlameModel, DiffModel, LineAnchor};
-use gitvane_gpui::molecules::{GapAction, IssueHover};
-use gitvane_gpui::organisms::{
-    BlameTools, CloseAction, DiffViewer, FocusAction, HunkStepAction, LayoutAction, diff_viewer,
-};
-use gitvane_gpui::theme;
-use gpui::{
-    Context, FocusHandle, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
-    VisualTestContext, Window, div, px,
-};
-use shared_types::{
-    DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, FileBlame, FileBlameLine,
-};
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::{Before, BlameCommit, BlameModel, CommitCard, InspectionRequest};
+use gitvane_gpui::views::{BlameCardParts, BlameHost};
+use gpui::{App, Context, Entity, TestAppContext};
+use shared_types::FileBlame;
 
-mod support;
-
-const VIEWPORT_PX: f32 = 400.0;
 const PATH: &str = "a.rs";
-const HEAD: &str = "feedface";
 
-fn blame() -> BlameModel {
-    let mut model = BlameModel::default();
-    let request = model.begin(Before { revision: HEAD.to_owned(), path: PATH.to_owned() });
-    let line = FileBlameLine {
-        number: 1,
-        content: String::new(),
-        sha: HEAD.to_owned(),
-        original_path: PATH.to_owned(),
-        original_line: 1,
-        author: "Ada Lovelace".to_owned(),
-        author_email: "ada@example.test".to_owned(),
-        timestamp: 0,
-        offset_minutes: 0,
-        summary: "init".to_owned(),
-        parent_sha: None,
-        parent_path: None,
-    };
-    let file = FileBlame { revision: HEAD.to_owned(), path: PATH.to_owned(), lines: vec![line] };
-    model.apply(request.generation, Ok(file), 0);
-    model
+struct Host {
+    model: BlameModel,
+    card: CommitCard,
+    messages: Entity<MessageCentre>,
+    started: Vec<InspectionRequest>,
 }
 
-fn diff() -> DiffModel {
-    let line = DiffLine {
-        origin: DiffLineOrigin::Addition,
-        old_lineno: Some(1),
-        new_lineno: Some(1),
-        content: "fn a() {}\n".to_owned(),
-        raw_content: Vec::new(),
-    };
-    let hunk = DiffHunk {
-        selection: None,
-        header: "@@ -1 +1 @@".to_owned(),
-        old_start: 1,
-        old_lines: 1,
-        new_start: 1,
-        new_lines: 1,
-        lines: vec![line],
-    };
-    let file = DiffFile {
-        context: None,
-        context_unavailable_reason: None,
-        old_path: Some(PATH.to_owned()),
-        new_path: Some(PATH.to_owned()),
-        status: DiffFileStatus::Modified,
-        binary: false,
-        old_blob: None,
-        new_blob: None,
-        encoding: None,
-        hunks: vec![hunk],
-    };
-    let mut model = DiffModel::default();
-    let generation = model.begin("abc1234");
-    model.apply(generation, Ok(vec![file]));
-    model
-}
-
-struct ReviewHost {
-    model: DiffModel,
-    blame: BlameModel,
-    scroll: ScrollHandle,
-    focus: FocusAction,
-    close: CloseAction,
-    close_focus: FocusHandle,
-    context: GapAction,
-    with_blame: bool,
-}
-
-impl Render for ReviewHost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let hunk_step: HunkStepAction = Rc::new(|_, _| {});
-        let hover: IssueHover = Rc::new(|_, _, _, _| {});
-        let picture_of = |_: &str| -> Option<AvatarSource> { None };
-        let props = DiffViewer {
-            relation: None,
-            model: &self.model,
-            scroll: &self.scroll,
-            hunk_action: None,
-            line_action: None,
-            range_action: None,
-            composer: None,
-            focused: false,
-            on_focus: &self.focus,
-            on_close: &self.close,
-            close_focus: &self.close_focus,
-            on_edit: None,
-            tools: None,
-            blame: self.with_blame.then_some(BlameTools {
-                revision: HEAD,
-                on_blame: &self.focus,
-                on_blame_hover: &hover,
-                blame_highlight: None,
-                blame: &self.blame,
-                picture_of: &picture_of,
-                scroll: &self.scroll,
-            }),
-            on_context: &self.context,
-            on_less_all: &self.focus,
-            on_hunk_step: &hunk_step,
-            on_wrap: &self.focus,
-            dependencies: None,
-            agent_markers: None,
-            on_thread: None,
-            review_mark: None,
-        };
-        let layout: LayoutAction = Rc::new(|_, _| {});
-        div().h(px(VIEWPORT_PX)).flex().flex_col().child(diff_viewer(&props, &layout))
+impl BlameHost for Host {
+    fn blame_model(&self) -> &BlameModel {
+        &self.model
+    }
+    fn blame_model_mut(&mut self) -> &mut BlameModel {
+        &mut self.model
+    }
+    fn blame_card(&self) -> &CommitCard {
+        &self.card
+    }
+    fn blame_card_mut(&mut self) -> &mut CommitCard {
+        &mut self.card
+    }
+    fn blame_messages(&self) -> &Entity<MessageCentre> {
+        &self.messages
+    }
+    fn start_blame(&mut self, request: InspectionRequest, _: &mut Context<Self>) {
+        self.started.push(request);
+    }
+    fn blame_card_parts(&self, _: &BlameCommit, _: &mut Context<Self>) -> BlameCardParts<'_> {
+        BlameCardParts::without_issues(None, Rc::new(|_: &str, _: &mut App| {}))
     }
 }
 
-fn marker_offset(with_blame: bool) -> f32 {
-    let mut cx = TestAppContext::single();
-    let (_, window) = cx.add_window_view(move |_, cx| ReviewHost {
-        model: diff(),
-        blame: blame(),
-        scroll: ScrollHandle::new(),
-        focus: Rc::new(|_| {}),
-        close: Rc::new(|_, _| {}),
-        close_focus: cx.focus_handle().tab_stop(true),
-        context: Rc::new(|_, _, _, _| {}),
-        with_blame,
-    });
-    support::redraw(window);
-    let line = LineAnchor { file: 0, hunk: 0, index: 0 };
-    let row = support::bounds(window, diff_line_selector(line)).expect("line row");
-    let marker = support::bounds(window, DIFF_MARKER_SELECTOR.to_owned()).expect("marker");
-    f32::from(marker.origin.x - row.origin.x)
+fn at(revision: &str) -> Option<Before> {
+    Some(Before { revision: revision.to_owned(), path: PATH.to_owned() })
 }
 
 #[test]
-fn the_review_diff_viewer_shows_the_blame_gutter_when_given_blame_tools() {
-    let plain = marker_offset(false);
-    let blamed = marker_offset(true);
-    assert_eq!(blamed - plain, theme::BLAME_GUTTER_WIDTH_PX);
+fn a_head_change_restarts_blame_and_the_superseded_load_is_ignored() {
+    let mut cx = TestAppContext::single();
+    let messages = cx.new(|_| MessageCentre::new());
+    let host = cx.new(|_| Host {
+        model: BlameModel::default(),
+        card: CommitCard::default(),
+        messages,
+        started: Vec::new(),
+    });
+    host.update(&mut cx, |host, cx| {
+        host.flip_blame(at("old"), cx);
+        host.reload_blame(at("old"), cx);
+        host.reload_blame(at("new"), cx);
+        let stale = host.started[0].generation;
+        let late =
+            FileBlame { revision: "old".to_owned(), path: PATH.to_owned(), lines: Vec::new() };
+        host.apply_blame(stale, Ok(late), cx);
+        assert_eq!(host.started.len(), 2);
+        assert!(host.model.targets(PATH, "new"));
+        assert!(!host.model.ready());
+    });
 }

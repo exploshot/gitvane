@@ -125,6 +125,7 @@ use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
 };
 use crate::theme;
+use crate::views::BlameHost;
 use crate::views::diff_images::load_diff_images;
 use crate::views::scoped_view::ScopedView;
 use gpui_base::{h_flex, v_flex};
@@ -2485,7 +2486,7 @@ impl RepositoryView {
     fn set_diff_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
         self.detail_mut().inspection_mut().close();
         self.diff.set_mode(mode);
-        self.reload_blame(cx);
+        self.sync_blame(cx);
         match (mode, self.revision_file()) {
             (DiffMode::File, Some((path, revision))) => self.load_file_view(path, revision, cx),
             _ => {
@@ -2527,7 +2528,7 @@ impl RepositoryView {
         let (title, path) = (file.title.clone(), file.path.to_string());
         self.detail_mut().inspection_mut().close();
         self.dismiss_blame_card();
-        self.reload_blame(cx);
+        self.sync_blame(cx);
         self.open_diff(cx);
         if self.comparing() {
             match self.range_files().and_then(|range| range.position(&title)) {
@@ -4818,7 +4819,7 @@ impl RepositoryView {
         let on_mode: ModeAction = Self::bind(&entity, Self::set_diff_mode);
         let on_history = Self::view_action(&entity, Self::toggle_history);
         let on_blame = Self::view_action(&entity, Self::toggle_blame);
-        let on_blame_hover = Self::hover_action(&entity, Self::hover_blame_card);
+        let on_blame_hover = Self::blame_hover_action(&entity);
         let picture_of = |email: &str| self.graph.picture_of(email);
         let blame_card = self.blame_card_host(cx);
         let on_navigate = Self::bind(&entity, Self::detail_intent);
@@ -4856,12 +4857,11 @@ impl RepositoryView {
             ),
             blame: revision.as_deref().filter(|_| revision_tools).map(|revision| BlameTools {
                 revision,
-                on_blame: &on_blame,
+                on_blame: Some(&on_blame),
                 on_blame_hover: &on_blame_hover,
                 blame_highlight: self.blame_card.hovered(),
                 blame: self.detail.blame(),
                 picture_of: &picture_of,
-                scroll: &self.inspection_scroll,
             }),
             on_context: &on_context,
             on_less_all: &on_less_all,

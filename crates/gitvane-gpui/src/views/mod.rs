@@ -1,5 +1,6 @@
 mod agents;
 mod app_shell;
+mod blame_host;
 mod ci_insights;
 mod dashboard;
 mod diff_images;
@@ -15,6 +16,8 @@ mod status_footer;
 
 pub use agents::AgentsView;
 pub use app_shell::AppShell;
+pub(crate) use blame_host::report_inspection;
+pub use blame_host::{BlameCardParts, BlameHost};
 pub use ci_insights::spawn_ci_insights;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 pub use feedback::FeedbackView;

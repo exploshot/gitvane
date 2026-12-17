@@ -44,7 +44,7 @@ use crate::model::Before;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
-use crate::model::person_picture::login_picture;
+use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
 use crate::model::pull_requests::checks_ci;
 use crate::model::rebase::short_oid;
@@ -1459,6 +1459,10 @@ impl ProviderReviewModel {
         let path = self.selected_file()?.path.clone();
         let revision = self.request.as_ref()?.head_oid.clone();
         Some(Before { revision, path })
+    }
+
+    pub fn picture_of(&self, email: &str) -> Option<AvatarSource> {
+        email_picture(&self.target.avatar_origin, &HashMap::new(), email)
     }
 
     pub fn apply_local_diff(

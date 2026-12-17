@@ -20,7 +20,7 @@ pub fn blame_hovercard(
     picture: Option<AvatarSource>,
     issue_binding: ReferenceBinding,
     (on_copy, on_issue, on_issue_hover): &HovercardActions,
-    on_show: ClickHandler,
+    on_show: Option<ClickHandler>,
     on_before: Option<ClickHandler>,
 ) -> impl IntoElement {
     let header = hovercard_header().child(div().min_w_0().child(commit.summary.clone())).children(
@@ -34,7 +34,7 @@ pub fn blame_hovercard(
         .child(copy_target(BLAME_CARD_COPY_SELECTOR.to_owned(), &commit.sha, on_copy));
     let actions = h_flex()
         .gap(px(theme::SPACE_8_PX))
-        .child(text_action(BLAME_CARD_SHOW_ID, copy::BLAME_SHOW_COMMIT, Some(on_show)))
+        .child(text_action(BLAME_CARD_SHOW_ID, copy::BLAME_SHOW_COMMIT, on_show))
         .children(on_before.map(|before| {
             text_action(BLAME_CARD_BEFORE_ID, copy::BLAME_BEFORE_CHANGE, Some(before))
         }));

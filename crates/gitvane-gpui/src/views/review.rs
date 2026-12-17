@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
 use gpui::prelude::*;
@@ -35,25 +35,24 @@ use crate::instrumentation::{
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::RepositoryPullRequestsAction;
-use crate::model::times::epoch_seconds;
 use crate::model::{
-    BlameModel, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard,
-    ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
-    DiffLayout, DraftComposer, DraftRecoveryAction, InspectionEffect, LineAnchor, LineRange,
-    MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
-    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
-    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
-    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
-    canvas_centre, failure_detail, files_failure_reportable, is_browsable, node_file,
-    ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
-    split_status_diagnostics, thread_slot,
+    BlameCommit, BlameModel, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget,
+    CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled,
+    DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction, InspectionRequest, LineAnchor,
+    LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
+    ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts,
+    ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
+    files_failure_reportable, is_browsable, node_file, ownership_window_start, patch_download_name,
+    prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
 };
 use crate::molecules::{
-    CardReview, DraftEditor, DraftEditorExtra, GapAction, IssueHover, ThreadAction, ThreadIntent,
+    CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, ThreadAction, ThreadIntent,
     draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
@@ -72,9 +71,9 @@ use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
 use crate::views::{
-    RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
-    pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
-    spawn_reviewer_search, spawn_token_releases,
+    BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
+    drive_hover_card, pull_request_command_work, spawn_ci_insights, spawn_merge_options,
+    spawn_pull_request_command, spawn_reviewer_search, spawn_token_releases,
 };
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
@@ -207,6 +206,49 @@ pub struct ReviewView {
     blame_card: CommitCard,
     files_settled: bool,
     snapshot_key: Option<PullRequestSnapshotKey>,
+}
+
+impl BlameHost for ReviewView {
+    fn blame_model(&self) -> &BlameModel {
+        &self.blame
+    }
+
+    fn blame_model_mut(&mut self) -> &mut BlameModel {
+        &mut self.blame
+    }
+
+    fn blame_card(&self) -> &CommitCard {
+        &self.blame_card
+    }
+
+    fn blame_card_mut(&mut self) -> &mut CommitCard {
+        &mut self.blame_card
+    }
+
+    fn blame_messages(&self) -> &Entity<MessageCentre> {
+        &self.messages
+    }
+
+    fn start_blame(&mut self, request: InspectionRequest, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            self.reset_blame();
+            self.messages
+                .update(cx, |messages, cx| messages.push(copy::BLAME_NEEDS_REPOSITORY, None, cx));
+            return;
+        };
+        let generation = request.generation;
+        let loading = self.runtime.file_blame(path, request);
+        self.spawn_tracked(copy::JOB_LOADING_BLAME, loading, cx, move |view, outcome, cx| {
+            view.apply_blame(generation, outcome, cx)
+        });
+    }
+
+    fn blame_card_parts(&self, commit: &BlameCommit, _: &mut Context<Self>) -> BlameCardParts<'_> {
+        let on_copy: HashAction = Rc::new(|text: &str, cx: &mut App| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()))
+        });
+        BlameCardParts::without_issues(self.model.picture_of(&commit.email), on_copy)
+    }
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -464,6 +506,7 @@ impl ReviewView {
                     match applied {
                         Ok(true) => {
                             view.select(0, cx);
+                            view.sync_blame(cx);
                             view.constellation.set_drawable(HashSet::new());
                             view.absorb_files(0, cx);
                             view.reconcile_constellation_head(cx);
@@ -1094,6 +1137,9 @@ impl ReviewView {
                 match outcome {
                     Ok(Some(linked)) => {
                         let path = linked.path.clone();
+                        if view.linked.as_ref().is_none_or(|current| current.path != path) {
+                            view.reset_blame();
+                        }
                         view.linked = Some(linked);
                         view.load_review_hotspots(path.clone(), cx);
                         view.load_review_stack(path.clone(), cx);
@@ -1101,11 +1147,13 @@ impl ReviewView {
                         view.load_dependencies(cx);
                     }
                     Ok(None) => {
+                        view.reset_blame();
                         view.linked = None;
                         view.stack = ReviewStackNav::Unlinked;
                         view.ownership.reset();
                     }
                     Err(error) => {
+                        view.reset_blame();
                         view.linked = None;
                         view.stack = ReviewStackNav::Failed;
                         view.ownership.reset();
@@ -1855,8 +1903,7 @@ impl ReviewView {
         }
         self.dependency_card.dismiss();
         self.focus_dependency_tokens();
-        self.blame.disable();
-        self.blame_card.dismiss();
+        self.sync_blame(cx);
     }
 
     fn focus_dependency_tokens(&mut self) {
@@ -1920,40 +1967,13 @@ impl ReviewView {
     }
 
     fn toggle_blame(&mut self, cx: &mut Context<Self>) {
-        if self.blame.enabled() {
-            self.blame.disable();
-            self.blame_card.dismiss();
-            cx.notify();
-            return;
-        }
-        let (Some(path), Some(target)) =
-            (self.linked.as_ref().map(|linked| linked.path.clone()), self.model.blame_target())
-        else {
-            return;
-        };
-        let request = self.blame.begin(target);
-        let generation = request.generation;
-        let loading = self.runtime.file_blame(path, request);
-        self.spawn_tracked(copy::JOB_LOADING_BLAME, loading, cx, move |view, outcome, cx| {
-            let now = epoch_seconds(SystemTime::now());
-            if let InspectionEffect::Failed(detail) = view.blame.apply(generation, outcome, now) {
-                view.messages.update(cx, |messages, cx| {
-                    messages.push(copy::INSPECTION_FAILED, Some(detail), cx)
-                });
-            }
-            cx.notify();
-        });
-        cx.notify();
+        let target = self.model.blame_target();
+        self.flip_blame(target, cx);
     }
 
-    fn hover_blame_card(
-        &mut self,
-        sha: &str,
-        entered: bool,
-        pointer: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        drive_hover_card(self, |view| &mut view.blame_card, sha, (entered, pointer), None, cx);
+    fn sync_blame(&mut self, cx: &mut Context<Self>) {
+        let target = self.model.blame_target();
+        self.reload_blame(target, cx);
     }
 
     fn dismiss_dependency_card(&mut self) {
@@ -3289,14 +3309,10 @@ impl Render for ReviewView {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_blame(cx)))
         };
-        let on_blame_hover: IssueHover = {
-            let entity = entity.clone();
-            Rc::new(move |sha: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_blame_card(sha, entered, pointer, cx));
-            })
-        };
-        let picture_of = |_: &str| None;
+        let on_blame_hover = Self::blame_hover_action(&entity);
+        let picture_of = |email: &str| self.model.picture_of(email);
         let head = self.model.blame_target().map(|target| target.revision);
+        let blame_card = self.blame_card_host(cx);
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.model.diff(),
@@ -3312,16 +3328,13 @@ impl Render for ReviewView {
                 close_focus: &self.close_focus,
                 on_edit: None,
                 tools: None,
-                blame: head.as_deref().filter(|_| self.linked.is_some()).map(|revision| {
-                    BlameTools {
-                        revision,
-                        on_blame: &on_blame,
-                        on_blame_hover: &on_blame_hover,
-                        blame_highlight: self.blame_card.hovered(),
-                        blame: &self.blame,
-                        picture_of: &picture_of,
-                        scroll: &self.scroll,
-                    }
+                blame: head.as_deref().map(|revision| BlameTools {
+                    revision,
+                    on_blame: self.linked.is_some().then_some(&on_blame),
+                    on_blame_hover: &on_blame_hover,
+                    blame_highlight: self.blame_card.hovered(),
+                    blame: &self.blame,
+                    picture_of: &picture_of,
                 }),
                 on_context: &no_context,
                 on_less_all: &no_less,
@@ -3697,6 +3710,7 @@ impl Render for ReviewView {
         .children(self.stack_open.then(|| stack_modal(self.stack.layers(), &on_action)))
         .children(preview_card)
         .children(dependency_card)
+        .children(blame_card)
         .children(check_log_dialog)
     }
 }

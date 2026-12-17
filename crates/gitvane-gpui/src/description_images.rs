@@ -22,7 +22,7 @@ use crate::{
     lru::Lru,
     messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail},
     model::{BodySegment, body_segments},
-    molecules::{diagram_source_block, suggestion_block},
+    molecules::{diagram_block, suggestion_block},
     organisms::{FocusTrap, dismissable_overlay},
     runtime::run_read_on,
     theme,
@@ -197,7 +197,7 @@ impl RenderOnce for Description {
             body_segments(&self.text).into_iter().enumerate().map(
                 |(index, segment)| match segment {
                     BodySegment::Diagram { source } => {
-                        diagram_source_block((id, index), &source).into_any_element()
+                        diagram_block((id, index), &source)
                     }
                     BodySegment::Markdown(prose) => {
                         let open = open.clone();

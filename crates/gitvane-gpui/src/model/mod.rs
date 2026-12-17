@@ -79,6 +79,7 @@ mod local_review;
 mod managed;
 mod management;
 mod menu_highlight;
+mod mermaid_flowchart;
 mod message_rows;
 mod model_form;
 mod multiplan;
@@ -375,6 +376,9 @@ pub use management::{
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
+pub use mermaid_flowchart::{
+    DiagramShape, Flowchart, FlowchartLayout, MermaidError, PlacedEdge, PlacedNode,
+};
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use multiplan::{

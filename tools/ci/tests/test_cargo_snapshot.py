@@ -246,6 +246,39 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual([call for call in self.calls() if call[0] == 'test'][-1],
                          ['test', '--workspace'])
 
+    def unit_set_states(self, arguments):
+        result = subprocess.run([sys.executable, str(SCRIPT), *arguments], cwd=self.root,
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = [json.loads(line.removeprefix('cargo snapshot: ')) for line in result.stderr.splitlines()
+                  if line.startswith('cargo snapshot: {')]
+        return [(event['set'], event['state']) for event in events if event['event'] == 'test_unit_set']
+
+    def test_test_unit_set_is_cold_until_a_test_run_warms_it_and_no_run_counts(self):
+        selection = ['test', '-p', 'ngg', '--lib']
+        cold = self.unit_set_states([*selection, '--no-run'])
+        self.assertEqual(len(cold), 1)
+        self.assertEqual(cold[0][1], 'cold')
+        self.assertEqual(self.unit_set_states(selection), [(cold[0][0], 'warm')])
+        self.assertEqual(self.unit_set_states([*selection, '--', '--skip', 'x']), [(cold[0][0], 'warm')])
+
+    def test_another_test_selection_is_cold_and_the_first_stays_warm(self):
+        first = self.unit_set_states(['test', '-p', 'ngg', '--lib'])
+        other = self.unit_set_states(['test', '-p', 'shared-types', '--lib'])
+        self.assertEqual(other[0][1], 'cold')
+        self.assertNotEqual(first[0][0], other[0][0])
+        self.assertEqual(self.unit_set_states(['test', '-p', 'ngg', '--lib']), [(first[0][0], 'warm')])
+        marker = json.loads((self.root / 'target/.gitvane-source-v2').read_text())
+        recorded = [scope['test_sets'] for scope in marker['scopes'].values()]
+        self.assertEqual(recorded, [sorted([first[0][0], other[0][0]])])
+
+    def test_a_source_change_makes_the_unit_set_cold_again_and_builds_report_none(self):
+        selection = ['test', '-p', 'ngg', '--lib']
+        self.unit_set_states(selection)
+        self.source.write_text('version B')
+        self.assertEqual(self.unit_set_states(selection)[0][1], 'cold')
+        self.assertEqual(self.unit_set_states(['build', '--workspace']), [])
+
     def calls(self):
         calls = [json.loads(line) for line in (self.root / 'calls.jsonl').read_text().splitlines()]
         self.assertGreaterEqual(len(calls), 1)

@@ -367,6 +367,23 @@ fn a_reload_keeps_the_loaded_rows_and_a_failed_reload_does_too() {
 }
 
 #[test]
+fn a_reload_without_the_selected_row_keeps_the_selection_and_its_detail() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    assert!(model.select(FIRST_KEY).is_some());
+    let RepositoryPullRequests::Linked(mut reloaded) = linked(false, false) else {
+        unreachable!("linked fixture is linked");
+    };
+    reloaded.page.items = vec![pull_request(NUMBER_SECOND, false)];
+    let generation = model.begin_reload();
+    model
+        .apply_loaded(generation, &RepositoryPullRequests::Linked(reloaded), NOW)
+        .expect("reload applies");
+    assert_eq!(model.selected_row().map(|row| row.number), Some(FIRST_KEY));
+    assert_eq!(model.ci(), Some(&CiInsightsBody::Loading));
+}
+
+#[test]
 fn changing_the_state_pill_shows_no_rows_until_loaded_and_restores_cached_rows() {
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &linked(false, false));

@@ -189,6 +189,7 @@ pub const THREAD_REPLY: &str = "Reply";
 pub const THREAD_RESOLVE: &str = "Resolve";
 pub const THREAD_UNRESOLVE: &str = "Unresolve";
 pub const THREAD_EDIT: &str = "Edit";
+pub const THREAD_ADD_REACTION: &str = "Add reaction";
 pub const THREAD_APPLY_SUGGESTION: &str = "Apply suggestion";
 pub const JOB_APPLYING_SUGGESTION: &str = "Applying the suggestion";
 pub const SUGGESTION_AUTHOR_FAILED: &str = "Could not insert the suggestion";

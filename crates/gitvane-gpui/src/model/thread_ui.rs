@@ -41,6 +41,7 @@ pub struct CommentRef {
 pub enum CommentPromptKind {
     Delete,
     Minimize,
+    React,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

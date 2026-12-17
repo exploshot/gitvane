@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, IconName, action_click, avatar, badge, icon, meta_text, press, pressable,
-    text_action,
+    BadgeTone, IconButtonKind, IconName, action_click, avatar, badge, icon, icon_button, meta_text,
+    press, pressable, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -13,7 +13,7 @@ use crate::model::{
     CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, ReviewThread,
     ReviewThreadComment, ReviewThreadState, ThreadDisplay, ThreadSlot, initials,
 };
-use crate::molecules::{ThreadAction, ThreadIntent, comment_body};
+use crate::molecules::{ThreadAction, ThreadIntent, comment_body, icon_label};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::h_flex;
 use shared_types::provider::ProviderReaction;
@@ -103,6 +103,24 @@ impl ThreadFace<'_> {
         }
     }
 
+    fn icon_control(
+        &self,
+        comment: usize,
+        name: ThreadControl,
+        glyph: IconName,
+        label: &'static str,
+        intent: ThreadIntent,
+    ) -> AnyElement {
+        icon_button(
+            thread_control_id(self.side_pane, self.id, comment, name),
+            glyph,
+            label,
+            IconButtonKind::Compact,
+            self.on_intent.and_then(|action| press(action_click(action, intent))),
+        )
+        .into_any_element()
+    }
+
     fn reference(&self, comment: usize) -> CommentRef {
         CommentRef { thread: self.id, comment }
     }
@@ -151,14 +169,15 @@ impl ThreadFace<'_> {
         slot: usize,
         comment: &ReviewThreadComment,
         reaction: ProviderReaction,
+        picking: bool,
     ) -> Option<AnyElement> {
         let group = comment.reactions.iter().find(|group| group.content == reaction);
         let count = group.map_or(0, |group| group.count);
         let reacted = group.is_some_and(|group| group.viewer_reacted);
-        let interactive = comment.can_react() && self.on_intent.is_some();
-        if count == 0 && !interactive {
+        if count == 0 && !picking {
             return None;
         }
+        let interactive = comment.can_react() && self.on_intent.is_some();
         let chip = reaction_chip(copy::reaction_chip(reaction, count), reacted);
         let intent = ThreadIntent::React(self.reference(index), reaction);
         Some(intent_button(
@@ -170,19 +189,39 @@ impl ThreadFace<'_> {
     }
 
     fn reactions(&self, index: usize, comment: &ReviewThreadComment) -> Div {
-        row().children(
-            REACTIONS
-                .iter()
-                .enumerate()
-                .filter_map(|(slot, reaction)| self.reaction_chip(index, slot, comment, *reaction)),
-        )
+        let picking = self.display.prompt_for(index) == Some(CommentPromptKind::React);
+        let trailing = if !comment.can_react() {
+            None
+        } else if picking {
+            Some(self.control(index, ThreadControl::Cancel, copy::CANCEL, ThreadIntent::Dismiss))
+        } else {
+            Some(self.icon_control(
+                index,
+                ThreadControl::AddReaction,
+                IconName::Plus,
+                copy::THREAD_ADD_REACTION,
+                ThreadIntent::Ask(self.reference(index), CommentPromptKind::React),
+            ))
+        };
+        row()
+            .overflow_hidden()
+            .children(REACTIONS.iter().enumerate().filter_map(|(slot, reaction)| {
+                self.reaction_chip(index, slot, comment, *reaction, picking)
+            }))
+            .children(trailing)
     }
 
     fn actions(&self, index: usize, comment: &ReviewThreadComment) -> Div {
         let at = self.reference(index);
         row()
             .children(comment.can_edit().then(|| {
-                self.control(index, ThreadControl::Edit, copy::THREAD_EDIT, ThreadIntent::Edit(at))
+                self.icon_control(
+                    index,
+                    ThreadControl::Edit,
+                    IconName::Pencil,
+                    copy::THREAD_EDIT,
+                    ThreadIntent::Edit(at),
+                )
             }))
             .children(self.thread.suggestion_range(comment).map(|_| {
                 self.control(
@@ -201,9 +240,10 @@ impl ThreadFace<'_> {
                 )
             }))
             .children(comment.can_delete().then(|| {
-                self.control(
+                self.icon_control(
                     index,
                     ThreadControl::Delete,
+                    IconName::Trash,
                     copy::THREAD_DELETE,
                     ThreadIntent::Ask(at, CommentPromptKind::Delete),
                 )
@@ -226,34 +266,39 @@ impl ThreadFace<'_> {
             }))
     }
 
-    fn prompt(&self, index: usize, kind: CommentPromptKind) -> Div {
+    fn prompt(&self, index: usize, kind: CommentPromptKind) -> Option<Div> {
         let at = self.reference(index);
         let cancel =
             self.control(index, ThreadControl::Cancel, copy::CANCEL, ThreadIntent::Dismiss);
         match kind {
-            CommentPromptKind::Delete => row()
-                .child(meta_text(copy::THREAD_DELETE_ASK))
-                .child(self.control(
-                    index,
-                    ThreadControl::Confirm,
-                    copy::THREAD_DELETE,
-                    ThreadIntent::Delete(at),
-                ))
-                .child(cancel),
-            CommentPromptKind::Minimize => row()
-                .h(px(theme::INLINE_THREAD_MINIMIZE_PROMPT_HEIGHT_PX))
-                .flex_wrap()
-                .overflow_hidden()
-                .child(meta_text(copy::THREAD_MINIMIZE_ASK))
-                .children(MINIMIZE_CLASSIFIERS.iter().enumerate().map(|(slot, classifier)| {
-                    self.control(
+            CommentPromptKind::React => None,
+            CommentPromptKind::Delete => Some(
+                row()
+                    .child(meta_text(copy::THREAD_DELETE_ASK))
+                    .child(self.control(
                         index,
-                        ThreadControl::Classifier(slot),
-                        copy::minimize_classifier_title(*classifier),
-                        ThreadIntent::Minimize(at, *classifier),
-                    )
-                }))
-                .child(cancel),
+                        ThreadControl::Confirm,
+                        copy::THREAD_DELETE,
+                        ThreadIntent::Delete(at),
+                    ))
+                    .child(cancel),
+            ),
+            CommentPromptKind::Minimize => Some(
+                row()
+                    .h(px(theme::INLINE_THREAD_MINIMIZE_PROMPT_HEIGHT_PX))
+                    .flex_wrap()
+                    .overflow_hidden()
+                    .child(meta_text(copy::THREAD_MINIMIZE_ASK))
+                    .children(MINIMIZE_CLASSIFIERS.iter().enumerate().map(|(slot, classifier)| {
+                        self.control(
+                            index,
+                            ThreadControl::Classifier(slot),
+                            copy::minimize_classifier_title(*classifier),
+                            ThreadIntent::Minimize(at, *classifier),
+                        )
+                    }))
+                    .child(cancel),
+            ),
         }
     }
 
@@ -262,10 +307,12 @@ impl ThreadFace<'_> {
             return div().child(self.collapsed(index, comment));
         }
         let prompt = self.display.prompt_for(index);
-        let controls = match prompt {
-            Some(kind) if comment.shows_actions() => Some(self.prompt(index, kind)),
-            _ => comment.shows_actions().then(|| self.actions(index, comment)),
-        };
+        let controls = comment.shows_actions().then(|| {
+            match prompt.and_then(|kind| self.prompt(index, kind)) {
+                Some(prompt) => prompt,
+                None => self.actions(index, comment),
+            }
+        });
         div()
             .child(self.header(comment))
             .child(
@@ -287,11 +334,16 @@ impl ThreadFace<'_> {
             };
             row()
                 .children(thread.replyable().then(|| {
-                    self.control(
-                        0,
-                        ThreadControl::Reply,
-                        copy::THREAD_REPLY,
+                    intent_button(
+                        icon_label(
+                            icon(IconName::MessageSquare, theme::palette().accent),
+                            copy::THREAD_REPLY,
+                        )
+                        .type_primary()
+                        .text_color(rgb(theme::palette().accent)),
+                        thread_control_id(self.side_pane, self.id, 0, ThreadControl::Reply),
                         ThreadIntent::Reply(self.id),
+                        self.on_intent,
                     )
                 }))
                 .children(thread.resolvable().then(|| {

@@ -2129,6 +2129,7 @@ impl ReviewView {
             ThreadIntent::ApplySuggestion(at) => self.apply_suggestion(at, cx),
             ThreadIntent::Resolve(thread) => self.write_thread(ThreadWrite::Resolve { thread }, cx),
             ThreadIntent::React(at, reaction) => {
+                self.model.diff_mut().dismiss_prompt();
                 self.write_thread(ThreadWrite::React(at, reaction), cx)
             }
             ThreadIntent::Delete(at) => self.write_thread(ThreadWrite::Delete(at), cx),

@@ -152,6 +152,32 @@ fn csharp_diff_lines_highlight_keywords_numbers_strings_and_comments() {
 }
 
 #[test]
+fn csharp_and_typescript_color_types_functions_strings_and_comments() {
+    let cases = [
+        ("csharp", "public List<string> Run() { return Load(\"a\"); } // done"),
+        ("typescript", "const items: Map<string, number> = load('a'); // done"),
+    ];
+    let mut populated = 0;
+    for (language, text) in cases {
+        let found = kinds(text, language);
+        for kind in [
+            SyntaxKind::Keyword,
+            SyntaxKind::Type,
+            SyntaxKind::Function,
+            SyntaxKind::String,
+            SyntaxKind::Comment,
+        ] {
+            assert!(
+                found.iter().any(|(found_kind, _)| *found_kind == kind),
+                "{language} {kind:?} {found:?}"
+            );
+            populated += 1;
+        }
+    }
+    assert!(populated >= 10);
+}
+
+#[test]
 fn typescript_tsx_and_markdown_highlight_through_tree_sitter() {
     let typescript = kinds("const ratio: number = total / count;", "typescript");
     assert!(typescript.contains(&(SyntaxKind::Keyword, "const".to_owned())), "{typescript:?}");

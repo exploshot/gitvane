@@ -112,6 +112,8 @@ fn syntax_color(kind: SyntaxKind) -> u32 {
         SyntaxKind::String => palette.teal,
         SyntaxKind::Number => palette.warning,
         SyntaxKind::Comment => palette.text_muted,
+        SyntaxKind::Type => palette.pink,
+        SyntaxKind::Function => palette.blue,
     }
 }
 

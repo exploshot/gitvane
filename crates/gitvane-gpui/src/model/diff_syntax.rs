@@ -18,7 +18,7 @@ const REPLACEMENT_LINES_LIMIT: usize = 32;
 
 pub type SyntaxLanguage = &'static str;
 
-const EXTENSIONS: [(&str, SyntaxLanguage); 16] = [
+const EXTENSIONS: [(&str, SyntaxLanguage); 35] = [
     ("ts", "typescript"),
     ("mts", "typescript"),
     ("cts", "typescript"),
@@ -35,12 +35,36 @@ const EXTENSIONS: [(&str, SyntaxLanguage); 16] = [
     ("cs", "csharp"),
     ("md", "markdown"),
     ("markdown", "markdown"),
+    ("py", "python"),
+    ("pyi", "python"),
+    ("sh", "bash"),
+    ("bash", "bash"),
+    ("zsh", "bash"),
+    ("css", "css"),
+    ("html", "html"),
+    ("htm", "html"),
+    ("go", "go"),
+    ("c", "c"),
+    ("h", "c"),
+    ("cc", "cpp"),
+    ("cpp", "cpp"),
+    ("cxx", "cpp"),
+    ("hpp", "cpp"),
+    ("hh", "cpp"),
+    ("hxx", "cpp"),
+    ("csx", "csharp"),
+    ("jsonc", "json"),
 ];
 
-const CAPTURE_KINDS: [(&str, SyntaxKind); 9] = [
+const CAPTURE_KINDS: [(&str, SyntaxKind); 14] = [
     ("keyword", SyntaxKind::Keyword),
     ("boolean", SyntaxKind::Keyword),
     ("constant.builtin", SyntaxKind::Keyword),
+    ("variable.builtin", SyntaxKind::Keyword),
+    ("type", SyntaxKind::Type),
+    ("constructor", SyntaxKind::Type),
+    ("function", SyntaxKind::Function),
+    ("constant", SyntaxKind::Type),
     ("title", SyntaxKind::Keyword),
     ("string", SyntaxKind::String),
     ("text.literal", SyntaxKind::String),
@@ -49,8 +73,14 @@ const CAPTURE_KINDS: [(&str, SyntaxKind); 9] = [
     ("comment", SyntaxKind::Comment),
 ];
 
-const SYNTAX_KINDS: [SyntaxKind; 4] =
-    [SyntaxKind::Keyword, SyntaxKind::String, SyntaxKind::Number, SyntaxKind::Comment];
+const SYNTAX_KINDS: [SyntaxKind; 6] = [
+    SyntaxKind::Keyword,
+    SyntaxKind::String,
+    SyntaxKind::Number,
+    SyntaxKind::Comment,
+    SyntaxKind::Type,
+    SyntaxKind::Function,
+];
 
 thread_local! {
     static HIGHLIGHTERS: RefCell<HashMap<SyntaxLanguage, SyntaxHighlighter>> =
@@ -63,6 +93,8 @@ pub enum SyntaxKind {
     String,
     Number,
     Comment,
+    Type,
+    Function,
 }
 
 impl SyntaxKind {

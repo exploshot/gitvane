@@ -230,7 +230,11 @@ pub fn centre_column(
             stack_attention_action_id,
             on_action,
         ))
-        .children(candidate_section(&sections.candidates, on_action))
+        .children(candidate_section(
+            &sections.candidates,
+            sections.candidate_overflow.as_deref(),
+            on_action,
+        ))
         .children(entry_section(
             copy::STACK_IMPORT_REVIEW,
             &sections.import_review,

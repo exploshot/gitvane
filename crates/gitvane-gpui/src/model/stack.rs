@@ -36,6 +36,7 @@ use crate::model::{
 
 const MILLIS_PER_SECOND: i64 = 1000;
 const RESTORE_POINT_VISIBLE_LIMIT: usize = 3;
+const CANDIDATE_VISIBLE_LIMIT: usize = 3;
 const PIPELINE_RUNNING_STATES: [&str; 5] =
     ["running", "preparing", "waiting_for_resource", "expected", "pending"];
 const PIPELINE_PENDING_STATES: [&str; 3] = ["created", "manual", "scheduled"];
@@ -91,6 +92,7 @@ pub enum StackAction {
     ToggleRestore(usize),
     RefreshCheckout(usize),
     ToggleRestoreOverflow,
+    ToggleCandidateOverflow,
     ToggleRecoveries,
     ToggleUpstreamReview,
     ToggleOperation(usize),
@@ -280,6 +282,9 @@ pub struct StackEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackCandidateRow {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub numbers: Vec<u64>,
     pub branches: Vec<String>,
     pub detail: String,
     pub actions: Vec<(StackAction, &'static str)>,
@@ -456,6 +461,7 @@ pub struct StackSections {
     pub steps: Vec<StackEntry>,
     pub clean_up: Vec<StackEntry>,
     pub candidates: Vec<StackCandidateRow>,
+    pub candidate_overflow: Option<String>,
     pub rejected: Vec<StackEntry>,
     pub import_review: Vec<StackEntry>,
     pub restore_points: Vec<StackRestoreRow>,
@@ -509,6 +515,7 @@ pub struct StackModel {
     expanded_operations: Vec<String>,
     collapsed: Vec<String>,
     all_restores: bool,
+    all_candidates: bool,
     show_recoveries: bool,
     mode: StackMode,
     focus: Option<String>,
@@ -594,7 +601,8 @@ fn candidate_row(
             },
         ),
     };
-    StackCandidateRow { branches, detail, actions }
+    let title = branches.last().cloned();
+    StackCandidateRow { title, author: None, numbers: Vec::new(), branches, detail, actions }
 }
 
 pub struct RemoteStackNotice {
@@ -634,11 +642,16 @@ fn remote_candidate_row(index: usize, stack: &RemoteStack) -> StackCandidateRow 
     let authors: BTreeSet<&str> =
         stack.branches.iter().filter_map(|branch| branch.author.as_deref()).collect();
     StackCandidateRow {
+        title: stack.branches.last().map(|branch| branch.title.clone()),
+        author: (!authors.is_empty())
+            .then(|| authors.into_iter().collect::<Vec<_>>().join(copy::STACK_BRANCH_SEPARATOR)),
+        numbers: stack
+            .branches
+            .iter()
+            .filter_map(|branch| u64::try_from(branch.number).ok())
+            .collect(),
         branches,
-        detail: copy::stack_remote_detail(
-            stack.branches.len(),
-            &authors.into_iter().collect::<Vec<_>>().join(copy::STACK_BRANCH_SEPARATOR),
-        ),
+        detail: copy::stack_remote_detail(stack.branches.len()),
         actions: vec![
             (StackAction::AdoptRemote(index), copy::STACK_ACTION_ADOPT),
             (StackAction::CheckoutRemote(index), copy::STACK_ACTION_CHECKOUT_REMOTE),
@@ -1946,6 +1959,7 @@ impl StackModel {
         self.expanded.clear();
         self.expanded_restores.clear();
         self.all_restores = false;
+        self.all_candidates = false;
         self.preview = None;
         self.pending = None;
         self.imports_detected = false;
@@ -2573,7 +2587,9 @@ impl StackModel {
                         .enumerate()
                         .map(|(index, stack)| remote_candidate_row(index, stack)),
                 )
+                .take(if self.all_candidates { usize::MAX } else { CANDIDATE_VISIBLE_LIMIT })
                 .collect(),
+            candidate_overflow: self.candidate_overflow(data),
             rejected: data
                 .listing
                 .rejected
@@ -2926,6 +2942,10 @@ impl StackModel {
         self.all_restores = !self.all_restores;
     }
 
+    pub fn toggle_candidate_overflow(&mut self) {
+        self.all_candidates = !self.all_candidates;
+    }
+
     pub fn toggle_recoveries(&mut self) {
         self.show_recoveries = !self.show_recoveries;
     }
@@ -2953,6 +2973,14 @@ impl StackModel {
 
     fn visible_restores(&self, data: &StackPanelData) -> usize {
         if self.all_restores { data.restore_points.len() } else { RESTORE_POINT_VISIBLE_LIMIT }
+    }
+
+    fn candidate_overflow(&self, data: &StackPanelData) -> Option<String> {
+        let total = data.listing.candidates.len() + data.remote.stacks.len();
+        (total > CANDIDATE_VISIBLE_LIMIT).then(|| match self.all_candidates {
+            true => copy::SHOW_FEWER.to_owned(),
+            false => copy::show_all(total),
+        })
     }
 
     fn restore_overflow(&self, data: &StackPanelData) -> Option<String> {

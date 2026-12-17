@@ -455,11 +455,8 @@ pub fn stack_membership_detail(keep: &str, existing: &str, imported: &str) -> St
     format!("{keep} (existing: {existing}, imported: {imported})")
 }
 
-pub fn stack_remote_detail(count: usize, authors: &str) -> String {
-    match authors.is_empty() {
-        true => format!("Remote only: {count} open pull requests"),
-        false => format!("Remote only: {count} open pull requests by {authors}"),
-    }
+pub fn stack_remote_detail(count: usize) -> String {
+    format!("Remote only: {count} open pull requests")
 }
 
 pub fn stack_candidate_overlap(names: &str) -> String {

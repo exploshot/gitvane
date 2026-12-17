@@ -105,6 +105,7 @@ mod split_button;
 mod stack_grid;
 mod stat_bar;
 mod stat_tile;
+mod diagram_source_block;
 mod suggestion_block;
 mod switcher;
 mod thread_comment;
@@ -270,6 +271,7 @@ pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::{change_bar, ci_bar, stat_summary};
 pub use stat_tile::stat_panel;
+pub use diagram_source_block::diagram_source_block;
 pub use suggestion_block::suggestion_block;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, choice_segments, focus_segment,

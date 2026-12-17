@@ -13,6 +13,7 @@ use gpui::{
     ObjectFit, ParentElement, RenderImage, Resource, SharedString, Styled, Window, anchored,
     deferred, image_cache, img, prelude::*, rgb,
 };
+use gpui_base::v_flex;
 use tokio::runtime::Handle;
 
 use crate::{
@@ -20,6 +21,8 @@ use crate::{
     copy,
     lru::Lru,
     messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail},
+    model::{BodySegment, body_segments},
+    molecules::{diagram_source_block, suggestion_block},
     organisms::{FocusTrap, dismissable_overlay},
     runtime::run_read_on,
     theme,
@@ -189,16 +192,34 @@ impl RenderOnce for Description {
         let state = window.use_keyed_state((self.id, hash.finish()), cx, |_, _| None::<Preview>);
         let open = state.clone();
         let scope = self.scope.clone();
-        let text = markdown_text(self.id, self.text).on_image_click(move |source, window, cx| {
-            let Some(source) = scope.cached(source, window, cx) else { return };
-            open.update(cx, |preview, cx| {
-                let focus = cx.focus_handle();
-                let previous = window.focused(cx);
-                window.focus(&focus, cx);
-                *preview = Some(Preview { source, focus, previous });
-                cx.notify();
-            });
-        });
+        let id = self.id;
+        let text =
+            v_flex().gap_2().children(body_segments(&self.text).into_iter().enumerate().map(
+                |(index, segment)| match segment {
+                    BodySegment::Diagram { source } => {
+                        diagram_source_block((id, index), &source).into_any_element()
+                    }
+                    BodySegment::Markdown(prose) => {
+                        let open = open.clone();
+                        let scope = scope.clone();
+                        markdown_text((id, index), prose)
+                            .on_image_click(move |source, window, cx| {
+                                let Some(source) = scope.cached(source, window, cx) else { return };
+                                open.update(cx, |preview, cx| {
+                                    let focus = cx.focus_handle();
+                                    let previous = window.focused(cx);
+                                    window.focus(&focus, cx);
+                                    *preview = Some(Preview { source, focus, previous });
+                                    cx.notify();
+                                });
+                            })
+                            .into_any_element()
+                    }
+                    BodySegment::Suggestion { original, suggested } => {
+                        suggestion_block(&original, &suggested).into_any_element()
+                    }
+                },
+            ));
         let body = image_cache(self.scope).w_full().child(text);
         let Some(preview) = state.read(cx) else { return body };
         let keyboard = state.clone();

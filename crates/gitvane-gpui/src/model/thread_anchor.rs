@@ -232,6 +232,9 @@ fn segment_rows(segment: &BodySegment, wrap_chars: usize) -> usize {
         BodySegment::Suggestion { original, suggested } => {
             theme::INLINE_THREAD_LABEL_ROWS + original.len() + suggested.len().max(1)
         }
+        BodySegment::Diagram { source } => {
+            theme::INLINE_THREAD_LABEL_ROWS + source.lines().count().max(1)
+        }
     }
 }
 

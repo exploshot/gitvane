@@ -3,7 +3,7 @@ use gpui::{Div, ElementId, SharedString, div};
 
 use crate::atoms::markdown_text;
 use crate::model::{BodySegment, body_segments};
-use crate::molecules::suggestion_block;
+use crate::molecules::{diagram_source_block, suggestion_block};
 use crate::theme::ThemeStyle;
 use gpui_base::v_flex;
 
@@ -16,6 +16,10 @@ pub fn comment_body(id: SharedString, segments: &[BodySegment]) -> Div {
                 .into_any_element(),
             BodySegment::Suggestion { original, suggested } => {
                 suggestion_block(original, suggested).into_any_element()
+            }
+            BodySegment::Diagram { source } => {
+                diagram_source_block(ElementId::from((id.clone(), index)), source)
+                    .into_any_element()
             }
         }
     }))

@@ -243,7 +243,7 @@ impl ReviewThread {
         };
         let mut suggestions = comment.segments.iter().filter_map(|segment| match segment {
             BodySegment::Suggestion { original, suggested } => Some((original, suggested)),
-            BodySegment::Markdown(_) => None,
+            BodySegment::Markdown(_) | BodySegment::Diagram { .. } => None,
         });
         let (original, suggested) = suggestions.next().filter(|_| suggestions.next().is_none())?;
         let anchored = usize::try_from(line.checked_sub(first)?.checked_add(1)?).ok()?;

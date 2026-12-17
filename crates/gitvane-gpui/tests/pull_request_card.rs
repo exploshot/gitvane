@@ -27,10 +27,11 @@ const PULL_REQUEST_NUMBER: u64 = 7;
 const UPDATED_SECONDS_AGO: i64 = 7_200;
 const CONNECTION: &str = "connection";
 const PULL_REQUEST_ID: &str = "pr-7";
-const ALL_NOTICES: [DashboardPullRequestNotice; 7] = [
+const ALL_NOTICES: [DashboardPullRequestNotice; 8] = [
     DashboardPullRequestNotice::Reconnect,
     DashboardPullRequestNotice::NeverSynced,
     DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::Other),
+    DashboardPullRequestNotice::RateLimited { reset_at: None },
     DashboardPullRequestNotice::Truncated,
     DashboardPullRequestNotice::TeamUnavailable,
     DashboardPullRequestNotice::TeamCurrent { teams: 2 },

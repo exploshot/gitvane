@@ -2,6 +2,7 @@ use providers::transport::SpendCaller;
 use shared_types::pr_query::PrQueryState;
 use std::sync::Arc;
 
+use gitvane_core::dashboard_pull_requests::{DashboardPullRequestNotice, status_notice};
 use gitvane_core::provider_service::{InboxAccountId, ProviderService};
 use gitvane_core::pull_request_inbox::{
     MAX_PR_INBOX_RATE_LIMIT_WAIT_SECONDS, PR_INBOX_BUCKETS, list_pull_request_inbox_service_scoped,
@@ -10,7 +11,8 @@ use gitvane_core::pull_request_inbox::{
 use providers::contract::time::SystemClock;
 use shared_errors::Error;
 use shared_types::pull_request_inbox::{
-    MIN_PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest,
+    MIN_PR_INBOX_LIST_LIMIT, PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket,
+    PrInboxFilter, PrInboxListRequest, PrInboxStaleReason,
 };
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, PullRequestInboxBucket,
@@ -248,4 +250,38 @@ fn rate_limit_wait_ignores_states_that_are_not_rate_limited_failures() {
 #[test]
 fn rate_limit_wait_is_zero_without_any_state() {
     assert_eq!(rate_limit_wait_seconds(&[], WAIT_NOW_SECONDS).expect("wait"), 0);
+}
+
+// see NGG-4175: a rate-limited GraphQL inbox page must not raise a warning,
+// and the next attempt must land at or after the provider's reset time.
+#[test]
+fn rate_limited_inbox_page_is_quiet_and_waits_for_the_reset() {
+    let reset_at = WAIT_NOW_SECONDS + LONG_RESET_OFFSET_SECONDS;
+    let status = PrInboxAccountStatus {
+        connection_id: FIRST_CONNECTION.to_owned(),
+        provider_account_id: Some(format!("{FIRST_CONNECTION}-record")),
+        bucket: Some(PrInboxBucket::Authored),
+        state: PrInboxAccountState::Failed {
+            reason: PrInboxStaleReason::RateLimited { reset_at: Some(reset_at) },
+        },
+        last_complete_at: None,
+        team_membership: None,
+    };
+
+    let notice = status_notice(PrInboxBucket::Authored, &status)
+        .expect("a rate-limited account status carries a notice");
+
+    assert_eq!(notice, DashboardPullRequestNotice::RateLimited { reset_at: Some(reset_at) });
+    assert!(
+        notice.is_informational(),
+        "a rate-limited inbox page must be quiet, never a warning message"
+    );
+
+    let states = [rate_limited_state(PullRequestInboxBucket::Authored, Some(reset_at))];
+    let wait = rate_limit_wait_seconds(&states, WAIT_NOW_SECONDS).expect("wait");
+
+    assert!(
+        WAIT_NOW_SECONDS + i64::from(wait) >= reset_at,
+        "next attempt must land at or after the provider reset"
+    );
 }

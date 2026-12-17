@@ -12,6 +12,8 @@ pub enum CodeIndexSkip {
     MalformedSyntax,
     #[error("blob exceeds the parse node or depth budget")]
     NodeBudget,
+    #[error("syntax tree is inconsistent or a symbol name is undecodable")]
+    TreeInconsistent,
     #[error("language has no symbol extraction")]
     UnsupportedLanguage,
 }

@@ -85,8 +85,10 @@ fn oversize_blob_is_skipped_with_typed_reason() {
 
 #[test]
 fn parse_timeout_returns_typed_error() {
-    let (path, oid) = store(RUST_FIXTURE.as_bytes());
-    let limits = CodeIndexLimits { parse_timeout: Duration::ZERO, ..CodeIndexLimits::default() };
+    let source = "fn item() { let value = 1; }\n".repeat(12_000);
+    let (path, oid) = store(source.as_bytes());
+    let limits =
+        CodeIndexLimits { parse_timeout: Duration::from_nanos(1), ..CodeIndexLimits::default() };
     let error = blob_symbols_with_limits(&path, &oid, StructuralLanguage::Rust, limits)
         .expect_err("timeout");
     assert_eq!(skip_reason(error), CodeIndexSkip::ParseTimeout);

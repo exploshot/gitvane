@@ -32,8 +32,6 @@ mod branches_batch;
 mod branches_tag_targets;
 #[path = "../bundle.rs"]
 mod bundle;
-#[path = "../code_index.rs"]
-mod code_index;
 #[path = "../cancel_reads.rs"]
 mod cancel_reads;
 #[path = "../canonical_oid_validation.rs"]
@@ -52,6 +50,8 @@ mod cherry_pick;
 mod cleanup_structure;
 #[path = "../clone_process.rs"]
 mod clone_process;
+#[path = "../code_index.rs"]
+mod code_index;
 #[path = "../commit.rs"]
 mod commit;
 #[path = "../commit_graph.rs"]

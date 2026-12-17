@@ -87,6 +87,17 @@ pub fn blob_symbols_with_limits(
         detail: error.to_string(),
     })?;
     let repository = open_repository(repo_path)?;
+    let odb = repository.odb().map_err(|error| Error::Git {
+        operation: "open_code_index_odb",
+        detail: error.to_string(),
+    })?;
+    let (size, _) = odb.read_header(oid).map_err(|error| Error::Git {
+        operation: "read_code_index_header",
+        detail: error.to_string(),
+    })?;
+    if size > limits.max_blob_bytes {
+        return Err(skipped(CodeIndexSkip::Oversize { bytes: size, limit: limits.max_blob_bytes }));
+    }
     let blob = repository.find_blob(oid).map_err(|error| Error::Git {
         operation: "read_code_index_blob",
         detail: error.to_string(),
@@ -140,10 +151,7 @@ fn extract_symbols(
     if timed_out || started.elapsed() >= limits.parse_timeout {
         return Err(skipped(CodeIndexSkip::ParseTimeout));
     }
-    let tree = tree.ok_or_else(|| Error::Git {
-        operation: "parse_code_index_blob",
-        detail: "parser returned no tree".to_owned(),
-    })?;
+    let tree = tree.ok_or_else(|| skipped(CodeIndexSkip::TreeInconsistent))?;
     let root = tree.root_node();
     if root.has_error() || root.is_missing() {
         return Err(skipped(CodeIndexSkip::MalformedSyntax));
@@ -170,14 +178,14 @@ fn collect_symbols(
             return Err(skipped(CodeIndexSkip::ParseTimeout));
         }
         if let Some(kind) = symbol_kind(language, node) {
-            symbols.push(build_symbol(node, kind, language, text, limits)?);
+            if let Some(symbol) = build_symbol(node, kind, language, text, limits)? {
+                symbols.push(symbol);
+            }
         }
         let count = node.child_count();
         for index in (0..count).rev() {
-            let child = node.child(index).ok_or_else(|| Error::Git {
-                operation: "walk_code_index_tree",
-                detail: format!("missing child {index} in {}", node.kind()),
-            })?;
+            let child =
+                node.child(index).ok_or_else(|| skipped(CodeIndexSkip::TreeInconsistent))?;
             pending.push((child, depth + 1));
         }
     }
@@ -236,20 +244,15 @@ fn build_symbol(
     language: StructuralLanguage,
     text: &str,
     limits: CodeIndexLimits,
-) -> Result<BlobSymbol> {
-    let name_syntax = name_node(node, kind).ok_or_else(|| Error::Git {
-        operation: "name_code_index_symbol",
-        detail: format!("{} has no name", node.kind()),
-    })?;
-    let raw = name_syntax.utf8_text(text.as_bytes()).map_err(|error| Error::Git {
-        operation: "read_code_index_name",
-        detail: error.to_string(),
-    })?;
+) -> Result<Option<BlobSymbol>> {
+    let Some(name_syntax) = name_node(node, kind) else {
+        return Ok(None);
+    };
+    let raw = name_syntax
+        .utf8_text(text.as_bytes())
+        .map_err(|_| skipped(CodeIndexSkip::TreeInconsistent))?;
     let name = if language == StructuralLanguage::Json {
-        serde_json::from_str::<String>(raw).map_err(|error| Error::Git {
-            operation: "decode_code_index_json_key",
-            detail: error.to_string(),
-        })?
+        serde_json::from_str::<String>(raw).map_err(|_| skipped(CodeIndexSkip::TreeInconsistent))?
     } else {
         raw.to_owned()
     };
@@ -260,5 +263,5 @@ fn build_symbol(
     while !text.is_char_boundary(chunk_end) {
         chunk_end -= 1;
     }
-    Ok(BlobSymbol { name, kind, chunk: bytes.start..chunk_end, bytes, lines })
+    Ok(Some(BlobSymbol { name, kind, chunk: bytes.start..chunk_end, bytes, lines }))
 }

@@ -602,7 +602,7 @@ fn lease_host_error(error: HostDispatchError) -> Error {
 }
 
 async fn diff_of_file(
-    session: &DashboardSession,
+    session: &Arc<DashboardSession>,
     path: PathBuf,
     target: DiffTarget,
     file: String,

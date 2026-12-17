@@ -22,6 +22,7 @@ LIB_HEADER_PREFIX = 'unittests '
 FINISHED_MESSAGE = 'package tests: {label} finished in {seconds:.0f}s (exit {code})'
 MISSING_MESSAGE = 'package tests: {package} serial budget tests did not pass: {missing}'
 RAN_MESSAGE = 'package tests: {package}/{target} ran {count} tests'
+INNER_CFG = '#![cfg('
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 
 
@@ -45,6 +46,17 @@ def declared_targets(package):
     return cargo_test_targets.declared_test_targets(package)
 
 
+def target_source(package, target):
+    for entry in lane_targets.workspace_targets()[package]:
+        if entry['name'] == target and lane_targets.TEST_KIND in entry['kind']:
+            return Path(entry['src_path'])
+    raise ValueError(f'{package} has no test target {target}')
+
+
+def gated_by_inner_cfg(package, target):
+    return target_source(package, target).read_text().lstrip().startswith(INNER_CFG)
+
+
 def run(package, targets, root_skips=()):
     pinned = {target: pinned_names(package, target) for target in targets}
     budget = [name for names in pinned.values() for name in names]
@@ -56,14 +68,14 @@ def run(package, targets, root_skips=()):
               if not pinned[target] and (package, target) in SERIAL_TARGETS]
     parallel = [target for target in targets if target not in serial and target not in bounded]
     failed = False
-    groups = [(parallel, [], root_skips), (serial, [SERIAL_THREADS], root_skips),
-              *(([target], [], [*root_skips, *pinned[target]]) for target in bounded)]
-    for group, threads, names in groups:
+    groups = [(parallel, [], root_skips, False), (serial, [SERIAL_THREADS], root_skips, False),
+              *(([target], [], [*root_skips, *pinned[target]], True) for target in bounded)]
+    for group, threads, names, covered in groups:
         arguments = [*threads, *(argument for name in names for argument in ('--skip', name))]
         if group:
             failed |= not run_group(package, group, [*test_command(package, group),
                                                       *(['--', *arguments] if arguments else [])],
-                                    declared=declared)
+                                    declared=declared, covered=covered)
     if bounded:
         exact = [*test_command(package, bounded), '--', SERIAL_THREADS, '--exact', *budget]
         failed |= not run_group(package, bounded, exact, declared=declared, expected=budget)
@@ -85,7 +97,7 @@ def stream(invocation, label):
     return child.returncode, ''.join(lines)
 
 
-def run_group(package, targets, command, declared=None, expected=()):
+def run_group(package, targets, command, declared=None, expected=(), covered=False):
     sections = Counter()
     modules = Counter()
     label = f'{package}/{",".join(targets)}'
@@ -104,7 +116,8 @@ def run_group(package, targets, command, declared=None, expected=()):
         count = modules[target] if is_module else sections[target]
         if target == lane_targets.LIB_TARGET and target in sections:
             continue
-        if count < MINIMUM_PASSED_TESTS:
+        if count < MINIMUM_PASSED_TESTS and not covered \
+                and not gated_by_inner_cfg(package, target):
             print(RAN_MESSAGE.format(package=package, target=target, count=count),
                   file=sys.stderr)
             return False

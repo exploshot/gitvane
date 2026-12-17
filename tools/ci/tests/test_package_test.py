@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -25,6 +26,16 @@ class PackageTestLaneTests(unittest.TestCase):
     def setUp(self):
         patched = mock.patch.object(package_test, 'declared_targets',
                                     return_value={'a': [], 'b': []})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.sources = tempfile.TemporaryDirectory()
+        self.addCleanup(self.sources.cleanup)
+        self.set_source('use std::fmt;\n')
+
+    def set_source(self, text):
+        path = Path(self.sources.name) / 'target.rs'
+        path.write_text(text)
+        patched = mock.patch.object(package_test, 'target_source', return_value=path)
         patched.start()
         self.addCleanup(patched.stop)
 
@@ -116,6 +127,31 @@ class PackageTestLaneTests(unittest.TestCase):
         pins = {'store/a': ('x_one',)}
         with mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', pins):
             self.assertEqual(self.run_package(['a'], section('a', 1))[0], 1)
+
+    def test_a_target_gated_out_by_an_inner_cfg_may_run_zero_tests(self):
+        self.set_source('#![cfg(all(\n    target_os = "linux",\n))]\nuse std::fmt;\n')
+        self.assertEqual(self.run_package(['a'], section('a', 0))[0], 0)
+
+    def test_a_target_without_an_inner_cfg_running_zero_tests_fails(self):
+        self.set_source('#[cfg(unix)]\nfn helper() {}\n')
+        self.assertEqual(self.run_package(['a'], section('a', 0))[0], 1)
+
+    def test_an_unresolvable_target_source_fails(self):
+        with mock.patch.object(package_test, 'target_source', side_effect=ValueError('no')):
+            with self.assertRaises(ValueError):
+                self.run_package(['a'], section('a', 0))
+
+    def test_a_fully_pinned_target_passes_its_empty_skip_run(self):
+        pins = {'store/a': ('x_one',)}
+        outputs = iter([section('a', 0), section('a', 1) + 'test x_one ... ok\n'])
+        with mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', pins), \
+                mock.patch.object(package_test.subprocess, 'Popen',
+                                  side_effect=lambda *a, **k: FakeChild(next(outputs))), \
+                mock.patch.object(package_test.sys.stdout, 'write'):
+            self.assertEqual(package_test.run('store', ['a']), 0)
+
+    def test_an_unpinned_target_running_zero_tests_still_fails(self):
+        self.assertEqual(self.run_package(['a'], section('a', 0))[0], 1)
 
 
 if __name__ == '__main__':

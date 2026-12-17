@@ -45,14 +45,13 @@ use shared_types::pull_request_inbox::{
 use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
 use shared_types::settings_schema::SettingScope;
 use store::{
-    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, HeadReconciliation,
+    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, MAX_PULL_REQUEST_PAGE_SIZE,
     PULL_REQUEST_LIST_LIMIT, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestState, RECORD_ID_LENGTH, RecordId, RepoRelativePath,
-    ReviewDraftRecord, ReviewDraftVerdict, SHORT_OID_LENGTH, SqlStore, StoredDeployment,
-    StoredProviderKind, WORKER_QUEUE_CAPACITY,
+    PullRequestObservation, PullRequestPage, PullRequestRecord, PullRequestState,
+    PullRequestSyncScope, RECORD_ID_LENGTH, RecordId, RepoRelativePath, ReviewDraftRecord,
+    ReviewDraftVerdict, SHORT_OID_LENGTH, SqlStore, StoredDeployment, StoredProviderKind,
 };
 use tokio::runtime::Runtime;
-use tokio::task::JoinSet;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::operational_settings::app_settings;
 use workspace_runtime::settings_watch::SettingsEvent;
@@ -81,7 +80,6 @@ const THREAD_COMMENT_PATH: &str = "crates/store/src/lib.rs";
 const THREAD_CONTEXT_HASH: &str = "thread-context";
 const THREAD_REVIEW_BODY: &str = "long review thread";
 const THREAD_COMMENT_BODY: &str = "thread comment";
-const WRITES_IN_FLIGHT: usize = WORKER_QUEUE_CAPACITY as usize;
 const ACCOUNT_ID_SEED: &str = "c3";
 const LIST_PROVIDER_ACCOUNT_ID: &str = "account";
 const REMOTE_ACCOUNT_ID: &str = "4711";
@@ -361,21 +359,19 @@ fn seeded_head(seed: &str) -> CommitOid {
     CommitOid::parse(&seed.repeat(SHORT_OID_LENGTH / seed.len())).expect("head")
 }
 
-fn cached_pull_request(head: &CommitOid, number: i32) -> PullRequestRecord {
-    PullRequestRecord {
-        id: RecordId::generate().expect("record id"),
-        provider_repository_id: seeded_id(REPOSITORY_ID_SEED),
+fn cached_observation(head: &CommitOid, number: i32) -> PullRequestObservation {
+    PullRequestObservation {
         remote_pull_request_id: format!("pr-{number}"),
         number,
         title: format!("Pull Request {number}"),
         state: PullRequestState::Open,
         head_oid: head.clone(),
-        fetched_at: FIXTURE_TIMESTAMP,
         base_oid: None,
         author: None,
         labels: None,
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
         facts: Default::default(),
         display: Default::default(),
     }
@@ -395,7 +391,7 @@ async fn seed_repository_with_cached_pull_requests(
     store: &Arc<SqlStore>,
     head: &CommitOid,
     count: usize,
-) -> Vec<PullRequestRecord> {
+) -> PullRequestRecord {
     store
         .upsert_provider_account(ProviderAccountRecord {
             id: seeded_id(ACCOUNT_ID_SEED),
@@ -419,26 +415,39 @@ async fn seed_repository_with_cached_pull_requests(
         })
         .await
         .expect("provider repository written");
-    let records: Vec<_> = (1..=count)
-        .map(|number| cached_pull_request(head, i32::try_from(number).expect("number")))
-        .collect();
-    let mut writes: JoinSet<shared_errors::Result<HeadReconciliation>> = JoinSet::new();
-    let mut written = 0;
-    for record in records.iter().cloned() {
-        if writes.len() >= WRITES_IN_FLIGHT {
-            let outcome = writes.join_next().await.expect("write in flight");
-            outcome.expect("write task").expect("pull request written");
-            written += 1;
-        }
-        let store = Arc::clone(store);
-        writes.spawn(async move { store.upsert_pull_request(record).await });
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(REPOSITORY_ID_SEED),
+    };
+    let refresh =
+        store.begin_pull_request_refresh(scope.clone(), FIXTURE_TIMESTAMP).await.expect("refresh");
+    let numbers: Vec<i32> =
+        (1..=count).map(|number| i32::try_from(number).expect("number")).collect();
+    let page_count = numbers.chunks(MAX_PULL_REQUEST_PAGE_SIZE).count();
+    let mut revision = refresh.revision;
+    let mut ingested = 0;
+    for (index, chunk) in numbers.chunks(MAX_PULL_REQUEST_PAGE_SIZE).enumerate() {
+        let outcome = store
+            .ingest_pull_request_page(PullRequestPage {
+                scope: scope.clone(),
+                generation: refresh.generation,
+                expected_revision: revision,
+                items: chunk.iter().map(|number| cached_observation(head, *number)).collect(),
+                next_cursor: (index + 1 < page_count).then(|| index.to_string()),
+                observed_at: FIXTURE_TIMESTAMP,
+            })
+            .await
+            .expect("page ingested");
+        revision = outcome.state.revision;
+        ingested += outcome.inserted;
     }
-    while let Some(outcome) = writes.join_next().await {
-        outcome.expect("write task").expect("pull request written");
-        written += 1;
-    }
-    assert_eq!(written, count);
-    records
+    assert_eq!(ingested, count);
+    let last = *numbers.last().expect("last number");
+    store
+        .find_pull_request_by_provider_repository_and_number(scope.provider_repository_id, last)
+        .await
+        .expect("last pull request lookup")
+        .expect("last pull request cached")
 }
 
 async fn save_long_review_thread(store: &SqlStore, pull_request: &PullRequestRecord) -> RecordId {
@@ -489,10 +498,10 @@ fn repository_outbox_replay_with_five_thousand_cached_pull_requests_and_long_thr
             .expect("environment");
     let head = seeded_head(COMMIT_SEED);
     let (report, cached, thread_comments, draft_key, outbox_after) = runtime.block_on(async {
-        let records =
+        let target =
             seed_repository_with_cached_pull_requests(&store, &head, LARGE_CACHED_PULL_REQUESTS)
                 .await;
-        let target = records.last().expect("last pull request");
+        let target = &target;
         let draft_id = save_long_review_thread(&store, target).await;
         let draft_key = draft_id.as_str().to_owned();
         let cached = store

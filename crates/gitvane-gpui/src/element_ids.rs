@@ -1863,6 +1863,7 @@ const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
 const STACK_RESTORE_BRANCHES_PREFIX: &str = "stack-restore-branches-";
 pub const STACK_RESTORE_OVERFLOW_ID: &str = "stack-restore-overflow";
+pub const STACK_CANDIDATE_OVERFLOW_ID: &str = "stack-candidate-overflow";
 pub const STACK_RESTORE_EMPTY_SELECTOR: &str = "stack-restore-empty";
 const STACK_ATTENTION_PREFIX: &str = "stack-attention-";
 const STACK_IMPORT_REVIEW_PREFIX: &str = "stack-import-review-";

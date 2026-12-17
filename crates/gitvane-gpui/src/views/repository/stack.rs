@@ -190,6 +190,7 @@ impl RepositoryView {
                 }
             }
             StackAction::ToggleRestoreOverflow => self.stack.toggle_restore_overflow(),
+            StackAction::ToggleCandidateOverflow => self.stack.toggle_candidate_overflow(),
             StackAction::ToggleRecoveries => self.stack.toggle_recoveries(),
             StackAction::ToggleUpstreamReview => self.stack.toggle_upstream_review(),
             StackAction::ToggleOperation(index) => {

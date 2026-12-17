@@ -87,7 +87,7 @@ LEASE_UNAVAILABLE_STATUS = 75
 LEASE_OFF = '0'
 LEASE_REPOSITORY = 'exploshot/next-git-gui'
 LEASE_ACTIVE_VARIABLE = 'DAGGER_LEASE_ACTIVE'
-LEASE_ID_VARIABLE = 'DAGGER_LEASE_ID'
+LEASE_ENGINE_ID_VARIABLE = 'DAGGER_ENGINE_ID'
 LEASE_CONFIG_DIRECTORY = Path('.config/dagger-broker')
 LEASE_URL_FILE_NAME = 'url'
 LEASE_TOKEN_FILE_NAME = 'token'
@@ -595,7 +595,7 @@ def cache_slot_argument(value):
         raise argparse.ArgumentTypeError(str(error)) from error
 
 
-def gate_lock(engine, docker_host, cache_slot_value, lease_id=''):
+def gate_lock(engine, docker_host, cache_slot_value, engine_id=''):
     slot = cache_slot(cache_slot_value)
     try:
         result = probe_command(['git', 'rev-parse', '--git-common-dir'], text=True, check=True)
@@ -610,10 +610,8 @@ def gate_lock(engine, docker_host, cache_slot_value, lease_id=''):
         'docker-container', 'docker-image',
     } else ''
     identity = f'{engine}\0{docker_host}'
-    if lease_id:
-        identity += f'\0lease:{lease_id}'
     if slot:
-        identity += f'\0{slot}'
+        identity += f'\0{engine_id}/{slot}' if engine_id else f'\0{slot}'
     key = hashlib.sha256(identity.encode()).hexdigest()
     return common_dir / f'gate.{key}.lock'
 
@@ -668,7 +666,7 @@ def settings(args):
 def gate_state(args):
     def collect():
         lock = gate_lock(args.engine, args.docker_host, args.cache_slot,
-                         os.environ.get(LEASE_ID_VARIABLE, ''))
+                         os.environ.get(LEASE_ENGINE_ID_VARIABLE, ''))
         leased = args.lease and lease_active()
         return [make_fact('LOCK', str(lock), args.space_mark),
                 make_fact('LEASE', 'yes' if leased else '', args.space_mark)]

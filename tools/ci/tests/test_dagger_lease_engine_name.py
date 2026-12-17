@@ -25,7 +25,9 @@ LOADER.exec_module(lease_client)
 
 class FakeLease:
     def __init__(self):
-        self.id = 'lease-id-7'
+        self.engine_id = ENGINE_NAME
+        self.engine_platform = None
+        self.slot = None
         self.engine = ENGINE_NAME
         self.url = ENGINE_URL
         self.relay = None
@@ -96,3 +98,28 @@ class LeasedEngineName(unittest.TestCase):
         self.assertIn(LEASED_LINE, lines)
         self.assertEqual([line for line in lines if line == LEASED_LINE], [LEASED_LINE])
         self.assertEqual([line for line in lines if '203.0.113.9' in line or 'tcp://' in line], [])
+
+    def run_main(self, lease, extra):
+        captured = {}
+
+        def popen(command, env, **kwargs):
+            captured.update(env)
+            return FakeProcess()
+
+        with mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
+                mock.patch.object(lease_client, 'reachable', return_value=True), \
+                mock.patch.object(lease_client, 'Broker', return_value=object()), \
+                mock.patch.object(lease_client.subprocess, 'Popen', side_effect=popen), \
+                contextlib.redirect_stderr(io.StringIO()):
+            lease_client.main(['--', 'true'], env={**ENVIRONMENT, **extra})
+        return captured
+
+    def test_a_lease_without_a_slot_keeps_the_inherited_cache_slot(self):
+        child = self.run_main(FakeLease(), {'DAGGER_CACHE_SLOT': 'a'})
+        self.assertEqual(child['DAGGER_CACHE_SLOT'], 'a')
+
+    def test_a_lease_slot_replaces_the_inherited_cache_slot(self):
+        lease = FakeLease()
+        lease.slot = 0
+        child = self.run_main(lease, {'DAGGER_CACHE_SLOT': 'a'})
+        self.assertEqual(child['DAGGER_CACHE_SLOT'], '0')

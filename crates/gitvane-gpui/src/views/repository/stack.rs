@@ -1,7 +1,9 @@
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent};
+use gpui::{
+    App, ClipboardItem, Context, Deferred, Div, Entity, IntoElement, KeyDownEvent, Pixels, Point,
+};
 
 use gitvane_core::remote_stacks::RemoteStackGap;
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
@@ -12,13 +14,17 @@ use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, SidebarKey, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal,
-    import_issues, is_browsable, remote_stack_notice, submission_notice,
+    ConflictScope, PullRequestRowView, RepositoryPullRequestsBody, SidebarKey, SplitSide,
+    StackAction, StackOutcome, StackPlan, StackRefusal, import_issues, is_browsable,
+    remote_stack_notice, submission_notice,
 };
+use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
 use crate::organisms::{
-    IntentAction, StackFormView, StackHandler, StackSide, StackTree, stack_panel,
+    IntentAction, StackCards, StackFormView, StackHandler, StackSide, StackTree, stack_panel,
 };
 use crate::runtime::{credential_warning_sink, drain_warnings};
+use crate::theme;
+use crate::views::drive_hover_card;
 
 impl RepositoryView {
     fn select_stack(&mut self, selection: Result<String, StackRefusal>, cx: &mut Context<Self>) {
@@ -33,7 +39,11 @@ impl RepositoryView {
     }
 
     pub(super) fn stack_action(&mut self, action: StackAction, cx: &mut Context<Self>) {
+        if !matches!(action, StackAction::ToggleMenu) {
+            self.stack.close_menu();
+        }
         match action {
+            StackAction::ToggleMenu => self.stack.toggle_menu(),
             StackAction::OpenImport => match self.stack.open_import() {
                 Ok(()) => cx.notify(),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -44,6 +54,7 @@ impl RepositoryView {
                 self.load_stacks(wanted, cx);
             }
             StackAction::Select(index) => {
+                self.stack_pr_card.dismiss();
                 let selection = self.stack.selection_for(index);
                 let current = self.stack.selected_id();
                 let reselected =
@@ -56,6 +67,7 @@ impl RepositoryView {
                 }
             }
             StackAction::SelectUpstreamStack => {
+                self.stack_pr_card.dismiss();
                 let selection = self.stack.upstream_stack_id();
                 self.select_stack(selection, cx);
             }
@@ -84,8 +96,6 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            StackAction::WalkPrevious => self.step_stack_focus(false, cx),
-            StackAction::WalkNext => self.step_stack_focus(true, cx),
             StackAction::Apply => {
                 if let Err(refusal) = self.stack.request_apply() {
                     self.refuse_management(refusal.line(), cx);
@@ -182,6 +192,7 @@ impl RepositoryView {
                 }
             }
             StackAction::ToggleRestoreOverflow => self.stack.toggle_restore_overflow(),
+            StackAction::ToggleCandidateOverflow => self.stack.toggle_candidate_overflow(),
             StackAction::ToggleRecoveries => self.stack.toggle_recoveries(),
             StackAction::ToggleUpstreamReview => self.stack.toggle_upstream_review(),
             StackAction::ToggleOperation(index) => {
@@ -200,12 +211,6 @@ impl RepositoryView {
             }
         }
         cx.notify();
-    }
-
-    fn step_stack_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Err(refusal) = self.stack.step_focus(forward) {
-            self.refuse_management(refusal.line(), cx);
-        }
     }
 
     fn reveal_stack_history(
@@ -535,7 +540,7 @@ impl RepositoryView {
             input: self.search_field(STACK_INPUT_ID),
         });
         stack_panel(
-            &self.stack.body(epoch_seconds(SystemTime::now())),
+            &self.stack.body(epoch_seconds(SystemTime::now()), self.stack_pull_requests()),
             form,
             self.plan_surface(cx),
             self.stack_plan.has_draft(),
@@ -543,6 +548,53 @@ impl RepositoryView {
             self.stack_side(cx),
             &self.stack_handler(cx),
         )
+    }
+
+    fn stack_pull_requests(&self) -> &[PullRequestRowView] {
+        match self.repository_pull_requests.body() {
+            Some(RepositoryPullRequestsBody::Linked(view)) => &view.rows,
+            _ => &[],
+        }
+    }
+
+    fn hover_stack_pull_request(
+        &mut self,
+        key: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        drive_hover_card(
+            self,
+            |view: &mut Self| &mut view.stack_pr_card,
+            key,
+            (entered, pointer),
+            None,
+            cx,
+        );
+    }
+
+    fn stack_pull_request_hover(entity: &Entity<Self>) -> IssueHover {
+        let entity = entity.clone();
+        Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+            entity.update(cx, |view, cx| view.hover_stack_pull_request(key, entered, pointer, cx));
+        })
+    }
+
+    fn stack_pull_request_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
+        let key = self.stack_pr_card.open()?;
+        let row = self.stack_pull_requests().iter().find(|row| row.key == key)?;
+        let on_open = row.web_url.clone().filter(|url| is_browsable(url)).map(
+            |url| -> crate::atoms::ClickHandler { Box::new(move |_, _, cx| cx.open_url(&url)) },
+        );
+        let on_hover = keyed_hover(&Self::stack_pull_request_hover(&cx.entity()), key);
+        Some(hovercard_host(
+            pull_request_hovercard(row, on_open).into_any_element(),
+            theme::COMMIT_CARD_WIDTH_PX,
+            self.stack_pr_card.anchor(),
+            on_hover,
+            None,
+        ))
     }
 
     fn stack_side(&self, cx: &mut Context<Self>) -> StackSide<'_> {
@@ -553,11 +605,24 @@ impl RepositoryView {
         let on_key = Rc::new(move |event: &KeyDownEvent, cx: &mut App| {
             entity.update(cx, |view, cx| view.stack_key(event, cx))
         });
+        let dismiss_entity = cx.entity();
+        let on_dismiss: crate::molecules::DismissHandler = Rc::new(move |cx: &mut App| {
+            dismiss_entity.update(cx, |view, cx| {
+                view.stack_pr_card.dismiss();
+                cx.notify();
+            })
+        });
         StackSide {
+            cards: StackCards {
+                on_hover: Self::stack_pull_request_hover(&cx.entity()),
+                on_dismiss,
+            },
+            card_host: self.stack_pull_request_host(cx),
             tree: StackTree { handle: self.stack_focus_handle.clone(), on_key },
             layout: &self.inspector,
             on_intent,
             handle,
+            pull_request: self.stack.focused_pull_request(self.stack_pull_requests()),
         }
     }
 

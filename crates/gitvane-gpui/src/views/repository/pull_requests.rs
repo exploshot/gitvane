@@ -262,7 +262,6 @@ impl RepositoryView {
         let path = self.path.clone();
         let reading = retry_superseded(move || runtime.cached_account_emails(path.clone()));
         self.spawn_tracked(copy::ACCOUNT_EMAILS_JOB, reading, cx, move |view, outcome, cx| {
-            let mut served = false;
             let mut fresh = false;
             match outcome {
                 Ok(Some(cached)) => {
@@ -270,28 +269,28 @@ impl RepositoryView {
                         return;
                     }
                     cx.notify();
-                    served = true;
                     fresh = cached.fresh;
                 }
                 Ok(None) => {}
                 Err(error) => {
                     if view.graph.admits_picture(generation) {
-                        view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, &error, cx);
+                        view.report_account_emails_failure(&error, cx);
                     }
                 }
             }
             if !fresh {
-                view.refresh_account_emails(generation, served, cx);
+                view.refresh_account_emails(generation, cx);
             }
         });
     }
 
-    fn refresh_account_emails(
-        &mut self,
-        generation: u64,
-        served_from_cache: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn report_account_emails_failure(&mut self, error: &Error, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.account_emails_failure_reported, true) {
+            self.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, error, cx);
+        }
+    }
+
+    fn refresh_account_emails(&mut self, generation: u64, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let resolving = retry_superseded(move || runtime.linked_account_emails(path.clone()));
@@ -302,17 +301,14 @@ impl RepositoryView {
                         return;
                     }
                     cx.notify();
-                    if served_from_cache {
-                        return;
-                    }
                     for failure in &outcome.failures {
-                        view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, failure, cx);
+                        view.report_account_emails_failure(failure, cx);
                     }
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    if !served_from_cache && view.graph.admits_picture(generation) {
-                        view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, &error, cx);
+                    if view.graph.admits_picture(generation) {
+                        view.report_account_emails_failure(&error, cx);
                     }
                 }
             }

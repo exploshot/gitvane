@@ -49,20 +49,22 @@ pub async fn refresh_account_emails(
     identity: &RepositoryIdentity,
 ) -> Result<EmailLoginsOutcome> {
     let mut outcome = adapter.github_email_logins(identity).await?;
-    if outcome.logins.is_empty() {
-        return Ok(outcome);
-    }
+    let complete = outcome.failures.is_empty();
     let connection = repository.connection_id.clone();
     let remote = repository.remote_id.clone();
     let fetched = outcome.logins.clone();
     let now = now_unix()?;
     outcome.logins = run_blocking(WRITE_OPERATION, move || {
-        let mut logins = match store::get_account_email_logins(&cache, &connection, &remote)? {
-            Some(cached) => cached.logins,
-            None => EmailLogins::new(),
+        let existing = store::get_account_email_logins(&cache, &connection, &remote)?;
+        let merged = match (complete, existing) {
+            (true, _) => store::CachedEmailLogins { fetched_at_unix: now, logins: fetched },
+            (false, Some(mut cached)) => {
+                cached.logins.extend(fetched);
+                cached
+            }
+            (false, None) if fetched.is_empty() => return Ok(fetched),
+            (false, None) => store::CachedEmailLogins { fetched_at_unix: 0, logins: fetched },
         };
-        logins.extend(fetched);
-        let merged = store::CachedEmailLogins { fetched_at_unix: now, logins };
         store::put_account_email_logins(&cache, &connection, &remote, &merged)?;
         Ok(merged.logins)
     })

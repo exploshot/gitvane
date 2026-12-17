@@ -232,14 +232,7 @@ pub fn classify_with_cache(
                 .and_then(|nodes| indexed_divergences(nodes, &report.base_tip_oid, &tip_oids))
             {
                 Some(counts) => counts.into_iter().map(Some).collect(),
-                None => branch_divergences_best_effort(&tip_oids, |tip_oid| {
-                    git_engine::branch_divergences(
-                        repo_path,
-                        &report.base_tip_oid,
-                        &[tip_oid.to_owned()],
-                    )
-                    .map(|counts| counts.into_iter().next())
-                }),
+                None => git_engine::branch_divergences(repo_path, &report.base_tip_oid, &tip_oids)?,
             };
             if let (Some(database), Some(complete)) =
                 (cache, divergences.iter().copied().collect::<Option<Vec<_>>>())
@@ -280,13 +273,6 @@ pub fn indexed_divergences(
             Some((branch.difference(&base).count(), base.difference(&branch).count()))
         })
         .collect()
-}
-
-pub fn branch_divergences_best_effort<E>(
-    tip_oids: &[String],
-    mut resolve: impl FnMut(&str) -> std::result::Result<Option<(usize, usize)>, E>,
-) -> Vec<Option<(usize, usize)>> {
-    tip_oids.iter().map(|tip_oid| resolve(tip_oid).ok().flatten()).collect()
 }
 
 fn reachable_indexed_commits<'a>(

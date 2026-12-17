@@ -73,6 +73,7 @@ const GITHUB_RERUN_SEGMENT: &str = "rerun";
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const FIRST_RUN_ATTEMPT: u32 = 1;
 const MAX_RUN_JOB_PAGES: usize = 5;
+const MAX_RUN_ENRICHMENTS: usize = 2048;
 const CHECK_OUTPUT_FIELDS: [&str; 2] = ["title", "summary"];
 const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
 const ACTIONS_RUN_MISSING_STATUS: u16 = 404;
@@ -82,6 +83,16 @@ pub struct GithubAdapter {
     pub(crate) sync_pages: ProbeCache<SyncPageKey, PullRequestSyncPage>,
     pub(crate) inbox_pages: ProbeCache<InboxPageKey, PullRequestInboxPage>,
     repository_paths: Mutex<HashMap<RepositoryIdentity, Vec<String>>>,
+    run_enrichment: Mutex<HashMap<RunEnrichmentKey, RunEnrichment>>,
+}
+
+type RunEnrichmentKey = (String, String, String);
+
+#[derive(Clone)]
+struct RunEnrichment {
+    workflow: String,
+    number: Option<u64>,
+    attempt: Option<u32>,
 }
 
 pub(crate) type SyncPageKey = (String, String, Option<String>);
@@ -211,6 +222,7 @@ impl GithubAdapter {
                 PullRequestInboxPage::without_rate_limit,
             ),
             repository_paths: Mutex::new(HashMap::new()),
+            run_enrichment: Mutex::new(HashMap::new()),
             client,
         })
     }
@@ -481,6 +493,15 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<Option<ProviderIssue>> {
+        self.read_issue(repository, number, false).await
+    }
+
+    async fn read_issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        with_details: bool,
+    ) -> Result<Option<ProviderIssue>> {
         let mut path = self.repository_path(repository).await?;
         let (owner, name) = repository.locator().require_flat()?;
         let issue_number = positive_number(number)?;
@@ -492,9 +513,10 @@ impl GithubAdapter {
             repository.locator(),
         )?;
         match issue {
-            Some(issue) if issue.number == number => {
+            Some(issue) if issue.number == number && with_details => {
                 self.issue_with_details(&path, issue).await.map(Some)
             }
+            Some(issue) if issue.number == number => Ok(Some(issue)),
             Some(_) => Err(wire::rejected("issue number")),
             None => {
                 if wire::count(&value, "number")? != number {
@@ -531,7 +553,7 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ProviderIssue> {
-        self.reference_issue(repository, number)
+        self.read_issue(repository, number, true)
             .await?
             .ok_or(Error::ProviderIssueIsPullRequest { number })
     }
@@ -915,6 +937,16 @@ impl GithubAdapter {
             let Some((run_id, job_id)) = github_actions_run_job(value)? else {
                 continue;
             };
+            let cache_key = (repository_path.join("/"), run_id.clone(), job_id.clone());
+            let cached = self.run_enrichment.lock().await.get(&cache_key).cloned();
+            if let Some(enrichment) = cached {
+                if wire::optional_ci_name(value, "workflow_name")?.is_none() {
+                    check.workflow = Some(enrichment.workflow);
+                }
+                check.run_number = enrichment.number;
+                check.attempt = enrichment.attempt;
+                continue;
+            }
             if !runs.contains_key(&run_id) {
                 let mut run_path = repository_path.to_vec();
                 run_path.extend(["actions".into(), "runs".into(), run_id.clone()]);
@@ -961,6 +993,20 @@ impl GithubAdapter {
                         .copied()
                 }
             };
+            if errors.is_empty() {
+                let mut cache = self.run_enrichment.lock().await;
+                if cache.len() >= MAX_RUN_ENRICHMENTS {
+                    cache.clear();
+                }
+                cache.insert(
+                    cache_key,
+                    RunEnrichment {
+                        workflow: run.name.clone(),
+                        number: run.number,
+                        attempt: check.attempt,
+                    },
+                );
+            }
         }
         Ok(GithubCheckRunPage { page: checks, errors })
     }

@@ -257,8 +257,7 @@ async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
     ]);
     let github =
         GithubAdapter::new(client(github_scope.clone(), github_transport.clone())).unwrap();
-    let github_issue =
-        github.reference_issue(&identity(&github_scope), 973).await.unwrap().unwrap();
+    let github_issue = github.issue(&identity(&github_scope), 973).await.unwrap();
     assert_eq!(github_issue.state, shared_types::provider::ProviderRequestState::Closed);
     assert_eq!(github_issue.assignee.as_deref(), Some("reviewer"));
     let github_details = github_issue.details.as_ref().unwrap();
@@ -416,7 +415,7 @@ async fn github_number_reads_an_issue_with_complete_details() {
         response(json!([])),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let issue = adapter.reference_issue(&identity(&scope), 7).await.unwrap().unwrap();
+    let issue = adapter.issue(&identity(&scope), 7).await.unwrap();
     assert_eq!(issue.number, 7);
     assert_eq!(issue.title, "Fix issue");
     assert_eq!(issue.details.as_ref().unwrap().comments.as_ref().unwrap()[0].body, "Hover comment");

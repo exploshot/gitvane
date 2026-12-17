@@ -280,8 +280,8 @@ pub fn page_description(page: ManagedPage) -> &'static str {
             "Connect or disconnect GitHub and GitLab accounts and the YouTrack and Jira issue trackers used for repository issues and pull requests."
         }
         ManagedPage::ModelProviders => "Manage model providers and their connections.",
-        ManagedPage::GuestImage => "Inspect the guest image that agent microVMs boot from.",
-        ManagedPage::UserLayers => "Manage the user layers added to the guest image.",
+        ManagedPage::GuestImage => super::GUEST_IMAGE_EXPLANATION,
+        ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,
         ManagedPage::EngineRemotes => {
             "Inspect remotes, fetch and push, and review deployment approvals."
         }

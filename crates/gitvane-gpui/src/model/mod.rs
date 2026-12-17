@@ -4,6 +4,7 @@ mod agent_environment;
 mod agent_map;
 mod agent_metrics;
 mod agent_runs;
+mod agent_setup;
 mod agent_task_draft;
 mod blame;
 mod branch_contains;
@@ -178,6 +179,7 @@ pub use agent_runs::{
     DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
     run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
 };
+pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,

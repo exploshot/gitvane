@@ -62,11 +62,12 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::{
-    AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
-    FeedbackView, LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged,
-    PlanStackRequested, ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested,
-    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
-    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
+    AgentsView, DashboardEvent, DashboardView, FeedbackView, LocalPullRequestRequested,
+    MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged,
+    PullRequestPanel, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
+    ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
+    StatusFooter,
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
@@ -628,9 +629,20 @@ impl AppShell {
             this.provider_accounts_changed(cx)
         })
         .detach();
+        cx.subscribe(&settings, |this, _, _: &AgentSetupRequested, cx| {
+            if let Some(agents) = this.agents.clone() {
+                agents.update(cx, |agents, cx| agents.open_setup(cx));
+            }
+            this.select_page(ShellPage::Agents, cx);
+        })
+        .detach();
         cx.subscribe(&settings, |this, _, _: &SettingsClosed, cx| {
             this.navigation.close_overlay();
             this.show_page(cx)
+        })
+        .detach();
+        cx.subscribe(&agents, |this, _, event: &AgentSetupSettingsRequested, cx| {
+            this.open_settings(SettingsDestination::Managed(event.0), cx)
         })
         .detach();
         self.settings = Some(settings);
@@ -697,6 +709,9 @@ impl AppShell {
         self.relink_open_repositories(cx);
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             panel.update(cx, |panel, cx| panel.provider_accounts_changed(cx));
+        }
+        if let Some(agents) = self.agents.clone() {
+            agents.update(cx, |agents, cx| agents.refresh_setup(cx));
         }
     }
 

@@ -35,9 +35,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_CLOSE_ID,
-    SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID, SETTINGS_UNAVAILABLE_SELECTOR,
-    SETTINGS_VIEW_SELECTOR, settings_scope_id,
+    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_AGENT_SETUP_ID,
+    SETTINGS_CLOSE_ID, SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID,
+    SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
@@ -136,6 +136,10 @@ impl EventEmitter<SettingsApplied> for SettingsView {}
 pub struct ProviderAccountsChanged;
 
 impl EventEmitter<ProviderAccountsChanged> for SettingsView {}
+
+pub struct AgentSetupRequested;
+
+impl EventEmitter<AgentSetupRequested> for SettingsView {}
 
 pub struct SettingsClosed;
 
@@ -1432,10 +1436,15 @@ impl SettingsView {
             return None;
         }
         self.agent_status.as_ref().map(|status| {
+            let reopen = secondary_button(
+                SETTINGS_AGENT_SETUP_ID,
+                copy::AGENT_SETUP_REOPEN,
+                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AgentSetupRequested)),
+            );
             settings_group(
                 copy::SETTINGS_GROUP_AGENT_STATUS,
                 None,
-                None,
+                Some(reopen.into_any_element()),
                 Self::managed_rows(
                     &agent_status_rows(status),
                     &[],

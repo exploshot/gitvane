@@ -608,6 +608,33 @@ fn recoverable_guest_refusal(error: Error) -> Result<MicroVmRefusal> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentSetupGap {
+    ModelProvider,
+    GuestImage,
+    AgentLayer,
+}
+
+pub fn agent_setup_gaps(
+    registry: &AccountRegistry,
+    status: &AgentSettingsStatus,
+) -> Vec<AgentSetupGap> {
+    let provider = registry.accounts().iter().any(|account| {
+        account.enabled
+            && matches!(account.tool, AccountToolKind::ClaudeCode | AccountToolKind::Codex)
+    });
+    let guest = status.effective_backend == Some(IsolationClass::MicroVm);
+    let agent = status.codex_installed == Some(true) || status.claude_code_installed == Some(true);
+    [
+        (!provider).then_some(AgentSetupGap::ModelProvider),
+        (!guest).then_some(AgentSetupGap::GuestImage),
+        (guest && !agent).then_some(AgentSetupGap::AgentLayer),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 fn host_isolation_fallback() -> Option<IsolationClass> {
     cfg!(any(target_os = "macos", target_os = "linux")).then_some(IsolationClass::OsSandbox)
 }

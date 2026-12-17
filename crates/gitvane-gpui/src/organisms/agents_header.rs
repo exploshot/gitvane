@@ -8,7 +8,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_MODE_FLOWS_ID, AGENT_MODE_MAP_ID, AGENT_MODE_METRICS_ID, AGENT_MODE_RUNS_ID,
-    AGENT_RUNS_NEW_ID,
+    AGENT_RUNS_NEW_ID, AGENT_SETUP_REOPEN_ID,
 };
 use crate::model::{AgentRunAction, AgentRunsModel, AgentsMode};
 use crate::molecules::selectable_tab;
@@ -41,6 +41,14 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
         .child(meta_text(copy::agent_runs_active_count(model.active_count())))
         .children(model.usage_text().map(meta_text))
         .child(div().flex_1())
+        .children((mode == AgentsMode::Runs).then(|| {
+            button(
+                ButtonKind::Ghost,
+                AGENT_SETUP_REOPEN_ID,
+                copy::AGENT_SETUP_REOPEN,
+                press_if(true, action_click(on_action, AgentRunAction::OpenSetup)),
+            )
+        }))
         .children((mode == AgentsMode::Runs).then(|| {
             button(
                 ButtonKind::Primary,

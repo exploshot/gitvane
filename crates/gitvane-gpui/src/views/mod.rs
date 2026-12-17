@@ -14,7 +14,7 @@ mod scoped_view;
 mod settings;
 mod status_footer;
 
-pub use agents::AgentsView;
+pub use agents::{AgentSetupSettingsRequested, AgentsView};
 pub use app_shell::AppShell;
 pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};
@@ -36,5 +36,7 @@ pub use pull_requests::{
 };
 pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};
-pub use settings::{ProviderAccountsChanged, SettingsApplied, SettingsClosed, SettingsView};
+pub use settings::{
+    AgentSetupRequested, ProviderAccountsChanged, SettingsApplied, SettingsClosed, SettingsView,
+};
 pub use status_footer::StatusFooter;

@@ -3,7 +3,7 @@ use shared_types::user_guest_layer::UserLayerBuildRequest;
 use std::sync::Arc;
 
 #[tokio::test]
-async fn missing_builder_pin_refuses_core_build_before_starting_a_vm() {
+async fn unfetchable_builder_layer_refuses_core_build_before_starting_a_vm() {
     let root = tempfile::tempdir().expect("root");
     let request = UserLayerBuildRequest {
         name: "tools".to_owned(),
@@ -21,7 +21,7 @@ async fn missing_builder_pin_refuses_core_build_before_starting_a_vm() {
         result,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestLayerUnavailable,
+            reason: MicroVmRefusal::GuestLayerFetchFailed(_),
         })
     ));
 }

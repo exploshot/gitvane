@@ -158,6 +158,7 @@ pub enum MicroVmRefusal {
     InvalidSessionId,
     InvalidGuestDigest,
     GuestLayerUnavailable,
+    GuestLayerFetchFailed(GuestFetchFailure),
     MissingGuestImage,
     RunnerUnavailable,
     MissingLaunchProfile,
@@ -228,6 +229,44 @@ pub enum GuestTaskReadField {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum GuestFetchFailure {
+    ClientUnavailable,
+    Unreachable,
+    TokenRefused { status: u16 },
+    ManifestRefused { status: u16 },
+    BlobRefused { status: u16 },
+    ResponseMalformed,
+    StagingWrite,
+    Truncated,
+}
+
+impl fmt::Display for GuestFetchFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ClientUnavailable => formatter.write_str("HTTPS client could not be created"),
+            Self::Unreachable => formatter.write_str(
+                "registry unreachable, check network, proxy and firewall access to ghcr.io",
+            ),
+            Self::TokenRefused { status } => {
+                write!(formatter, "registry refused the access token request with HTTP {status}")
+            }
+            Self::ManifestRefused { status } => {
+                write!(formatter, "registry refused the image manifest with HTTP {status}")
+            }
+            Self::BlobRefused { status } => {
+                write!(formatter, "registry refused the layer download with HTTP {status}")
+            }
+            Self::ResponseMalformed => formatter.write_str("registry response malformed"),
+            Self::StagingWrite => formatter.write_str(
+                "download could not be written to the cache, check free disk space and permissions",
+            ),
+            Self::Truncated => formatter.write_str("download ended before the expected size"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GuestImageProbeFailure {
     PermissionDenied,
     NotADirectory,
@@ -275,6 +314,9 @@ impl fmt::Display for MicroVmRefusal {
             Self::InvalidSessionId => formatter.write_str("invalid session ID"),
             Self::InvalidGuestDigest => formatter.write_str("invalid guest digest"),
             Self::GuestLayerUnavailable => formatter.write_str("guest layer unavailable"),
+            Self::GuestLayerFetchFailed(failure) => {
+                write!(formatter, "guest layer fetch failed: {failure}")
+            }
             Self::MissingGuestImage => formatter.write_str("guest image unavailable"),
             Self::RunnerUnavailable => formatter.write_str("microVM runner unavailable"),
             Self::MissingLaunchProfile => formatter.write_str("agent launch profile unavailable"),

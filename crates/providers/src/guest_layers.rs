@@ -1,7 +1,7 @@
 use reqwest::{Client, ClientBuilder, StatusCode, header};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{Error, GuestFetchFailure, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::guest_artifact::{
     GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture, valid_digest,
 };
@@ -94,7 +94,7 @@ impl GuestLayerFetcher {
                 }
             }))
             .build()
-            .map_err(|_| unavailable())?;
+            .map_err(|_| fetch_failed(GuestFetchFailure::ClientUnavailable))?;
         Ok(Self { client })
     }
 
@@ -109,20 +109,23 @@ impl GuestLayerFetcher {
             String::new()
         } else {
             let token_response =
-                self.client.get(TOKEN_ENDPOINT).send().await.map_err(|_| unavailable())?;
-            if token_response.status() != StatusCode::OK
-                || token_response.content_length().is_some_and(|size| size > MAX_TOKEN_BYTES)
-            {
-                return Err(unavailable());
+                self.client.get(TOKEN_ENDPOINT).send().await.map_err(|_| registry_unreachable())?;
+            if token_response.status() != StatusCode::OK {
+                return Err(fetch_failed(GuestFetchFailure::TokenRefused {
+                    status: token_response.status().as_u16(),
+                }));
+            }
+            if token_response.content_length().is_some_and(|size| size > MAX_TOKEN_BYTES) {
+                return Err(malformed());
             }
             let token_bytes = read_response_bounded(token_response, MAX_TOKEN_BYTES).await?;
             if token_bytes.len() as u64 > MAX_TOKEN_BYTES {
-                return Err(unavailable());
+                return Err(malformed());
             }
             let token: TokenResponse =
-                serde_json::from_slice(&token_bytes).map_err(|_| unavailable())?;
+                serde_json::from_slice(&token_bytes).map_err(|_| malformed())?;
             if token.token.is_empty() || token.token.len() as u64 > MAX_TOKEN_BYTES {
-                return Err(unavailable());
+                return Err(malformed());
             }
             token.token
         };
@@ -134,11 +137,14 @@ impl GuestLayerFetcher {
         if !token.is_empty() {
             request = request.bearer_auth(&token);
         }
-        let response = request.send().await.map_err(|_| unavailable())?;
-        if response.status() != StatusCode::OK
-            || response.content_length().is_some_and(|size| size > MAX_MANIFEST_BYTES)
-        {
-            return Err(unavailable());
+        let response = request.send().await.map_err(|_| registry_unreachable())?;
+        if response.status() != StatusCode::OK {
+            return Err(fetch_failed(GuestFetchFailure::ManifestRefused {
+                status: response.status().as_u16(),
+            }));
+        }
+        if response.content_length().is_some_and(|size| size > MAX_MANIFEST_BYTES) {
+            return Err(malformed());
         }
         let bytes = read_response_bounded(response, MAX_MANIFEST_BYTES).await?;
         if bytes.len() as u64 > MAX_MANIFEST_BYTES {
@@ -205,17 +211,17 @@ impl GuestLayerFetcher {
         if offset > 0 && offset < size {
             request = request.header(header::RANGE, format!("bytes={offset}-"));
         }
-        let mut response = request.send().await.map_err(|_| unavailable())?;
+        let mut response = request.send().await.map_err(|_| registry_unreachable())?;
         let mut received = offset;
         if offset == 0 {
             if response.status() != StatusCode::OK {
-                return Err(unavailable());
+                return Err(blob_refused(response.status()));
             }
         } else {
             if response.status() != StatusCode::PARTIAL_CONTENT {
                 if response.status() != StatusCode::OK {
                     staging.discard_partial(name, &file)?;
-                    return Err(unavailable());
+                    return Err(blob_refused(response.status()));
                 }
                 staging.restart_partial(name, &mut file)?;
                 received = 0;
@@ -228,22 +234,22 @@ impl GuestLayerFetcher {
                     .and_then(|value| value.to_str().ok())
                     != Some(expected_range.as_str())
             {
-                return Err(unavailable());
+                return Err(malformed());
             }
         }
         if response.content_length().is_some_and(|length| length != size - received) {
-            return Err(unavailable());
+            return Err(malformed());
         }
-        while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+        while let Some(chunk) = response.chunk().await.map_err(|_| registry_unreachable())? {
             received = received.checked_add(chunk.len() as u64).ok_or_else(invalid)?;
             if received > size {
                 return Err(invalid());
             }
-            file.write_all(&chunk).map_err(|_| unavailable())?;
+            file.write_all(&chunk).map_err(|_| staging_write())?;
         }
-        file.sync_all().map_err(|_| unavailable())?;
+        file.sync_all().map_err(|_| staging_write())?;
         if received != size {
-            return Err(unavailable());
+            return Err(fetch_failed(GuestFetchFailure::Truncated));
         }
         complete_partial_off_runtime(staging, name, digest, size).await
     }
@@ -448,7 +454,7 @@ fn open_local_blob(path: &Path, limit: u64) -> Result<std::fs::File> {
 
 async fn read_response_bounded(mut response: reqwest::Response, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| registry_unreachable())? {
         if (bytes.len() as u64).checked_add(chunk.len() as u64).ok_or_else(invalid)? > limit {
             return Err(invalid());
         }
@@ -500,4 +506,27 @@ fn unavailable() -> Error {
         stage: MicroVmStage::Artifact,
         reason: MicroVmRefusal::GuestLayerUnavailable,
     }
+}
+
+fn fetch_failed(failure: GuestFetchFailure) -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestLayerFetchFailed(failure),
+    }
+}
+
+fn registry_unreachable() -> Error {
+    fetch_failed(GuestFetchFailure::Unreachable)
+}
+
+fn malformed() -> Error {
+    fetch_failed(GuestFetchFailure::ResponseMalformed)
+}
+
+fn staging_write() -> Error {
+    fetch_failed(GuestFetchFailure::StagingWrite)
+}
+
+fn blob_refused(status: StatusCode) -> Error {
+    fetch_failed(GuestFetchFailure::BlobRefused { status: status.as_u16() })
 }

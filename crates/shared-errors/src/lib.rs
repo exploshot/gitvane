@@ -42,7 +42,7 @@ pub use agent_tooling::{
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, HostFailureCause, HostFailureSource,
+    GuestBootEvent, GuestBootStage, GuestFetchFailure, GuestImageProbeFailure, HostFailureCause, HostFailureSource,
     HostFileType, HostMetadata, HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal,
     MicroVmSessionId, MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
 };

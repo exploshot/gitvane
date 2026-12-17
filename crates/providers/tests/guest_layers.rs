@@ -1,7 +1,7 @@
 use providers::guest_layers::{GuestLayerFetcher, MAX_BLOB_ATTEMPTS};
 use reqwest::Client;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal};
+use shared_errors::{Error, GuestFetchFailure, MicroVmRefusal};
 use std::io::Write;
 use std::time::Duration;
 
@@ -197,7 +197,12 @@ async fn ignored_or_rejected_range_resets_partial() {
         } else {
             assert!(matches!(
                 result,
-                Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+                Err(Error::MicroVmRefused {
+                    reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::BlobRefused {
+                        status: 416
+                    }),
+                    ..
+                })
             ));
             assert!(!staging.path().join("layer.part").exists());
         }
@@ -253,7 +258,12 @@ async fn registry_blob_redirect_is_refused_before_target_request() {
         .await;
     assert!(matches!(
         result,
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::BlobRefused {
+                status: 302
+            }),
+            ..
+        })
     ));
     assert_eq!(server.join().expect("source server"), 1);
     assert!(matches!(

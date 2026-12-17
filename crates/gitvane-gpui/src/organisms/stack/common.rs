@@ -1,10 +1,14 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px};
 
-use super::StackHandler;
-use crate::atoms::{ButtonKind, ClickHandler, badge, button, section_title, status_dot};
-use crate::model::{StackChip, StackEntry};
-use crate::molecules::action_row;
+use std::rc::Rc;
+
+use super::{StackCards, StackHandler};
+use crate::atoms::{ButtonKind, ClickHandler, badge, button, meta_text, section_title, status_dot};
+use crate::model::{PullRequestRowView, StackChip, StackEntry};
+use crate::molecules::{
+    PullRequestBadgeHandlers, action_row, keyed_hover, pull_request_badge_trigger,
+};
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
 use gpui_base::v_flex;
@@ -23,10 +27,27 @@ pub fn status_word(chip: &StackChip) -> Div {
         .child(div().min_w_0().truncate().child(SharedString::from(chip.label.clone())))
 }
 
+pub fn ci_word(chip: &StackChip) -> Div {
+    match chip.empty {
+        true => div().child(meta_text(chip.label.clone())),
+        false => status_word(chip),
+    }
+}
+
+pub fn pull_request_trigger(row: &PullRequestRowView, cards: &StackCards) -> Stateful<Div> {
+    pull_request_badge_trigger(
+        row,
+        PullRequestBadgeHandlers {
+            on_hover: keyed_hover(&cards.on_hover, &row.key),
+            on_dismiss: Rc::clone(&cards.on_dismiss),
+        },
+    )
+}
+
 pub fn kind_button(
     kind: ButtonKind,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     button(kind, id, label, on_click).debug_selector(move || id.to_owned())

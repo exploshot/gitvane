@@ -2,11 +2,11 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use gpui_component::scroll::Scrollable;
 
-use super::StackHandler;
-use super::common::{entry_rows, stack_button};
+use super::common::{ci_word, entry_rows, pull_request_trigger, stack_button, status_word};
+use super::{StackCards, StackHandler};
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, IconSize, ScrollRegion, action_click, caps_title,
-    count_badge, icon_button, icon_sized, muted_text, press,
+    count_badge, icon_button, icon_sized, meta_text, muted_text, press,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -15,7 +15,7 @@ use crate::element_ids::{
     stack_row_id,
 };
 use crate::model::{StackAction, StackCard, StackSections};
-use crate::molecules::{RailRowView, flow_rail_row};
+use crate::molecules::{RailRowView, flow_rail_row, flow_rail_row_with_footer};
 use crate::theme;
 
 fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
@@ -55,7 +55,12 @@ fn draft_row(on_action: &StackHandler) -> Stateful<Div> {
     )
 }
 
-fn rail_list(sections: &StackSections, draft: bool, on_action: &StackHandler) -> Scrollable<Div> {
+fn rail_list(
+    sections: &StackSections,
+    draft: bool,
+    cards: &StackCards,
+    on_action: &StackHandler,
+) -> Scrollable<Div> {
     div()
         .flex()
         .flex_col()
@@ -68,29 +73,46 @@ fn rail_list(sections: &StackSections, draft: bool, on_action: &StackHandler) ->
                 .stacks
                 .iter()
                 .enumerate()
-                .map(|(index, card)| stack_row(index, card, on_action)),
+                .map(|(index, card)| stack_row(index, card, cards, on_action)),
         )
 }
 
-fn stack_row(index: usize, card: &StackCard, on_action: &StackHandler) -> Stateful<Div> {
-    let tone = match &card.status {
-        Some(status) => status.tone,
-        None => BadgeTone::Neutral,
-    };
-    flow_rail_row(
+fn stack_row(
+    index: usize,
+    card: &StackCard,
+    cards: &StackCards,
+    on_action: &StackHandler,
+) -> Stateful<Div> {
+    let shown = card.pull_requests.iter().take(theme::STACK_RAIL_BADGE_LIMIT);
+    let rest = card.pull_requests.len().saturating_sub(theme::STACK_RAIL_BADGE_LIMIT);
+    let footer = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .children(card.sync.as_ref().map(status_word))
+        .children(shown.map(|row| pull_request_trigger(row, cards)))
+        .children((rest > 0).then(|| meta_text(copy::stack_more_pull_requests(rest))))
+        .children(card.ci.as_ref().map(ci_word));
+    flow_rail_row_with_footer(
         RailRowView {
             selector: stack_row_id(index).into(),
             label: SharedString::from(card.name.clone()),
-            meta: card.status.as_ref().map(|status| SharedString::from(status.label.clone())),
-            detail: Some(SharedString::from(card.detail.clone())),
+            meta: Some(SharedString::from(card.detail.clone())),
+            detail: None,
             selected: card.selected,
         },
-        icon_sized(IconName::Layers, IconSize::Row, tone.color()),
+        icon_sized(IconName::Layers, IconSize::Row, BadgeTone::Neutral.color()),
+        Some(footer),
         action_click(on_action, card.action),
     )
 }
 
-pub fn stack_rail(sections: &StackSections, draft: bool, on_action: &StackHandler) -> Div {
+pub fn stack_rail(
+    sections: &StackSections,
+    draft: bool,
+    cards: &StackCards,
+    on_action: &StackHandler,
+) -> Div {
     div()
         .debug_selector(|| STACK_RAIL_SELECTOR.to_owned())
         .flex()
@@ -125,7 +147,7 @@ pub fn stack_rail(sections: &StackSections, draft: bool, on_action: &StackHandle
             stack_recovery_action_id,
             on_action,
         ))
-        .child(rail_list(sections, draft, on_action))
+        .child(rail_list(sections, draft, cards, on_action))
         .children((!sections.stacks.is_empty()).then(|| rail_buttons(sections, on_action)))
         .child(muted_text(rail_footer(sections)))
 }

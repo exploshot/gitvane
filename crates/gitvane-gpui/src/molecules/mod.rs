@@ -80,8 +80,11 @@ mod pr_query_box;
 mod preview_runtime_hovercard;
 mod profile_writer_badge;
 mod pull_request_action_bar;
+mod pull_request_badge;
+mod pull_request_hovercard;
 mod pull_request_people;
 mod pull_request_row;
+mod pull_request_summary;
 mod query_hint;
 mod radio_row;
 mod rebase_step_row;
@@ -174,7 +177,7 @@ pub use filter_row::filter_tabs;
 pub use find_bar::{FindBarHandlers, FindKey, find_bar, find_key};
 pub use flow_node_card::{FlowNodeCard, flow_node_card};
 pub use flow_port_chip::{FlowPortChip, flow_port_chip};
-pub use flow_rail_row::{RailRowView, flow_rail_row};
+pub use flow_rail_row::{RailRowView, flow_rail_row, flow_rail_row_with_footer};
 pub use flow_run_row::{flow_run_header, flow_run_row};
 pub use flow_stepper_row::flow_stepper_row;
 pub use graph_column_header::{
@@ -230,8 +233,13 @@ pub use pr_query_box::{QueryBoxActions, QueryBoxProps, adornment_element, pr_que
 pub use preview_runtime_hovercard::preview_runtime_hovercard;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
+pub use pull_request_badge::{
+    PullRequestBadgeHandlers, pull_request_badge, pull_request_badge_trigger,
+};
+pub use pull_request_hovercard::pull_request_hovercard;
 pub use pull_request_people::{assignee_stack, label_badges, reviewer_stack};
 pub use pull_request_row::{PullRequestRowOptions, author_chip, ci_status, pull_request_row};
+pub use pull_request_summary::pull_request_summary;
 pub use radio_row::{disabled_radio_row, radio_row};
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,

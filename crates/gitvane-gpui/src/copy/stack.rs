@@ -37,7 +37,6 @@ pub const STACK_PREVIEW_TITLE: &str = "Restack preview";
 
 pub const STACK_ACTION_PREVIEW: &str = "Preview restack";
 pub const STACK_ACTION_APPLY: &str = "Apply restack";
-pub const STACK_ACTION_PREVIEW_SUBMISSION: &str = "Preview submission";
 pub const STACK_ACTION_CHECK_UPSTREAM: &str = "Check upstream merges";
 pub const STACK_ACTION_SUBMIT_SUBTREE: &str = "Preview subtree submission";
 pub const STACK_ACTION_SUBMIT: &str = "Submit";
@@ -112,6 +111,7 @@ pub const STACK_ACTION_REVIEW_MERGE: &str = "Review upstream merge";
 pub const STACK_ACTION_ADOPT_TIP: &str = "Adopt tip";
 pub const STACK_ACTION_OPEN_DIFF: &str = "Diff";
 pub const STACK_ACTION_OPEN_PR: &str = "Open PR";
+pub const STACK_ACTION_PREVIEW_SUBMISSION: &str = "Preview submit";
 pub const STACK_ACTION_COPY_NAME: &str = "Copy name";
 pub const STACK_NO_PR: &str = "No pull request";
 pub const STACK_NO_PULL_REQUEST_YET: &str = "No pull request yet";
@@ -119,8 +119,6 @@ pub const STACK_CI_NONE: &str = "No checks";
 pub const STACK_CI_PENDING: &str = "Queued";
 pub const STACK_CI_UNKNOWN: &str = "Unknown";
 pub const STACK_YOU_ARE_HERE: &str = "You are here";
-pub const STACK_MERGE_ORDER_TITLE: &str = "Merge order";
-pub const STACK_ORDER_SELECTED: &str = "Selected";
 pub const STACK_PR_UNAVAILABLE: &str = "PR unavailable";
 pub const STACK_ACTION_RENAME: &str = "Rename stack";
 pub const STACK_ACTION_CREATE: &str = "Create stack";
@@ -341,6 +339,36 @@ pub fn stack_upstream_merged(upstream: &str, child: &str, parent: &str) -> Strin
     format!("{upstream} merged upstream: reparent {child} off {parent}")
 }
 
+pub fn stack_restack_layers(count: usize) -> String {
+    match count {
+        1 => "Restack 1 layer".to_owned(),
+        _ => format!("Restack {count} layers"),
+    }
+}
+
+pub fn stack_restack_alert(count: usize) -> String {
+    match count {
+        1 => "Needs restack. 1 layer is behind its parent. A restore point is saved first."
+            .to_owned(),
+        _ => format!(
+            "Needs restack. {count} layers are behind their parent. A restore point is saved first."
+        ),
+    }
+}
+
+pub fn stack_ci_count(passed: i64, failed: i64, pending: i64) -> String {
+    let total = passed + failed + pending;
+    match (failed, pending) {
+        (0, 0) => format!("{passed}/{total} passed"),
+        (failed, 0) => format!("{failed}/{total} failed"),
+        _ => format!("{}/{total} running", passed + failed),
+    }
+}
+
+pub fn stack_more_pull_requests(count: usize) -> String {
+    format!("+{count}")
+}
+
 pub fn stack_layers_on(count: usize, trunk: &str) -> String {
     match count {
         1 => format!("1 layer on {trunk}"),
@@ -378,10 +406,6 @@ pub fn stack_pull_request_line(number: u64) -> String {
 
 pub fn stack_ahead_behind_compact(ahead: u32, behind: u32) -> String {
     format!("+{ahead} / \u{2212}{behind}")
-}
-
-pub fn stack_layer_position(position: usize, total: usize) -> String {
-    format!("Layer {position} of {total}")
 }
 
 pub fn stack_operation_chip(kind: &str, state: &str) -> String {
@@ -455,11 +479,8 @@ pub fn stack_membership_detail(keep: &str, existing: &str, imported: &str) -> St
     format!("{keep} (existing: {existing}, imported: {imported})")
 }
 
-pub fn stack_remote_detail(count: usize, authors: &str) -> String {
-    match authors.is_empty() {
-        true => format!("Remote only: {count} open pull requests"),
-        false => format!("Remote only: {count} open pull requests by {authors}"),
-    }
+pub fn stack_remote_detail(count: usize) -> String {
+    format!("Remote only: {count} open pull requests")
 }
 
 pub fn stack_candidate_overlap(names: &str) -> String {
@@ -469,13 +490,15 @@ pub fn stack_candidate_overlap(names: &str) -> String {
 pub const STACK_DETAIL_SEPARATOR: &str = " · ";
 
 pub const STACK_BRANCH_SINGULAR: &str = "1 branch";
-pub const STACK_MODE_NATIVE: &str = "Native";
+pub const STACK_MODE_NATIVE: &str = "Layers";
 pub const STACK_MODE_TREE: &str = "Tree";
 pub const STACK_MODE_OVERVIEW: &str = "Overview";
 pub const STACK_PROVENANCE_NATIVE: &str = "Native";
 pub const STACK_PROVENANCE_IMPORTED: &str = "Imported";
-pub const STACK_SHAPE_LINEAR: &str = "Linear";
-pub const STACK_SHAPE_TREE: &str = "Tree";
+pub const STACK_SYNC_BEHIND_MAIN: &str = "Behind main";
+pub const STACK_ACTION_SUBMIT_STACK: &str = "Submit stack";
+pub const STACK_ACTION_SUBMIT_MORE: &str = "Submit\u{2026}";
+pub const STACK_MENU_TOOLTIP: &str = "More stack actions";
 pub const STACK_NEVER_REFRESHED: &str = "Waiting for first refresh";
 pub const STACK_COLUMN_LANE: &str = "Graph";
 pub const STACK_COLUMN_NUMBER: &str = "#";

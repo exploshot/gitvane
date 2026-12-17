@@ -137,5 +137,48 @@ class DeskLeaseExec(unittest.TestCase):
         self.assertEqual(popen.call_args.kwargs['env'][gate.LEASE_ACTIVE_VARIABLE], '1')
 
 
+class LeasedGateLock(unittest.TestCase):
+    ENGINE = 'docker-container://dagger-engine'
+    HOST = 'ssh://runner.example'
+
+    def lock(self, engine_id='', slot=''):
+        with tempfile.TemporaryDirectory() as tree:
+            common = Path(tree).resolve()
+            result = mock.Mock(stdout=f'{common}\n')
+            with mock.patch.object(gate, 'probe_command', return_value=result):
+                return gate.gate_lock(self.ENGINE, self.HOST, slot, engine_id).name
+
+    def test_leases_on_one_engine_get_distinct_locks_per_slot(self):
+        self.assertNotEqual(self.lock('macbook', '0'), self.lock('macbook', '1'))
+        self.assertEqual(self.lock('macbook', '3'), self.lock('macbook', '3'))
+
+    def test_slot_zero_is_not_empty(self):
+        self.assertNotEqual(self.lock('macbook', '0'), self.lock('macbook', ''))
+
+    def test_same_slot_on_other_engines_gets_distinct_locks(self):
+        self.assertNotEqual(self.lock('macbook', '0'), self.lock('other', '0'))
+
+    def test_lease_without_slot_is_unchanged(self):
+        self.assertEqual(self.lock('macbook', ''), self.lock('', ''))
+
+    def test_slot_without_engine_id_is_unchanged(self):
+        self.assertEqual(self.lock('', 'a'), self.lock('', 'a'))
+        self.assertNotEqual(self.lock('', 'a'), self.lock('', 'b'))
+
+    def test_integer_slots_pass_the_cache_slot_validator(self):
+        for slot in ('0', '3', '1023'):
+            self.assertEqual(gate.cache_slot(slot), slot)
+
+    def test_gate_state_passes_the_environment_engine_id(self):
+        args = gate.argparse.Namespace(engine=self.ENGINE, docker_host=self.HOST, cache_slot='2',
+                                       lease=False, silence_seconds=5, space_mark='@SP@',
+                                       action='gate-state')
+        with mock.patch.dict(os.environ, {gate.LEASE_ENGINE_ID_VARIABLE: 'macbook'}), \
+                mock.patch.object(gate, 'gate_lock', return_value=Path('/x')) as lock, \
+                mock.patch('builtins.print'):
+            self.assertEqual(gate.gate_state(args), 0)
+        lock.assert_called_once_with(self.ENGINE, self.HOST, '2', 'macbook')
+
+
 if __name__ == '__main__':
     unittest.main()

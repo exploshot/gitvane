@@ -49,7 +49,7 @@ jobs:
       - name: Join tailnet
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ matrix.shard }}-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}"
 
       - name: Load Dagger Cloud token
         uses: 1password/load-secrets-action@2ebe1bc766ed99dcfc292ae0308a9492144563c8

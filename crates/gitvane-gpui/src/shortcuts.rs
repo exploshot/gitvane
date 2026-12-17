@@ -537,7 +537,7 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
         review::<ReviewToggleTree>(
             REVIEW_TOGGLE_TREE_ID,
             copy::SHORTCUT_REVIEW_TOGGLE_TREE_LABEL,
-            plain("e"),
+            plain("i"),
         )
         .outside_text(),
         review::<ReviewMarkRead>(

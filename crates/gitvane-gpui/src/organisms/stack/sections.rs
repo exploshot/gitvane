@@ -1,7 +1,8 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
-use super::StackHandler;
+use super::common::pull_request_trigger;
+use super::{StackCards, StackHandler};
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, IconSize, action_click, badge, button, icon_sized,
     lane_canvas, muted_text, press, pressable, section_title, soft_badge, text_action,
@@ -38,7 +39,12 @@ fn candidate_chain(index: usize, branches: &[String]) -> Div {
     ))
 }
 
-fn candidate_card(index: usize, row: &StackCandidateRow, on_action: &StackHandler) -> Div {
+fn candidate_card(
+    index: usize,
+    row: &StackCandidateRow,
+    cards: &StackCards,
+    on_action: &StackHandler,
+) -> Div {
     let palette = theme::palette();
     v_flex()
         .debug_selector({
@@ -63,11 +69,13 @@ fn candidate_card(index: usize, row: &StackCandidateRow, on_action: &StackHandle
                 .items_center()
                 .gap(px(theme::SPACE_8_PX))
                 .children(row.author.clone().map(muted_text))
-                .children(
-                    row.numbers
-                        .iter()
-                        .map(|number| soft_badge(copy::pr_number(*number), BadgeTone::Neutral)),
-                )
+                .children(row.numbers.iter().map(|entry| {
+                    match &entry.linked {
+                        Some(linked) => pull_request_trigger(linked, cards).into_any_element(),
+                        None => soft_badge(copy::pr_number(entry.number), BadgeTone::Neutral)
+                            .into_any_element(),
+                    }
+                }))
                 .children((!row.detail.is_empty()).then(|| muted_text(row.detail.clone()))),
         )
         .child(div().flex().flex_wrap().gap(px(theme::SPACE_8_PX)).children(
@@ -90,6 +98,7 @@ pub fn candidate_section(
     rows: &[StackCandidateRow],
     total: usize,
     overflow: Option<&str>,
+    cards: &StackCards,
     on_action: &StackHandler,
 ) -> Option<Div> {
     if rows.is_empty() {
@@ -100,7 +109,9 @@ pub fn candidate_section(
             .gap_2()
             .child(section_caption(copy::STACK_CANDIDATES, Some(total)))
             .children(
-                rows.iter().enumerate().map(|(index, row)| candidate_card(index, row, on_action)),
+                rows.iter()
+                    .enumerate()
+                    .map(|(index, row)| candidate_card(index, row, cards, on_action)),
             )
             .children(overflow.map(|label| {
                 text_action(

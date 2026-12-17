@@ -221,7 +221,7 @@ pub fn pr_badge_label(number: u64, title: &str) -> String {
     format!("Pull request #{number}: {title}")
 }
 
-pub fn pr_number(number: u64) -> String {
+pub fn pr_number(number: impl std::fmt::Display) -> String {
     format!("#{number}")
 }
 

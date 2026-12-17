@@ -54,6 +54,7 @@ impl RepositoryView {
                 self.load_stacks(wanted, cx);
             }
             StackAction::Select(index) => {
+                self.stack_pr_card.dismiss();
                 let selection = self.stack.selection_for(index);
                 let current = self.stack.selected_id();
                 let reselected =
@@ -66,6 +67,7 @@ impl RepositoryView {
                 }
             }
             StackAction::SelectUpstreamStack => {
+                self.stack_pr_card.dismiss();
                 let selection = self.stack.upstream_stack_id();
                 self.select_stack(selection, cx);
             }

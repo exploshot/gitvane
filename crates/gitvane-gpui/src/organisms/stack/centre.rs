@@ -301,6 +301,7 @@ pub fn centre_column(
             &sections.candidates,
             sections.candidate_total,
             sections.candidate_overflow.as_deref(),
+            cards,
             on_action,
         ))
         .children(entry_section(

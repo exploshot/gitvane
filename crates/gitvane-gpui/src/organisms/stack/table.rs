@@ -99,11 +99,11 @@ fn pull_request_cell(
     on_action: &StackHandler,
 ) -> Div {
     let cell = div().flex().items_center();
-    match (&row.linked, row.open_pull_request) {
+    match (&row.linked, row.preview_submission) {
         (Some(linked), _) => cell.child(pull_request_trigger(linked, cards)),
         (None, Some(action)) => cell.child(text_action(
             stack_open_pr_id(index),
-            copy::STACK_ACTION_OPEN_PR,
+            copy::STACK_ACTION_PREVIEW_SUBMISSION,
             press(action_click(on_action, action)),
         )),
         (None, _) => cell.child(pill(&row.pull_request)),

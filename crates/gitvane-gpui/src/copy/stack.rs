@@ -111,6 +111,7 @@ pub const STACK_ACTION_REVIEW_MERGE: &str = "Review upstream merge";
 pub const STACK_ACTION_ADOPT_TIP: &str = "Adopt tip";
 pub const STACK_ACTION_OPEN_DIFF: &str = "Diff";
 pub const STACK_ACTION_OPEN_PR: &str = "Open PR";
+pub const STACK_ACTION_PREVIEW_SUBMISSION: &str = "Preview submit";
 pub const STACK_ACTION_COPY_NAME: &str = "Copy name";
 pub const STACK_NO_PR: &str = "No pull request";
 pub const STACK_NO_PULL_REQUEST_YET: &str = "No pull request yet";

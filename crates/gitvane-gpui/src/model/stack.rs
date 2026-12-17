@@ -280,10 +280,16 @@ pub struct StackEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackCandidateNumber {
+    pub number: i32,
+    pub linked: Option<PullRequestRowView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackCandidateRow {
     pub title: Option<String>,
     pub author: Option<String>,
-    pub numbers: Vec<u64>,
+    pub numbers: Vec<StackCandidateNumber>,
     pub branches: Vec<String>,
     pub detail: String,
     pub actions: Vec<(StackAction, &'static str)>,
@@ -362,7 +368,7 @@ pub struct StackTableRow {
     pub here: bool,
     pub pull_request: StackChip,
     pub linked: Option<PullRequestRowView>,
-    pub open_pull_request: Option<StackAction>,
+    pub preview_submission: Option<StackAction>,
     pub ci: StackChip,
     pub sync: StackChip,
     pub focused: bool,
@@ -623,7 +629,11 @@ pub fn remote_stack_notice(gap: &RemoteStackGap) -> RemoteStackNotice {
     RemoteStackNotice { code, detail }
 }
 
-fn remote_candidate_row(index: usize, stack: &RemoteStack) -> StackCandidateRow {
+fn remote_candidate_row(
+    index: usize,
+    stack: &RemoteStack,
+    pull_requests: &[PullRequestRowView],
+) -> StackCandidateRow {
     let branches = std::iter::once(stack.trunk_branch.as_str())
         .chain(stack.branches.iter().map(|branch| branch.branch_name.as_str()))
         .map(str::to_owned)
@@ -637,7 +647,13 @@ fn remote_candidate_row(index: usize, stack: &RemoteStack) -> StackCandidateRow 
         numbers: stack
             .branches
             .iter()
-            .filter_map(|branch| u64::try_from(branch.number).ok())
+            .map(|branch| StackCandidateNumber {
+                number: branch.number,
+                linked: pull_requests
+                    .iter()
+                    .find(|row| i64::try_from(row.number) == Ok(i64::from(branch.number)))
+                    .cloned(),
+            })
             .collect(),
         branches,
         detail: copy::stack_remote_detail(stack.branches.len()),
@@ -2003,6 +2019,7 @@ impl StackModel {
         self.expanded_restores.clear();
         self.all_restores = false;
         self.all_candidates = false;
+        self.menu_open = false;
         self.preview = None;
         self.pending = None;
         self.imports_detected = false;
@@ -2570,6 +2587,7 @@ impl StackModel {
         let selected = paused.and_then(|operation| {
             selected_pause(operation, self.pause_choice.as_ref()).map(|pause| (operation, pause))
         });
+        let candidate_total = data.listing.candidates.len() + data.remote.stacks.len();
         let mut sections = StackSections {
             stacks: self.stack_entries(data, pull_requests),
             operations: all_operations(data)
@@ -2625,12 +2643,12 @@ impl StackModel {
                         .stacks
                         .iter()
                         .enumerate()
-                        .map(|(index, stack)| remote_candidate_row(index, stack)),
+                        .map(|(index, stack)| remote_candidate_row(index, stack, pull_requests)),
                 )
                 .take(if self.all_candidates { usize::MAX } else { CANDIDATE_VISIBLE_LIMIT })
                 .collect(),
-            candidate_total: data.listing.candidates.len() + data.remote.stacks.len(),
-            candidate_overflow: self.candidate_overflow(data),
+            candidate_total,
+            candidate_overflow: self.candidate_overflow(candidate_total),
             rejected: data
                 .listing
                 .rejected
@@ -2757,8 +2775,10 @@ impl StackModel {
                     here: summary.is_some_and(|summary| summary.checked_out),
                     pull_request: pull_request_pill(node, summary),
                     linked: linked.cloned(),
-                    open_pull_request: (linked.is_none() && node.provider_binding.is_none())
-                        .then_some(StackAction::PreviewSubmission),
+                    preview_submission: (!pull_requests.is_empty()
+                        && linked.is_none()
+                        && node.provider_binding.is_none())
+                    .then_some(StackAction::PreviewSubmission),
                     ci: match linked.and_then(linked_ci) {
                         Some(linked_chip) => linked_chip,
                         None => ci_cell(summary),
@@ -3030,8 +3050,7 @@ impl StackModel {
         if self.all_restores { data.restore_points.len() } else { RESTORE_POINT_VISIBLE_LIMIT }
     }
 
-    fn candidate_overflow(&self, data: &StackPanelData) -> Option<String> {
-        let total = data.listing.candidates.len() + data.remote.stacks.len();
+    fn candidate_overflow(&self, total: usize) -> Option<String> {
         (total > CANDIDATE_VISIBLE_LIMIT).then(|| match self.all_candidates {
             true => copy::SHOW_FEWER.to_owned(),
             false => copy::show_all(total),

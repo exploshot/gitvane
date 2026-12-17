@@ -284,6 +284,7 @@ impl Render for ListHost {
             now_seconds: NOW,
             offline: &self.offline,
             branches: Vec::new(),
+            collapsed_stacks: self.model.collapsed_stacks(),
         };
         let handler: RepositoryPullRequestsHandler = Rc::new(|_, _| {});
         let panel = repository_pull_requests_panel(&view, div(), &handler);

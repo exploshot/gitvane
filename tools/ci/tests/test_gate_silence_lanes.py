@@ -56,7 +56,7 @@ class GateSilenceLaneTests(unittest.TestCase):
         }
         self.assertGreaterEqual(len(dagger_targets), MIN_DAGGER_TARGETS)
         guarded = set(source.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split())
-        self.assertEqual(len(guarded), 49)
+        self.assertEqual(len(guarded), 50)
         self.assertTrue(set(dagger_targets) <= guarded)
         protected = {}
         for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN'):

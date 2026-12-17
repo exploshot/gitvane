@@ -807,7 +807,7 @@ where
         Command::Flow { command } => return Box::pin(flow::run(command, global)).await,
         Command::Checks { command } => return Box::pin(checks::run(command, global)).await,
         Command::Multiplan { command } => return Box::pin(multiplan::run(command, global)).await,
-        Command::Device { command } => return device::run(command),
+        Command::Device { command } => return device::run(command, global).await,
         Command::Account { command } => return Box::pin(account::run(command)).await,
         Command::Issue { command } => return Box::pin(issue::run(command, global)).await,
         Command::Feedback { command } => return Box::pin(feedback::run(command)).await,
@@ -973,7 +973,7 @@ async fn dispatch(
         Command::Flow { command } => Box::pin(flow::run(command, global)).await,
         Command::Checks { command } => Box::pin(checks::run(command, global)).await,
         Command::Multiplan { command } => Box::pin(multiplan::run(command, global)).await,
-        Command::Device { command } => device::run(command),
+        Command::Device { command } => device::run_on_target(command, target),
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             Box::pin(insights::run_ci(number, global)).await
         }

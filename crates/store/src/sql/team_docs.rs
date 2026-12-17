@@ -1,5 +1,5 @@
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
@@ -38,40 +38,63 @@ fn identifier(value: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn trust_device(store: &SqlStore, device: &str) -> Result<()> {
-    identifier(device)?;
-    store.durable().put(&TEAM_TRUSTED_DEVICES, &RecordKey::new().text(device), &())
+fn trusted_key(repository: &str, device: &str) -> RecordKey {
+    RecordKey::new().text(repository).text(device)
 }
 
-pub fn untrust_device(store: &SqlStore, device: &str) -> Result<bool> {
+fn trusted_device_of(key: &RecordKey) -> Result<String> {
+    key.texts()?
+        .into_iter()
+        .nth(1)
+        .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::Decode })
+}
+
+pub fn trust_device(store: &SqlStore, repository: &str, device: &str) -> Result<()> {
+    identifier(repository)?;
     identifier(device)?;
-    let key = RecordKey::new().text(device);
+    store.durable().put(&TEAM_TRUSTED_DEVICES, &trusted_key(repository, device), &())
+}
+
+pub fn untrust_device(store: &SqlStore, repository: &str, device: &str) -> Result<bool> {
+    identifier(repository)?;
+    identifier(device)?;
+    let key = trusted_key(repository, device);
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let trusted = match snapshot.get(&TEAM_TRUSTED_DEVICES, &key)? {
-            Some(record) => {
-                writes.delete_if(&TEAM_TRUSTED_DEVICES, &key, record.version)?;
-                true
-            }
-            None => false,
+        let Some(record) = snapshot.get(&TEAM_TRUSTED_DEVICES, &key)? else {
+            return Ok((writes, false));
         };
-        writes.delete_prefix(&TEAM_PEER_ADDRESSES, &key)?;
-        Ok((writes, trusted))
+        writes.delete_if(&TEAM_TRUSTED_DEVICES, &key, record.version)?;
+        let mut trusted_elsewhere = false;
+        for (other, _) in snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new())? {
+            trusted_elsewhere |= other != key && trusted_device_of(&other)? == device;
+        }
+        if !trusted_elsewhere {
+            writes.delete_prefix(&TEAM_PEER_ADDRESSES, &RecordKey::new().text(device))?;
+        }
+        Ok((writes, true))
     })
 }
 
-pub fn list_trusted_devices(store: &SqlStore) -> Result<Vec<String>> {
+pub fn list_trusted_devices(store: &SqlStore, repository: &str) -> Result<Vec<String>> {
+    identifier(repository)?;
     store
         .durable()
-        .scan(&TEAM_TRUSTED_DEVICES)?
-        .into_iter()
-        .map(|(key, _)| {
-            key.texts()?
-                .into_iter()
-                .next()
-                .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::Decode })
-        })
+        .snapshot()?
+        .scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new().text(repository))?
+        .iter()
+        .map(|(key, _)| trusted_device_of(key))
         .collect()
+}
+
+pub fn list_all_trusted_devices(store: &SqlStore) -> Result<Vec<String>> {
+    let devices = store
+        .durable()
+        .scan(&TEAM_TRUSTED_DEVICES)?
+        .iter()
+        .map(|(key, _)| trusted_device_of(key))
+        .collect::<Result<BTreeSet<_>>>()?;
+    Ok(devices.into_iter().collect())
 }
 
 pub fn remember_team_peer_address(store: &SqlStore, device: &str, address: &str) -> Result<()> {

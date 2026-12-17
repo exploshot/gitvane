@@ -23,6 +23,7 @@ mod repository_settings_migration;
 mod retention;
 mod snapshot;
 mod table;
+mod team_trusted_devices_migration;
 mod transfer;
 mod write_set;
 

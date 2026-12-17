@@ -263,16 +263,23 @@ impl TeamDocumentEndpoint {
     }
 }
 
-async fn admit(
+async fn admit<R: TeamDocumentReplica, P: PresenceExchange>(
     incoming: Incoming,
-    devices: impl Future<Output = Result<Vec<String>>>,
+    replica: &R,
+    presence: &P,
 ) -> Result<Connection> {
     let connection: Connection = incoming
         .accept()
         .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?
         .await
         .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?;
-    if let Err(error) = require_trusted(devices, &connection.remote_id()).await {
+    let trusted = if connection.alpn() == PRESENCE_ALPN {
+        require_trusted(std::future::ready(presence.trusted_devices()), &connection.remote_id())
+            .await
+    } else {
+        require_trusted(replica.trusted_devices(), &connection.remote_id()).await
+    };
+    if let Err(error) = trusted {
         connection.close(VarInt::from_u32(CLOSE_REFUSED), CLOSE_REASON_REFUSED);
         return Err(error);
     }
@@ -287,7 +294,7 @@ async fn answer<R: TeamDocumentReplica, P: PresenceExchange>(
     handshake: OwnedSemaphorePermit,
 ) -> Result<()> {
     let admitted =
-        tokio::time::timeout(HANDSHAKE_TIMEOUT, admit(incoming, replica.trusted_devices())).await;
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, admit(incoming, replica, presence)).await;
     drop(handshake);
     let connection = admitted.map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))??;
     let host = connection.remote_id().to_string();

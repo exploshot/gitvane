@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
 use gpui::prelude::*;
@@ -35,15 +35,16 @@ use crate::instrumentation::{
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::RepositoryPullRequestsAction;
+use crate::model::times::epoch_seconds;
 use crate::model::{
-    CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard, ComposerSurface,
-    ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout,
-    DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
-    RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode,
-    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
-    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
+    BlameModel, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard,
+    ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
+    DiffLayout, DraftComposer, DraftRecoveryAction, InspectionEffect, LineAnchor, LineRange,
+    MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
+    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
+    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
+    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
+    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
     canvas_centre, failure_detail, files_failure_reportable, is_browsable, node_file,
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
     split_status_diagnostics, thread_slot,
@@ -52,17 +53,18 @@ use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
 };
 use crate::molecules::{
-    CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent, draft_editor,
-    hovercard_host, keyed_hover, preview_runtime_hovercard,
+    CardReview, DraftEditor, DraftEditorExtra, GapAction, IssueHover, ThreadAction, ThreadIntent,
+    draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
-    CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
-    DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas,
-    PendingEdit, PullRequestDetail, RepositoryPullRequestsHandler, RerunUi, ReviewAction,
-    ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide, ReviewSubmitDialog,
-    ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer, discard_confirmation,
-    node_canvas, pull_request_detail, pull_request_detail_loading, revert_hunk_action,
-    review_submit_dialog, review_workspace, scrim_modal, stack_modal, step_hunk,
+    BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction,
+    ComposerBuilder, DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction,
+    LayoutAction, NodeCanvas, PendingEdit, PullRequestDetail, RepositoryPullRequestsHandler,
+    RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide,
+    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
+    discard_confirmation, node_canvas, pull_request_detail, pull_request_detail_loading,
+    revert_hunk_action, review_submit_dialog, review_workspace, scrim_modal, stack_modal,
+    step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
@@ -201,6 +203,8 @@ pub struct ReviewView {
     repository_watch: Option<Subscription>,
     dependencies: DependencyInsightsModel,
     dependency_card: CommitCard,
+    blame: BlameModel,
+    blame_card: CommitCard,
     files_settled: bool,
     snapshot_key: Option<PullRequestSnapshotKey>,
 }
@@ -279,6 +283,8 @@ impl ReviewView {
             repository_watch: None,
             dependencies: DependencyInsightsModel::default(),
             dependency_card: CommitCard::default(),
+            blame: BlameModel::default(),
+            blame_card: CommitCard::default(),
             files_settled: false,
             snapshot_key: None,
         };
@@ -1849,6 +1855,8 @@ impl ReviewView {
         }
         self.dependency_card.dismiss();
         self.focus_dependency_tokens();
+        self.blame.disable();
+        self.blame_card.dismiss();
     }
 
     fn focus_dependency_tokens(&mut self) {
@@ -1909,6 +1917,43 @@ impl ReviewView {
                 cx,
             );
         }
+    }
+
+    fn toggle_blame(&mut self, cx: &mut Context<Self>) {
+        if self.blame.enabled() {
+            self.blame.disable();
+            self.blame_card.dismiss();
+            cx.notify();
+            return;
+        }
+        let (Some(path), Some(target)) =
+            (self.linked.as_ref().map(|linked| linked.path.clone()), self.model.blame_target())
+        else {
+            return;
+        };
+        let request = self.blame.begin(target);
+        let generation = request.generation;
+        let loading = self.runtime.file_blame(path, request);
+        self.spawn_tracked(copy::JOB_LOADING_BLAME, loading, cx, move |view, outcome, cx| {
+            let now = epoch_seconds(SystemTime::now());
+            if let InspectionEffect::Failed(detail) = view.blame.apply(generation, outcome, now) {
+                view.messages.update(cx, |messages, cx| {
+                    messages.push(copy::INSPECTION_FAILED, Some(detail), cx)
+                });
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn hover_blame_card(
+        &mut self,
+        sha: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        drive_hover_card(self, |view| &mut view.blame_card, sha, (entered, pointer), None, cx);
     }
 
     fn dismiss_dependency_card(&mut self) {
@@ -3240,6 +3285,18 @@ impl Render for ReviewView {
             cx,
         );
         let dependency_card = self.dependency_card_host(cx);
+        let on_blame: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_blame(cx)))
+        };
+        let on_blame_hover: IssueHover = {
+            let entity = entity.clone();
+            Rc::new(move |sha: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_blame_card(sha, entered, pointer, cx));
+            })
+        };
+        let picture_of = |_: &str| None;
+        let head = self.model.blame_target().map(|target| target.revision);
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.model.diff(),
@@ -3255,6 +3312,17 @@ impl Render for ReviewView {
                 close_focus: &self.close_focus,
                 on_edit: None,
                 tools: None,
+                blame: head.as_deref().filter(|_| self.linked.is_some()).map(|revision| {
+                    BlameTools {
+                        revision,
+                        on_blame: &on_blame,
+                        on_blame_hover: &on_blame_hover,
+                        blame_highlight: self.blame_card.hovered(),
+                        blame: &self.blame,
+                        picture_of: &picture_of,
+                        scroll: &self.scroll,
+                    }
+                }),
                 on_context: &no_context,
                 on_less_all: &no_less,
                 on_hunk_step: &on_hunk_step,

@@ -410,5 +410,9 @@ name = "repository_offline_ready"
 path = "tests/repository_offline_ready.rs"
 
 [[test]]
+name = "review_blame"
+path = "tests/review_blame.rs"
+
+[[test]]
 name = "blame_picture"
 path = "tests/blame_picture.rs"

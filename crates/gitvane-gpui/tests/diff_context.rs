@@ -251,6 +251,7 @@ impl Render for GapHost {
             close_focus: &self.close_focus,
             on_edit: None,
             tools: None,
+            blame: None,
             on_context: &self.context,
             on_less_all: &self.focus,
             on_hunk_step: &hunk_step,

@@ -40,6 +40,7 @@ use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
+use crate::model::Before;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
@@ -1452,6 +1453,12 @@ impl ProviderReviewModel {
             file.path.clone(),
             file.previous_path.clone(),
         ))
+    }
+
+    pub fn blame_target(&self) -> Option<Before> {
+        let path = self.selected_file()?.path.clone();
+        let revision = self.request.as_ref()?.head_oid.clone();
+        Some(Before { revision, path })
     }
 
     pub fn apply_local_diff(

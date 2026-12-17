@@ -106,7 +106,7 @@ use crate::molecules::{
     switcher_item_id, tab_track,
 };
 use crate::organisms::{
-    AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchReveal,
+    AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchReveal,
     CommandPanelState, CommitAction, CommitComposer, CommitFocus, CommitGraph, CommitGraphHandlers,
     CommitReorder, CommitSelect, CompareRun, ComposerHandlers, ContextHost, DependencyLens,
     DetailIntent, DiffTools, DiffViewer, FileContent, FileText, FocusAction, FocusTrap,
@@ -4844,22 +4844,25 @@ impl RepositoryView {
             close_focus: &self.diff_close_focus,
             on_edit: on_edit.as_ref(),
             tools: file_path.as_deref().zip(revision.as_deref()).filter(|_| revision_tools).map(
-                |(path, revision)| DiffTools {
+                |(path, _)| DiffTools {
                     file: FileText { path, content: &self.file_content },
                     on_mode: &on_mode,
-                    revision,
                     on_history: &on_history,
-                    on_blame: &on_blame,
-                    on_blame_hover: &on_blame_hover,
-                    blame_highlight: self.blame_card.hovered(),
-                    blame: self.detail.blame(),
-                    picture_of: &picture_of,
                     inspection: self.detail.inspection(),
                     inspection_scroll: &self.inspection_scroll,
                     on_navigate: &on_navigate,
                     on_whitespace: &on_whitespace,
                 },
             ),
+            blame: revision.as_deref().filter(|_| revision_tools).map(|revision| BlameTools {
+                revision,
+                on_blame: &on_blame,
+                on_blame_hover: &on_blame_hover,
+                blame_highlight: self.blame_card.hovered(),
+                blame: self.detail.blame(),
+                picture_of: &picture_of,
+                scroll: &self.inspection_scroll,
+            }),
             on_context: &on_context,
             on_less_all: &on_less_all,
             on_hunk_step: &on_hunk_step,

@@ -114,16 +114,21 @@ pub struct ReviewMarkControl<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub struct DiffTools<'a> {
-    pub file: FileText<'a>,
-    pub on_mode: &'a ModeAction,
+pub struct BlameTools<'a> {
     pub revision: &'a str,
-    pub on_history: &'a FocusAction,
     pub on_blame: &'a FocusAction,
     pub on_blame_hover: &'a IssueHover,
     pub blame_highlight: Option<&'a str>,
     pub blame: &'a BlameModel,
     pub picture_of: &'a dyn Fn(&str) -> Option<AvatarSource>,
+    pub scroll: &'a ScrollHandle,
+}
+
+#[derive(Clone, Copy)]
+pub struct DiffTools<'a> {
+    pub file: FileText<'a>,
+    pub on_mode: &'a ModeAction,
+    pub on_history: &'a FocusAction,
     pub inspection: &'a InspectionModel,
     pub inspection_scroll: &'a ScrollHandle,
     pub on_navigate: &'a IntentAction,
@@ -143,6 +148,7 @@ pub struct DiffViewer<'a> {
     pub close_focus: &'a FocusHandle,
     pub on_edit: Option<&'a FocusAction>,
     pub tools: Option<DiffTools<'a>>,
+    pub blame: Option<BlameTools<'a>>,
     pub on_context: &'a GapAction,
     pub on_less_all: &'a FocusAction,
     pub on_hunk_step: &'a HunkStepAction,
@@ -268,11 +274,11 @@ fn line_tokens(view: &DiffLineView, props: &DiffViewer) -> Vec<LineToken> {
     }
 }
 
-fn active_blame<'a>(props: &DiffViewer<'a>) -> Option<DiffTools<'a>> {
-    props.tools.filter(|tools| tools.blame.ready())
+fn active_blame<'a>(props: &DiffViewer<'a>) -> Option<BlameTools<'a>> {
+    props.blame.filter(|tools| tools.blame.ready())
 }
 
-fn line_cell(tools: DiffTools, line: &BlameLine, segment_start: bool) -> Div {
+fn line_cell(tools: BlameTools, line: &BlameLine, segment_start: bool) -> Div {
     blame_cell(BlameCell::Line {
         commit: &line.commit,
         first: line.first || segment_start,
@@ -283,7 +289,7 @@ fn line_cell(tools: DiffTools, line: &BlameLine, segment_start: bool) -> Div {
     })
 }
 
-fn blame_gutter(view: &DiffLineView, tools: DiffTools) -> Div {
+fn blame_gutter(view: &DiffLineView, tools: BlameTools) -> Div {
     let line = view
         .new_lineno
         .filter(|_| view.origin != DiffLineOrigin::Deletion)
@@ -588,16 +594,20 @@ fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {
     toggle(DIFF_WRAP_ID, copy::DIFF_WRAP, model.flow().wrap(), on_wrap)
 }
 
-fn inspect_toggles(tools: DiffTools) -> Div {
+fn inspect_toggles(props: &DiffViewer) -> Div {
     h_flex()
         .gap(px(theme::SPACE_8_PX))
-        .child(toggle(DIFF_BLAME_ID, copy::DETAIL_BLAME, tools.blame.enabled(), tools.on_blame))
-        .child(toggle(
-            DIFF_HISTORY_ID,
-            copy::DETAIL_HISTORY,
-            tools.inspection.is_open(),
-            tools.on_history,
-        ))
+        .children(props.blame.map(|tools| {
+            toggle(DIFF_BLAME_ID, copy::DETAIL_BLAME, tools.blame.enabled(), tools.on_blame)
+        }))
+        .children(props.tools.map(|tools| {
+            toggle(
+                DIFF_HISTORY_ID,
+                copy::DETAIL_HISTORY,
+                tools.inspection.is_open(),
+                tools.on_history,
+            )
+        }))
 }
 
 fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful<Div> {
@@ -675,7 +685,7 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
                         press(move |_, _, cx| less(cx)),
                     )
                 }))
-                .children(props.tools.map(inspect_toggles))
+                .child(inspect_toggles(props))
                 .children(
                     props
                         .tools
@@ -739,21 +749,14 @@ fn click_with<T: Clone + 'static>(action: &ChoiceAction<T>, value: T) -> ClickHa
 }
 
 fn inspection_list(
-    tools: DiffTools,
+    scroll: &ScrollHandle,
     total: usize,
     window: Range<usize>,
     rows: Vec<AnyElement>,
 ) -> AnyElement {
-    virtual_list(
-        INSPECTION_LIST_ID,
-        tools.inspection_scroll,
-        total,
-        window,
-        theme::ROW_H_DENSE_PX,
-        rows,
-    )
-    .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
-    .into_any_element()
+    virtual_list(INSPECTION_LIST_ID, scroll, total, window, theme::ROW_H_DENSE_PX, rows)
+        .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
+        .into_any_element()
 }
 
 fn inspection_body(tools: DiffTools) -> AnyElement {
@@ -779,27 +782,27 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
                     inspection_row(window.start + offset, row, navigate).into_any_element()
                 })
                 .collect();
-            inspection_list(tools, total, window, rows)
+            inspection_list(tools.inspection_scroll, total, window, rows)
         }
     }
 }
 
-fn blame_file_row(tools: DiffTools, line: &BlameLine) -> AnyElement {
+fn blame_file_row(tools: BlameTools, line: &BlameLine) -> AnyElement {
     let text =
         diff_line(&[Some(line.number)], None, false, line.content.clone(), &Emphasis::default());
     gutter_row(line_cell(tools, line, false), text).into_any_element()
 }
 
-fn blame_file_body(tools: DiffTools) -> AnyElement {
+fn blame_file_body(tools: BlameTools) -> AnyElement {
     let blame = tools.blame;
     if blame.is_empty() {
         return notice_body(copy::INSPECTION_NO_LINES, None);
     }
     let total = blame.len();
-    let window = scrolled_rows(tools.inspection_scroll, total, theme::ROW_H_DENSE_PX);
+    let window = scrolled_rows(tools.scroll, total, theme::ROW_H_DENSE_PX);
     let rows =
         blame.visible(window.clone()).iter().map(|line| blame_file_row(tools, line)).collect();
-    inspection_list(tools, total, window, rows)
+    inspection_list(tools.scroll, total, window, rows)
 }
 
 fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement {
@@ -852,12 +855,11 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     });
     let heights = props.model.row_heights(flow_width_px(props.scroll));
     let top = flow_top(props.scroll, &heights);
-    let body = match props.tools {
-        Some(tools) if tools.inspection.is_open() => inspection_body(tools),
-        Some(tools) if props.model.mode() == DiffMode::File && tools.blame.ready() => {
-            blame_file_body(tools)
-        }
-        Some(tools) if props.model.mode() == DiffMode::File => file_body(tools.file),
+    let file_mode = props.model.mode() == DiffMode::File;
+    let body = match (props.tools, active_blame(props)) {
+        (Some(tools), _) if tools.inspection.is_open() => inspection_body(tools),
+        (Some(_), Some(blame)) if file_mode => blame_file_body(blame),
+        (Some(tools), None) if file_mode => file_body(tools.file),
         _ => diff_body(props, &heights, top),
     };
     v_flex()

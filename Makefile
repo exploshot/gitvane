@@ -18,7 +18,7 @@ override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
 override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES GATE_VERIFY_MINUTES VERIFY_REPORT_ALL GITVANE_ACCOUNT_RELAY_URL_BUILD
 override SPACE_MARK := @SP@
 override FACT_PREFIX := FACT.
-override GATE_SETTINGS := $(shell python3 $(GATE_SCRIPT) settings --silence-seconds $(call shell-quote,$(parse-silence)) --space-mark $(SPACE_MARK) $(if $(wildcard .git $(DAGGER_ENV_FILES)),--dagger-names $(DAGGER_SETTING_NAMES)) $(if $(wildcard .git),--git-paths))
+override GATE_SETTINGS := $(shell python3 $(GATE_SCRIPT) settings --silence-seconds $(call shell-quote,$(parse-silence)) --space-mark $(SPACE_MARK) $(if $(wildcard .git $(DAGGER_ENV_FILES)),--dagger-names $(DAGGER_SETTING_NAMES)) $(if $(wildcard .git),--git-paths) --lane-package=$(call shell-quote,$(LANE_PACKAGE)))
 override gate-fact = $(subst $(SPACE_MARK), ,$(patsubst $(FACT_PREFIX)$(1)=%,%,$(filter $(FACT_PREFIX)$(1)=%,$(GATE_SETTINGS))))
 ifeq ($(call gate-fact,OK),)
 $(error Cannot resolve gate settings)
@@ -97,9 +97,6 @@ override ACCOUNT_RELAY_URL_ARG := $(if $(ACCOUNT_RELAY_URL),--account-relay-url=
 override GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
 override LANE_PACKAGE := $(LANE_PACKAGE)
 override LANE_TESTS := $(LANE_TESTS)
-override PACKAGE_NAME_CHARS := a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 0 1 2 3 4 5 6 7 8 9 _ -
-override strip-chars = $(if $(2),$(call strip-chars,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,$(words $(2)),$(2))),$(1))
-$(if $(LANE_PACKAGE),$(if $(call strip-chars,$(LANE_PACKAGE),$(PACKAGE_NAME_CHARS)),$(error LANE_PACKAGE must be a package name)))
 override GATE_LANE_ARGS = $(if $(or $(LANE_PACKAGE),$(LANE_TESTS)),$(if $(and $(LANE_PACKAGE),$(LANE_TESTS)),--lane-package=$(call shell-quote,$(LANE_PACKAGE)) --lane-tests=$(call shell-quote,$(LANE_TESTS)),$(error LANE_PACKAGE and LANE_TESTS must be set together)),)
 override GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",) $(if $(GATE_VERIFY_MINUTES),--verify-minutes=$(call shell-quote,$(GATE_VERIFY_MINUTES)),)
 ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(GATE_VERIFY_MINUTES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL) $(ACCOUNT_RELAY_URL))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)

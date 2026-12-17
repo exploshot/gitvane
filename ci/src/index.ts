@@ -112,7 +112,6 @@ const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
 const CLIPPY_ALL_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS]
-const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
 const EXECUTED_DIRECTORY = '/tmp/executed'
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
@@ -192,6 +191,11 @@ const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
+const PRODUCTION_PACKAGES = PRODUCTION_CHECKS.flat()
+const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_PACKAGES, '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
+const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
+const PRODUCTION_BUILD_DEBUG_VARIABLE = 'CARGO_PROFILE_DEV_DEBUG'
+const PRODUCTION_BUILD_DEBUG = '0'
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
@@ -1446,12 +1450,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
       rustTestShards = rust
     }
-    const clippyLane = (): Promise<string> => rust.withExec(CLIPPY_ALL_TARGETS).stdout()
+    const clippyLane = (): Promise<string> => rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS).stdout()
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
-        .withExec(['install', '-D', `${SHARDED_TEST_COPY_ROOT}/workspace/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
-        .withExec(['install', '-D', `${SHARDED_TEST_COPY_ROOT}/workspace/debug/gitvane-daemon`, '/e2e-output/gitvane-daemon'])
+        .withEnvVariable(PRODUCTION_BUILD_DEBUG_VARIABLE, PRODUCTION_BUILD_DEBUG)
+        .withExec(PRODUCTION_BINARIES_BUILD)
+        .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
+        .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${DAEMON_PACKAGE}`, '/e2e-output/gitvane-daemon'])
         .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
@@ -1463,25 +1469,27 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const volumeLanes = [
         ...(preparedShards === undefined ? [] : [{ name: 'clippy', run: clippyLane }]),
         { name: 'workspace', run: () => workspaceRust().stdout() },
-        ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: async () => {
-          const releaseJobs = await this.probedReleaseCargoJobs(source)
-          return acceptance
-            .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/dev_guest_image_pins.txt')
-            .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
-            .withEnvVariable('CARGO_BUILD_JOBS', String(releaseJobs))
-            .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/missing-dev-pins.txt')
-            .withEnvVariable(GUEST_PINS_RELEASE_LTO_VARIABLE, GUEST_PINS_RELEASE_LTO)
-            .withEnvVariable(GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE, GUEST_PINS_RELEASE_OPT_LEVEL)
-            .withEnvVariable(GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE, GUEST_PINS_RELEASE_CODEGEN_UNITS)
-            .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
-            .stdout()
-        } }]),
+        ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: () => acceptance
+          .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/dev_guest_image_pins.txt')
+          .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
+          .stdout() }]),
         ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() }]),
       ]
+      const guestPinsRelease = async (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source))), runId)
+        .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/missing-dev-pins.txt')
+        .withEnvVariable(GUEST_PINS_RELEASE_LTO_VARIABLE, GUEST_PINS_RELEASE_LTO)
+        .withEnvVariable(GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE, GUEST_PINS_RELEASE_OPT_LEVEL)
+        .withEnvVariable(GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE, GUEST_PINS_RELEASE_CODEGEN_UNITS)
+        .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
+        .stdout()
+      const shardsThenRelease = async (prepared: Container): Promise<string> => verifyLanes([
+        { name: 'shards', run: () => this.runPreparedTestShards(prepared, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs) },
+        { name: 'guestPinsRelease', run: guestPinsRelease },
+      ], { maxConcurrent: 1, reportAll: true, timeoutMs })
       const volumeChain = (): Promise<string> => verifyLanes(volumeLanes, { maxConcurrent: 1, reportAll: true, timeoutMs })
       if (preparedShards === undefined) return volumeChain()
       return verifyLanes([
-        { name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs) },
+        { name: 'shards', run: () => shardsThenRelease(preparedShards) },
         { name: 'volume', run: volumeChain },
       ], { maxConcurrent: 2, reportAll: true, timeoutMs })
     }

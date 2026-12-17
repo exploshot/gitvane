@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, RUST_LANE, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
@@ -12,7 +12,8 @@ test('the production lane list starts Cargo work before other lanes', () => {
   assert.equal(VERIFY_LANE_NAMES.length, 8)
   assert.equal(CARGO_LANE_NAMES.size, 7)
   assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'gitCredentialAttributes', 'licenseAudit', 'productionCheck'])
-  assert.equal(VERIFY_LANE_NAMES[0], 'rust')
+  assert.equal(VERIFY_LANE_NAMES[0], RUST_LANE)
+  assert.ok(VERIFY_LANE_NAMES.includes(RUST_LANE))
   assert.equal(VERIFY_LANE_NAMES[1], 'muslDaemonTests')
   assert.equal(VERIFY_LANE_NAMES[2], 'muslClippy')
   assert.equal(VERIFY_LANE_NAMES[3], 'gitCredentialAttributes')
@@ -20,7 +21,7 @@ test('the production lane list starts Cargo work before other lanes', () => {
 
 test('verify-fast pairs the workspace lane with the production check and the CI tests', () => {
   assert.equal(FAST_VERIFY_LANE_NAMES.length, 3)
-  assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE, 'ciTests'])
+  assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [RUST_LANE, PRODUCTION_CHECK_LANE, 'ciTests'])
   assert.ok(FAST_VERIFY_LANE_NAMES.filter(name => name !== 'ciTests').every(name => CARGO_LANE_NAMES.has(name)))
   assert.ok(!VERIFY_LANE_NAMES.includes(PRODUCTION_CHECK_LANE))
 })

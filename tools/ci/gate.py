@@ -330,11 +330,14 @@ def lease_job_id(goal):
     return f'desk-{os.getpid()}-{LEASE_UNSAFE_JOB_CHARACTERS.sub("-", goal.lower()).strip("-")}'
 
 
-def lane_package_from_environment():
-    package = os.environ.get(LANE_PACKAGE_ENVIRONMENT, '')
+def lane_package_name(package):
     if package and not LANE_PACKAGE_NAME.fullmatch(package):
         raise ValueError(f'lane package {package!r} is not a package name')
     return package
+
+
+def lane_package_from_environment():
+    return lane_package_name(os.environ.get(LANE_PACKAGE_ENVIRONMENT, ''))
 
 
 def goal_log(goal):
@@ -645,6 +648,7 @@ def make_facts(args, collect):
 
 def settings(args):
     def collect():
+        lane_package_name(args.lane_package)
         facts = [dagger_settings(args.dagger_names)] if args.dagger_names else []
         facts.append(make_fact('HOST_OS', probe_text(['uname', '-s']), args.space_mark))
         facts.append(make_fact('HOST_ARCH', probe_text(['uname', '-m']), args.space_mark))
@@ -1837,6 +1841,7 @@ def main():
         if action == 'settings':
             facts.add_argument('--dagger-names', nargs='+', default=[])
             facts.add_argument('--git-paths', action='store_true')
+            facts.add_argument('--lane-package', default='')
         else:
             facts.add_argument('--engine', required=True)
             facts.add_argument('--docker-host', default='')

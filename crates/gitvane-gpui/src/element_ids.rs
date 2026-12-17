@@ -1970,6 +1970,7 @@ pub const REVIEW_REANALYZE_ID: &str = "review-reanalyze";
 pub const REVIEW_DRAFTS_SAVED_ID: &str = "review-drafts-saved";
 pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
 pub const REVIEW_NEXT_FILE_ID: &str = "review-next-file";
+pub const REVIEW_TREE_TOGGLE_ID: &str = "review-tree-toggle";
 pub const REVIEW_MODE_FILES_ID: &str = "review-mode-files";
 pub const REVIEW_MODE_CONSTELLATION_ID: &str = "review-mode-constellation";
 pub const NODE_CANVAS_SELECTOR: &str = "node-canvas";

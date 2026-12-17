@@ -54,6 +54,9 @@ actions!(
         ReviewPreviousStack,
         ReviewToggleNode,
         ReviewFit,
+        ReviewNextPullRequest,
+        ReviewPreviousPullRequest,
+        ReviewToggleTree,
         ReviewMarkRead,
         ReviewApprove,
         ReviewRequestChanges,
@@ -519,6 +522,24 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
         review::<ReviewFit>(REVIEW_FIT_ID, copy::SHORTCUT_REVIEW_FIT_LABEL, plain("0"))
             .aliased(&REVIEW_FIT_ALIASES)
             .outside_text(),
+        review::<ReviewNextPullRequest>(
+            REVIEW_NEXT_PULL_REQUEST_ID,
+            copy::SHORTCUT_REVIEW_NEXT_PULL_REQUEST_LABEL,
+            shift("n"),
+        )
+        .outside_text(),
+        review::<ReviewPreviousPullRequest>(
+            REVIEW_PREVIOUS_PULL_REQUEST_ID,
+            copy::SHORTCUT_REVIEW_PREVIOUS_PULL_REQUEST_LABEL,
+            shift("p"),
+        )
+        .outside_text(),
+        review::<ReviewToggleTree>(
+            REVIEW_TOGGLE_TREE_ID,
+            copy::SHORTCUT_REVIEW_TOGGLE_TREE_LABEL,
+            plain("i"),
+        )
+        .outside_text(),
         review::<ReviewMarkRead>(
             REVIEW_TOGGLE_REVIEWED_ID,
             copy::SHORTCUT_REVIEW_MARK_READ_LABEL,
@@ -644,6 +665,13 @@ impl ShortcutRegistry {
     pub fn chord_label(&self, id: &str) -> Option<SharedString> {
         let entry = self.entries.iter().find(|entry| entry.id == id)?;
         entry.chord.as_ref().map(|chord| chord.label(self.platform))
+    }
+
+    pub fn hint(&self, label: &str, id: &str) -> SharedString {
+        match self.chord_label(id) {
+            Some(chord) => copy::with_shortcut(label, &chord).into(),
+            None => SharedString::from(label.to_owned()),
+        }
     }
 
     pub fn defaults(platform: Platform) -> Self {

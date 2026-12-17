@@ -1,0 +1,29 @@
+use gitvane_gpui::model::{ReviewPanes, SplitDrag, SplitSide};
+use gitvane_gpui::theme;
+use gpui::TestAppContext;
+
+const WIDE_WINDOW_PX: f32 = 4096.0;
+const DRAG_PX: f32 = 3000.0;
+const OLD_HALF_WINDOW_MULTIPLE: f32 = 4.0;
+
+#[test]
+fn pane_widths_and_collapse_survive_stepping_to_the_next_pull_request() {
+    let cx = TestAppContext::single();
+    let (side, collapsed, fitted) = cx.update(|app| {
+        let workspace = app.new(|_| ReviewPanes::default());
+        let drag =
+            SplitDrag::begin(SplitSide::ReviewSide, 0.0, theme::REVIEW_SIDE_DEFAULT_WIDTH_PX);
+        workspace.update(app, |panes, _| {
+            panes.layout_mut(SplitSide::ReviewSide).set_width(drag.size_at(-DRAG_PX));
+            panes.toggle_tree();
+        });
+        let stepped = workspace.clone();
+        let panes = stepped.read(app);
+        (panes.side().width(), panes.tree().is_collapsed(), panes.side_width(WIDE_WINDOW_PX))
+    });
+
+    let floor = theme::REVIEW_SIDE_DEFAULT_WIDTH_PX * OLD_HALF_WINDOW_MULTIPLE;
+    assert!(side > floor, "{side}");
+    assert!(fitted > floor, "{fitted}");
+    assert!(collapsed);
+}

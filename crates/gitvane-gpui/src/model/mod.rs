@@ -120,6 +120,7 @@ mod review_actions;
 mod review_drafts;
 mod review_insight;
 mod review_marks;
+mod review_panes;
 mod reviewer_suggestions;
 mod revision_browser;
 mod rows;
@@ -509,6 +510,7 @@ pub use review_insight::{
     ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,
 };
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
+pub use review_panes::ReviewPanes;
 pub use reviewer_suggestions::{
     REVIEWER_QUERY_MIN_CHARS, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
     rank_reviewer_suggestions,

@@ -1763,7 +1763,7 @@ fn add_subtree_rolls_back_the_prefix_when_commit_fails_after_checkout() {
         false,
     )
     .unwrap_err();
-    assert!(matches!(error, Error::Git { .. }), "expected a typed git error, got {error:?}");
+    assert!(matches!(error, Error::GitContention { .. }), "{error:?}");
 
     std::fs::remove_file(&lock_path).unwrap();
 

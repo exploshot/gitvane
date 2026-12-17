@@ -530,6 +530,11 @@ fn representative_variants_carry_their_code_and_class() {
         ),
         (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
         (
+            Error::GitContention { operation: "log", detail: "x".into() },
+            "git_contention",
+            ErrorClass::Busy,
+        ),
+        (
             Error::GitSubprocessTimeout { operation: "remote_show", timeout_milliseconds: 1 },
             "git_subprocess_timeout",
             ErrorClass::Transport,

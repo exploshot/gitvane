@@ -853,11 +853,15 @@ fn held_remote_ref_lock_refuses_the_lease_and_leaves_the_remote_untouched() {
     let lock_path = fixture.remote.path().join(format!("{}{LOCK_SUFFIX}", branch_ref(BRANCH_A)));
     std::fs::write(&lock_path, FOREIGN_LOCK_CONTENT).unwrap();
     let before = remote_snapshot(&fixture.remote);
-    assert!(matches!(
-        push(&fixture, BRANCH_A, restacked, at(previous)),
-        Err(Error::Dispatch { phase: DispatchPhase::PreSend, source })
-            if matches!(*source, Error::Git { .. })
-    ));
+    let refused = push(&fixture, BRANCH_A, restacked, at(previous));
+    assert!(
+        matches!(
+            &refused,
+            Err(Error::Dispatch { phase: DispatchPhase::PreSend, source })
+                if matches!(**source, Error::GitContention { .. })
+        ),
+        "{refused:?}"
+    );
     assert_eq!(remote_snapshot(&fixture.remote), before);
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), FOREIGN_LOCK_CONTENT);
 }

@@ -576,15 +576,15 @@ fn delete_config_lock_failure_is_a_git_error() {
 }
 
 #[test]
-fn delete_ref_lock_failure_is_a_git_error() {
+fn delete_ref_lock_failure_is_git_contention() {
     let fixture = BareRemoteFixture::new("branch-delete-ref-lock");
     create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
     let lock = fixture.local.path().join("refs/heads/topic.lock");
     std::fs::write(&lock, b"locked").unwrap();
 
     let error = delete(&fixture, TOPIC, true).unwrap_err();
-    assert_eq!(error.class(), ErrorClass::Internal);
-    assert!(matches!(error, Error::Git { operation: "delete_branch", .. }));
+    assert_eq!(error.class(), ErrorClass::Busy);
+    assert!(matches!(error, Error::GitContention { operation: "delete_branch", .. }));
     assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
 }
 

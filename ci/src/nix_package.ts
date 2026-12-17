@@ -4,6 +4,10 @@ import { NIX_CONFIG, NIX_IMAGE } from './sidecar_bundle.js'
 
 const NIX_PACKAGES = ['gitvane-daemon', 'gitvane-gpui']
 const LISTING_LINE_CAP = 200
+const NIX_TESTS = 'nix/tests'
+const NIX_TEST_SOURCE = ['flake.nix', 'flake.lock', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'vendor/**', 'nix/**', 'packaging/**']
+const NIX_TEST_PYTHON = 'nixpkgs#python3'
+const NIX_TEST_DISCOVERY = `import unittest; suite = unittest.defaultTestLoader.discover('${NIX_TESTS}'); assert suite.countTestCases() > 0, 'no nix tests discovered'`
 
 export class NixPackageRefusal extends Error {
   constructor(message: string) {
@@ -24,5 +28,17 @@ export async function nixPackage(source: Directory, packageName: string, request
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
     .withExec(['sh', '-ec', `output=$(nix build --print-build-logs --no-link --print-out-paths ".#packages.${arch}.${packageName}")
       ls -R "$output" | head -n ${LISTING_LINE_CAP}`])
+    .stdout()
+}
+
+export async function nixTests(source: Directory, requestedArch: string): Promise<string> {
+  const arch = selectGuestArchitecture(requestedArch, await dag.defaultPlatform())
+  return dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })
+    .from(NIX_IMAGE)
+    .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: NIX_TEST_SOURCE }))
+    .withWorkdir('/src')
+    .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
+    .withExec(['nix', 'run', '--inputs-from', '.', NIX_TEST_PYTHON, '--', '-c', NIX_TEST_DISCOVERY])
+    .withExec(['nix', 'run', '--inputs-from', '.', NIX_TEST_PYTHON, '--', '-m', 'unittest', 'discover', '-s', NIX_TESTS])
     .stdout()
 }

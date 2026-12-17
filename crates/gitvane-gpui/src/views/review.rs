@@ -33,7 +33,10 @@ use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
+    report_syntax_failures,
+};
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget,
@@ -3143,6 +3146,7 @@ impl ReviewView {
 
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        report_syntax_failures(&self.messages, cx);
         self.sync_escape_watch(cx);
         let visible = self.visible_files();
         self.model.protect_files(visible);

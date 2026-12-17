@@ -9,9 +9,9 @@ use gitvane_gpui::element_ids::{
     diff_line_selector,
 };
 use gitvane_gpui::model::{
-    Anchoring, DiffLayout, DiffModel, DiffRow, LineAnchor, SyntaxKind, SyntaxLanguage, TextRun,
-    TokenCache, changed_word_ranges, flatten, syntax_emphases, syntax_language, text_runs,
-    word_emphasis,
+    Anchoring, DiffLayout, DiffModel, DiffRow, LineAnchor, SyntaxFailure, SyntaxKind,
+    SyntaxLanguage, TextRun, TokenCache, changed_word_ranges, flatten, syntax_emphases,
+    syntax_language, take_syntax_failures, text_runs, word_emphasis,
 };
 use gitvane_gpui::molecules::GapAction;
 use gitvane_gpui::organisms::{
@@ -501,4 +501,35 @@ fn the_close_control_is_a_tab_stop_that_the_enter_key_activates() {
     window.simulate_keystrokes("enter");
     window.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").expect("keystroke") });
     assert_eq!(closes.get(), 1);
+}
+
+#[test]
+fn flattened_csharp_lines_color_every_scope_and_an_unknown_grammar_is_reported() {
+    let text = "[Obsolete] public decimal Total() => order.Amount + 1; // sum";
+    let lines = vec![text_line(DiffLineOrigin::Addition, 1, text)];
+    let files = vec![Arc::new(file("src/Order.cs", vec![hunk(false, lines)]))];
+    let rows = flatten(
+        &files,
+        &[],
+        DiffLayout::Unified,
+        Anchoring::Staging,
+        &mut TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+    );
+    let colored: Vec<SyntaxKind> = rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::Unified(view) => Some(text_runs(text, &view.emphasis).into_owned()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|run| run.syntax)
+        .collect();
+    for kind in [SyntaxKind::Keyword, SyntaxKind::Number, SyntaxKind::Comment] {
+        assert!(colored.contains(&kind), "{kind:?} missing from {colored:?}");
+    }
+    assert!(take_syntax_failures().is_empty());
+    syntax_emphases(Some("klingon"), &[text_line(DiffLineOrigin::Context, 1, text)], |line| {
+        Cow::Borrowed(line.content.as_str())
+    });
+    assert_eq!(take_syntax_failures(), vec![SyntaxFailure::UnresolvedLanguage("klingon")]);
 }

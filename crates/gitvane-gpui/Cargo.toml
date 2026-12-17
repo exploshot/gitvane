@@ -436,3 +436,7 @@ path = "tests/review_thread_column.rs"
 [[test]]
 name = "blame_picture"
 path = "tests/blame_picture.rs"
+
+[[test]]
+name = "review_panes"
+path = "tests/review_panes.rs"

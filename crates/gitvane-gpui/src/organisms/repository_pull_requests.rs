@@ -40,6 +40,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub marked: &'a BTreeSet<u64>,
     pub local_form: &'a LocalPullRequestForm,
     pub filter: &'a PullRequestFilter,
+    pub visible: Vec<&'a PullRequestRowView>,
     pub density: PrDensity,
     pub scroll: &'a ScrollHandle,
     pub now_seconds: i64,
@@ -284,7 +285,7 @@ fn linked(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let filter = panel.filter;
-    let visible = view.visible(filter);
+    let visible = &panel.visible;
     v_flex().flex_1().min_h_0().gap_1().child(
         if (view.loading || view.paging) && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
@@ -295,7 +296,7 @@ fn linked(
         } else if visible.is_empty() {
             filtered_out(filter, on_action).into_any_element()
         } else {
-            repository_list(&visible, panel, on_action).into_any_element()
+            repository_list(visible, panel, on_action).into_any_element()
         },
     )
 }

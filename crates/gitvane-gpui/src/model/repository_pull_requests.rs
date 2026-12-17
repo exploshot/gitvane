@@ -394,10 +394,6 @@ impl LinkedView {
         filter.parsed.sort(&mut rows);
         rows
     }
-
-    pub fn visible_count(&self, filter: &PullRequestFilter) -> usize {
-        self.rows.iter().filter(|row| filter.matches(row)).count()
-    }
 }
 
 fn has_more(page: &PrPageResponse) -> bool {
@@ -532,7 +528,7 @@ pub struct RepositoryPullRequestsModel {
     preview: PreviewModel,
     comparison: PreviewComparison,
     filter: PullRequestFilter,
-    matched_count: usize,
+    visible_order: Vec<usize>,
     suggestions: Vec<Suggestion>,
     suggestions_open: bool,
     highlighted: Option<String>,
@@ -564,11 +560,30 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn matched_count(&self) -> usize {
-        self.matched_count
+        self.visible_order.len()
     }
 
-    fn refresh_matched_count(&mut self) {
-        self.matched_count = self.visible_count();
+    pub fn visible_rows(&self) -> Vec<&PullRequestRowView> {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                self.visible_order.iter().filter_map(|index| view.rows.get(*index)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn refresh_visible_order(&mut self) {
+        self.visible_order = match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                let positions: HashMap<u64, usize> =
+                    view.rows.iter().enumerate().map(|(index, row)| (row.number, index)).collect();
+                view.visible(&self.filter)
+                    .iter()
+                    .filter_map(|row| positions.get(&row.number).copied())
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
     }
 
     pub fn set_query(&mut self, query: String) {
@@ -582,7 +597,7 @@ impl RepositoryPullRequestsModel {
         self.search_pages_left = search_budget(&self.filter.parsed);
         self.page_failed = false;
         self.filter.query = query;
-        self.refresh_matched_count();
+        self.refresh_visible_order();
         self.retain_selection();
         self.recount_segments();
         self.refresh_facet();
@@ -770,7 +785,6 @@ impl RepositoryPullRequestsModel {
         self.search_pages_left = search_budget(&self.filter.parsed);
         self.page_failed = false;
         self.refresh_counts();
-        self.refresh_matched_count();
         if !changed {
             self.retain_selection();
         }
@@ -783,6 +797,7 @@ impl RepositoryPullRequestsModel {
         self.recount_segments();
         self.refresh_suggestions();
         self.refresh_facet();
+        self.refresh_visible_order();
     }
 
     fn recount_segments(&mut self) {
@@ -1012,7 +1027,7 @@ impl RepositoryPullRequestsModel {
             return None;
         };
         let target = ReviewTarget::from_row(view.row(self.selected?)?);
-        Some(target.in_list(view.visible(&self.filter)))
+        Some(target.in_list(self.visible_rows()))
     }
 
     pub fn syncing(&self) -> bool {
@@ -1078,7 +1093,6 @@ impl RepositoryPullRequestsModel {
         self.preview.extend_targets(targets);
         self.comparison.bases.extend(bases);
         self.refresh_counts();
-        self.refresh_matched_count();
         Ok(())
     }
 
@@ -1098,6 +1112,7 @@ impl RepositoryPullRequestsModel {
             && let Some(row) = view.rows.iter_mut().find(|row| row.number == number)
         {
             row.apply_review_verdict(verdict);
+            self.refresh_visible_order();
         }
     }
 
@@ -1212,18 +1227,14 @@ impl RepositoryPullRequestsModel {
         }
         self.search_pages_left = search_budget(&self.filter.parsed);
         self.refresh_counts();
-        self.refresh_matched_count();
         self.retain_selection();
         Ok(())
     }
 
     fn retain_selection(&mut self) {
-        let present = match (&self.body, self.selected) {
-            (Some(RepositoryPullRequestsBody::Linked(view)), Some(number)) => {
-                view.visible(&self.filter).iter().any(|row| row.number == number)
-            }
-            _ => false,
-        };
+        let present = self
+            .selected
+            .is_some_and(|number| self.visible_rows().iter().any(|row| row.number == number));
         if !present {
             self.deselect();
         }
@@ -1231,14 +1242,8 @@ impl RepositoryPullRequestsModel {
     }
 
     fn retain_marks(&mut self) {
-        match &self.body {
-            Some(RepositoryPullRequestsBody::Linked(view)) => {
-                let visible: BTreeSet<u64> =
-                    view.visible(&self.filter).iter().map(|row| row.number).collect();
-                self.marked.retain(|number| visible.contains(number));
-            }
-            _ => self.marked.clear(),
-        }
+        let visible: BTreeSet<u64> = self.visible_rows().iter().map(|row| row.number).collect();
+        self.marked.retain(|number| visible.contains(number));
     }
 
     pub fn toggle_mark(&mut self, number: u64) {
@@ -1393,10 +1398,10 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn begin_search_walk(&mut self) -> Option<(u64, ProviderRepository, u32)> {
-        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+        let Some(RepositoryPullRequestsBody::Linked(_)) = &self.body else {
             return None;
         };
-        let matched = view.visible_count(&self.filter);
+        let matched = self.visible_order.len();
         if self.search_pages_left == 0 || matched >= REPOSITORY_PULL_REQUEST_PAGE_SIZE as usize {
             return None;
         }
@@ -1409,13 +1414,6 @@ impl RepositoryPullRequestsModel {
         {
             view.paging = false;
             self.page_failed = true;
-        }
-    }
-
-    pub fn visible_count(&self) -> usize {
-        match &self.body {
-            Some(RepositoryPullRequestsBody::Linked(view)) => view.visible_count(&self.filter),
-            _ => 0,
         }
     }
 
@@ -1464,7 +1462,6 @@ impl RepositoryPullRequestsModel {
         view.page = page.page;
         view.has_more = has_more(page);
         self.refresh_counts();
-        self.refresh_matched_count();
         Ok(())
     }
 
@@ -1484,10 +1481,10 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn select_cursor(&mut self, movement: CardMove) -> Option<(ProviderRepository, u64)> {
-        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+        let Some(RepositoryPullRequestsBody::Linked(_)) = &self.body else {
             return None;
         };
-        let numbers: Vec<u64> = view.visible(&self.filter).iter().map(|row| row.number).collect();
+        let numbers: Vec<u64> = self.visible_rows().iter().map(|row| row.number).collect();
         let current =
             self.selected.and_then(|selected| numbers.iter().position(|n| *n == selected));
         let target = match (movement, current) {

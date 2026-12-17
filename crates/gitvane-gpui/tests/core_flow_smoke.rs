@@ -278,6 +278,7 @@ impl Render for ListHost {
             marked: &self.marked,
             local_form: &self.local_form,
             filter: &PullRequestFilter::default(),
+            visible: self.model.visible_rows(),
             density: PrDensity::Comfortable,
             scroll: &self.scroll,
             now_seconds: NOW,

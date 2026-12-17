@@ -444,6 +444,14 @@ pub fn pull_request_assignee_id(key: &str, login: &str) -> SharedString {
     SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_ASSIGNEE_INFIX}{login}"))
 }
 
+pub const PR_HOVERCARD_ID: &str = "pr-hovercard";
+pub const PR_HOVERCARD_OPEN_ID: &str = "pr-hovercard-open";
+const PR_BADGE_PREFIX: &str = "pr-badge-";
+
+pub fn pull_request_badge_id(key: &str) -> SharedString {
+    SharedString::from(format!("{PR_BADGE_PREFIX}{key}"))
+}
+
 pub fn pull_request_author_id(key: &str) -> SharedString {
     SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_AUTHOR_SUFFIX}"))
 }

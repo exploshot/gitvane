@@ -80,8 +80,11 @@ mod pr_query_box;
 mod preview_runtime_hovercard;
 mod profile_writer_badge;
 mod pull_request_action_bar;
+mod pull_request_badge;
+mod pull_request_hovercard;
 mod pull_request_people;
 mod pull_request_row;
+mod pull_request_summary;
 mod query_hint;
 mod radio_row;
 mod rebase_step_row;
@@ -230,8 +233,13 @@ pub use pr_query_box::{QueryBoxActions, QueryBoxProps, adornment_element, pr_que
 pub use preview_runtime_hovercard::preview_runtime_hovercard;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
+pub use pull_request_badge::{
+    PullRequestBadgeHandlers, pull_request_badge, pull_request_badge_trigger,
+};
+pub use pull_request_hovercard::pull_request_hovercard;
 pub use pull_request_people::{assignee_stack, label_badges, reviewer_stack};
 pub use pull_request_row::{PullRequestRowOptions, author_chip, ci_status, pull_request_row};
+pub use pull_request_summary::pull_request_summary;
 pub use radio_row::{disabled_radio_row, radio_row};
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,

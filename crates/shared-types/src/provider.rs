@@ -926,6 +926,7 @@ pub enum ProviderPullRequestAction {
     Close,
     Reopen,
     MarkReady,
+    ConvertToDraft,
     RerunFailedChecks,
     RerunJob {
         #[serde(rename = "jobId")]

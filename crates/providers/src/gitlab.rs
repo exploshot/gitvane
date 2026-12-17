@@ -108,6 +108,7 @@ const GITHUB_MERGE_ONLY: &str = "GitHub merge controls require a GitHub account"
 const GITLAB_REBASE_MERGE_UNSUPPORTED: &str =
     "GitLab applies the merge method from the project settings; a rebase merge cannot be requested";
 const GITLAB_NOT_A_DRAFT: &str = "the merge request is not a draft";
+const GITLAB_ALREADY_A_DRAFT: &str = "the merge request is already a draft";
 const GITLAB_DRAFT_MARKER_UNSUPPORTED: &str =
     "the merge request draft marker cannot be removed from its title";
 const GITLAB_NO_HEAD_PIPELINE: &str = "the merge request has no head pipeline to rerun";
@@ -1506,6 +1507,7 @@ impl GitlabAdapter {
                 state_confirmation(GITLAB_STATE_OPENED),
             )),
             ProviderPullRequestAction::MarkReady => mark_ready_action(path, &current),
+            ProviderPullRequestAction::ConvertToDraft => convert_to_draft_action(path, &current),
             ProviderPullRequestAction::RerunFailedChecks => {
                 self.rerun_checks_action(repository, &current, &expected_head)
             }
@@ -1779,6 +1781,16 @@ fn mark_ready_action(path: Vec<String>, current: &Value) -> Result<PreparedActio
         .ok_or_else(|| Error::Validation { reason: GITLAB_DRAFT_MARKER_UNSUPPORTED.to_owned() })?;
     Ok(put_action(path, json!({ "title": stripped }), |value| {
         if wire::flag(value, "draft")? { Err(wire::rejected("draft")) } else { Ok(()) }
+    }))
+}
+
+fn convert_to_draft_action(path: Vec<String>, current: &Value) -> Result<PreparedAction> {
+    if wire::flag(current, "draft")? {
+        return Err(Error::Validation { reason: GITLAB_ALREADY_A_DRAFT.to_owned() });
+    }
+    let title = wire::text(current, "title")?;
+    Ok(put_action(path, json!({ "title": format!("{GITLAB_DRAFT_PREFIX}{title}") }), |value| {
+        if wire::flag(value, "draft")? { Ok(()) } else { Err(wire::rejected("draft")) }
     }))
 }
 

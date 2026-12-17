@@ -7,12 +7,13 @@ use crate::contract::identity::RepositoryIdentity;
 use crate::github::{GithubAdapter, REVIEW_HEAD_CHANGED, map_write};
 use crate::github_graphql::{
     AddComment, AddPullRequestReview, AddPullRequestReviewThread, AddPullRequestReviewThreadReply,
-    AddReaction, DeletePullRequestReview, DeletePullRequestReviewComment, DismissPullRequestReview,
-    MarkPullRequestReadyForReview, MinimizeComment, RemoveReaction, ResolveReviewThread,
-    SubmitPullRequestReview, UnresolveReviewThread, UpdatePullRequestReview,
-    UpdatePullRequestReviewComment, add_comment, add_pull_request_review,
-    add_pull_request_review_thread, add_pull_request_review_thread_reply, add_reaction,
-    delete_pull_request_review, delete_pull_request_review_comment, dismiss_pull_request_review,
+    AddReaction, ConvertPullRequestToDraft, DeletePullRequestReview,
+    DeletePullRequestReviewComment, DismissPullRequestReview, MarkPullRequestReadyForReview,
+    MinimizeComment, RemoveReaction, ResolveReviewThread, SubmitPullRequestReview,
+    UnresolveReviewThread, UpdatePullRequestReview, UpdatePullRequestReviewComment, add_comment,
+    add_pull_request_review, add_pull_request_review_thread, add_pull_request_review_thread_reply,
+    add_reaction, convert_pull_request_to_draft, delete_pull_request_review,
+    delete_pull_request_review_comment, dismiss_pull_request_review,
     mark_pull_request_ready_for_review, minimize_comment, remove_reaction, resolve_review_thread,
     submit_pull_request_review, unresolve_review_thread, update_pull_request_review,
     update_pull_request_review_comment,
@@ -611,6 +612,25 @@ impl GithubAdapter {
                 .ok_or_else(|| wire::rejected("pullRequest"))?;
             confirmed_node("pullRequest", Some(&pull_request.id), Some(pull_request_id))?;
             if pull_request.is_draft { Err(wire::rejected("isDraft")) } else { Ok(()) }
+        })
+        .await
+    }
+
+    pub(crate) async fn convert_pull_request_to_draft(
+        &self,
+        pull_request_id: &str,
+    ) -> Result<WriteOutcome<()>> {
+        let variables = convert_pull_request_to_draft::Variables {
+            pull_request_id: node_id(pull_request_id, PULL_REQUEST_ID_FIELD)?,
+        };
+        self.write_mutation::<ConvertPullRequestToDraft, _>(variables, |data| {
+            let pull_request = data
+                .convert_pull_request_to_draft
+                .as_ref()
+                .and_then(|payload| payload.pull_request.as_ref())
+                .ok_or_else(|| wire::rejected("pullRequest"))?;
+            confirmed_node("pullRequest", Some(&pull_request.id), Some(pull_request_id))?;
+            if pull_request.is_draft { Ok(()) } else { Err(wire::rejected("isDraft")) }
         })
         .await
     }

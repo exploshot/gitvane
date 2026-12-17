@@ -72,6 +72,7 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "close"],
         &["gv", "pr", "reopen"],
         &["gv", "pr", "ready"],
+        &["gv", "pr", "draft"],
         &["gv", "pr", "checkout"],
         &["gv", "pr", "rerun-checks"],
         &["gv", "pr", "rerun-job"],

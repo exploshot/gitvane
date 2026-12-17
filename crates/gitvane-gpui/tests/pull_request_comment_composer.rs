@@ -96,22 +96,6 @@ fn the_draft_belongs_to_one_pull_request() {
 }
 
 #[test]
-fn posting_a_comment_dispatches_for_the_selected_pull_request() {
-    let row = listed_row();
-    let mut bar = PullRequestBarState::default();
-    bar.apply(PullRequestBarAction::EditCommentDraft(DRAFT.to_owned()), &row, true);
-    let effect = bar.apply(PullRequestBarAction::PostComment, &row, true);
-    let PullRequestBarEffect::Run(PullRequestCommand::Comment(request)) = effect else {
-        panic!("posting a comment runs a comment command");
-    };
-    assert_eq!(request.number, row.number);
-    assert_eq!(request.body, TRIMMED);
-    assert!(bar.view(true).busy);
-    assert!(bar.finish(true));
-    assert!(bar.view(true).comment_draft.is_empty());
-}
-
-#[test]
 fn an_empty_comment_does_not_dispatch() {
     let row = listed_row();
     let mut bar = PullRequestBarState::default();

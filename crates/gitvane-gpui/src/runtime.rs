@@ -83,7 +83,7 @@ use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
-use shared_errors::{Error, JobCancellationCause, Result, TransportCause};
+use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
 use shared_types::WorktreeStateRead;
@@ -210,6 +210,7 @@ const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
+const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
@@ -1427,40 +1428,42 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let environment = providers?.environment;
             let source = repository_source(&session, path).await?;
-            if let Some(outcome) =
-                cached_pull_request_reference(&environment, &source, number).await?
+            if let Ok(Some(outcome)) =
+                cached_pull_request_reference(&environment, &source, number, merge_request).await
             {
                 return Ok(ProviderReference::Preview(Box::new(outcome)));
             }
-            let repository = resolve_linked_repository(&environment, source)
-                .await?
-                .ok_or(Error::RepositoryProviderNotLinked)?;
-            let provider = environment.provider();
-            let host = repository.web_url.clone();
-            let lookup = tokio::time::timeout(
-                crate::theme::PROVIDER_REFERENCE_TIMEOUT,
-                get_provider_reference_impl(
+            let network = async {
+                let repository = resolve_linked_repository(&environment, source)
+                    .await?
+                    .ok_or(Error::RepositoryProviderNotLinked)?;
+                let provider = environment.provider();
+                let lookup = get_provider_reference_impl(
                     provider.as_ref(),
                     repository.clone(),
                     number,
                     merge_request,
-                ),
-            )
-            .await
-            .map_err(|_| Error::Transport { host, username: None, cause: TransportCause::TimedOut })
-            .and_then(|lookup| lookup);
-            match lookup {
-                Ok(outcome) => Ok(ProviderReference::Preview(Box::new(outcome))),
-                Err(error) if merge_request => Err(error),
-                Err(error) => {
-                    match provider_issue_browser_url_impl(provider.as_ref(), repository, number)
-                        .await
-                    {
-                        Ok(url) => Ok(ProviderReference::Link(url)),
-                        Err(_) => Err(error),
+                )
+                .await;
+                match lookup {
+                    Ok(outcome) => Ok(ProviderReference::Preview(Box::new(outcome))),
+                    Err(error) if merge_request => Err(error),
+                    Err(error) => {
+                        match provider_issue_browser_url_impl(provider.as_ref(), repository, number)
+                            .await
+                        {
+                            Ok(url) => Ok(ProviderReference::Link(url)),
+                            Err(_) => Err(error),
+                        }
                     }
                 }
-            }
+            };
+            tokio::time::timeout(crate::theme::PROVIDER_REFERENCE_TIMEOUT, network).await.map_err(
+                |_| Error::OperationTimedOut {
+                    operation: PROVIDER_REFERENCE_OPERATION,
+                    budget: crate::theme::PROVIDER_REFERENCE_TIMEOUT,
+                },
+            )?
         })
     }
 

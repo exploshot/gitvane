@@ -647,10 +647,15 @@ pub fn cached_pull_request_outcome(
     })
 }
 
+pub fn denotes_pull_request(kind: ProviderKind, merge_request: bool) -> bool {
+    kind == ProviderKind::GitHub || merge_request
+}
+
 pub async fn cached_pull_request_reference(
     environment: &ProviderEnvironment,
     source: &RepositorySource,
     number: u64,
+    merge_request: bool,
 ) -> Result<Option<ProviderReferenceOutcome>> {
     let Ok(number) = i32::try_from(number) else {
         return Ok(None);
@@ -658,6 +663,9 @@ pub async fn cached_pull_request_reference(
     let Some(cached) = cached_repository(environment, source).await? else {
         return Ok(None);
     };
+    if !denotes_pull_request(cached.kind, merge_request) {
+        return Ok(None);
+    }
     let record = environment
         .store()
         .find_pull_request_by_provider_repository_and_number(cached.id, number)

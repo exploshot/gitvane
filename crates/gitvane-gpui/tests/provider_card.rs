@@ -143,3 +143,18 @@ fn cached_pull_request_reference_settles_to_the_pull_request_card() {
     assert_eq!(card.web_url.as_deref(), Some("https://example.test/acme/widgets/pull/572"));
     assert!(card.heading.contains("CIHub merge queue"));
 }
+
+#[test]
+fn gitlab_issue_references_skip_the_pull_request_cache() {
+    use gitvane_core::repository_pull_requests::denotes_pull_request;
+    let cases = [
+        (ProviderKind::GitHub, false, true),
+        (ProviderKind::GitHub, true, true),
+        (ProviderKind::GitLab, false, false),
+        (ProviderKind::GitLab, true, true),
+    ];
+    assert!(cases.len() >= 4);
+    for (kind, merge_request, expected) in cases {
+        assert_eq!(denotes_pull_request(kind, merge_request), expected);
+    }
+}

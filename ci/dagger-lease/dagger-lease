@@ -69,6 +69,8 @@ import urllib.parse
 RUNNER_VAR = "_EXPERIMENTAL_DAGGER_RUNNER_HOST"
 EX_TEMPFAIL = 75
 TOKEN_RE = re.compile(r"[A-Za-z0-9_.~+/=-]{32,512}")
+ENGINE_NAME_PATTERN = re.compile(r"[A-Za-z0-9._-]+")
+ENGINE_NAME_REJECTED = "the broker returned an engine name outside [A-Za-z0-9._-]"
 CORROBORATE_WAIT = 20  # seconds the second lease may wait before giving up the corroboration
 
 
@@ -414,9 +416,12 @@ def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None, platform=
     lease, why = acquire(broker, repo, job_id, runner, wait, trust, (), platform=platform)
     if not lease:
         return None, None, why
+    if not ENGINE_NAME_PATTERN.fullmatch(lease.engine or ""):
+        lease.release()
+        return None, None, ENGINE_NAME_REJECTED
     if reachable(lease.url, proxy=proxy):
         lease.ok()
-        return lease, lease.url, ""
+        return lease, lease.url, f"leased engine {lease.engine}"
     first = lease.engine
     log(f"engine {first} is not reachable from this host; checking another engine before reporting it")
     # C1: hold the first lease (a report needs it) and prove this host's network works by reaching a second
@@ -425,6 +430,10 @@ def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None, platform=
     if not lease2:
         lease.release()
         return None, None, f"engine {first} unreachable, no second engine to compare ({why}); not reported"
+    if not ENGINE_NAME_PATTERN.fullmatch(lease2.engine or ""):
+        lease2.release()
+        lease.release()
+        return None, None, ENGINE_NAME_REJECTED
     if lease2.engine == first:  # old broker without exclude, or placement raced
         lease2.release()
         lease.release()

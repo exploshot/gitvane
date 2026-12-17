@@ -40,7 +40,7 @@ Copy `gitvane-gpui` to a directory on `PATH`, and copy `share/` into `~/.local/s
 | Disk | 10 GiB |
 | Time | 45 min |
 
-Later runs of the same version reuse the built store path. On Linux, Crane builds and caches Rust dependencies separately for the desktop app and static daemon. The first build can take a while. Updates that only change application code reuse those dependencies while they remain in the Nix store. Changes to Cargo manifests, the lockfile, vendored code, toolchains or build flags can trigger a fresh dependency build.
+Later runs of the same version reuse the built store path. On Linux, Crane builds and caches Rust dependencies separately for the desktop app and static daemon. The first build can take a while. Updates that only change application code or Cargo `[[test]]` declarations reuse those dependencies while they remain in the Nix store. Changes to Cargo manifests, the lockfile, vendored code, toolchains or build flags can trigger a fresh dependency build.
 
 No NixOS configuration changes are required. If you run garbage collection frequently, you can keep both caches by running these commands from the GitVane checkout and retaining the resulting symlinks. Run them again after dependency changes to point the links at the new builds.
 

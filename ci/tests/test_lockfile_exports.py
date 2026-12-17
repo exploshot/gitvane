@@ -44,7 +44,7 @@ class LockfileExports(unittest.TestCase):
         self.assertEqual(len(self.targets), len(declared))
 
     def run_target(self, target, filename, mode):
-        temporary = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
+        temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         directory = Path(temporary.name)
         initialize_fixture_repository(directory)

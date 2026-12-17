@@ -177,7 +177,7 @@ pub use filter_row::filter_tabs;
 pub use find_bar::{FindBarHandlers, FindKey, find_bar, find_key};
 pub use flow_node_card::{FlowNodeCard, flow_node_card};
 pub use flow_port_chip::{FlowPortChip, flow_port_chip};
-pub use flow_rail_row::{RailRowView, flow_rail_row};
+pub use flow_rail_row::{RailRowView, flow_rail_row, flow_rail_row_with_footer};
 pub use flow_run_row::{flow_run_header, flow_run_row};
 pub use flow_stepper_row::flow_stepper_row;
 pub use graph_column_header::{

@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use super::{StackCards, StackHandler};
 use crate::atoms::{ButtonKind, ClickHandler, badge, button, meta_text, section_title, status_dot};
-use crate::copy;
 use crate::model::{PullRequestRowView, StackChip, StackEntry};
 use crate::molecules::{
     PullRequestBadgeHandlers, action_row, keyed_hover, pull_request_badge_trigger,
@@ -29,7 +28,7 @@ pub fn status_word(chip: &StackChip) -> Div {
 }
 
 pub fn ci_word(chip: &StackChip) -> Div {
-    match chip.label == copy::STACK_CI_NONE {
+    match chip.empty {
         true => div().child(meta_text(chip.label.clone())),
         false => status_word(chip),
     }
@@ -48,7 +47,7 @@ pub fn pull_request_trigger(row: &PullRequestRowView, cards: &StackCards) -> Sta
 pub fn kind_button(
     kind: ButtonKind,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     button(kind, id, label, on_click).debug_selector(move || id.to_owned())

@@ -115,7 +115,10 @@ fn stack_menu(sections: &StackSections, on_action: &StackHandler) -> Option<Div>
                 ),
                 item(STACK_RENAME_ID, copy::STACK_ACTION_RENAME, StackAction::OpenRename),
                 item(STACK_PREVIEW_ID, copy::STACK_ACTION_PREVIEW, StackAction::Preview),
-            ],
+            ]
+            .into_iter()
+            .filter(|entry| sections.can_preview || &*entry.id != STACK_PREVIEW_ID)
+            .collect(),
             open,
             focus: None,
         },
@@ -162,40 +165,42 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
 fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
     let restack = !sections.can_apply && !sections.can_submit && sections.out_of_sync > 0;
     let primary = if sections.can_apply {
-        kind_button(
+        Some(kind_button(
             ButtonKind::Primary,
             STACK_APPLY_ID,
             copy::STACK_ACTION_APPLY,
             press(action_click(on_action, StackAction::Apply)),
-        )
+        ))
     } else if sections.can_submit {
-        kind_button(
+        Some(kind_button(
             ButtonKind::Primary,
             STACK_SUBMIT_ID,
             copy::STACK_ACTION_SUBMIT,
             press(action_click(on_action, StackAction::Submit)),
-        )
+        ))
     } else if restack {
-        kind_button(
+        Some(kind_button(
             ButtonKind::Primary,
             STACK_RESTACK_ID,
             copy::stack_restack_layers(sections.out_of_sync),
             press(action_click(on_action, StackAction::Preview)),
-        )
-    } else {
-        kind_button(
+        ))
+    } else if sections.can_preview {
+        Some(kind_button(
             ButtonKind::Primary,
             STACK_PREVIEW_SUBMISSION_ID,
             copy::STACK_ACTION_SUBMIT_STACK,
             press(action_click(on_action, StackAction::PreviewSubmission)),
-        )
+        ))
+    } else {
+        None
     };
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_2()
-        .child(primary)
+        .children(primary)
         .children(restack.then(|| {
             stack_button(
                 STACK_PREVIEW_SUBMISSION_ID,
@@ -294,6 +299,7 @@ pub fn centre_column(
         ))
         .children(candidate_section(
             &sections.candidates,
+            sections.candidate_total,
             sections.candidate_overflow.as_deref(),
             on_action,
         ))

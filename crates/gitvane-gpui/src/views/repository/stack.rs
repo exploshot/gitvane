@@ -1,7 +1,9 @@
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{App, ClipboardItem, Context, Deferred, Div, Entity, KeyDownEvent, Pixels, Point};
+use gpui::{
+    App, ClipboardItem, Context, Deferred, Div, Entity, IntoElement, KeyDownEvent, Pixels, Point,
+};
 
 use gitvane_core::remote_stacks::RemoteStackGap;
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};

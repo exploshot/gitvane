@@ -323,6 +323,7 @@ pub struct StackCommitLine {
 pub struct StackChip {
     pub label: String,
     pub tone: BadgeTone,
+    pub empty: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -447,6 +448,7 @@ pub struct StackSections {
     pub steps: Vec<StackEntry>,
     pub clean_up: Vec<StackEntry>,
     pub candidates: Vec<StackCandidateRow>,
+    pub candidate_total: usize,
     pub candidate_overflow: Option<String>,
     pub rejected: Vec<StackEntry>,
     pub import_review: Vec<StackEntry>,
@@ -762,7 +764,7 @@ pub(super) fn review_tone(decision: PrReviewDecision) -> BadgeTone {
 }
 
 fn chip(label: impl Into<String>, tone: BadgeTone) -> StackChip {
-    StackChip { label: label.into(), tone }
+    StackChip { label: label.into(), tone, empty: false }
 }
 
 fn branch_chips(
@@ -869,7 +871,7 @@ fn ci_chip(status: &str) -> StackChip {
 fn ci_cell(summary: Option<&StackBranchSummary>) -> StackChip {
     match live_pull_request(summary).and_then(|request| request.ci_status.as_deref()) {
         Some(status) => ci_chip(status),
-        None => chip(copy::STACK_CI_NONE, BadgeTone::Neutral),
+        None => StackChip { empty: true, ..chip(copy::STACK_CI_NONE, BadgeTone::Neutral) },
     }
 }
 
@@ -907,34 +909,31 @@ fn aggregate_ci(rows: &[&PullRequestRowView]) -> Option<StackChip> {
     })
 }
 
+fn needs_restack(outcome: &StackNodeOutcome) -> bool {
+    matches!(
+        outcome,
+        StackNodeOutcome::ParentMoved { .. }
+            | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
+    )
+}
+
 fn out_of_sync(data: &StackPanelData) -> usize {
-    data.reconciliations
-        .iter()
-        .filter(|row| {
-            matches!(
-                row.outcome,
-                StackNodeOutcome::ParentMoved { .. }
-                    | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
-            )
-        })
-        .count()
+    data.reconciliations.iter().filter(|row| needs_restack(&row.outcome)).count()
 }
 
 fn sync_summary(data: &StackPanelData) -> Option<StackChip> {
-    let outcomes: Vec<&StackNodeOutcome> =
-        data.reconciliations.iter().map(|row| &row.outcome).collect();
-    if outcomes.is_empty() {
+    if data.reconciliations.is_empty() {
         return None;
     }
-    Some(if outcomes.iter().all(|outcome| matches!(outcome, StackNodeOutcome::InSync)) {
-        chip(copy::STACK_OUTCOME_IN_SYNC, BadgeTone::Success)
-    } else if outcomes
-        .iter()
-        .any(|outcome| matches!(outcome, StackNodeOutcome::ParentMerged { .. }))
-    {
-        chip(copy::STACK_SYNC_BEHIND_MAIN, BadgeTone::Warning)
-    } else {
+    let outcomes = || data.reconciliations.iter().map(|row| &row.outcome);
+    Some(if out_of_sync(data) > 0 {
         chip(copy::STACK_OUTCOME_PARENT_MOVED, BadgeTone::Warning)
+    } else if outcomes().any(|outcome| matches!(outcome, StackNodeOutcome::ParentMerged { .. })) {
+        chip(copy::STACK_SYNC_BEHIND_MAIN, BadgeTone::Warning)
+    } else if outcomes().all(|outcome| matches!(outcome, StackNodeOutcome::InSync)) {
+        chip(copy::STACK_OUTCOME_IN_SYNC, BadgeTone::Success)
+    } else {
+        chip(copy::STACK_OUTCOME_UNKNOWN, BadgeTone::Neutral)
     })
 }
 
@@ -1373,6 +1372,7 @@ fn tally(chips: impl Iterator<Item = StackChip>) -> Vec<StackChip> {
         .map(|(chip, count)| StackChip {
             label: copy::stack_overview_count(count, &chip.label),
             tone: chip.tone,
+            empty: false,
         })
         .collect()
 }
@@ -2629,6 +2629,7 @@ impl StackModel {
                 )
                 .take(if self.all_candidates { usize::MAX } else { CANDIDATE_VISIBLE_LIMIT })
                 .collect(),
+            candidate_total: data.listing.candidates.len() + data.remote.stacks.len(),
             candidate_overflow: self.candidate_overflow(data),
             rejected: data
                 .listing
@@ -2758,7 +2759,10 @@ impl StackModel {
                     linked: linked.cloned(),
                     open_pull_request: (linked.is_none() && node.provider_binding.is_none())
                         .then_some(StackAction::PreviewSubmission),
-                    ci: linked.and_then(linked_ci).unwrap_or_else(|| ci_cell(summary)),
+                    ci: match linked.and_then(linked_ci) {
+                        Some(linked_chip) => linked_chip,
+                        None => ci_cell(summary),
+                    },
                     sync: sync_chip(outcome),
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),

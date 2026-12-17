@@ -489,7 +489,7 @@ pub fn stack_candidate_overlap(names: &str) -> String {
 pub const STACK_DETAIL_SEPARATOR: &str = " · ";
 
 pub const STACK_BRANCH_SINGULAR: &str = "1 branch";
-pub const STACK_MODE_NATIVE: &str = "Native";
+pub const STACK_MODE_NATIVE: &str = "Layers";
 pub const STACK_MODE_TREE: &str = "Tree";
 pub const STACK_MODE_OVERVIEW: &str = "Overview";
 pub const STACK_PROVENANCE_NATIVE: &str = "Native";

@@ -88,6 +88,7 @@ fn candidate_card(index: usize, row: &StackCandidateRow, on_action: &StackHandle
 
 pub fn candidate_section(
     rows: &[StackCandidateRow],
+    total: usize,
     overflow: Option<&str>,
     on_action: &StackHandler,
 ) -> Option<Div> {
@@ -97,7 +98,7 @@ pub fn candidate_section(
     Some(
         v_flex()
             .gap_2()
-            .child(section_caption(copy::STACK_CANDIDATES, Some(rows.len())))
+            .child(section_caption(copy::STACK_CANDIDATES, Some(total)))
             .children(
                 rows.iter().enumerate().map(|(index, row)| candidate_card(index, row, on_action)),
             )

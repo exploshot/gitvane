@@ -1,4 +1,5 @@
 use crate::views::{render_table, sanitize};
+use gitvane_core::remote_stacks::RemoteStackReadout;
 use gitvane_core::stack_commands::{LiveRefState, StaleTip};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
 use gitvane_core::stack_plan::{layer_bases, layer_faults, stack_name_fault};
@@ -105,6 +106,43 @@ pub fn list_candidates(candidates: &[shared_types::StackDiscoveryCandidate]) -> 
         })
         .collect();
     render_table(CANDIDATE_TITLE, CANDIDATE_HEADERS, rows)
+}
+
+const REMOTE_CANDIDATE_TITLE: &str = "Remote-only stack candidates";
+const REMOTE_CANDIDATE_HEADERS: [&str; 3] = ["TRUNK", "BRANCHES", "PULL REQUESTS"];
+const REMOTE_CANDIDATE_GAP_PREFIX: &str = "remote-only candidates unavailable: ";
+
+pub fn remote_candidates(readout: &RemoteStackReadout) -> String {
+    let title = match &readout.remote_name {
+        Some(remote) => format!("{REMOTE_CANDIDATE_TITLE} ({})", sanitize(remote)),
+        None => REMOTE_CANDIDATE_TITLE.to_owned(),
+    };
+    let rows = readout
+        .stacks
+        .iter()
+        .map(|stack| {
+            [
+                sanitize(&stack.trunk_branch),
+                stack
+                    .branches
+                    .iter()
+                    .map(|branch| sanitize(&branch.branch_name))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                stack
+                    .branches
+                    .iter()
+                    .map(|branch| format!("#{}", branch.number))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ]
+        })
+        .collect();
+    let mut text = render_table(&title, REMOTE_CANDIDATE_HEADERS, rows);
+    if let Some(gap) = &readout.gap {
+        text.push_str(&format!("{REMOTE_CANDIDATE_GAP_PREFIX}{gap:?}\n"));
+    }
+    text
 }
 
 const LIST_REJECTIONS_TITLE: &str = "Rejected local stack candidates";

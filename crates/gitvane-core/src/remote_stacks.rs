@@ -341,16 +341,7 @@ pub async fn adopt_remote_stack(
             .await?;
     }
     let listing = read_stack_listing(session, path.clone()).await?;
-    let candidate = listing
-        .candidates
-        .iter()
-        .find(|candidate| {
-            let names: BTreeSet<&str> =
-                candidate.stack.nodes.iter().map(|node| node.branch_name.as_str()).collect();
-            branches.iter().all(|branch| names.contains(branch.as_str()))
-        })
-        .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_NOT_ADOPTABLE.to_owned() })?;
-    let candidate_id = candidate.stack.id.as_str().to_owned();
+    let candidate_id = find_remote_stack_candidate_id(&listing, &branches)?;
     match linked_provider(session, path.clone(), Arc::clone(&warnings)).await {
         Some(provider) => {
             let store = session.store();
@@ -375,6 +366,22 @@ pub async fn adopt_remote_stack(
         }
         None => adopt_candidate(session, path, candidate_id, None).await,
     }
+}
+
+pub fn find_remote_stack_candidate_id(
+    listing: &StackListing,
+    branches: &[String],
+) -> Result<String> {
+    listing
+        .candidates
+        .iter()
+        .find(|candidate| {
+            let names: BTreeSet<&str> =
+                candidate.stack.nodes.iter().map(|node| node.branch_name.as_str()).collect();
+            branches.iter().all(|branch| names.contains(branch.as_str()))
+        })
+        .map(|candidate| candidate.stack.id.as_str().to_owned())
+        .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_NOT_ADOPTABLE.to_owned() })
 }
 
 pub async fn checkout_remote_tip(
@@ -443,7 +450,11 @@ fn remote_head(repo_path: &str, remote_name: &str, branch: &str) -> Result<Strin
     })
 }
 
-fn drop_stale_tracking_refs(repo_path: &str, remote_name: &str, branches: &[String]) -> Result<()> {
+pub fn drop_stale_tracking_refs(
+    repo_path: &str,
+    remote_name: &str,
+    branches: &[String],
+) -> Result<()> {
     for branch in branches {
         let ref_name = tracking_ref(remote_name, branch)?;
         match git_engine::resolve_revision(repo_path, &ref_name) {
@@ -460,6 +471,21 @@ fn drop_stale_tracking_refs(repo_path: &str, remote_name: &str, branches: &[Stri
     Ok(())
 }
 
+pub fn member_fetch_request(remote_name: &str, branches: &[String]) -> Result<FetchRequest> {
+    let refspecs = branches
+        .iter()
+        .map(|branch| {
+            Ok(format!("+{LOCAL_BRANCH_REF_PREFIX}{branch}:{}", tracking_ref(remote_name, branch)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(FetchRequest {
+        remote_name: remote_name.to_owned(),
+        refspecs,
+        prune: false,
+        download_tags: false,
+    })
+}
+
 async fn fetch_member_heads(
     session: &DashboardSession,
     path: &Path,
@@ -467,18 +493,7 @@ async fn fetch_member_heads(
     branches: &[String],
     warnings: &CredentialWarningSink,
 ) -> Result<()> {
-    let refspecs = branches
-        .iter()
-        .map(|branch| {
-            Ok(format!("+{LOCAL_BRANCH_REF_PREFIX}{branch}:{}", tracking_ref(remote_name, branch)?))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let request = FetchRequest {
-        remote_name: remote_name.to_owned(),
-        refspecs,
-        prune: false,
-        download_tags: false,
-    };
+    let request = member_fetch_request(remote_name, branches)?;
     let settlement = session
         .transport(
             path.to_path_buf(),
@@ -529,7 +544,7 @@ pub fn adopt_and_bind_impl(
     Ok(bind_best_effort(store, provider, repo_path, adopted, warnings))
 }
 
-fn branches_to_create(
+pub fn branches_to_create(
     repo_path: &str,
     remote_name: &str,
     branches: &[String],

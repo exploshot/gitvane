@@ -63,6 +63,13 @@ const UNRELATED_LOCAL_BRANCH: &str = "other";
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 #[cfg(unix)]
 const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
+const REMOTE_CANDIDATE_REMOTE: &str = "origin";
+const REMOTE_CANDIDATE_HOST: &str = "github.com";
+const REMOTE_CANDIDATE_FULL_PATH: &str = "group/project";
+const REMOTE_CANDIDATE_BRANCH_A: &str = "feature-a";
+const REMOTE_CANDIDATE_BRANCH_B: &str = "feature-b";
+const REMOTE_CANDIDATE_PR_A: i32 = 101;
+const REMOTE_CANDIDATE_PR_B: i32 = 102;
 
 #[cfg(unix)]
 fn assert_no_gui_owner(data_dir: &Path) {
@@ -3621,4 +3628,173 @@ fn adopt_with_the_discovery_trunk_accepts_a_candidate_after_the_trunk_advanced()
     assert_eq!(adopt_exit, 0, "{adopted}");
     assert_success(&adopted, "stack.adopt", "adopt");
     assert_eq!(adopted["result"]["data"]["id"], candidate_id);
+}
+
+fn create_remote_commit(
+    fixture: &common::Fixture,
+    remote_ref: &str,
+    parent_oid: git2::Oid,
+    message: &str,
+) -> git2::Oid {
+    let parent = fixture.repo.find_commit(parent_oid).unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let tip =
+        fixture.repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap();
+    fixture.repo.reference(remote_ref, tip, true, message).unwrap();
+    tip
+}
+
+fn remote_candidate_pr(
+    number: i32,
+    head: &str,
+    base: &str,
+    head_oid: git2::Oid,
+    repository_id: &store::RecordId,
+) -> store::PullRequestRecord {
+    store::PullRequestRecord {
+        id: store::RecordId::generate().unwrap(),
+        provider_repository_id: repository_id.clone(),
+        remote_pull_request_id: format!("remote-{number}"),
+        number,
+        title: format!("change {number}"),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(&head_oid.to_string()).unwrap(),
+        fetched_at: 0,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: store::PullRequestFacts {
+            head_ref_name: Some(head.to_owned()),
+            base_ref_name: Some(base.to_owned()),
+            ..Default::default()
+        },
+        display: Default::default(),
+    }
+}
+
+fn remote_candidate_fixture() -> (common::Fixture, tempfile::TempDir, String, git2::Oid, git2::Oid)
+{
+    use providers::contract::identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
+    };
+    use providers::transport::origin::InstanceOrigin;
+
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    fixture
+        .repo
+        .remote(
+            REMOTE_CANDIDATE_REMOTE,
+            &format!("https://{REMOTE_CANDIDATE_HOST}/{REMOTE_CANDIDATE_FULL_PATH}.git"),
+        )
+        .unwrap();
+    let branch_a_ref =
+        format!("refs/remotes/{REMOTE_CANDIDATE_REMOTE}/{REMOTE_CANDIDATE_BRANCH_A}");
+    let branch_b_ref =
+        format!("refs/remotes/{REMOTE_CANDIDATE_REMOTE}/{REMOTE_CANDIDATE_BRANCH_B}");
+    let feature_a = create_remote_commit(&fixture, &branch_a_ref, fixture.head, "feature a");
+    let feature_b = create_remote_commit(&fixture, &branch_b_ref, feature_a, "feature b");
+
+    let store = store::open_peer_sql_store(data_dir.path()).unwrap();
+    let instance = ProviderInstance::new(
+        ProviderKind::GitHub,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://api.github.com").unwrap(),
+        InstanceOrigin::parse(&format!("https://{REMOTE_CANDIDATE_HOST}")).unwrap(),
+    );
+    let scope = AccountScope::new(instance, AccountId::new("1").unwrap());
+    let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
+        .reference()
+        .unwrap();
+    let registration = store::PullRequestCacheRegistration {
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse(REMOTE_CANDIDATE_HOST).unwrap(),
+        origin: format!("https://{REMOTE_CANDIDATE_HOST}:443"),
+        remote_account_id: "1".to_owned(),
+        credential_reference: store::CredentialReference::parse(&reference).unwrap(),
+        login: Some("fixture".to_owned()),
+        remote_repository_id: "42".to_owned(),
+        display_name: REMOTE_CANDIDATE_FULL_PATH.to_owned(),
+        full_path: REMOTE_CANDIDATE_FULL_PATH.to_owned(),
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let registered = runtime.block_on(store.register_pull_request_cache(registration)).unwrap();
+    let pr_a = remote_candidate_pr(
+        REMOTE_CANDIDATE_PR_A,
+        REMOTE_CANDIDATE_BRANCH_A,
+        &trunk_branch,
+        feature_a,
+        &registered.repository.id,
+    );
+    let pr_b = remote_candidate_pr(
+        REMOTE_CANDIDATE_PR_B,
+        REMOTE_CANDIDATE_BRANCH_B,
+        REMOTE_CANDIDATE_BRANCH_A,
+        feature_b,
+        &registered.repository.id,
+    );
+    runtime.block_on(store.upsert_pull_request(pr_a)).unwrap();
+    runtime.block_on(store.upsert_pull_request(pr_b)).unwrap();
+    drop(store);
+
+    (fixture, data_dir, trunk_branch, feature_a, feature_b)
+}
+
+#[test]
+fn remote_only_candidate_lists_and_adopts_through_the_shared_core_path() {
+    let (fixture, data_dir, trunk_branch, feature_a, feature_b) = remote_candidate_fixture();
+
+    let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "candidates"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    assert_success(&listed, "stack.candidates", "candidates");
+    assert_eq!(listed["result"]["data"]["remoteName"], REMOTE_CANDIDATE_REMOTE);
+    let stacks = listed["result"]["data"]["stacks"].as_array().unwrap();
+    assert_eq!(stacks.len(), 1, "{listed}");
+    assert_eq!(stacks[0]["trunkBranch"], trunk_branch);
+    let branches = stacks[0]["branches"].as_array().unwrap();
+    assert_eq!(branches.len(), 2, "{listed}");
+    assert_eq!(branches[0]["branchName"], REMOTE_CANDIDATE_BRANCH_A);
+    assert_eq!(branches[0]["number"], REMOTE_CANDIDATE_PR_A);
+    assert_eq!(branches[1]["branchName"], REMOTE_CANDIDATE_BRANCH_B);
+    assert_eq!(branches[1]["number"], REMOTE_CANDIDATE_PR_B);
+
+    let (adopt_exit, adopted) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &[
+            "stack",
+            "adopt-remote",
+            "--branch",
+            REMOTE_CANDIDATE_BRANCH_A,
+            "--branch",
+            REMOTE_CANDIDATE_BRANCH_B,
+        ],
+    );
+    assert_eq!(adopt_exit, 0, "{adopted}");
+    assert_success(&adopted, "stack.adopt-remote", "adopt");
+    let nodes = adopted["result"]["data"]["nodes"].as_array().unwrap();
+    let branch_names: Vec<&str> =
+        nodes.iter().map(|node| node["branchName"].as_str().unwrap()).collect();
+    assert_eq!(branch_names, vec![REMOTE_CANDIDATE_BRANCH_A, REMOTE_CANDIDATE_BRANCH_B]);
+    assert_eq!(
+        fixture.repo.refname_to_id(&format!("refs/heads/{REMOTE_CANDIDATE_BRANCH_A}")).unwrap(),
+        feature_a
+    );
+    assert_eq!(
+        fixture.repo.refname_to_id(&format!("refs/heads/{REMOTE_CANDIDATE_BRANCH_B}")).unwrap(),
+        feature_b
+    );
+}
+
+#[test]
+fn adopt_remote_without_a_branch_argument_is_refused() {
+    let (fixture, data_dir, ..) = remote_candidate_fixture();
+    let (exit, reply) = json_data(data_dir.path(), &fixture.path, &["stack", "adopt-remote"]);
+    assert_eq!(exit, 2, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
 }

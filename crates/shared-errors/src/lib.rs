@@ -50,6 +50,7 @@ pub use microvm::{
 pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;
 pub mod branch_removal;
+pub mod code_index_skip;
 pub mod dependency_insights_rules;
 pub mod pull_request_start;
 pub mod remote_clone;
@@ -70,6 +71,7 @@ pub mod suggestion_apply;
 pub use account_registry::AccountRegistryRejection;
 pub use branch_hygiene::BranchHygieneRejection;
 pub use branch_removal::{BranchRemovalRejection, BranchVerdictKind};
+pub use code_index_skip::CodeIndexSkip;
 pub use dependency_insights_rules::DependencyInsightsRejection;
 pub use pull_request_start::PullRequestStartRejection;
 pub use remote_clone::RemoteCloneRefusal;
@@ -1182,6 +1184,9 @@ pub enum Error {
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },
+
+    #[error("code index skipped blob: {reason}")]
+    CodeIndexSkipped { reason: CodeIndexSkip },
 
     #[error("structural region identity rejected: {reason}")]
     StructuralIdentity { reason: StructuralIdentityRejection },

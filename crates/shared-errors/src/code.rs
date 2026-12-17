@@ -711,6 +711,7 @@ define_error_codes! {
     Error::ReviewOrderRules { .. } => "review_order_rules", Refused,
     Error::DependencyInsights { .. } => "dependency_insights", Refused,
     Error::Stack { .. } => "stack", Refused,
+    Error::CodeIndexSkipped { .. } => "code_index_skipped", Refused,
     Error::StructuralIdentity { .. } => "structural_identity", InvalidInput,
     Error::StackCheckoutRefreshFailed { .. } => "stack_checkout_refresh_failed", Internal,
     Error::BranchHygiene { .. } => "branch_hygiene", Refused,

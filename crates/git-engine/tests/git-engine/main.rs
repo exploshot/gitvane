@@ -50,6 +50,8 @@ mod cherry_pick;
 mod cleanup_structure;
 #[path = "../clone_process.rs"]
 mod clone_process;
+#[path = "../code_index.rs"]
+mod code_index;
 #[path = "../commit.rs"]
 mod commit;
 #[path = "../commit_graph.rs"]

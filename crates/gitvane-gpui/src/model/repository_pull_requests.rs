@@ -1173,6 +1173,7 @@ impl RepositoryPullRequestsModel {
         if !self.gate.admits(generation) {
             return Ok(());
         }
+        let held = self.selected_row().cloned();
         self.loading = false;
         self.page_failed = false;
         self.sync_wanted = false;
@@ -1204,6 +1205,11 @@ impl RepositoryPullRequestsModel {
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
+        if let (Some(held), Some(RepositoryPullRequestsBody::Linked(view))) = (held, &mut self.body)
+            && view.row(held.number).is_none()
+        {
+            view.rows.push(held);
+        }
         self.search_pages_left = search_budget(&self.filter.parsed);
         self.refresh_counts();
         self.refresh_matched_count();

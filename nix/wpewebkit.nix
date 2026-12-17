@@ -4,8 +4,23 @@
 
 let
   version = "2.52.6";
+  gstreamer = pkgs.gst_all_1.gstreamer.overrideAttrs (old: {
+    postInstall = (old.postInstall or "") + ''
+      rm $out/libexec/gstreamer-1.0/gst-plugins-doc-cache-generator
+    '';
+  });
+  gst-plugins-base = pkgs.gst_all_1.gst-plugins-base.override {
+    inherit gstreamer;
+    enableDocumentation = false;
+  };
+  gst-plugins-bad = pkgs.gst_all_1.gst-plugins-bad.override {
+    inherit gstreamer gst-plugins-base;
+    enableDocumentation = false;
+  };
 in
-pkgs.webkitgtk_6_0.overrideAttrs (old: {
+(pkgs.webkitgtk_6_0.override {
+  inherit gst-plugins-base gst-plugins-bad;
+}).overrideAttrs (old: {
   pname = "wpewebkit";
   inherit version;
   name = "wpewebkit-${version}";
@@ -36,14 +51,20 @@ pkgs.webkitgtk_6_0.overrideAttrs (old: {
       "-DENABLE_WPE_PLATFORM_WAYLAND=ON"
       "-DENABLE_WPE_LEGACY_API=ON"
       "-DUSE_ATK=OFF"
+      "-DUSE_FLITE=OFF"
+      "-DENABLE_SPEECH_SYNTHESIS=OFF"
     ];
+
+  nativeBuildInputs = builtins.filter
+    (input: !(builtins.elem input [ pkgs.gi-docgen pkgs.gobject-introspection ]))
+    old.nativeBuildInputs;
 
   outputs = [ "out" "dev" ];
 
-  buildInputs = old.buildInputs ++ [
-    pkgs.libwpe
+  buildInputs = builtins.filter
+    (input: input != pkgs.flite)
+    old.buildInputs ++ [
     pkgs.libinput
-    pkgs.udev
     pkgs.libdrm
     pkgs.libjpeg
     pkgs.pcre2

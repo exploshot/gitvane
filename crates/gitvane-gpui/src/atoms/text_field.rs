@@ -8,12 +8,15 @@ use gpui::{
 };
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_component::input::{
-    IndentInline, Input, InputEvent, InputState, OutdentInline, Textarea, TextareaState,
+    Editor, EditorState, IndentInline, Input, InputEvent, InputState, OutdentInline, TabSize,
+    Textarea, TextareaState,
 };
 
 use super::pressable::ActionHandler;
+use crate::model::SyntaxLanguage;
 use crate::shortcuts::{FocusNext, FocusPrev, TEXT_FIELD_CONTEXT};
 use crate::theme::{self, ThemeStyle};
+use crate::theme_bridge::editor_theme;
 
 type EditHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type TextEditHandler = Box<dyn Fn(String, &mut Window, &mut App)>;
@@ -69,10 +72,54 @@ pub(crate) fn sync_value<M: InputModeKind>(
     })
 }
 
+const SPACES_2: TabSize = TabSize { tab_size: 2, hard_tabs: false };
+const SPACES_4: TabSize = TabSize { tab_size: 4, hard_tabs: false };
+const HARD_TAB: TabSize = TabSize { tab_size: 4, hard_tabs: true };
+const HARD_TAB_LANGUAGES: [SyntaxLanguage; 2] = ["go", "make"];
+const SPACES_4_LANGUAGES: [SyntaxLanguage; 5] = ["rust", "python", "c", "cpp", "csharp"];
+
+fn tab_size(language: SyntaxLanguage) -> TabSize {
+    if HARD_TAB_LANGUAGES.contains(&language) {
+        HARD_TAB
+    } else if SPACES_4_LANGUAGES.contains(&language) {
+        SPACES_4
+    } else {
+        SPACES_2
+    }
+}
+
+pub(super) fn code_state(
+    text: &str,
+    placeholder: impl Into<SharedString>,
+    language: Option<SyntaxLanguage>,
+    window: &mut Window,
+    cx: &mut gpui::Context<EditorState>,
+) -> EditorState {
+    let state =
+        EditorState::new(window, cx).default_value(text.to_owned()).placeholder(placeholder);
+    match language {
+        Some(language) => state.language(language).tab_size(tab_size(language)),
+        None => state,
+    }
+}
+
+pub(super) fn code_editor(
+    state: &Entity<EditorState>,
+    language: Option<SyntaxLanguage>,
+    readonly: bool,
+) -> Editor {
+    let editor = Editor::new(state).readonly(readonly);
+    match editor_theme(language) {
+        Some(theme) => editor.highlight_theme(theme),
+        None => editor,
+    }
+}
+
 #[derive(Clone)]
 enum Surface {
     Line(Entity<InputState>),
     Area(Entity<TextareaState>),
+    Code(Entity<EditorState>),
 }
 
 macro_rules! on_surface {
@@ -80,6 +127,7 @@ macro_rules! on_surface {
         match $surface {
             Surface::Line($state) => $body,
             Surface::Area($state) => $body,
+            Surface::Code($state) => $body,
         }
     };
 }
@@ -149,7 +197,7 @@ fn watch(
 ) -> [Subscription; 2] {
     let edits = shared.clone();
     let carets = shared.clone();
-    let ignore_enter = matches!(surface, Surface::Area(_));
+    let ignore_enter = matches!(surface, Surface::Area(_) | Surface::Code(_));
     on_surface!(surface, state => [
         cx.subscribe_in(state, window, move |_, state, event: &InputEvent, window, cx| {
             if ignore_enter && matches!(event, InputEvent::PressEnter { .. }) {
@@ -176,6 +224,7 @@ pub struct TextInput {
     readonly: bool,
     tab_navigates: bool,
     selector: Option<&'static str>,
+    language: Option<SyntaxLanguage>,
     handlers: Handlers,
 }
 
@@ -198,6 +247,7 @@ pub fn text_input(
         readonly: false,
         tab_navigates: false,
         selector: None,
+        language: None,
         handlers: Handlers { edit: Rc::new(on_edit), enter: None, focus: None },
     }
 }
@@ -247,6 +297,11 @@ impl TextInput {
         self
     }
 
+    pub fn language(mut self, language: Option<SyntaxLanguage>) -> Self {
+        self.language = language;
+        self
+    }
+
     pub fn embedded(mut self) -> Self {
         self.embedded = true;
         self
@@ -279,8 +334,15 @@ impl RenderOnce for TextInput {
         let multiline = self.height_px.is_some();
         let autofocus = self.autofocus;
         let masked = self.masked;
-        let field = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-            let surface = if multiline {
+        let language = self.language;
+        let key = match language {
+            Some(language) => ElementId::from((self.id.clone(), language)),
+            None => self.id.clone(),
+        };
+        let field = window.use_keyed_state(key, cx, |window, cx| {
+            let surface = if multiline && language.is_some() {
+                Surface::Code(cx.new(|cx| code_state("", placeholder, language, window, cx)))
+            } else if multiline {
                 Surface::Area(cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)))
             } else {
                 Surface::Line(
@@ -316,6 +378,13 @@ impl RenderOnce for TextInput {
                 .readonly(self.readonly)
                 .appearance(!self.embedded)
                 .bg(surface_bg)
+                .w_full()
+                .type_primary()
+                .into_any_element(),
+            Surface::Code(state) => code_editor(state, language, self.readonly)
+                .appearance(!self.embedded)
+                .bg(surface_bg)
+                .when_some(self.height_px, |area, height_px| area.h(px(height_px)))
                 .w_full()
                 .type_primary()
                 .into_any_element(),

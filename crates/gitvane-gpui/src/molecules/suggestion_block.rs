@@ -8,20 +8,28 @@ use crate::model::{Emphasis, diff_text};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-pub fn suggestion_block(original: &[String], suggested: &[String]) -> Div {
+pub fn suggestion_block(
+    original: &[String],
+    original_emphases: &[Emphasis],
+    suggested: &[String],
+    suggested_emphases: &[Emphasis],
+) -> Div {
     let palette = theme::palette();
-    let emphasis = Emphasis::default();
-    let line_row = |line: &String, origin: DiffLineOrigin| {
+    let line_row = |(line, emphasis): (&String, &Emphasis), origin: DiffLineOrigin| {
         diff_line(
             &[None],
             Some(origin),
             false,
             SharedString::from(diff_text(line).into_owned()),
-            &emphasis,
+            emphasis,
         )
     };
-    let removed = original.iter().map(|line| line_row(line, DiffLineOrigin::Deletion));
-    let added = suggested.iter().map(|line| line_row(line, DiffLineOrigin::Addition));
+    let removed =
+        original.iter().zip(original_emphases).map(|line| line_row(line, DiffLineOrigin::Deletion));
+    let added = suggested
+        .iter()
+        .zip(suggested_emphases)
+        .map(|line| line_row(line, DiffLineOrigin::Addition));
     let body = if suggested.is_empty() {
         v_flex().children(removed).child(
             div()

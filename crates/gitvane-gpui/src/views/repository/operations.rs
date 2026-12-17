@@ -22,7 +22,7 @@ use crate::model::{
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove, UndoOffer,
     classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, recovery_rows,
-    reorder_block, session_from_outcome, session_rows, submit_plan, undo_offer,
+    reorder_block, session_from_outcome, session_rows, submit_plan, syntax_language, undo_offer,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
@@ -846,7 +846,9 @@ impl RepositoryView {
     }
 
     fn conflict_result_field(&self, cx: &mut Context<Self>) -> Option<TextInput> {
-        let text = self.operations.conflicts.as_ref()?.selected()?.editor.as_ref()?.text();
+        let file = self.operations.conflicts.as_ref()?.selected()?;
+        let text = file.editor.as_ref()?.text();
+        let language = syntax_language(&file.path);
         let entity = cx.entity();
         Some(
             text_input(
@@ -862,7 +864,8 @@ impl RepositoryView {
                     })
                 },
             )
-            .multiline(theme::CONFLICT_PANES_HEIGHT_PX),
+            .multiline(theme::CONFLICT_PANES_HEIGHT_PX)
+            .language(language),
         )
     }
 

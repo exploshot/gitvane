@@ -1,3 +1,5 @@
+use crate::model::{Emphasis, SyntaxLanguage, diff_text, text_emphases};
+
 const FENCE_MARK: char = '`';
 const FENCE_MIN_LENGTH: usize = 3;
 const FENCE_MAX_INDENT: usize = 3;
@@ -7,8 +9,33 @@ const MERMAID_INFO: &str = "mermaid";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodySegment {
     Markdown(String),
-    Suggestion { original: Vec<String>, suggested: Vec<String> },
-    Diagram { source: String },
+    Suggestion {
+        original: Vec<String>,
+        suggested: Vec<String>,
+        original_emphases: Vec<Emphasis>,
+        suggested_emphases: Vec<Emphasis>,
+    },
+    Diagram {
+        source: String,
+    },
+}
+
+fn line_emphases(language: Option<SyntaxLanguage>, lines: &[String]) -> Vec<Emphasis> {
+    let texts: Vec<_> = lines.iter().map(|line| diff_text(line)).collect();
+    text_emphases(language, texts.iter().map(|text| text.as_ref()))
+}
+
+fn suggestion(
+    original: Vec<String>,
+    suggested: Vec<String>,
+    language: Option<SyntaxLanguage>,
+) -> BodySegment {
+    BodySegment::Suggestion {
+        original_emphases: line_emphases(language, &original),
+        suggested_emphases: line_emphases(language, &suggested),
+        original,
+        suggested,
+    }
 }
 
 fn fence_length(line: &str) -> usize {
@@ -76,10 +103,11 @@ pub fn body_segments(body: &str) -> Vec<BodySegment> {
                 if closes_fence(line, fence.length) {
                     flush_prose(&mut segments, &mut prose);
                     segments.push(match fence.kind {
-                        FenceKind::Suggestion => BodySegment::Suggestion {
-                            original: Vec::new(),
-                            suggested: fence.content.into_iter().map(str::to_owned).collect(),
-                        },
+                        FenceKind::Suggestion => suggestion(
+                            Vec::new(),
+                            fence.content.into_iter().map(str::to_owned).collect(),
+                            None,
+                        ),
                         FenceKind::Diagram => {
                             BodySegment::Diagram { source: fence.content.join("\n") }
                         }
@@ -119,15 +147,16 @@ pub fn suggestion_block(lines: &[String]) -> String {
 pub fn anchor_segments(
     segments: Vec<BodySegment>,
     anchored: Option<&[String]>,
+    language: Option<SyntaxLanguage>,
 ) -> Vec<BodySegment> {
-    let Some(anchored) = anchored else {
+    if anchored.is_none() && language.is_none() {
         return segments;
-    };
+    }
     segments
         .into_iter()
         .map(|segment| match segment {
-            BodySegment::Suggestion { suggested, .. } => {
-                BodySegment::Suggestion { original: anchored.to_vec(), suggested }
+            BodySegment::Suggestion { original, suggested, .. } => {
+                suggestion(anchored.map_or(original, <[String]>::to_vec), suggested, language)
             }
             markdown => markdown,
         })

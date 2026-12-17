@@ -1,13 +1,60 @@
 use gpui::{App, Hsla, rgb};
-use gpui_component::{Theme, ThemeMode};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
 
-use crate::theme::Palette;
+use gpui_component::highlighter::HighlightTheme;
+use gpui_component::{Theme, ThemeMode};
+use serde_json::json;
+
+use crate::model::{CAPTURE_KINDS, SyntaxFailure, SyntaxLanguage, record_syntax_failure};
+use crate::theme::{self, Palette};
+
+const STYLE_KEY: &str = "style";
+const SYNTAX_KEY: &str = "syntax";
+const COLOR_KEY: &str = "color";
+const HEX_COLOR_PREFIX: char = '#';
 
 const SELECTION_ALPHA: f32 = 0.45;
 const SEARCH_MATCH_ALPHA: f32 = 0.75;
 
 fn hsla(color: u32) -> Hsla {
     rgb(color).into()
+}
+
+type ThemeKey = (bool, Option<SyntaxLanguage>);
+
+thread_local! {
+    static THEMES: RefCell<HashMap<ThemeKey, Arc<HighlightTheme>>> = RefCell::new(HashMap::new());
+}
+
+fn build_theme(dark: bool, language: Option<SyntaxLanguage>) -> Option<Arc<HighlightTheme>> {
+    let base = if dark { HighlightTheme::default_dark() } else { HighlightTheme::default_light() };
+    let mut value = serde_json::to_value(&*base).ok()?;
+    let syntax = value.get_mut(STYLE_KEY)?.get_mut(SYNTAX_KEY)?.as_object_mut()?;
+    for (capture, kind) in CAPTURE_KINDS {
+        let color = format!("{HEX_COLOR_PREFIX}{:06x}", theme::syntax_color(dark, language, kind));
+        syntax.insert(capture.to_owned(), json!({ COLOR_KEY: color }));
+    }
+    serde_json::from_value::<HighlightTheme>(value).ok().map(Arc::new)
+}
+
+fn language_theme(dark: bool, language: Option<SyntaxLanguage>) -> Option<Arc<HighlightTheme>> {
+    let key = (dark, language);
+    if let Some(cached) = THEMES.with(|themes| themes.borrow().get(&key).cloned()) {
+        return Some(cached);
+    }
+    let built = build_theme(dark, language)?;
+    THEMES.with(|themes| themes.borrow_mut().insert(key, built.clone()));
+    Some(built)
+}
+
+pub fn editor_theme(language: Option<SyntaxLanguage>) -> Option<Arc<HighlightTheme>> {
+    let built = language_theme(theme::palette().is_dark, language);
+    if built.is_none() {
+        record_syntax_failure(SyntaxFailure::UnbuildableTheme);
+    }
+    built
 }
 
 pub fn sync(palette: &Palette, cx: &mut App) {
@@ -36,5 +83,9 @@ pub fn sync(palette: &Palette, cx: &mut App) {
         colors.popover_foreground = hsla(palette.text);
         colors.secondary = hsla(palette.surface_raised);
         colors.list = hsla(palette.surface);
+        match language_theme(palette.is_dark, None) {
+            Some(highlight) => theme.highlight_theme = highlight,
+            None => record_syntax_failure(SyntaxFailure::UnbuildableTheme),
+        }
     });
 }

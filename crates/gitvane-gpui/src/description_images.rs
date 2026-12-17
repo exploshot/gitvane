@@ -193,8 +193,8 @@ impl RenderOnce for Description {
         let open = state.clone();
         let scope = self.scope.clone();
         let id = self.id;
-        let text =
-            v_flex().gap_2().children(body_segments(&self.text).into_iter().enumerate().map(
+        let text = v_flex().gap_2().children(
+            body_segments(&self.text).into_iter().enumerate().map(
                 |(index, segment)| match segment {
                     BodySegment::Diagram { source } => {
                         diagram_source_block((id, index), &source).into_any_element()
@@ -215,11 +215,21 @@ impl RenderOnce for Description {
                             })
                             .into_any_element()
                     }
-                    BodySegment::Suggestion { original, suggested } => {
-                        suggestion_block(&original, &suggested).into_any_element()
-                    }
+                    BodySegment::Suggestion {
+                        original,
+                        suggested,
+                        original_emphases,
+                        suggested_emphases,
+                    } => suggestion_block(
+                        &original,
+                        &original_emphases,
+                        &suggested,
+                        &suggested_emphases,
+                    )
+                    .into_any_element(),
                 },
-            ));
+            ),
+        );
         let body = image_cache(self.scope).w_full().child(text);
         let Some(preview) = state.read(cx) else { return body };
         let keyboard = state.clone();

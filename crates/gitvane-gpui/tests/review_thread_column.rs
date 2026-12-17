@@ -21,6 +21,7 @@ fn block(slot: Option<ThreadSlot>) -> ThreadBlock {
             outdated: false,
             anchor: slot.map(|slot| ThreadAnchor { path: "a.rs".to_owned(), slot }),
             hunk: None,
+            hunk_emphases: Vec::new(),
             raw_original: None,
             comments: Vec::new(),
         }),

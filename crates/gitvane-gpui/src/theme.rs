@@ -1,5 +1,6 @@
 use std::cell::Cell;
 
+use crate::model::{SyntaxKind, SyntaxLanguage};
 use gpui::{App, BoxShadow, FontFeatures, Rgba, Styled, WindowAppearance, point, px, rgb, rgba};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX,
@@ -403,6 +404,58 @@ pub fn palette() -> Palette {
     CURRENT.with(Cell::get)
 }
 
+pub fn palette_of(dark: bool) -> Palette {
+    if dark { DARK } else { LIGHT }
+}
+
+#[derive(Clone, Copy)]
+struct SyntaxTone {
+    dark: u32,
+    light: u32,
+}
+
+const fn tone(dark: u32, light: u32) -> SyntaxTone {
+    SyntaxTone { dark, light }
+}
+
+const SYNTAX_TYPE_TONE: SyntaxTone = tone(0x4ec9b0, 0x267f99);
+
+const SYNTAX_OVERRIDES: [(SyntaxLanguage, SyntaxKind, SyntaxTone); 5] = [
+    ("csharp", SyntaxKind::Attribute, SYNTAX_TYPE_TONE),
+    ("html", SyntaxKind::Attribute, tone(0x9cdcfe, 0xe50000)),
+    ("yaml", SyntaxKind::Property, tone(0x569cd6, 0x0451a5)),
+    ("toml", SyntaxKind::Property, tone(0x569cd6, 0x0451a5)),
+    ("markdown", SyntaxKind::Keyword, tone(0x4fc1ff, 0x0451a5)),
+];
+
+fn default_syntax_tone(kind: SyntaxKind) -> SyntaxTone {
+    match kind {
+        SyntaxKind::Keyword => tone(0x569cd6, 0x0000ff),
+        SyntaxKind::String => tone(0xce9178, 0xa31515),
+        SyntaxKind::Number => tone(0xb5cea8, 0x098658),
+        SyntaxKind::Comment => tone(0x7ca668, 0x4d7a2e),
+        SyntaxKind::Type => SYNTAX_TYPE_TONE,
+        SyntaxKind::Interface => tone(0xb8d7a3, 0x007a62),
+        SyntaxKind::Function => tone(0xdcdcaa, 0x795e26),
+        SyntaxKind::Property => tone(0x9cdcfe, 0x001080),
+        SyntaxKind::Attribute => tone(0xd7ba7d, 0x7a3e9d),
+        SyntaxKind::Tag => tone(0x569cd6, 0x800000),
+        SyntaxKind::Constant => tone(0x4fc1ff, 0x0070c1),
+        SyntaxKind::Macro => tone(0xc586c0, 0xaf00db),
+        SyntaxKind::Label => tone(0xd7ba7d, 0x946200),
+    }
+}
+
+pub fn syntax_color(dark: bool, language: Option<SyntaxLanguage>, kind: SyntaxKind) -> u32 {
+    let tone = SYNTAX_OVERRIDES
+        .iter()
+        .find(|(overridden, overridden_kind, _)| {
+            Some(*overridden) == language && *overridden_kind == kind
+        })
+        .map_or_else(|| default_syntax_tone(kind), |(_, _, tone)| *tone);
+    if dark { tone.dark } else { tone.light }
+}
+
 pub fn query_invalid_color() -> u32 {
     palette().danger
 }
@@ -745,7 +798,6 @@ pub const COMMIT_OVERSCAN_ROWS: usize = 8;
 pub const GRAPH_ROW_CACHE_LIMIT: usize = 2048;
 pub const REVIEW_PARSED_FILES_CAPACITY: usize = 64;
 pub const SYNTAX_SIDE_BYTES_LIMIT: usize = 262_144;
-pub const SYNTAX_PARSE_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
 pub const PR_FILTER_POPOVER_WIDTH_PX: f32 = 520.0;

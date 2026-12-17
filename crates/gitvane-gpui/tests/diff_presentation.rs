@@ -54,7 +54,11 @@ const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 26] = [
     ("main.go", Some("go")),
     ("a.h", Some("c")),
     ("a.cpp", Some("cpp")),
-    ("Makefile", None),
+    ("Makefile", Some("make")),
+    ("GNUmakefile", Some("make")),
+    ("rules.mk", Some("make")),
+    ("ts", None),
+    ("dir/rs", None),
     ("notes.txt", None),
     ("dir.rs/readme", None),
     ("archive.tar.gz", None),
@@ -161,7 +165,7 @@ fn csharp_diff_lines_highlight_keywords_numbers_strings_and_comments() {
 #[test]
 fn csharp_and_typescript_color_types_functions_strings_and_comments() {
     let cases = [
-        ("csharp", "public List<string> Run() { return Load(\"a\"); } // done"),
+        ("csharp", "class Box { public List<string> Run() { return Load(\"a\"); } } // done"),
         ("typescript", "const items: Map<string, number> = load('a'); // done"),
     ];
     let mut populated = 0;
@@ -178,10 +182,25 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
                 found.iter().any(|(found_kind, _)| *found_kind == kind),
                 "{language} {kind:?} {found:?}"
             );
-            populated += 1;
+            for dark in [true, false] {
+                let palette = theme::palette_of(dark);
+                let color = theme::syntax_color(dark, Some(language), kind);
+                for background in
+                    [palette.text, palette.diff_addition_word_bg, palette.diff_deletion_word_bg]
+                {
+                    assert_ne!(color, background, "{language} {kind:?} dark={dark}");
+                }
+                populated += 1;
+            }
         }
     }
-    assert!(populated >= 10);
+    assert!(populated >= 20);
+    for dark in [true, false] {
+        assert_ne!(
+            theme::syntax_color(dark, Some("csharp"), SyntaxKind::Attribute),
+            theme::syntax_color(dark, Some("typescript"), SyntaxKind::Attribute),
+        );
+    }
 }
 
 #[test]

@@ -7,6 +7,7 @@ use shared_errors::{Error, Result};
 use shared_types::{FileBlame, FileBlameLine};
 
 use super::detail::initials;
+use super::diff_syntax::{Emphasis, syntax_language, text_emphases};
 use super::graph::timestamp_label;
 use super::inspection::{
     Before, InspectionEffect, InspectionRequest, InspectionStatus, settle_failure,
@@ -37,6 +38,7 @@ pub struct BlameLine {
     pub commit: Rc<BlameCommit>,
     pub first: bool,
     pub content: SharedString,
+    pub emphasis: Emphasis,
 }
 
 impl BlameLine {
@@ -87,7 +89,11 @@ fn commit_of(line: &FileBlameLine, now: i64) -> Result<BlameCommit> {
 fn build(blame: FileBlame, now: i64) -> Result<Vec<BlameLine>> {
     let mut commits: HashMap<String, Rc<BlameCommit>> = HashMap::new();
     let mut lines: Vec<BlameLine> = Vec::with_capacity(blame.lines.len());
-    for (position, line) in blame.lines.into_iter().enumerate() {
+    let emphases = text_emphases(
+        syntax_language(&blame.path),
+        blame.lines.iter().map(|line| line.content.as_str()),
+    );
+    for (position, (line, emphasis)) in blame.lines.into_iter().zip(emphases).enumerate() {
         if line.number != position + 1 {
             return Err(Error::Validation { reason: copy::BLAME_LINES_OUT_OF_ORDER.to_owned() });
         }
@@ -107,6 +113,7 @@ fn build(blame: FileBlame, now: i64) -> Result<Vec<BlameLine>> {
             commit,
             first,
             content: SharedString::from(line.content),
+            emphasis,
         });
     }
     Ok(lines)

@@ -4,7 +4,7 @@ use gpui::{Div, div, px, rgb};
 use crate::atoms::{ActionHandler, diff_line, meta_text};
 use crate::copy;
 use crate::element_ids::{diff_thread_full_id, diff_thread_id};
-use crate::model::{CommentPromptKind, CommentRef, Emphasis, ThreadBlock, hunk_tail};
+use crate::model::{CommentPromptKind, CommentRef, ThreadBlock, hunk_tail};
 use crate::molecules::thread_comment::{ThreadFace, intent_button, row, thread_header};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -54,21 +54,20 @@ fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
 }
 
 fn hunk_rows(block: &ThreadBlock) -> Vec<Div> {
-    let emphasis = Emphasis::default();
-    block
-        .thread
+    let thread = &block.thread;
+    thread
         .hunk
         .as_deref()
         .filter(|_| block.grouped)
         .into_iter()
-        .flat_map(hunk_tail)
-        .map(|line| {
+        .flat_map(|lines| hunk_tail(lines).iter().zip(hunk_tail(&thread.hunk_emphases)))
+        .map(|(line, emphasis)| {
             div().h(px(theme::ROW_H_DENSE_PX)).flex().child(diff_line(
                 &[line.old_lineno, line.new_lineno],
                 Some(line.origin),
                 false,
                 line.text.clone(),
-                &emphasis,
+                emphasis,
             ))
         })
         .collect()

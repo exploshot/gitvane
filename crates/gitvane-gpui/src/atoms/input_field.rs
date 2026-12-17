@@ -1,6 +1,4 @@
 use std::cell::RefCell;
-use std::ffi::OsStr;
-use std::path::Path;
 
 use gpui::prelude::*;
 use gpui::{
@@ -8,12 +6,13 @@ use gpui::{
     px, rgb,
 };
 use gpui_base::input::{InputBaseState, InputModeKind};
-use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, TabSize};
+use gpui_component::input::{EditorState, Input, InputEvent, InputState};
 
-use super::text_field::{field_frame, sync_value};
+use super::text_field::{code_editor, code_state, field_frame, sync_value};
 use crate::atoms::{IconButtonKind, IconName, icon, icon_button, press};
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, SEARCH_FIELD_CLEAR_ID_PREFIX};
+use crate::model::{SyntaxLanguage, syntax_language};
 use crate::shortcuts::CODE_EDITOR_CONTEXT;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::h_flex;
@@ -195,45 +194,9 @@ pub fn search_state<V: 'static>(
     .clone()
 }
 
-const SPACES_2: TabSize = TabSize { tab_size: 2, hard_tabs: false };
-const SPACES_4: TabSize = TabSize { tab_size: 4, hard_tabs: false };
-const HARD_TAB: TabSize = TabSize { tab_size: 4, hard_tabs: true };
-
-type SourceKind = (&'static [&'static str], &'static str, TabSize);
-
-const SOURCE_KINDS: &[SourceKind] = &[
-    (&["rs"], "rust", SPACES_4),
-    (&["py"], "python", SPACES_4),
-    (&["c", "h"], "c", SPACES_4),
-    (&["cpp", "cc", "cxx", "hpp", "hh", "hxx"], "cpp", SPACES_4),
-    (&["go"], "go", HARD_TAB),
-    (&["makefile", "gnumakefile", "mk", "make", "makefile.am", "makefile.in"], "make", HARD_TAB),
-    (&["js", "jsx", "mjs", "cjs"], "javascript", SPACES_2),
-    (&["ts", "mts", "cts"], "typescript", SPACES_2),
-    (&["tsx"], "tsx", SPACES_2),
-    (&["htm", "html"], "html", SPACES_2),
-    (&["css", "scss"], "css", SPACES_2),
-    (&["sh", "bash", "zsh"], "bash", SPACES_2),
-    (&["json", "jsonc"], "json", SPACES_2),
-    (&["toml"], "toml", SPACES_2),
-    (&["yaml", "yml"], "yaml", SPACES_2),
-    (&["md", "mdx", "markdown"], "markdown", SPACES_2),
-];
-
-fn source_kind(path: &str) -> Option<&'static SourceKind> {
-    let path = Path::new(path);
-    let name = path.file_name().and_then(OsStr::to_str);
-    let extension = path.extension().and_then(OsStr::to_str);
-    SOURCE_KINDS.iter().find(|(names, ..)| {
-        [name, extension]
-            .into_iter()
-            .flatten()
-            .any(|key| names.iter().any(|candidate| candidate.eq_ignore_ascii_case(key)))
-    })
-}
-
 pub struct CodeEditor {
     state: Entity<EditorState>,
+    language: Option<SyntaxLanguage>,
     _subscription: Subscription,
 }
 
@@ -245,17 +208,11 @@ impl CodeEditor {
         cx: &mut Context<V>,
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        let kind = source_kind(path);
-        let state = cx.new(|cx| {
-            let state = EditorState::new(window, cx).default_value(text.to_owned());
-            match kind {
-                Some((_, language, tab)) => state.language(*language).tab_size(*tab),
-                None => state,
-            }
-        });
+        let language = syntax_language(path);
+        let state = cx.new(|cx| code_state(text, SharedString::default(), language, window, cx));
         state.update(cx, |state, cx| state.focus(window, cx));
         let subscription = subscribe_text(&state, window, cx, on_change, None::<NoEnter<V>>);
-        Self { state, _subscription: subscription }
+        Self { state, language, _subscription: subscription }
     }
 
     pub fn lock(&self, cx: &mut App) {
@@ -266,6 +223,6 @@ impl CodeEditor {
         div()
             .key_context(CODE_EDITOR_CONTEXT)
             .h_full()
-            .child(field_frame(Editor::new(&self.state).readonly(readonly).h_full()).h_full())
+            .child(field_frame(code_editor(&self.state, self.language, readonly).h_full()).h_full())
     }
 }

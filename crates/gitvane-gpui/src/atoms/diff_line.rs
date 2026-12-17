@@ -11,9 +11,7 @@ use shared_types::DiffLineOrigin;
 use crate::atoms::{press, pressable, wrapped_styled};
 use crate::copy;
 use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_TOKEN_TEXT_ID};
-use crate::model::{
-    Emphasis, LineAnchor, LineToken, RangeGesture, SyntaxKind, TokenPointer, text_runs,
-};
+use crate::model::{Emphasis, LineAnchor, LineToken, RangeGesture, TokenPointer, text_runs};
 use crate::theme;
 
 pub type TokenHover = Rc<dyn Fn(TokenPointer, Point<Pixels>, &mut App)>;
@@ -105,21 +103,6 @@ fn marker(origin: Option<DiffLineOrigin>) -> &'static str {
     }
 }
 
-fn syntax_color(kind: SyntaxKind) -> u32 {
-    let palette = theme::palette();
-    match kind {
-        SyntaxKind::Keyword => palette.accent,
-        SyntaxKind::String => palette.teal,
-        SyntaxKind::Number => palette.warning,
-        SyntaxKind::Comment => palette.text_muted,
-        SyntaxKind::Type => palette.pink,
-        SyntaxKind::Function => palette.blue,
-        SyntaxKind::Property => palette.ansi_cyan,
-        SyntaxKind::Attribute => palette.ansi_magenta,
-        SyntaxKind::Tag => palette.crit,
-    }
-}
-
 fn word_background(origin: Option<DiffLineOrigin>) -> Option<Hsla> {
     let palette = theme::palette();
     match origin {
@@ -135,13 +118,17 @@ fn highlights(
     emphasis: &Emphasis,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     let changed = word_background(origin);
+    let dark = theme::palette().is_dark;
+    let language = emphasis.language();
     text_runs(text, emphasis)
         .iter()
         .filter_map(|run| {
             let marked = changed.filter(|_| run.changed);
             (run.syntax.is_some() || marked.is_some()).then(|| {
                 let style = HighlightStyle {
-                    color: run.syntax.map(|kind| rgb(syntax_color(kind)).into()),
+                    color: run
+                        .syntax
+                        .map(|kind| rgb(theme::syntax_color(dark, language, kind)).into()),
                     background_color: marked,
                     ..HighlightStyle::default()
                 };

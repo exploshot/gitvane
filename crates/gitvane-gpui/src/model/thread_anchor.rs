@@ -220,7 +220,7 @@ pub fn anchored_lines(
     matches.then(|| tail.iter().map(|(_, hunk_line)| *hunk_line).collect())
 }
 
-pub fn hunk_tail(lines: &[HunkLine]) -> &[HunkLine] {
+pub fn hunk_tail<T>(lines: &[T]) -> &[T] {
     lines.split_at(lines.len().saturating_sub(theme::INLINE_THREAD_HUNK_ROWS)).1
 }
 
@@ -229,7 +229,7 @@ fn segment_rows(segment: &BodySegment, wrap_chars: usize) -> usize {
         BodySegment::Markdown(text) => {
             text.lines().map(|line| line.chars().count().div_ceil(wrap_chars).max(1)).sum()
         }
-        BodySegment::Suggestion { original, suggested } => {
+        BodySegment::Suggestion { original, suggested, .. } => {
             theme::INLINE_THREAD_LABEL_ROWS + original.len() + suggested.len().max(1)
         }
         BodySegment::Diagram { source } => {

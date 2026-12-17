@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -8,6 +9,7 @@ use gpui::{
 };
 
 use crate::button::{Button, ButtonRounded, ButtonVariants as _};
+use crate::highlighter::HighlightTheme;
 use crate::input::clear_button;
 use crate::native_menu::NativeMenu;
 use crate::spinner::Spinner;
@@ -161,6 +163,7 @@ pub struct Input {
     /// An optional paste handler. If set, it is invoked with the clipboard item
     /// before the default text insertion. Return `true` if handled.
     paste_handler: Option<Rc<dyn Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool>>,
+    highlight_theme: Option<Arc<HighlightTheme>>,
 }
 
 impl Sizable for Input {
@@ -266,6 +269,7 @@ impl Input {
             aria_label: None,
             context_menu_builder: None,
             paste_handler: None,
+            highlight_theme: None,
             token_renderer: None,
             token_click_listener: None,
             token_hover_listener: None,
@@ -393,6 +397,11 @@ impl Input {
         f: impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static,
     ) -> Self {
         self.context_menu_builder = Some(Rc::new(f));
+        self
+    }
+
+    pub fn highlight_theme(mut self, theme: Arc<HighlightTheme>) -> Self {
+        self.highlight_theme = Some(theme);
         self
     }
 
@@ -557,6 +566,10 @@ impl RenderOnce for Input {
         // Which kind of input this registers as follows from the state itself.
         sync_focused_input_registry(&state, window, cx);
 
+        let highlight_theme = self
+            .highlight_theme
+            .clone()
+            .unwrap_or_else(|| cx.theme().highlight_theme.clone());
         state.ensure_highlighter_factory(crate::highlighter::input_highlighter_factory(), cx);
         state.set_editor_style(
             gpui_base::input::InputEditorStyle {
@@ -574,10 +587,10 @@ impl RenderOnce for Input {
                     info: cx.theme().highlight_theme.style.status.info(cx),
                     hint: cx.theme().highlight_theme.style.status.hint(cx),
                 },
-                highlight_styles: cx.theme().highlight_theme.clone(),
-                editor_invisible: cx.theme().highlight_theme.style.editor_invisible,
-                editor_active_line: cx.theme().highlight_theme.style.editor_active_line,
-                editor_gutter_background: cx.theme().highlight_theme.style.editor_gutter_background,
+                highlight_styles: highlight_theme.clone(),
+                editor_invisible: highlight_theme.style.editor_invisible,
+                editor_active_line: highlight_theme.style.editor_active_line,
+                editor_gutter_background: highlight_theme.style.editor_gutter_background,
                 fold_icon_renderer: Some(Rc::new(|ix, is_folded| {
                     Button::new(("fold-icon", ix))
                         .ghost()

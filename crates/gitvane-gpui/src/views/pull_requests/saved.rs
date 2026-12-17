@@ -124,6 +124,11 @@ impl PullRequestPanel {
                 self.reload(false, cx);
             }
             SavedAction::ToggleFilters => self.toggle_filters(cx),
+            SavedAction::ToggleDeferred => {
+                self.show_deferred = !self.show_deferred;
+                self.rebuild();
+                cx.notify();
+            }
             SavedAction::CloseFilters => {
                 if self.saved.draft().is_none_or(|draft| draft.menu.is_none()) {
                     self.saved.close_filters();

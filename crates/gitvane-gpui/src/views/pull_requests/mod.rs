@@ -8,6 +8,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
 };
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
+use gitvane_core::pull_request_deferrals::PullRequestDeferral;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gpui::prelude::*;
 use gpui::{
@@ -35,16 +36,16 @@ use crate::messages::{
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ConversationComment,
-    EscapeStep, LocalPullRequestGroup, MergeShortcutKind, MultiplanAction, MultiplanChoice,
-    MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListQuery, PrListSort,
-    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
-    PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice, PullRequestRowView,
-    PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
-    RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
+    DeferPrompt, Deferrals, EscapeStep, LocalPullRequestGroup, MergeShortcutKind, MultiplanAction,
+    MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListQuery,
+    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
+    PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
+    Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
     check_items, cursor_target, escape_step, filter_chips, has_review_targets, is_browsable,
     local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
-    sync_failure_detail,
+    sync_failure_detail, unix_millis,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, ContextHost, MultiplanDetailHandlers, MultiplanHandlers,
@@ -65,6 +66,7 @@ use crate::views::{
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
+mod defer;
 mod local;
 mod multiplan;
 mod saved;
@@ -149,6 +151,10 @@ pub struct PullRequestPanel {
     focus: FocusHandle,
     pull_requests: Option<DashboardPullRequests>,
     viewer_teams: HashMap<String, ViewerTeams>,
+    deferrals: Deferrals,
+    show_deferred: bool,
+    defer_prompt: Option<DeferPrompt>,
+    defer_focus: FocusHandle,
     now_seconds: i64,
     check_queue: Vec<QueueItem>,
     filter: DashboardPullRequestFilter,
@@ -208,6 +214,10 @@ impl PullRequestPanel {
             focus: cx.focus_handle(),
             pull_requests: None,
             viewer_teams: HashMap::new(),
+            deferrals: Deferrals::new(),
+            show_deferred: false,
+            defer_prompt: None,
+            defer_focus: cx.focus_handle(),
             now_seconds: 0,
             check_queue: Vec::new(),
             filter: DashboardPullRequestFilter::default(),
@@ -340,7 +350,12 @@ impl PullRequestPanel {
             )
             .with_sort(self.sort)
             .with_state(self.state_filter)
-            .with_chips(filter_chips(&self.inbox_filter));
+            .with_chips(filter_chips(&self.inbox_filter))
+            .with_deferrals(
+                &self.deferrals,
+                unix_millis(self.now_seconds),
+                self.show_deferred,
+            );
         }
     }
 
@@ -406,14 +421,17 @@ impl PullRequestPanel {
         let generation = self.generation;
         let loading = self.runtime.load(self.inbox_filter.clone(), query_state);
         let teams = self.runtime.viewer_teams();
+        let deferrals = self.runtime.deferrals();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await.and_then(|loaded| Ok((loaded, now_seconds()?)));
             let teams = teams.await;
+            let deferrals = deferrals.await;
             let Some(panel) = this.upgrade() else {
                 return;
             };
-            let needs_sweep =
-                panel.update(cx, |panel, cx| panel.finish_reload(generation, outcome, teams, cx));
+            let needs_sweep = panel.update(cx, |panel, cx| {
+                panel.finish_reload(generation, outcome, (teams, deferrals), cx)
+            });
             if needs_sweep {
                 panel.update(cx, |panel, cx| panel.sweep(cx));
             }
@@ -425,12 +443,13 @@ impl PullRequestPanel {
         &mut self,
         generation: u64,
         outcome: Result<(DashboardPullRequests, i64)>,
-        teams: Result<Vec<ConnectionViewerTeams>>,
+        (teams, deferrals): (Result<Vec<ConnectionViewerTeams>>, Result<Vec<PullRequestDeferral>>),
         cx: &mut Context<Self>,
     ) -> bool {
         if generation != self.generation {
             return false;
         }
+        self.apply_deferrals(deferrals, cx);
         match teams {
             Ok(stored) => {
                 self.viewer_teams =
@@ -834,6 +853,12 @@ impl PullRequestPanel {
             cx.notify();
             return;
         }
+        if action == PullRequestBarAction::Defer {
+            self.bar.apply(PullRequestBarAction::SetOverflow(false), &row, false);
+            self.open_defer_prompt(cx);
+            cx.notify();
+            return;
+        }
         match self.bar.apply(action, &row, false) {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(target) => self.request_review(target, cx),
@@ -991,6 +1016,9 @@ impl PullRequestPanel {
     }
 
     fn list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.defer_prompt.is_some() || self.defer_key(event, cx) {
+            return;
+        }
         let Some(key) = self.list_keys.resolve(&event.keystroke) else {
             return;
         };
@@ -1095,6 +1123,7 @@ impl Render for PullRequestPanel {
         );
         let revision = if self.multiplan.selected { self.revision_row(window, cx) } else { None };
         let saved_menu = self.saved_menu_panel(window, cx);
+        let defer_modal = self.defer_modal(cx);
         let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
         let on_menu: SavedMenuHandler = forward(cx.entity(), Self::open_saved_menu);
         let on_panel = |action: fn(&mut Self, &mut Context<Self>)| -> ClickHandler {
@@ -1314,5 +1343,6 @@ impl Render for PullRequestPanel {
             .child(split_gutter(Some(handle)))
             .child(pull_request_detail_pane(self.detail.width(), detail_body))
             .children(saved_menu)
+            .children(defer_modal)
     }
 }

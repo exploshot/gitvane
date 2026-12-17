@@ -20,6 +20,10 @@ use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_pull_request_lookup::resolve_provider_pull_request;
 use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
+use gitvane_core::pull_request_deferrals::{
+    PullRequestDeferral, defer_pull_request, last_defer_minutes, list_deferrals,
+    undefer_pull_request,
+};
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
 use gitvane_core::pull_request_snapshots::{
     ProviderOfflineSyncer, SnapshotServiceTarget, execute_snapshot_operation,
@@ -306,6 +310,33 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move {
             load_dashboard_pull_requests(&environment, &state, &filter).await
         })
+    }
+
+    pub fn deferrals(&self) -> RuntimeFuture<Vec<PullRequestDeferral>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { list_deferrals(environment.store()).await })
+    }
+
+    pub fn last_defer_minutes(&self) -> RuntimeFuture<Option<u64>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { last_defer_minutes(environment.store()).await })
+    }
+
+    pub fn defer(
+        &self,
+        key: String,
+        now_ms: i64,
+        minutes: u64,
+    ) -> RuntimeFuture<PullRequestDeferral> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            defer_pull_request(environment.store(), &key, now_ms, minutes).await
+        })
+    }
+
+    pub fn undefer(&self, key: String) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { undefer_pull_request(environment.store(), &key).await })
     }
 
     pub fn saved(&self) -> RuntimeFuture<SavedSnapshot> {

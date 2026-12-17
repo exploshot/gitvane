@@ -72,6 +72,7 @@ pub enum SavedAction {
     RemoveInvalid(usize),
     RepairInvalid(usize),
     ToggleFilters,
+    ToggleDeferred,
     CloseFilters,
     ApplyFilter,
     RemoveChip(FilterChipTarget),

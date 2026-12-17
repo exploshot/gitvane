@@ -21,6 +21,7 @@ mod commit_graph;
 mod compare_form;
 mod consent_dialog;
 mod context_menu;
+mod defer_pull_request;
 mod dependency_chips;
 mod dependency_config_dialog;
 mod dependency_detail;
@@ -128,6 +129,7 @@ pub use consent_dialog::consent_dialog;
 pub use context_menu::{
     ContextHandler, ContextHost, confirmation_modal, context_menu, reword_modal,
 };
+pub use defer_pull_request::defer_pull_request_modal;
 pub use dependency_chips::dependency_chips;
 pub use dependency_config_dialog::dependency_config_dialog;
 pub use dependency_detail::{dependency_delta_pane, dependency_detail_pane};

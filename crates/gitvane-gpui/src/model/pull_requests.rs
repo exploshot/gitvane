@@ -7,6 +7,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
 use gitvane_core::provider_commands::ReferenceUrls;
+use gitvane_core::pull_request_deferrals::is_deferred;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{
     BACKGROUND_RESERVE_CODE, ErrorClass, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
@@ -30,6 +31,7 @@ use crate::model::TooltipCard;
 use crate::model::link_references;
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{PrListSort, ReviewBucket, RowFacts, has_reviewed};
+use crate::model::pull_request_defer::{Deferrals, format_defer_minutes, remaining_minutes};
 use crate::model::repository_pull_requests::{PullRequestStateFilter, count_text};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
@@ -361,6 +363,7 @@ pub enum PullRequestBarAction {
     OpenReview,
     OpenInBrowser,
     TakeOffline,
+    Defer,
     SetOverflow(bool),
     Copy(String),
     Merge(ProviderMergeMethod),
@@ -647,6 +650,8 @@ pub struct PullRequestCardView {
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
     pub hidden: Option<usize>,
+    pub deferred: usize,
+    pub deferred_shown: bool,
     pub team_lines: Vec<String>,
 }
 
@@ -971,6 +976,8 @@ impl PullRequestCardState {
                 })
                 .collect(),
             chips: Vec::new(),
+            deferred: 0,
+            deferred_shown: false,
             team_lines: collect_notices(pull_requests.groups_for(filter), true)
                 .iter()
                 .map(PullRequestNotice::identity)
@@ -992,6 +999,32 @@ impl PullRequestCardState {
     pub fn with_state(mut self, state: PullRequestStateFilter) -> Self {
         if let Self::Ready(view) = &mut self {
             view.state = state;
+        }
+        self
+    }
+
+    pub fn with_deferrals(mut self, deferrals: &Deferrals, now_ms: i64, shown: bool) -> Self {
+        if let Self::Ready(view) = &mut self {
+            view.deferred_shown = shown;
+            let mut deferred = 0;
+            for group in &mut view.groups {
+                group.rows.retain_mut(|row| {
+                    let Some(deferral) =
+                        deferrals.get(&row.key).filter(|found| is_deferred(found, now_ms))
+                    else {
+                        return true;
+                    };
+                    deferred += 1;
+                    row.pills.push(PillView::new(
+                        copy::pr_deferred_pill(&format_defer_minutes(remaining_minutes(
+                            deferral, now_ms,
+                        ))),
+                        BadgeTone::Quiet,
+                    ));
+                    shown
+                });
+            }
+            view.deferred = deferred;
         }
         self
     }

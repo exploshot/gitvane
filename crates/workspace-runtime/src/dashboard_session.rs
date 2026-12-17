@@ -547,12 +547,8 @@ impl DashboardSession {
         self.read_as(path, operation, None).await
     }
 
-    pub fn index_progress(&self) -> Result<watch::Receiver<u64>> {
-        self.services
-            .history_index
-            .as_ref()
-            .map(|index| index.subscribe_progress())
-            .ok_or(Error::HistoryIndexServiceStopped)
+    pub fn index_progress(&self) -> Option<watch::Receiver<u64>> {
+        self.services.history_index.as_ref().map(|index| index.subscribe_progress())
     }
 
     pub async fn read_as(

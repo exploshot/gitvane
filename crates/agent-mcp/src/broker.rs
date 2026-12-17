@@ -1,16 +1,13 @@
 use agents::RepositoryLeaseFence;
 use git_engine::GitEnvironmentPolicy;
-use shared_errors::{AgentToolingRejection, Error, Result, TeamDocumentRejection};
-use shared_types::agent_tooling::TeamDocumentEdgeEdit;
+use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, TeamDocumentEdgeRequest, ToolCallInput, ToolCallOutput, ToolDecision,
+    GitVaneTool, RunToolGrant, ToolCallInput, ToolCallOutput, ToolDecision,
 };
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use store::SqlStore;
-use team_docs::KeyVault;
 use tokio::sync::watch;
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
 use workspace_runtime::history_index::HistoryOwner;
@@ -19,11 +16,8 @@ use workspace_runtime::reads::{
     ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read,
 };
 use workspace_runtime::repository_scope::RepositoryScope;
-use workspace_runtime::team_identity::{EdgeEdit, EdgeEditRequest, edit_existing_document_edge};
 
 pub const MAX_TOOL_DEADLINE: Duration = Duration::from_secs(30);
-const AGENT_ATTRIBUTION_PREFIX: &str = "run:";
-const MAX_TEAM_EDGE_EDITS_PER_RUN: usize = 64;
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -69,27 +63,12 @@ pub trait ToolReadSource: Send + Sync {
         operation: ReadOperation,
         checkpoint: ReadCheckpoint,
     ) -> impl Future<Output = Result<ReadResult>> + Send;
-
-    fn edit_team_edge(
-        &self,
-        _grant: &RunToolGrant,
-        _request: &TeamDocumentEdgeRequest,
-    ) -> impl Future<Output = Result<String>> + Send {
-        async { Err(rejected(AgentToolingRejection::Denied)) }
-    }
 }
 
 pub struct WorkspaceToolReadSource<S> {
     tooling: Arc<RunTooling<S>>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
-    team_edges: Option<TeamEdgeEditor>,
-}
-
-struct TeamEdgeEditor {
-    store: Arc<SqlStore>,
-    vault: Arc<dyn KeyVault + Send + Sync>,
-    edits: AtomicUsize,
 }
 
 impl<S: ToolingSource> WorkspaceToolReadSource<S> {
@@ -98,16 +77,7 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
         scope: Arc<RepositoryScope>,
         scheduler: Arc<GitScheduler>,
     ) -> Self {
-        Self { tooling, scope, scheduler, team_edges: None }
-    }
-
-    pub fn with_team_store(
-        mut self,
-        store: Arc<SqlStore>,
-        vault: Arc<dyn KeyVault + Send + Sync>,
-    ) -> Self {
-        self.team_edges = Some(TeamEdgeEditor { store, vault, edits: AtomicUsize::new(0) });
-        self
+        Self { tooling, scope, scheduler }
     }
 }
 
@@ -153,44 +123,6 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
             move || checkpoint.check(),
         )
         .await
-    }
-
-    async fn edit_team_edge(
-        &self,
-        grant: &RunToolGrant,
-        request: &TeamDocumentEdgeRequest,
-    ) -> Result<String> {
-        let editor =
-            self.team_edges.as_ref().ok_or_else(|| rejected(AgentToolingRejection::Denied))?;
-        if editor.edits.fetch_add(1, Ordering::AcqRel) >= MAX_TEAM_EDGE_EDITS_PER_RUN {
-            return Err(rejected(AgentToolingRejection::LimitExceeded));
-        }
-        let edit = match request.edit {
-            TeamDocumentEdgeEdit::Link => EdgeEdit::Link,
-            TeamDocumentEdgeEdit::Unlink => EdgeEdit::Unlink,
-        };
-        let repository = self.tooling.context(grant.run_id()).await?.repository_identity;
-        let store = Arc::clone(&editor.store);
-        let vault = Arc::clone(&editor.vault);
-        let request = request.clone();
-        let agent = format!("{AGENT_ATTRIBUTION_PREFIX}{}", grant.run_id().to_hex());
-        let change = tokio::task::spawn_blocking(move || {
-            edit_existing_document_edge(
-                &store,
-                vault.as_ref(),
-                EdgeEditRequest {
-                    repository: &repository,
-                    document: request.document.as_str(),
-                    from: request.from.as_str(),
-                    to: request.to.as_str(),
-                    agent: Some(agent),
-                    edit,
-                },
-            )
-        })
-        .await
-        .map_err(|_| Error::TeamDocument { reason: TeamDocumentRejection::BlockingTaskFailed })??;
-        Ok(change.id)
     }
 }
 
@@ -271,15 +203,9 @@ pub async fn dispatch_tool_call<S: ToolReadSource>(
         if decision != ToolDecision::Allowed {
             return Err(rejected(AgentToolingRejection::Denied));
         }
-        let persists = tool == GitVaneTool::TeamDocumentEdge;
-        if persists {
-            confirm_still_authorized(broker, grant, tool, &checkpoint).await?;
-        }
         let output =
             crate::tools::execute_tool(&broker.source, grant, input, checkpoint.clone()).await?;
-        if !persists {
-            confirm_still_authorized(broker, grant, tool, &checkpoint).await?;
-        }
+        confirm_still_authorized(broker, grant, tool, &checkpoint).await?;
         Ok(output)
     };
     tokio::select! {

@@ -6,8 +6,7 @@ use shared_types::agent_tooling::{AgentRole, RunToolGrant};
 use shared_types::repository_configuration::{
     EffectiveConfiguration, McpDecision, McpPolicy, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
 };
-use std::sync::{Arc, Mutex};
-use team_docs::KeyVault;
+use std::sync::Arc;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_tooling::{
@@ -20,24 +19,6 @@ const RUN_SEED: u8 = 17;
 const FENCE: u64 = 3;
 const REPOSITORY_IDENTITY: &str = "test-repository";
 const GRANT_EXPIRY_MS: i64 = i64::MAX;
-
-#[derive(Default)]
-struct MemoryKeyVault(Mutex<Option<Vec<u8>>>);
-
-impl KeyVault for MemoryKeyVault {
-    fn read(&self) -> shared_errors::Result<Option<Vec<u8>>> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn write(&self, secret: &[u8]) -> shared_errors::Result<()> {
-        *self.0.lock().unwrap() = Some(secret.to_vec());
-        Ok(())
-    }
-}
-
-fn memory_vault() -> Arc<dyn KeyVault + Send + Sync> {
-    Arc::new(MemoryKeyVault::default())
-}
 
 #[tokio::test]
 async fn registration_uses_the_shared_host_with_and_without_bus() {
@@ -53,7 +34,6 @@ async fn registration_uses_the_shared_host_with_and_without_bus() {
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&store),
-        memory_vault(),
         None,
     );
     let with_bus = SharedMcpHost::new(
@@ -61,7 +41,6 @@ async fn registration_uses_the_shared_host_with_and_without_bus() {
         scope,
         scheduler,
         Arc::clone(&store),
-        memory_vault(),
         Some(BusService::new(store.bus().expect("bus store"))),
     );
     let effective = EffectiveConfiguration {

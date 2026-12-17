@@ -542,3 +542,38 @@ fn closed_tool_catalog_rejects_push_merge_and_publish_calls() {
         assert!(parsed.is_err());
     }
 }
+
+fn edge_arguments() -> serde_json::Value {
+    json!({"document": "doc", "from": "a", "to": "b", "edit": "link"})
+}
+
+#[tokio::test]
+async fn team_document_edge_returns_a_stable_preview_reference() {
+    let source = FakeSource::new(Vec::new());
+    let broker = ToolBroker::new(source, NORMAL_DEADLINE).unwrap();
+    let author = grant(vec![GitVaneTool::TeamDocumentEdge]);
+    let call = |arguments: serde_json::Value| {
+        let broker = &broker;
+        let author = &author;
+        async move {
+            dispatch_tool_call(broker, author, input("team_document_edge", arguments))
+                .await
+                .unwrap()
+        }
+    };
+    let first = call(edge_arguments()).await;
+    let second = call(edge_arguments()).await;
+    let other = call(json!({"document": "doc", "from": "a", "to": "c", "edit": "link"})).await;
+    let ToolResult::TeamDocumentEdge { proposal_id: first_id, preview } = first.content() else {
+        panic!("expected a team document edge preview");
+    };
+    assert_eq!(serde_json::to_value(preview).unwrap(), edge_arguments());
+    let ToolResult::TeamDocumentEdge { proposal_id: second_id, .. } = second.content() else {
+        panic!("expected a team document edge preview");
+    };
+    let ToolResult::TeamDocumentEdge { proposal_id: other_id, .. } = other.content() else {
+        panic!("expected a team document edge preview");
+    };
+    assert_eq!(first_id, second_id);
+    assert_ne!(first_id, other_id);
+}

@@ -1552,8 +1552,9 @@ pub enum ToolResult {
         preview: ConflictProposalRequest,
     },
     TeamDocumentEdge {
-        #[serde(rename = "changeId")]
-        change_id: ToolIdentifier,
+        #[serde(rename = "proposalId")]
+        proposal_id: AgentProposalDraftRef,
+        preview: TeamDocumentEdgeRequest,
     },
     CodeGrep {
         excerpts: Vec<RetrievalExcerpt>,

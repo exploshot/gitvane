@@ -512,7 +512,7 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
         json!({"kind": "review_suggestion_draft", "data": {"draftId": "draft", "preview": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "suggestion"}}}),
         json!({"kind": "commit_proposal", "data": {"proposalId": "proposal", "preview": {"expectedBaseOid": BASE_OID, "message": "message"}}}),
         json!({"kind": "conflict_proposal", "data": {"proposalId": "proposal", "preview": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}}),
-        json!({"kind": "team_document_edge", "data": {"changeId": "change"}}),
+        json!({"kind": "team_document_edge", "data": {"proposalId": "proposal", "preview": {"document": "doc", "from": "a", "to": "b", "edit": "link"}}}),
         json!({"kind": "rejected", "data": {"reason": "denied"}}),
     ];
     assert_eq!(outputs.len(), enum_variants("ToolResult").len());
@@ -850,8 +850,13 @@ fn proposal_and_draft_result_ids_reject_non_reference_text() {
             "proposalId",
             json!({"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}),
         ),
+        (
+            "team_document_edge",
+            "proposalId",
+            json!({"document": "doc", "from": "a", "to": "b", "edit": "link"}),
+        ),
     ];
-    let non_reference_variants = ["RepositoryStatus", "CommitDiff", "TeamDocumentEdge", "Rejected"];
+    let non_reference_variants = ["RepositoryStatus", "CommitDiff", "Rejected"];
     assert_eq!(variants.len() + non_reference_variants.len(), enum_variants("ToolResult").len());
     let mut rejected = 0;
     for (kind, field, preview) in variants {

@@ -87,6 +87,7 @@ pub mod staged_directory_removal;
 mod staging;
 mod stash;
 mod status;
+mod code_index;
 pub mod structural_helper;
 pub mod structural_identity;
 pub mod structural_match;
@@ -97,6 +98,10 @@ pub mod structural_print;
 pub mod structural_replay;
 mod submodule_removal;
 mod tree_search;
+pub use code_index::{
+    BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, CODE_INDEX_MAX_CHUNK_BYTES, CodeIndexLimits, SymbolKind,
+    blob_symbols, blob_symbols_with_limits,
+};
 pub use structural_policy::StructuralPolicy;
 mod ref_write;
 mod submodules;

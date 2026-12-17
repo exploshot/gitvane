@@ -62,6 +62,7 @@ pub mod review_repository;
 pub mod saved_pr_view;
 pub mod stack;
 pub mod stash;
+pub mod code_index_skip;
 pub mod structural_identity;
 pub mod submodule;
 pub mod subtree;
@@ -82,6 +83,7 @@ pub use review_repository::{ReviewRepositoryBudget, ReviewRepositoryRejection};
 pub use saved_pr_view::SavedPrViewRejection;
 pub use stack::StackRejection;
 pub use stash::StashMutationRefusal;
+pub use code_index_skip::CodeIndexSkip;
 pub use structural_identity::StructuralIdentityRejection;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
@@ -1179,6 +1181,9 @@ pub enum Error {
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },
+
+    #[error("code index skipped blob: {reason}")]
+    CodeIndexSkipped { reason: CodeIndexSkip },
 
     #[error("structural region identity rejected: {reason}")]
     StructuralIdentity { reason: StructuralIdentityRejection },

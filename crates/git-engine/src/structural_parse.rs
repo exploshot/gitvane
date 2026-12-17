@@ -9,7 +9,7 @@ pub const MAX_STRUCTURAL_BLOB_BYTES: usize = 1024 * 1024;
 pub const MAX_STRUCTURAL_NODES: usize = 64_000;
 pub const MAX_STRUCTURAL_DEPTH: usize = 128;
 
-const MAX_STRUCTURAL_PARSE_DURATION: Duration = Duration::from_secs(2);
+pub(crate) const MAX_STRUCTURAL_PARSE_DURATION: Duration = Duration::from_secs(2);
 
 const SCRIPT_OPEN: &str = "<script";
 const SCRIPT_CLOSE: &str = "</script>";
@@ -276,7 +276,7 @@ fn interruption<F: Fn() -> bool>(
         .then_some(StructuralDeclineReason::ParseTimeout)
 }
 
-fn grammar_for(language: StructuralLanguage) -> Language {
+pub(crate) fn grammar_for(language: StructuralLanguage) -> Language {
     match language {
         StructuralLanguage::Rust => tree_sitter_rust::LANGUAGE.into(),
         StructuralLanguage::TypeScript | StructuralLanguage::VueScript => {

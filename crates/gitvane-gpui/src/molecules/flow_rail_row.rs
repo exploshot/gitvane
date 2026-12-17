@@ -18,6 +18,15 @@ pub fn flow_rail_row(
     leading: impl IntoElement,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    flow_rail_row_with_footer(view, leading, None::<Div>, on_click)
+}
+
+pub fn flow_rail_row_with_footer(
+    view: RailRowView,
+    leading: impl IntoElement,
+    footer: Option<impl IntoElement>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let palette = theme::palette();
     let selector = view.selector.clone();
     let body = div()
@@ -34,15 +43,20 @@ pub fn flow_rail_row(
         .text_color(rgb(palette.text))
         .when(view.selected, |row| row.bg(palette.accent_bg.rgba()))
         .child(div().flex_none().child(leading))
-        .child(v_flex().flex_1().min_w_0().child(div().truncate().child(view.label)).children(
-            view.detail.map(|detail| {
-                div()
-                    .truncate()
-                    .text_size(px(theme::TYPE_CAPTION_PX))
-                    .text_color(rgb(palette.text_muted))
-                    .child(detail)
-            }),
-        ))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(view.label))
+                .children(view.detail.map(|detail| {
+                    div()
+                        .truncate()
+                        .text_size(px(theme::TYPE_CAPTION_PX))
+                        .text_color(rgb(palette.text_muted))
+                        .child(detail)
+                }))
+                .children(footer),
+        )
         .children(view.meta.map(|meta| {
             div()
                 .flex_none()

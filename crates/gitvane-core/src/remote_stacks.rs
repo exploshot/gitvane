@@ -5,7 +5,9 @@ use std::sync::Arc;
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
-use shared_types::{BranchCreateRequest, FetchRequest, Stack, StackListing, StackProviderBinding};
+use shared_types::{
+    BranchCreateRequest, FetchRequest, RefDeleteRequest, Stack, StackListing, StackProviderBinding,
+};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
@@ -29,6 +31,7 @@ use crate::team_document_endpoint::local_key_vault;
 
 pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
 const REMOTE_STACK_ADOPT_PLAN: &str = "remote_stack_adopt_plan";
+const REMOTE_STACK_DROP_STALE_TRACKING: &str = "remote_stack_drop_stale_tracking";
 const REMOTE_STACK_BRANCH_DIVERGED: &str =
     "a local branch points elsewhere than its remote counterpart";
 const REMOTE_STACK_BRANCH_MISSING: &str = "a stacked pull request has no head or base branch";
@@ -318,8 +321,14 @@ pub async fn adopt_remote_stack(
     branches: Vec<String>,
     warnings: CredentialWarningSink,
 ) -> Result<Stack> {
-    fetch_member_heads(session, &path, &remote_name, &branches, &warnings).await?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    run_blocking(REMOTE_STACK_DROP_STALE_TRACKING, {
+        let (repo_path, remote_name, branches) =
+            (repo_path.clone(), remote_name.clone(), branches.clone());
+        move || drop_stale_tracking_refs(&repo_path, &remote_name, &branches)
+    })
+    .await?;
+    fetch_member_heads(session, &path, &remote_name, &branches, &warnings).await?;
     let missing = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
         let (remote_name, branches) = (remote_name.clone(), branches.clone());
         move || branches_to_create(&repo_path, &remote_name, &branches)
@@ -370,6 +379,23 @@ pub async fn adopt_remote_stack(
         }
         None => adopt_candidate(session, path, candidate_id, None).await,
     }
+}
+
+fn drop_stale_tracking_refs(repo_path: &str, remote_name: &str, branches: &[String]) -> Result<()> {
+    for branch in branches {
+        let ref_name = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch}");
+        match git_engine::resolve_revision(repo_path, &ref_name) {
+            Ok(_) => {
+                git_engine::delete_ref(
+                    repo_path,
+                    &RefDeleteRequest { ref_name, expected_old_oid: None, allow_protected: false },
+                )?;
+            }
+            Err(Error::RevisionNotFound { .. }) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(())
 }
 
 async fn fetch_member_heads(

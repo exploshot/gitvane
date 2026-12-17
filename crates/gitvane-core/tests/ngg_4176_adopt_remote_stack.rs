@@ -109,3 +109,20 @@ async fn a_branch_missing_on_the_remote_fails_typed_and_names_it() {
     }
     assert!(!local_branch_exists(fixture.work_directory.path(), FIRST));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_tracking_ref_for_a_branch_deleted_on_the_remote_fails_typed() {
+    let fixture = fixture();
+    let work = git2::Repository::open(fixture.work_directory.path()).unwrap();
+    let trunk = work.refname_to_id(&format!("refs/remotes/{REMOTE}/{TRUNK}")).unwrap();
+    work.reference(&format!("refs/remotes/{REMOTE}/{ABSENT}"), trunk, true, "stale").unwrap();
+    let error = adopt(&fixture, &[FIRST, ABSENT]).await.unwrap_err();
+    match error {
+        Error::RemoteBranchUnavailable { branch_name, remote_name } => {
+            assert_eq!(branch_name, ABSENT);
+            assert_eq!(remote_name, REMOTE);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!local_branch_exists(fixture.work_directory.path(), ABSENT));
+}

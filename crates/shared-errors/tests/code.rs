@@ -762,3 +762,14 @@ fn settings_edit_rejections_have_distinct_registered_codes() {
         assert!(error.to_string().contains(SETTINGS_EDIT_KEY));
     }
 }
+
+#[test]
+fn remote_branch_unavailable_is_a_registered_not_found_code() {
+    let error = Error::RemoteBranchUnavailable {
+        branch_name: "arch/01".into(),
+        remote_name: "origin".into(),
+    };
+    assert_eq!(error.code(), "remote_branch_unavailable");
+    assert_eq!(error.class(), ErrorClass::NotFound);
+    assert!(ERROR_CODES.contains(&error.code()));
+}

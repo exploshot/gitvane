@@ -167,6 +167,9 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
                 preview: request.clone(),
             }
         }
+        ToolCallInput::CodeGrep(_) | ToolCallInput::CodeTree(_) | ToolCallInput::BlobRead(_) => {
+            return Err(rejected(AgentToolingRejection::ProtocolRejected));
+        }
         ToolCallInput::TeamDocumentEdge(request) => {
             let change_id = source.edit_team_edge(grant, request).await?;
             return ToolCallOutput::new(

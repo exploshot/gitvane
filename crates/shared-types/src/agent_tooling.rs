@@ -2,7 +2,7 @@ use crate::repository_configuration::{McpServerDefinition, McpServerTransport};
 use crate::{AccountId, AccountToolKind, AgentRunId};
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
-use shared_errors::{Error, Result};
+use shared_errors::{AgentToolingRejection, Error, Result};
 use std::io::{self, Write};
 
 pub const MAX_TOOL_IDENTIFIER_BYTES: usize = 128;
@@ -19,6 +19,7 @@ pub const MAX_TOOL_PATCH_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - MAX_TOOL_TEXT_B
 pub const SHA1_OID_HEX_BYTES: usize = 40;
 pub const SHA256_OID_HEX_BYTES: usize = 64;
 pub const MAX_PROPOSAL_DRAFT_REF_BYTES: usize = 256;
+pub const MAX_RETRIEVAL_TEXT_BYTES: usize = MAX_TOOL_PATCH_BYTES;
 pub(crate) const CREDENTIAL_MARKERS: &[&str] = &[
     "KEY",
     "TOKEN",
@@ -771,6 +772,9 @@ pub enum GitVaneTool {
     CommitProposal,
     ConflictProposal,
     TeamDocumentEdge,
+    CodeGrep,
+    CodeTree,
+    BlobRead,
 }
 
 impl GitVaneTool {
@@ -782,6 +786,9 @@ impl GitVaneTool {
             Self::CommitProposal => "commit_proposal",
             Self::ConflictProposal => "conflict_proposal",
             Self::TeamDocumentEdge => "team_document_edge",
+            Self::CodeGrep => "code_grep",
+            Self::CodeTree => "code_tree",
+            Self::BlobRead => "blob_read",
         }
     }
 
@@ -793,6 +800,9 @@ impl GitVaneTool {
             "commit_proposal" => Some(Self::CommitProposal),
             "conflict_proposal" => Some(Self::ConflictProposal),
             "team_document_edge" => Some(Self::TeamDocumentEdge),
+            "code_grep" => Some(Self::CodeGrep),
+            "code_tree" => Some(Self::CodeTree),
+            "blob_read" => Some(Self::BlobRead),
             _ => None,
         }
     }
@@ -1332,6 +1342,155 @@ pub struct TeamDocumentEdgeRequest {
     pub edit: TeamDocumentEdgeEdit,
 }
 
+macro_rules! retrieval_string {
+    ($name:ident, $check:expr, $reject:expr) => {
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[serde(try_from = "String", into = "String")]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(value: String) -> Result<Self> {
+                Self::try_from(value)
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = Error;
+
+            fn try_from(value: String) -> Result<Self> {
+                if !($check)(value.as_str()) {
+                    return Err($reject);
+                }
+                Ok(Self(value))
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(value: $name) -> Self {
+                value.0
+            }
+        }
+    };
+}
+
+fn tooling_rejection(reason: AgentToolingRejection) -> Error {
+    Error::AgentTooling { reason }
+}
+
+retrieval_string!(BlobOid, valid_tool_oid, tooling_rejection(AgentToolingRejection::OidRejected));
+retrieval_string!(
+    RetrievalPath,
+    valid_tool_path,
+    tooling_rejection(AgentToolingRejection::PathRejected)
+);
+retrieval_string!(
+    RetrievalRepository,
+    |value: &str| valid_text(value, MAX_REPOSITORY_IDENTITY_BYTES),
+    invalid("retrieval repository")
+);
+retrieval_string!(
+    RetrievedText,
+    |value: &str| value.len() <= MAX_RETRIEVAL_TEXT_BYTES,
+    tooling_rejection(AgentToolingRejection::LimitExceeded)
+);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "WireLineRange")]
+pub struct LineRange {
+    start: u32,
+    end: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireLineRange {
+    start: u32,
+    end: u32,
+}
+
+impl LineRange {
+    pub fn new(start: u32, end: u32) -> Result<Self> {
+        if end < start {
+            return Err(tooling_rejection(AgentToolingRejection::RangeRejected));
+        }
+        Ok(Self { start, end })
+    }
+
+    pub const fn start(self) -> u32 {
+        self.start
+    }
+
+    pub const fn end(self) -> u32 {
+        self.end
+    }
+}
+
+impl TryFrom<WireLineRange> for LineRange {
+    type Error = Error;
+
+    fn try_from(wire: WireLineRange) -> Result<Self> {
+        Self::new(wire.start, wire.end)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum RetrievalSource {
+    LocalObject,
+    PeerAnnotation { device_id: ToolIdentifier },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetrievalTrust {
+    Untrusted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetrievalExcerpt {
+    pub repository: RetrievalRepository,
+    pub blob_oid: BlobOid,
+    pub path: RetrievalPath,
+    pub line_range: LineRange,
+    pub source: RetrievalSource,
+    pub trust: RetrievalTrust,
+    pub text: RetrievedText,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeTreeEntry {
+    pub path: RetrievalPath,
+    pub blob_oid: BlobOid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeGrepRequest {
+    pub pattern: ToolText,
+    pub path: Option<RetrievalPath>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeTreeRequest {
+    pub path: Option<RetrievalPath>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BlobReadRequest {
+    pub blob_oid: BlobOid,
+    pub path: RetrievalPath,
+    pub line_range: Option<LineRange>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "name", content = "arguments", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolCallInput {
@@ -1341,6 +1500,9 @@ pub enum ToolCallInput {
     CommitProposal(CommitProposalRequest),
     ConflictProposal(ConflictProposalRequest),
     TeamDocumentEdge(TeamDocumentEdgeRequest),
+    CodeGrep(CodeGrepRequest),
+    CodeTree(CodeTreeRequest),
+    BlobRead(BlobReadRequest),
 }
 
 impl ToolCallInput {
@@ -1352,6 +1514,9 @@ impl ToolCallInput {
             Self::CommitProposal(_) => GitVaneTool::CommitProposal,
             Self::ConflictProposal(_) => GitVaneTool::ConflictProposal,
             Self::TeamDocumentEdge(_) => GitVaneTool::TeamDocumentEdge,
+            Self::CodeGrep(_) => GitVaneTool::CodeGrep,
+            Self::CodeTree(_) => GitVaneTool::CodeTree,
+            Self::BlobRead(_) => GitVaneTool::BlobRead,
         }
     }
 }
@@ -1389,6 +1554,17 @@ pub enum ToolResult {
     TeamDocumentEdge {
         #[serde(rename = "changeId")]
         change_id: ToolIdentifier,
+    },
+    CodeGrep {
+        excerpts: Vec<RetrievalExcerpt>,
+        truncated: bool,
+    },
+    CodeTree {
+        entries: Vec<CodeTreeEntry>,
+        truncated: bool,
+    },
+    BlobRead {
+        excerpt: RetrievalExcerpt,
     },
     Rejected {
         reason: ToolText,

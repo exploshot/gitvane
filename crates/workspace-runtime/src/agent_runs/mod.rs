@@ -943,6 +943,9 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
         AgentToolingRejection::Cancelled => RunFailure::ToolCancelled,
         AgentToolingRejection::RejectedResult => RunFailure::ToolResultRejected,
         AgentToolingRejection::PathRejected => RunFailure::ToolPathRejected,
+        AgentToolingRejection::OidRejected | AgentToolingRejection::RangeRejected => {
+            RunFailure::ToolProtocolRejected
+        }
         AgentToolingRejection::ModelRejected => RunFailure::ModelRejected,
         AgentToolingRejection::ModelUnavailable => RunFailure::ModelUnavailable,
         AgentToolingRejection::LimitExceeded => RunFailure::ToolLimitExceeded,

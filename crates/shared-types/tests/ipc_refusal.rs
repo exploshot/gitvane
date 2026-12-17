@@ -258,6 +258,12 @@ fn expected(reason: AgentToolingRejection) -> (IpcAgentToolingRefusal, &'static 
         AgentToolingRejection::PathRejected => {
             (IpcAgentToolingRefusal::PathRejected, "agent_tooling_path_rejected", "pathRejected")
         }
+        AgentToolingRejection::OidRejected => {
+            (IpcAgentToolingRefusal::OidRejected, "agent_tooling_oid_rejected", "oidRejected")
+        }
+        AgentToolingRejection::RangeRejected => {
+            (IpcAgentToolingRefusal::RangeRejected, "agent_tooling_range_rejected", "rangeRejected")
+        }
         AgentToolingRejection::ModelUnavailable => (
             IpcAgentToolingRefusal::ModelUnavailable,
             "agent_tooling_model_unavailable",
@@ -301,6 +307,8 @@ fn agent_tooling_refusals_preserve_distinct_stable_codes_and_safe_wire_shape() {
         AgentToolingRejection::Cancelled,
         AgentToolingRejection::RejectedResult,
         AgentToolingRejection::PathRejected,
+        AgentToolingRejection::OidRejected,
+        AgentToolingRejection::RangeRejected,
         AgentToolingRejection::ModelUnavailable,
         AgentToolingRejection::ModelRejected,
         AgentToolingRejection::LimitExceeded,

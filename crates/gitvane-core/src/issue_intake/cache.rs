@@ -14,11 +14,11 @@ use shared_types::{
 use store::issue_cache::{self, CacheKey, IssuePage, MarkScope};
 
 use super::{
-    IssueCursor, IssueIntake, IssueListing, IssueScope, IssueSource, PROVIDER_ISSUE_PREFIX,
-    STORAGE_TASK_FAILED, SourceFailure, SourceFailureReason, list_connections_impl, sources,
-    work_reference,
+    AdmittedFailure, IssueCursor, IssueIntake, IssueListing, IssueScope, IssueSource,
+    PROVIDER_ISSUE_PREFIX, STORAGE_TASK_FAILED, SourceFailure, SourceFailureReason,
+    list_connections_impl, sources, work_reference,
 };
-use crate::issue_trackers::{PREFIX_UNBOUND, issue_prefix};
+use crate::issue_trackers::{bound_connections, issue_prefix, preview_admission_holds};
 use crate::provider_commands::list_provider_issues_impl;
 use crate::provider_environment::ProviderEnvironment;
 use crate::repository_pull_requests::cached_repository;
@@ -142,14 +142,7 @@ impl IssueIntake {
         configured: Vec<RepositoryTrackerBinding>,
     ) -> Result<Vec<TrackerIssueOutcome>> {
         let prefix = issue_prefix(issue_id)?;
-        let ids = configured
-            .iter()
-            .filter(|binding| binding.prefixes.iter().any(|known| known == prefix))
-            .map(|binding| binding.connection_id.clone())
-            .collect::<Vec<_>>();
-        if ids.is_empty() {
-            return Err(invalid(PREFIX_UNBOUND));
-        }
+        let ids = bound_connections(&configured, prefix)?;
         let connections = list_connections_impl(&self.service).await?;
         let ttl = i64::try_from(providers::issue_tracker::PREVIEW_CACHE_TTL.as_millis())
             .map_err(|_| invalid(CLOCK_UNAVAILABLE))?;
@@ -169,8 +162,10 @@ impl IssueIntake {
                 version: self.cache_version(connection).await?,
             };
             let stored = issue_cache::load::<StoredIssueOutcome>(&self.store, &key).await?;
+            let now = now_millis()?;
             if let Some(entry) = &stored
-                && now_millis()? - entry.fetched_at_millis < ttl
+                && (0..ttl).contains(&(now - entry.fetched_at_millis))
+                && self.admission_holds(repo_path, &id, prefix, configured.clone()).await?
             {
                 outcomes.push(entry.outcome.clone());
                 continue;
@@ -185,7 +180,11 @@ impl IssueIntake {
                     outcome
                 }
                 Err(error @ Error::JobCancelled { .. }) => return Err(error),
-                Ok(TrackerIssueOutcome::Unavailable { .. }) | Err(_) if stored.is_some() => {
+                Err(_)
+                    if stored.as_ref().is_some_and(|entry| {
+                        (0..ttl).contains(&(now - entry.fetched_at_millis))
+                    }) =>
+                {
                     stored.map(|entry| entry.outcome).ok_or_else(|| invalid(INVALID_PAGE))?
                 }
                 Ok(outcome) => {
@@ -197,6 +196,24 @@ impl IssueIntake {
             outcomes.push(outcome);
         }
         Ok(outcomes)
+    }
+
+    async fn admission_holds(
+        &self,
+        repo_path: &str,
+        connection_id: &str,
+        prefix: &str,
+        configured: Vec<RepositoryTrackerBinding>,
+    ) -> Result<bool> {
+        preview_admission_holds(
+            &self.service,
+            repo_path.to_owned(),
+            connection_id.to_owned(),
+            prefix,
+            move |_, _| async move { Ok::<_, AdmittedFailure>(configured) },
+        )
+        .await
+        .map_err(|AdmittedFailure(error)| error)
     }
 
     async fn mark_scopes(

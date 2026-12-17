@@ -32,7 +32,7 @@ const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this rep
 const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configured";
 const STORAGE_TASK_FAILED: &str = "issue tracker storage task failed";
 const INVALID_ISSUE_KEY: &str = "invalid issue key";
-pub(crate) const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
+const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const TRACKER_CONNECTIONS_TABLE: &str = "issue tracker connections";
 const JIRA_TRACKER_NAME: &str = "Jira";
 const COMMENT_VERB: &str = "comments";
@@ -1688,6 +1688,38 @@ where
     Ok(Some((binding, context)))
 }
 
+pub(crate) fn bound_connections(
+    configured: &[RepositoryTrackerBinding],
+    prefix: &str,
+) -> Result<Vec<String>, Error> {
+    let connections = configured
+        .iter()
+        .filter(|binding| binding.prefixes.iter().any(|known| known == prefix))
+        .map(|binding| binding.connection_id.clone())
+        .collect::<Vec<_>>();
+    if connections.is_empty() {
+        return Err(invalid(PREFIX_UNBOUND));
+    }
+    Ok(connections)
+}
+
+pub(crate) async fn preview_admission_holds<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    prefix: &str,
+    admitted: F,
+) -> Result<bool, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    Ok(preview_connection_admitted(service, repo_path, connection_id, &[prefix], true, admitted)
+        .await?
+        .is_some())
+}
+
 pub async fn sources_admitted<F, Fut, E>(
     service: &TrackerService,
     repo_path: String,
@@ -1701,14 +1733,7 @@ where
 {
     let prefix = issue_prefix(&issue_id)?;
     let configured = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
-    let connections = configured
-        .iter()
-        .filter(|binding| binding.prefixes.iter().any(|known| known == prefix))
-        .map(|binding| binding.connection_id.clone())
-        .collect::<Vec<_>>();
-    if connections.is_empty() {
-        return Err(invalid(PREFIX_UNBOUND).into());
-    }
+    let connections = bound_connections(&configured, prefix)?;
     let mut outcomes = Vec::with_capacity(connections.len());
     for connection_id in connections {
         let configured = configured.clone();

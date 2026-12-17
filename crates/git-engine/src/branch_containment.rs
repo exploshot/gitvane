@@ -10,6 +10,7 @@ use crate::revision::resolve_revision;
 
 const OPERATION: &str = "branch_containment";
 const WORD_BITS: usize = u64::BITS as usize;
+const CHECKPOINT_INTERVAL: usize = 4096;
 
 pub fn list_branch_remote_containment(
     repo_path: &str,
@@ -51,20 +52,56 @@ pub fn list_branches_containing(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<BranchRef>, Error> {
     let target = parse_oid(&resolve_revision(repo_path, revision)?)?;
+    let branches: Vec<BranchRef> = list_branches_with_checkpoint(repo_path, checkpoint)?
+        .into_iter()
+        .filter(|branch| !matches!(branch.kind, RefKind::Tag))
+        .collect();
+    let mask = target_reach_mask(repo_path, &branches, target, checkpoint)?;
+    Ok(branches
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1)
+        .map(|(_, branch)| branch)
+        .collect())
+}
+
+fn target_reach_mask(
+    repo_path: &str,
+    branches: &[BranchRef],
+    target: Oid,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<u64>, Error> {
+    let words = branches.len().div_ceil(WORD_BITS);
     let repo = open_repository(repo_path)?;
-    let mut containing = Vec::new();
-    for branch in list_branches_with_checkpoint(repo_path, checkpoint)? {
-        if matches!(branch.kind, RefKind::Tag) {
-            continue;
-        }
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
+    let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
+    for (index, branch) in branches.iter().enumerate() {
         let tip = parse_oid(&branch.target_sha)?;
-        let contains = tip == target
-            || repo.graph_descendant_of(tip, target).map_err(|error| git_err(OPERATION, error))?;
-        if contains {
-            containing.push(branch);
+        walk.push(tip).map_err(|error| git_err(OPERATION, error))?;
+        pending.entry(tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
+            1 << (index % WORD_BITS);
+    }
+    for (visited, oid) in walk.enumerate() {
+        if visited % CHECKPOINT_INTERVAL == 0 {
+            checkpoint()?;
+        }
+        let oid = oid.map_err(|error| git_err(OPERATION, error))?;
+        let Some(mask) = pending.remove(&oid) else {
+            continue;
+        };
+        if oid == target {
+            return Ok(mask);
+        }
+        let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        for parent in commit.parent_ids() {
+            let inherited = pending.entry(parent).or_insert_with(|| vec![0; words]);
+            for (word, bits) in inherited.iter_mut().zip(&mask) {
+                *word |= bits;
+            }
         }
     }
-    Ok(containing)
+    Ok(vec![0; words])
 }
 
 fn parse_oid(sha: &str) -> Result<Oid, Error> {

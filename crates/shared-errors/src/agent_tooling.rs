@@ -17,6 +17,10 @@ pub enum AgentToolingRejection {
     RejectedResult,
     #[error("agent tool path was rejected")]
     PathRejected,
+    #[error("agent tool object id was rejected")]
+    OidRejected,
+    #[error("agent tool line range was rejected")]
+    RangeRejected,
     #[error("agent tool model was rejected")]
     ModelRejected,
     #[error("agent tool model is unavailable")]

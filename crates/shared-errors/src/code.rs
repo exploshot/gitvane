@@ -312,6 +312,8 @@ define_error_codes! {
     Error::AgentTooling { reason: AgentToolingRejection::Cancelled } => "agent_tooling_cancelled", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::RejectedResult } => "agent_tooling_rejected_result", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::PathRejected } => "agent_tooling_path_rejected", InvalidInput,
+    Error::AgentTooling { reason: AgentToolingRejection::OidRejected } => "agent_tooling_oid_rejected", InvalidInput,
+    Error::AgentTooling { reason: AgentToolingRejection::RangeRejected } => "agent_tooling_range_rejected", InvalidInput,
     Error::AgentTooling { reason: AgentToolingRejection::ModelRejected } => "agent_tooling_model_rejected", InvalidInput,
     Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable } => "agent_tooling_model_unavailable", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded } => "agent_tooling_limit_exceeded", Refused,

@@ -230,6 +230,9 @@ fn gitvane_tool_wire_names_are_canonical_and_strict() {
         (GitVaneTool::CommitProposal, "commit_proposal"),
         (GitVaneTool::ConflictProposal, "conflict_proposal"),
         (GitVaneTool::TeamDocumentEdge, "team_document_edge"),
+        (GitVaneTool::CodeGrep, "code_grep"),
+        (GitVaneTool::CodeTree, "code_tree"),
+        (GitVaneTool::BlobRead, "blob_read"),
     ];
     let variants = enum_variants("GitVaneTool");
     assert!(!variants.is_empty());
@@ -265,6 +268,15 @@ fn tool_call_inputs_identify_every_tool() {
             json!({"name": "team_document_edge", "arguments": {"document": "plan", "from": "a", "to": "b", "edit": "link"}}),
             GitVaneTool::TeamDocumentEdge,
         ),
+        (
+            json!({"name": "code_grep", "arguments": {"pattern": "needle", "path": null}}),
+            GitVaneTool::CodeGrep,
+        ),
+        (json!({"name": "code_tree", "arguments": {"path": "src"}}), GitVaneTool::CodeTree),
+        (
+            json!({"name": "blob_read", "arguments": {"blobOid": BASE_OID, "path": "src/lib.rs", "lineRange": {"start": 1, "end": 2}}}),
+            GitVaneTool::BlobRead,
+        ),
     ];
     let variants = enum_variants("ToolCallInput");
     assert!(!variants.is_empty());
@@ -284,6 +296,9 @@ fn mcp_policy_accepts_every_canonical_tool_name_and_rejects_unknown_names() {
         GitVaneTool::CommitProposal,
         GitVaneTool::ConflictProposal,
         GitVaneTool::TeamDocumentEdge,
+        GitVaneTool::CodeGrep,
+        GitVaneTool::CodeTree,
+        GitVaneTool::BlobRead,
     ];
     let variants = enum_variants("GitVaneTool");
     assert!(!variants.is_empty());
@@ -343,6 +358,9 @@ fn closed_catalog_counts_precede_policy_set_checks() {
         "CommitProposal",
         "ConflictProposal",
         "TeamDocumentEdge",
+        "CodeGrep",
+        "CodeTree",
+        "BlobRead",
     ];
     let expected_roles = ["Author", "Reviewer", "Conflict"];
     assert_eq!(tools.len(), expected_tools.len());
@@ -356,6 +374,9 @@ fn closed_catalog_counts_precede_policy_set_checks() {
         (GitVaneTool::CommitProposal, "commit_proposal"),
         (GitVaneTool::ConflictProposal, "conflict_proposal"),
         (GitVaneTool::TeamDocumentEdge, "team_document_edge"),
+        (GitVaneTool::CodeGrep, "code_grep"),
+        (GitVaneTool::CodeTree, "code_tree"),
+        (GitVaneTool::BlobRead, "blob_read"),
     ];
     assert_eq!(wire_names.len(), tools.len());
     for (tool, name) in wire_names {

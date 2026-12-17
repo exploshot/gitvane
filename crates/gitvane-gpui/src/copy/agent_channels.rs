@@ -119,6 +119,9 @@ pub fn tooling_tool(tool: GitVaneTool) -> &'static str {
         GitVaneTool::CommitProposal => "Commit proposal",
         GitVaneTool::ConflictProposal => "Conflict proposal",
         GitVaneTool::TeamDocumentEdge => "Team document edge",
+        GitVaneTool::CodeGrep => "Code grep",
+        GitVaneTool::CodeTree => "Code tree",
+        GitVaneTool::BlobRead => "Blob read",
     }
 }
 

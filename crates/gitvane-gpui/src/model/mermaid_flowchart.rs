@@ -88,10 +88,16 @@ fn is_id_char(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
+fn split_while(text: &str, keep: impl Fn(char) -> bool) -> (&str, &str) {
+    match text.find(|character| !keep(character)) {
+        Some(end) => text.split_at(end),
+        None => (text, ""),
+    }
+}
+
 fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
     let text = text.trim_start();
-    let end = text.find(|character| !is_id_char(character)).unwrap_or(text.len());
-    let (id, rest) = text.split_at(end);
+    let (id, rest) = split_while(text, is_id_char);
     if id.is_empty() {
         return Err(MermaidError::Malformed);
     }
@@ -112,8 +118,7 @@ fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
 
 fn parse_edge(text: &str) -> Result<(bool, Option<String>, &str), MermaidError> {
     let text = text.trim_start();
-    let end = text.find(|character| !EDGE_CHARS.contains(&character)).unwrap_or(text.len());
-    let (token, rest) = text.split_at(end);
+    let (token, rest) = split_while(text, |character| EDGE_CHARS.contains(&character));
     let arrow = token.ends_with('>');
     if token.len() < 2 || !(arrow || token.len() >= OPEN_LINK_MIN) {
         return Err(MermaidError::Unsupported);
@@ -237,7 +242,8 @@ impl Flowchart {
     }
 
     fn layers(&self, ranks: &[usize]) -> Vec<Vec<usize>> {
-        let depth = ranks.iter().copied().max().map_or(0, |deepest| deepest + 1);
+        let Some(deepest) = ranks.iter().copied().max() else { return Vec::new() };
+        let depth = deepest + 1;
         let mut layers = vec![Vec::new(); depth];
         for (node, rank) in ranks.iter().enumerate() {
             layers[*rank].push(node);

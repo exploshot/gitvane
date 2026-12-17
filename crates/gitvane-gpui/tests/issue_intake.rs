@@ -551,7 +551,7 @@ fn marks_follow_identity_across_refresh_and_updates_resurface() {
     let target = model.target(0).expect("tracker");
     model.apply_mark(target.clone(), Some(40));
     model.apply_marks(load, Default::default());
-    model.hide_reviewed = true;
+    model.set_hide_reviewed(true);
     assert_eq!(rows(&model), ["NGG-1"]);
     let mut fresh = listing(true);
     fresh.issues[0].updated_at_millis = Some(41);

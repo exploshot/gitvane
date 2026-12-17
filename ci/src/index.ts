@@ -1512,7 +1512,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ? undefined
       : () => this.macosClippy(source, macosSdk, runId, sizing.cargoJobs)
     const productionCheckRunner = () => this.productionCheck(source, runId, sizing.cargoJobs)
-    const lanes = laneNames.map(name => ({ name, run: async () => {
+    const laneTasks = laneNames.map(name => ({ name, run: async () => {
       const started = Date.now()
       try {
         const runner = name === PRODUCTION_CHECK_LANE ? productionCheckRunner : name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
@@ -1530,7 +1530,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     } }))
 
     try {
-      return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency, reportAll, timeoutMs, unboundedNames: LIGHT_LANE_NAMES })}${skippedMacosClippy}`
+      return `${sizingReport}\n${await verifyLanes(laneTasks, { maxConcurrent: sizing.laneConcurrency, reportAll, timeoutMs, unboundedNames: LIGHT_LANE_NAMES })}${skippedMacosClippy}`
     } catch (error) {
       if (error instanceof Error) {
         error.message = `${sizingReport}\n${error.message}${skippedMacosClippy}`

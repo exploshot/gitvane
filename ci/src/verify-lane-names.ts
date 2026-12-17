@@ -15,6 +15,8 @@ export const LIGHT_LANE_NAMES: ReadonlySet<string> = new Set<(typeof VERIFY_LANE
   'ciTests',
 ])
 
+export const LANE_ONLY_LANE_NAMES = [VERIFY_LANE_NAMES[0]] as const
+
 export const PRODUCTION_CHECK_LANE = 'productionCheck'
 
 export const FAST_VERIFY_LANE_NAMES = [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE, 'ciTests'] as const

@@ -4,7 +4,7 @@ import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LANE_ONLY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LANE_ONLY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, RUST_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -194,8 +194,6 @@ const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
 const PRODUCTION_PACKAGES = PRODUCTION_CHECKS.flat()
 const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_PACKAGES, '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
 const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
-const PRODUCTION_BUILD_DEBUG_VARIABLE = 'CARGO_PROFILE_DEV_DEBUG'
-const PRODUCTION_BUILD_DEBUG = '0'
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
@@ -1413,7 +1411,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .sync()
     const rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
-    const lanes = [{ name: LANE_ONLY_LANE_NAMES[0], run: () => this.laneGateSteps(rust, lane).stdout() }]
+    const lanes = [{ name: RUST_LANE, run: () => this.laneGateSteps(rust, lane).stdout() }]
     return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: lanes.length, reportAll, timeoutMs })}`
   }
 
@@ -1454,7 +1452,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
-        .withEnvVariable(PRODUCTION_BUILD_DEBUG_VARIABLE, PRODUCTION_BUILD_DEBUG)
         .withExec(PRODUCTION_BINARIES_BUILD)
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${DAEMON_PACKAGE}`, '/e2e-output/gitvane-daemon'])
@@ -1482,8 +1479,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withEnvVariable(GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE, GUEST_PINS_RELEASE_CODEGEN_UNITS)
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
         .stdout()
-      const shardsThenRelease = async (prepared: Container): Promise<string> => verifyLanes([
-        { name: 'shards', run: () => this.runPreparedTestShards(prepared, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs) },
+      const shardsThenRelease = async (preparedShards: Container): Promise<string> => verifyLanes([
+        { name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs) },
         { name: 'guestPinsRelease', run: guestPinsRelease },
       ], { maxConcurrent: 1, reportAll: true, timeoutMs })
       const volumeChain = (): Promise<string> => verifyLanes(volumeLanes, { maxConcurrent: 1, reportAll: true, timeoutMs })

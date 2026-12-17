@@ -1,5 +1,6 @@
 import importlib.util
 import re
+import string
 import unittest
 from pathlib import Path
 
@@ -20,7 +21,10 @@ class LanePackageSingleSource(unittest.TestCase):
         self.assertEqual(len(re.findall(r'--lane-package=\$\(call shell-quote,\$\(LANE_PACKAGE\)\)', makefile)), 2)
 
     def test_gate_rejects_every_hostile_name_and_accepts_valid_ones(self):
-        self.assertGreaterEqual(len(HOSTILE), 8)
+        for name in HOSTILE:
+            self.assertTrue(set(name) - set(string.ascii_letters + string.digits + '_-'), repr(name))
+        for name in VALID:
+            self.assertFalse(set(name) - set(string.ascii_letters + string.digits + '_-'), repr(name))
         for name in HOSTILE:
             with self.assertRaises(ValueError, msg=repr(name)):
                 gate.lane_package_name(name)

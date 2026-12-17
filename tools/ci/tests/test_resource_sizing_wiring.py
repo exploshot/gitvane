@@ -293,7 +293,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertNotIn(".withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])", verify)
         precompile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])"
         discovery = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST"
-        execution = 'this.runPreparedTestShards(prepared, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs)'
+        execution = 'this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs)'
         self.assertEqual(verify.count(precompile), 1)
         self.assertLess(verify.index(precompile), verify.index("SHARDED_CARGO_TESTS, 'run-root'"))
         self.assertLess(verify.index("SHARDED_CARGO_TESTS, 'run-root'"), verify.index('rust = this.rustTestContainer(rust)'))

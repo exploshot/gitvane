@@ -145,5 +145,5 @@ async fn checking_out_the_tip_of_a_never_fetched_remote_chain_lands_on_the_remot
     let expected = remote.refname_to_id(&format!("refs/heads/{SECOND}")).unwrap();
     let work = git2::Repository::open(fixture.work_directory.path()).unwrap();
     assert_eq!(work.head().unwrap().peel_to_commit().unwrap().id(), expected);
-    assert!(work.head_detached().unwrap());
+    assert_eq!(work.head().unwrap().shorthand(), Some(SECOND));
 }

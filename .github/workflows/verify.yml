@@ -82,6 +82,8 @@ jobs:
           echo "DAGGER_BROKER_TOKEN_FILE=$RUNNER_TEMP/dagger-broker-token" >> "$GITHUB_ENV"
 
       - name: Run verification gate
+        env:
+          DAGGER_LEASE_WAIT: "600"
         run: |
           set -euo pipefail
           dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.shard }}" --require -- dagger --mod ci call --cache-slot=b verify --source=. --lanes=${{ matrix.lanes }} --verify-minutes=30 --progress plain

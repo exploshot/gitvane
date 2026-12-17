@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use store::{
@@ -9,8 +10,7 @@ use store::{
     migrate_team_document,
 };
 use team_docs::{
-    MAX_DOCUMENT_BYTES, ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument,
-    ThreadOrigin, rejected,
+    ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument, ThreadOrigin, rejected,
 };
 
 use crate::branch_review::scoped_document_name;
@@ -18,7 +18,7 @@ use crate::branch_review::scoped_document_name;
 const LEGACY_NAME_SEPARATOR: char = '/';
 const MAX_THREAD_BYTES: usize = 1_048_576;
 const SNAPSHOT_HISTORY_DIVISOR: usize = 2;
-const MAX_SNAPSHOT_BYTES: usize = MAX_DOCUMENT_BYTES / SNAPSHOT_HISTORY_DIVISOR;
+const MAX_SNAPSHOT_BYTES: usize = MAX_TEAM_DOCUMENT_BYTES / SNAPSHOT_HISTORY_DIVISOR;
 
 pub fn thread_document_name(key: &PullRequestSnapshotKey) -> String {
     scoped_document_name(

@@ -1,7 +1,8 @@
 use std::marker::PhantomData;
 
-use loro::{ExportMode, LoroDoc, LoroError};
+use loro::{ExportMode, LoroDoc, LoroError, LoroValue};
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 
 use crate::{Multiplan, ReadMarks, ReviewState, ThreadDocument, Threads, rejected};
 
@@ -96,8 +97,6 @@ pub fn open_document(name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> 
         .new_document(peer)
 }
 
-pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
-
 pub struct ContainerShape {
     pub name: &'static str,
     pub parts: usize,
@@ -109,6 +108,23 @@ pub trait Schema {
     const KIND: TeamDocumentKind;
     const VERSION: u32 = SCHEMA_VERSION;
     const CONTAINERS: &'static [ContainerShape];
+
+    fn verify_content(_records: &Records) -> Result<()> {
+        Ok(())
+    }
+}
+
+pub struct Records {
+    containers: Vec<(&'static str, Vec<String>)>,
+}
+
+impl Records {
+    pub fn keys(&self, container: &str) -> &[String] {
+        self.containers
+            .iter()
+            .find(|(name, _)| *name == container)
+            .map_or(&[], |(_, keys)| keys.as_slice())
+    }
 }
 
 pub struct TeamDocument<S: Schema> {
@@ -147,24 +163,23 @@ impl<S: Schema> TeamDocument<S> {
     }
 
     fn import(&self, bytes: &[u8]) -> Result<()> {
-        if bytes.len() > MAX_DOCUMENT_BYTES {
-            return Err(rejected(TeamDocumentRejection::TooLarge));
-        }
-        let scratch = LoroDoc::new();
-        import_into(&scratch, &self.snapshot()?)?;
-        import_into(&scratch, bytes)?;
-        Self::verify(&scratch)?;
-        import_into(&self.doc, bytes)
+        merge_verified(&self.doc, bytes, Self::verify)
     }
 
     fn verify(doc: &LoroDoc) -> Result<()> {
         Self::verify_schema(doc)?;
+        let mut declared: Vec<&str> = S::CONTAINERS.iter().map(|shape| shape.name).collect();
+        declared.push(META);
+        verify_roots(doc, &declared, true)?;
+        let mut containers = Vec::with_capacity(S::CONTAINERS.len());
         for shape in S::CONTAINERS {
-            for key in sorted_keys(doc, shape.name) {
-                verify_record(shape, &key)?;
+            let keys = sorted_keys(doc, shape.name);
+            for key in &keys {
+                verify_record(shape, key)?;
             }
+            containers.push((shape.name, keys));
         }
-        Ok(())
+        S::verify_content(&Records { containers })
     }
 
     fn verify_schema(doc: &LoroDoc) -> Result<()> {
@@ -234,6 +249,42 @@ pub(crate) fn import_into(doc: &LoroDoc, bytes: &[u8]) -> Result<()> {
         }
         _ => rejected(TeamDocumentRejection::Decode),
     })?;
+    Ok(())
+}
+
+pub(crate) fn merge_verified(
+    live: &LoroDoc,
+    bytes: &[u8],
+    verify: impl FnOnce(&LoroDoc) -> Result<()>,
+) -> Result<()> {
+    if bytes.len() > MAX_TEAM_DOCUMENT_BYTES {
+        return Err(rejected(TeamDocumentRejection::TooLarge));
+    }
+    let scratch = LoroDoc::new();
+    import_into(&scratch, &export_snapshot(live)?)?;
+    import_into(&scratch, bytes)?;
+    verify(&scratch)?;
+    if export_snapshot(&scratch)?.len() > MAX_TEAM_DOCUMENT_BYTES {
+        return Err(rejected(TeamDocumentRejection::TooLarge));
+    }
+    import_into(live, bytes)
+}
+
+pub(crate) fn verify_roots(doc: &LoroDoc, declared: &[&str], boolean_values: bool) -> Result<()> {
+    let LoroValue::Map(roots) = doc.get_deep_value() else {
+        return Err(rejected(TeamDocumentRejection::MalformedRecord));
+    };
+    for (name, container) in roots.iter() {
+        if !declared.contains(&name.as_str()) {
+            return Err(rejected(TeamDocumentRejection::UndeclaredContainer));
+        }
+        let LoroValue::Map(records) = container else {
+            return Err(rejected(TeamDocumentRejection::MalformedRecord));
+        };
+        if boolean_values && records.values().any(|value| !matches!(value, LoroValue::Bool(true))) {
+            return Err(rejected(TeamDocumentRejection::MalformedRecord));
+        }
+    }
     Ok(())
 }
 

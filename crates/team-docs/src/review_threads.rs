@@ -3,8 +3,8 @@ use shared_errors::{Result, TeamDocumentRejection};
 use shared_types::{DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor, ReviewAnchor};
 
 use crate::document::{
-    ContainerShape, Schema, TeamDocument, TeamDocumentKind, join, require_identifier, require_text,
-    split,
+    ContainerShape, Records, Schema, TeamDocument, TeamDocumentKind, join, require_identifier,
+    require_text, split,
 };
 use crate::rejected;
 
@@ -31,6 +31,30 @@ impl Schema for Threads {
         ContainerShape { name: COMMENT_META, parts: 3, position_last: false, allowed_last: &[] },
         ContainerShape { name: RESOLVED, parts: 1, position_last: false, allowed_last: &[] },
     ];
+
+    fn verify_content(records: &Records) -> Result<()> {
+        let mut thread_ids: Vec<&str> = Vec::new();
+        for key in records.keys(THREADS) {
+            let [id, _] = split::<2>(key)?;
+            if thread_ids.last() != Some(&id) {
+                thread_ids.push(id);
+            }
+        }
+        require_thread_capacity(thread_ids.len().saturating_sub(1))?;
+        let mut per_thread: Vec<(&str, usize)> = Vec::new();
+        for key in records.keys(COMMENTS) {
+            let [thread, _, _, body] = split::<4>(key)?;
+            require_body(body)?;
+            match per_thread.last_mut().filter(|(id, _)| *id == thread) {
+                Some((_, count)) => *count += 1,
+                None => per_thread.push((thread, 1)),
+            }
+        }
+        for (_, count) in per_thread {
+            require_comment_capacity(count.saturating_sub(1))?;
+        }
+        Ok(())
+    }
 }
 
 pub type ReviewThreadDocument = TeamDocument<Threads>;
@@ -110,6 +134,20 @@ pub struct ReviewThread {
     pub comments: Vec<ReviewThreadComment>,
 }
 
+fn require_thread_capacity(existing: usize) -> Result<()> {
+    if existing >= MAX_REVIEW_THREADS {
+        return Err(rejected(TeamDocumentRejection::ThreadLimit));
+    }
+    Ok(())
+}
+
+fn require_comment_capacity(existing: usize) -> Result<()> {
+    if existing >= MAX_COMMENTS_PER_THREAD {
+        return Err(rejected(TeamDocumentRejection::CommentLimit));
+    }
+    Ok(())
+}
+
 fn require_body(body: &str) -> Result<()> {
     require_text(body)?;
     if body.len() > MAX_COMMENT_BODY_BYTES {
@@ -130,10 +168,7 @@ impl ReviewThreadDocument {
         if open.iter().any(|existing| existing.id == thread) {
             return Err(rejected(TeamDocumentRejection::DuplicateThread));
         }
-        if open.len() >= MAX_REVIEW_THREADS {
-            return Err(rejected(TeamDocumentRejection::ThreadLimit));
-        }
-        Ok(())
+        require_thread_capacity(open.len())
     }
 
     pub fn add_comment(
@@ -154,9 +189,7 @@ impl ReviewThreadDocument {
         if found.comments.iter().any(|existing| existing.id == comment) {
             return Err(rejected(TeamDocumentRejection::DuplicateComment));
         }
-        if found.comments.len() >= MAX_COMMENTS_PER_THREAD {
-            return Err(rejected(TeamDocumentRejection::CommentLimit));
-        }
+        require_comment_capacity(found.comments.len())?;
         self.write_comment(thread, comment, author, body, meta)?;
         self.commit();
         Ok(())

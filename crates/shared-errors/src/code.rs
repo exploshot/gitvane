@@ -403,6 +403,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::LocalDeviceNotTrusted } => "team_document_local_device_not_trusted", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::LocalDeviceUntrust } => "team_document_local_device_untrust", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch } => "team_document_document_mismatch", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::UndeclaredContainer } => "team_document_undeclared_container", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::TooLarge } => "team_document_too_large", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::ThreadTooLarge } => "team_document_thread_too_large", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::SnapshotTooLarge } => "team_document_snapshot_too_large", InvalidInput,

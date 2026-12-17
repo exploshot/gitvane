@@ -334,6 +334,8 @@ mod subtrees;
 mod suggestion_apply;
 #[path = "../tags.rs"]
 mod tags;
+#[path = "../team_document_size_cap.rs"]
+mod team_document_size_cap;
 #[path = "../team_document_transport.rs"]
 mod team_document_transport;
 #[path = "../transport_tls.rs"]

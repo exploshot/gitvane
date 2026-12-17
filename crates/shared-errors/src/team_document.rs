@@ -54,6 +54,8 @@ pub enum TeamDocumentRejection {
     DocumentMismatch,
     #[error("team document change exceeds its size limit")]
     TooLarge,
+    #[error("team document holds a root container its schema does not declare")]
+    UndeclaredContainer,
     #[error("team document thread is unknown")]
     UnknownThread,
     #[error("team document schema version is newer than this build supports")]

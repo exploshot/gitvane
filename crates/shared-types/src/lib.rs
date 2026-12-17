@@ -158,6 +158,7 @@ pub mod pull_request_inbox;
 pub mod pull_request_ipc;
 pub mod review_draft_ipc;
 pub mod saved_pr_view_ipc;
+pub mod team_document;
 pub mod team_membership;
 
 pub use pr_query::{
@@ -193,6 +194,7 @@ pub use saved_pr_view_ipc::{
     SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage, SavedPrViewRejectionDto,
     SavedPrViewRejectionReason, SavedPrViewResultRow, SavedPrViewResults,
 };
+pub use team_document::MAX_TEAM_DOCUMENT_BYTES;
 pub use team_membership::{
     MAX_TEAM_IDENTIFIER_BYTES, MAX_VIEWER_TEAMS, PrTeamMembershipStatus,
     PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,

@@ -1,10 +1,10 @@
 use git_engine::{
-    MAX_TEAM_DOCUMENT_BYTES, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef,
-    validated_team_document_identifier,
+    MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, validated_team_document_identifier,
 };
 use iroh::endpoint::{Connection, Incoming, VarInt, presets::Minimal};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey};
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
+use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::str::FromStr;

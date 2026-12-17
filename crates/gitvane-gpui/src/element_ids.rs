@@ -61,6 +61,7 @@ pub const KEY_TAB: &str = "tab";
 pub const KEY_SLASH: &str = "/";
 pub const KEY_G: &str = "g";
 pub const KEY_J: &str = "j";
+pub const KEY_Z: &str = "z";
 pub const KEY_K: &str = "k";
 pub const KEY_UP: &str = "up";
 pub const KEY_DOWN: &str = "down";
@@ -2758,3 +2759,13 @@ const BRANCH_REVIEW_FIELD_PREFIX: &str = "branch-review-field-";
 const BRANCH_REVIEW_VERDICT_PREFIX: &str = "branch-review-verdict-";
 prefixed_id!(branch_review_field_id, BRANCH_REVIEW_FIELD_PREFIX, &str);
 prefixed_id!(branch_review_verdict_id, BRANCH_REVIEW_VERDICT_PREFIX, &str);
+pub const PR_DEFER_PROMPT_SELECTOR: &str = "pull-request-defer-prompt";
+pub const PR_DEFER_INPUT_ID: &str = "pull-request-defer-input";
+pub const PR_DEFER_SUBMIT_ID: &str = "pull-request-defer-submit";
+pub const PR_DEFER_CANCEL_ID: &str = "pull-request-defer-cancel";
+pub const PR_DEFERRED_TOGGLE_ID: &str = "pull-request-deferred-toggle";
+const PR_DEFER_PRESET_PREFIX: &str = "pull-request-defer-preset-";
+
+pub fn pr_defer_preset_id(minutes: u64) -> String {
+    format!("{PR_DEFER_PRESET_PREFIX}{minutes}")
+}

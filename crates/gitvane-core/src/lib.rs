@@ -41,6 +41,7 @@ pub mod provider_patch;
 pub mod provider_pull_request_lookup;
 pub mod provider_restore;
 pub mod provider_service;
+pub mod pull_request_deferrals;
 pub mod pull_request_inbox;
 pub mod pull_request_inbox_watch;
 pub mod pull_request_issue_links;

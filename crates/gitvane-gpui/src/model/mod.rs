@@ -98,6 +98,7 @@ mod preview_runtime;
 mod provider_card;
 mod provider_review;
 mod pull_request_actions;
+mod pull_request_defer;
 mod pull_request_keys;
 mod pull_request_preview;
 mod pull_requests;
@@ -428,6 +429,10 @@ pub use pull_request_actions::{
     PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
     ReviewCommand, ReviewerSearchOutcome, admin_merge_label, control_block, labels_after_add,
     labels_after_remove, merge_button_label, merge_method_label, verdict_control_block,
+};
+pub use pull_request_defer::{
+    DEFAULT_DEFER_MINUTES, DEFER_PRESET_MINUTES, DeferAction, DeferPrompt, Deferrals,
+    format_defer_minutes, parse_defer_minutes, remaining_minutes, unix_millis,
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{

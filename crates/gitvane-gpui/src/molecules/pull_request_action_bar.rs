@@ -54,11 +54,12 @@ fn overflow_groups(
     .into_iter()
     .flatten()
     .map(|(label, text)| (label, PullRequestBarAction::Copy(text), None));
-    let take_offline = (!view.local_repository_open).then_some((
-        copy::OFFLINE_TAKE_ACTION,
-        PullRequestBarAction::TakeOffline,
-        None,
-    ));
+    let panel_only = [
+        (copy::OFFLINE_TAKE_ACTION, PullRequestBarAction::TakeOffline, None),
+        (copy::PR_DEFER_ACTION, PullRequestBarAction::Defer, None),
+    ]
+    .into_iter()
+    .filter(|_| !view.local_repository_open);
     [
         review.into_iter().collect::<Vec<_>>(),
         verdicts.collect(),
@@ -68,7 +69,7 @@ fn overflow_groups(
             .collect(),
         copies
             .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser, None)])
-            .chain(take_offline)
+            .chain(panel_only)
             .collect(),
     ]
     .into_iter()

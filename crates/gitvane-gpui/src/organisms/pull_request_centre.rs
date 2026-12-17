@@ -9,9 +9,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SAVE_VIEW_ID, PR_HEADER_SORT_ID,
-    PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_CONTENT_ID, PR_MULTIPLAN_SCROLL_ID, PR_PLAN_STACK_ID,
-    PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
+    PR_DEFERRED_TOGGLE_ID, PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SAVE_VIEW_ID,
+    PR_HEADER_SORT_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_CONTENT_ID, PR_MULTIPLAN_SCROLL_ID,
+    PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
     pull_request_filter_id, pull_request_sort_option_id,
 };
 use crate::model::{
@@ -73,6 +73,18 @@ fn chips(view: &PullRequestCardView, on_action: &SavedHandler) -> Div {
             div()
                 .debug_selector(|| PR_HIDDEN_COUNT_SELECTOR.to_owned())
                 .child(muted_text(copy::pr_hidden_by_filter(count)))
+        }))
+        .children((view.deferred > 0).then(|| {
+            let label = if view.deferred_shown {
+                copy::pr_deferred_hide(view.deferred)
+            } else {
+                copy::pr_deferred_show(view.deferred)
+            };
+            secondary_button(
+                PR_DEFERRED_TOGGLE_ID,
+                label,
+                action_click(on_action, SavedAction::ToggleDeferred),
+            )
         }))
 }
 

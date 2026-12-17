@@ -34,6 +34,7 @@ use crate::{
         StoredPreviewMappingEntry, StoredPreviewSession, StoredPreviewSettings, StoredPreviewVm,
     },
     provider_profiles::StoredProviderProfile,
+    pull_request_deferrals::StoredPullRequestDeferral,
     review_marks::{StoredReviewMark, StoredReviewMarkHead},
     sql::{
         ProviderAccountRecord, ProviderRepositoryHistoryRecord, PullRequestInboxState,
@@ -119,6 +120,16 @@ pub const REVIEW_MARK_HEADS: Keyspace<StoredReviewMarkHead> =
 
 pub const REVIEW_MARKS: Keyspace<StoredReviewMark> =
     Keyspace::new("durable.review_marks", &[0x33, 0x02], 1, DurabilityClass::Synced);
+
+pub const PULL_REQUEST_DEFERRALS: Keyspace<StoredPullRequestDeferral> =
+    Keyspace::new("durable.pull_request_deferrals", &[0x3F, 0x01], 1, DurabilityClass::Synced);
+
+pub const PULL_REQUEST_DEFER_LAST_MINUTES: Keyspace<u64> = Keyspace::new(
+    "durable.pull_request_defer_last_minutes",
+    &[0x3F, 0x02],
+    1,
+    DurabilityClass::Synced,
+);
 
 pub const PULL_REQUEST_ISSUE_LINKS: Keyspace<Vec<String>> =
     Keyspace::new("durable.pull_request_issue_links", &[0x34, 0x01], 1, DurabilityClass::Synced);
@@ -793,6 +804,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         LOCAL_PULL_REQUEST_PROJECTION_GENERATION.descriptor(),
         REVIEW_MARK_HEADS.descriptor(),
         REVIEW_MARKS.descriptor(),
+        PULL_REQUEST_DEFERRALS.descriptor(),
+        PULL_REQUEST_DEFER_LAST_MINUTES.descriptor(),
         PULL_REQUEST_ISSUE_LINKS.descriptor(),
         PULL_REQUEST_SNAPSHOT_MANIFESTS.descriptor(),
         PULL_REQUEST_SNAPSHOT_COMMENTS.descriptor(),
@@ -1004,6 +1017,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     LOCAL_PULL_REQUEST_PROJECTION_GENERATION.prefix(),
     REVIEW_MARK_HEADS.prefix(),
     REVIEW_MARKS.prefix(),
+    PULL_REQUEST_DEFERRALS.prefix(),
+    PULL_REQUEST_DEFER_LAST_MINUTES.prefix(),
     PULL_REQUEST_ISSUE_LINKS.prefix(),
     PULL_REQUEST_SNAPSHOT_MANIFESTS.prefix(),
     PULL_REQUEST_SNAPSHOT_COMMENTS.prefix(),

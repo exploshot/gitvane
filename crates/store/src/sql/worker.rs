@@ -3317,6 +3317,28 @@ impl SqlStore {
         pr_inbox_filters::upsert_saved_pr_inbox_filter(self, &record)
     }
 
+    pub async fn defer_pull_request(
+        &self,
+        deferral: crate::StoredPullRequestDeferral,
+        minutes: u64,
+    ) -> Result<()> {
+        crate::pull_request_deferrals::defer_pull_request(self, &deferral, minutes)
+    }
+
+    pub async fn undefer_pull_request(&self, pull_request_key: String) -> Result<()> {
+        crate::pull_request_deferrals::undefer_pull_request(self, &pull_request_key)
+    }
+
+    pub async fn list_pull_request_deferrals(
+        &self,
+    ) -> Result<Vec<crate::StoredPullRequestDeferral>> {
+        crate::pull_request_deferrals::list_pull_request_deferrals(self)
+    }
+
+    pub async fn last_pull_request_defer_minutes(&self) -> Result<Option<u64>> {
+        crate::pull_request_deferrals::last_pull_request_defer_minutes(self)
+    }
+
     pub async fn load_saved_pr_inbox_filters(&self) -> Result<SavedPrInboxFilterLoad> {
         pr_inbox_filters::load_saved_pr_inbox_filters(self)
     }

@@ -431,13 +431,13 @@ async fn ci_insights_deleted_provider_repository_is_unavailable() {
         )
         .expect("bound credential");
         let transport = Arc::new(MissingRepositoryHttp { status, requests: AtomicUsize::new(0) });
-        let adapter = Adapter::GitHub(
+        let adapter = Adapter::GitHub(Box::new(
             GithubAdapter::new(
                 ApiClient::new(credential, transport.clone(), SpendCaller::ManualRefresh)
                     .expect("client"),
             )
             .expect("adapter"),
-        );
+        ));
         let connection = Arc::new(Connection::new(
             shared_types::provider::ProviderAccount {
                 connection_id: CONNECTION_ID.to_owned(),
@@ -601,12 +601,12 @@ async fn collect_late_missing_ci(transport: Arc<LateMissingHttp>) -> Result<CiIn
         ApiToken::new("fixture-token").expect("token"),
     )
     .expect("credential");
-    let adapter = Adapter::GitHub(
+    let adapter = Adapter::GitHub(Box::new(
         GithubAdapter::new(
             ApiClient::new(credential, transport, SpendCaller::ManualRefresh).expect("client"),
         )
         .expect("adapter"),
-    );
+    ));
     let connection = Arc::new(Connection::new(
         shared_types::provider::ProviderAccount {
             connection_id: CONNECTION_ID.to_owned(),
@@ -977,13 +977,13 @@ async fn unavailable_or_incomplete_linked_worktrees_use_managed_repository() {
         ApiToken::new("fixture-token").expect("token"),
     )
     .expect("bound credential");
-    let adapter = Adapter::GitHub(
+    let adapter = Adapter::GitHub(Box::new(
         GithubAdapter::new(
             ApiClient::new(credential, Arc::new(NoHttp), SpendCaller::ManualRefresh)
                 .expect("client"),
         )
         .expect("adapter"),
-    );
+    ));
     let connection = Arc::new(Connection::new(
         shared_types::provider::ProviderAccount {
             connection_id: CONNECTION_ID.to_owned(),

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, ElementId, div, px, rgb};
 
-use crate::atoms::{EdgeTone, Stroke, edge_layer};
+use crate::atoms::{EdgeTone, ScrollRegion, Stroke, edge_layer};
 use crate::model::{
     DiagramShape, Flowchart, FlowchartLayout, PlacedNode, SequenceDiagram, SequenceLayout, Vertex,
 };
@@ -62,8 +62,7 @@ fn diagram_canvas(
     labels: Vec<(Vertex, String)>,
 ) -> AnyElement {
     v_flex()
-        .id(id)
-        .overflow_x_scroll()
+        .scroll_x(id)
         .child(
             div()
                 .relative()

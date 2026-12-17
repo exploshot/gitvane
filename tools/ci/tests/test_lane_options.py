@@ -196,7 +196,8 @@ class ZeroTestRefusalTests(unittest.TestCase):
         children = [FakeChild(output) for output in outputs]
         declared = {'cache_roles': []}
         with mock.patch.object(package_test.subprocess, 'Popen', side_effect=children), \
-                mock.patch.object(package_test, 'declared_targets', return_value=declared):
+                mock.patch.object(package_test, 'declared_targets', return_value=declared), \
+                mock.patch.object(package_test, 'gated_by_inner_cfg', return_value=False):
             return package_test.run('store', ['cache_roles'])
 
     def test_a_target_that_ran_no_tests_is_refused(self):

@@ -519,12 +519,12 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
         ApiToken::new("fixture-token").expect("token"),
     )
     .expect("credential");
-    let adapter = Adapter::GitHub(
+    let adapter = Adapter::GitHub(Box::new(
         GithubAdapter::new(
             ApiClient::new(credential, Arc::new(NoHttp), SpendCaller::Cli).expect("API client"),
         )
         .expect("adapter"),
-    );
+    ));
     let service = ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::Cli)
         .expect("service");
     service

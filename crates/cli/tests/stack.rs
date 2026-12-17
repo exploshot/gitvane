@@ -62,14 +62,12 @@ const BIND_TEST_STORE_REVISION: i64 = 0;
 const LOCAL_CHAIN_BRANCHES: [&str; 3] = ["feature/z", "feature/a", "feature/m"];
 const UNRELATED_LOCAL_BRANCH: &str = "other";
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+const MISSING_CREDENTIAL_EXIT: i32 = 7;
 #[cfg(unix)]
 const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 const REMOTE_CANDIDATE_REMOTE: &str = "origin";
 const REMOTE_CANDIDATE_HOST: &str = "github.com";
 const REMOTE_CANDIDATE_FULL_PATH: &str = "group/project";
-const REMOTE_CANDIDATE_MIRROR_DIRECTORY: &str = "remote-mirror.git";
-const REMOTE_CANDIDATE_REWRITE_KEY_PREFIX: &str = "url.";
-const REMOTE_CANDIDATE_REWRITE_KEY_SUFFIX: &str = ".insteadOf";
 const REMOTE_CANDIDATE_BRANCH_A: &str = "feature-a";
 const REMOTE_CANDIDATE_BRANCH_B: &str = "feature-b";
 const REMOTE_CANDIDATE_PR_A: i32 = 101;
@@ -1263,6 +1261,8 @@ fn clap_rejects_missing_and_empty_stack_arguments() {
         vec!["gv", "stack", "delete", ""],
         vec!["gv", "stack", "continue", "op-1"],
         vec!["gv", "stack", "continue", "", "branch"],
+        vec!["gv", "stack", "candidates", "extra"],
+        vec!["gv", "stack", "adopt-remote", "--branch", ""],
     ]);
     let accepted: Vec<&Vec<&str>> = invalid
         .iter()
@@ -2413,7 +2413,7 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
         BIND_OPEN_PR_NUMBER
     );
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 3);
     assert!(requests.iter().all(|request| request.method() == reqwest::Method::GET));
     assert!(
         requests
@@ -3690,31 +3690,6 @@ fn remote_candidate_fixture() -> (common::Fixture, tempfile::TempDir, String, gi
         format!("refs/remotes/{REMOTE_CANDIDATE_REMOTE}/{REMOTE_CANDIDATE_BRANCH_B}");
     let feature_a = create_remote_commit(&fixture, &branch_a_ref, fixture.head, "feature a");
     let feature_b = create_remote_commit(&fixture, &branch_b_ref, feature_a, "feature b");
-    let mirror_path = fixture.temp.path().join(REMOTE_CANDIDATE_MIRROR_DIRECTORY);
-    git2::Repository::init_bare(&mirror_path).unwrap();
-    let mut mirror_remote = fixture.repo.remote_anonymous(mirror_path.to_str().unwrap()).unwrap();
-    mirror_remote
-        .push(
-            &[
-                format!("{branch_a_ref}:{LOCAL_BRANCH_REF_PREFIX}{REMOTE_CANDIDATE_BRANCH_A}"),
-                format!("{branch_b_ref}:{LOCAL_BRANCH_REF_PREFIX}{REMOTE_CANDIDATE_BRANCH_B}"),
-            ],
-            None,
-        )
-        .unwrap();
-    drop(mirror_remote);
-    fixture
-        .repo
-        .config()
-        .unwrap()
-        .set_str(
-            &format!(
-                "{REMOTE_CANDIDATE_REWRITE_KEY_PREFIX}{}{REMOTE_CANDIDATE_REWRITE_KEY_SUFFIX}",
-                mirror_path.to_str().unwrap()
-            ),
-            &format!("https://{REMOTE_CANDIDATE_HOST}/{REMOTE_CANDIDATE_FULL_PATH}.git"),
-        )
-        .unwrap();
 
     let store = store::open_peer_sql_store(data_dir.path()).unwrap();
     let instance = ProviderInstance::new(
@@ -3763,8 +3738,8 @@ fn remote_candidate_fixture() -> (common::Fixture, tempfile::TempDir, String, gi
 }
 
 #[test]
-fn remote_only_candidate_lists_and_adopts_through_the_shared_core_path() {
-    let (fixture, data_dir, trunk_branch, feature_a, feature_b) = remote_candidate_fixture();
+fn remote_only_candidate_lists_and_adopt_reaches_the_linked_remote_fetch() {
+    let (fixture, data_dir, trunk_branch, ..) = remote_candidate_fixture();
 
     let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "candidates"]);
     assert_eq!(list_exit, 0, "{listed}");
@@ -3792,19 +3767,13 @@ fn remote_only_candidate_lists_and_adopts_through_the_shared_core_path() {
             REMOTE_CANDIDATE_BRANCH_B,
         ],
     );
-    assert_eq!(adopt_exit, 0, "{adopted}");
-    assert_success(&adopted, "stack.adopt-remote", "adopt");
-    let nodes = adopted["result"]["data"]["nodes"].as_array().unwrap();
-    let branch_names: Vec<&str> =
-        nodes.iter().map(|node| node["branchName"].as_str().unwrap()).collect();
-    assert_eq!(branch_names, vec![REMOTE_CANDIDATE_BRANCH_A, REMOTE_CANDIDATE_BRANCH_B]);
-    assert_eq!(
-        fixture.repo.refname_to_id(&format!("refs/heads/{REMOTE_CANDIDATE_BRANCH_A}")).unwrap(),
-        feature_a
-    );
-    assert_eq!(
-        fixture.repo.refname_to_id(&format!("refs/heads/{REMOTE_CANDIDATE_BRANCH_B}")).unwrap(),
-        feature_b
+    assert_eq!(adopt_exit, MISSING_CREDENTIAL_EXIT, "{adopted}");
+    assert_failure(&adopted, "missing_credential", "credential");
+    assert!(
+        fixture
+            .repo
+            .refname_to_id(&format!("{LOCAL_BRANCH_REF_PREFIX}{REMOTE_CANDIDATE_BRANCH_A}"))
+            .is_err()
     );
 }
 

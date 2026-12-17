@@ -2,21 +2,23 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderIssuePage, ProviderIssueState, ProviderKind, ProviderRepository,
 };
 use shared_types::{
     RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome,
-    TrackerSource,
+    TrackerIssueOutcome, TrackerSource,
 };
-use store::issue_cache::{self, CacheKey, MarkScope};
+use store::issue_cache::{self, CacheKey, IssuePage, MarkScope};
 
 use super::{
     IssueCursor, IssueIntake, IssueListing, IssueScope, IssueSource, PROVIDER_ISSUE_PREFIX,
     STORAGE_TASK_FAILED, SourceFailure, SourceFailureReason, list_connections_impl, sources,
     work_reference,
 };
+use crate::issue_trackers::{PREFIX_UNBOUND, issue_prefix};
 use crate::provider_commands::list_provider_issues_impl;
 use crate::provider_environment::ProviderEnvironment;
 use crate::repository_pull_requests::cached_repository;
@@ -24,6 +26,27 @@ use crate::repository_pull_requests::cached_repository;
 const ACCOUNT_CHANGED: &str = "Issue account changed during refresh";
 const INVALID_PAGE: &str = "Invalid cached issue page";
 const INVALID_TARGET: &str = "Issue account is no longer linked to this repository";
+
+const CLOCK_UNAVAILABLE: &str = "System clock is unavailable";
+
+#[derive(Serialize, Deserialize)]
+struct StoredIssueOutcome {
+    outcome: TrackerIssueOutcome,
+    fetched_at_millis: i64,
+}
+
+impl IssuePage for StoredIssueOutcome {
+    fn next(&self, key: &CacheKey) -> Result<Option<String>> {
+        match key {
+            CacheKey::Tracker { .. } => Ok(None),
+            CacheKey::Forge { .. } => Err(invalid(INVALID_PAGE)),
+        }
+    }
+}
+
+fn now_millis() -> Result<i64> {
+    workspace_runtime::unix_millis::now().map_err(|_| invalid(CLOCK_UNAVAILABLE))
+}
 
 pub type IssueMarks = BTreeMap<(String, String), i64>;
 
@@ -112,6 +135,70 @@ pub async fn cached_provider_issue_page(
 }
 
 impl IssueIntake {
+    pub async fn preview_sources(
+        &self,
+        repo_path: &str,
+        issue_id: &str,
+        configured: Vec<RepositoryTrackerBinding>,
+    ) -> Result<Vec<TrackerIssueOutcome>> {
+        let prefix = issue_prefix(issue_id)?;
+        let ids = configured
+            .iter()
+            .filter(|binding| binding.prefixes.iter().any(|known| known == prefix))
+            .map(|binding| binding.connection_id.clone())
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return Err(invalid(PREFIX_UNBOUND));
+        }
+        let connections = list_connections_impl(&self.service).await?;
+        let ttl = i64::try_from(providers::issue_tracker::PREVIEW_CACHE_TTL.as_millis())
+            .map_err(|_| invalid(CLOCK_UNAVAILABLE))?;
+        let mut outcomes = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(connection) = connections.iter().find(|known| known.connection_id == id)
+            else {
+                outcomes.push(self.preview(repo_path, &id, issue_id, configured.clone()).await?);
+                continue;
+            };
+            let key = CacheKey::Tracker {
+                connection: connection.clone(),
+                repository: repo_path.to_owned(),
+                prefix: issue_id.to_owned(),
+                assigned: false,
+                offset: 0,
+                version: self.cache_version(connection).await?,
+            };
+            let stored = issue_cache::load::<StoredIssueOutcome>(&self.store, &key).await?;
+            if let Some(entry) = &stored
+                && now_millis()? - entry.fetched_at_millis < ttl
+            {
+                outcomes.push(entry.outcome.clone());
+                continue;
+            }
+            let outcome = match self.preview(repo_path, &id, issue_id, configured.clone()).await {
+                Ok(outcome @ TrackerIssueOutcome::Found { .. }) => {
+                    let entry = StoredIssueOutcome {
+                        outcome: outcome.clone(),
+                        fetched_at_millis: now_millis()?,
+                    };
+                    issue_cache::save(&self.store, &key, &entry).await?;
+                    outcome
+                }
+                Err(error @ Error::JobCancelled { .. }) => return Err(error),
+                Ok(TrackerIssueOutcome::Unavailable { .. }) | Err(_) if stored.is_some() => {
+                    stored.map(|entry| entry.outcome).ok_or_else(|| invalid(INVALID_PAGE))?
+                }
+                Ok(outcome) => {
+                    issue_cache::invalidate(&self.store, &key).await?;
+                    outcome
+                }
+                Err(error) => return Err(error),
+            };
+            outcomes.push(outcome);
+        }
+        Ok(outcomes)
+    }
+
     async fn mark_scopes(
         &self,
         repository: &str,

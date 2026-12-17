@@ -124,6 +124,9 @@ impl RepositoryView {
             RepositoryPullRequestsAction::SubmitViewName => self.submit_pull_request_view(cx),
             RepositoryPullRequestsAction::RemoveView(id) => self.remove_pull_request_view(id, cx),
             RepositoryPullRequestsAction::PlanStack => self.open_stack_plan(cx),
+            RepositoryPullRequestsAction::ToggleStack(key) => {
+                self.repository_pull_requests.toggle_stack(key)
+            }
             RepositoryPullRequestsAction::ToggleMark(number) => {
                 self.repository_pull_requests.toggle_mark(number)
             }
@@ -1063,6 +1066,7 @@ impl RepositoryView {
                 syncing: model.syncing(),
                 selected: model.selected_row().map(|row| row.key.as_str()),
                 marked: model.marked(),
+                collapsed_stacks: model.collapsed_stacks(),
                 local_form: model.local_form(),
                 filter: model.filter(),
                 density: PrDensity::current(),

@@ -405,6 +405,7 @@ pub fn prefixed_id(prefix: &str, id: &str) -> SharedString {
 
 const PR_FILTER_PREFIX: &str = "pull-request-filter-";
 const PR_ROW_PREFIX: &str = "pull-request-row-";
+const PR_STACK_TOGGLE_PREFIX: &str = "pull-request-stack-toggle-";
 const PR_REVIEWER_INFIX: &str = "-reviewer-";
 const PR_ASSIGNEE_INFIX: &str = "-assignee-";
 const PR_REVIEWER_TEAM: &str = "team";
@@ -430,6 +431,8 @@ pub fn pull_request_filter_id(filter: DashboardPullRequestFilter) -> SharedStrin
 pub fn pull_request_row_selector(key: &str) -> String {
     format!("{PR_ROW_PREFIX}{key}")
 }
+
+prefixed_id!(pull_request_stack_toggle_id, PR_STACK_TOGGLE_PREFIX, &str);
 
 pub fn pull_request_row_id(key: &str) -> SharedString {
     SharedString::from(pull_request_row_selector(key))

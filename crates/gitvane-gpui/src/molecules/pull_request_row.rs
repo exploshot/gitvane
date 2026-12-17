@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
@@ -7,12 +8,13 @@ use gpui::{
 };
 
 use crate::atoms::{
-    AvatarSource, BadgeTone, TooltipExt, avatar, badge, meta_text, pull_request_state_icon,
-    status_icon,
+    AvatarSource, BadgeTone, IconButtonKind, IconName, TooltipExt, avatar, badge, icon_button,
+    meta_text, press, pull_request_state_icon, status_icon,
 };
 use crate::copy;
 use crate::element_ids::{
     pull_request_author_id, pull_request_ci_id, pull_request_row_id, pull_request_row_selector,
+    pull_request_stack_toggle_id,
 };
 use crate::model::{PrDensity, PullRequestRowView, RowCi, TooltipCard, initials};
 use crate::molecules::{label_badges, reviewer_stack};
@@ -42,6 +44,30 @@ fn change_stats(additions: i64, deletions: i64) -> Div {
         .child(div().text_color(rgb(palette.danger)).child(copy::pr_deletions(deletions)))
 }
 
+pub struct StackDisclosure {
+    pub collapsed: bool,
+    pub on_toggle: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+}
+
+fn stack_toggle(key: &str, disclosure: StackDisclosure) -> Stateful<Div> {
+    let (glyph, label) = if disclosure.collapsed {
+        (IconName::ChevronRight, copy::REPO_PR_STACK_EXPAND)
+    } else {
+        (IconName::ChevronDown, copy::REPO_PR_STACK_COLLAPSE)
+    };
+    let on_toggle = disclosure.on_toggle;
+    icon_button(
+        pull_request_stack_toggle_id(key),
+        glyph,
+        label,
+        IconButtonKind::Compact,
+        press(move |event, window, cx| {
+            cx.stop_propagation();
+            on_toggle(event, window, cx)
+        }),
+    )
+}
+
 pub struct PullRequestRowOptions {
     pub shows_repository: bool,
     pub density: PrDensity,
@@ -49,6 +75,7 @@ pub struct PullRequestRowOptions {
     pub title_marks: Vec<Range<usize>>,
     pub offline: Vec<String>,
     pub review_pending: bool,
+    pub stack: Option<StackDisclosure>,
 }
 
 impl PullRequestRowOptions {
@@ -60,6 +87,7 @@ impl PullRequestRowOptions {
             title_marks: Vec::new(),
             offline: Vec::new(),
             review_pending: false,
+            stack: None,
         }
     }
 }
@@ -133,18 +161,23 @@ fn compact_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> V
 
 pub fn pull_request_row(
     row: &PullRequestRowView,
-    options: PullRequestRowOptions,
+    mut options: PullRequestRowOptions,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let selector = pull_request_row_selector(&row.key);
     let palette = theme::palette();
-    let edge: Hsla = if selected { rgb(palette.accent).into() } else { transparent_black() };
+    let edge: Hsla = match (selected, row.detail.stack_name.is_some()) {
+        (true, _) => rgb(palette.accent).into(),
+        (false, true) => rgb(palette.text_faint).into(),
+        (false, false) => transparent_black(),
+    };
     let compact = options.density == PrDensity::Compact;
     let headline = div()
         .flex()
         .items_center()
         .gap_2()
+        .children(options.stack.take().map(|disclosure| stack_toggle(&row.key, disclosure)))
         .children(
             row.detail.state.as_ref().map(|state| pull_request_state_icon(state, row.detail.draft)),
         )

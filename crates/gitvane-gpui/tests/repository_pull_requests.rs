@@ -974,6 +974,34 @@ fn a_confirmed_approval_is_applied_to_the_loaded_row_at_once() {
     );
 }
 
+#[test]
+fn a_collapsed_stack_shows_only_its_first_pull_request() {
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    for item in &mut listing.page.items {
+        item.display.stack_name = Some("stack".to_owned());
+    }
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    let all = view.visible(model.filter());
+    assert!(all.len() > 1);
+    let key = all[0].stack_key().expect("stacked row");
+    assert_eq!(view.shown(model.filter(), model.collapsed_stacks()).len(), all.len());
+    model.toggle_stack(key.clone());
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    let shown = view.shown(model.filter(), model.collapsed_stacks());
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].number, all[0].number);
+    model.toggle_stack(key);
+    assert!(model.collapsed_stacks().is_empty());
+}
+
 fn visible_numbers(model: &RepositoryPullRequestsModel) -> Vec<u64> {
     let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
         panic!("linked body");

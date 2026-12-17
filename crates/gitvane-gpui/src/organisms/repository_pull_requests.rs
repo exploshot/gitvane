@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div};
@@ -24,8 +24,8 @@ use crate::model::{
     SyncIndicator, open_only_query, updated_ago,
 };
 use crate::molecules::{
-    PullRequestRowOptions, SelectState, empty_state, labeled_input, local_pull_request_row,
-    panel_frame, pull_request_row, select_row,
+    PullRequestRowOptions, SelectState, StackDisclosure, empty_state, labeled_input,
+    local_pull_request_row, panel_frame, pull_request_row, select_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
@@ -38,6 +38,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub syncing: bool,
     pub selected: Option<&'a str>,
     pub marked: &'a BTreeSet<u64>,
+    pub collapsed_stacks: &'a HashSet<String>,
     pub local_form: &'a LocalPullRequestForm,
     pub filter: &'a PullRequestFilter,
     pub density: PrDensity,
@@ -55,6 +56,7 @@ fn repository_list(
     let RepositoryPullRequestsView {
         selected,
         marked,
+        collapsed_stacks,
         filter,
         density,
         scroll,
@@ -66,7 +68,12 @@ fn repository_list(
     let window = scrolled_rows(scroll, rows.len(), row_height_px);
     let shown = rows[window.clone()]
         .iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(offset, row)| {
+            let stack = row.stack_key().filter(|key| {
+                window.start + offset == 0
+                    || rows[window.start + offset - 1].stack_key().as_ref() != Some(key)
+            });
             pull_request_row(
                 row,
                 PullRequestRowOptions {
@@ -80,6 +87,13 @@ fn repository_list(
                         .flat_map(|mark| mark.texts(now_seconds))
                         .collect(),
                     review_pending: offline.get(&row.number).is_some_and(|mark| mark.reviewing),
+                    stack: stack.map(|key| StackDisclosure {
+                        collapsed: collapsed_stacks.contains(&key),
+                        on_toggle: Rc::new(action_click(
+                            on_action,
+                            RepositoryPullRequestsAction::ToggleStack(key),
+                        )),
+                    }),
                 },
                 selected == Some(row.key.as_str()) || marked.contains(&row.number),
                 row_click(on_action, row.number),
@@ -284,7 +298,7 @@ fn linked(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let filter = panel.filter;
-    let visible = view.visible(filter);
+    let visible = view.shown(filter, panel.collapsed_stacks);
     v_flex().flex_1().min_h_0().gap_1().child(
         if (view.loading || view.paging) && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()

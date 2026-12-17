@@ -25,7 +25,8 @@ use crate::element_ids::{
     STACK_PANEL_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{
-    ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
+    ConsequenceView, ManagementConfirmation, PullRequestRowView, SplitLayout, StackAction,
+    StackBody, StackPlanView,
 };
 use crate::molecules::{DismissHandler, IssueHover, empty_state};
 use crate::organisms::SidebarKeyHandler;
@@ -61,6 +62,7 @@ pub struct StackSide<'a> {
     pub layout: &'a SplitLayout,
     pub on_intent: IntentAction,
     pub handle: Option<Stateful<Div>>,
+    pub pull_request: Option<&'a PullRequestRowView>,
 }
 
 fn body_content(
@@ -99,7 +101,7 @@ fn body_content(
                         None => copy::STACK_OPERATIONS_AND_RESTORE,
                     },
                     &side.on_intent,
-                    side_body(sections, on_action).into_any_element(),
+                    side_body(sections, side.pull_request, on_action).into_any_element(),
                 ),
             )
         }

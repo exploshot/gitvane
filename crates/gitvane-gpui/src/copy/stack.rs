@@ -118,8 +118,6 @@ pub const STACK_CI_NONE: &str = "No checks";
 pub const STACK_CI_PENDING: &str = "Queued";
 pub const STACK_CI_UNKNOWN: &str = "Unknown";
 pub const STACK_YOU_ARE_HERE: &str = "You are here";
-pub const STACK_MERGE_ORDER_TITLE: &str = "Merge order";
-pub const STACK_ORDER_SELECTED: &str = "Selected";
 pub const STACK_PR_UNAVAILABLE: &str = "PR unavailable";
 pub const STACK_ACTION_RENAME: &str = "Rename stack";
 pub const STACK_ACTION_CREATE: &str = "Create stack";
@@ -407,10 +405,6 @@ pub fn stack_pull_request_line(number: u64) -> String {
 
 pub fn stack_ahead_behind_compact(ahead: u32, behind: u32) -> String {
     format!("+{ahead} / \u{2212}{behind}")
-}
-
-pub fn stack_layer_position(position: usize, total: usize) -> String {
-    format!("Layer {position} of {total}")
 }
 
 pub fn stack_operation_chip(kind: &str, state: &str) -> String {

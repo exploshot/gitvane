@@ -5,27 +5,28 @@ use gpui_component::scroll::Scrollable;
 use super::StackHandler;
 use super::common::{entry_section, pill, stack_button};
 use crate::atoms::{
-    BadgeTone, action_click, badge, caps_title, meta_text, muted_text, press, press_if, pressable,
-    scroll_column, text_action,
+    BadgeTone, action_click, badge, caps_title, meta_text, muted_text, press, scroll_column,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_INSPECTOR_CHECKOUT_ID, STACK_INSPECTOR_OPEN_PR_ID, STACK_INSPECTOR_SELECTOR,
     STACK_JOIN_GATE_SELECTOR, STACK_RESTACK_SUBTREE_ID, STACK_RESTORE_EMPTY_SELECTOR,
     STACK_RESTORE_OVERFLOW_ID, STACK_SIDE_COLUMN_ID, STACK_SUBMIT_SUBTREE_ID,
-    STACK_TIMELINE_SELECTOR, STACK_WALK_NEXT_ID, STACK_WALK_POSITION_SELECTOR,
-    STACK_WALK_PREVIOUS_ID, stack_clean_up_action_id, stack_clean_up_id, stack_inspector_field_id,
-    stack_operation_action_id, stack_operation_id, stack_order_row_id, stack_pause_action_id,
+    STACK_TIMELINE_SELECTOR, stack_clean_up_action_id, stack_clean_up_id, stack_inspector_field_id,
+    stack_operation_action_id, stack_operation_id, stack_pause_action_id,
     stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id, stack_restore_action_id,
     stack_restore_branches_action_id, stack_restore_branches_id, stack_restore_id,
     stack_step_action_id, stack_step_id,
 };
-use crate::model::{StackAction, StackInspector, StackRestoreRow, StackSections};
-use crate::molecules::{empty_state, inspector_field_row};
+use crate::model::{
+    PullRequestRowView, StackAction, StackInspector, StackRestoreRow, StackSections,
+};
+use crate::molecules::{empty_state, inspector_field_row, pull_request_summary};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-fn inspector_header(inspector: &StackInspector, on_action: &StackHandler) -> Div {
+fn inspector_header(inspector: &StackInspector, pull_request: Option<&PullRequestRowView>) -> Div {
     v_flex()
         .gap_1()
         .child(
@@ -45,111 +46,24 @@ fn inspector_header(inspector: &StackInspector, on_action: &StackHandler) -> Div
                     div().debug_selector(|| STACK_JOIN_GATE_SELECTOR.to_owned()).child(pill(gate))
                 })),
         )
-        .child(muted_text(inspector.pull_request.clone()))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .children(inspector.checkout.map(|action| {
-                    stack_button(
-                        STACK_INSPECTOR_CHECKOUT_ID,
-                        copy::STACK_ACTION_CHECKOUT,
-                        press(action_click(on_action, action)),
-                    )
-                }))
-                .children(inspector.open_pull_request.map(|action| {
-                    stack_button(
-                        STACK_INSPECTOR_OPEN_PR_ID,
-                        copy::STACK_ACTION_OPEN_PR,
-                        press(action_click(on_action, action)),
-                    )
-                })),
-        )
 }
 
-fn merge_order(inspector: &StackInspector, on_action: &StackHandler) -> Div {
-    v_flex().gap_1().child(caps_title(copy::STACK_MERGE_ORDER_TITLE)).children(
-        inspector.order.iter().enumerate().map(|(index, row)| {
-            let body = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .radius_md()
-                .type_primary()
-                .child(meta_text(row.number.clone()).flex_none())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(SharedString::from(row.branch.clone())),
-                )
-                .children(
-                    row.selected.then(|| badge(copy::STACK_ORDER_SELECTED, BadgeTone::Accent)),
-                );
-            pressable(body, stack_order_row_id(index), press(action_click(on_action, row.select)))
-        }),
-    )
-}
-
-fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
+fn branch_details(
+    inspector: &StackInspector,
+    pull_request: Option<&PullRequestRowView>,
+    on_action: &StackHandler,
+) -> Div {
     div()
         .debug_selector(|| STACK_INSPECTOR_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .gap_2()
-        .child(inspector_header(inspector, on_action))
+        .child(inspector_header(inspector, pull_request))
         .children(inspector.fields.iter().map(|field| {
             let id = stack_inspector_field_id(&field.label.to_lowercase().replace(' ', "-"));
             inspector_field_row(field.label, field.value.clone(), None).debug_selector(move || id)
         }))
-        .child(
-            v_flex()
-                .gap_2()
-                .child(
-                    stack_button(
-                        STACK_RESTACK_SUBTREE_ID,
-                        copy::STACK_ACTION_RESTACK_SUBTREE,
-                        press(action_click(on_action, StackAction::PreviewSubtree)),
-                    )
-                    .w_full(),
-                )
-                .child(
-                    stack_button(
-                        STACK_SUBMIT_SUBTREE_ID,
-                        copy::STACK_ACTION_SUBMIT_SUBTREE,
-                        press(action_click(on_action, StackAction::SubmitSubtree)),
-                    )
-                    .w_full(),
-                ),
-        )
-        .child(merge_order(inspector, on_action))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(text_action(
-                    STACK_WALK_PREVIOUS_ID,
-                    copy::STACK_WALK_PREVIOUS,
-                    press_if(
-                        inspector.can_previous,
-                        action_click(on_action, StackAction::WalkPrevious),
-                    ),
-                ))
-                .child(
-                    div()
-                        .debug_selector(|| STACK_WALK_POSITION_SELECTOR.to_owned())
-                        .child(muted_text(inspector.position.clone())),
-                )
-                .child(text_action(
-                    STACK_WALK_NEXT_ID,
-                    copy::STACK_WALK_NEXT,
-                    press_if(inspector.can_next, action_click(on_action, StackAction::WalkNext)),
-                )),
-        )
+        .child(inspector_actions(inspector, on_action))
 }
 
 fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) -> Div {
@@ -231,12 +145,21 @@ fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
         }))
 }
 
-pub fn side_body(sections: &StackSections, on_action: &StackHandler) -> Scrollable<Div> {
+pub fn side_body(
+    sections: &StackSections,
+    pull_request: Option<&PullRequestRowView>,
+    on_action: &StackHandler,
+) -> Scrollable<Div> {
     scroll_column(STACK_SIDE_COLUMN_ID)
         .debug_selector(|| STACK_TIMELINE_SELECTOR.to_owned())
         .gap_2()
         .p_2()
-        .children(sections.inspector.as_ref().map(|inspector| branch_details(inspector, on_action)))
+        .children(
+            sections
+                .inspector
+                .as_ref()
+                .map(|inspector| branch_details(inspector, pull_request, on_action)),
+        )
         .children(entry_section(
             copy::STACK_OPERATIONS,
             &sections.operations,

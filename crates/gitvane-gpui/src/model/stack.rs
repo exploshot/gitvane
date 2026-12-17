@@ -57,8 +57,6 @@ pub enum StackAction {
     DismissUpstream,
     SetMode(StackMode),
     SelectBranch(usize),
-    WalkPrevious,
-    WalkNext,
     Apply,
     DiscardPreview,
     Continue(usize),
@@ -413,18 +411,6 @@ pub struct StackInspector {
     pub checkout: Option<StackAction>,
     pub open_pull_request: Option<StackAction>,
     pub fields: Vec<InspectorField>,
-    pub order: Vec<StackOrderRow>,
-    pub position: String,
-    pub can_previous: bool,
-    pub can_next: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackOrderRow {
-    pub number: String,
-    pub branch: String,
-    pub selected: bool,
-    pub select: StackAction,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2548,18 +2534,6 @@ impl StackModel {
         }
     }
 
-    pub fn step_focus(&mut self, forward: bool) -> Result<(), StackRefusal> {
-        let stack = self.selected()?;
-        let order = walk_order(stack);
-        let current = self.focused_index(stack).ok_or(StackRefusal::UnknownRow)?;
-        let position =
-            order.iter().position(|index| *index == current).ok_or(StackRefusal::UnknownRow)?;
-        let target = if forward { position.checked_add(1) } else { position.checked_sub(1) };
-        let index = target.and_then(|target| order.get(target)).ok_or(StackRefusal::UnknownRow)?;
-        let name = stack.nodes[*index].branch_name.clone();
-        self.reveal(name)
-    }
-
     fn reveal(&mut self, name: String) -> Result<(), StackRefusal> {
         let children = primary_children(self.selected()?);
         let covering: Vec<String> = self
@@ -2793,8 +2767,6 @@ impl StackModel {
     fn inspector(&self, data: &StackPanelData, selected: &Stack) -> Option<StackInspector> {
         let index = self.focused_index(selected)?;
         let node = &selected.nodes[index];
-        let order = walk_order(selected);
-        let position = order.iter().position(|candidate| *candidate == index)?;
         let summary = data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
         let reconciled = data
             .reconciliations
@@ -2859,19 +2831,6 @@ impl StackModel {
                 .is_some()
                 .then_some(StackAction::OpenPullRequest(index)),
             fields,
-            order: order
-                .iter()
-                .enumerate()
-                .map(|(number, candidate)| StackOrderRow {
-                    number: (number + 1).to_string(),
-                    branch: selected.nodes[*candidate].branch_name.clone(),
-                    selected: *candidate == index,
-                    select: StackAction::SelectBranch(*candidate),
-                })
-                .collect(),
-            position: copy::stack_layer_position(position + 1, order.len()),
-            can_previous: position > 0,
-            can_next: position + 1 < order.len(),
         })
     }
 

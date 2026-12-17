@@ -99,3 +99,61 @@ fn unsafe_addresses_yield_no_card() {
         assert!(CardView::of(&reference, KEY).is_none());
     }
 }
+
+const MERGE_QUEUE_NUMBER: i32 = 572;
+const MERGE_QUEUE_KEY: &str = "#572";
+const REPOSITORY_WEB_URL: &str = "https://example.test/acme/widgets";
+const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
+const RECORD_ID: &str = "0123456789abcdef0123456789abcdef";
+const PROVIDER_UPDATED_AT: i64 = 1_700_000_000;
+
+fn cached_record() -> store::PullRequestRecord {
+    store::PullRequestRecord {
+        id: store::RecordId::parse(RECORD_ID).expect("record id"),
+        provider_repository_id: store::RecordId::parse(RECORD_ID).expect("record id"),
+        remote_pull_request_id: "PR_572".to_owned(),
+        number: MERGE_QUEUE_NUMBER,
+        title: "CIHub merge queue".to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(HEAD_OID).expect("head"),
+        fetched_at: PROVIDER_UPDATED_AT,
+        base_oid: None,
+        author: Some("ada".to_owned()),
+        labels: None,
+        review_decision: None,
+        provider_updated_at: Some(PROVIDER_UPDATED_AT),
+        facts: store::PullRequestFacts {
+            head_ref_name: Some("cihub-merge/pr-572".to_owned()),
+            base_ref_name: Some("main".to_owned()),
+            ..Default::default()
+        },
+        display: Default::default(),
+    }
+}
+
+#[test]
+fn cached_pull_request_reference_settles_to_the_pull_request_card() {
+    let outcome = gitvane_core::repository_pull_requests::cached_pull_request_outcome(
+        ProviderKind::GitHub,
+        REPOSITORY_WEB_URL,
+        cached_record(),
+    )
+    .expect("outcome");
+    let card = CardView::of(&preview(outcome), MERGE_QUEUE_KEY).expect("card");
+    assert_eq!(card.web_url.as_deref(), Some("https://example.test/acme/widgets/pull/572"));
+    assert!(card.heading.contains("CIHub merge queue"));
+}
+
+#[test]
+fn gitlab_issue_references_skip_the_pull_request_cache() {
+    use gitvane_core::repository_pull_requests::denotes_pull_request;
+    let cases = [
+        (ProviderKind::GitHub, false, true),
+        (ProviderKind::GitHub, true, true),
+        (ProviderKind::GitLab, false, false),
+        (ProviderKind::GitLab, true, true),
+    ];
+    for (kind, merge_request, expected) in cases {
+        assert_eq!(denotes_pull_request(kind, merge_request), expected);
+    }
+}

@@ -60,9 +60,9 @@ use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, RepositorySource, load_repository_pull_requests,
-    load_repository_pull_requests_page, repository_ci_insights, resolve_linked_repository,
-    sync_repository_pull_requests,
+    RepositoryPullRequests, RepositorySource, cached_pull_request_reference,
+    load_repository_pull_requests, load_repository_pull_requests_page, repository_ci_insights,
+    resolve_linked_repository, sync_repository_pull_requests,
 };
 use gitvane_core::review_analysis::{current_review_analysis_scope, review_mark_scope};
 use gitvane_core::review_analysis_start::{
@@ -211,6 +211,7 @@ const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
 const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a new path";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
+const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
@@ -1439,30 +1440,44 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let source = repository_source(&session, path).await?;
-            let repository = resolve_linked_repository(&environment, source)
-                .await?
-                .ok_or(Error::RepositoryProviderNotLinked)?;
-            let provider = environment.provider();
-            let lookup = get_provider_reference_impl(
-                provider.as_ref(),
-                repository.clone(),
-                number,
-                merge_request,
-            )
-            .await;
-            match lookup {
-                Ok(outcome) => Ok(ProviderReference::Preview(Box::new(outcome))),
-                Err(error) if merge_request => Err(error),
-                Err(error) => {
-                    match provider_issue_browser_url_impl(provider.as_ref(), repository, number)
-                        .await
-                    {
-                        Ok(url) => Ok(ProviderReference::Link(url)),
-                        Err(_) => Err(error),
+            let lookup_reference = async {
+                let source = repository_source(&session, path).await?;
+                let cached =
+                    cached_pull_request_reference(&environment, &source, number, merge_request)
+                        .await?;
+                if let Some(outcome) = cached {
+                    return Ok(ProviderReference::Preview(Box::new(outcome)));
+                }
+                let repository = resolve_linked_repository(&environment, source)
+                    .await?
+                    .ok_or(Error::RepositoryProviderNotLinked)?;
+                let provider = environment.provider();
+                let lookup = get_provider_reference_impl(
+                    provider.as_ref(),
+                    repository.clone(),
+                    number,
+                    merge_request,
+                )
+                .await;
+                match lookup {
+                    Ok(outcome) => Ok(ProviderReference::Preview(Box::new(outcome))),
+                    Err(error) if merge_request => Err(error),
+                    Err(error) => {
+                        match provider_issue_browser_url_impl(provider.as_ref(), repository, number)
+                            .await
+                        {
+                            Ok(url) => Ok(ProviderReference::Link(url)),
+                            Err(_) => Err(error),
+                        }
                     }
                 }
-            }
+            };
+            tokio::time::timeout(crate::theme::PROVIDER_REFERENCE_TIMEOUT, lookup_reference)
+                .await
+                .map_err(|_| Error::OperationTimedOut {
+                operation: PROVIDER_REFERENCE_OPERATION,
+                budget: crate::theme::PROVIDER_REFERENCE_TIMEOUT,
+            })?
         })
     }
 

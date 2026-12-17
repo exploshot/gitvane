@@ -551,3 +551,14 @@ async fn a_probe_updated_at_slightly_after_the_server_date_is_accepted() {
 
     assert!(matches!(change, GithubConversationChange::Changed(_)));
 }
+
+#[tokio::test]
+async fn github_repository_lookup_is_resolved_once_per_adapter() {
+    let transport = RoutedTransport::new(GITHUB_CURSOR, None);
+    let (adapter, identity) = github_adapter(transport.clone());
+
+    adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
+    adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
+
+    assert_eq!(transport.count(|request| request.path == "/repos/group/project"), 1);
+}

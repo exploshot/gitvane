@@ -26,6 +26,21 @@ Environment (nothing secret on the command line):
                             No credentials in the URL. Unset: ALL_PROXY / all_proxy is honoured only when it is
                             socks5://; HTTP_PROXY and friends are never read. Unset and no ALL_PROXY: direct.
 
+Engine identity (NGG-4131): the wrapped command gets the leased engine's stable name and id in its environment:
+  DAGGER_ENGINE_NAME        e.g. macbook, engine-broker, dagger-engine (absent without a lease)
+  DAGGER_ENGINE_ID          the broker's stable engine id (equals the name unless the broker configures another)
+  DAGGER_ENGINE_PLATFORM    e.g. linux/arm64 (when the broker reports it)
+  DAGGER_CACHE_SLOT         integer slot index of this lease on its engine (0 = lowest free at grant time, unique
+                            among the broker's live leases, reused after release; a slot of an EXPIRED lease is
+                            withheld for max_lease_age, but still flock() your <engine>/<slot>
+                            directory): key per-engine gate locks and cache directories on
+                            <engine>/<slot>, not on the engine URL (concurrent leases share an
+                            engine). An inherited value is kept unless the lease supplies a slot.
+  DAGGER_LEASE_ID is NOT exported (a lease id is the holder's capability). The wrapper also prints one line to stderr:
+  "dagger-lease: engine <name> (id <id>, <platform>)". With the DAGGER_FALLBACK_URL engine none of these is set
+  (no lease, identity unknown) and inherited values of the others are removed. Values are checked against a strict
+  character set before export.
+
 Flow: POST /lease (long poll) -> export _EXPERIMENTAL_DAGGER_RUNNER_HOST=<engine_url> -> check the engine is
 reachable from THIS host (TCP connect) -> run the command -> DELETE /lease on every way out (exit, failure,
 SIGINT/SIGTERM/SIGHUP; SIGKILL is covered by the lease TTL). A heartbeat thread keeps the lease alive.
@@ -342,6 +357,16 @@ def reachable(engine_url, timeout=5.0, tries=2, proxy=None):
     return False
 
 
+IDENT_RE = re.compile(r"[A-Za-z0-9_./:-]{1,100}")
+
+
+def ident(v):
+    """A broker-supplied identity string, or None: only a strict character set is ever exported or printed."""
+    return v if isinstance(v, str) and IDENT_RE.fullmatch(v) else None
+
+
+SLOT_VAR = "DAGGER_CACHE_SLOT"
+IDENT_VARS = ("DAGGER_ENGINE_NAME", "DAGGER_ENGINE_ID", "DAGGER_ENGINE_PLATFORM", "DAGGER_CACHE_SLOT")
 LIVE = []  # leases not yet released/consumed: every way out of main() releases them
 
 
@@ -349,6 +374,10 @@ class Lease:
     def __init__(self, broker, d):
         self.done = False
         self.broker, self.id, self.engine = broker, d["lease_id"], d["engine"]
+        self.engine_id = ident(d.get("engine_id")) or ident(d["engine"])
+        self.engine_platform = ident(d.get("platform"))
+        s = d.get("slot")
+        self.slot = s if isinstance(s, int) and not isinstance(s, bool) and 0 <= s < 1024 else None
         self.url, self.ttl = d["engine_url"], d.get("ttl", 120)
         self.stop = threading.Event()
         self.relay = None
@@ -511,6 +540,9 @@ def main(argv, env=os.environ):
 
     child_env = {k: v for k, v in env.items() if k not in ("DAGGER_BROKER_TOKEN", "DAGGER_BROKER_TOKEN_FILE")}
     child_env.pop(RUNNER_VAR, None)  # never inherit a stale engine from the caller
+    for v in IDENT_VARS:
+        if v != SLOT_VAR:
+            child_env.pop(v, None)
     proc = None
     relay = None
 
@@ -567,6 +599,14 @@ def main(argv, env=os.environ):
                     engine_url = relay.url
         if engine_url:
             child_env[RUNNER_VAR] = engine_url
+        if lease and engine_url and ident(lease.engine):
+            child_env["DAGGER_ENGINE_NAME"] = lease.engine
+            child_env["DAGGER_ENGINE_ID"] = lease.engine_id
+            if lease.engine_platform:
+                child_env["DAGGER_ENGINE_PLATFORM"] = lease.engine_platform
+            if lease.slot is not None:
+                child_env[SLOT_VAR] = str(lease.slot)
+            log(f"engine {lease.engine} (id {lease.engine_id}" + (f", {lease.engine_platform})" if lease.engine_platform else ")"))
         try:
             proc = subprocess.Popen(cmd, env=child_env, start_new_session=True)
         except OSError as e:

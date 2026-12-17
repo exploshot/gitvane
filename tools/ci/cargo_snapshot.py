@@ -44,6 +44,8 @@ CLI_PACKAGE = 'gitvane-cli'
 CLI_INTEGRATION_TARGET = 'gitvane_cli_integration'
 STRUCTURAL_HELPER_PACKAGE = 'git-engine'
 STRUCTURAL_HELPER_BINARY = 'gitvane-structural-helper'
+NO_RUN_FLAG = '--no-run'
+UNIT_SET_DIGEST_LENGTH = 12
 
 
 def atomic_write_json(path, data):
@@ -116,6 +118,12 @@ def parse_scope_selectors(scope_key):
     return config, env_target, targets, profile
 
 
+def validate_test_sets(scope_val, description):
+    test_sets = scope_val.get('test_sets', [])
+    if not isinstance(test_sets, list) or not all(isinstance(item, str) for item in test_sets):
+        raise ValueError(f'{description} test_sets must be a list of strings')
+
+
 def validate_journal(data):
     if not isinstance(data, dict):
         raise ValueError('Cargo recovery journal must be a JSON object')
@@ -138,6 +146,7 @@ def validate_journal(data):
         workspace = scope_val.get('workspace')
         if workspace is not None and (not isinstance(workspace, list) or not all(isinstance(item, str) for item in workspace)):
             raise ValueError('Cargo recovery journal last_success workspace must be a list of strings')
+        validate_test_sets(scope_val, 'Cargo recovery journal last_success')
     attempted = data.get('attempted_packages')
     if not isinstance(attempted, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in attempted.items()):
         raise ValueError('Cargo recovery journal attempted_packages must map strings to strings')
@@ -189,6 +198,7 @@ def validate_marker(data):
         workspace = scope_val.get('workspace')
         if workspace is not None and (not isinstance(workspace, list) or not all(isinstance(item, str) for item in workspace)):
             raise ValueError('Cargo cache marker workspace must be a list of strings')
+        validate_test_sets(scope_val, 'Cargo cache marker')
 
 
 def scope_covers(covering_scope_key, covered_scope_key):
@@ -403,6 +413,14 @@ def clean_selection(arguments):
     return selectors, scope
 
 
+def test_unit_set(arguments):
+    if arguments[0] != 'test':
+        return None
+    selection = arguments[:arguments.index('--')] if '--' in arguments else arguments
+    key = json.dumps([argument for argument in selection if argument != NO_RUN_FLAG])
+    return hashlib.sha256(key.encode()).hexdigest()[:UNIT_SET_DIGEST_LENGTH]
+
+
 def artifact_command(arguments):
     if arguments[0] != 'build':
         return None
@@ -577,6 +595,12 @@ def compile_snapshot(arguments):
         previous_source = previous_success.get('source')
         trace('scope_state', previous_source=previous_source[:12] if previous_source else None, source_changed=source_changed)
 
+        unit_set = test_unit_set(arguments)
+        warmed_sets = [] if source_changed else list(previous_success.get('test_sets', []))
+        if unit_set is not None:
+            trace('test_unit_set', set=unit_set,
+                  state='warm' if unit_set in warmed_sets else 'cold')
+
         current_configuration, current_env_target, _, _ = parse_scope_selectors(scope)
 
         prior_dirty = {spec for dirty_list in dirty_by_scope.values() for spec in dirty_list}
@@ -699,6 +723,7 @@ def compile_snapshot(arguments):
             'source': current,
             'packages': current_package_digests,
             'workspace': workspace_specs,
+            'test_sets': sorted({*warmed_sets, *([unit_set] if unit_set else [])}),
         }
 
         atomic_write_json(marker, {'scopes': last_success})

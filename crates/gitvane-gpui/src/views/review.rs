@@ -81,7 +81,7 @@ use crate::views::{
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
-    ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderCheck, ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
     ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::{
@@ -191,6 +191,7 @@ pub struct ReviewView {
     check_jump: CheckJump,
     check_log_scroll: ScrollHandle,
     check_log_generation: u64,
+    check_log_ticks: u32,
     check_log_find: Option<SearchInput>,
     check_log_find_focus_pending: bool,
     check_log_focus: FocusHandle,
@@ -314,6 +315,7 @@ impl ReviewView {
             check_jump: CheckJump::AtTop,
             check_log_scroll: ScrollHandle::new(),
             check_log_generation: 0,
+            check_log_ticks: 0,
             check_log_find: None,
             check_log_find_focus_pending: false,
             check_log_focus: cx.focus_handle(),
@@ -837,12 +839,18 @@ impl ReviewView {
         if self.model.pending_files_cursor().is_none() {
             self.files_settled = true;
             self.load_dependencies(cx);
+            if self.snapshot_key.is_none() {
+                self.stream_snapshot_checks(generation, cx);
+            }
             return;
         }
         if self.linked.is_some() {
             self.model.mark_files_capped();
             self.files_settled = true;
             self.load_dependencies(cx);
+            if self.snapshot_key.is_none() {
+                self.stream_snapshot_checks(generation, cx);
+            }
             return;
         }
         self.stream_snapshot_files(generation, cx);
@@ -922,6 +930,79 @@ impl ReviewView {
         .detach();
     }
 
+    fn stream_snapshot_checks(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            return;
+        };
+        let opening = self.runtime.open_review_stream(
+            repository,
+            self.model.target().number,
+            self.snapshot_priority(),
+        );
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let followed = match opening.await {
+                Ok(mut stream) => {
+                    let Some(view) = this.upgrade() else {
+                        return;
+                    };
+                    view.update(cx, |view, cx| {
+                        if let Some(previous) = view.snapshot_key.replace(stream.key.clone()) {
+                            view.close_snapshot_stream(&previous, cx);
+                        }
+                    });
+                    Self::follow_checks(&this, &runtime, &mut stream, generation, cx).await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = followed {
+                messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::REVIEW_LOAD_FAILED, &error, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    async fn follow_checks(
+        this: &WeakEntity<Self>,
+        runtime: &RepositoryRuntime,
+        stream: &mut ReviewStream,
+        generation: u64,
+        cx: &mut AsyncApp,
+    ) -> shared_errors::Result<()> {
+        loop {
+            if !Self::reload_snapshot_checks(this, runtime, &stream.key, generation, cx).await? {
+                return Ok(());
+            }
+            if matches!(
+                Self::await_sync_change(&mut stream.events, &stream.key).await,
+                Ok(SnapshotWake::Closed)
+            ) {
+                return Ok(());
+            }
+        }
+    }
+
+    async fn reload_snapshot_checks(
+        this: &WeakEntity<Self>,
+        runtime: &RepositoryRuntime,
+        key: &PullRequestSnapshotKey,
+        generation: u64,
+        cx: &mut AsyncApp,
+    ) -> shared_errors::Result<bool> {
+        let checks = runtime.review_snapshot_checks(key.clone()).await?;
+        let Some(view) = this.upgrade() else { return Ok(false) };
+        Ok(view.update(cx, |view, cx| {
+            let admitted = view.model.admits(generation);
+            if admitted {
+                view.apply_snapshot_checks(&checks, cx);
+            }
+            admitted
+        }))
+    }
+
     async fn follow_snapshot(
         this: &WeakEntity<Self>,
         runtime: &RepositoryRuntime,
@@ -992,7 +1073,7 @@ impl ReviewView {
         let known: HashSet<String> =
             view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
         let prepared = cx.background_spawn(async move { prepare_files(known, files) }).await;
-        view.update(cx, |view, cx| {
+        let admitted = view.update(cx, |view, cx| {
             let outcome =
                 prepared.and_then(|prepared| view.model.append_files(generation, prepared))?;
             let admitted = outcome.is_some();
@@ -1004,7 +1085,12 @@ impl ReviewView {
                 cx.notify();
             }
             Ok::<_, Error>(admitted)
-        })
+        })?;
+        if admitted {
+            Self::reload_snapshot_checks(this, runtime, key, generation, cx).await
+        } else {
+            Ok(false)
+        }
     }
 
     async fn await_sync_change(
@@ -2339,6 +2425,7 @@ impl ReviewView {
             check.attempt,
         ));
         self.check_jump = jump;
+        self.check_log_ticks = 0;
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
         self.check_log_focus_pending = true;
         self.reload_check_log(None, cx);
@@ -2465,6 +2552,20 @@ impl ReviewView {
         }
     }
 
+    fn apply_snapshot_checks(&mut self, checks: &[ProviderCheck], cx: &mut Context<Self>) {
+        self.model.refresh_snapshot_checks(checks);
+        let finished = self.check_log.as_mut().is_some_and(|log| {
+            let running = self.model.check_running(log.job_id());
+            let finished = log.running() && !running;
+            log.set_running(running);
+            finished
+        });
+        if finished {
+            self.reload_searched_check_log(cx);
+        }
+        cx.notify();
+    }
+
     fn reload_checks(&mut self, cx: &mut Context<Self>) {
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
@@ -2478,6 +2579,11 @@ impl ReviewView {
                 Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
             }
         });
+    }
+
+    fn reload_searched_check_log(&mut self, cx: &mut Context<Self>) {
+        let searched = self.check_log.as_ref().and_then(|log| log.searched().map(str::to_owned));
+        self.reload_check_log(searched, cx);
     }
 
     fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
@@ -2534,59 +2640,20 @@ impl ReviewView {
     }
 
     fn schedule_check_log_tick(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
+        let doublings = self.check_log_ticks.min(theme::CHECK_LOG_BACKOFF_MAX_DOUBLINGS);
+        let delay = theme::CHECK_LOG_REFRESH_INTERVAL * 2u32.pow(doublings);
+        self.check_log_ticks = self.check_log_ticks.saturating_add(1);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(theme::CHECK_LOG_REFRESH_INTERVAL).await;
+            cx.background_executor().timer(delay).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let target = view.update(cx, |view, cx| {
+            view.update(cx, |view, cx| {
                 let live = view.check_log_generation == generation
                     && view.check_log.as_ref().is_some_and(CheckLog::running);
-                live.then(|| {
-                    let shown = view.model.side_tab() == ReviewSideTab::Checks;
-                    let repository =
-                        shown.then(|| view.repository(copy::REVIEW_LOAD_FAILED, cx)).flatten();
-                    repository.map(|repository| {
-                        view.runtime.provider_review_status(repository, view.model.target().number)
-                    })
-                })
-            });
-            let loading = match target {
-                None => return,
-                Some(loading) => loading,
-            };
-            let detail = match loading {
-                Some(loading) => Some(
-                    track(&jobs, &messages, copy::JOB_LOADING_REVIEW_STATUS, loading, cx).await,
-                ),
-                None => None,
-            };
-            view.update(cx, |view, cx| {
-                if view.check_log_generation != generation {
-                    return;
+                if live {
+                    view.reload_searched_check_log(cx);
                 }
-                match detail {
-                    Some(Ok(status)) => {
-                        view.apply_checks(&status, cx);
-                        let running = view
-                            .check_log
-                            .as_ref()
-                            .is_some_and(|log| view.model.check_running(log.job_id()));
-                        if let Some(log) = view.check_log.as_mut() {
-                            log.set_running(running);
-                        }
-                    }
-                    Some(Err(error)) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
-                    None => {
-                        view.schedule_check_log_tick(generation, cx);
-                        return;
-                    }
-                }
-                let searched =
-                    view.check_log.as_ref().and_then(|log| log.searched().map(str::to_owned));
-                view.reload_check_log(searched, cx);
             });
         })
         .detach();

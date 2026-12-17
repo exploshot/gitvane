@@ -99,8 +99,8 @@ use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
-    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
+    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
+    ProviderIssuePage, ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
     ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus, ProviderReviewSubmit,
 };
@@ -1642,6 +1642,16 @@ impl RepositoryRuntime {
         &self,
         key: PullRequestSnapshotKey,
     ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            providers?.environment.store().read_pull_request_snapshot_bodies(key).await
+        })
+    }
+
+    pub fn review_snapshot_checks(
+        &self,
+        key: PullRequestSnapshotKey,
+    ) -> RuntimeFuture<Vec<ProviderCheck>> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             providers?.environment.store().read_pull_request_snapshot_bodies(key).await

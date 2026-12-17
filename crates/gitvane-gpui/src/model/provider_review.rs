@@ -1342,11 +1342,28 @@ impl ProviderReviewModel {
     }
 
     pub fn refresh_checks(&mut self, status: &ProviderReviewStatus) {
-        let CheckRows { rows, runs } =
-            check_rows(status.checks.items.iter().chain(&status.statuses.items), &status.head_oid);
+        self.checks_coverage = checks_coverage(status);
+        self.apply_check_items(
+            status.checks.items.iter().chain(&status.statuses.items),
+            &status.head_oid,
+        );
+    }
+
+    pub fn refresh_snapshot_checks(&mut self, checks: &[ProviderCheck]) {
+        let Some(head_oid) = self.request.as_ref().map(|request| request.head_oid.clone()) else {
+            return;
+        };
+        self.apply_check_items(checks.iter(), &head_oid);
+    }
+
+    fn apply_check_items<'a>(
+        &mut self,
+        checks: impl Iterator<Item = &'a ProviderCheck>,
+        head_oid: &str,
+    ) {
+        let CheckRows { rows, runs } = check_rows(checks, head_oid);
         self.checks = rows;
         self.check_runs = runs;
-        self.checks_coverage = checks_coverage(status);
         self.row = self.build_pull_request_row();
         let surviving = self
             .confirming_rerun

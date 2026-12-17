@@ -26,7 +26,7 @@ use shared_types::{
 };
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 use workspace_runtime::review_inventory::{
-    ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
+    ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot, fetch_review_commits,
     select_review_inventory,
 };
 use workspace_runtime::review_precompute::ReviewPrecomputeCancellation;
@@ -885,6 +885,43 @@ async fn probe_linked_head(
     .map_err(|_| interrupted())?
 }
 
+async fn fetch_linked_head(
+    admission: RepositoryAdmission,
+    scope: Arc<RepositoryScope>,
+    connection: &Connection,
+    target: &ReviewTarget,
+    head_oid: String,
+) -> Result<(), Error> {
+    let identity =
+        managed_review_identity(&connection.adapter, &target.account, &target.repository)?;
+    let login = target.account.login.as_deref().ok_or(Error::ReviewRepository {
+        reason: ReviewRepositoryRejection::CredentialUnavailable,
+    })?;
+    let credentials = connection.adapter.review_repository_credentials(&identity, login).await?;
+    let number = u64::try_from(target.pull_request.number)
+        .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
+    let source_ref = providers::review_capture::change_request_head_ref(
+        connection.adapter.scope().instance().kind(),
+        number,
+    );
+    let remote_url = identity.remote().url().to_owned();
+    tokio::task::spawn_blocking(move || {
+        scope.validate_repository_admission(&admission)?;
+        admission.with_binding(|| {
+            let path = admission
+                .canonical()
+                .to_str()
+                .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
+            let outcome =
+                fetch_review_commits(path, &remote_url, &source_ref, &commit_oids, &credentials)?;
+            scope.validate_repository_admission(&admission)?;
+            Ok(outcome)
+        })
+    })
+    .await
+    .map_err(|_| interrupted())?
+}
+
 pub async fn start_review_analysis(
     review: WorkspaceReview,
     app_data_dir: PathBuf,
@@ -929,18 +966,35 @@ pub async fn start_review_analysis(
             if current.id != initial_target.pull_request.remote_pull_request_id {
                 return Err(rejected(ReviewCaptureRejection::ChangeRequestMismatch));
             }
-            match probe_linked_head(
+            let mut commit_oids = vec![current.head_oid.clone()];
+            commit_oids.extend(
+                initial_target.pull_request.base_oid.as_ref().map(|oid| oid.as_str().to_owned()),
+            );
+            let outcome = fetch_linked_head(
                 admission.clone(),
                 Arc::clone(&repository_scope),
-                current.head_oid,
+                &connection,
+                &initial_target,
+                commit_oids,
             )
-            .await?
-            {
-                LinkedHeadProbe::Present => true,
-                LinkedHeadProbe::Missing => false,
-                LinkedHeadProbe::Unavailable(error) => {
-                    eprintln!("linked repository unavailable for review capture: {error}");
-                    false
+            .await?;
+            match outcome {
+                ReviewCommitFetchOutcome::NoMatchingRemote => false,
+                ReviewCommitFetchOutcome::AlreadyPresent | ReviewCommitFetchOutcome::Fetched => {
+                    match probe_linked_head(
+                        admission.clone(),
+                        Arc::clone(&repository_scope),
+                        current.head_oid,
+                    )
+                    .await?
+                    {
+                        LinkedHeadProbe::Present => true,
+                        LinkedHeadProbe::Missing => false,
+                        LinkedHeadProbe::Unavailable(error) => {
+                            eprintln!("linked repository unavailable for review capture: {error}");
+                            false
+                        }
+                    }
                 }
             }
         }

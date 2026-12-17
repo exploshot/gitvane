@@ -7,7 +7,7 @@ use git_engine::{
 use git2::{IndexAddOption, Repository, Signature};
 use shared_errors::{Error, ReviewCaptureRejection};
 use workspace_runtime::review_inventory::{
-    ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
+    ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot, fetch_review_commits,
     select_review_inventory,
 };
 
@@ -191,6 +191,52 @@ fn missing_linked_head_can_be_fetched_before_local_inventory_selection() {
     assert!(outstanding.is_empty());
     assert_eq!(
         select_review_inventory(&fence, Some(path)).expect("complete local inventory"),
+        ReviewInventorySelection::Local
+    );
+}
+
+#[test]
+fn review_start_fetches_a_remote_only_head_then_diffs_locally() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let source_path = directory.path().join("source");
+    let linked_path = directory.path().join("linked");
+    let source = Repository::init(&source_path).expect("source repository");
+    fs::write(source_path.join("file.txt"), "before\n").expect("base file");
+    let base = commit(&source, "base");
+    let linked = Repository::clone(source_path.to_str().expect("source path"), &linked_path)
+        .expect("linked repository");
+    fs::write(source_path.join("file.txt"), "after\n").expect("head file");
+    let head = commit(&source, "head");
+    let source_ref = source.head().expect("source head").name().expect("source ref").to_owned();
+    let path = linked.workdir().expect("linked workdir").to_str().expect("linked path");
+    let snapshot = ReviewInventorySnapshot {
+        repository_id: "42".to_owned(),
+        target_ref: source_ref.clone(),
+        target_tip: base.clone(),
+        head_oid: head.clone(),
+    };
+    let fence = ReviewInventoryFence {
+        base_oid: base.clone(),
+        before: snapshot.clone(),
+        after: snapshot,
+        provider_complete: true,
+    };
+    assert_eq!(
+        select_review_inventory(&fence, Some(path)).expect("provider before fetch"),
+        ReviewInventorySelection::Provider
+    );
+    let outcome = fetch_review_commits(
+        path,
+        source_path.to_str().expect("source path"),
+        &source_ref,
+        &[base.clone(), head.clone()],
+        &DenyCredentials,
+    )
+    .expect("fetch remote-only head");
+    assert_eq!(outcome, ReviewCommitFetchOutcome::Fetched);
+    assert!(missing_review_commits(path, &[head]).expect("probe").is_empty());
+    assert_eq!(
+        select_review_inventory(&fence, Some(path)).expect("local inventory"),
         ReviewInventorySelection::Local
     );
 }

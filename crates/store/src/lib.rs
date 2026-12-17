@@ -39,6 +39,10 @@ mod authorized_repository;
 mod branch_health_cache;
 mod issue_cache_store;
 pub use issue_cache_store::Reconciliation;
+mod account_email_logins_cache;
+pub use account_email_logins_cache::{
+    CachedEmailLogins, get_account_email_logins, put_account_email_logins,
+};
 mod registry_release_cache;
 pub use branch_health_cache::{get_branch_health_cache, put_branch_health_cache};
 pub use registry_release_cache::{get_registry_release_cache, put_registry_release_cache};

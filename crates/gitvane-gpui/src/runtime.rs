@@ -12,6 +12,9 @@ use crate::instrumentation::{
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
 use git_engine::GitEnvironmentPolicy;
+use gitvane_core::account_email_logins::{
+    CachedAccountEmails, cached_account_emails, refresh_account_emails,
+};
 use gitvane_core::cli_provider::CreatedPullRequest;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
@@ -1413,6 +1416,24 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn cached_account_emails(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<CachedAccountEmails>> {
+        let providers = self.providers.clone();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let Some(cache) = providers.as_ref().map(|providers| Arc::clone(&providers.cache))
+            else {
+                return Ok(None);
+            };
+            let Some((repository, _)) = linked_connection(&session, providers, path).await? else {
+                return Ok(None);
+            };
+            cached_account_emails(cache, &repository).await
+        })
+    }
+
     pub fn linked_account_emails(
         &self,
         path: PathBuf,
@@ -1420,13 +1441,19 @@ impl RepositoryRuntime {
         let providers = self.providers.clone();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            let Some(cache) = providers.as_ref().map(|providers| Arc::clone(&providers.cache))
+            else {
+                return Ok(None);
+            };
             let Some((repository, connection)) =
                 linked_connection(&session, providers, path).await?
             else {
                 return Ok(None);
             };
             let identity = repository_identity(connection.adapter.scope(), &repository)?;
-            connection.adapter.github_email_logins(&identity).await.map(Some)
+            refresh_account_emails(cache, &repository, &connection.adapter, &identity)
+                .await
+                .map(Some)
         })
     }
 

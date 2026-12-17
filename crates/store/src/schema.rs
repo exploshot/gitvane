@@ -52,6 +52,9 @@ pub const ISSUE_FENCE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new
 pub const REGISTRY_RELEASE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("registry_release_cache_v1");
 
+pub const ACCOUNT_EMAIL_LOGINS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("account_email_logins_cache_v1");
+
 pub const OWNERSHIP_GAPS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("ownership_gaps_cache_v1");
 

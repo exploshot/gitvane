@@ -2506,13 +2506,7 @@ impl RepositoryView {
 
     fn toggle_whitespace(&mut self, cx: &mut Context<Self>) {
         self.diff.toggle_ignore_whitespace();
-        if self.range_files().is_some() {
-            if let Some(index) = self.compare_file {
-                self.select_compare_file(index, cx);
-            }
-        } else if let Some((path, _)) = self.revision_file() {
-            self.load_commit_file(path, cx);
-        }
+        self.reload_open_diff(cx);
         cx.notify();
     }
 
@@ -3158,7 +3152,11 @@ impl RepositoryView {
 
     fn scoped_working_diff(&self, side: WorkingGroup) -> RuntimeFuture<Vec<DiffFile>> {
         let file = self.shown().selected_path().map(str::to_owned);
-        self.scoped_diff(self.shown_path(), side.diff_target(), file)
+        let read = match diff_read(self.diff_scope, file) {
+            DiffRead::File(file) => DiffRead::Preferred(Some(file)),
+            other => other,
+        };
+        self.scoped_diff_read(self.shown_path(), side.diff_target(), read)
     }
 
     fn scoped_diff(
@@ -3167,16 +3165,39 @@ impl RepositoryView {
         target: DiffTarget,
         file: Option<String>,
     ) -> RuntimeFuture<Vec<DiffFile>> {
-        match diff_read(self.diff_scope, file) {
-            DiffRead::File(file) => {
-                self.runtime.file_diff(path, target, file, self.diff.ignore_whitespace())
-            }
-            DiffRead::Everything => self.runtime.working_diff(path, target),
+        self.scoped_diff_read(path, target, diff_read(self.diff_scope, file))
+    }
+
+    fn scoped_diff_read(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+        read: DiffRead,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
+        let ignore_whitespace = self.diff.ignore_whitespace() && !live;
+        self.runtime.scoped_diff(path, target, read, ignore_whitespace)
+    }
+
+    pub fn set_diff_scope(&mut self, scope: DiffScope, cx: &mut Context<Self>) {
+        if self.diff_scope != scope {
+            self.diff_scope = scope;
+            self.reload_open_diff(cx);
         }
     }
 
-    pub fn set_diff_scope(&mut self, scope: DiffScope) {
-        self.diff_scope = scope;
+    fn reload_open_diff(&mut self, cx: &mut Context<Self>) {
+        if self.range_files().is_some() {
+            if let Some(index) = self.compare_file {
+                self.select_compare_file(index, cx);
+            }
+        } else if self.diff.reloads_in_place() {
+            if let Some(side) = self.working_side {
+                self.refresh_working_diff(side, cx);
+            }
+        } else if let Some((path, _)) = self.revision_file() {
+            self.load_commit_file(path, cx);
+        }
     }
 
     fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {

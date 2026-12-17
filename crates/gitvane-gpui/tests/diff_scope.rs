@@ -13,5 +13,9 @@ fn default_settings_show_one_file_at_a_time_in_every_diff_view() {
 #[test]
 fn scrolling_scope_reads_every_file() {
     assert_eq!(diff_read(DiffScope::Scrolling, Some(FILE.to_owned())), DiffRead::Everything);
-    assert_eq!(diff_read(DiffScope::PerFile, None), DiffRead::Everything);
+}
+
+#[test]
+fn per_file_scope_without_selection_prefers_the_first_file() {
+    assert_eq!(diff_read(DiffScope::PerFile, None), DiffRead::Preferred(None));
 }

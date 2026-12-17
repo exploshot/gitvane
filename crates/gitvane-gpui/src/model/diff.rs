@@ -97,13 +97,15 @@ pub enum DiffMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffRead {
     File(String),
+    Preferred(Option<String>),
     Everything,
 }
 
 pub fn diff_read(scope: DiffScope, file: Option<String>) -> DiffRead {
     match (scope, file) {
         (DiffScope::PerFile, Some(file)) => DiffRead::File(file),
-        (DiffScope::PerFile, None) | (DiffScope::Scrolling, _) => DiffRead::Everything,
+        (DiffScope::PerFile, None) => DiffRead::Preferred(None),
+        (DiffScope::Scrolling, _) => DiffRead::Everything,
     }
 }
 

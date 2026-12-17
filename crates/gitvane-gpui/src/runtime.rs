@@ -183,7 +183,7 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    AccountViews, ConversationComment, FlowDecision, InspectionRequest, Listing,
+    AccountViews, ConversationComment, DiffRead, FlowDecision, InspectionRequest, Listing,
     LocalPullRequestDraft, MarkChange, PageRequest, PreviewRuntimeState, PreviewTarget,
     ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
     RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
@@ -209,6 +209,7 @@ mod team_document;
 const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
+const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a new path";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
@@ -598,6 +599,18 @@ fn lease_host_error(error: HostDispatchError) -> Error {
         HostDispatchError::Unavailable(error) => error,
         HostDispatchError::Failure(failure) => Error::Validation { reason: failure.message },
     }
+}
+
+async fn diff_of_file(
+    session: &DashboardSession,
+    path: PathBuf,
+    target: DiffTarget,
+    file: String,
+    ignore_whitespace: bool,
+) -> Result<DiffFile> {
+    let read = ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
+    let files = session.load(path, read).await?.into_diff_path()?;
+    git_engine::select_diff_file(files, &file)
 }
 
 async fn with_configured_refspecs(
@@ -3061,9 +3074,55 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let read = ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
-            let files = session.load(path, read).await?.into_diff_path()?;
-            Ok(vec![git_engine::select_diff_file(files, &file)?])
+            Ok(vec![diff_of_file(&session, path, target, file, ignore_whitespace).await?])
+        })
+    }
+
+    pub fn scoped_diff(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+        read: DiffRead,
+        ignore_whitespace: bool,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            let preferred = match read {
+                DiffRead::File(file) => {
+                    let file = diff_of_file(&session, path, target, file, ignore_whitespace);
+                    return Ok(vec![file.await?]);
+                }
+                DiffRead::Everything if !ignore_whitespace => {
+                    return session.load(path, ReadOperation::Diff { target }).await?.into_diff();
+                }
+                DiffRead::Everything => None,
+                DiffRead::Preferred(file) => Some(file),
+            };
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let mut summaries = session.load(path.clone(), read).await?.into_diff_files()?;
+            if let Some(preferred) = preferred {
+                let named = preferred.as_deref().and_then(|wanted| {
+                    summaries.iter().find(|summary| {
+                        summary.old_path.as_deref() == Some(wanted)
+                            || summary.new_path.as_deref() == Some(wanted)
+                    })
+                });
+                let chosen: Vec<_> =
+                    named.or_else(|| summaries.first()).cloned().into_iter().collect();
+                summaries = chosen;
+            }
+            let mut files = Vec::with_capacity(summaries.len());
+            for summary in summaries {
+                let file = summary
+                    .new_path
+                    .or(summary.old_path)
+                    .ok_or_else(|| Error::Diff { detail: DIFF_SUMMARY_WITHOUT_PATH.to_owned() })?;
+                files.push(
+                    diff_of_file(&session, path.clone(), target.clone(), file, ignore_whitespace)
+                        .await?,
+                );
+            }
+            Ok(files)
         })
     }
 

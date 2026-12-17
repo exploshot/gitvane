@@ -719,7 +719,7 @@ impl AppShell {
                 self.footer.update(cx, |_, cx| cx.notify());
                 for view in self.tabs.tabs().iter().filter_map(OpenRepository::view) {
                     view.update(cx, |view, cx| {
-                        view.set_diff_scope(settings.diff_scope);
+                        view.set_diff_scope(settings.diff_scope, cx);
                         view.refresh_graph_hover();
                         cx.notify()
                     })
@@ -2023,7 +2023,7 @@ impl AppShell {
             view.update(cx, |view, cx| view.attach_managed(backend, cx));
         }
         if let Some(scope) = self.stored_diff_scope(cx) {
-            view.update(cx, |view, _| view.set_diff_scope(scope));
+            view.update(cx, |view, cx| view.set_diff_scope(scope, cx));
         }
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             view.update(cx, |view, cx| view.attach_saved_views(panel, cx));

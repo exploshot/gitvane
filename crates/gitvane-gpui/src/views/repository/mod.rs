@@ -435,6 +435,7 @@ pub struct RepositoryView {
     submodule_modal: modal_focus::ModalFocus,
     revision_browser: revision_browser::RevisionBrowserState,
     workers: workers::WorkersState,
+    account_emails_failure_reported: bool,
     _watching: Option<Task<()>>,
 }
 
@@ -642,6 +643,7 @@ impl RepositoryView {
             submodule_modal: modal_focus::ModalFocus::new(cx),
             revision_browser: revision_browser::RevisionBrowserState::new(cx),
             workers: workers::WorkersState::new(),
+            account_emails_failure_reported: false,
             _watching: None,
         };
         cx.observe(&cx.entity(), |this, _, cx| {

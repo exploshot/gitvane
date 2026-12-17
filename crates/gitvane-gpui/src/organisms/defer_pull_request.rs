@@ -15,7 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::{DEFER_PRESET_MINUTES, DeferAction, DeferPrompt, format_defer_minutes};
 use crate::molecules::labeled_input;
-use crate::theme::{self, ThemeStyle};
+use crate::theme;
 
 pub fn defer_pull_request_modal(
     prompt: &DeferPrompt,

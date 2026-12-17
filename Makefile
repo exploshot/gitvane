@@ -83,6 +83,7 @@ override GATE_LOG := .gate.log
 override GATE_SHA := .gate.sha
 override GATE_FAST_LOG := .gate.fast.log
 override GATE_FAST_SHA := .gate.fast.sha
+override GATE_VERIFY_FAST_LOG = $(if $(LANE_PACKAGE),.gate.lane.$(LANE_PACKAGE).log,$(GATE_FAST_LOG))
 TE_GATE_LOCK_WAIT ?= 0
 export TE_GATE_LOCK_WAIT
 override GATE_CARGO_JOBS := $(call read-dagger-var,GATE_CARGO_JOBS)
@@ -138,7 +139,7 @@ else ifeq ($(GATE_WRAP),1)
 .PHONY: $(MAKECMDGOALS) gate-wrapped
 $(MAKECMDGOALS): gate-wrapped
 gate-wrapped:
-	@python3 $(GATE_SCRIPT) locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$${TE_GATE_LOCK_WAIT}" --goal "$(MAKECMDGOALS)" --log "$(if $(filter verify-fast,$(MAKECMDGOALS)),$(GATE_FAST_LOG),$(GATE_LOG))" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
+	@python3 $(GATE_SCRIPT) locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$${TE_GATE_LOCK_WAIT}" --goal "$(MAKECMDGOALS)" --log "$(if $(filter verify-fast,$(MAKECMDGOALS)),$(GATE_VERIFY_FAST_LOG),$(GATE_LOG))" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
 else
 .PHONY: fmt lint test verify-fast verify generate-cargo-lockfile generate-license-notices lint-musl
 
@@ -399,7 +400,7 @@ verify-fast:
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'verify-fast: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
-	$(GATE_PRECOMMAND) rm -f "$(GATE_FAST_LOG)" "$(GATE_FAST_SHA)"; \
+	$(GATE_PRECOMMAND) rm -f "$(GATE_VERIFY_FAST_LOG)" $(if $(LANE_PACKAGE),,"$(GATE_FAST_SHA)"); \
 	status=$$(python3 tools/ci/gate.py precommand --label git-status --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git status --porcelain --untracked-files=all); \
 	if [ -z "$$status" ]; then \
 		list=$$($(GATE_PRECOMMAND) mktemp); trap '$(GATE_PRECOMMAND) rm -f "$$list"' EXIT; \
@@ -407,7 +408,7 @@ verify-fast:
 			&& python3 tools/ci/gate.py precommand --label changed-paths --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git diff --name-only --no-renames "$$base" > "$$list" \
 			|| : > "$$list"; \
 		set -- "$$@" "--changed-paths=$$list"; \
-		python3 tools/ci/gate.py verify --fast --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_FAST_LOG)" --stamp "$(GATE_FAST_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_LANE_ARGS) "$$@"; \
+		python3 tools/ci/gate.py verify --fast --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_VERIFY_FAST_LOG)" --stamp "$(GATE_FAST_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_LANE_ARGS) "$$@"; \
 	else \
 		python3 tools/ci/gate.py run --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_LANE_ARGS) "$$@"; \
 	fi

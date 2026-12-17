@@ -105,6 +105,8 @@ SECONDS_PER_MINUTE = 60
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=', '--verify-minutes=')
 LANE_PACKAGE_OPTION, LANE_TESTS_OPTION = VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
 LANE_STAMP = '.gate.lane.{package}'
+LANE_LOG = '.gate.lane.{package}.log'
+LANE_PACKAGE_ENVIRONMENT = 'LANE_PACKAGE'
 LANE_PACKAGE_NAME = re.compile(r'[A-Za-z0-9_-]+')
 LANE_TARGET_SEPARATOR = re.compile(r'[\s,]+')
 CHANGED_PATHS_OPTION = '--changed-paths='
@@ -328,14 +330,26 @@ def lease_job_id(goal):
     return f'desk-{os.getpid()}-{LEASE_UNSAFE_JOB_CHARACTERS.sub("-", goal.lower()).strip("-")}'
 
 
+def lane_package_from_environment():
+    return os.environ.get(LANE_PACKAGE_ENVIRONMENT, '')
+
+
+def goal_log(goal):
+    package = lane_package_from_environment()
+    if goal == 'verify-fast' and package:
+        return LANE_LOG.format(package=package)
+    return FAST_GATE_LOG if goal == 'verify-fast' else '.gate.log'
+
+
 def invalidate_verification(goal, log, message):
     if goal in ('verify', 'verify-fast'):
-        Path(FAST_GATE_STAMP if goal == 'verify-fast' else '.gate.sha').unlink(missing_ok=True)
+        if not (goal == 'verify-fast' and lane_package_from_environment()):
+            Path(FAST_GATE_STAMP if goal == 'verify-fast' else '.gate.sha').unlink(missing_ok=True)
         verdict(log, RED, message)
 
 
 def lease_exec(args):
-    log = FAST_GATE_LOG if args.goal == 'verify-fast' else '.gate.log'
+    log = goal_log(args.goal)
     invalidate_verification(args.goal, log, 'Gate verification has not completed')
     try:
         url, token_file = lease_config()
@@ -1707,7 +1721,9 @@ def verify_revision(args, finish_preparation):
     stamp = Path(args.stamp)
     log = Path(args.log)
     raw = Path(args.raw)
-    stamp.unlink(missing_ok=True)
+    lane_gate = bool(lane_option(args.command, LANE_PACKAGE_OPTION))
+    if not lane_gate:
+        stamp.unlink(missing_ok=True)
     lane_path = None
     previous_lane = ''
     verdict(log, RED, f'Gate verification has not completed; inspect {raw}')
@@ -1720,7 +1736,8 @@ def verify_revision(args, finish_preparation):
             return 1
     try:
         fast = getattr(args, 'fast', False)
-        if fast and (stamp.name != FAST_GATE_STAMP or log.name != FAST_GATE_LOG):
+        expected_log = LANE_LOG.format(package=lane_option(args.command, LANE_PACKAGE_OPTION)) if lane_gate else FAST_GATE_LOG
+        if fast and (stamp.name != FAST_GATE_STAMP or log.name != expected_log):
             raise ValueError('fast verification requires fast evidence paths')
         canonical_verify_command(args.command, fast=fast)
         lane_path = lane_stamp_path(args)
@@ -1778,12 +1795,14 @@ def verify_revision(args, finish_preparation):
             raise ValueError('HEAD or working tree changed during verification')
         output = raw.read_bytes()
         log.write_bytes(f'{GREEN}\nfailing tests: none\n'.encode() + output)
-        stamp.write_text(revision + '\n')
+        if not lane_gate:
+            stamp.write_text(revision + '\n')
         if lane_path:
             lane_path.write_text(lane_stamp_body(args, revision, previous_lane))
         raw.unlink()
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
-        stamp.unlink(missing_ok=True)
+        if not lane_gate:
+            stamp.unlink(missing_ok=True)
         if lane_path:
             lane_path.unlink(missing_ok=True)
         verdict(log, RED, f'Verification evidence rejected ({error})')

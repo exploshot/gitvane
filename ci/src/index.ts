@@ -244,6 +244,7 @@ const E2E_FIXTURE_PACKAGE = 'git-engine'
 const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_TARGETS = ['python3', '/src/tools/ci/lane_targets.py']
+const LANE_ONLY_LANE_NAMES = [VERIFY_LANE_NAMES[0]] as const
 const VENDOR_PINS_SCRIPT = 'tools/ci/vendor_pins.py'
 const VENDOR_PINS_ARCHIVES = `${CARGO_REGISTRY_PATH}/vendor-pin-archives`
 const VENDOR_PINS_SOURCE = ['PINS.toml', 'gpui-*/**']
@@ -1401,13 +1402,26 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
   }
 
-  private laneGateSteps(clippied: Container, lane: LaneGate): Container {
-    return this.withStructuralHelper(this.rustTestContainer(clippied))
+  private async laneOnlyBody(source: Directory, capacity: EngineCapacity, runId: string, cargoJobs: number, reportAll: boolean, lane: LaneGate, timeoutMs: number): Promise<string> {
+    const sizing = sizeGate(capacity, cargoJobs, AUTO_SIZING, LANE_ONLY_LANE_NAMES, CARGO_LANE_NAMES)
+    const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
+    await this.rustToolchainContainer(source, sizing.cargoJobs)
+      .withExec([...LANE_TARGETS, lane.packageName, ...lane.testTargets])
+      .sync()
+    const rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
+      .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
+    const lanes = [{ name: LANE_ONLY_LANE_NAMES[0], run: () => this.laneGateSteps(rust, lane).stdout() }]
+    return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: lanes.length, reportAll, timeoutMs })}`
+  }
+
+  private laneGateSteps(base: Container, lane: LaneGate): Container {
+    return this.withStructuralHelper(this.rustTestContainer(base))
       .withExec(['python3', PACKAGE_TEST_RUNNER, lane.packageName, ...lane.testTargets, ...laneRootSkips(lane.packageName)])
   }
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
+    if (lane !== undefined) return this.laneOnlyBody(source, capacity, runId, cargoJobs, reportAll, lane, timeoutMs)
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
       : FAST_VERIFY_LANE_NAMES
@@ -1419,11 +1433,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
-    if (lane !== undefined) {
-      await this.rustToolchainContainer(source, sizing.cargoJobs)
-        .withExec([...LANE_TARGETS, lane.packageName, ...lane.testTargets])
-        .sync()
-    }
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
     if (!tests) rust = rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS)
@@ -1448,7 +1457,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
-      : lane === undefined ? rust : this.laneGateSteps(rust, lane)
+      : rust
     const runRust = async (): Promise<string> => {
       const preparedShards = rustTestShards
       const acceptance = acceptanceBase

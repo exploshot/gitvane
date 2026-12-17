@@ -4,7 +4,9 @@ use std::sync::Arc;
 use shared_types::{DiffFile, DiffSide};
 
 use crate::model::thread_anchor::{block_rows, estimated_rows};
-use crate::model::{DiffRow, ReviewThread, ThreadAnchor, ThreadDisplay, ThreadSlot, ThreadUi};
+use crate::model::{
+    DiffLayout, DiffRow, ReviewThread, ThreadAnchor, ThreadDisplay, ThreadSlot, ThreadUi,
+};
 use crate::theme;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -16,6 +18,28 @@ pub struct ThreadBlock {
     pub rows: usize,
     pub truncated: bool,
     pub view: ThreadDisplay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadColumn {
+    Full,
+    Old,
+    New,
+}
+
+impl ThreadBlock {
+    pub fn column(&self, layout: DiffLayout) -> ThreadColumn {
+        let slot = self.thread.anchor.as_ref().map(|anchor| &anchor.slot);
+        match (layout, slot) {
+            (DiffLayout::Split, Some(ThreadSlot::Line { side: DiffSide::Old, .. })) => {
+                ThreadColumn::Old
+            }
+            (DiffLayout::Split, Some(ThreadSlot::Line { side: DiffSide::New, .. })) => {
+                ThreadColumn::New
+            }
+            _ => ThreadColumn::Full,
+        }
+    }
 }
 
 pub type LineKey = (usize, bool, u32);

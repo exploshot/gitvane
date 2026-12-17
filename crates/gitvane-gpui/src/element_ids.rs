@@ -2053,6 +2053,7 @@ const THREAD_CONTROL_DISMISS_REVIEW: &str = "dismiss-review";
 const THREAD_CONTROL_CONFIRM: &str = "confirm";
 const THREAD_CONTROL_CANCEL: &str = "cancel";
 const THREAD_CONTROL_REACT: &str = "react-";
+const THREAD_CONTROL_ADD_REACTION: &str = "add-reaction";
 const THREAD_CONTROL_CLASSIFIER: &str = "classifier-";
 const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
 const DIFF_THREAD_FULL_PREFIX: &str = "diff-thread-full-";
@@ -2087,6 +2088,7 @@ pub enum ThreadControl {
     Confirm,
     Cancel,
     React(usize),
+    AddReaction,
     Classifier(usize),
 }
 
@@ -2105,6 +2107,7 @@ impl ThreadControl {
             Self::Confirm => THREAD_CONTROL_CONFIRM.to_owned(),
             Self::Cancel => THREAD_CONTROL_CANCEL.to_owned(),
             Self::React(slot) => format!("{THREAD_CONTROL_REACT}{slot}"),
+            Self::AddReaction => THREAD_CONTROL_ADD_REACTION.to_owned(),
             Self::Classifier(slot) => format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),
         }
     }

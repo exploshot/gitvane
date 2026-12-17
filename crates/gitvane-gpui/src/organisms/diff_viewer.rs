@@ -28,7 +28,7 @@ use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
     DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, FileStats,
     ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken, RangeGesture,
-    RowHeights,
+    RowHeights, ThreadColumn,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
@@ -246,6 +246,15 @@ fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
     )
 }
 
+fn thread_columns(column: ThreadColumn, content: Div) -> Div {
+    let half = || div().flex_1().min_w_0().h_full();
+    match column {
+        ThreadColumn::Full => content,
+        ThreadColumn::Old => div().flex().h_full().child(half().child(content)).child(half()),
+        ThreadColumn::New => div().flex().h_full().child(half()).child(half().child(content)),
+    }
+}
+
 fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement {
     let Some(anchor) = view.anchor else {
         return body.into_any_element();
@@ -409,8 +418,8 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             div().px(px(theme::SPACE_16_PX)).child(muted_text(copy::DIFF_BINARY)).into_any_element()
         }
         DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
-            block_slice(*slice, block.rows, inline_thread(block, props.on_thread))
-                .into_any_element()
+            let content = block_slice(*slice, block.rows, inline_thread(block, props.on_thread));
+            thread_columns(block.column(model.layout()), content).into_any_element()
         }
         DiffRow::Thread { .. } => div().into_any_element(),
         DiffRow::Composer { slice } if *slice == 0 || leads_window => match props.composer {

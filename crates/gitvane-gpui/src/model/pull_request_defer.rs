@@ -11,7 +11,7 @@ pub const DEFER_PRESET_MINUTES: [u64; 5] = [60, 240, 1_440, 4_320, 10_080];
 pub const DEFAULT_DEFER_MINUTES: u64 = 1_440;
 const DURATION_UNITS: [(char, u64); 4] = [('w', 10_080), ('d', 1_440), ('h', 60), ('m', 1)];
 const MINUTE_UNIT: (char, u64) = ('m', 1);
-const MILLIS_PER_MINUTE: i64 = 60_000;
+const MILLIS_PER_MINUTE: u64 = 60_000;
 const MILLIS_PER_SECOND: i64 = 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub fn remaining_minutes(deferral: &PullRequestDeferral, now_ms: i64) -> Option<
     u64::try_from(deferral.until_ms - now_ms)
         .ok()
         .filter(|millis| *millis > 0)
-        .map(|millis| millis.div_ceil(MILLIS_PER_MINUTE as u64))
+        .map(|millis| millis.div_ceil(MILLIS_PER_MINUTE))
 }
 
 pub fn unix_millis(seconds: i64) -> i64 {

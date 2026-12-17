@@ -7,7 +7,6 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
 use gitvane_core::provider_commands::ReferenceUrls;
-use gitvane_core::pull_request_deferrals::is_deferred;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{
     BACKGROUND_RESERVE_CODE, ErrorClass, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
@@ -1009,9 +1008,8 @@ impl PullRequestCardState {
             let mut deferred = 0;
             for group in &mut view.groups {
                 group.rows.retain_mut(|row| {
-                    let Some(remaining) = deferrals
-                        .get(&row.key)
-                        .and_then(|found| remaining_minutes(found, now_ms))
+                    let Some(remaining) =
+                        deferrals.get(&row.key).and_then(|found| remaining_minutes(found, now_ms))
                     else {
                         return true;
                     };

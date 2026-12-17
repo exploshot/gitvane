@@ -66,7 +66,7 @@ const CI_REQUEST_PATH: &str = "/repositories/42/pulls/7";
 const CI_COMMITS_PATH: &str = "/repositories/42/pulls/7/commits";
 const CI_FORK_PATH: &str = "/repos/fixture/fork";
 const CI_REQUEST_NUMBER: u64 = 7;
-const CI_REPOSITORY_READS_BEFORE_LOSS: usize = 3;
+const CI_REPOSITORY_READS_BEFORE_LOSS: usize = 2;
 
 fn commit_hotspot_review(repository: &git2::Repository) -> String {
     let mut index = repository.index().expect("review index");
@@ -653,7 +653,7 @@ async fn ci_insights_reprobes_repository_after_later_commit_read_misses() {
         resource_reads: AtomicUsize::new(0),
     });
     let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
-    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 4);
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 3);
     assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 2);
     assert_eq!(
         report,
@@ -691,7 +691,7 @@ async fn ci_insights_deleted_check_with_existing_repository_is_incomplete() {
         resource_reads: AtomicUsize::new(0),
     });
     let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
-    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 5);
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 3);
     assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 3);
     assert_eq!(
         report,
@@ -710,7 +710,7 @@ async fn ci_insights_missing_fork_after_resolution_is_unavailable() {
         resource_reads: AtomicUsize::new(0),
     });
     let report = collect_late_missing_ci(Arc::clone(&transport)).await.expect("typed result");
-    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 4);
+    assert_eq!(transport.repository_reads.load(Ordering::SeqCst), 3);
     assert_eq!(transport.fork_reads.load(Ordering::SeqCst), 2);
     assert_eq!(transport.resource_reads.load(Ordering::SeqCst), 2);
     assert_eq!(

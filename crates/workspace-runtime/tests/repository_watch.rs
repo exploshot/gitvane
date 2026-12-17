@@ -1241,3 +1241,16 @@ fn local_watcher_stays_quiet_for_ignored_and_gate_log_writes() {
     assert!(event.error.is_none());
     service.shutdown().unwrap();
 }
+
+// GIT-74: a sustained write burst must not flush faster than the emit gap.
+#[test]
+fn emit_gap_remaining_holds_back_a_second_flush_until_the_gap_has_passed() {
+    use workspace_runtime::repository_watch::emit_gap_remaining;
+    let gap = Duration::from_millis(250);
+    assert_eq!(emit_gap_remaining(None, gap), None);
+    assert_eq!(
+        emit_gap_remaining(Some(Duration::from_millis(100)), gap),
+        Some(Duration::from_millis(150))
+    );
+    assert_eq!(emit_gap_remaining(Some(gap), gap), None);
+}

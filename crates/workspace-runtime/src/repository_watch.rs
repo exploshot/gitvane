@@ -31,6 +31,8 @@ const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(100);
 const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
 // see NGG-242/NGG-268
 const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);
+// see GIT-74
+const LOCAL_MIN_EMIT_GAP: Duration = Duration::from_millis(250);
 const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(5);
 const REPOSITORY_AVAILABILITY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -54,13 +56,20 @@ impl WatchProfile {
 pub(crate) struct CoalescePolicy {
     pub(crate) settle: Duration,
     pub(crate) max_window: Duration,
+    pub(crate) min_emit_gap: Duration,
 }
 
 impl CoalescePolicy {
-    pub(crate) const LOCAL: Self =
-        Self { settle: LOCAL_SETTLE_INTERVAL, max_window: LOCAL_MAX_COALESCE_WINDOW };
-    const REMOTE: Self =
-        Self { settle: REMOTE_SETTLE_INTERVAL, max_window: REMOTE_MAX_COALESCE_WINDOW };
+    pub(crate) const LOCAL: Self = Self {
+        settle: LOCAL_SETTLE_INTERVAL,
+        max_window: LOCAL_MAX_COALESCE_WINDOW,
+        min_emit_gap: LOCAL_MIN_EMIT_GAP,
+    };
+    const REMOTE: Self = Self {
+        settle: REMOTE_SETTLE_INTERVAL,
+        max_window: REMOTE_MAX_COALESCE_WINDOW,
+        min_emit_gap: Duration::ZERO,
+    };
 }
 
 // see NGG-242
@@ -74,6 +83,15 @@ pub fn next_wait_or_flush(
     }
     Some(settle.min(max_window - elapsed_since_first))
 }
+// see GIT-74
+pub fn emit_gap_remaining(
+    since_last_emit: Option<Duration>,
+    min_gap: Duration,
+) -> Option<Duration> {
+    let remaining = min_gap.checked_sub(since_last_emit?)?;
+    (!remaining.is_zero()).then_some(remaining)
+}
+
 pub const REPOSITORY_INVALIDATED_EVENT: &str = "repository-invalidated";
 const MAX_OWNER_ID_LENGTH: usize = 128;
 const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = *b"-_";
@@ -1102,6 +1120,7 @@ fn run_events(
     mut worker: RecoveryWorker,
 ) -> Result<(), Error> {
     let mut availability_checked = std::time::Instant::now();
+    let mut last_emit: Option<std::time::Instant> = None;
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -1149,6 +1168,19 @@ fn run_events(
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                     }
                 }
+                while let Some(wait) = emit_gap_remaining(
+                    last_emit.map(|emitted| emitted.elapsed()),
+                    worker.policy.min_emit_gap,
+                ) {
+                    if stop.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    match receiver.recv_timeout(wait) {
+                        Ok(()) => {}
+                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                    }
+                }
                 if stop.load(Ordering::Acquire) {
                     return Ok(());
                 }
@@ -1182,6 +1214,7 @@ fn run_events(
                     repository_unavailable(&mut event)?;
                 }
                 emit(event.clone())?;
+                last_emit = Some(std::time::Instant::now());
                 if terminal {
                     stop.store(true, Ordering::Release);
                     return Ok(());

@@ -5,10 +5,7 @@ use git_engine::{
     fetch_missing_review_commits, list_remotes, missing_review_commits, review_commit_pair_present,
 };
 use shared_errors::{Error, Result, ReviewCaptureRejection, ReviewRepositoryRejection};
-use shared_types::{DiffFileStatus, validate_oid, validate_repository_path};
-
-const REMOTE_URL_PATH_SEPARATOR: char = '/';
-const REMOTE_URL_GIT_SUFFIX: &str = ".git";
+use shared_types::{DiffFileStatus, RemoteRepositoryKey, validate_oid, validate_repository_path};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewInventorySnapshot {
@@ -137,15 +134,23 @@ fn probe_local_files(path: &str, base_oid: &str, head_oid: &str) -> Result<()> {
     local_files_from_inventory(inventory).map(drop)
 }
 
-fn canonical_remote_url(url: &str) -> &str {
-    url.trim_end_matches(REMOTE_URL_PATH_SEPARATOR).trim_end_matches(REMOTE_URL_GIT_SUFFIX)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewCommitFetchOutcome {
     AlreadyPresent,
     Fetched,
     NoMatchingRemote,
+}
+
+fn matching_remote_name(path: &str, remote_url: &str) -> Result<Option<String>> {
+    let Ok(expected) = RemoteRepositoryKey::parse(remote_url) else {
+        return Ok(None);
+    };
+    Ok(list_remotes(path)?
+        .into_iter()
+        .find(|remote| {
+            RemoteRepositoryKey::parse(&remote.sanitized_url).ok().as_ref() == Some(&expected)
+        })
+        .map(|remote| remote.name))
 }
 
 pub fn fetch_review_commits(
@@ -158,18 +163,25 @@ pub fn fetch_review_commits(
     if missing_review_commits(path, commit_oids)?.is_empty() {
         return Ok(ReviewCommitFetchOutcome::AlreadyPresent);
     }
-    let expected = canonical_remote_url(remote_url);
-    let Some(remote_name) = list_remotes(path)?
-        .into_iter()
-        .find(|remote| canonical_remote_url(&remote.sanitized_url) == expected)
-        .map(|remote| remote.name)
-    else {
-        return Ok(ReviewCommitFetchOutcome::NoMatchingRemote);
-    };
+    match matching_remote_name(path, remote_url)? {
+        Some(remote_name) => {
+            fetch_review_commits_from(path, &remote_name, source_ref, commit_oids, credentials)
+        }
+        None => Ok(ReviewCommitFetchOutcome::NoMatchingRemote),
+    }
+}
+
+pub fn fetch_review_commits_from(
+    path: &str,
+    remote_name: &str,
+    source_ref: &str,
+    commit_oids: &[String],
+    credentials: &dyn CredentialSource,
+) -> Result<ReviewCommitFetchOutcome> {
     let outstanding = fetch_missing_review_commits(
         path,
         &ReviewCommitFetch {
-            remote_name,
+            remote_name: remote_name.to_owned(),
             source_ref: source_ref.to_owned(),
             commit_oids: commit_oids.to_vec(),
         },

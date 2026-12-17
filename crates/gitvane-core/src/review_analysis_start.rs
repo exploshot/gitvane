@@ -26,8 +26,8 @@ use shared_types::{
 };
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 use workspace_runtime::review_inventory::{
-    ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot, fetch_review_commits,
-    select_review_inventory,
+    ReviewCommitFetchOutcome, ReviewInventoryFence, ReviewInventorySelection,
+    ReviewInventorySnapshot, fetch_review_commits, select_review_inventory,
 };
 use workspace_runtime::review_precompute::ReviewPrecomputeCancellation;
 
@@ -890,8 +890,8 @@ async fn fetch_linked_head(
     scope: Arc<RepositoryScope>,
     connection: &Connection,
     target: &ReviewTarget,
-    head_oid: String,
-) -> Result<(), Error> {
+    commit_oids: Vec<String>,
+) -> Result<ReviewCommitFetchOutcome, Error> {
     let identity =
         managed_review_identity(&connection.adapter, &target.account, &target.repository)?;
     let login = target.account.login.as_deref().ok_or(Error::ReviewRepository {

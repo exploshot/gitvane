@@ -7,10 +7,11 @@ use git_engine::{
 use git2::{IndexAddOption, Repository, Signature};
 use shared_errors::{Error, ReviewCaptureRejection};
 use workspace_runtime::review_inventory::{
-    ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot, fetch_review_commits,
-    select_review_inventory,
+    ReviewCommitFetchOutcome, ReviewInventoryFence, ReviewInventorySelection,
+    ReviewInventorySnapshot, fetch_review_commits_from, select_review_inventory,
 };
 
+const CHANGE_REQUEST_HEAD_REF: &str = "refs/pull/7/head";
 const INVENTORY_FILE_COUNT: usize = 3_145;
 
 struct DenyCredentials;
@@ -207,7 +208,15 @@ fn review_start_fetches_a_remote_only_head_then_diffs_locally() {
         .expect("linked repository");
     fs::write(source_path.join("file.txt"), "after\n").expect("head file");
     let head = commit(&source, "head");
-    let source_ref = source.head().expect("source head").name().expect("source ref").to_owned();
+    let source_ref = CHANGE_REQUEST_HEAD_REF.to_owned();
+    source
+        .reference(
+            &source_ref,
+            git2::Oid::from_str(&head).expect("head oid"),
+            true,
+            "change request head",
+        )
+        .expect("change request head ref");
     let path = linked.workdir().expect("linked workdir").to_str().expect("linked path");
     let snapshot = ReviewInventorySnapshot {
         repository_id: "42".to_owned(),
@@ -225,9 +234,9 @@ fn review_start_fetches_a_remote_only_head_then_diffs_locally() {
         select_review_inventory(&fence, Some(path)).expect("provider before fetch"),
         ReviewInventorySelection::Provider
     );
-    let outcome = fetch_review_commits(
+    let outcome = fetch_review_commits_from(
         path,
-        source_path.to_str().expect("source path"),
+        "origin",
         &source_ref,
         &[base.clone(), head.clone()],
         &DenyCredentials,

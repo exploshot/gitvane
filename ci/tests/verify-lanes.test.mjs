@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, RUST_LANE, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
@@ -348,4 +348,12 @@ test('the verification budget defaults to 30 minutes and rejects minutes outside
   for (const minutes of [0, -2, 1.5, Number.NaN, MAX_VERIFY_MINUTES + 1]) {
     assert.throws(() => verifyTimeoutMs(minutes), /positive safe integer/)
   }
+})
+
+test('lane filter selects a subset in inventory order and rejects unknown or repeated names', () => {
+  assert.deepEqual(selectLanes(VERIFY_LANE_NAMES, ''), VERIFY_LANE_NAMES)
+  assert.deepEqual(selectLanes(VERIFY_LANE_NAMES, 'muslClippy,rust'), ['rust', 'muslClippy'])
+  assert.throws(() => selectLanes(VERIFY_LANE_NAMES, 'nope'))
+  assert.throws(() => selectLanes(VERIFY_LANE_NAMES, 'rust,rust'))
+  assert.throws(() => selectLanes(FAST_VERIFY_LANE_NAMES, 'muslClippy'))
 })

@@ -7,7 +7,7 @@ import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / '.github/workflows'
 EXPECTED_WORKFLOWS = 3
-EXPECTED_JOBS = 5
+EXPECTED_JOBS = 6
 MIN_RUN_STEPS = 17
 EXPECTED_DAGGER_INSTALLS = 3
 DAGGER_VERSION = '0.21.12'

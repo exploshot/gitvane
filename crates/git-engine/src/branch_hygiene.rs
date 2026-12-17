@@ -294,16 +294,16 @@ pub fn branch_divergences(
     repo_path: &str,
     base_tip_oid: &str,
     tip_oids: &[String],
-) -> Result<Vec<(usize, usize)>, Error> {
+) -> Result<Vec<Option<(usize, usize)>>, Error> {
     let repository = open_repository(repo_path)?;
     let base = Oid::from_str(base_tip_oid).map_err(|error| git_err(OPERATION, error))?;
-    tip_oids
+    Ok(tip_oids
         .iter()
         .map(|tip_oid| {
-            let tip = Oid::from_str(tip_oid).map_err(|error| git_err(OPERATION, error))?;
-            repository.graph_ahead_behind(tip, base).map_err(|error| git_err(OPERATION, error))
+            let tip = Oid::from_str(tip_oid).ok()?;
+            repository.graph_ahead_behind(tip, base).ok()
         })
-        .collect()
+        .collect())
 }
 
 pub fn branch_tip_activity(repo_path: &str, tip_oid: &str) -> Result<i64, Error> {

@@ -230,7 +230,7 @@ fn branch_divergences_count_ahead_and_behind_against_selected_base() {
     )
     .unwrap();
     assert_eq!(counts.len(), 2);
-    assert_eq!(counts, [(1, 1), (0, 0)]);
+    assert_eq!(counts, [Some((1, 1)), Some((0, 0))]);
     assert_eq!(
         branch_tip_activity(scratch.path(), &base.to_string()).unwrap(),
         scratch.repo.find_commit(base).unwrap().time().seconds()

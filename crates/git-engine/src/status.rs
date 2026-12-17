@@ -140,7 +140,7 @@ pub fn get_status_snapshot_with_checkpoint(
             }
         }
     }
-    let status = get_repository_status(repo_path)?;
+    let status = repository_status_in(&repo, StatusRefresh::LockFree, checkpoint)?;
     checkpoint()?;
     let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let mut identities = Vec::with_capacity(selected.len());
@@ -273,16 +273,22 @@ fn repository_status(
     refresh: StatusRefresh,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
-    with_read_repository(repo_path, |repo| {
-        if repo.workdir().is_none() {
-            return Err(Error::RepositoryPathUnavailable { path: PathBuf::from(repo_path) });
-        }
-        let (head, head_sha, detached) = head_info(repo)?;
-        let merge_state = merge_state(repo)?;
-        let untracked_mode = untracked_files_mode(repo)?;
-        let entries = cli_status_entries(repo, &untracked_mode, refresh, checkpoint)?;
-        Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
-    })
+    with_read_repository(repo_path, |repo| repository_status_in(repo, refresh, checkpoint))
+}
+
+fn repository_status_in(
+    repo: &Repository,
+    refresh: StatusRefresh,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<RepositoryStatus, Error> {
+    if repo.workdir().is_none() {
+        return Err(Error::RepositoryPathUnavailable { path: repo.path().to_path_buf() });
+    }
+    let (head, head_sha, detached) = head_info(repo)?;
+    let merge_state = merge_state(repo)?;
+    let untracked_mode = untracked_files_mode(repo)?;
+    let entries = cli_status_entries(repo, &untracked_mode, refresh, checkpoint)?;
+    Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
 }
 
 pub(crate) fn worktree_ignored_path_count(

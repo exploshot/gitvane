@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{ReviewPanes, SplitDrag, SplitSide};
 use gitvane_gpui::theme;
-use gpui::TestAppContext;
+use gpui::{AppContext as _, TestAppContext};
 
 const WIDE_WINDOW_PX: f32 = 4096.0;
 const DRAG_PX: f32 = 3000.0;

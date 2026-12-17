@@ -34,6 +34,7 @@ use crate::model::repository_pull_requests::{PullRequestStateFilter, count_text}
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
+    clock_label,
 };
 use crate::theme;
 
@@ -133,6 +134,12 @@ pub fn notice_text(notice: DashboardPullRequestNotice) -> String {
         DashboardPullRequestNotice::Reconnect => copy::PR_NOTICE_RECONNECT.to_owned(),
         DashboardPullRequestNotice::NeverSynced => copy::PR_NOTICE_NEVER_SYNCED.to_owned(),
         DashboardPullRequestNotice::Incomplete(_) => copy::PR_NOTICE_INCOMPLETE.to_owned(),
+        DashboardPullRequestNotice::RateLimited { reset_at } => {
+            match reset_at.and_then(clock_label) {
+                Some(time) => copy::pr_notice_rate_limited_at(&time),
+                None => copy::PR_NOTICE_RATE_LIMITED_SHORTLY.to_owned(),
+            }
+        }
         DashboardPullRequestNotice::Truncated => copy::PR_NOTICE_TRUNCATED.to_owned(),
         DashboardPullRequestNotice::TeamUnavailable => copy::PR_NOTICE_TEAM_UNAVAILABLE.to_owned(),
         DashboardPullRequestNotice::TeamCurrent { teams } => copy::pr_notice_team_current(teams),
@@ -146,12 +153,12 @@ fn notice_reason(notice: DashboardPullRequestNotice) -> Option<&'static str> {
     match notice {
         DashboardPullRequestNotice::Incomplete(failure) => Some(match failure {
             DashboardInboxFailure::Authentication => copy::PR_NOTICE_REASON_AUTHENTICATION,
-            DashboardInboxFailure::RateLimited => copy::PR_NOTICE_REASON_RATE_LIMITED,
             DashboardInboxFailure::Offline => copy::PR_NOTICE_REASON_OFFLINE,
             DashboardInboxFailure::Other => copy::PR_NOTICE_REASON_OTHER,
         }),
         DashboardPullRequestNotice::Reconnect
         | DashboardPullRequestNotice::NeverSynced
+        | DashboardPullRequestNotice::RateLimited { .. }
         | DashboardPullRequestNotice::Truncated
         | DashboardPullRequestNotice::TeamUnavailable
         | DashboardPullRequestNotice::TeamCurrent { .. }
@@ -371,6 +378,9 @@ pub enum PullRequestBarAction {
     PickReviewer(String),
     DismissReviewerSuggestions,
     RemoveReviewer(String),
+    EditLabelDraft(String),
+    AddLabel,
+    RemoveLabel(String),
     OpenVerdict(ReviewVerdict),
     TypeVerdictBody(String),
     SubmitVerdict,

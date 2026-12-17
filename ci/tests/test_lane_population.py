@@ -468,7 +468,7 @@ class LaneWiring(unittest.TestCase):
             self.assertNotIn(widening, body)
         self.assertIn('this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId)', body)
         verify = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
-        self.assertIn('      : FAST_VERIFY_LANE_NAMES\n', verify)
+        self.assertIn('selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)', verify)
         self.assertIn('const productionCheckRunner = () => this.productionCheck(source, runId, sizing.cargoJobs)', verify)
         self.assertIn('name === PRODUCTION_CHECK_LANE ? productionCheckRunner', verify)
 

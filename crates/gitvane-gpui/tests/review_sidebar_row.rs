@@ -3,10 +3,10 @@ use gitvane_core::repository_pull_requests::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestBarView, PullRequestCommand, PullRequestControl, PullRequestHead,
-    PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewTarget,
-    StatusEffect, control_block,
+    LabelView, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestBarView, PullRequestCommand, PullRequestControl,
+    PullRequestHead, PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
+    ReviewTarget, StatusEffect, control_block,
 };
 use pull_request_support::{NOW, pull_request, repository};
 use shared_types::provider::{
@@ -176,6 +176,23 @@ fn open_review_sidebar_row_matches_the_listed_row() {
     assert_eq!(
         control_block(PullRequestControl::Merge, unknown.pull_request_row().expect("row"), &bar),
         Some(copy::PR_ACTION_CHECKS_UNKNOWN)
+    );
+}
+
+#[test]
+fn adding_a_label_runs_set_labels_with_the_full_set() {
+    let mut row = listed_row();
+    row.head = Some(PullRequestHead { branch: "feature".to_owned(), oid: HEAD.to_owned() });
+    row.detail.labels = Some(vec![LabelView { name: "bug".to_owned(), color: None }]);
+    let mut bar = PullRequestBarState::default();
+    bar.apply(PullRequestBarAction::EditLabelDraft(" ui ".to_owned()), &row, true);
+    let effect = bar.apply(PullRequestBarAction::AddLabel, &row, true);
+    let PullRequestBarEffect::Run(PullRequestCommand::Action(request)) = effect else {
+        panic!("add label runs an action");
+    };
+    assert_eq!(
+        request.action,
+        ProviderPullRequestAction::SetLabels { labels: vec!["bug".to_owned(), "ui".to_owned()] }
     );
 }
 

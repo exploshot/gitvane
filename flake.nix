@@ -76,6 +76,7 @@
         {
           packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
             gitvane-daemon = import ./nix/gitvane-daemon.nix { inherit pkgs crane; };
+            wpewebkit = import ./nix/wpewebkit.nix { inherit pkgs; };
             gitvane-resources = import ./nix/gitvane-resources.nix {
               inherit pkgs;
               daemonBundle = self.packages.${system}.gitvane-daemon;

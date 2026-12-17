@@ -26,13 +26,19 @@ env:
   DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
 
 jobs:
-  verify:
-    name: Dagger verification
+  verify-shard:
+    name: Dagger verification shard (${{ matrix.shard }})
     runs-on: [arc-next-git-gui]
-    concurrency:
-      group: ngg-macbook-dagger-engine
-      cancel-in-progress: false
-      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: rust
+            lanes: rust
+          - shard: musl
+            lanes: muslDaemonTests,muslClippy
+          - shard: light
+            lanes: gitCredentialAttributes,licenseAudit,youtrackTests,hookTests,ciTests
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -43,7 +49,7 @@ jobs:
       - name: Join tailnet
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}"
 
       - name: Load Dagger Cloud token
         uses: 1password/load-secrets-action@2ebe1bc766ed99dcfc292ae0308a9492144563c8
@@ -78,8 +84,20 @@ jobs:
       - name: Run verification gate
         run: |
           set -euo pipefail
-          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- dagger --mod ci call --cache-slot=b verify --source=. --verify-minutes=30 --progress plain
+          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.shard }}" --require -- dagger --mod ci call --cache-slot=b verify --source=. --lanes=${{ matrix.lanes }} --verify-minutes=30 --progress plain
 
       - name: Leave tailnet
         if: always()
         run: python3 tools/ci/tailnet_ci.py stop
+
+  verify:
+    name: Dagger verification
+    runs-on: [arc-next-git-gui]
+    needs: [verify-shard]
+    if: ${{ always() }}
+    timeout-minutes: 5
+    steps:
+      - name: Require every shard to succeed
+        env:
+          SHARD_RESULT: ${{ needs.verify-shard.result }}
+        run: test "$SHARD_RESULT" = success

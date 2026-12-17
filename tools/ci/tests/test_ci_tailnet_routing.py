@@ -108,7 +108,7 @@ class CiTailnetRoutingTests(unittest.TestCase):
                               step['run'])
 
     def test_ci_and_guest_use_clean_cache_slot(self):
-        verify = self.workflows['verify.yml']['jobs']['verify']
+        verify = self.workflows['verify.yml']['jobs']['verify-shard']
         gate = next(step for step in verify['steps']
                     if step.get('name') == 'Run verification gate')
         self.assertIn('call --cache-slot=b verify', gate['run'])
@@ -127,8 +127,6 @@ class CiTailnetRoutingTests(unittest.TestCase):
         self.assertEqual(len(entries), len(ENGINE_GROUPS))
         self.assertGreater(len(entries), 0)
         self.assertEqual({entry['engine_group'] for entry in entries}, ENGINE_GROUPS)
-        verify = self.workflows['verify.yml']['jobs']['verify']
-        self.assertIn(verify['concurrency']['group'], ENGINE_GROUPS)
 
 
 if __name__ == '__main__':

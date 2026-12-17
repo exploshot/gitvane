@@ -46,6 +46,50 @@ fn inspector_header(inspector: &StackInspector, pull_request: Option<&PullReques
                     div().debug_selector(|| STACK_JOIN_GATE_SELECTOR.to_owned()).child(pill(gate))
                 })),
         )
+        .child(match pull_request {
+            Some(row) => pull_request_summary(row),
+            None => div().child(muted_text(inspector.pull_request.clone())),
+        })
+}
+
+fn inspector_actions(inspector: &StackInspector, on_action: &StackHandler) -> Div {
+    v_flex()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .children(inspector.checkout.map(|action| {
+                    stack_button(
+                        STACK_INSPECTOR_CHECKOUT_ID,
+                        copy::STACK_ACTION_CHECKOUT,
+                        press(action_click(on_action, action)),
+                    )
+                }))
+                .children(inspector.open_pull_request.map(|action| {
+                    stack_button(
+                        STACK_INSPECTOR_OPEN_PR_ID,
+                        copy::STACK_ACTION_OPEN_PR,
+                        press(action_click(on_action, action)),
+                    )
+                })),
+        )
+        .child(
+            stack_button(
+                STACK_RESTACK_SUBTREE_ID,
+                copy::STACK_ACTION_RESTACK_SUBTREE,
+                press(action_click(on_action, StackAction::PreviewSubtree)),
+            )
+            .w_full(),
+        )
+        .child(
+            stack_button(
+                STACK_SUBMIT_SUBTREE_ID,
+                copy::STACK_ACTION_SUBMIT_SUBTREE,
+                press(action_click(on_action, StackAction::SubmitSubtree)),
+            )
+            .w_full(),
+        )
 }
 
 fn branch_details(

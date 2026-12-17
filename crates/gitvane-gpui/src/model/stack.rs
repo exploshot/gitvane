@@ -2489,6 +2489,15 @@ impl StackModel {
         }
     }
 
+    pub fn focused_pull_request<'a>(
+        &self,
+        pull_requests: &'a [PullRequestRowView],
+    ) -> Option<&'a PullRequestRowView> {
+        let stack = self.selected().ok()?;
+        let node = &stack.nodes[self.focused_index(stack)?];
+        linked_pull_request(node, pull_requests)
+    }
+
     pub fn focus_branch(&mut self, index: usize) -> Result<(), StackRefusal> {
         let name =
             self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();

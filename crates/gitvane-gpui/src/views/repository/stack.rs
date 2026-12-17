@@ -618,7 +618,7 @@ impl RepositoryView {
             layout: &self.inspector,
             on_intent,
             handle,
-            pull_request: None,
+            pull_request: self.stack.focused_pull_request(self.stack_pull_requests()),
         }
     }
 

@@ -18,8 +18,9 @@ use gitvane_gpui::element_ids::{
     STACK_MENU_ID, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_PROVENANCE_SELECTOR,
     STACK_RAIL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID,
     STACK_SUBTITLE_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
-    STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, stack_inspector_field_id, stack_lane_toggle_id, stack_mode_id,
-    stack_restore_id, stack_row_id, stack_table_cell_id, stack_table_row_id,
+    STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, stack_inspector_field_id,
+    stack_lane_toggle_id, stack_mode_id, stack_restore_id, stack_row_id, stack_table_cell_id,
+    stack_table_row_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;

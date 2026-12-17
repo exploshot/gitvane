@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{Before, BlameCommit, BlameModel, CommitCard, InspectionRequest};
 use gitvane_gpui::views::{BlameCardParts, BlameHost};
-use gpui::{App, Context, Entity, TestAppContext};
+use gpui::{Context, Entity, TestAppContext};
 use shared_types::FileBlame;
 
 const PATH: &str = "a.rs";
@@ -35,7 +35,7 @@ impl BlameHost for Host {
         self.started.push(request);
     }
     fn blame_card_parts(&self, _: &BlameCommit, _: &mut Context<Self>) -> BlameCardParts<'_> {
-        BlameCardParts::without_issues(None, Rc::new(|_: &str, _: &mut App| {}))
+        BlameCardParts::without_issues(None, Rc::new(|_, _| {}))
     }
 }
 

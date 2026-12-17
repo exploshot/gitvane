@@ -34,7 +34,10 @@ pub fn blame_hovercard(
         .child(copy_target(BLAME_CARD_COPY_SELECTOR.to_owned(), &commit.sha, on_copy));
     let actions = h_flex()
         .gap(px(theme::SPACE_8_PX))
-        .child(text_action(BLAME_CARD_SHOW_ID, copy::BLAME_SHOW_COMMIT, on_show))
+        .children(
+            on_show
+                .map(|show| text_action(BLAME_CARD_SHOW_ID, copy::BLAME_SHOW_COMMIT, Some(show))),
+        )
         .children(on_before.map(|before| {
             text_action(BLAME_CARD_BEFORE_ID, copy::BLAME_BEFORE_CHANGE, Some(before))
         }));

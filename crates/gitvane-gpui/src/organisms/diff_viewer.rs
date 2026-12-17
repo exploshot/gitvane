@@ -808,8 +808,7 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
 }
 
 fn blame_file_row(tools: BlameTools, line: &BlameLine) -> AnyElement {
-    let text =
-        diff_line(&[Some(line.number)], None, false, line.content.clone(), &Emphasis::default());
+    let text = diff_line(&[Some(line.number)], None, false, line.content.clone(), &line.emphasis);
     gutter_row(line_cell(tools, line, false), text).into_any_element()
 }
 

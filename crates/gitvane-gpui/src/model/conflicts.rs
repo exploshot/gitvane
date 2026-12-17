@@ -6,6 +6,7 @@ use shared_types::{
     DiffLineOrigin, MergeConflict,
 };
 
+use super::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, text_emphases};
 use super::operations::OperationRefusal;
 
 const LINE_BREAK: char = '\n';
@@ -54,6 +55,7 @@ pub struct PaneLine {
     pub number: Option<u32>,
     pub origin: DiffLineOrigin,
     pub text: String,
+    pub emphasis: Emphasis,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,6 +219,7 @@ pub struct ConflictsModel {
 }
 
 fn pane(
+    language: Option<SyntaxLanguage>,
     blob: Option<&ConflictBlob>,
     ranges: &[(usize, usize)],
     marked: DiffLineOrigin,
@@ -229,8 +232,9 @@ fn pane(
     };
     let lines = text
         .lines()
+        .zip(text_emphases(language, text.lines()))
         .enumerate()
-        .map(|(index, line)| PaneLine {
+        .map(|(index, (line, emphasis))| PaneLine {
             number: u32::try_from(index + 1).ok(),
             origin: if ranges.iter().any(|(start, end)| (*start..*end).contains(&index)) {
                 marked
@@ -238,21 +242,23 @@ fn pane(
                 DiffLineOrigin::Context
             },
             text: line.to_owned(),
+            emphasis,
         })
         .collect();
     PaneText::Lines(lines)
 }
 
 fn file(conflict: &MergeConflict) -> ConflictFile {
+    let language = syntax_language(&conflict.path);
     let ours: Vec<(usize, usize)> =
         conflict.hunks.iter().map(|hunk| (hunk.ours_start, hunk.ours_end)).collect();
     let theirs: Vec<(usize, usize)> =
         conflict.hunks.iter().map(|hunk| (hunk.theirs_start, hunk.theirs_end)).collect();
     ConflictFile {
         path: conflict.path.clone(),
-        ancestor: pane(conflict.ancestor.as_ref(), &[], DiffLineOrigin::Context),
-        ours: pane(conflict.ours.as_ref(), &ours, DiffLineOrigin::Deletion),
-        theirs: pane(conflict.theirs.as_ref(), &theirs, DiffLineOrigin::Addition),
+        ancestor: pane(language, conflict.ancestor.as_ref(), &[], DiffLineOrigin::Context),
+        ours: pane(language, conflict.ours.as_ref(), &ours, DiffLineOrigin::Deletion),
+        theirs: pane(language, conflict.theirs.as_ref(), &theirs, DiffLineOrigin::Addition),
         choice: None,
         editor: ResultEditor::new(conflict),
         case: ConflictCase::of(conflict),

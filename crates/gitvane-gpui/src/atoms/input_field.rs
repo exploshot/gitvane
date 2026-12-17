@@ -1,6 +1,4 @@
 use std::cell::RefCell;
-use std::ffi::OsStr;
-use std::path::Path;
 
 use gpui::prelude::*;
 use gpui::{
@@ -14,6 +12,7 @@ use super::text_field::{field_frame, sync_value};
 use crate::atoms::{IconButtonKind, IconName, icon, icon_button, press};
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, SEARCH_FIELD_CLEAR_ID_PREFIX};
+use crate::model::{SyntaxLanguage, syntax_language};
 use crate::shortcuts::CODE_EDITOR_CONTEXT;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::h_flex;
@@ -199,37 +198,12 @@ const SPACES_2: TabSize = TabSize { tab_size: 2, hard_tabs: false };
 const SPACES_4: TabSize = TabSize { tab_size: 4, hard_tabs: false };
 const HARD_TAB: TabSize = TabSize { tab_size: 4, hard_tabs: true };
 
-type SourceKind = (&'static [&'static str], &'static str, TabSize);
-
-const SOURCE_KINDS: &[SourceKind] = &[
-    (&["rs"], "rust", SPACES_4),
-    (&["py"], "python", SPACES_4),
-    (&["c", "h"], "c", SPACES_4),
-    (&["cpp", "cc", "cxx", "hpp", "hh", "hxx"], "cpp", SPACES_4),
-    (&["go"], "go", HARD_TAB),
-    (&["makefile", "gnumakefile", "mk", "make", "makefile.am", "makefile.in"], "make", HARD_TAB),
-    (&["js", "jsx", "mjs", "cjs"], "javascript", SPACES_2),
-    (&["ts", "mts", "cts"], "typescript", SPACES_2),
-    (&["tsx"], "tsx", SPACES_2),
-    (&["htm", "html"], "html", SPACES_2),
-    (&["css", "scss"], "css", SPACES_2),
-    (&["sh", "bash", "zsh"], "bash", SPACES_2),
-    (&["json", "jsonc"], "json", SPACES_2),
-    (&["toml"], "toml", SPACES_2),
-    (&["yaml", "yml"], "yaml", SPACES_2),
-    (&["md", "mdx", "markdown"], "markdown", SPACES_2),
-];
-
-fn source_kind(path: &str) -> Option<&'static SourceKind> {
-    let path = Path::new(path);
-    let name = path.file_name().and_then(OsStr::to_str);
-    let extension = path.extension().and_then(OsStr::to_str);
-    SOURCE_KINDS.iter().find(|(names, ..)| {
-        [name, extension]
-            .into_iter()
-            .flatten()
-            .any(|key| names.iter().any(|candidate| candidate.eq_ignore_ascii_case(key)))
-    })
+fn tab_size(language: SyntaxLanguage) -> TabSize {
+    match language {
+        "go" | "make" => HARD_TAB,
+        "rust" | "python" | "c" | "cpp" | "csharp" => SPACES_4,
+        _ => SPACES_2,
+    }
 }
 
 pub struct CodeEditor {
@@ -245,11 +219,11 @@ impl CodeEditor {
         cx: &mut Context<V>,
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        let kind = source_kind(path);
+        let language = syntax_language(path);
         let state = cx.new(|cx| {
             let state = EditorState::new(window, cx).default_value(text.to_owned());
-            match kind {
-                Some((_, language, tab)) => state.language(*language).tab_size(*tab),
+            match language {
+                Some(language) => state.language(language).tab_size(tab_size(language)),
                 None => state,
             }
         });

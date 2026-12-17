@@ -3,7 +3,7 @@ use gpui::{Div, ElementId, SharedString, div, px, rgb};
 
 use crate::atoms::{ScrollRegion, TextInput, diff_line, muted_text, section_title};
 use crate::copy;
-use crate::model::{Emphasis, PaneText};
+use crate::model::PaneText;
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -25,7 +25,7 @@ pub fn conflict_pane(id: SharedString, title: &'static str, text: Option<&PaneTe
                         Some(line.origin),
                         false,
                         SharedString::from(line.text.clone()),
-                        &Emphasis::default(),
+                        &line.emphasis,
                     ))
                 }))
                 .children((omitted > 0).then(|| {

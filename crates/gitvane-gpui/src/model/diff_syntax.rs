@@ -16,7 +16,7 @@ const REPLACEMENT_LINES_LIMIT: usize = 32;
 
 pub type SyntaxLanguage = &'static str;
 
-const EXTENSIONS: [(&str, SyntaxLanguage); 35] = [
+const EXTENSIONS: [(&str, SyntaxLanguage); 41] = [
     ("ts", "typescript"),
     ("mts", "typescript"),
     ("cts", "typescript"),
@@ -52,17 +52,27 @@ const EXTENSIONS: [(&str, SyntaxLanguage); 35] = [
     ("hxx", "cpp"),
     ("csx", "csharp"),
     ("jsonc", "json"),
+    ("scss", "css"),
+    ("mdx", "markdown"),
+    ("mk", "make"),
+    ("make", "make"),
+    ("makefile", "make"),
+    ("gnumakefile", "make"),
 ];
 
-const CAPTURE_KINDS: [(&str, SyntaxKind); 17] = [
-    ("keyword", SyntaxKind::Keyword),
-    ("boolean", SyntaxKind::Keyword),
+pub const CAPTURE_KINDS: [(&str, SyntaxKind); 21] = [
+    ("function.macro", SyntaxKind::Macro),
+    ("type.interface", SyntaxKind::Interface),
+    ("type.builtin", SyntaxKind::Keyword),
     ("constant.builtin", SyntaxKind::Keyword),
     ("variable.builtin", SyntaxKind::Keyword),
+    ("keyword", SyntaxKind::Keyword),
+    ("boolean", SyntaxKind::Keyword),
     ("type", SyntaxKind::Type),
     ("constructor", SyntaxKind::Type),
     ("function", SyntaxKind::Function),
-    ("constant", SyntaxKind::Type),
+    ("constant", SyntaxKind::Constant),
+    ("label", SyntaxKind::Label),
     ("title", SyntaxKind::Keyword),
     ("string", SyntaxKind::String),
     ("text.literal", SyntaxKind::String),
@@ -84,9 +94,10 @@ thread_local! {
 pub enum SyntaxFailure {
     UnresolvedLanguage(SyntaxLanguage),
     Oversize(SyntaxLanguage),
+    UnbuildableTheme,
 }
 
-fn record_failure(failure: SyntaxFailure) {
+pub fn record_syntax_failure(failure: SyntaxFailure) {
     FAILURES.with_borrow_mut(|failures| {
         if !failures.contains(&failure) {
             failures.push(failure);
@@ -109,10 +120,14 @@ pub enum SyntaxKind {
     Number,
     Comment,
     Type,
+    Interface,
     Function,
+    Macro,
     Property,
     Attribute,
     Tag,
+    Constant,
+    Label,
 }
 
 impl SyntaxKind {
@@ -167,7 +182,7 @@ impl SideSyntax {
 
     fn highlight(&self) -> Vec<Vec<SyntaxRange>> {
         if self.text.len() > theme::SYNTAX_SIDE_BYTES_LIMIT {
-            record_failure(SyntaxFailure::Oversize(self.language));
+            record_syntax_failure(SyntaxFailure::Oversize(self.language));
             return vec![Vec::new(); self.lines.len()];
         }
         let captures = HIGHLIGHTERS.with_borrow_mut(|cache| {
@@ -237,12 +252,35 @@ impl Emphasis {
         }
     }
 
+    pub fn language(&self) -> Option<SyntaxLanguage> {
+        self.side.as_ref().map(|(side, _)| side.language)
+    }
+
     pub fn syntax(&self) -> &[SyntaxRange] {
         match &self.side {
             Some((side, index)) => side.line(*index),
             None => &[],
         }
     }
+}
+
+pub fn text_emphases<'a>(
+    language: Option<SyntaxLanguage>,
+    texts: impl Iterator<Item = &'a str>,
+) -> Vec<Emphasis> {
+    let texts: Vec<Cow<str>> = texts.map(Cow::Borrowed).collect();
+    let Some(language) = language else {
+        return vec![Emphasis::default(); texts.len()];
+    };
+    if !language_resolves(language) {
+        record_syntax_failure(SyntaxFailure::UnresolvedLanguage(language));
+        return vec![Emphasis::default(); texts.len()];
+    }
+    let count = texts.len();
+    let side = Arc::new(SideSyntax::new(language, texts.into_iter()));
+    (0..count)
+        .map(|index| Emphasis { side: Some((Arc::clone(&side), index)), ..Emphasis::default() })
+        .collect()
 }
 
 pub fn syntax_emphases(
@@ -254,7 +292,7 @@ pub fn syntax_emphases(
         return vec![Emphasis::default(); lines.len()];
     };
     if !language_resolves(language) {
-        record_failure(SyntaxFailure::UnresolvedLanguage(language));
+        record_syntax_failure(SyntaxFailure::UnresolvedLanguage(language));
         return vec![Emphasis::default(); lines.len()];
     }
     let removed = Arc::new(SideSyntax::new(
@@ -291,10 +329,10 @@ pub fn syntax_emphases(
 
 pub fn syntax_language(path: &str) -> Option<SyntaxLanguage> {
     let name = path.rsplit('/').next()?;
-    let (_, extension) = name.rsplit_once('.')?;
+    let key = name.rsplit_once('.').map_or(name, |(_, extension)| extension);
     EXTENSIONS
         .iter()
-        .find(|(known, _)| known.eq_ignore_ascii_case(extension))
+        .find(|(known, _)| known.eq_ignore_ascii_case(key))
         .map(|(_, language)| *language)
 }
 

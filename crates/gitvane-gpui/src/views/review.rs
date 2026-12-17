@@ -839,14 +839,18 @@ impl ReviewView {
         if self.model.pending_files_cursor().is_none() {
             self.files_settled = true;
             self.load_dependencies(cx);
-            self.stream_snapshot_checks(generation, cx);
+            if self.snapshot_key.is_none() {
+                self.stream_snapshot_checks(generation, cx);
+            }
             return;
         }
         if self.linked.is_some() {
             self.model.mark_files_capped();
             self.files_settled = true;
             self.load_dependencies(cx);
-            self.stream_snapshot_checks(generation, cx);
+            if self.snapshot_key.is_none() {
+                self.stream_snapshot_checks(generation, cx);
+            }
             return;
         }
         self.stream_snapshot_files(generation, cx);
@@ -972,9 +976,10 @@ impl ReviewView {
             if !Self::reload_snapshot_checks(this, runtime, &stream.key, generation, cx).await? {
                 return Ok(());
             }
-            if Self::await_sync_change(&mut stream.events, &stream.key).await?
-                == SnapshotWake::Closed
-            {
+            if matches!(
+                Self::await_sync_change(&mut stream.events, &stream.key).await,
+                Ok(SnapshotWake::Closed)
+            ) {
                 return Ok(());
             }
         }

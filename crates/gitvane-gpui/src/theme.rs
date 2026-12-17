@@ -1122,6 +1122,13 @@ pub const FLOW_PORT_HANDLE_PX: f32 = 8.0;
 pub const FLOW_PORT_HIT_PX: f32 = 16.0;
 
 pub const AGENT_RUN_ROW_HEIGHT_PX: f32 = 44.0;
+pub const AGENT_RUN_LINE_PX: f32 = 4.0;
+pub const AGENT_RUN_HEADER_LINES: usize = (TABLE_HEADER_H_PX / AGENT_RUN_LINE_PX) as usize;
+pub const AGENT_RUN_ROW_LINES: usize = (AGENT_RUN_ROW_HEIGHT_PX / AGENT_RUN_LINE_PX) as usize;
+const _: () = assert!(
+    AGENT_RUN_HEADER_LINES as f32 * AGENT_RUN_LINE_PX == TABLE_HEADER_H_PX
+        && AGENT_RUN_ROW_LINES as f32 * AGENT_RUN_LINE_PX == AGENT_RUN_ROW_HEIGHT_PX
+);
 pub const AGENT_RUN_ICON_BOX_PX: f32 = 28.0;
 pub const AGENT_TONE_WASH_ALPHA: u32 = 0x26;
 pub const AGENT_CONSOLE_HEIGHT_PX: f32 = 300.0;

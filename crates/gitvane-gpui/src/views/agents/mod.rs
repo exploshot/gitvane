@@ -66,6 +66,7 @@ pub struct AgentsView {
     task_focus: FocusHandle,
     published_attention: Option<String>,
     console_scroll: ScrollHandle,
+    runs_scroll: ScrollHandle,
     repository: Option<PathBuf>,
     shown: bool,
     poll_in_flight: bool,
@@ -112,6 +113,7 @@ impl AgentsView {
             task_focus: cx.focus_handle(),
             published_attention: None,
             console_scroll: ScrollHandle::new(),
+            runs_scroll: ScrollHandle::new(),
             repository: None,
             shown: false,
             poll_in_flight: false,
@@ -1196,7 +1198,13 @@ impl Render for AgentsView {
                 let workspace = match self.setup_surface(cx) {
                     Some(guide) => row().child(guide),
                     None => row()
-                        .child(agent_run_list(&self.runs, &on_run_action, &run_search, width))
+                        .child(agent_run_list(
+                            &self.runs,
+                            &self.runs_scroll,
+                            &on_run_action,
+                            &run_search,
+                            width,
+                        ))
                         .child(split_gutter(Some(rail_handle)))
                         .child(agent_run_inspector(
                             &self.runs,

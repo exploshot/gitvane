@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use shared_errors::{Error, Result};
@@ -471,6 +472,8 @@ pub struct RunRow {
 #[derive(Debug, Clone)]
 pub struct AgentRunsModel {
     query: String,
+    visible: RefCell<Vec<(RunGroup, Vec<usize>)>>,
+    visible_fresh: Cell<bool>,
     detail_tab: &'static str,
     flow: Option<(AgentRunId, FlowExecution)>,
     mode: AgentsMode,
@@ -494,6 +497,8 @@ impl Default for AgentRunsModel {
     fn default() -> Self {
         Self {
             query: String::new(),
+            visible: RefCell::default(),
+            visible_fresh: Cell::new(false),
             detail_tab: DETAIL_TAB_OVERVIEW,
             flow: None,
             mode: AgentsMode::default(),
@@ -612,6 +617,7 @@ impl AgentRunsModel {
 
     pub fn set_query(&mut self, query: String) {
         self.query = query;
+        self.visible_fresh.set(false);
     }
 
     pub fn detail_tab(&self) -> &'static str {
@@ -737,6 +743,7 @@ impl AgentRunsModel {
     }
 
     fn sort(&mut self) {
+        self.visible_fresh.set(false);
         self.runs.sort_by(|left, right| {
             right
                 .updated_at_ms
@@ -973,7 +980,30 @@ impl AgentRunsModel {
     }
 
     pub fn visible_groups(&self) -> Vec<(RunGroup, Vec<&AgentRun>)> {
-        self.grouped(&self.needle())
+        if !self.visible_fresh.get() {
+            let needle = self.needle();
+            *self.visible.borrow_mut() = RunGroup::EVERY
+                .into_iter()
+                .map(|group| {
+                    let indices = (0..self.runs.len())
+                        .filter(|index| {
+                            let run = &self.runs[*index];
+                            RunGroup::of(run.state) == group && matches_query(run, &needle)
+                        })
+                        .collect::<Vec<_>>();
+                    (group, indices)
+                })
+                .filter(|(_, indices)| !indices.is_empty())
+                .collect();
+            self.visible_fresh.set(true);
+        }
+        self.visible
+            .borrow()
+            .iter()
+            .map(|(group, indices)| {
+                (*group, indices.iter().filter_map(|index| self.runs.get(*index)).collect())
+            })
+            .collect()
     }
 
     fn needle(&self) -> String {

@@ -20,6 +20,7 @@ AUTH_SECONDS = 300
 CONNECT_SECONDS = 15
 DOWNLOAD_ATTEMPTS = 3
 DOWNLOAD_RETRY_DELAY_SECONDS = 2
+LOGOUT_TIMEOUT_WARNING = '::warning::Tailscale logout timed out; stopping the daemon so the ephemeral node expires'
 HOSTNAME = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$')
 
 
@@ -113,9 +114,12 @@ def stop():
     cli = directory / 'tailscale'
     control = directory / 'tailscaled.sock'
     if cli.exists() and control.exists():
-        subprocess.run([str(cli), f'--socket={control}', 'logout'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=CONNECT_SECONDS, check=False)
+        try:
+            subprocess.run([str(cli), f'--socket={control}', 'logout'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=CONNECT_SECONDS, check=False)
+        except subprocess.TimeoutExpired:
+            print(LOGOUT_TIMEOUT_WARNING)
     pid_file = directory / 'tailscaled.pid'
     if pid_file.exists():
         try:

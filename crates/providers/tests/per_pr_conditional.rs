@@ -436,10 +436,10 @@ impl HttpTransport for RoutedTransport {
     }
 }
 
-fn github_scope() -> AccountScope {
+fn github_scope(deployment: Deployment) -> AccountScope {
     let instance = ProviderInstance::new(
         ProviderKind::GitHub,
-        Deployment::Cloud,
+        deployment,
         InstanceOrigin::parse("https://api.github.com").unwrap(),
         InstanceOrigin::parse("https://github.com").unwrap(),
     );
@@ -447,7 +447,14 @@ fn github_scope() -> AccountScope {
 }
 
 fn github_adapter(transport: Arc<RoutedTransport>) -> (GithubAdapter, RepositoryIdentity) {
-    let scope = github_scope();
+    github_adapter_for(transport, Deployment::Cloud)
+}
+
+fn github_adapter_for(
+    transport: Arc<RoutedTransport>,
+    deployment: Deployment,
+) -> (GithubAdapter, RepositoryIdentity) {
+    let scope = github_scope(deployment);
     let credential = BoundCredential::new(
         scope.clone(),
         scope.instance().origin().clone(),
@@ -561,4 +568,31 @@ async fn github_repository_lookup_is_resolved_once_per_adapter() {
     adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
 
     assert_eq!(transport.count(|request| request.path == "/repos/group/project"), 1);
+}
+
+#[tokio::test]
+async fn self_hosted_github_repository_lookup_runs_on_every_call() {
+    let transport = RoutedTransport::new(GITHUB_CURSOR, None);
+    let (adapter, identity) = github_adapter_for(transport.clone(), Deployment::SelfHosted);
+
+    adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
+    adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
+
+    assert_eq!(transport.count(|request| request.path == "/repos/group/project"), 2);
+}
+
+#[tokio::test]
+async fn a_failed_github_repository_lookup_is_not_cached() {
+    let transport = RoutedTransport::new(GITHUB_CURSOR, None);
+    let (adapter, identity) = github_adapter(transport.clone());
+    let reassigned = RepositoryIdentity::new(
+        identity.scope().clone(),
+        RemoteRepositoryId::from_number(43),
+        identity.locator().clone(),
+    );
+
+    assert!(adapter.list_change_requests(&reassigned, PageCursor::First).await.is_err());
+    assert!(adapter.list_change_requests(&reassigned, PageCursor::First).await.is_err());
+
+    assert_eq!(transport.count(|request| request.path == "/repos/group/project"), 2);
 }

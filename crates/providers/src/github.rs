@@ -353,7 +353,8 @@ impl GithubAdapter {
         if repository.scope() != self.scope() {
             return Err(wire::rejected("repository account scope"));
         }
-        if let Some(path) = self.repository_paths.lock().await.get(repository) {
+        let cacheable = self.scope().instance().deployment() == Deployment::Cloud;
+        if cacheable && let Some(path) = self.repository_paths.lock().await.get(repository) {
             return Ok(path.clone());
         }
         let resolved = self.repository(repository.locator()).await?;
@@ -361,7 +362,9 @@ impl GithubAdapter {
             return Err(wire::rejected("repository identity changed"));
         }
         let path = self.resolved_repository_path(repository, &resolved)?;
-        self.repository_paths.lock().await.insert(repository.clone(), path.clone());
+        if cacheable {
+            self.repository_paths.lock().await.insert(repository.clone(), path.clone());
+        }
         Ok(path)
     }
 

@@ -8,12 +8,14 @@ use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, dialog_actions, dialog_panel, edit_action,
     muted_text, press, secondary_button, section_title, text_input,
 };
+use gitvane_core::pull_request_deferrals::format_defer_minutes;
+
 use crate::copy;
 use crate::element_ids::{
     PR_DEFER_CANCEL_ID, PR_DEFER_INPUT_ID, PR_DEFER_PROMPT_SELECTOR, PR_DEFER_SUBMIT_ID,
     pr_defer_preset_id,
 };
-use crate::model::{DEFER_PRESET_MINUTES, DeferAction, DeferPrompt, format_defer_minutes};
+use crate::model::{DEFER_PRESET_MINUTES, DeferAction, DeferPrompt};
 use crate::molecules::labeled_input;
 use crate::theme;
 

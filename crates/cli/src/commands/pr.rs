@@ -8,11 +8,16 @@ use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, list_saved_pr_inbox_filters_impl,
     upsert_saved_pr_inbox_filter_impl,
 };
+use gitvane_core::pull_request_deferrals::{
+    defer_pull_request, linked_pull_request_key, list_deferrals, parse_defer_minutes,
+    undefer_pull_request,
+};
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_view_matches_impl, list_saved_pr_views_impl,
     preview_saved_pr_view_matches_impl, reorder_saved_pr_views_impl, search_pull_requests_impl,
     upsert_saved_pr_view_impl,
 };
+use gitvane_core::stack_submission::now_unix_ms;
 use gitvane_core::stack_submission_session::resolve_linked_account_blocking;
 use providers::contract::time::SystemClock;
 use providers::contract::{
@@ -65,6 +70,10 @@ const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const REMOTE_LINK_READ_MISMATCH: &str = "remote repository link read returned a different result";
 const REVIEW_TAB_BIND_COMPLETE: &str = "review tab repository linked\n";
 const REVIEW_TAB_LOCAL_ONLY: &str = "review tab links require a local session";
+const DEFER_COMMAND: &str = "pr.defer";
+const UNDEFER_COMMAND: &str = "pr.undefer";
+const DEFERRED_COMMAND: &str = "pr.deferred";
+const UNDEFER_COMPLETE: &str = "pull request deferral removed\n";
 const BROWSE_COMMAND: &str = "pr.browse";
 const START_COMMAND: &str = "pr.start";
 const BROWSER_OPEN_FAILED: &str = "could not open the pull request in your browser";
@@ -306,6 +315,22 @@ pub enum PrCommand {
         #[command(flatten)]
         args: PullRequestCheckoutArgs,
     },
+    #[command(
+        about = "Hide a pull request from the inbox for a duration such as 90m, 12h, 3d or 1w"
+    )]
+    Defer {
+        #[arg(help = "Pull request number")]
+        number: u64,
+        #[arg(value_parser = crate::parse_text, help = "How long to hide it, for example 3d")]
+        duration: String,
+    },
+    #[command(about = "Show a deferred pull request in the inbox again")]
+    Undefer {
+        #[arg(help = "Pull request number")]
+        number: u64,
+    },
+    #[command(about = "List deferred pull requests")]
+    Deferred,
     #[command(about = "Open the pull request start page in the system browser")]
     Start {
         #[arg(long, value_parser = crate::parse_text, help = "Remote branch ref name")]
@@ -556,6 +581,7 @@ impl PrCommand {
         matches!(
             self,
             Self::Browse { .. }
+                | Self::Deferred
                 | Self::Issue { .. }
                 | Self::Inbox { .. }
                 | Self::Search { .. }
@@ -806,6 +832,10 @@ pub async fn run_global(
                 service.restore().await?;
             }
             browse_command_with_source(browse, &service, open_browser_url).await
+        }
+        PrCommand::Deferred => {
+            let deferrals = list_deferrals(&sql).await?;
+            Output::new(DEFERRED_COMMAND, &deferrals, crate::views::pr_deferred(&deferrals))
         }
         PrCommand::Inbox { command } => run_inbox(command, &sql).await,
         PrCommand::Issue { command } => crate::commands::pr_issue::run(command, &sql).await,
@@ -1132,6 +1162,19 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             let linked = linked_account(&sql, local).await?;
             let result = linked.list(&sql, state.map(Into::into), page, limit).await?;
             Output::new(LIST_COMMAND, &result, crate::views::pull_request_list(&result))
+        }
+        PrCommand::Defer { number, duration } => {
+            let minutes = parse_defer_minutes(&duration)?;
+            let linked = linked_account(&sql, local).await?;
+            let key = linked_pull_request_key(&linked, &sql, number).await?;
+            let deferral = defer_pull_request(&sql, &key, now_unix_ms()?, minutes).await?;
+            Output::new(DEFER_COMMAND, &deferral, crate::views::pr_deferred(&[deferral.clone()]))
+        }
+        PrCommand::Undefer { number } => {
+            let linked = linked_account(&sql, local).await?;
+            let key = linked_pull_request_key(&linked, &sql, number).await?;
+            undefer_pull_request(&sql, &key).await?;
+            Output::new(UNDEFER_COMMAND, &key, UNDEFER_COMPLETE.to_owned())
         }
         PrCommand::Show { id } => {
             let linked = linked_account(&sql, local).await?;

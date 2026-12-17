@@ -1,4 +1,5 @@
 use gitvane_core::ci_finished::CiFinished;
+use gitvane_core::pull_request_deferrals::PullRequestDeferral;
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
 use shared_errors::Error;
 use shared_types::provider::{
@@ -499,4 +500,21 @@ fn labels(value: Option<&[String]>) -> String {
         Some(values) => values.iter().map(|label| sanitize(label)).collect::<Vec<_>>().join(", "),
         None => String::new(),
     }
+}
+
+const DEFERRED_TITLE: &str = "Deferred pull requests";
+const DEFERRED_HEADERS: [&str; 3] = ["KEY", "DEFERRED AT (MS)", "UNTIL (MS)"];
+
+pub fn deferred(deferrals: &[PullRequestDeferral]) -> String {
+    let rows = deferrals
+        .iter()
+        .map(|deferral| {
+            [
+                sanitize(&deferral.pull_request_key),
+                deferral.deferred_at_ms.to_string(),
+                deferral.until_ms.to_string(),
+            ]
+        })
+        .collect();
+    render_table(DEFERRED_TITLE, DEFERRED_HEADERS, rows)
 }

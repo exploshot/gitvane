@@ -316,7 +316,10 @@ fn schema(tool: GitVaneTool) -> serde_json::Map<String, Value> {
     };
     let properties = fields
         .iter()
-        .map(|field| ((*field).to_owned(), json!({"type":"string"})))
+        .map(|field| {
+            let kind = if *field == "lineRange" { "object" } else { "string" };
+            ((*field).to_owned(), json!({"type":kind}))
+        })
         .collect::<serde_json::Map<String, Value>>();
     let mut schema = serde_json::Map::new();
     schema.insert("type".to_owned(), Value::String("object".to_owned()));

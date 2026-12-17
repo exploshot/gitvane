@@ -1,0 +1,241 @@
+use crate::broker::{ReadCheckpoint, ToolReadSource};
+use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_types::agent_tooling::{
+    BlobOid, BlobReadRequest, CodeGrepRequest, CodeTreeEntry, CodeTreeRequest, LineRange,
+    MAX_RETRIEVAL_TEXT_BYTES, RetrievalExcerpt, RetrievalPath, RetrievalRepository,
+    RetrievalSource, RetrievalTrust, RetrievedText, RunToolGrant, ToolResult,
+};
+use std::collections::HashMap;
+use workspace_runtime::reads::ReadOperation;
+
+pub const RETRIEVAL_REVISION: &str = "HEAD";
+pub const MAX_RETRIEVAL_RESULT_BYTES: usize = 32 * 1024;
+pub const MAX_RETRIEVAL_ENTRIES: usize = 256;
+const ENTRY_OVERHEAD_BYTES: usize = 512;
+const BLOB_KIND: &str = "blob";
+const LINE_TERMINATOR: char = '\n';
+
+fn rejected(reason: AgentToolingRejection) -> Error {
+    Error::AgentTooling { reason }
+}
+
+fn range_rejected() -> Error {
+    rejected(AgentToolingRejection::RangeRejected)
+}
+
+fn line_number(value: usize) -> Result<u32> {
+    u32::try_from(value).map_err(|_| range_rejected())
+}
+
+struct Budget {
+    used: usize,
+    entries: usize,
+}
+
+impl Budget {
+    fn new() -> Self {
+        Self { used: 0, entries: 0 }
+    }
+
+    fn admits(&mut self, bytes: usize) -> bool {
+        let cost = bytes.saturating_add(ENTRY_OVERHEAD_BYTES);
+        if self.entries == MAX_RETRIEVAL_ENTRIES
+            || self.used.saturating_add(cost) > MAX_RETRIEVAL_RESULT_BYTES
+        {
+            return false;
+        }
+        self.used += cost;
+        self.entries += 1;
+        true
+    }
+}
+
+async fn list_blobs<S: ToolReadSource>(
+    source: &S,
+    grant: &RunToolGrant,
+    path: Option<String>,
+    recursive: bool,
+    checkpoint: ReadCheckpoint,
+) -> Result<Vec<git_engine::TreeEntry>> {
+    let entries = source
+        .read(
+            grant,
+            ReadOperation::ListTree { revision: RETRIEVAL_REVISION.to_owned(), path, recursive },
+            checkpoint,
+        )
+        .await?
+        .into_list_tree()?;
+    Ok(entries.into_iter().filter(|entry| entry.kind == BLOB_KIND).collect())
+}
+
+pub(crate) async fn code_grep<S: ToolReadSource>(
+    source: &S,
+    grant: &RunToolGrant,
+    request: &CodeGrepRequest,
+    checkpoint: ReadCheckpoint,
+) -> Result<ToolResult> {
+    let pathspecs = request.path.iter().map(|path| path.as_str().to_owned()).collect();
+    let report = source
+        .read(
+            grant,
+            ReadOperation::GrepTree {
+                pattern: request.pattern.as_str().to_owned(),
+                revision: Some(RETRIEVAL_REVISION.to_owned()),
+                pathspecs,
+            },
+            checkpoint.clone(),
+        )
+        .await?
+        .into_grep_tree()?;
+    let oids: HashMap<String, String> = list_blobs(source, grant, None, true, checkpoint)
+        .await?
+        .into_iter()
+        .map(|entry| (entry.path, entry.oid))
+        .collect();
+    let repository = RetrievalRepository::new(source.repository_identity(grant).await?)?;
+    let mut budget = Budget::new();
+    let mut excerpts = Vec::new();
+    let mut truncated = report.truncated || report.lines_truncated;
+    for found in report.matches {
+        let Some(oid) = oids.get(&found.path) else {
+            return Err(rejected(AgentToolingRejection::RejectedResult));
+        };
+        if !budget.admits(found.path.len() + found.text.len()) {
+            truncated = true;
+            break;
+        }
+        let line = line_number(found.line)?;
+        excerpts.push(RetrievalExcerpt {
+            repository: repository.clone(),
+            blob_oid: BlobOid::new(oid.clone())?,
+            path: RetrievalPath::new(found.path)?,
+            line_range: LineRange::new(line, line)?,
+            source: RetrievalSource::LocalObject,
+            trust: RetrievalTrust::Untrusted,
+            text: RetrievedText::new(found.text)?,
+            truncated: false,
+        });
+    }
+    Ok(ToolResult::CodeGrep { excerpts, truncated })
+}
+
+pub(crate) async fn code_tree<S: ToolReadSource>(
+    source: &S,
+    grant: &RunToolGrant,
+    request: &CodeTreeRequest,
+    checkpoint: ReadCheckpoint,
+) -> Result<ToolResult> {
+    let path = request.path.as_ref().map(|path| path.as_str().to_owned());
+    let listed = list_blobs(source, grant, path, true, checkpoint).await?;
+    let mut budget = Budget::new();
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    for entry in listed {
+        if !budget.admits(entry.path.len() + entry.oid.len()) {
+            truncated = true;
+            break;
+        }
+        entries.push(CodeTreeEntry {
+            path: RetrievalPath::new(entry.path)?,
+            blob_oid: BlobOid::new(entry.oid)?,
+        });
+    }
+    Ok(ToolResult::CodeTree { entries, truncated })
+}
+
+fn bounded_prefix(text: &str, limit: usize) -> &str {
+    let mut end = limit.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+struct Slice {
+    text: String,
+    first: u32,
+    last: u32,
+    truncated: bool,
+}
+
+fn slice_lines(content: &str, range: Option<LineRange>) -> Result<Slice> {
+    if content.is_empty() {
+        return Ok(Slice { text: String::new(), first: 1, last: 1, truncated: false });
+    }
+    let lines: Vec<&str> = content.split_inclusive(LINE_TERMINATOR).collect();
+    let total = line_number(lines.len())?;
+    let (first, last) = match range {
+        Some(range) => (range.start(), range.end().min(total)),
+        None => (1, total),
+    };
+    if first == 0 || first > last {
+        return Err(range_rejected());
+    }
+    let from = usize::try_from(first - 1).map_err(|_| range_rejected())?;
+    let to = usize::try_from(last).map_err(|_| range_rejected())?;
+    let mut text = String::new();
+    let mut included = 0u32;
+    let mut truncated = false;
+    for line in &lines[from..to] {
+        if text.len() + line.len() > MAX_RETRIEVAL_TEXT_BYTES {
+            truncated = true;
+            if included == 0 {
+                text.push_str(bounded_prefix(line, MAX_RETRIEVAL_TEXT_BYTES));
+                included = 1;
+            }
+            break;
+        }
+        text.push_str(line);
+        included += 1;
+    }
+    Ok(Slice { text, first, last: first + included - 1, truncated })
+}
+
+pub(crate) async fn blob_read<S: ToolReadSource>(
+    source: &S,
+    grant: &RunToolGrant,
+    request: &BlobReadRequest,
+    checkpoint: ReadCheckpoint,
+) -> Result<ToolResult> {
+    let listed = list_blobs(
+        source,
+        grant,
+        Some(request.path.as_str().to_owned()),
+        false,
+        checkpoint.clone(),
+    )
+    .await?;
+    let named = listed
+        .iter()
+        .any(|entry| entry.path == request.path.as_str() && entry.oid == request.blob_oid.as_str());
+    if !named {
+        return Err(rejected(AgentToolingRejection::PathRejected));
+    }
+    let object = source
+        .read(
+            grant,
+            ReadOperation::ReadObject {
+                object: request.blob_oid.as_str().to_owned(),
+                content: true,
+            },
+            checkpoint,
+        )
+        .await?
+        .into_read_object()?;
+    if object.kind != BLOB_KIND {
+        return Err(rejected(AgentToolingRejection::OidRejected));
+    }
+    let slice = slice_lines(&object.pretty, request.line_range)?;
+    Ok(ToolResult::BlobRead {
+        excerpt: RetrievalExcerpt {
+            repository: RetrievalRepository::new(source.repository_identity(grant).await?)?,
+            blob_oid: request.blob_oid.clone(),
+            path: request.path.clone(),
+            line_range: LineRange::new(slice.first, slice.last)?,
+            source: RetrievalSource::LocalObject,
+            trust: RetrievalTrust::Untrusted,
+            text: RetrievedText::new(slice.text)?,
+            truncated: slice.truncated,
+        },
+    })
+}

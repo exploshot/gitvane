@@ -57,6 +57,11 @@ pub trait ToolReadSource: Send + Sync {
         tool: GitVaneTool,
     ) -> impl Future<Output = Result<ToolDecision>> + Send;
 
+    fn repository_identity(
+        &self,
+        grant: &RunToolGrant,
+    ) -> impl Future<Output = Result<String>> + Send;
+
     fn read(
         &self,
         grant: &RunToolGrant,
@@ -91,6 +96,10 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
         self.tooling
             .authorize_tool_name(grant, context.fence, &context.effective, tool, now_ms()?)
             .await
+    }
+
+    async fn repository_identity(&self, grant: &RunToolGrant) -> Result<String> {
+        Ok(self.tooling.context(grant.run_id()).await?.repository_identity)
     }
 
     async fn read(

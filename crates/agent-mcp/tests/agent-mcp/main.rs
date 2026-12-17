@@ -4,6 +4,8 @@ mod elapsed_milliseconds_tests;
 mod inbox;
 #[path = "../relay.rs"]
 mod relay;
+#[path = "../retrieval.rs"]
+mod retrieval;
 #[path = "rpc_success.rs"]
 mod rpc_success;
 #[path = "../run_host.rs"]

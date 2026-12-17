@@ -139,6 +139,10 @@ impl ToolReadSource for FakeSource {
         Ok(ToolDecision::Allowed)
     }
 
+    async fn repository_identity(&self, _grant: &RunToolGrant) -> Result<String> {
+        Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
+    }
+
     async fn read(
         &self,
         _grant: &RunToolGrant,

@@ -278,11 +278,24 @@ fn de_tools<'de, D: Deserializer<'de>>(
                 }
                 tools.push(tool);
             }
+            if mixes_retrieval_with_document_edge(&tools) {
+                return Err(A::Error::custom("retrieval cannot coexist with team document edge"));
+            }
             Ok(tools)
         }
     }
 
     deserializer.deserialize_seq(ToolListVisitor)
+}
+
+impl GitVaneTool {
+    pub const fn is_retrieval(self) -> bool {
+        matches!(self, Self::CodeGrep | Self::CodeTree | Self::BlobRead)
+    }
+}
+
+fn mixes_retrieval_with_document_edge(tools: &[GitVaneTool]) -> bool {
+    tools.contains(&GitVaneTool::TeamDocumentEdge) && tools.iter().any(|tool| tool.is_retrieval())
 }
 
 fn valid_tool_list(tools: &[GitVaneTool]) -> bool {
@@ -975,6 +988,9 @@ impl RunToolGrant {
             || expires_at_ms <= 0
         {
             return Err(invalid("run tool grant"));
+        }
+        if mixes_retrieval_with_document_edge(&approved_tools) {
+            return Err(tooling_rejection(AgentToolingRejection::Denied));
         }
         Ok(Self { run_id, fence, configuration_digest, approved_tools, expires_at_ms })
     }

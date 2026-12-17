@@ -16,7 +16,6 @@ ENVIRONMENT = {
     'DAGGER_BROKER_TOKEN': 'a' * 40,
     'DAGGER_REPO': 'org/repo',
 }
-EXPECTED_LOG_LINES = 1
 
 LOADER = importlib.machinery.SourceFileLoader('dagger_lease_engine_name', str(SOURCE))
 SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
@@ -50,6 +49,25 @@ class FakeProcess:
 
 
 class LeasedEngineName(unittest.TestCase):
+    def test_a_broker_engine_name_outside_the_allowed_characters_is_refused(self):
+        hostile = ['bad\nforged line', 'a b', 'x\x1b[31m', '', 'a/b']
+        refused = 0
+        for name in hostile:
+            lease = FakeLease()
+            lease.engine = name
+            with self.subTest(name=name), \
+                    mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
+                    mock.patch.object(lease_client, 'reachable', return_value=True):
+                picked, url, note = lease_client.pick_engine(
+                    object(), 'org/repo', 'job', 'runner', 1, None)
+            self.assertIsNone(picked)
+            self.assertIsNone(url)
+            self.assertTrue(lease.released)
+            self.assertFalse(lease.okayed)
+            self.assertEqual(note, lease_client.ENGINE_NAME_REJECTED)
+            refused += 1
+        self.assertEqual(refused, len(hostile))
+
     def test_pick_engine_notes_the_leased_engine_name_only(self):
         lease = FakeLease()
         with mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
@@ -74,6 +92,6 @@ class LeasedEngineName(unittest.TestCase):
             status = lease_client.main(['--', 'true'], env=dict(ENVIRONMENT))
         lines = stderr.getvalue().splitlines()
         self.assertEqual(status, 0)
-        self.assertGreaterEqual(len(lines), EXPECTED_LOG_LINES)
+        self.assertIn(LEASED_LINE, lines)
         self.assertEqual([line for line in lines if line == LEASED_LINE], [LEASED_LINE])
         self.assertEqual([line for line in lines if '203.0.113.9' in line or 'tcp://' in line], [])

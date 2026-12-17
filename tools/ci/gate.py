@@ -331,7 +331,10 @@ def lease_job_id(goal):
 
 
 def lane_package_from_environment():
-    return os.environ.get(LANE_PACKAGE_ENVIRONMENT, '')
+    package = os.environ.get(LANE_PACKAGE_ENVIRONMENT, '')
+    if package and not LANE_PACKAGE_NAME.fullmatch(package):
+        raise ValueError(f'lane package {package!r} is not a package name')
+    return package
 
 
 def goal_log(goal):
@@ -349,7 +352,11 @@ def invalidate_verification(goal, log, message):
 
 
 def lease_exec(args):
-    log = goal_log(args.goal)
+    try:
+        log = goal_log(args.goal)
+    except ValueError as error:
+        print(f'gate-lease: {error}', file=sys.stderr)
+        return 1
     invalidate_verification(args.goal, log, 'Gate verification has not completed')
     try:
         url, token_file = lease_config()

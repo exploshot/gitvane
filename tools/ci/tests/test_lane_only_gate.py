@@ -9,14 +9,24 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 INDEX_PATH = ROOT / 'ci/src/index.ts'
 MAKEFILE_PATH = ROOT / 'Makefile'
-PACKAGES = ('store', 'gitvane-gpui', 'git-engine')
-FORBIDDEN_LANE_STEPS = ('productionCheck', 'macosClippy', 'ciTests', 'clippy')
-MINIMUM_FORBIDDEN = 4
-MINIMUM_PACKAGES = 3
+LANE_RUNNER_KEY = re.compile(r'^      (\w+): \(\) =>', re.MULTILINE)
+GENERIC_STEP_EXTRAS = ('productionCheck', 'macosClippy', 'clippy')
 
 spec = importlib.util.spec_from_file_location('gate_lane_only', ROOT / 'tools/ci/gate.py')
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+
+
+def workspace_packages():
+    return sorted(path.parent.name for path in (ROOT / 'crates').glob('*/Cargo.toml'))
+
+
+def generic_lane_steps():
+    source = INDEX_PATH.read_text()
+    verify_body = source[source.index('private async verifyBody('):]
+    runners = verify_body[verify_body.index('const laneRunners'):verify_body.index('const macosClippyRunner')]
+    keys = set(LANE_RUNNER_KEY.findall(runners)) - {'rust'}
+    return sorted(keys | set(GENERIC_STEP_EXTRAS))
 
 
 def lane_only_body():
@@ -27,9 +37,10 @@ def lane_only_body():
 
 class LaneOnlyEvidenceTests(unittest.TestCase):
     def test_a_lane_run_logs_to_its_own_package_log(self):
-        self.assertGreaterEqual(len(PACKAGES), MINIMUM_PACKAGES)
-        logs = {gate.LANE_LOG.format(package=package) for package in PACKAGES}
-        self.assertEqual(len(logs), len(PACKAGES))
+        packages = workspace_packages()
+        self.assertTrue(packages)
+        logs = {gate.LANE_LOG.format(package=package) for package in packages}
+        self.assertEqual(len(logs), len(packages))
         self.assertNotIn(gate.FAST_GATE_LOG, logs)
 
     def test_a_lane_invalidation_keeps_the_fast_stamp_and_rewrites_only_its_log(self):
@@ -83,8 +94,9 @@ class LaneOnlyPipelineTests(unittest.TestCase):
 
     def test_the_lane_only_body_runs_no_generic_verification_step(self):
         body = lane_only_body()
-        self.assertGreaterEqual(len(FORBIDDEN_LANE_STEPS), MINIMUM_FORBIDDEN)
-        present = [step for step in FORBIDDEN_LANE_STEPS if re.search(rf'\b{step}\b', body)]
+        steps = generic_lane_steps()
+        self.assertGreater(len(steps), len(GENERIC_STEP_EXTRAS))
+        present = [step for step in steps if re.search(rf'\b{step}\b', body)]
         self.assertEqual(present, [])
         self.assertIn('laneGateSteps(', body)
         self.assertIn('LANE_ONLY_LANE_NAMES', body)

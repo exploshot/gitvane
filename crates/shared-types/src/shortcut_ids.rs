@@ -32,6 +32,9 @@ pub const REVIEW_NEXT_STACK_ID: &str = "review-next-stack";
 pub const REVIEW_PREVIOUS_STACK_ID: &str = "review-previous-stack";
 pub const REVIEW_TOGGLE_NODE_ID: &str = "review-toggle-node";
 pub const REVIEW_FIT_ID: &str = "review-fit";
+pub const REVIEW_NEXT_PULL_REQUEST_ID: &str = "review-next-pull-request";
+pub const REVIEW_PREVIOUS_PULL_REQUEST_ID: &str = "review-previous-pull-request";
+pub const REVIEW_TOGGLE_TREE_ID: &str = "review-toggle-tree";
 pub const REVIEW_TOGGLE_REVIEWED_ID: &str = "review-toggle-reviewed";
 pub const REVIEW_APPROVE_ID: &str = "review-approve";
 pub const REVIEW_REQUEST_CHANGES_ID: &str = "review-request-changes";
@@ -45,7 +48,7 @@ pub const TOGGLE_BLAME_ID: &str = "toggle-blame";
 pub const ISSUE_START_WORK_ID: &str = "issues-start-work";
 pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 
-pub const SHORTCUT_IDS: [&str; 46] = [
+pub const SHORTCUT_IDS: [&str; 49] = [
     OPEN_SHORTCUTS_ID,
     OPEN_COMMAND_PALETTE_ID,
     REFRESH_REPOSITORY_ID,
@@ -80,6 +83,9 @@ pub const SHORTCUT_IDS: [&str; 46] = [
     REVIEW_PREVIOUS_STACK_ID,
     REVIEW_TOGGLE_NODE_ID,
     REVIEW_FIT_ID,
+    REVIEW_NEXT_PULL_REQUEST_ID,
+    REVIEW_PREVIOUS_PULL_REQUEST_ID,
+    REVIEW_TOGGLE_TREE_ID,
     REVIEW_TOGGLE_REVIEWED_ID,
     REVIEW_APPROVE_ID,
     REVIEW_REQUEST_CHANGES_ID,

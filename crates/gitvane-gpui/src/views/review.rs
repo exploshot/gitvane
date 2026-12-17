@@ -45,8 +45,8 @@ use crate::model::{
     LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
     ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
     PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts,
-    ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
-    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
+    ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav,
+    ReviewTarget, ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
     ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
     files_failure_reportable, is_browsable, node_file, ownership_window_start, patch_download_name,
     prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
@@ -71,6 +71,9 @@ use crate::organisms::{
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
+use crate::shortcuts::{
+    REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID, ShortcutRegistry,
+};
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
 use crate::views::{
@@ -159,8 +162,7 @@ pub struct ReviewView {
     close_focus: FocusHandle,
     diff_focused: bool,
     submit_focus: FocusHandle,
-    tree: SplitLayout,
-    side: SplitLayout,
+    panes: Entity<ReviewPanes>,
     drag: Option<SplitDrag>,
     autoscroll_at: Option<Instant>,
     escape_watch: Option<Subscription>,
@@ -265,6 +267,7 @@ impl ReviewView {
         messages: Entity<MessageCentre>,
         jobs: Entity<BackgroundJobs>,
         repository: Option<Entity<RepositoryView>>,
+        panes: Entity<ReviewPanes>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -282,8 +285,7 @@ impl ReviewView {
             close_focus: cx.focus_handle(),
             diff_focused: false,
             submit_focus: cx.focus_handle(),
-            tree: SplitLayout::new(SplitSide::ReviewTree),
-            side: SplitLayout::new(SplitSide::ReviewSide),
+            panes,
             drag: None,
             autoscroll_at: None,
             escape_watch: None,
@@ -2792,15 +2794,8 @@ impl ReviewView {
         self.open_url_or_report(url, copy::REVIEW_OPEN_FAILED, cx);
     }
 
-    fn layout(&mut self, side: SplitSide) -> &mut SplitLayout {
-        match side {
-            SplitSide::ReviewTree => &mut self.tree,
-            _ => &mut self.side,
-        }
-    }
-
     fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        let width = self.layout(side).width();
+        let width = self.panes.read(cx).layout(side).width();
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
         cx.notify();
     }
@@ -2811,7 +2806,8 @@ impl ReviewView {
         };
         if event.pressed_button == Some(MouseButton::Left) {
             let side = drag.side();
-            self.layout(side).set_width(drag.size_at(side.pointer(event.position)));
+            let width = drag.size_at(side.pointer(event.position));
+            self.panes.update(cx, |panes, _| panes.layout_mut(side).set_width(width));
         } else {
             self.drag = None;
         }
@@ -2934,7 +2930,7 @@ impl ReviewView {
     }
 
     fn reset_width(&mut self, side: SplitSide, cx: &mut Context<Self>) {
-        *self.layout(side) = SplitLayout::new(side);
+        self.panes.update(cx, |panes, _| panes.reset(side));
         cx.notify();
     }
 
@@ -3124,6 +3120,7 @@ impl ReviewView {
                     self.report(copy::REVIEW_STACK_NAVIGATION_FAILED, &error, cx);
                 }
             },
+            ReviewAction::ToggleTree => self.panes.update(cx, |panes, _| panes.toggle_tree()),
             ReviewAction::ToggleGroups => {
                 if let Some(analysis) = self.analysis.as_mut() {
                     analysis.toggle_groups();
@@ -3604,6 +3601,19 @@ impl Render for ReviewView {
         let issue_keys = self.model.issue_keys();
         let (step_selected, step_count) = self.constellation.step_position();
         let dragging = self.drag.is_some();
+        let (tree_width, tree_collapsed, side_width) = {
+            let panes = self.panes.read(cx);
+            (
+                panes.tree().rendered_width(),
+                panes.tree().is_collapsed(),
+                panes.side_width(f32::from(window.viewport_size().width)),
+            )
+        };
+        let registry = cx.global::<ShortcutRegistry>();
+        let list_hints = (
+            registry.hint(copy::REVIEW_LIST_PREVIOUS_HINT, REVIEW_PREVIOUS_PULL_REQUEST_ID),
+            registry.hint(copy::REVIEW_LIST_NEXT_HINT, REVIEW_NEXT_PULL_REQUEST_ID),
+        );
         let tree_handle = split_pane_handle(
             REVIEW_TREE_HANDLE_ID,
             dragging,
@@ -3636,10 +3646,10 @@ impl Render for ReviewView {
                 stack_designation: target.stack_designation.as_deref(),
                 list: target.list_position(),
                 issue_entries: &issue_entries,
-                tree_width: self.tree.width(),
-                side_width: self
-                    .side
-                    .fit_review_side(&self.tree, f32::from(window.viewport_size().width)),
+                tree_width,
+                tree_collapsed,
+                list_hints,
+                side_width,
                 rows: self.model.rows(),
                 file_count: self.model.file_count(),
                 changed_total: self.model.changed_file_total(),

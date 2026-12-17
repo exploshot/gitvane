@@ -22,8 +22,8 @@ use crate::element_ids::{
     REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY,
     REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID,
     REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STACK_LINK_ID,
-    REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID,
-    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
+    REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_TREE_TOGGLE_ID, REVIEW_UNAVAILABLE_SELECTOR,
+    REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewHeader,
@@ -32,7 +32,7 @@ use crate::model::{
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
     disabled_reason, dropdown_host, empty_state, keyed_hover, menu_highlight, menu_row, mode_pill,
-    review_header_controls,
+    review_header_controls, untitled_panel_header,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
@@ -108,6 +108,7 @@ pub enum ReviewAction {
     MarkRead,
     StackNeighbour(isize),
     ListNeighbour(isize),
+    ToggleTree,
     ToggleGroups,
     SelectGroup(usize),
     OpenStackLayer(usize),
@@ -137,6 +138,8 @@ pub struct ReviewWorkspace<'a> {
     pub loading: bool,
     pub overflow_open: bool,
     pub tree_width: f32,
+    pub tree_collapsed: bool,
+    pub list_hints: (SharedString, SharedString),
     pub side_width: f32,
     pub rows: &'a [ReviewRow],
     pub file_count: usize,
@@ -371,7 +374,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
     let Some((position, total)) = props.list else {
         return Vec::new();
     };
-    let step = |id: &'static str, label: &'static str, hint: &'static str, kind, delta| {
+    let step = |id: &'static str, label: &'static str, hint: SharedString, kind, delta| {
         button(kind, id, label, press(action_click(on_action, ReviewAction::ListNeighbour(delta))))
             .hint(hint)
             .into_any_element()
@@ -381,7 +384,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
             step(
                 REVIEW_LIST_PREVIOUS_ID,
                 copy::STACK_WALK_PREVIOUS,
-                copy::REVIEW_LIST_PREVIOUS_HINT,
+                props.list_hints.0.clone(),
                 ButtonKind::Secondary,
                 -1,
             )
@@ -394,7 +397,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
             step(
                 REVIEW_LIST_NEXT_ID,
                 copy::STACK_WALK_NEXT,
-                copy::REVIEW_LIST_NEXT_HINT,
+                props.list_hints.1.clone(),
                 ButtonKind::Secondary,
                 1,
             )
@@ -625,7 +628,7 @@ pub(super) fn pane(width: f32) -> Div {
     surface(SurfaceVariant::Island).flex_none().w(px(width)).min_h_0()
 }
 
-fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
+fn tree_header(props: &ReviewWorkspace<'_>, toggle: Stateful<Div>) -> Div {
     div()
         .flex()
         .flex_none()
@@ -641,21 +644,34 @@ fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(copy::REVIEW_TAB_FILES),
         )
-        .child(meta_text(copy::review_tree_progress(props.file_count, props.changed_total)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(meta_text(copy::review_tree_progress(props.file_count, props.changed_total)))
+                .child(toggle),
+        )
 }
 
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
-    pane(props.tree_width)
-        .debug_selector(|| REVIEW_TREE_SELECTOR.to_owned())
-        .child(tree_header(props))
-        .child(virtual_list(
-            REVIEW_TREE_LIST_ID,
-            props.tree_scroll,
-            props.rows.len(),
-            scrolled_rows(props.tree_scroll, props.rows.len(), theme::ROW_H_PX),
-            theme::ROW_H_PX,
-            tree_rows_in_window(props, on_action),
-        ))
+    let toggle = text_action(
+        REVIEW_TREE_TOGGLE_ID,
+        if props.tree_collapsed { copy::REVIEW_TREE_EXPAND } else { copy::REVIEW_TREE_COLLAPSE },
+        press(action_click(on_action, ReviewAction::ToggleTree)),
+    );
+    let frame = pane(props.tree_width).debug_selector(|| REVIEW_TREE_SELECTOR.to_owned());
+    if props.tree_collapsed {
+        return frame.child(untitled_panel_header().child(toggle));
+    }
+    frame.child(tree_header(props, toggle)).child(virtual_list(
+        REVIEW_TREE_LIST_ID,
+        props.tree_scroll,
+        props.rows.len(),
+        scrolled_rows(props.tree_scroll, props.rows.len(), theme::ROW_H_PX),
+        theme::ROW_H_PX,
+        tree_rows_in_window(props, on_action),
+    ))
 }
 
 pub(super) fn skeleton_column(lines: usize) -> Div {

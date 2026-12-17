@@ -83,6 +83,10 @@ pub const SHORTCUT_GROUP_REVIEW_FIXED: &str = "Review fixed keys";
 pub const SHORTCUT_REVIEW_NEXT_STACK_LABEL: &str = "Open the next stack review";
 pub const SHORTCUT_REVIEW_PREVIOUS_STACK_LABEL: &str = "Open the previous stack review";
 pub const SHORTCUT_REVIEW_TOGGLE_NODE_LABEL: &str = "Toggle the selected node";
+pub const SHORTCUT_REVIEW_NEXT_PULL_REQUEST_LABEL: &str = "Open the next pull request in the list";
+pub const SHORTCUT_REVIEW_PREVIOUS_PULL_REQUEST_LABEL: &str =
+    "Open the previous pull request in the list";
+pub const SHORTCUT_REVIEW_TOGGLE_TREE_LABEL: &str = "Collapse or expand the files sidebar";
 pub const SHORTCUT_REVIEW_FIT_LABEL: &str = "Fit the constellation";
 pub const SHORTCUT_REVIEW_NEXT_CHECK_ERROR_LABEL: &str = "Go to the next check log error";
 pub const SHORTCUT_REVIEW_PREVIOUS_CHECK_ERROR_LABEL: &str = "Go to the previous check log error";

@@ -31,11 +31,11 @@ use crate::model::{
     LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction, PaletteEntry,
     PaletteSources, PaletteStep, PaletteTarget, RemoteHealth, RemoteHealthBoard, RemoteStep,
     RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut, RepositoryTarget,
-    ReviewKey, ReviewMode, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
-    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
-    SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase,
-    not_linked_line, palette_entries, repository_display, shell_entries, unavailable_line,
-    unavailable_reason,
+    ReviewKey, ReviewMode, ReviewPanes, ReviewTarget, ReviewVerdict, RunDraft, SavedAction,
+    SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction,
+    SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
+    TaskBase, not_linked_line, palette_entries, repository_display, shell_entries,
+    unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -53,12 +53,13 @@ use crate::shortcuts::{
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
     PullRepository, PushRepository, RefreshRepositories, ReviewApprove, ReviewAutoMerge,
     ReviewComment, ReviewFit, ReviewMarkRead, ReviewMerge, ReviewNextCheckError, ReviewNextFile,
-    ReviewNextStack, ReviewNextThread, ReviewPreviousCheckError, ReviewPreviousFile,
-    ReviewPreviousStack, ReviewPreviousThread, ReviewRequestChanges, ReviewShortcutHelp,
-    ReviewShowConstellation, ReviewShowFiles, ReviewSubmit, ReviewToggleCheckWrap,
-    ReviewToggleNode, ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository,
-    StageSelected, TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected,
-    ZoomIn, ZoomOut, ZoomReset, rebind_keys,
+    ReviewNextPullRequest, ReviewNextStack, ReviewNextThread, ReviewPreviousCheckError,
+    ReviewPreviousFile, ReviewPreviousPullRequest, ReviewPreviousStack, ReviewPreviousThread,
+    ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
+    ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ReviewToggleTree, ShortcutRegistry,
+    ShowAgents, ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT,
+    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    rebind_keys,
 };
 use crate::theme;
 use crate::views::{
@@ -219,6 +220,7 @@ pub struct AppShell {
     foreign_active: Option<String>,
     last_repository: Option<PathBuf>,
     review_origins: HashMap<TabKey, ReviewOrigin>,
+    review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
     local_pull_requests_generation: u64,
     window_observers: Option<(Subscription, Subscription, Subscription)>,
@@ -306,6 +308,7 @@ impl AppShell {
             foreign_active: None,
             last_repository: None,
             review_origins: HashMap::new(),
+            review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
             local_pull_requests_generation: 0,
             window_observers: None,
@@ -844,8 +847,10 @@ impl AppShell {
             .open_repository_views()
             .into_iter()
             .find(|view| view.read(cx).is_linked_to_target(&target));
-        let view =
-            cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, linked_repository, cx));
+        let panes = self.review_panes.clone();
+        let view = cx.new(|cx| {
+            ReviewView::new(runtime, target, messages, jobs, linked_repository, panes, cx)
+        });
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => this.close_review(&key, cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
@@ -2852,6 +2857,15 @@ impl Render for AppShell {
             )
             .on_action(Self::review_listener::<ReviewNextFile>(ReviewAction::NextFile, cx))
             .on_action(Self::review_listener::<ReviewPreviousFile>(ReviewAction::PreviousFile, cx))
+            .on_action(Self::review_listener::<ReviewNextPullRequest>(
+                ReviewAction::ListNeighbour(1),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewPreviousPullRequest>(
+                ReviewAction::ListNeighbour(-1),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewToggleTree>(ReviewAction::ToggleTree, cx))
             .on_action(Self::review_listener::<ReviewShowFiles>(
                 ReviewAction::SetMode(ReviewMode::Files),
                 cx,

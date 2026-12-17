@@ -291,3 +291,6 @@ pub fn author_association_label(association: ProviderAuthorAssociation) -> Optio
 pub fn truncated_preview(head: &str) -> String {
     format!("{head}\u{2026}")
 }
+
+pub const REVIEW_TREE_COLLAPSE: &str = "«";
+pub const REVIEW_TREE_EXPAND: &str = "»";

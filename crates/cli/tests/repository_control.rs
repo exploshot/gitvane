@@ -757,6 +757,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         }
         "app.worktrees.branchPrefix" => ("task/", json!("task/")),
         "app.worktrees.pruneStaleOnOpen" => ("true", json!(true)),
+        "app.diffScope" => ("scrolling", json!("scrolling")),
         "app.feedback.lastEmail" => ("dev@example.test", json!("dev@example.test")),
         "signing.format" => ("ssh", json!("ssh")),
         "signing.key" => ("test-signing-key", json!("test-signing-key")),

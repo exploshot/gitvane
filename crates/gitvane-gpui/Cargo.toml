@@ -286,6 +286,10 @@ name = "diff_reload_keeps_view"
 path = "tests/diff_reload_keeps_view.rs"
 
 [[test]]
+name = "diff_scope"
+path = "tests/diff_scope.rs"
+
+[[test]]
 name = "diff_close"
 path = "tests/diff_close.rs"
 

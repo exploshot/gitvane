@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
 use shared_errors::{Error, Result};
+use shared_types::DiffScope;
 use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
@@ -91,6 +92,21 @@ pub enum DiffMode {
     #[default]
     Diff,
     File,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffRead {
+    File(String),
+    Preferred(Option<String>),
+    Everything,
+}
+
+pub fn diff_read(scope: DiffScope, file: Option<String>) -> DiffRead {
+    match (scope, file) {
+        (DiffScope::PerFile, Some(file)) => DiffRead::File(file),
+        (DiffScope::PerFile, None) => DiffRead::Preferred(None),
+        (DiffScope::Scrolling, _) => DiffRead::Everything,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

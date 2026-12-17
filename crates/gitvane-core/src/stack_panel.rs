@@ -20,7 +20,10 @@ use crate::cli_provider::LinkedAccountLookup;
 use crate::conflict_agent;
 use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
-use crate::remote_stacks::{RemoteStackReadout, linked_provider, read_remote_stacks};
+use crate::remote_stacks::{
+    RemoteStackReadout, bind_cached_pull_requests, linked_provider, read_cached_open_pull_requests,
+    read_remote_stacks,
+};
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
 use crate::stack_plan;
 use crate::stack_provider_binding;
@@ -170,11 +173,17 @@ pub async fn read_stack_panel(
         }
         StackDiscoveryState::RepositoryUnavailable => Vec::new(),
     };
-    let remote = match listing.discovery_state {
-        StackDiscoveryState::Available => read_remote_stacks(&store, path.clone(), &listing).await,
-        StackDiscoveryState::RepositoryUnavailable => RemoteStackReadout::default(),
+    let cached = match listing.discovery_state {
+        StackDiscoveryState::Available => {
+            Some(read_cached_open_pull_requests(&store, path.clone()).await)
+        }
+        StackDiscoveryState::RepositoryUnavailable => None,
     };
-    let Some(selected) = selected_stack(&listing, wanted.as_deref()).cloned() else {
+    let remote = match &cached {
+        Some(cached) => read_remote_stacks(cached, &listing),
+        None => RemoteStackReadout::default(),
+    };
+    let Some(mut selected) = selected_stack(&listing, wanted.as_deref()).cloned() else {
         let listing_store = std::sync::Arc::clone(&store);
         let restore_points = run_blocking(STACK_PANEL_READ, move || {
             stack_commands::list_stack_restore_points_impl(
@@ -196,6 +205,9 @@ pub async fn read_stack_panel(
             remote,
         });
     };
+    if let Some(Ok(cached)) = &cached {
+        bind_cached_pull_requests(&mut selected, cached);
+    }
     let latest_operation =
         read_latest_operation(&store, identity.clone(), selected.id.as_str()).await?;
     let reading = selected.clone();

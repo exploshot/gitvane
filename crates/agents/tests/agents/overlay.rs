@@ -1424,3 +1424,83 @@ fn scratch_usage_reads_ext4_blocks_and_rejects_invalid_counts() {
     assert!(layer.used_bytes().is_err());
     assert!(layer.discard().expect("discard").is_empty());
 }
+
+static OUTSTANDING_COUNTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn unreserved_admission_is_bounded_by_headroom_and_outstanding_bytes() {
+    use agents::microvm::overlay::admitted_unreserved_total;
+    assert_eq!(admitted_unreserved_total(0, 40, 100), Some(40));
+    assert_eq!(admitted_unreserved_total(60, 40, 100), Some(100));
+    assert_eq!(admitted_unreserved_total(61, 40, 100), None);
+    assert_eq!(admitted_unreserved_total(u64::MAX, 1, u64::MAX), None);
+    assert_eq!(admitted_unreserved_total(0, 101, 100), None);
+}
+
+#[test]
+fn unreserved_guard_releases_outstanding_bytes_on_drop() {
+    use agents::microvm::overlay::{
+        outstanding_unreserved_bytes_for_test, unreserved_allocation_for_test,
+    };
+    let _serial = OUTSTANDING_COUNTER_LOCK.lock().expect("counter lock");
+    let before = outstanding_unreserved_bytes_for_test();
+    let allocation = unreserved_allocation_for_test(1, u64::MAX).expect("admitted");
+    assert!(outstanding_unreserved_bytes_for_test() > before);
+    drop(allocation);
+    assert_eq!(outstanding_unreserved_bytes_for_test(), before);
+}
+
+#[test]
+fn discard_releases_unreserved_bytes_while_clones_survive() {
+    use agents::microvm::overlay::{
+        outstanding_unreserved_bytes_for_test, unreserved_allocation_for_test,
+    };
+    let _serial = OUTSTANDING_COUNTER_LOCK.lock().expect("counter lock");
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("layer");
+    let retained = layer.clone();
+    let before = outstanding_unreserved_bytes_for_test();
+    layer
+        .hold_allocation_for_test(unreserved_allocation_for_test(1, u64::MAX).expect("admitted"))
+        .expect("held");
+    assert!(outstanding_unreserved_bytes_for_test() > before);
+    layer.discard().expect("discard");
+    assert_eq!(outstanding_unreserved_bytes_for_test(), before);
+    drop(retained);
+    assert_eq!(outstanding_unreserved_bytes_for_test(), before);
+}
+
+#[test]
+fn layer_and_plan_copy_of_one_unreserved_file_count_its_bytes_once() {
+    use agents::microvm::backend::copy_sparse_preallocated_for_test;
+    use agents::microvm::overlay::{
+        outstanding_unreserved_bytes_for_test, unreserved_allocation_for_test,
+    };
+    let _serial = OUTSTANDING_COUNTER_LOCK.lock().expect("counter lock");
+    let temporary = temp();
+    let scratch_root = root(&temporary.path().join("scratch"));
+    let image = base(&temporary.path().join("base.img"));
+    let session_id = session(SESSION_A);
+    let quota = ScratchQuota::new(TEMPLATE_COPY_BYTES).expect("quota");
+    let layer = ScratchLayer::create(&session_id, &scratch_root, &image, quota).expect("layer");
+    let before = outstanding_unreserved_bytes_for_test();
+    layer
+        .hold_allocation_for_test(
+            unreserved_allocation_for_test(TEMPLATE_COPY_BYTES, u64::MAX).expect("admitted"),
+        )
+        .expect("held");
+    let source = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(temporary.path().join("template-scratch.raw"))
+        .expect("template scratch");
+    source.set_len(TEMPLATE_COPY_BYTES).expect("template length");
+    copy_sparse_preallocated_for_test(&source, layer.scratch_device().file(), &session_id)
+        .expect("template scratch copy");
+    assert_eq!(outstanding_unreserved_bytes_for_test(), before + TEMPLATE_COPY_BYTES);
+    layer.discard().expect("discard");
+    assert_eq!(outstanding_unreserved_bytes_for_test(), before);
+}

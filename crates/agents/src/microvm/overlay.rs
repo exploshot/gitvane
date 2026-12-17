@@ -7,7 +7,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use rustix::fs::{
     AtFlags, Dir, Mode, OFlags, fchmod, fstatvfs, linkat, mkdirat, open, openat, unlinkat,
@@ -98,6 +99,53 @@ impl BaseImage {
     pub fn new(path: PathBuf, expected_sha256: [u8; 32]) -> Self {
         Self { path, expected_sha256 }
     }
+}
+
+// see NGG-4220: headroom is bounded process-wide, not per filesystem
+static OUTSTANDING_UNRESERVED_BYTES: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScratchReservation {
+    Reserved,
+    Unreserved { headroom: u64 },
+}
+
+pub struct ScratchAllocation {
+    unreserved_bytes: u64,
+}
+
+impl ScratchAllocation {
+    pub(crate) fn reserved() -> Self {
+        Self { unreserved_bytes: 0 }
+    }
+
+    fn release(&mut self) {
+        let bytes = std::mem::take(&mut self.unreserved_bytes);
+        let _ = OUTSTANDING_UNRESERVED_BYTES.fetch_update(
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+            |outstanding| Some(outstanding.saturating_sub(bytes)),
+        );
+    }
+}
+
+impl Drop for ScratchAllocation {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+pub fn admitted_unreserved_total(outstanding: u64, requested: u64, headroom: u64) -> Option<u64> {
+    outstanding.checked_add(requested).filter(|total| *total <= headroom)
+}
+
+fn account_unreserved(bytes: u64, headroom: u64, stage: MicroVmStage) -> Result<ScratchAllocation> {
+    OUTSTANDING_UNRESERVED_BYTES
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |outstanding| {
+            admitted_unreserved_total(outstanding, bytes, headroom)
+        })
+        .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    Ok(ScratchAllocation { unreserved_bytes: bytes })
 }
 
 #[derive(Clone, Copy)]
@@ -216,6 +264,7 @@ pub struct ScratchLayer {
     directory: Arc<File>,
     base: Arc<File>,
     scratch: Arc<File>,
+    allocation: Arc<Mutex<ScratchAllocation>>,
     creation_metadata: Metadata,
 }
 
@@ -278,12 +327,13 @@ impl ScratchLayer {
         )
         .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
         match initialize(root.directory.as_ref(), session, quota) {
-            Ok((directory, scratch, creation_metadata)) => Ok(Self {
+            Ok((directory, scratch, allocation, creation_metadata)) => Ok(Self {
                 session: session.clone(),
                 root: root.clone(),
                 directory: Arc::new(directory),
                 base: base_file,
                 scratch: Arc::new(scratch),
+                allocation: Arc::new(Mutex::new(allocation)),
                 creation_metadata,
             }),
             Err(error) => {
@@ -347,8 +397,10 @@ impl ScratchLayer {
 
     pub fn reset_environment(&self) -> Result<()> {
         let bytes = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Boot))?.len();
+        let mut slot = self.allocation.lock().map_err(|_| failed(MicroVmStage::Boot))?;
+        slot.release();
         self.scratch.set_len(0).map_err(|_| failed(MicroVmStage::Boot))?;
-        allocate_scratch(&self.scratch, bytes, MicroVmStage::Boot)?;
+        *slot = allocate_scratch(&self.scratch, bytes, MicroVmStage::Boot)?;
         Ok(())
     }
 
@@ -378,7 +430,14 @@ impl ScratchLayer {
     }
 
     pub fn discard(self) -> Result<Vec<TeardownResidue>> {
-        discard_directory(&self.root, &self.session, Some(self.directory.as_ref()))
+        let released = self
+            .allocation
+            .lock()
+            .map(|mut slot| slot.release())
+            .map_err(|_| failed(MicroVmStage::Reconcile));
+        let residue = discard_directory(&self.root, &self.session, Some(self.directory.as_ref()));
+        released?;
+        residue
     }
 
     pub fn reclaim_orphans(
@@ -539,7 +598,7 @@ fn initialize(
     root: &File,
     session: &MicroVmSessionId,
     quota: ScratchQuota,
-) -> Result<(File, File, Metadata)> {
+) -> Result<(File, File, ScratchAllocation, Metadata)> {
     let directory = File::from(
         openat(
             root,
@@ -578,13 +637,17 @@ fn initialize(
     );
     fchmod(&scratch, Mode::from_raw_mode(FILE_MODE as _))
         .map_err(|_| failed(MicroVmStage::Preflight))?;
-    allocate_scratch(&scratch, quota.0, MicroVmStage::Preflight)?;
+    let allocation = allocate_scratch(&scratch, quota.0, MicroVmStage::Preflight)?;
     directory.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     let creation_metadata = scratch.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;
-    Ok((directory, scratch, creation_metadata))
+    Ok((directory, scratch, allocation, creation_metadata))
 }
 
-pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
+pub(crate) fn allocate_scratch(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
+) -> Result<ScratchAllocation> {
     allocate_scratch_with(file, bytes, stage, reserve_scratch)
 }
 
@@ -593,7 +656,27 @@ fn allocate_scratch_with(
     bytes: u64,
     stage: MicroVmStage,
     reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
+) -> Result<ScratchAllocation> {
+    match materialize_scratch(file, bytes, stage, reserve)? {
+        ScratchReservation::Reserved => Ok(ScratchAllocation::reserved()),
+        ScratchReservation::Unreserved { headroom } => account_unreserved(bytes, headroom, stage),
+    }
+}
+
+pub(crate) fn materialize_scratch_unaccounted(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
 ) -> Result<()> {
+    materialize_scratch(file, bytes, stage, reserve_scratch).map(drop)
+}
+
+fn materialize_scratch(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
+    reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
+) -> Result<ScratchReservation> {
     let insufficient = || refused(stage, MicroVmRefusal::DiskLimit);
     let original = file.metadata().map_err(|_| insufficient())?;
     if !original.is_file()
@@ -613,7 +696,7 @@ pub fn allocate_scratch_with_reservation_for_test(
     bytes: u64,
     stage: MicroVmStage,
     reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
-) -> Result<()> {
+) -> Result<ScratchAllocation> {
     allocate_scratch_with(file, bytes, stage, reserve)
 }
 
@@ -632,8 +715,13 @@ fn reserve_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
         file.set_len(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
     }
     #[cfg(not(target_os = "macos"))]
-    fallocate(file, FallocateFlags::empty(), 0, bytes)
-        .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    match fallocate(file, FallocateFlags::empty(), 0, bytes) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::OPNOTSUPP) => {
+            file.set_len(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        }
+        Err(_) => return Err(refused(stage, MicroVmRefusal::DiskLimit)),
+    }
     Ok(())
 }
 
@@ -649,10 +737,23 @@ fn scratch_allocation_complete(file: &File, bytes: u64, stage: MicroVmStage) -> 
     Ok(allocated >= bytes)
 }
 
-fn ensure_scratch_allocation(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
+fn filesystem_headroom(file: &File, bytes: u64, stage: MicroVmStage) -> Result<Option<u64>> {
+    let space = fstatvfs(file).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    let available = space
+        .f_bavail
+        .checked_mul(space.f_frsize)
+        .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))?;
+    Ok((available >= bytes).then_some(available))
+}
+
+fn ensure_scratch_allocation(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
+) -> Result<ScratchReservation> {
     file.sync_all().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
     if scratch_allocation_complete(file, bytes, stage)? {
-        return Ok(());
+        return Ok(ScratchReservation::Reserved);
     }
     let mut buffer = [0_u8; HASH_BUFFER_BYTES];
     let mut offset = 0;
@@ -665,10 +766,12 @@ fn ensure_scratch_allocation(file: &File, bytes: u64, stage: MicroVmStage) -> Re
         offset += count as u64;
     }
     file.sync_all().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
-    if !scratch_allocation_complete(file, bytes, stage)? {
-        return Err(refused(stage, MicroVmRefusal::DiskLimit));
+    if scratch_allocation_complete(file, bytes, stage)? {
+        return Ok(ScratchReservation::Reserved);
     }
-    Ok(())
+    filesystem_headroom(file, bytes, stage)?
+        .map(|headroom| ScratchReservation::Unreserved { headroom })
+        .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))
 }
 
 #[cfg(feature = "test-support")]
@@ -676,7 +779,7 @@ pub fn ensure_scratch_allocation_for_test(
     file: &File,
     bytes: u64,
     stage: MicroVmStage,
-) -> Result<()> {
+) -> Result<ScratchReservation> {
     ensure_scratch_allocation(file, bytes, stage)
 }
 
@@ -1042,4 +1145,22 @@ fn diagnostic_write_error(os_error: Option<i32>) -> Error {
     cause.source = shared_errors::HostFailureSource::Io;
     cause.os_error = os_error;
     Error::MicroVmHostRejected { cause: Box::new(cause) }
+}
+
+#[cfg(feature = "test-support")]
+pub fn outstanding_unreserved_bytes_for_test() -> u64 {
+    OUTSTANDING_UNRESERVED_BYTES.load(Ordering::SeqCst)
+}
+
+#[cfg(feature = "test-support")]
+pub fn unreserved_allocation_for_test(bytes: u64, headroom: u64) -> Result<ScratchAllocation> {
+    account_unreserved(bytes, headroom, MicroVmStage::Preflight)
+}
+
+#[cfg(feature = "test-support")]
+impl ScratchLayer {
+    pub fn hold_allocation_for_test(&self, allocation: ScratchAllocation) -> Result<()> {
+        *self.allocation.lock().map_err(|_| failed(MicroVmStage::Boot))? = allocation;
+        Ok(())
+    }
 }

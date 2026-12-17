@@ -6,7 +6,8 @@ use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::{
-    BranchCreateRequest, FetchRequest, RefDeleteRequest, Stack, StackListing, StackProviderBinding,
+    BranchCreateRequest, CheckoutRequest, FetchRequest, RefDeleteRequest, Stack, StackListing,
+    StackProviderBinding,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -38,6 +39,7 @@ const REMOTE_STACK_BRANCH_MISSING: &str = "a stacked pull request has no head or
 const REMOTE_STACK_REMOTE_MISSING: &str =
     "no remote of this repository matches the linked repository";
 const REMOTE_STACK_ACCOUNT_MISSING: &str = "the linked provider account is missing";
+const REMOTE_STACK_REMOTE_NAME_INVALID: &str = "the remote name is not a plain remote name";
 const REMOTE_STACK_NOT_ADOPTABLE: &str =
     "the remote stack's branches do not form a stack candidate locally";
 
@@ -321,14 +323,8 @@ pub async fn adopt_remote_stack(
     branches: Vec<String>,
     warnings: CredentialWarningSink,
 ) -> Result<Stack> {
-    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
-    run_blocking(REMOTE_STACK_DROP_STALE_TRACKING, {
-        let (repo_path, remote_name, branches) =
-            (repo_path.clone(), remote_name.clone(), branches.clone());
-        move || drop_stale_tracking_refs(&repo_path, &remote_name, &branches)
-    })
-    .await?;
-    fetch_member_heads(session, &path, &remote_name, &branches, &warnings).await?;
+    let repo_path =
+        refresh_member_heads(session, &path, &remote_name, &branches, &warnings).await?;
     let missing = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
         let (remote_name, branches) = (remote_name.clone(), branches.clone());
         move || branches_to_create(&repo_path, &remote_name, &branches)
@@ -381,9 +377,75 @@ pub async fn adopt_remote_stack(
     }
 }
 
+pub async fn checkout_remote_tip(
+    session: &DashboardSession,
+    path: PathBuf,
+    remote_name: String,
+    branch_name: String,
+    warnings: CredentialWarningSink,
+) -> Result<()> {
+    let branches = [branch_name];
+    let repo_path =
+        refresh_member_heads(session, &path, &remote_name, &branches, &warnings).await?;
+    let [branch_name] = branches;
+    let target = tracking_ref(&remote_name, &branch_name)?;
+    run_blocking(REMOTE_STACK_ADOPT_PLAN, move || {
+        remote_head(&repo_path, &remote_name, &branch_name)
+    })
+    .await?;
+    session
+        .mutate(path, MutationOperation::Checkout { request: CheckoutRequest { target } })
+        .await?;
+    Ok(())
+}
+
+async fn refresh_member_heads(
+    session: &DashboardSession,
+    path: &Path,
+    remote_name: &str,
+    branches: &[String],
+    warnings: &CredentialWarningSink,
+) -> Result<String> {
+    for branch in branches {
+        tracking_ref(remote_name, branch)?;
+    }
+    let repo_path = stack_commands::path_to_utf8_owned(path)?;
+    run_blocking(REMOTE_STACK_DROP_STALE_TRACKING, {
+        let (repo_path, remote_name, branches) =
+            (repo_path.clone(), remote_name.to_owned(), branches.to_vec());
+        move || drop_stale_tracking_refs(&repo_path, &remote_name, &branches)
+    })
+    .await?;
+    fetch_member_heads(session, path, remote_name, branches, warnings).await?;
+    Ok(repo_path)
+}
+
+fn tracking_ref(remote_name: &str, branch_name: &str) -> Result<String> {
+    if remote_name.is_empty() || remote_name.contains('/') {
+        return Err(Error::Validation { reason: REMOTE_STACK_REMOTE_NAME_INVALID.to_owned() });
+    }
+    let tracking = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch_name}");
+    git_engine::validated_fetch_refspec(&format!(
+        "+{LOCAL_BRANCH_REF_PREFIX}{branch_name}:{tracking}"
+    ))?;
+    Ok(tracking)
+}
+
+fn remote_head(repo_path: &str, remote_name: &str, branch: &str) -> Result<String> {
+    git_engine::resolve_revision(repo_path, &tracking_ref(remote_name, branch)?).map_err(|error| {
+        match error {
+            Error::RevisionNotFound { .. } => Error::RemoteBranchUnavailable {
+                branch_name: branch.to_owned(),
+                remote_name: remote_name.to_owned(),
+            },
+            other => other,
+        }
+    })
+}
+
 fn drop_stale_tracking_refs(repo_path: &str, remote_name: &str, branches: &[String]) -> Result<()> {
     for branch in branches {
-        let ref_name = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch}");
+        let ref_name = tracking_ref(remote_name, branch)?;
         match git_engine::resolve_revision(repo_path, &ref_name) {
             Ok(_) => {
                 git_engine::delete_ref(
@@ -408,11 +470,9 @@ async fn fetch_member_heads(
     let refspecs = branches
         .iter()
         .map(|branch| {
-            format!(
-                "+{LOCAL_BRANCH_REF_PREFIX}{branch}:{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch}"
-            )
+            Ok(format!("+{LOCAL_BRANCH_REF_PREFIX}{branch}:{}", tracking_ref(remote_name, branch)?))
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let request = FetchRequest {
         remote_name: remote_name.to_owned(),
         refspecs,
@@ -476,17 +536,7 @@ fn branches_to_create(
 ) -> Result<Vec<(String, String)>> {
     let mut missing = Vec::new();
     for branch in branches {
-        let remote_oid = git_engine::resolve_revision(
-            repo_path,
-            &format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch}"),
-        )
-        .map_err(|error| match error {
-            Error::RevisionNotFound { .. } => Error::RemoteBranchUnavailable {
-                branch_name: branch.clone(),
-                remote_name: remote_name.to_owned(),
-            },
-            other => other,
-        })?;
+        let remote_oid = remote_head(repo_path, remote_name, branch)?;
         match git_engine::resolve_revision(repo_path, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
         {
             Ok(local_oid) if local_oid == remote_oid => {}

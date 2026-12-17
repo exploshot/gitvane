@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
-use gitvane_core::remote_stacks::{REMOTE_BRANCH_REF_PREFIX, RemoteStack, RemoteStackGap};
+use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::owned_branches;
@@ -143,6 +143,7 @@ pub enum StackPlan {
     Import(ForeignStackTool, Box<StackImportPreview>),
     Rename(Stack, String),
     Checkout(String),
+    CheckoutRemote { remote_name: String, branch_name: String },
     AdoptTip(Stack),
     OpenPullRequest(StackProviderBinding),
 }
@@ -182,7 +183,7 @@ impl StackPlan {
             Self::Adopt(..) | Self::AdoptRemote { .. } => copy::JOB_ADOPTING_STACK,
             Self::Import(..) => copy::JOB_IMPORTING_STACKS,
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
-            Self::Checkout(_) => copy::JOB_CHECKING_OUT_STACK_BRANCH,
+            Self::Checkout(_) | Self::CheckoutRemote { .. } => copy::JOB_CHECKING_OUT_STACK_BRANCH,
             Self::AdoptTip(_) => copy::JOB_ADOPTING_TIP,
             Self::OpenPullRequest(_) => copy::JOB_OPENING_STACK_PR,
         }
@@ -208,7 +209,7 @@ impl StackPlan {
             Self::Adopt(..) | Self::AdoptRemote { .. } => copy::STACK_ADOPT_FAILED,
             Self::Import(..) => copy::STACK_IMPORT_FAILED,
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
-            Self::Checkout(_) => copy::STACK_CHECKOUT_FAILED,
+            Self::Checkout(_) | Self::CheckoutRemote { .. } => copy::STACK_CHECKOUT_FAILED,
             Self::AdoptTip(_) => copy::STACK_ADOPT_TIP_FAILED,
             Self::OpenPullRequest(_) => copy::STACK_OPEN_PR_FAILED,
         }
@@ -3286,10 +3287,10 @@ impl StackModel {
     pub fn remote_checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
         let (remote_name, stack) = self.remote_stack(index)?;
         let tip = stack.branches.last().ok_or(StackRefusal::UnknownRow)?;
-        Ok(StackPlan::Checkout(format!(
-            "{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{}",
-            tip.branch_name
-        )))
+        Ok(StackPlan::CheckoutRemote {
+            remote_name: remote_name.to_owned(),
+            branch_name: tip.branch_name.clone(),
+        })
     }
 
     pub fn remote_adopt_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {

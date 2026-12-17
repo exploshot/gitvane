@@ -54,7 +54,7 @@ use gitvane_core::pull_request_issue_links::{
 use gitvane_core::pull_request_snapshots::{LedgerSyncBudget, ProviderSnapshotSources};
 use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
-use gitvane_core::remote_stacks::adopt_remote_stack;
+use gitvane_core::remote_stacks::{adopt_remote_stack, checkout_remote_tip};
 use gitvane_core::remote_worktrees::remote_worktree_listing;
 use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
@@ -2716,6 +2716,9 @@ impl RepositoryRuntime {
                 }
                 StackPlan::AdoptRemote { remote_name, branches } => {
                     adopt_remote_stack(&session, path, remote_name, branches, sink).await?;
+                }
+                StackPlan::CheckoutRemote { remote_name, branch_name } => {
+                    checkout_remote_tip(&session, path, remote_name, branch_name, sink).await?;
                 }
                 StackPlan::Rename(stack, name) => {
                     stack_panel::rename_stack(&session, path, stack, name).await?;

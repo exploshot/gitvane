@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gitvane_core::remote_stacks::adopt_remote_stack;
+use gitvane_core::remote_stacks::{adopt_remote_stack, checkout_remote_tip};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -125,4 +125,25 @@ async fn a_stale_tracking_ref_for_a_branch_deleted_on_the_remote_fails_typed() {
         other => panic!("{other:?}"),
     }
     assert!(!local_branch_exists(fixture.work_directory.path(), ABSENT));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checking_out_the_tip_of_a_never_fetched_remote_chain_lands_on_the_remote_commit() {
+    let fixture = fixture();
+    let store = Arc::new(store::open_app_sql_store(fixture.data_directory.path()).unwrap());
+    let session = DashboardSession::open(
+        store,
+        RecentRepositoryProfile::Development,
+        Arc::new(UnsupportedRemoteReopener),
+    )
+    .unwrap();
+    let path = fixture.work_directory.path().to_path_buf();
+    session.open_repository(path.clone()).await.unwrap();
+    let sink: CredentialWarningSink = Arc::new(|_| {});
+    checkout_remote_tip(&session, path, REMOTE.to_owned(), SECOND.to_owned(), sink).await.unwrap();
+    let remote = git2::Repository::open(fixture._remote_directory.path()).unwrap();
+    let expected = remote.refname_to_id(&format!("refs/heads/{SECOND}")).unwrap();
+    let work = git2::Repository::open(fixture.work_directory.path()).unwrap();
+    assert_eq!(work.head().unwrap().peel_to_commit().unwrap().id(), expected);
+    assert!(work.head_detached().unwrap());
 }

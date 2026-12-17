@@ -25,6 +25,7 @@ LOADER.exec_module(lease_client)
 
 class FakeLease:
     def __init__(self):
+        self.id = 'lease-id-7'
         self.engine = ENGINE_NAME
         self.url = ENGINE_URL
         self.relay = None

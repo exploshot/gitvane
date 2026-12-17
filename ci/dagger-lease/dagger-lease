@@ -67,6 +67,7 @@ import threading
 import urllib.parse
 
 RUNNER_VAR = "_EXPERIMENTAL_DAGGER_RUNNER_HOST"
+LEASE_ID_VAR = "DAGGER_LEASE_ID"
 EX_TEMPFAIL = 75
 TOKEN_RE = re.compile(r"[A-Za-z0-9_.~+/=-]{32,512}")
 ENGINE_NAME_PATTERN = re.compile(r"[A-Za-z0-9._-]+")
@@ -511,6 +512,7 @@ def main(argv, env=os.environ):
 
     child_env = {k: v for k, v in env.items() if k not in ("DAGGER_BROKER_TOKEN", "DAGGER_BROKER_TOKEN_FILE")}
     child_env.pop(RUNNER_VAR, None)  # never inherit a stale engine from the caller
+    child_env.pop(LEASE_ID_VAR, None)
     proc = None
     relay = None
 
@@ -567,6 +569,8 @@ def main(argv, env=os.environ):
                     engine_url = relay.url
         if engine_url:
             child_env[RUNNER_VAR] = engine_url
+        if lease:
+            child_env[LEASE_ID_VAR] = lease.id
         try:
             proc = subprocess.Popen(cmd, env=child_env, start_new_session=True)
         except OSError as e:

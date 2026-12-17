@@ -137,5 +137,38 @@ class DeskLeaseExec(unittest.TestCase):
         self.assertEqual(popen.call_args.kwargs['env'][gate.LEASE_ACTIVE_VARIABLE], '1')
 
 
+class LeasedGateLock(unittest.TestCase):
+    ENGINE = 'docker-container://dagger-engine'
+    HOST = 'ssh://runner.example'
+
+    def lock(self, lease_id='', slot=''):
+        with tempfile.TemporaryDirectory() as tree:
+            common = Path(tree).resolve()
+            result = mock.Mock(stdout=f'{common}\n')
+            with mock.patch.object(gate, 'probe_command', return_value=result):
+                return gate.gate_lock(self.ENGINE, self.HOST, slot, lease_id).name
+
+    def test_distinct_leases_get_distinct_locks(self):
+        self.assertNotEqual(self.lock('lease-a'), self.lock('lease-b'))
+        self.assertNotEqual(self.lock('lease-a'), self.lock())
+
+    def test_same_lease_and_slot_share_one_lock(self):
+        self.assertEqual(self.lock('lease-a', 'a'), self.lock('lease-a', 'a'))
+        self.assertNotEqual(self.lock('lease-a', 'a'), self.lock('lease-a', 'b'))
+
+    def test_unleased_lock_is_unchanged(self):
+        self.assertEqual(self.lock(), self.lock(''))
+
+    def test_gate_state_passes_the_environment_lease_id(self):
+        args = gate.argparse.Namespace(engine=self.ENGINE, docker_host=self.HOST, cache_slot='',
+                                       lease=False, silence_seconds=5, space_mark='@SP@',
+                                       action='gate-state')
+        with mock.patch.dict(os.environ, {gate.LEASE_ID_VARIABLE: 'lease-a'}), \
+                mock.patch.object(gate, 'gate_lock', return_value=Path('/x')) as lock, \
+                mock.patch('builtins.print'):
+            self.assertEqual(gate.gate_state(args), 0)
+        lock.assert_called_once_with(self.ENGINE, self.HOST, '', 'lease-a')
+
+
 if __name__ == '__main__':
     unittest.main()

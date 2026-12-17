@@ -18,8 +18,8 @@ use gpui::{
 use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
-    BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
+    BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
+    GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
     WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
@@ -72,7 +72,7 @@ use crate::model::{
     CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm,
     ComposerField, ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent,
     ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
-    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
+    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffRead, DiffStatus, DiscardTarget,
     DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
     GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryPurgeModel,
     HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor,
@@ -94,7 +94,7 @@ use crate::model::{
     unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
     worktree_status_targets, worktree_unavailable_line,
 };
-use crate::model::{ComposerAction, Unavailable};
+use crate::model::{ComposerAction, Unavailable, diff_read};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
@@ -354,6 +354,7 @@ pub struct RepositoryView {
     working_side: Option<WorkingGroup>,
     status_request: StatusRequest,
     pending_file: Option<SharedString>,
+    diff_scope: DiffScope,
     pending_discard: Option<DiscardTarget>,
     composer: ComposerModel,
     source: SourceEditModel,
@@ -559,6 +560,7 @@ impl RepositoryView {
             working_side: None,
             status_request: StatusRequest::Passive,
             pending_file: None,
+            diff_scope: DiffScope::default(),
             pending_discard: None,
             composer,
             source: SourceEditModel::default(),
@@ -2446,12 +2448,8 @@ impl RepositoryView {
         if self.diff.mode() == DiffMode::File && self.revision_file().is_some() {
             self.load_file_view(path.clone(), sha.clone(), cx);
         }
-        let loading = self.runtime.file_diff(
-            self.path.clone(),
-            commit_diff_target(&sha, &parents),
-            path,
-            self.diff.ignore_whitespace(),
-        );
+        let loading =
+            self.scoped_diff(self.path.clone(), commit_diff_target(&sha, &parents), Some(path));
         self.load_diff_with(&short, loading, DiffSlot::History, cx);
     }
 
@@ -2535,7 +2533,12 @@ impl RepositoryView {
                 Some(index) => self.select_compare_file(index, cx),
                 None => self.scroll_to_file(&title, cx),
             }
+        } else if self.diff_scope == DiffScope::Scrolling
+            && matches!(self.shown_diff().locate_file(&title), FileLocation::Row(_))
+        {
+            self.scroll_to_file(&title, cx);
         } else {
+            self.pending_file = Some(title);
             self.load_commit_file(path, cx);
         }
         self.select_dependency_file();
@@ -3153,11 +3156,34 @@ impl RepositoryView {
         }
     }
 
+    fn scoped_working_diff(&self, side: WorkingGroup) -> RuntimeFuture<Vec<DiffFile>> {
+        let file = self.shown().selected_path().map(str::to_owned);
+        self.scoped_diff(self.shown_path(), side.diff_target(), file)
+    }
+
+    fn scoped_diff(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+        file: Option<String>,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        match diff_read(self.diff_scope, file) {
+            DiffRead::File(file) => {
+                self.runtime.file_diff(path, target, file, self.diff.ignore_whitespace())
+            }
+            DiffRead::Everything => self.runtime.working_diff(path, target),
+        }
+    }
+
+    pub fn set_diff_scope(&mut self, scope: DiffScope) {
+        self.diff_scope = scope;
+    }
+
     fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
         self.enter_working_side(side);
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
+        let loading = self.scoped_working_diff(side);
         self.spawn_single_flight(
             LoadKind::Diff { review: false },
             copy::JOB_LOADING_WORKING_DIFF,
@@ -3718,7 +3744,7 @@ impl RepositoryView {
 
     fn reload_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
         let generation = self.diff.generation();
-        let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
+        let loading = self.scoped_working_diff(side);
         self.spawn_single_flight(
             LoadKind::Diff { review: false },
             copy::JOB_LOADING_WORKING_DIFF,

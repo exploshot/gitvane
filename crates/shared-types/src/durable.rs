@@ -45,6 +45,14 @@ pub enum DiffLayout {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum DiffScope {
+    #[default]
+    PerFile,
+    Scrolling,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AfterReviewSubmit {
     #[default]
     OpenNext,
@@ -496,6 +504,7 @@ pub struct AppSettings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
     pub diff_layout: DiffLayout,
+    pub diff_scope: DiffScope,
     pub after_review_submit: AfterReviewSubmit,
     pub review_order: crate::review_order::ReviewOrderRules,
     pub dependency_insights: crate::dependency_insights::DependencyInsightSettings,

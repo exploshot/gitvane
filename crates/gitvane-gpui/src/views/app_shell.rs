@@ -70,7 +70,6 @@ use crate::views::{
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
-use shared_types::AfterReviewSubmit;
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
@@ -80,6 +79,7 @@ use shared_types::remote_connect::{
 };
 use shared_types::remote_events::InvalidationKind;
 use shared_types::settings_schema::SettingCategory;
+use shared_types::{AfterReviewSubmit, AppSettings, DiffScope};
 use shared_types::{
     CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
 };
@@ -719,6 +719,7 @@ impl AppShell {
                 self.footer.update(cx, |_, cx| cx.notify());
                 for view in self.tabs.tabs().iter().filter_map(OpenRepository::view) {
                     view.update(cx, |view, cx| {
+                        view.set_diff_scope(settings.diff_scope);
                         view.refresh_graph_hover();
                         cx.notify()
                     })
@@ -860,6 +861,14 @@ impl AppShell {
     }
 
     fn review_after_submit(&mut self, cx: &mut Context<Self>) -> Option<AfterReviewSubmit> {
+        self.stored_settings(cx).map(|settings| settings.after_review_submit)
+    }
+
+    fn stored_diff_scope(&mut self, cx: &mut Context<Self>) -> Option<DiffScope> {
+        self.stored_settings(cx).map(|settings| settings.diff_scope)
+    }
+
+    fn stored_settings(&mut self, cx: &mut Context<Self>) -> Option<AppSettings> {
         let Some(store) = self.store.clone() else {
             self.report(
                 copy::SETTINGS_APPLY_FAILED,
@@ -869,7 +878,7 @@ impl AppShell {
             return None;
         };
         match app_settings(&store) {
-            Ok(settings) => Some(settings.after_review_submit),
+            Ok(settings) => Some(settings),
             Err(error) => {
                 self.report(copy::SETTINGS_APPLY_FAILED, error, cx);
                 None
@@ -2012,6 +2021,9 @@ impl AppShell {
             cx.new(|cx| RepositoryView::new(runtime, path, header, messages, jobs, drafts, cx));
         if let Some(backend) = self.backend.clone() {
             view.update(cx, |view, cx| view.attach_managed(backend, cx));
+        }
+        if let Some(scope) = self.stored_diff_scope(cx) {
+            view.update(cx, |view, _| view.set_diff_scope(scope));
         }
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             view.update(cx, |view, cx| view.attach_saved_views(panel, cx));

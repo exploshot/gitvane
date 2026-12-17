@@ -302,6 +302,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::ContentWidth, Appearance, choice(&[Fluid, Readable])),
     SettingDescriptor::global(SettingId::GraphHoverLineage, Appearance, choice(&[Ancestors, Descendants, Both, Off])),
     SettingDescriptor::global(SettingId::DiffLayout, Review, choice(&[Unified, Split])),
+    SettingDescriptor::global(SettingId::DiffScope, Review, choice(&[PerFile, Scrolling])),
     SettingDescriptor::global(
         SettingId::AfterReviewSubmit,
         Review,

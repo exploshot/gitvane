@@ -74,6 +74,7 @@ const SETTINGS_ENABLED: &str = "enabled";
 const SETTINGS_DISABLED: &str = "disabled";
 const SETTINGS_APP_KEY_ALIASES: &[&str] = &[
     "diffLayout",
+    "diffScope",
     "afterReviewSubmit",
     "performance.",
     "agents.",
@@ -423,6 +424,7 @@ enum SettingsKey {
     AppearanceContentWidth,
     AppearanceGraphHoverLineage,
     DiffLayout,
+    DiffScope,
     AfterReviewSubmit,
     ReviewOrder,
     DependencyNetworkMode,
@@ -473,6 +475,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.appearance.contentWidth", SettingsKey::AppearanceContentWidth),
     ("app.appearance.graphHoverLineage", SettingsKey::AppearanceGraphHoverLineage),
     ("app.diffLayout", SettingsKey::DiffLayout),
+    ("app.diffScope", SettingsKey::DiffScope),
     ("app.afterReviewSubmit", SettingsKey::AfterReviewSubmit),
     ("app.reviewOrder", SettingsKey::ReviewOrder),
     ("app.dependencyInsights.networkMode", SettingsKey::DependencyNetworkMode),
@@ -573,6 +576,7 @@ impl SettingsKey {
                 setting_value(&settings.app.appearance.graph_hover_lineage)
             }
             Self::DiffLayout => setting_value(&settings.app.diff_layout),
+            Self::DiffScope => setting_value(&settings.app.diff_scope),
             Self::AfterReviewSubmit => setting_value(&settings.app.after_review_submit),
             Self::ReviewOrder => setting_value(&settings.app.review_order),
             Self::DependencyNetworkMode => {
@@ -788,6 +792,9 @@ impl SettingsKey {
             Self::DiffLayout => {
                 settings.app.diff_layout =
                     serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::DiffScope => {
+                settings.app.diff_scope = serde_json::from_value(string()).map_err(|_| invalid())?
             }
             Self::AfterReviewSubmit => {
                 settings.app.after_review_submit =

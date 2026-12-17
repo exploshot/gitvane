@@ -373,7 +373,7 @@ pub use branch_integration::{
 pub use durable::{
     AfterReviewSubmit, AgentCli, AgentNetworkPolicy, AgentSettingsStatus, AgentsSettings,
     AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
-    BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout,
+    BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
     FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
     KeyboardSettings, PerformanceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity,
     WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings,

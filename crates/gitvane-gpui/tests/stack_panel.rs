@@ -15,9 +15,9 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     REPOSITORY_SUBVIEW_ID, REPOSITORY_UNAVAILABLE_SELECTOR, STACK_APPLY_ID, STACK_CENTRE_SELECTOR,
     STACK_CONFIRM_ID, STACK_EMPTY_SELECTOR, STACK_FORM_SELECTOR, STACK_INSPECTOR_SELECTOR,
-    STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_SELECTOR,
-    STACK_REFRESH_ID, STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID, STACK_SUBTITLE_SELECTOR,
-    STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
+    STACK_MENU_ID, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_PROVENANCE_SELECTOR,
+    STACK_RAIL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID,
+    STACK_SUBTITLE_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
     STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_WALK_NEXT_ID,
     STACK_WALK_POSITION_SELECTOR, stack_inspector_field_id, stack_lane_toggle_id, stack_mode_id,
     stack_restore_id, stack_row_id, stack_table_cell_id, stack_table_row_id,
@@ -133,7 +133,7 @@ impl Mounted<'_> {
 
     fn body(&mut self) -> StackBody {
         let now = epoch_seconds(SystemTime::now());
-        self.repository().read_with(&*self.cx, |view, _| view.stack_model().body(now))
+        self.repository().read_with(&*self.cx, |view, _| view.stack_model().body(now, &[]))
     }
 
     fn sections(&mut self) -> StackSections {
@@ -326,6 +326,7 @@ fn an_unnamed_stack_opens_rename_with_the_unnamed_label_as_its_subject() {
     let mut mounted = mount(&mut cx, &tokio, &root);
     let sections = mounted.select_chain();
     assert_eq!(sections.stacks.len(), STACKS);
+    mounted.click(STACK_MENU_ID);
     mounted.click(STACK_RENAME_ID);
     assert!(mounted.present(STACK_FORM_SELECTOR));
     let card = sections.stacks.iter().find(|card| card.selected).expect("selected card");
@@ -339,6 +340,7 @@ fn selecting_another_stack_closes_the_rename_form() {
     let mut mounted = mount(&mut cx, &tokio, &root);
     let sections = mounted.select_chain();
     assert_eq!(sections.stacks.len(), STACKS);
+    mounted.click(STACK_MENU_ID);
     mounted.click(STACK_RENAME_ID);
     assert!(mounted.present(STACK_FORM_SELECTOR));
     let other = sections.stacks.iter().position(|card| !card.selected).expect("another stack");
@@ -400,7 +402,6 @@ fn the_title_block_shows_name_provenance_modes_and_update_time() {
     let title = sections.title.expect("title block");
     let card = sections.stacks.iter().find(|card| card.selected).expect("selected card");
     assert_eq!(title.name, card.name);
-    assert_eq!(title.modes.len(), MODE_TABS);
     for selector in [
         STACK_TITLE_SELECTOR,
         STACK_PROVENANCE_SELECTOR,
@@ -481,6 +482,7 @@ fn applying_a_restack_lands_an_undo_entry_in_the_timeline() {
     let before = mounted.select_chain();
     assert!(before.restore_points.is_empty());
     assert!(mounted.present(STACK_TIMELINE_SELECTOR));
+    mounted.click(STACK_MENU_ID);
     mounted.click(STACK_PREVIEW_ID);
     let previewed = mounted.settle(|mounted| mounted.present(STACK_APPLY_ID));
     assert!(previewed, "preview never arrived");
@@ -562,7 +564,7 @@ fn empty_panel_model() -> gitvane_gpui::model::StackModel {
 }
 
 fn panel_sections(model: &gitvane_gpui::model::StackModel) -> Box<StackSections> {
-    match model.body(0) {
+    match model.body(0, &[]) {
         StackBody::Sections(sections) => sections,
         other => panic!("expected sections, got {other:?}"),
     }

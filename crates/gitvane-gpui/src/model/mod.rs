@@ -531,9 +531,9 @@ pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateRow, StackCard, StackChip,
     StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid, StackInspector,
-    StackMode, StackModeTab, StackModel, StackOutcome, StackOverviewGroup, StackPlan,
-    StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections, StackTableRow, StackTitle,
-    StackTrunkRow, import_issues, remote_stack_notice, stack_label, submission_notice,
+    StackMode, StackModel, StackOutcome, StackOverviewGroup, StackPlan, StackPreviewGraph,
+    StackRefusal, StackRestoreRow, StackSections, StackTableRow, StackTitle, StackTrunkRow,
+    import_issues, remote_stack_notice, stack_label, submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};

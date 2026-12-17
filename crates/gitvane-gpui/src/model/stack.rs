@@ -30,8 +30,8 @@ use crate::model::stack_operation::{
 };
 use crate::model::times::relative_long;
 use crate::model::{
-    InspectorField, LoadGate, ManagementConfirmation, SidebarKey, cursor_target, short_oid,
-    stack_rails,
+    InspectorField, LoadGate, ManagementConfirmation, PullRequestRowView, SidebarKey,
+    cursor_target, short_oid, stack_rails,
 };
 
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -91,6 +91,7 @@ pub enum StackAction {
     ToggleRestore(usize),
     RefreshCheckout(usize),
     ToggleRestoreOverflow,
+    ToggleMenu,
     ToggleRecoveries,
     ToggleUpstreamReview,
     ToggleOperation(usize),
@@ -301,6 +302,9 @@ pub struct StackCard {
     pub name: String,
     pub detail: String,
     pub status: Option<StackChip>,
+    pub sync: Option<StackChip>,
+    pub ci: Option<StackChip>,
+    pub pull_requests: Vec<PullRequestRowView>,
     pub selected: bool,
     pub action: StackAction,
 }
@@ -338,17 +342,9 @@ pub struct StackOverviewGroup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackModeTab {
-    pub mode: StackMode,
-    pub selected: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackTitle {
     pub name: String,
     pub provenance: StackChip,
-    pub shape: StackChip,
-    pub modes: Vec<StackModeTab>,
     pub updated: String,
     pub subtitle: String,
 }
@@ -361,6 +357,8 @@ pub struct StackTableRow {
     pub branch: String,
     pub here: bool,
     pub pull_request: StackChip,
+    pub linked: Option<PullRequestRowView>,
+    pub open_pull_request: Option<StackAction>,
     pub ci: StackChip,
     pub sync: StackChip,
     pub focused: bool,
@@ -436,6 +434,8 @@ pub struct StackSections {
     pub empty: StackEmpty,
     pub title: Option<StackTitle>,
     pub mode: StackMode,
+    pub menu_open: bool,
+    pub out_of_sync: usize,
     pub stacks: Vec<StackCard>,
     pub table: Vec<StackTableRow>,
     pub overview: Vec<StackOverviewGroup>,
@@ -510,6 +510,7 @@ pub struct StackModel {
     collapsed: Vec<String>,
     all_restores: bool,
     show_recoveries: bool,
+    menu_open: bool,
     mode: StackMode,
     focus: Option<String>,
     pause_choice: Option<(String, String)>,
@@ -871,6 +872,71 @@ fn ci_cell(summary: Option<&StackBranchSummary>) -> StackChip {
         Some(status) => ci_chip(status),
         None => chip(copy::STACK_CI_NONE, BadgeTone::Neutral),
     }
+}
+
+fn linked_pull_request<'a>(
+    node: &StackNode,
+    rows: &'a [PullRequestRowView],
+) -> Option<&'a PullRequestRowView> {
+    rows.iter().filter(|row| row.is_open()).find(|row| {
+        row.head.as_ref().is_some_and(|head| head.branch == node.branch_name)
+            || node
+                .provider_binding
+                .as_ref()
+                .is_some_and(|binding| binding.change_request_number == row.number)
+    })
+}
+
+fn linked_ci(row: &PullRequestRowView) -> Option<StackChip> {
+    let ci = row.detail.ci.as_ref()?;
+    let counts = ci.counts?;
+    Some(chip(copy::stack_ci_count(counts.passed, counts.failed, counts.pending), ci.tone))
+}
+
+fn aggregate_ci(rows: &[&PullRequestRowView]) -> Option<StackChip> {
+    let tones: Vec<BadgeTone> =
+        rows.iter().filter_map(|row| row.detail.ci.as_ref().map(|ci| ci.tone)).collect();
+    if tones.is_empty() {
+        return None;
+    }
+    Some(if tones.iter().any(|tone| matches!(tone, BadgeTone::Danger | BadgeTone::Critical)) {
+        chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+    } else if tones.iter().all(|tone| matches!(tone, BadgeTone::Success)) {
+        chip(copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
+    } else {
+        chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+    })
+}
+
+fn out_of_sync(data: &StackPanelData) -> usize {
+    data.reconciliations
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.outcome,
+                StackNodeOutcome::ParentMoved { .. }
+                    | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
+            )
+        })
+        .count()
+}
+
+fn sync_summary(data: &StackPanelData) -> Option<StackChip> {
+    let outcomes: Vec<&StackNodeOutcome> =
+        data.reconciliations.iter().map(|row| &row.outcome).collect();
+    if outcomes.is_empty() {
+        return None;
+    }
+    Some(if outcomes.iter().all(|outcome| matches!(outcome, StackNodeOutcome::InSync)) {
+        chip(copy::STACK_OUTCOME_IN_SYNC, BadgeTone::Success)
+    } else if outcomes
+        .iter()
+        .any(|outcome| matches!(outcome, StackNodeOutcome::ParentMerged { .. }))
+    {
+        chip(copy::STACK_SYNC_BEHIND_MAIN, BadgeTone::Warning)
+    } else {
+        chip(copy::STACK_OUTCOME_PARENT_MOVED, BadgeTone::Warning)
+    })
 }
 
 fn sync_chip(outcome: Option<&StackNodeOutcome>) -> StackChip {
@@ -1341,15 +1407,6 @@ fn provenance_chip(stack: &Stack) -> StackChip {
         StackProvenance::DiscoveredFromProvider { provider } => {
             chip(copy::stack_provenance_discovered(provider.label()), BadgeTone::Info)
         }
-    }
-}
-
-fn shape_chip(stack: &Stack) -> StackChip {
-    let branching = stack.nodes.iter().any(|node| child_count(stack, &node.branch_name) > 1);
-    if branching {
-        chip(copy::STACK_SHAPE_TREE, BadgeTone::Neutral)
-    } else {
-        chip(copy::STACK_SHAPE_LINEAR, BadgeTone::Neutral)
     }
 }
 
@@ -2502,7 +2559,7 @@ impl StackModel {
         Ok(())
     }
 
-    pub fn body(&self, now: i64) -> StackBody {
+    pub fn body(&self, now: i64, pull_requests: &[PullRequestRowView]) -> StackBody {
         let Some(data) = &self.data else {
             return StackBody::Idle;
         };
@@ -2517,7 +2574,7 @@ impl StackModel {
             selected_pause(operation, self.pause_choice.as_ref()).map(|pause| (operation, pause))
         });
         let mut sections = StackSections {
-            stacks: self.stack_entries(data),
+            stacks: self.stack_entries(data, pull_requests),
             operations: all_operations(data)
                 .enumerate()
                 .filter(|(_, operation)| !awaiting_clean_up(operation))
@@ -2605,9 +2662,12 @@ impl StackModel {
         };
         if let Some(selected) = &data.selected {
             sections.mode = self.mode;
+            sections.menu_open = self.menu_open;
+            sections.out_of_sync = out_of_sync(data);
             sections.title = Some(self.title(selected, now));
-            sections.table = self.table_rows(data, selected, &self.collapsed);
-            sections.overview = overview_groups(&self.table_rows(data, selected, &[]));
+            sections.table = self.table_rows(data, selected, &self.collapsed, pull_requests);
+            sections.overview =
+                overview_groups(&self.table_rows(data, selected, &[], pull_requests));
             sections.inspector = self.inspector(data, selected);
             sections.branches = self.branch_entries(data, selected);
             sections.can_preview = !selected.nodes.is_empty();
@@ -2644,11 +2704,6 @@ impl StackModel {
         StackTitle {
             name: stack_label(selected),
             provenance: provenance_chip(selected),
-            shape: shape_chip(selected),
-            modes: StackMode::ALL
-                .into_iter()
-                .map(|mode| StackModeTab { mode, selected: mode == self.mode })
-                .collect(),
             updated: match self.refreshed_at {
                 Some(at) => copy::stack_updated(&relative_long(now, at)),
                 None => copy::STACK_NEVER_REFRESHED.to_owned(),
@@ -2666,6 +2721,7 @@ impl StackModel {
         data: &StackPanelData,
         selected: &Stack,
         collapsed: &[String],
+        pull_requests: &[PullRequestRowView],
     ) -> Vec<StackTableRow> {
         let focused = self.focused_index(selected);
         let paused: Vec<&str> = data
@@ -2692,6 +2748,7 @@ impl StackModel {
                     .map(|row| &row.outcome);
                 let summary =
                     data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
+                let linked = linked_pull_request(node, pull_requests);
                 StackTableRow {
                     number: (position + 1).to_string(),
                     rail,
@@ -2699,7 +2756,10 @@ impl StackModel {
                     branch: node.branch_name.clone(),
                     here: summary.is_some_and(|summary| summary.checked_out),
                     pull_request: pull_request_pill(node, summary),
-                    ci: ci_cell(summary),
+                    linked: linked.cloned(),
+                    open_pull_request: (linked.is_none() && node.provider_binding.is_none())
+                        .then_some(StackAction::PreviewSubmission),
+                    ci: linked.and_then(linked_ci).unwrap_or_else(|| ci_cell(summary)),
                     sync: sync_chip(outcome),
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),
@@ -2799,18 +2859,33 @@ impl StackModel {
         })
     }
 
-    fn stack_entries(&self, data: &StackPanelData) -> Vec<StackCard> {
+    fn stack_entries(
+        &self,
+        data: &StackPanelData,
+        pull_requests: &[PullRequestRowView],
+    ) -> Vec<StackCard> {
         let selected = data.selected.as_ref().map(|stack| stack.id.as_str());
         data.listing
             .stacks
             .iter()
             .enumerate()
-            .map(|(index, stack)| StackCard {
-                name: stack_label(stack),
-                detail: copy::stack_layers_on(stack.nodes.len(), &stack.trunk_branch),
-                status: latest_operation(data, stack).map(operation_status),
-                selected: selected == Some(stack.id.as_str()),
-                action: StackAction::Select(index),
+            .map(|(index, stack)| {
+                let chosen = selected == Some(stack.id.as_str());
+                let linked: Vec<&PullRequestRowView> = stack
+                    .nodes
+                    .iter()
+                    .filter_map(|node| linked_pull_request(node, pull_requests))
+                    .collect();
+                StackCard {
+                    name: stack_label(stack),
+                    detail: copy::stack_layers_on(stack.nodes.len(), &stack.trunk_branch),
+                    status: latest_operation(data, stack).map(operation_status),
+                    sync: chosen.then(|| sync_summary(data)).flatten(),
+                    ci: aggregate_ci(&linked),
+                    pull_requests: linked.into_iter().cloned().collect(),
+                    selected: chosen,
+                    action: StackAction::Select(index),
+                }
             })
             .collect()
     }
@@ -2924,6 +2999,14 @@ impl StackModel {
 
     pub fn toggle_restore_overflow(&mut self) {
         self.all_restores = !self.all_restores;
+    }
+
+    pub fn toggle_menu(&mut self) {
+        self.menu_open = !self.menu_open;
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu_open = false;
     }
 
     pub fn toggle_recoveries(&mut self) {

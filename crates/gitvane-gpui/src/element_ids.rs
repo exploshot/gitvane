@@ -1763,6 +1763,9 @@ pub fn stack_order_row_id(index: usize) -> String {
 pub fn stack_mode_id(index: usize) -> String {
     format!("{STACK_MODE_PREFIX}{index}")
 }
+pub fn stack_open_pr_id(index: usize) -> String {
+    format!("{STACK_OPEN_PR_PREFIX}{index}")
+}
 pub fn stack_table_row_id(index: usize) -> String {
     format!("{STACK_TABLE_ROW_PREFIX}{index}")
 }
@@ -1794,6 +1797,11 @@ pub const STACK_IMPORT_ID: &str = "stack-import";
 pub const STACK_TRUNK_ROW_SELECTOR: &str = "stack-trunk-row";
 pub const STACK_DISCARD_ID: &str = "stack-discard";
 pub const STACK_RENAME_ID: &str = "stack-rename";
+pub const STACK_MENU_ID: &str = "stack-menu";
+pub const STACK_RESTACK_ID: &str = "stack-restack";
+pub const STACK_ALERT_SELECTOR: &str = "stack-alert";
+pub const STACK_ALERT_PREVIEW_ID: &str = "stack-alert-preview";
+const STACK_OPEN_PR_PREFIX: &str = "stack-open-pr-";
 pub const STACK_PLAN_ENTRY_ID: &str = "stack-plan-entry";
 pub const PR_PLAN_STACK_ID: &str = "pull-request-plan-stack";
 pub const REPO_PR_PLAN_STACK_ID: &str = "repo-pull-request-plan-stack";

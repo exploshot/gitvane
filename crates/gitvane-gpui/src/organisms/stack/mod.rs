@@ -8,7 +8,7 @@ mod table;
 
 use gpui::prelude::*;
 
-use gpui::{Div, FocusHandle, Stateful, div, px, rgb};
+use gpui::{Deferred, Div, FocusHandle, Stateful, div, px, rgb};
 
 use self::centre::centre_column;
 use self::common::loading_body;
@@ -27,7 +27,7 @@ use crate::element_ids::{
 use crate::model::{
     ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
 };
-use crate::molecules::empty_state;
+use crate::molecules::{DismissHandler, IssueHover, empty_state};
 use crate::organisms::SidebarKeyHandler;
 use crate::organisms::{IntentAction, inspector_panel, labelled_confirmation};
 use crate::theme;
@@ -49,8 +49,15 @@ pub struct StackTree {
     pub on_key: SidebarKeyHandler,
 }
 
+pub struct StackCards {
+    pub on_hover: IssueHover,
+    pub on_dismiss: DismissHandler,
+}
+
 pub struct StackSide<'a> {
     pub tree: StackTree,
+    pub cards: StackCards,
+    pub card_host: Option<Deferred>,
     pub layout: &'a SplitLayout,
     pub on_intent: IntentAction,
     pub handle: Option<Stateful<Div>>,
@@ -79,8 +86,9 @@ fn body_content(
                     .min_w_0()
                     .min_h_0()
                     .gap(px(theme::SPACE_12_PX))
-                    .child(stack_rail(sections, draft, on_action))
-                    .child(centre_column(sections, &side.tree, on_action))
+                    .child(stack_rail(sections, draft, &side.cards, on_action))
+                    .child(centre_column(sections, &side.tree, &side.cards, on_action))
+                    .children(side.card_host)
                     .into_any_element(),
             };
             div().flex().flex_1().min_h_0().child(main).child(split_gutter(side.handle)).child(

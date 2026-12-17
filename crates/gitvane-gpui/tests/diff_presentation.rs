@@ -34,7 +34,7 @@ const BODY_LINES: usize = 40;
 const GUTTERS_PER_LINE: f32 = 2.0;
 const PINNED_SCROLL_ROWS: f32 = 5.0;
 const LONG_LINE_BYTES: usize = 5000;
-const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 26] = [
+const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 30] = [
     ("src/a.rs", Some("rust")),
     ("a.ts", Some("typescript")),
     ("a.tsx", Some("tsx")),
@@ -185,9 +185,11 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
             for dark in [true, false] {
                 let palette = theme::palette_of(dark);
                 let color = theme::syntax_color(dark, Some(language), kind);
-                for background in
-                    [palette.text, palette.diff_addition_word_bg, palette.diff_deletion_word_bg]
-                {
+                for background in [
+                    palette.text,
+                    palette.diff_addition_word_bg.bits(),
+                    palette.diff_deletion_word_bg.bits(),
+                ] {
                     assert_ne!(color, background, "{language} {kind:?} dark={dark}");
                 }
                 populated += 1;

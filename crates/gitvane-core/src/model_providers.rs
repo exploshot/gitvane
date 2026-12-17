@@ -619,7 +619,10 @@ pub fn agent_setup_gaps(
     registry: &AccountRegistry,
     status: &AgentSettingsStatus,
 ) -> Vec<AgentSetupGap> {
-    let provider = registry.accounts().iter().any(|account| account.enabled);
+    let provider = registry.accounts().iter().any(|account| {
+        account.enabled
+            && matches!(account.tool, AccountToolKind::ClaudeCode | AccountToolKind::Codex)
+    });
     let guest = status.effective_backend == Some(IsolationClass::MicroVm);
     let agent = status.codex_installed == Some(true) || status.claude_code_installed == Some(true);
     [

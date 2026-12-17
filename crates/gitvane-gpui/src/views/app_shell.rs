@@ -710,6 +710,9 @@ impl AppShell {
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             panel.update(cx, |panel, cx| panel.provider_accounts_changed(cx));
         }
+        if let Some(agents) = self.agents.clone() {
+            agents.update(cx, |agents, cx| agents.refresh_setup(cx));
+        }
     }
 
     fn apply_settings(&mut self, store: &SqlStore, cx: &mut Context<Self>) {

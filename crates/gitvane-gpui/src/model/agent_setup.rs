@@ -41,15 +41,18 @@ const IMAGE_PAGES: &[(ManagedPage, &str, &str)] = &[
 pub struct AgentSetupModel {
     pub gaps: PanelGate<Vec<AgentSetupGap>, ()>,
     requested: bool,
+    dismissed: bool,
 }
 
 impl AgentSetupModel {
     pub fn request(&mut self) {
         self.requested = true;
+        self.dismissed = false;
     }
 
     pub fn dismiss(&mut self) {
         self.requested = false;
+        self.dismissed = true;
     }
 
     pub fn needs_check(&self) -> bool {
@@ -61,7 +64,7 @@ impl AgentSetupModel {
     }
 
     pub fn visible(&self, no_runs: bool) -> bool {
-        self.requested || (no_runs && self.incomplete())
+        self.requested || (no_runs && !self.dismissed && self.incomplete())
     }
 
     pub fn steps(&self) -> Option<[SetupStep; 2]> {

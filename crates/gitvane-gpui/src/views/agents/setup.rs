@@ -16,6 +16,11 @@ impl AgentsView {
         cx.notify();
     }
 
+    pub fn refresh_setup(&mut self, cx: &mut Context<Self>) {
+        self.load_setup(cx);
+        cx.notify();
+    }
+
     pub(super) fn sync_setup(&mut self, cx: &mut Context<Self>) {
         if self.setup.needs_check() {
             self.load_setup(cx);

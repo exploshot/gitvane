@@ -2195,9 +2195,13 @@ fn replay_merge_cleanup_record(
         }
     };
     let restores_checkout = branch_exists
-        || record.quarantine.as_ref().is_none_or(|quarantine| {
-            quarantine.quarantine == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
-        });
+        || match &record.quarantine {
+            Some(quarantine) => {
+                quarantine.quarantine
+                    == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+            }
+            None => checkout_registered(repo, &record.checkout)?,
+        };
     if restores_checkout {
         bind_merge_cleanup_scope(repo, &record, &mut validated_scope)?;
         validate_cleanup(
@@ -2321,7 +2325,9 @@ fn replay_merge_cleanup_record(
             cleanup_check::SINGLE_CHECKOUT,
         )?;
         let destination = replay_destination(record.backup.as_ref(), &record.checkout)?;
-        if let (Some(moved), ReplayDestination::RestoredBackup(_)) = (moved, &destination) {
+        let finished =
+            !restores_checkout || matches!(destination, ReplayDestination::RestoredBackup(_));
+        if let (Some(moved), true) = (moved, finished) {
             let snapshot = record
                 .snapshot
                 .as_deref()
@@ -2693,6 +2699,21 @@ fn replay_merge_cleanup_pointer(
     sync_cleanup_directory(common)?;
     remove_merge_cleanup_intent(common, staging)?;
     Ok(true)
+}
+
+#[cfg(unix)]
+fn checkout_registered(repo: &Repository, checkout: &std::path::Path) -> std::io::Result<bool> {
+    let names = repo.worktrees().map_err(std::io::Error::other)?;
+    for name in names.iter() {
+        let name = name
+            .map_err(std::io::Error::other)?
+            .ok_or_else(|| invalid_cleanup(checkout, cleanup_check::REGISTRATION))?;
+        let registration = repo.find_worktree(name).map_err(std::io::Error::other)?;
+        if registration.path() == checkout {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(unix)]

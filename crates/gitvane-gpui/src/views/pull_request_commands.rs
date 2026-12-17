@@ -90,9 +90,12 @@ pub fn spawn_pull_request_command<V: 'static>(
 ) {
     let job_label = command.job_label();
     let failure_summary = command.failure_summary();
+    let confirmation_required = matches!(command, PullRequestCommand::Comment(_));
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let outcome = track(&jobs, &messages, job_label, work, cx).await;
-        let delivered = outcome.is_ok();
+        let delivered = outcome.is_ok()
+            && !(confirmation_required
+                && matches!(outcome, Ok(PullRequestCommandOutcome::Uncertain(_))));
         messages.update(cx, |messages, cx| match outcome {
             Ok(PullRequestCommandOutcome::Done) => {}
             Ok(PullRequestCommandOutcome::Uncertain(detail)) => messages.push_severity(

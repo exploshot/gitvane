@@ -4,9 +4,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
-    action_click, avatar, badge, button, caps_title, edit_action, icon_button, label_badge,
-    meta_text, muted_text, press_if, surface, text_input,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
+    action_click, avatar, badge, caps_title, edit_action, icon_button, label_badge, meta_text,
+    muted_text, press_if, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,12 +19,12 @@ use crate::element_ids::{
 use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
     OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
-    PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewVerdict,
-    ReviewerView, comment_block, control_block, initials, state_pill,
+    PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget,
+    ReviewVerdict, ReviewerView, comment_block, control_block, initials, state_pill,
 };
 use crate::molecules::{
-    DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button,
-    conversation_comment_row, dropdown_host, empty_state, outbox_conflict_row,
+    DraftEditor, DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button,
+    conversation_comment_row, draft_editor, dropdown_host, empty_state, outbox_conflict_row,
     pull_request_action_bar,
 };
 use crate::organisms::{
@@ -94,41 +94,35 @@ fn conversation_section(comments: &[ConversationComment]) -> Option<Div> {
 }
 
 fn comment_composer(
-    row: &PullRequestRowView,
     bar: &PullRequestBarView,
+    blocked: Option<&'static str>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    let blocked = comment_block(row, bar);
-    v_flex()
-        .gap_2()
-        .child(
-            text_input(
-                REPO_PR_COMMENT_INPUT_ID,
-                &bar.comment_draft,
-                copy::PR_COMMENT_PLACEHOLDER,
-                edit_action(on_action, |text| {
-                    RepositoryPullRequestsAction::bar(PullRequestBarAction::EditCommentDraft(text))
-                }),
-            )
-            .multiline(theme::REVIEW_BODY_MIN_HEIGHT_PX),
-        )
-        .child(
-            div().flex().justify_end().child(
-                button(
-                    ButtonKind::Primary,
-                    REPO_PR_COMMENT_POST_ID,
-                    copy::PR_COMMENT_POST,
-                    press_if(
-                        blocked.is_none(),
-                        action_click(
-                            on_action,
-                            RepositoryPullRequestsAction::bar(PullRequestBarAction::PostComment),
-                        ),
-                    ),
-                )
-                .when_some(blocked, |button, reason| button.hint(reason)),
-            ),
-        )
+    draft_editor(
+        DraftEditor {
+            field: REPO_PR_COMMENT_INPUT_ID.into(),
+            save_id: REPO_PR_COMMENT_POST_ID.into(),
+            cancel_id: REPO_PR_COMMENT_CANCEL_ID.into(),
+            placeholder: copy::PR_COMMENT_PLACEHOLDER,
+            save_label: copy::PR_COMMENT_POST,
+            cancel_label: copy::CANCEL,
+            buffer: &bar.comment_draft,
+            height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
+            blocked,
+            busy: bar.busy,
+            readonly: false,
+            autofocus: false,
+            type_text: |text| {
+                RepositoryPullRequestsAction::bar(PullRequestBarAction::EditCommentDraft(text))
+            },
+            save: RepositoryPullRequestsAction::bar(PullRequestBarAction::PostComment),
+            cancel: RepositoryPullRequestsAction::bar(PullRequestBarAction::EditCommentDraft(
+                String::new(),
+            )),
+            extra: None,
+        },
+        on_action,
+    )
 }
 
 fn body_text(text: impl Into<SharedString>) -> Div {
@@ -498,7 +492,11 @@ pub fn pull_request_detail(
         div()
             .children(sections(row, &detail.bar, on_action))
             .children(detail.conversation.and_then(conversation_section))
-            .child(comment_composer(row, &detail.bar, on_action))
+            .children(
+                ReviewTarget::from_row(row).repository().is_ok().then(|| {
+                    comment_composer(&detail.bar, comment_block(row, &detail.bar), on_action)
+                }),
+            )
             .children(detail.outbox.as_ref().and_then(outbox_section))
             .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
             .children(

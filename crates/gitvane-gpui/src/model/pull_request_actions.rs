@@ -261,28 +261,23 @@ pub enum PullRequestBarEffect {
     Failed(Error),
 }
 
-fn write_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&'static str> {
+fn account_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&'static str> {
     if bar.busy {
         Some(copy::PR_ACTION_BUSY)
     } else if row.account_unavailable {
         Some(copy::PR_ACTION_ACCOUNT_UNAVAILABLE)
-    } else if row.head.is_none() {
-        Some(copy::PR_ACTION_NO_HEAD)
     } else {
         None
     }
 }
 
+fn write_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&'static str> {
+    account_block(row, bar).or_else(|| row.head.is_none().then_some(copy::PR_ACTION_NO_HEAD))
+}
+
 pub fn comment_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&'static str> {
-    if bar.busy {
-        Some(copy::PR_ACTION_BUSY)
-    } else if row.account_unavailable {
-        Some(copy::PR_ACTION_ACCOUNT_UNAVAILABLE)
-    } else if bar.comment_draft.trim().is_empty() {
-        Some(copy::PR_COMMENT_EMPTY)
-    } else {
-        None
-    }
+    account_block(row, bar)
+        .or_else(|| bar.comment_draft.trim().is_empty().then_some(copy::PR_COMMENT_EMPTY))
 }
 
 pub fn control_block(
@@ -457,7 +452,8 @@ pub struct PullRequestBarState {
     label_draft: String,
     adding_label: bool,
     comment_draft: String,
-    posting_comment: bool,
+    comment_key: String,
+    posting_comment: Option<String>,
     reviewer_pool: ReviewerPool,
     reviewer_provider: Vec<ProviderReviewerCandidate>,
     reviewer_open: bool,
@@ -479,7 +475,7 @@ impl PullRequestBarState {
             merge_gate: MergeGate::Open,
             reviewer_draft: self.reviewer_draft.clone(),
             label_draft: self.label_draft.clone(),
-            comment_draft: self.comment_draft.clone(),
+            comment_draft: String::new(),
             reviewer_suggestions: if self.reviewer_open {
                 self.ranked_reviewers()
             } else {
@@ -515,13 +511,13 @@ impl PullRequestBarState {
         if delivered && self.adding_label {
             self.label_draft.clear();
         }
-        let posted = delivered && self.posting_comment;
-        if posted {
+        let posted = delivered && self.posting_comment.is_some();
+        if posted && self.posting_comment.as_ref() == Some(&self.comment_key) {
             self.comment_draft.clear();
         }
         self.adding_reviewer = false;
         self.adding_label = false;
-        self.posting_comment = false;
+        self.posting_comment = None;
         posted
     }
 
@@ -696,6 +692,7 @@ impl PullRequestBarState {
             ),
             PullRequestBarAction::EditCommentDraft(text) => {
                 self.comment_draft = text;
+                self.comment_key = row.key.clone();
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::PostComment => {
@@ -705,7 +702,7 @@ impl PullRequestBarState {
                 match ReviewTarget::from_row(row).repository() {
                     Ok(repository) => {
                         self.busy = true;
-                        self.posting_comment = true;
+                        self.posting_comment = Some(row.key.clone());
                         PullRequestBarEffect::Run(PullRequestCommand::Comment(
                             ProviderIssueCommentRequest {
                                 repository,
@@ -1136,6 +1133,8 @@ impl PullRequestBarState {
 
     pub fn view_for(&self, row: &PullRequestRowView, local: bool) -> PullRequestBarView {
         let mut view = self.view(local);
+        view.comment_draft =
+            if self.comment_key == row.key { self.comment_draft.clone() } else { String::new() };
         if row.provider_kind == Some(ProviderKind::GitLab) {
             return view;
         }

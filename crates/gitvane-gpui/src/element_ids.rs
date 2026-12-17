@@ -2200,6 +2200,7 @@ pub const REPO_PR_REVIEWER_REMOVE_PREFIX: &str = "repo-pr-reviewer-remove-";
 pub const REPO_PR_LABEL_INPUT_ID: &str = "repo-pr-label-input";
 pub const REPO_PR_LABEL_REMOVE_PREFIX: &str = "repo-pr-label-remove-";
 pub const REPO_PR_COMMENT_INPUT_ID: &str = "repo-pr-comment-input";
+pub const REPO_PR_COMMENT_CANCEL_ID: &str = "repo-pr-comment-cancel";
 pub const REPO_PR_COMMENT_POST_ID: &str = "repo-pr-comment-post";
 pub const REPO_PR_ACTION_PREFIX: &str = "repo-pr-action-";
 pub const REPO_PR_MERGE_METHODS_ID: &str = "repo-pr-merge-methods";

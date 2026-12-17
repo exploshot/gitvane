@@ -3276,6 +3276,7 @@ impl Render for ReviewView {
                             blocked,
                             busy,
                             readonly: busy,
+                            autofocus: true,
                             type_text: ReviewAction::TypeBody,
                             save: ReviewAction::SaveDraftComment,
                             cancel: ReviewAction::CancelDraftComment,

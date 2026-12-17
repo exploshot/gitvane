@@ -4,9 +4,10 @@ use gitvane_core::repository_pull_requests::{
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCommand,
-    PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
+    PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewTarget,
 };
 use pull_request_support::{NOW, pull_request, repository};
+use shared_types::provider::ProviderIssueCommentRequest;
 use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
 
 mod pull_request_support;
@@ -39,6 +40,59 @@ fn listed_row() -> PullRequestRowView {
         panic!("linked listing");
     };
     view.row(NUMBER as u64).expect("listed row").clone()
+}
+
+fn posted(bar: &mut PullRequestBarState, row: &PullRequestRowView) -> ProviderIssueCommentRequest {
+    bar.apply(PullRequestBarAction::EditCommentDraft(DRAFT.to_owned()), row, true);
+    let effect = bar.apply(PullRequestBarAction::PostComment, row, true);
+    let PullRequestBarEffect::Run(PullRequestCommand::Comment(request)) = effect else {
+        panic!("posting a comment runs a comment command");
+    };
+    request
+}
+
+#[test]
+fn posting_a_comment_dispatches_for_the_selected_pull_request() {
+    let row = listed_row();
+    let mut bar = PullRequestBarState::default();
+    let request = posted(&mut bar, &row);
+    assert_eq!(request.number, row.number);
+    assert_eq!(request.body, TRIMMED);
+    assert_eq!(
+        format!("{:?}", request.repository),
+        format!("{:?}", ReviewTarget::from_row(&row).repository().expect("repository"))
+    );
+    assert!(bar.view_for(&row, true).busy);
+    assert!(matches!(
+        bar.apply(PullRequestBarAction::PostComment, &row, true),
+        PullRequestBarEffect::Refused(reason) if reason == copy::PR_ACTION_BUSY
+    ));
+    assert!(bar.finish(true));
+    assert!(bar.view_for(&row, true).comment_draft.is_empty());
+}
+
+#[test]
+fn an_unconfirmed_post_keeps_the_draft() {
+    let row = listed_row();
+    let mut bar = PullRequestBarState::default();
+    posted(&mut bar, &row);
+    assert!(!bar.finish(false));
+    assert_eq!(bar.view_for(&row, true).comment_draft, DRAFT);
+}
+
+#[test]
+fn the_draft_belongs_to_one_pull_request() {
+    let row = listed_row();
+    let other =
+        PullRequestRowView { key: "other".to_owned(), number: row.number + 1, ..row.clone() };
+    let mut bar = PullRequestBarState::default();
+    bar.apply(PullRequestBarAction::EditCommentDraft(DRAFT.to_owned()), &row, true);
+    assert!(bar.view_for(&other, true).comment_draft.is_empty());
+    assert!(matches!(
+        bar.apply(PullRequestBarAction::PostComment, &other, true),
+        PullRequestBarEffect::Refused(reason) if reason == copy::PR_COMMENT_EMPTY
+    ));
+    assert_eq!(bar.view_for(&row, true).comment_draft, DRAFT);
 }
 
 #[test]

@@ -292,6 +292,7 @@ fn cold_rebuild_matches_warm_graph_and_removes_closed_instance() {
         store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
             + store::GLOBAL_CACHE_BUDGET_BYTES as u64
             + store::GRAPH_INSIGHTS_CACHE_BUDGET_BYTES
+            + store::CODE_INDEX_AGGREGATE_BUDGET_BYTES
     );
     assert_eq!(
         store::cache_aggregate_logical_budget_bytes(3).unwrap(),

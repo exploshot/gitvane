@@ -31,7 +31,7 @@ const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(100);
 const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
 // see NGG-242/NGG-268
 const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);
-// see GIT-74
+// see NGG-4222
 const LOCAL_MIN_EMIT_GAP: Duration = Duration::from_millis(250);
 const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(5);
 const REPOSITORY_AVAILABILITY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -83,7 +83,7 @@ pub fn next_wait_or_flush(
     }
     Some(settle.min(max_window - elapsed_since_first))
 }
-// see GIT-74
+// see NGG-4222
 pub fn emit_gap_remaining(
     since_last_emit: Option<Duration>,
     min_gap: Duration,

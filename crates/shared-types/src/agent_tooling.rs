@@ -1457,7 +1457,10 @@ impl TryFrom<WireLineRange> for LineRange {
 #[serde(rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum RetrievalSource {
     LocalObject,
-    PeerAnnotation { device_id: ToolIdentifier },
+    PeerAnnotation {
+        #[serde(rename = "deviceId")]
+        device_id: ToolIdentifier,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

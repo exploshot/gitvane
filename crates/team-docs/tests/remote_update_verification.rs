@@ -10,7 +10,7 @@ const LOCAL_PEER: u64 = 1;
 const REMOTE_PEER: u64 = 9;
 const SEPARATOR: char = '\u{1f}';
 const POSITION_ONE: &str = "00000000000000000001";
-const OVERSIZE_CHUNK_BYTES: usize = 6 * 1024 * 1024;
+const OVERSIZE_CHUNK_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHUNKS: usize = 8;
 
 fn join(parts: &[&str]) -> String {

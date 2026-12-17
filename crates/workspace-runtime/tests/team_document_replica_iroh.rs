@@ -61,7 +61,8 @@ struct Side {
 
 fn trust_for(data_dir: &Path, repository: &Path, devices: &[&DeviceId]) -> String {
     let store = store::open_peer_sql_store(data_dir).unwrap();
-    let scope = repository_identity_from_directory(repository).unwrap().as_str().to_owned();
+    let common = git2::Repository::open(repository).unwrap().path().to_path_buf();
+    let scope = repository_identity_from_directory(&common).unwrap().as_str().to_owned();
     for device in devices {
         store::trust_device(&store, &scope, &device.to_hex()).unwrap();
     }

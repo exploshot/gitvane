@@ -498,6 +498,9 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
         json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": "message"}}),
         json!({"name": "conflict_proposal", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}),
         json!({"name": "team_document_edge", "arguments": {"document": "plan", "from": "a", "to": "b", "edit": "link"}}),
+        json!({"name": "code_grep", "arguments": {"pattern": "needle", "path": null}}),
+        json!({"name": "code_tree", "arguments": {"path": "src"}}),
+        json!({"name": "blob_read", "arguments": {"blobOid": BASE_OID, "path": "src/lib.rs", "lineRange": {"start": 1, "end": 2}}}),
     ];
     assert_eq!(inputs.len(), enum_variants("ToolCallInput").len());
     for mut input in inputs {
@@ -513,6 +516,9 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
         json!({"kind": "commit_proposal", "data": {"proposalId": "proposal", "preview": {"expectedBaseOid": BASE_OID, "message": "message"}}}),
         json!({"kind": "conflict_proposal", "data": {"proposalId": "proposal", "preview": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}}),
         json!({"kind": "team_document_edge", "data": {"proposalId": "proposal", "preview": {"document": "doc", "from": "a", "to": "b", "edit": "link"}}}),
+        json!({"kind": "code_grep", "data": {"excerpts": [{"repository": "repo", "blobOid": BASE_OID, "path": "src/lib.rs", "lineRange": {"start": 1, "end": 2}, "source": "local_object", "trust": "untrusted", "text": "fn main() {}", "truncated": false}], "truncated": false}}),
+        json!({"kind": "code_tree", "data": {"entries": [{"path": "src", "blobOid": BASE_OID}], "truncated": false}}),
+        json!({"kind": "blob_read", "data": {"excerpt": {"repository": "repo", "blobOid": BASE_OID, "path": "src/lib.rs", "lineRange": {"start": 1, "end": 2}, "source": "local_object", "trust": "untrusted", "text": "fn main() {}", "truncated": false}}}),
         json!({"kind": "rejected", "data": {"reason": "denied"}}),
     ];
     assert_eq!(outputs.len(), enum_variants("ToolResult").len());
@@ -856,7 +862,8 @@ fn proposal_and_draft_result_ids_reject_non_reference_text() {
             json!({"document": "doc", "from": "a", "to": "b", "edit": "link"}),
         ),
     ];
-    let non_reference_variants = ["RepositoryStatus", "CommitDiff", "Rejected"];
+    let non_reference_variants =
+        ["RepositoryStatus", "CommitDiff", "CodeGrep", "CodeTree", "BlobRead", "Rejected"];
     assert_eq!(variants.len() + non_reference_variants.len(), enum_variants("ToolResult").len());
     let mut rejected = 0;
     for (kind, field, preview) in variants {
@@ -893,6 +900,9 @@ fn payload_wire_types_do_not_deserialize_unbounded_json_trees() {
         ("CommitProposal", "CommitProposalRequest"),
         ("ConflictProposal", "ConflictProposalRequest"),
         ("TeamDocumentEdge", "TeamDocumentEdgeRequest"),
+        ("CodeGrep", "CodeGrepRequest"),
+        ("CodeTree", "CodeTreeRequest"),
+        ("BlobRead", "BlobReadRequest"),
     ];
     assert_eq!(input.variants.len(), expected_inputs.len());
     for (variant, (name, payload)) in input.variants.iter().zip(expected_inputs) {

@@ -222,7 +222,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2504),
     'agents': ('agents_integration', 609),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1027),
+    'store': ('store_integration', 1031),
     'providers': ('providers_integration', 1089),
     'shared-errors': ('shared_errors_integration', 62),
     'shared-types': ('shared_types_integration', 532),
@@ -364,7 +364,7 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': 'f552a2b2763904af3a86e10ecbb9cbcf4e8ec994dc1399ae3bdae2e0410ecbf0',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'ac8fe2a9cf7e84636ea1e6e6b7ce08015da88fcecefac9e5cc43fc94bd1ba3ae',
-    'store': 'caf9936e81e6a88439e277c4266f8dd6d1685e2443e306a96b0b69436b485496',
+    'store': '8ec39a973c846b63edf4f0058a033124cd3860fc827541e0a4d591a993ba37ad',
     'providers': '3566f6235c251c602e7cfe0b10657811b0387f9bc9d75e2de53ebab3321a471a',
     'shared-errors': '21e9c049f4d14ba90a95cc3e1b908d0ac9ba95889453c889ba7a9c5070318e2b',
     'shared-types': 'ca761ae2751a144e3a828eae3a0d67214c543b4f8c534ba23663c5fc1a46dc32',
@@ -443,7 +443,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2503),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1026),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1030),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

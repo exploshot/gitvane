@@ -1114,6 +1114,7 @@ pub const DIAGRAM_MAX_LABEL_CHARS: usize = 120;
 pub const DIAGRAM_DASH_PX: f32 = 6.0;
 pub const DIAGRAM_DASH_GAP_PX: f32 = 4.0;
 pub const SEQUENCE_MAX_PARTICIPANTS: usize = 16;
+pub const SEQUENCE_MAX_STROKE_SEGMENTS: usize = 2048;
 pub const SEQUENCE_MAX_EVENTS: usize = 128;
 pub const SEQUENCE_ROW_PX: f32 = 44.0;
 pub const SEQUENCE_COLUMN_GAP_PX: f32 = 24.0;

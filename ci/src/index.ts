@@ -4,7 +4,7 @@ import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LANE_ONLY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, RUST_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -112,7 +112,6 @@ const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
 const CLIPPY_ALL_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS]
-const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
 const EXECUTED_DIRECTORY = '/tmp/executed'
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
@@ -144,7 +143,7 @@ const laneRootSkips = (packageName: string) => {
   return names.length === 0 ? [] : ['--', ...names]
 }
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/ci/gate_summary.py', 'tools/ci/tests/fixtures/gate/**', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-dev-entitlements.plist', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/dagger-lease/dagger-lease', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/ci/gate_summary.py', 'tools/ci/tests/fixtures/gate/**', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-dev-entitlements.plist', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh']
 const HOOK_SOURCE = ['.claude/hooks/**', '.codex/hooks/**', 'tools/shims/**', 'Makefile', 'Cargo.toml', 'tools/ci/*.py', 'crates/**/Cargo.toml', 'crates/**/src/lib.rs', 'crates/*/src/**/*.rs', 'tools/benchmarks/microvm/**', 'crates/**/tests/**']
 const HOOK_TESTS = '.claude/hooks/tests'
@@ -158,7 +157,7 @@ const emptyChangedPaths = (): File => dag.directory().withNewFile('changed-paths
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', '.github/workflows/desktop-bundles.yml', 'ci/src/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'vendor/gpui-pre-platform/Cargo.toml', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', 'docs/install-testers.md', 'docs/tests/**', 'Makefile']
+const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', '.github/workflows/desktop-bundles.yml', 'ci/src/**', 'ci/dagger-lease/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'vendor/gpui-pre-platform/Cargo.toml', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', 'docs/install-testers.md', 'docs/tests/**', 'Makefile']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/probe/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*', 'crates/providers/graphql/octokit/**', '!crates/providers/graphql/octokit/schema.graphql']
@@ -192,6 +191,9 @@ const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
+const PRODUCTION_PACKAGES = PRODUCTION_CHECKS.flat()
+const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_PACKAGES, '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
+const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
@@ -1401,13 +1403,26 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
   }
 
-  private laneGateSteps(clippied: Container, lane: LaneGate): Container {
-    return this.withStructuralHelper(this.rustTestContainer(clippied))
+  private async laneOnlyBody(source: Directory, capacity: EngineCapacity, runId: string, cargoJobs: number, reportAll: boolean, lane: LaneGate, timeoutMs: number): Promise<string> {
+    const sizing = sizeGate(capacity, cargoJobs, AUTO_SIZING, LANE_ONLY_LANE_NAMES, CARGO_LANE_NAMES)
+    const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
+    await this.rustToolchainContainer(source, sizing.cargoJobs)
+      .withExec([...LANE_TARGETS, lane.packageName, ...lane.testTargets])
+      .sync()
+    const rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
+      .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
+    const lanes = [{ name: RUST_LANE, run: () => this.laneGateSteps(rust, lane).stdout() }]
+    return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: lanes.length, reportAll, timeoutMs })}`
+  }
+
+  private laneGateSteps(base: Container, lane: LaneGate): Container {
+    return this.withStructuralHelper(this.rustTestContainer(base))
       .withExec(['python3', PACKAGE_TEST_RUNNER, lane.packageName, ...lane.testTargets, ...laneRootSkips(lane.packageName)])
   }
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
+    if (lane !== undefined) return this.laneOnlyBody(source, capacity, runId, cargoJobs, reportAll, lane, timeoutMs)
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
       : FAST_VERIFY_LANE_NAMES
@@ -1419,11 +1434,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
-    if (lane !== undefined) {
-      await this.rustToolchainContainer(source, sizing.cargoJobs)
-        .withExec([...LANE_TARGETS, lane.packageName, ...lane.testTargets])
-        .sync()
-    }
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
     if (!tests) rust = rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS)
@@ -1442,13 +1452,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
-        .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'gitvane-daemon', '--bin', 'gitvane-daemon'])
+        .withExec(PRODUCTION_BINARIES_BUILD)
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
-        .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/gitvane-daemon`, '/e2e-output/gitvane-daemon'])
+        .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${DAEMON_PACKAGE}`, '/e2e-output/gitvane-daemon'])
         .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
-      : lane === undefined ? rust : this.laneGateSteps(rust, lane)
+      : rust
     const runRust = async (): Promise<string> => {
       const preparedShards = rustTestShards
       const acceptance = acceptanceBase
@@ -1456,25 +1466,27 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const volumeLanes = [
         ...(preparedShards === undefined ? [] : [{ name: 'clippy', run: clippyLane }]),
         { name: 'workspace', run: () => workspaceRust().stdout() },
-        ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: async () => {
-          const releaseJobs = await this.probedReleaseCargoJobs(source)
-          return acceptance
-            .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/dev_guest_image_pins.txt')
-            .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
-            .withEnvVariable('CARGO_BUILD_JOBS', String(releaseJobs))
-            .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/missing-dev-pins.txt')
-            .withEnvVariable(GUEST_PINS_RELEASE_LTO_VARIABLE, GUEST_PINS_RELEASE_LTO)
-            .withEnvVariable(GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE, GUEST_PINS_RELEASE_OPT_LEVEL)
-            .withEnvVariable(GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE, GUEST_PINS_RELEASE_CODEGEN_UNITS)
-            .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
-            .stdout()
-        } }]),
+        ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: () => acceptance
+          .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/dev_guest_image_pins.txt')
+          .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
+          .stdout() }]),
         ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() }]),
       ]
+      const guestPinsRelease = async (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source))), runId)
+        .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/missing-dev-pins.txt')
+        .withEnvVariable(GUEST_PINS_RELEASE_LTO_VARIABLE, GUEST_PINS_RELEASE_LTO)
+        .withEnvVariable(GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE, GUEST_PINS_RELEASE_OPT_LEVEL)
+        .withEnvVariable(GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE, GUEST_PINS_RELEASE_CODEGEN_UNITS)
+        .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
+        .stdout()
+      const shardsThenRelease = async (preparedShards: Container): Promise<string> => verifyLanes([
+        { name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs) },
+        { name: 'guestPinsRelease', run: guestPinsRelease },
+      ], { maxConcurrent: 1, reportAll: true, timeoutMs })
       const volumeChain = (): Promise<string> => verifyLanes(volumeLanes, { maxConcurrent: 1, reportAll: true, timeoutMs })
       if (preparedShards === undefined) return volumeChain()
       return verifyLanes([
-        { name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs) },
+        { name: 'shards', run: () => shardsThenRelease(preparedShards) },
         { name: 'volume', run: volumeChain },
       ], { maxConcurrent: 2, reportAll: true, timeoutMs })
     }

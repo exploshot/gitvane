@@ -126,11 +126,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
             self.assertNotIn('release-test', body, name)
             self.assertNotIn('probedCargoJobs', body, name)
         verify = derived['verify']
-        release_jobs = ".withEnvVariable('CARGO_BUILD_JOBS', String(releaseJobs))"
-        self.assertIn('const releaseJobs = await this.probedReleaseCargoJobs(source)', verify)
+        self.assertIn('this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source))', verify)
         self.assertLess(verify.index('debug_override_embeds_and_fetches_dev_pins'),
-                        verify.index(release_jobs))
-        self.assertLess(verify.index(release_jobs),
                         verify.index('release_build_ignores_invalid_dev_override'))
         debug_cargo = {name: body for name, body in self.func_bodies(source).items()
                        if name not in derived and 'probedCargoJobs' in body}

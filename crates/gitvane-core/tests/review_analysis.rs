@@ -306,12 +306,12 @@ fn gitlab_ci_fixture(
         ApiToken::new("fixture-token").expect("token"),
     )
     .expect("credential");
-    let adapter = Adapter::GitLab(
+    let adapter = Adapter::GitLab(Box::new(
         GitlabAdapter::new(
             ApiClient::new(credential, transport, SpendCaller::ManualRefresh).expect("client"),
         )
         .expect("adapter"),
-    );
+    ));
     let timestamp = Timestamp::from_epoch_seconds(1).expect("timestamp");
     let anchor = BranchAnchor {
         repository_id: Some(RemoteRepositoryId::from_number(42)),

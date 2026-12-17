@@ -152,7 +152,7 @@ pub struct ProviderCheckPages {
 
 pub enum Adapter {
     GitHub(Box<GithubAdapter>),
-    GitLab(GitlabAdapter),
+    GitLab(Box<GitlabAdapter>),
 }
 
 impl Adapter {
@@ -241,7 +241,7 @@ impl Adapter {
     pub fn for_kind(kind: identity::ProviderKind, client: ApiClient) -> Result<Self, Error> {
         Ok(match kind {
             identity::ProviderKind::GitHub => Self::GitHub(Box::new(GithubAdapter::new(client)?)),
-            identity::ProviderKind::GitLab => Self::GitLab(GitlabAdapter::new(client)?),
+            identity::ProviderKind::GitLab => Self::GitLab(Box::new(GitlabAdapter::new(client)?)),
         })
     }
 

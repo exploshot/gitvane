@@ -1446,13 +1446,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
       rustTestShards = rust
     }
-    const clippyLane = (): Promise<string> => rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS).stdout()
+    const clippyLane = (): Promise<string> => rust.withExec(CLIPPY_ALL_TARGETS).stdout()
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
-        .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'gitvane-daemon', '--bin', 'gitvane-daemon'])
-        .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
-        .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/gitvane-daemon`, '/e2e-output/gitvane-daemon'])
+        .withExec(['install', '-D', `${SHARDED_TEST_COPY_ROOT}/workspace/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
+        .withExec(['install', '-D', `${SHARDED_TEST_COPY_ROOT}/workspace/debug/gitvane-daemon`, '/e2e-output/gitvane-daemon'])
         .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])

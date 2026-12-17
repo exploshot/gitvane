@@ -8,6 +8,7 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use sha1::{Digest, Sha1};
@@ -19,6 +20,8 @@ use crate::git_environment::{
 use crate::repository::{git_err, open_repository, with_read_repository};
 
 const REFRESH_MARKER_FILE: &str = "gitvane-status-refresh";
+const REFRESH_REGISTRY_UNAVAILABLE: &str = "status refresh registry is unavailable";
+static REFRESHES_IN_FLIGHT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 const GIT_PROGRAM: &str = "git";
 const STATUS_CLI_ARGS: [&str; 6] =
     ["-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--renames"];
@@ -62,6 +65,7 @@ const STATUS_SNAPSHOT_HASH_LIMIT: &str = "status snapshot requests exceed the ha
 const STATUS_SNAPSHOT_FILE_CHANGED: &str = "working file changed while hashing its status";
 const IGNORED_STATUS_PATH_EMPTY: &str = "ignored status path is empty";
 
+#[derive(Clone, Copy)]
 enum UntrackedFilesMode {
     No,
     Normal,
@@ -140,7 +144,7 @@ pub fn get_status_snapshot_with_checkpoint(
             }
         }
     }
-    let status = get_repository_status(repo_path)?;
+    let status = repository_status_in(&repo, StatusRefresh::LockFree, checkpoint)?;
     checkpoint()?;
     let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let mut identities = Vec::with_capacity(selected.len());
@@ -273,16 +277,22 @@ fn repository_status(
     refresh: StatusRefresh,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
-    with_read_repository(repo_path, |repo| {
-        if repo.workdir().is_none() {
-            return Err(Error::RepositoryPathUnavailable { path: PathBuf::from(repo_path) });
-        }
-        let (head, head_sha, detached) = head_info(repo)?;
-        let merge_state = merge_state(repo)?;
-        let untracked_mode = untracked_files_mode(repo)?;
-        let entries = cli_status_entries(repo, &untracked_mode, refresh, checkpoint)?;
-        Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
-    })
+    with_read_repository(repo_path, |repo| repository_status_in(repo, refresh, checkpoint))
+}
+
+fn repository_status_in(
+    repo: &Repository,
+    refresh: StatusRefresh,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<RepositoryStatus, Error> {
+    if repo.workdir().is_none() {
+        return Err(Error::RepositoryPathUnavailable { path: repo.path().to_path_buf() });
+    }
+    let (head, head_sha, detached) = head_info(repo)?;
+    let merge_state = merge_state(repo)?;
+    let untracked_mode = untracked_files_mode(repo)?;
+    let entries = cli_status_entries(repo, &untracked_mode, refresh, checkpoint)?;
+    Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
 }
 
 pub(crate) fn worktree_ignored_path_count(
@@ -527,6 +537,44 @@ fn record_refreshed_index(repo: &Repository) -> Result<(), Error> {
     std::fs::write(&path, current).map_err(|error| status_io_error(path, error))
 }
 
+fn spawn_index_refresh(
+    repo: &Repository,
+    untracked_mode: &UntrackedFilesMode,
+) -> Result<(), Error> {
+    let git_dir = repo.path().to_path_buf();
+    let mode = *untracked_mode;
+    let mut running = REFRESHES_IN_FLIGHT.lock().map_err(|_| refresh_registry_error(&git_dir))?;
+    if !running.insert(git_dir.clone()) {
+        return Ok(());
+    }
+    drop(running);
+    std::thread::spawn(move || {
+        let outcome = refresh_index(&git_dir, &mode);
+        match REFRESHES_IN_FLIGHT.lock() {
+            Ok(mut running) => running.remove(&git_dir),
+            Err(poisoned) => poisoned.into_inner().remove(&git_dir),
+        };
+        if let Err(error) = outcome {
+            tracing::event!(tracing::Level::WARN, error = %error, "status index refresh failed");
+        }
+    });
+    Ok(())
+}
+
+fn refresh_index(git_dir: &Path, mode: &UntrackedFilesMode) -> Result<(), Error> {
+    let repo = Repository::open(git_dir).map_err(|error| git_err(STATUSES_OPERATION, error))?;
+    cli_status_entries(&repo, mode, StatusRefresh::Forced, &|| Ok(()))?;
+    record_refreshed_index(&repo)
+}
+
+fn refresh_registry_error(git_dir: &Path) -> Error {
+    Error::Repo {
+        operation: STATUSES_OPERATION,
+        path: Some(git_dir.to_path_buf()),
+        detail: REFRESH_REGISTRY_UNAVAILABLE.to_owned(),
+    }
+}
+
 fn cli_status_entries(
     repo: &Repository,
     untracked_mode: &UntrackedFilesMode,
@@ -563,10 +611,7 @@ fn cli_status_entries(
         && index_changed_since_refresh(repo, &current)?
         && marker_writable(repo)?
     {
-        let refreshed =
-            cli_status_entries(repo, untracked_mode, StatusRefresh::Forced, checkpoint)?;
-        record_refreshed_index(repo)?;
-        return Ok(refreshed);
+        spawn_index_refresh(repo, untracked_mode)?;
     }
     let mut records = output.stdout.split(|byte| *byte == STATUS_RECORD_SEPARATOR);
     let mut entries = Vec::new();

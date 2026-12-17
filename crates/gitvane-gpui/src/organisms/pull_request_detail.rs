@@ -4,23 +4,23 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
-    action_click, avatar, badge, caps_title, edit_action, icon_button, label_badge, meta_text,
-    muted_text, press_if, surface, text_input,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
+    action_click, avatar, badge, button, caps_title, edit_action, icon_button, label_badge,
+    meta_text, muted_text, press_if, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
-    REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
-    REPO_PR_LABEL_INPUT_ID, REPO_PR_LABEL_REMOVE_PREFIX, REPO_PR_REVIEWER_INPUT_ID,
-    REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID,
-    repo_pr_reviewer_suggestion_id, verdict_id,
+    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_COMMENT_INPUT_ID,
+    REPO_PR_COMMENT_POST_ID, REPO_PR_DESCRIPTION_ID, REPO_PR_DETAIL_EMPTY_SELECTOR,
+    REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID, REPO_PR_LABEL_INPUT_ID,
+    REPO_PR_LABEL_REMOVE_PREFIX, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX,
+    REPO_PR_REVIEWER_SUGGESTIONS_ID, repo_pr_reviewer_suggestion_id, verdict_id,
 };
 use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
     OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
     PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewVerdict,
-    ReviewerView, control_block, initials, state_pill,
+    ReviewerView, comment_block, control_block, initials, state_pill,
 };
 use crate::molecules::{
     DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button,
@@ -91,6 +91,44 @@ fn conversation_section(comments: &[ConversationComment]) -> Option<Div> {
             ),
         )
     })
+}
+
+fn comment_composer(
+    row: &PullRequestRowView,
+    bar: &PullRequestBarView,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    let blocked = comment_block(row, bar);
+    v_flex()
+        .gap_2()
+        .child(
+            text_input(
+                REPO_PR_COMMENT_INPUT_ID,
+                &bar.comment_draft,
+                copy::PR_COMMENT_PLACEHOLDER,
+                edit_action(on_action, |text| {
+                    RepositoryPullRequestsAction::bar(PullRequestBarAction::EditCommentDraft(text))
+                }),
+            )
+            .multiline(theme::REVIEW_BODY_MIN_HEIGHT_PX),
+        )
+        .child(
+            div().flex().justify_end().child(
+                button(
+                    ButtonKind::Primary,
+                    REPO_PR_COMMENT_POST_ID,
+                    copy::PR_COMMENT_POST,
+                    press_if(
+                        blocked.is_none(),
+                        action_click(
+                            on_action,
+                            RepositoryPullRequestsAction::bar(PullRequestBarAction::PostComment),
+                        ),
+                    ),
+                )
+                .when_some(blocked, |button, reason| button.hint(reason)),
+            ),
+        )
 }
 
 fn body_text(text: impl Into<SharedString>) -> Div {
@@ -460,6 +498,7 @@ pub fn pull_request_detail(
         div()
             .children(sections(row, &detail.bar, on_action))
             .children(detail.conversation.and_then(conversation_section))
+            .child(comment_composer(row, &detail.bar, on_action))
             .children(detail.outbox.as_ref().and_then(outbox_section))
             .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
             .children(

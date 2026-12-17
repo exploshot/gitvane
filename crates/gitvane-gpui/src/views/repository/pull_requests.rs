@@ -1005,6 +1005,16 @@ impl RepositoryView {
         );
     }
 
+    fn reload_conversation(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.repository_pull_requests.selected_row().cloned() else { return };
+        match ReviewTarget::from_row(&row).repository() {
+            Ok(repository) => self.load_conversation(repository, row.number, cx),
+            Err(error) => {
+                self.report_operation_error(copy::REPO_PR_CONVERSATION_FAILED, &error, cx)
+            }
+        }
+    }
+
     fn load_conversation(
         &mut self,
         repository: ProviderRepository,
@@ -1171,10 +1181,13 @@ impl RepositoryView {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
-                    view.repository_pull_requests.bar_mut().finish(delivered);
+                    let posted = view.repository_pull_requests.bar_mut().finish(delivered);
                     view.refresh_merge_options(true, cx);
                     if delivered {
                         view.load_repository_pull_requests(true, cx);
+                    }
+                    if posted {
+                        view.reload_conversation(cx);
                     }
                 },
                 cx,

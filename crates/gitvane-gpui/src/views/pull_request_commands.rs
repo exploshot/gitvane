@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderMergeOptions, ProviderReviewerCandidate};
@@ -23,6 +24,18 @@ pub fn pull_request_command_work(
         PullRequestCommand::Action(request) => {
             let receipt = runtime.pull_request_action(request);
             Ok(Box::pin(async move { receipt.await.map(PullRequestCommandOutcome::from) }))
+        }
+        PullRequestCommand::Comment(request) => {
+            let receipt =
+                runtime.write_provider_review_comment(ProviderCommentWrite::IssueComment(request));
+            Ok(Box::pin(async move {
+                let receipt = receipt.await?;
+                Ok(if receipt.confirmed {
+                    PullRequestCommandOutcome::Done
+                } else {
+                    PullRequestCommandOutcome::Uncertain(receipt.detail)
+                })
+            }))
         }
         PullRequestCommand::Checkout(target) => {
             let path = path.ok_or_else(|| Error::Validation {

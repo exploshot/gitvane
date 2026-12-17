@@ -374,6 +374,8 @@ pub enum PullRequestBarAction {
     EditLabelDraft(String),
     AddLabel,
     RemoveLabel(String),
+    EditCommentDraft(String),
+    PostComment,
     OpenVerdict(ReviewVerdict),
     TypeVerdictBody(String),
     SubmitVerdict,

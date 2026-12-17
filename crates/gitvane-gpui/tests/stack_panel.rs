@@ -18,9 +18,9 @@ use gitvane_gpui::element_ids::{
     STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_SELECTOR,
     STACK_REFRESH_ID, STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID, STACK_SUBTITLE_SELECTOR,
     STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
-    STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_WALK_NEXT_ID,
-    STACK_WALK_POSITION_SELECTOR, stack_inspector_field_id, stack_lane_toggle_id, stack_mode_id,
-    stack_restore_id, stack_row_id, stack_table_cell_id, stack_table_row_id,
+    STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, stack_inspector_field_id,
+    stack_lane_toggle_id, stack_mode_id, stack_restore_id, stack_row_id, stack_table_cell_id,
+    stack_table_row_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
@@ -439,7 +439,7 @@ fn the_branch_table_lists_every_branch_with_all_columns() {
 }
 
 #[test]
-fn the_inspector_describes_the_focused_branch_and_walks_the_chain() {
+fn the_inspector_describes_the_focused_branch() {
     let (root, tokio) = fixture();
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
@@ -451,11 +451,6 @@ fn the_inspector_describes_the_focused_branch_and_walks_the_chain() {
         assert!(mounted.present(&stack_inspector_field_id(slug)), "{slug}");
     }
     assert!(mounted.present(STACK_RESTACK_SUBTREE_ID));
-    assert!(mounted.present(STACK_WALK_POSITION_SELECTOR));
-    let first = inspector.branch.clone();
-    mounted.click(STACK_WALK_NEXT_ID);
-    let walked = mounted.sections().inspector.expect("inspector after walk");
-    assert_ne!(walked.branch, first);
 }
 
 #[test]

@@ -84,8 +84,6 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            StackAction::WalkPrevious => self.step_stack_focus(false, cx),
-            StackAction::WalkNext => self.step_stack_focus(true, cx),
             StackAction::Apply => {
                 if let Err(refusal) = self.stack.request_apply() {
                     self.refuse_management(refusal.line(), cx);
@@ -200,12 +198,6 @@ impl RepositoryView {
             }
         }
         cx.notify();
-    }
-
-    fn step_stack_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Err(refusal) = self.stack.step_focus(forward) {
-            self.refuse_management(refusal.line(), cx);
-        }
     }
 
     fn reveal_stack_history(
@@ -558,6 +550,7 @@ impl RepositoryView {
             layout: &self.inspector,
             on_intent,
             handle,
+            pull_request: None,
         }
     }
 

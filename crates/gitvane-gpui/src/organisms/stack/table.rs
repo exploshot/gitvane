@@ -4,16 +4,16 @@ use gpui::prelude::*;
 
 use gpui::{Div, FontWeight, MouseButton, SharedString, div, px};
 
-use super::common::{pill, status_word};
-use super::{StackHandler, StackTree};
+use super::common::{ci_word, pill, pull_request_trigger, status_word};
+use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button, lane_canvas, meta_text,
-    muted_text, press, pressable,
+    muted_text, press, pressable, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id, stack_table_cell_id,
-    stack_table_row_id,
+    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id, stack_open_pr_id,
+    stack_table_cell_id, stack_table_row_id,
 };
 use crate::model::{StackFold, StackTableRow, StackTrunkRow};
 use crate::molecules::grow_cell;
@@ -92,7 +92,30 @@ fn layer_cell(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Di
         )
 }
 
-fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div {
+fn pull_request_cell(
+    index: usize,
+    row: &StackTableRow,
+    cards: &StackCards,
+    on_action: &StackHandler,
+) -> Div {
+    let cell = div().flex().items_center();
+    match (&row.linked, row.preview_submission) {
+        (Some(linked), _) => cell.child(pull_request_trigger(linked, cards)),
+        (None, Some(action)) => cell.child(text_action(
+            stack_open_pr_id(index),
+            copy::STACK_ACTION_PREVIEW_SUBMISSION,
+            press(action_click(on_action, action)),
+        )),
+        (None, _) => cell.child(pill(&row.pull_request)),
+    }
+}
+
+fn table_row(
+    index: usize,
+    row: &StackTableRow,
+    cards: &StackCards,
+    on_action: &StackHandler,
+) -> Div {
     let palette = theme::palette();
     let marked = |column: &'static str, element: Div| {
         let id = stack_table_cell_id(index, column);
@@ -111,9 +134,9 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
         .child(marked("layer", layer_cell(index, row, on_action)))
         .child(
             marked("pull-request", cell(theme::STACK_PULL_REQUEST_COLUMN_PX))
-                .child(pill(&row.pull_request)),
+                .child(pull_request_cell(index, row, cards, on_action)),
         )
-        .child(marked("ci", cell(theme::STACK_CI_COLUMN_PX)).child(status_word(&row.ci)))
+        .child(marked("ci", cell(theme::STACK_CI_COLUMN_PX)).child(ci_word(&row.ci)))
         .child(marked("sync", cell(theme::STACK_SYNC_COLUMN_PX)).child(status_word(&row.sync)));
     let selector = stack_table_row_id(index);
     div().debug_selector(move || selector).child(pressable(
@@ -140,6 +163,7 @@ pub fn branch_table(
     rows: &[StackTableRow],
     trunk: Option<&StackTrunkRow>,
     tree: &StackTree,
+    cards: &StackCards,
     on_action: &StackHandler,
 ) -> Option<Div> {
     let focus = tree.handle.clone();
@@ -156,7 +180,9 @@ pub fn branch_table(
             .flex()
             .flex_col()
             .child(table_header())
-            .children(rows.iter().enumerate().map(|(index, row)| table_row(index, row, on_action)))
+            .children(
+                rows.iter().enumerate().map(|(index, row)| table_row(index, row, cards, on_action)),
+            )
             .children(trunk.map(|trunk| trunk_row(trunk, rows.len()))),
     )
 }

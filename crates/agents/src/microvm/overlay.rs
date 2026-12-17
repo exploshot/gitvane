@@ -430,8 +430,14 @@ impl ScratchLayer {
     }
 
     pub fn discard(self) -> Result<Vec<TeardownResidue>> {
-        self.allocation.lock().map_err(|_| failed(MicroVmStage::Reconcile))?.release();
-        discard_directory(&self.root, &self.session, Some(self.directory.as_ref()))
+        let released = self
+            .allocation
+            .lock()
+            .map(|mut slot| slot.release())
+            .map_err(|_| failed(MicroVmStage::Reconcile));
+        let residue = discard_directory(&self.root, &self.session, Some(self.directory.as_ref()));
+        released?;
+        residue
     }
 
     pub fn reclaim_orphans(
@@ -655,6 +661,14 @@ fn allocate_scratch_with(
         ScratchReservation::Reserved => Ok(ScratchAllocation::reserved()),
         ScratchReservation::Unreserved { headroom } => account_unreserved(bytes, headroom, stage),
     }
+}
+
+pub(crate) fn materialize_scratch_unaccounted(
+    file: &File,
+    bytes: u64,
+    stage: MicroVmStage,
+) -> Result<()> {
+    materialize_scratch(file, bytes, stage, reserve_scratch).map(drop)
 }
 
 fn materialize_scratch(

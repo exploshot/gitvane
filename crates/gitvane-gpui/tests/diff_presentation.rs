@@ -34,7 +34,7 @@ const BODY_LINES: usize = 40;
 const GUTTERS_PER_LINE: f32 = 2.0;
 const PINNED_SCROLL_ROWS: f32 = 5.0;
 const LONG_LINE_BYTES: usize = 5000;
-const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 19] = [
+const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 26] = [
     ("src/a.rs", Some("rust")),
     ("a.ts", Some("typescript")),
     ("a.tsx", Some("tsx")),
@@ -47,6 +47,13 @@ const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 19] = [
     ("ci.yml", Some("yaml")),
     ("src/Program.cs", Some("csharp")),
     ("README.md", Some("markdown")),
+    ("a.py", Some("python")),
+    ("run.sh", Some("bash")),
+    ("a.css", Some("css")),
+    ("a.html", Some("html")),
+    ("main.go", Some("go")),
+    ("a.h", Some("c")),
+    ("a.cpp", Some("cpp")),
     ("Makefile", None),
     ("notes.txt", None),
     ("dir.rs/readme", None),

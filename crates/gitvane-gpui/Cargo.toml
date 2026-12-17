@@ -90,6 +90,10 @@ name = "pull_request_card"
 path = "tests/pull_request_card.rs"
 
 [[test]]
+name = "pull_request_comment_composer"
+path = "tests/pull_request_comment_composer.rs"
+
+[[test]]
 name = "quit_drain"
 path = "tests/quit_drain.rs"
 

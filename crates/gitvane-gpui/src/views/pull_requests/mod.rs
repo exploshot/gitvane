@@ -905,10 +905,13 @@ impl PullRequestPanel {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |panel: &mut Self, delivered, cx| {
-                    panel.bar.finish(delivered);
+                    let posted = panel.bar.finish(delivered);
                     panel.refresh_merge_options(true, cx);
                     if delivered {
                         panel.sweep(cx);
+                    }
+                    if let (true, Some(row)) = (posted, panel.selected_row()) {
+                        panel.load_conversation(&row, cx);
                     }
                 },
                 cx,

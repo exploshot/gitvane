@@ -10,7 +10,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
+    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_COMMENT_CANCEL_ID,
+    REPO_PR_COMMENT_INPUT_ID, REPO_PR_COMMENT_POST_ID, REPO_PR_DESCRIPTION_ID,
     REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
     REPO_PR_LABEL_INPUT_ID, REPO_PR_LABEL_REMOVE_PREFIX, REPO_PR_REVIEWER_INPUT_ID,
     REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID,
@@ -19,12 +20,12 @@ use crate::element_ids::{
 use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
     OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
-    PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewVerdict,
-    ReviewerView, control_block,
+    PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget,
+    ReviewVerdict, ReviewerView, comment_block, control_block,
 };
 use crate::molecules::{
-    DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button,
-    conversation_comment_row, dropdown_host, empty_state, outbox_conflict_row,
+    DraftEditor, DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button,
+    conversation_comment_row, draft_editor, dropdown_host, empty_state, outbox_conflict_row,
     pull_request_action_bar, pull_request_summary,
 };
 use crate::organisms::{
@@ -91,6 +92,38 @@ fn conversation_section(comments: &[ConversationComment]) -> Option<Div> {
             ),
         )
     })
+}
+
+fn comment_composer(
+    bar: &PullRequestBarView,
+    blocked: Option<&'static str>,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    draft_editor(
+        DraftEditor {
+            field: REPO_PR_COMMENT_INPUT_ID.into(),
+            save_id: REPO_PR_COMMENT_POST_ID.into(),
+            cancel_id: REPO_PR_COMMENT_CANCEL_ID.into(),
+            placeholder: copy::PR_COMMENT_PLACEHOLDER,
+            save_label: copy::PR_COMMENT_POST,
+            cancel_label: copy::CANCEL,
+            buffer: &bar.comment_draft,
+            height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
+            blocked,
+            busy: bar.busy,
+            readonly: false,
+            autofocus: false,
+            type_text: |text| {
+                RepositoryPullRequestsAction::bar(PullRequestBarAction::EditCommentDraft(text))
+            },
+            save: RepositoryPullRequestsAction::bar(PullRequestBarAction::PostComment),
+            cancel: RepositoryPullRequestsAction::bar(PullRequestBarAction::EditCommentDraft(
+                String::new(),
+            )),
+            extra: None,
+        },
+        on_action,
+    )
 }
 
 fn body_text(text: impl Into<SharedString>) -> Div {
@@ -389,6 +422,11 @@ pub fn pull_request_detail(
         div()
             .children(sections(row, &detail.bar, on_action))
             .children(detail.conversation.and_then(conversation_section))
+            .children(
+                ReviewTarget::from_row(row).repository().is_ok().then(|| {
+                    comment_composer(&detail.bar, comment_block(row, &detail.bar), on_action)
+                }),
+            )
             .children(detail.outbox.as_ref().and_then(outbox_section))
             .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
             .children(

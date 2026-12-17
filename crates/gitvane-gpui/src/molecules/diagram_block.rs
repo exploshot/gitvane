@@ -110,8 +110,8 @@ pub fn diagram_block(id: impl Into<ElementId>, source: &str) -> AnyElement {
     if let Ok(chart) = Flowchart::parse(source) {
         return flowchart_element(id, chart.layout());
     }
-    match SequenceDiagram::parse(source) {
-        Ok(diagram) => sequence_element(id, diagram.layout()),
+    match SequenceDiagram::parse(source).and_then(|diagram| diagram.layout()) {
+        Ok(layout) => sequence_element(id, layout),
         Err(_) => diagram_source_block(id, source).into_any_element(),
     }
 }

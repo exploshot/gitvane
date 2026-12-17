@@ -11,6 +11,11 @@ const NOTE_OVER: &str = "over";
 const NOTE_LEFT: &str = "left of";
 const NOTE_RIGHT: &str = "right of";
 const ALIAS_KEYWORD: &str = "as";
+const ARROW_SOLID_HEAD: &str = "->>";
+const ARROW_DASHED_HEAD: &str = "-->>";
+const ARROW_SOLID_OPEN: &str = "->";
+const ARROW_DASHED_OPEN: &str = "-->";
+const ARROW_CHARS: [char; 2] = ['-', '>'];
 const LABEL_SEPARATOR: char = ':';
 const NOTE_TARGET_SEPARATOR: char = ',';
 
@@ -58,12 +63,19 @@ fn checked_label(text: &str) -> Result<String, MermaidError> {
 
 fn parse_arrow(token: &str) -> Result<(bool, bool), MermaidError> {
     match token {
-        "->>" => Ok((false, true)),
-        "-->>" => Ok((true, true)),
-        "->" => Ok((false, false)),
-        "-->" => Ok((true, false)),
+        ARROW_SOLID_HEAD => Ok((false, true)),
+        ARROW_DASHED_HEAD => Ok((true, true)),
+        ARROW_SOLID_OPEN => Ok((false, false)),
+        ARROW_DASHED_OPEN => Ok((true, false)),
         _ => Err(MermaidError::Unsupported),
     }
+}
+
+fn within_budget(strokes: &[(Vertex, Vertex)]) -> Result<(), MermaidError> {
+    if strokes.len() > theme::SEQUENCE_MAX_STROKE_SEGMENTS {
+        return Err(MermaidError::TooLarge);
+    }
+    Ok(())
 }
 
 fn text_width(text: &str) -> f32 {
@@ -176,7 +188,7 @@ impl SequenceDiagram {
             return Err(MermaidError::Malformed);
         }
         let (token, rest) =
-            split_while(rest.trim_start(), |character| character == '-' || character == '>');
+            split_while(rest.trim_start(), |character| ARROW_CHARS.contains(&character));
         let (dashed, arrow) = parse_arrow(token)?;
         let (to_id, rest) = split_while(rest.trim_start(), is_id_char);
         if to_id.is_empty() {
@@ -224,7 +236,7 @@ impl SequenceDiagram {
         Ok(diagram)
     }
 
-    pub fn layout(&self) -> SequenceLayout {
+    pub fn layout(&self) -> Result<SequenceLayout, MermaidError> {
         let widest_box = self.participants.iter().map(|p| box_width(&p.label)).fold(0.0, f32::max);
         let label_pitch = self
             .events
@@ -258,6 +270,7 @@ impl SequenceDiagram {
         let mut labels = Vec::new();
         for index in 0..self.participants.len() {
             strokes.extend(dashes((column(index), top + top), (column(index), bottom - top)));
+            within_budget(&strokes)?;
         }
         for (row, event) in self.events.iter().enumerate() {
             let y = height + theme::SEQUENCE_ROW_PX * (row + 1) as f32;
@@ -266,6 +279,7 @@ impl SequenceDiagram {
                     let (tail, tip) = ((column(*from), y), (column(*to), y));
                     if *dashed {
                         strokes.extend(dashes(tail, tip));
+                        within_budget(&strokes)?;
                     } else {
                         strokes.push((tail, tip));
                     }
@@ -310,12 +324,12 @@ impl SequenceDiagram {
             node.center = shift(node.center);
         }
         let shift_pair = |(a, b): (Vertex, Vertex)| (shift(a), shift(b));
-        SequenceLayout {
+        Ok(SequenceLayout {
             size: (right - left + margin * 2.0, bottom + top + margin * 2.0),
             nodes,
             strokes: strokes.into_iter().map(shift_pair).collect(),
             arrows: arrows.into_iter().map(shift_pair).collect(),
             labels: labels.into_iter().map(|(point, text)| (shift(point), text)).collect(),
-        }
+        })
     }
 }

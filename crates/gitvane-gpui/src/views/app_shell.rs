@@ -63,11 +63,11 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentsView, DashboardEvent, DashboardView,
-    FeedbackView, LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged,
-    PlanStackRequested, ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested,
-    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
-    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    AgentsView, DashboardEvent, DashboardView, FeedbackView, LocalPullRequestRequested,
+    MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged,
+    PullRequestPanel, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
+    ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
+    StatusFooter,
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;

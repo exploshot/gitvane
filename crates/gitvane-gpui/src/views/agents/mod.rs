@@ -6,9 +6,9 @@ use std::time::{Instant, SystemTime};
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, Stateful, WeakEntity,
-    Window, div,
+    App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, Stateful,
+    WeakEntity, Window, div,
 };
 use gpui_base::v_flex;
 
@@ -28,11 +28,10 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, f
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
-    AgentSetupModel, ManagedPage,
-    AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest, DragOutcome,
-    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
-    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
-    SplitSide, TaskBase, canvas_centre, metrics_view, step_target,
+    AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest,
+    DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
+    ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection,
+    SourceState, SplitSide, TaskBase, canvas_centre, metrics_view, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -1208,13 +1207,13 @@ impl Render for AgentsView {
                         )),
                 };
                 pane(workspace)
-                .children(agent_run_confirmation(&self.runs, &on_run_action))
-                .children(agent_task_dialog(
-                    self.task.as_ref().zip(self.repository.as_deref()),
-                    &self.task_focus,
-                    &on_run_action,
-                ))
-                .children(self.environment_confirmation(cx))
+                    .children(agent_run_confirmation(&self.runs, &on_run_action))
+                    .children(agent_task_dialog(
+                        self.task.as_ref().zip(self.repository.as_deref()),
+                        &self.task_focus,
+                        &on_run_action,
+                    ))
+                    .children(self.environment_confirmation(cx))
             }
             AgentsMode::Map => pane(row().child(self.map_surface(cx))),
             AgentsMode::Metrics => pane(row().child(agent_metrics(&metrics_view(&self.runs)))),

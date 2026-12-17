@@ -11,11 +11,7 @@ use crate::element_ids::{AGENT_SETUP_CHECK_ID, AGENT_SETUP_CLOSE_ID, AGENT_SETUP
 use crate::model::{AgentSetupAction, AgentSetupModel, SetupStep};
 use crate::theme;
 
-fn step_row(
-    number: usize,
-    step: &SetupStep,
-    on_action: &ActionHandler<AgentSetupAction>,
-) -> Div {
+fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetupAction>) -> Div {
     let (label, tone) = if step.done {
         (copy::AGENT_SETUP_STEP_DONE, BadgeTone::Success)
     } else {

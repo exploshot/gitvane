@@ -9,7 +9,8 @@ pub const AGENT_SETUP_OPEN_IMAGE: &str = "Open guest image";
 pub const AGENT_SETUP_OPEN_LAYERS: &str = "Open guest layers";
 
 pub const AGENT_SETUP_STEP_PROVIDER: &str = "Connect a model provider";
-pub const AGENT_SETUP_STEP_PROVIDER_DETAIL: &str = "Agents need at least one enabled Codex or Claude Code account to talk to a model.";
+pub const AGENT_SETUP_STEP_PROVIDER_DETAIL: &str =
+    "Agents need at least one enabled Codex or Claude Code account to talk to a model.";
 pub const AGENT_SETUP_STEP_IMAGE: &str = "Select or create a guest image";
 pub const AGENT_SETUP_IMAGE_DETAIL: &str = "Pick the guest image agents boot from, then add the Codex or Claude Code layer. Image and layer are explained below.";
 pub const AGENT_SETUP_STEP_READY: &str = "Check readiness";

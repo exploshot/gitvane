@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_core::agent_run_setup::submit_agent_run;
-use gitvane_core::model_providers::{AgentSetupGap, agent_setup_gaps, agent_settings_status};
+use gitvane_core::model_providers::{AgentSetupGap, agent_settings_status, agent_setup_gaps};
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::AccountRegistry;
 use shared_types::agent_bus::{

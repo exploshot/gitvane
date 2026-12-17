@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, InsightUnavailability, LocalReviewRefusal, Result};
 use shared_types::pr_query::PrQueryState;
-use shared_types::provider::{ProviderKind, ProviderRepository};
+use shared_types::provider::{
+    ProviderChangeRequest, ProviderKind, ProviderReferenceOutcome, ProviderRepository,
+    ProviderRequestState,
+};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
 use shared_types::{
     CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkOutcome,
@@ -596,4 +599,70 @@ pub async fn repository_ci_insights(
         },
         collected => collected,
     }
+}
+
+const GITHUB_PULL_SEGMENT: &str = "pull";
+const GITLAB_MERGE_REQUEST_SEGMENT: &str = "-/merge_requests";
+
+pub fn cached_pull_request_outcome(
+    kind: ProviderKind,
+    repository_web_url: &str,
+    record: store::PullRequestRecord,
+) -> Option<ProviderReferenceOutcome> {
+    let segment = match kind {
+        ProviderKind::GitHub => GITHUB_PULL_SEGMENT,
+        ProviderKind::GitLab => GITLAB_MERGE_REQUEST_SEGMENT,
+    };
+    let number = u64::try_from(record.number).ok()?;
+    let review_decision = record.shared_review_decision();
+    let request = ProviderChangeRequest {
+        id: record.remote_pull_request_id,
+        number,
+        title: record.title,
+        body: String::new(),
+        state: match record.state {
+            store::PullRequestState::Open => ProviderRequestState::Open,
+            store::PullRequestState::Merged => ProviderRequestState::Merged,
+            store::PullRequestState::Closed => ProviderRequestState::Closed,
+            store::PullRequestState::Locked => ProviderRequestState::Locked,
+        },
+        draft: record.display.draft == Some(true),
+        author: record.author?,
+        source_branch: record.facts.head_ref_name.or(record.display.head_branch)?,
+        target_branch: record.facts.base_ref_name.or(record.display.base_branch)?,
+        head_oid: record.head_oid.as_str().to_owned(),
+        base_oid: record.base_oid.map(|oid| oid.as_str().to_owned()),
+        changed_files: record.facts.changes_count.and_then(|count| u64::try_from(count).ok()),
+        commit_count: None,
+        from_fork: false,
+        web_url: format!("{}/{segment}/{number}", repository_web_url.trim_end_matches('/')),
+        updated_at: record.provider_updated_at?.to_string(),
+    };
+    Some(ProviderReferenceOutcome::PullRequest {
+        request,
+        checks: None,
+        statuses: None,
+        review_decision,
+        diagnostics: Vec::new(),
+    })
+}
+
+pub async fn cached_pull_request_reference(
+    environment: &ProviderEnvironment,
+    source: &RepositorySource,
+    number: u64,
+) -> Result<Option<ProviderReferenceOutcome>> {
+    let Ok(number) = i32::try_from(number) else {
+        return Ok(None);
+    };
+    let Some(cached) = cached_repository(environment, source).await? else {
+        return Ok(None);
+    };
+    let record = environment
+        .store()
+        .find_pull_request_by_provider_repository_and_number(cached.id, number)
+        .await?;
+    Ok(record.and_then(|record| {
+        cached_pull_request_outcome(cached.kind, &cached.repository.web_url, record)
+    }))
 }

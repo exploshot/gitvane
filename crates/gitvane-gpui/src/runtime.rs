@@ -60,9 +60,9 @@ use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, RepositorySource, load_repository_pull_requests,
-    load_repository_pull_requests_page, repository_ci_insights, resolve_linked_repository,
-    sync_repository_pull_requests,
+    RepositoryPullRequests, RepositorySource, cached_pull_request_reference,
+    load_repository_pull_requests, load_repository_pull_requests_page, repository_ci_insights,
+    resolve_linked_repository, sync_repository_pull_requests,
 };
 use gitvane_core::review_analysis::{current_review_analysis_scope, review_mark_scope};
 use gitvane_core::review_analysis_start::{
@@ -83,7 +83,7 @@ use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
-use shared_errors::{Error, JobCancellationCause, Result};
+use shared_errors::{Error, JobCancellationCause, Result, TransportCause};
 use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
 use shared_types::WorktreeStateRead;
@@ -1427,17 +1427,28 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let environment = providers?.environment;
             let source = repository_source(&session, path).await?;
+            if let Some(outcome) =
+                cached_pull_request_reference(&environment, &source, number).await?
+            {
+                return Ok(ProviderReference::Preview(Box::new(outcome)));
+            }
             let repository = resolve_linked_repository(&environment, source)
                 .await?
                 .ok_or(Error::RepositoryProviderNotLinked)?;
             let provider = environment.provider();
-            let lookup = get_provider_reference_impl(
-                provider.as_ref(),
-                repository.clone(),
-                number,
-                merge_request,
+            let host = repository.web_url.clone();
+            let lookup = tokio::time::timeout(
+                crate::theme::PROVIDER_REFERENCE_TIMEOUT,
+                get_provider_reference_impl(
+                    provider.as_ref(),
+                    repository.clone(),
+                    number,
+                    merge_request,
+                ),
             )
-            .await;
+            .await
+            .map_err(|_| Error::Transport { host, username: None, cause: TransportCause::TimedOut })
+            .and_then(|lookup| lookup);
             match lookup {
                 Ok(outcome) => Ok(ProviderReference::Preview(Box::new(outcome))),
                 Err(error) if merge_request => Err(error),

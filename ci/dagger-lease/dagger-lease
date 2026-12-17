@@ -416,7 +416,7 @@ def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None, platform=
         return None, None, why
     if reachable(lease.url, proxy=proxy):
         lease.ok()
-        return lease, lease.url, ""
+        return lease, lease.url, f"leased engine {lease.engine}"
     first = lease.engine
     log(f"engine {first} is not reachable from this host; checking another engine before reporting it")
     # C1: hold the first lease (a report needs it) and prove this host's network works by reaching a second

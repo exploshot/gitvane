@@ -64,7 +64,10 @@ use crate::instrumentation::{
 use crate::jobs::{
     BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
 };
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, report_syntax_failures};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
+    report_syntax_failures,
+};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,

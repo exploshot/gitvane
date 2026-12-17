@@ -2,8 +2,8 @@ use loro::{ExportMode, LoroDoc, VersionVector};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use team_docs::{
-    MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS,
-    ReadMarksDocument, ReviewThreadDocument, ThreadAnchor,
+    MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS, ReadMarksDocument,
+    ReviewThreadDocument, ThreadAnchor,
 };
 
 const LOCAL_PEER: u64 = 1;

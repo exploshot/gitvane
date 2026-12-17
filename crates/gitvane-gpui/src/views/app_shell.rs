@@ -2022,7 +2022,9 @@ impl AppShell {
         if let Some(backend) = self.backend.clone() {
             view.update(cx, |view, cx| view.attach_managed(backend, cx));
         }
-        if let Some(scope) = self.stored_diff_scope(cx) {
+        if self.store.is_some()
+            && let Some(scope) = self.stored_diff_scope(cx)
+        {
             view.update(cx, |view, cx| view.set_diff_scope(scope, cx));
         }
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {

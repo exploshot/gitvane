@@ -130,6 +130,10 @@ name = "review_mark_unavailable"
 path = "tests/review_mark_unavailable.rs"
 
 [[test]]
+name = "pull_request_labels"
+path = "tests/pull_request_labels.rs"
+
+[[test]]
 name = "review_sidebar_row"
 path = "tests/review_sidebar_row.rs"
 

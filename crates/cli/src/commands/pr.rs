@@ -1168,7 +1168,11 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             let linked = linked_account(&sql, local).await?;
             let key = linked_pull_request_key(&linked, &sql, number).await?;
             let deferral = defer_pull_request(&sql, &key, now_unix_ms()?, minutes).await?;
-            Output::new(DEFER_COMMAND, &deferral, crate::views::pr_deferred(&[deferral.clone()]))
+            Output::new(
+                DEFER_COMMAND,
+                &deferral,
+                crate::views::pr_deferred(std::slice::from_ref(&deferral)),
+            )
         }
         PrCommand::Undefer { number } => {
             let linked = linked_account(&sql, local).await?;

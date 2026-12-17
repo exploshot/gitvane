@@ -266,7 +266,7 @@ fn provider_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
     } else if path.starts_with("/api/v3/repos/team/repo/issues/7") {
         serde_json::json!({
             "number": 7, "state": "open", "title": "Local issue",
-            "user": {"login": "author"},
+            "user": {"login": "author"}, "comments": 1,
             "html_url": format!("{origin}/team/repo/issues/7")
         })
     } else if path.starts_with("/api/v3/repos/team/repo/issues?") && path.contains("state=closed") {
@@ -369,7 +369,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
     };
     assert_eq!(issue.title, "Local issue");
     assert!(issue.details.is_none());
-    assert!(issue.comment_count.is_some());
+    assert_eq!(issue.comment_count, Some(1));
     let hover_paths = fixture.requests.lock().unwrap()[hover_request_start..]
         .iter()
         .map(|(path, _)| path.clone())

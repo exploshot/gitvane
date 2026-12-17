@@ -306,6 +306,7 @@ pub struct RepositoryView {
     issue_pill: IssuePill,
     dependency_card: CommitCard,
     blame_card: CommitCard,
+    stack_pr_card: CommitCard,
     rows_focus: FocusHandle,
     graph_menu: Option<String>,
     graph_menu_highlight: MenuHighlight,
@@ -512,6 +513,7 @@ impl RepositoryView {
             issue_pill: IssuePill::default(),
             dependency_card: CommitCard::default(),
             blame_card: CommitCard::default(),
+            stack_pr_card: CommitCard::default(),
             rows_focus: cx.focus_handle(),
             graph_menu: None,
             graph_menu_highlight: MenuHighlight::default(),
@@ -1255,6 +1257,7 @@ impl RepositoryView {
         self.branch_card.dismiss();
         self.dismiss_dependency_card();
         self.dismiss_blame_card();
+        self.stack_pr_card.dismiss();
         self.toolbar_menu = None;
         self.views_menu_open = false;
         RepositorySurfaces {

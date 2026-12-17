@@ -1,3 +1,5 @@
+#[path = "../account_email_logins_cache.rs"]
+mod account_email_logins_cache;
 #[path = "../advisory_lookup_queries.rs"]
 mod advisory_lookup_queries;
 #[path = "../advisory_store.rs"]

@@ -196,9 +196,7 @@ impl RenderOnce for Description {
         let text = v_flex().gap_2().children(
             body_segments(&self.text).into_iter().enumerate().map(
                 |(index, segment)| match segment {
-                    BodySegment::Diagram { source } => {
-                        diagram_block((id, index), &source)
-                    }
+                    BodySegment::Diagram { source } => diagram_block((id, index), &source),
                     BodySegment::Markdown(prose) => {
                         let open = open.clone();
                         let scope = scope.clone();

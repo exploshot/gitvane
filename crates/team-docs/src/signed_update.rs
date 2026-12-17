@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
 use shared_errors::{Result, TeamDocumentRejection};
+use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 
 use crate::attributed::{push_text, signing_header, validate_document_name};
-use crate::document::MAX_DOCUMENT_BYTES;
 use crate::identity::{Attribution, DeviceId, DeviceKey, KEY_BYTES, SIGNATURE_BYTES};
 use crate::rejected;
 
@@ -28,7 +28,7 @@ impl SignedUpdate {
 
     pub fn seal(key: &DeviceKey, document: &str, payload: &[u8]) -> Result<Vec<u8>> {
         validate_document_name(document)?;
-        if payload.len() > MAX_DOCUMENT_BYTES {
+        if payload.len() > MAX_TEAM_DOCUMENT_BYTES {
             return Err(rejected(TeamDocumentRejection::TooLarge));
         }
         let mut update = Self {
@@ -72,7 +72,7 @@ impl SignedUpdate {
         let (length, body) = take(body, LENGTH_BYTES)?;
         let length = u32::from_be_bytes(array(length)?) as usize;
         let (document, payload) = take(body, length)?;
-        if payload.len() > MAX_DOCUMENT_BYTES {
+        if payload.len() > MAX_TEAM_DOCUMENT_BYTES {
             return Err(rejected(TeamDocumentRejection::TooLarge));
         }
         Ok(Self {

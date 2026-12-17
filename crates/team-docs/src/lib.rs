@@ -21,8 +21,8 @@ use crate::document::{
 };
 
 pub use document::{
-    ContainerShape, MAX_DOCUMENT_BYTES, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION,
-    Schema, TeamDocument, TeamDocumentKind, open_document,
+    ContainerShape, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION, Schema, TeamDocument,
+    TeamDocumentKind, open_document,
 };
 pub use multiplan::{Multiplan, MultiplanDocument, MultiplanMember};
 pub use presence::PresenceStore;

@@ -1,8 +1,8 @@
 use loro::{ExportMode, LoroDoc, VersionVector};
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use shared_types::{DiffSide, ReviewAnchor};
+use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use team_docs::{
-    MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_DOCUMENT_BYTES, MAX_REVIEW_THREADS,
+    MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS,
     ReadMarksDocument, ReviewThreadDocument, ThreadAnchor,
 };
 
@@ -179,7 +179,7 @@ fn update_that_takes_the_snapshot_over_the_cap_is_refused() -> Result<()> {
         let reader = noise(OVERSIZE_CHUNK_BYTES, u64::try_from(chunk).unwrap_or(0) + 1);
         insert(&remote, "marks", &join(&[&reader, "p", POSITION_ONE]))?;
         let update = delta_since(&remote, &known)?;
-        assert!(update.len() <= MAX_DOCUMENT_BYTES);
+        assert!(update.len() <= MAX_TEAM_DOCUMENT_BYTES);
         match local.merge(&update) {
             Ok(()) => accepted += 1,
             Err(error) => {
@@ -194,6 +194,6 @@ fn update_that_takes_the_snapshot_over_the_cap_is_refused() -> Result<()> {
         Err(refusal.ok_or_else(|| Error::Validation { reason: "never refused".to_owned() })?),
         TeamDocumentRejection::TooLarge,
     );
-    assert!(local.snapshot()?.len() <= MAX_DOCUMENT_BYTES);
+    assert!(local.snapshot()?.len() <= MAX_TEAM_DOCUMENT_BYTES);
     Ok(())
 }

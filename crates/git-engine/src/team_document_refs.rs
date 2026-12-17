@@ -1,5 +1,6 @@
 use git2::{ErrorCode, FileMode, Oid, Repository, Signature};
 use shared_errors::{Error, TeamDocumentRejection};
+use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 
 use crate::credentials::{CredentialSource, RemoteIntent};
 use crate::remotes::{
@@ -19,7 +20,6 @@ const COMMIT_MESSAGE: &str = "team document update";
 const SIGNATURE_NAME: &str = "gitvane";
 const SIGNATURE_EMAIL: &str = "gitvane@localhost";
 pub const MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH: usize = 64;
-pub const MAX_TEAM_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 const SEED_MESSAGE: &str = "seed team document ref from fetched own ref";
 const REMOTE_ESCAPE_MARKER: &str = "%";
 const ESCAPED_REMOTE_ESCAPE_MARKER: &str = "%25";

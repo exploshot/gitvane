@@ -2,6 +2,7 @@ use std::marker::PhantomData;
 
 use loro::{ExportMode, LoroDoc, LoroError, LoroValue};
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 
 use crate::{Multiplan, ReadMarks, ReviewState, ThreadDocument, Threads, rejected};
 
@@ -95,8 +96,6 @@ pub fn open_document(name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> 
         .ok_or_else(|| Error::Validation { reason: format!("{UNREGISTERED_DOCUMENT}: {name}") })?
         .new_document(peer)
 }
-
-pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 
 pub struct ContainerShape {
     pub name: &'static str,
@@ -258,14 +257,14 @@ pub(crate) fn merge_verified(
     bytes: &[u8],
     verify: impl FnOnce(&LoroDoc) -> Result<()>,
 ) -> Result<()> {
-    if bytes.len() > MAX_DOCUMENT_BYTES {
+    if bytes.len() > MAX_TEAM_DOCUMENT_BYTES {
         return Err(rejected(TeamDocumentRejection::TooLarge));
     }
     let scratch = LoroDoc::new();
     import_into(&scratch, &export_snapshot(live)?)?;
     import_into(&scratch, bytes)?;
     verify(&scratch)?;
-    if export_snapshot(&scratch)?.len() > MAX_DOCUMENT_BYTES {
+    if export_snapshot(&scratch)?.len() > MAX_TEAM_DOCUMENT_BYTES {
         return Err(rejected(TeamDocumentRejection::TooLarge));
     }
     import_into(live, bytes)

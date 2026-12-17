@@ -252,8 +252,6 @@ mod stack_mutation;
 mod stored_devices;
 #[path = "../team_document_replica_iroh.rs"]
 mod team_document_replica_iroh;
-#[path = "../team_document_scope.rs"]
-mod team_document_scope;
 #[path = "../transport.rs"]
 mod transport;
 #[path = "../unix_millis.rs"]

@@ -584,7 +584,7 @@ impl RepositoryView {
     pub(super) fn load_more_pull_requests_when_scrolled(&mut self, cx: &mut Context<Self>) {
         let offset = f32::from(self.pull_requests_scroll.offset().y);
         self.repository_pull_requests.rearm_search_on_scroll(offset);
-        let total = self.repository_pull_requests.visible_count();
+        let total = self.repository_pull_requests.matched_count();
         let row_height_px = PrDensity::current().row_height_px();
         let window = scrolled_rows(&self.pull_requests_scroll, total, row_height_px);
         let viewport = viewport_rows(&self.pull_requests_scroll, row_height_px);
@@ -1079,6 +1079,7 @@ impl RepositoryView {
                 collapsed_stacks: model.collapsed_stacks(),
                 local_form: model.local_form(),
                 filter: model.filter(),
+                shown: model.shown_rows(),
                 density: PrDensity::current(),
                 scroll: &self.pull_requests_scroll,
                 now_seconds,

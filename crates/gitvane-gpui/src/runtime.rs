@@ -538,8 +538,9 @@ impl Load for Arc<DashboardSession> {
         let mut failures = 0;
         loop {
             match read_superseding(self, path.clone(), operation.clone()).await {
-                Err(Error::Git { .. } | Error::RepositoryScopeBusy)
-                    if failures < crate::theme::READ_FAILURE_RETRIES =>
+                Err(error)
+                    if error.is_transient_read_failure()
+                        && failures < crate::theme::READ_FAILURE_RETRIES =>
                 {
                     failures += 1;
                     tokio::time::sleep(crate::theme::READ_FAILURE_RETRY_DELAY).await;

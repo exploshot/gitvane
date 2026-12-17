@@ -3,6 +3,7 @@ use store::engine::{DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, Engine, MigrationBacku
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const PREVIOUS_ENGINE_FORMAT: u32 = 20;
+const _: () = assert!(ENGINE_FORMAT > PREVIOUS_ENGINE_FORMAT);
 const TEAM_TRUSTED_PREFIX: [u8; 2] = [0x3E, 0x01];
 const UNRELATED_PREFIX: [u8; 2] = [0x31, 0x05];
 const STORED_VALUE_FORMAT: u8 = 1;
@@ -78,7 +79,6 @@ fn legacy_global_trust_is_dropped_and_other_keyspaces_survive() {
     let table = database.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
     let unrelated = table.get(unrelated_key.as_slice()).expect("get").expect("record");
     assert_eq!(unrelated.value(), record(&UNRELATED_PAYLOAD).as_slice());
-    assert!(ENGINE_FORMAT > PREVIOUS_ENGINE_FORMAT);
 }
 
 #[test]

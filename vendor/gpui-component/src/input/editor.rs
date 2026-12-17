@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     App, DefiniteLength, Entity, IntoElement, RenderOnce, SharedString, StyleRefinement, Styled,
@@ -6,6 +7,7 @@ use gpui::{
 };
 
 use super::{EditorState, Input};
+use crate::highlighter::HighlightTheme;
 use crate::native_menu::NativeMenu;
 use crate::{ActiveTheme as _, RoleOverride, Sizable, Size, StyledExt as _};
 
@@ -34,6 +36,7 @@ pub struct Editor {
     context_menu_builder: Option<Rc<dyn Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu>>,
 
     paste_handler: Option<Rc<dyn Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool>>,
+    highlight_theme: Option<Arc<HighlightTheme>>,
 }
 
 impl Editor {
@@ -52,6 +55,7 @@ impl Editor {
             aria_label: None,
             context_menu_builder: None,
             paste_handler: None,
+            highlight_theme: None,
         }
     }
 
@@ -114,6 +118,11 @@ impl Editor {
         self
     }
 
+    pub fn highlight_theme(mut self, theme: Arc<HighlightTheme>) -> Self {
+        self.highlight_theme = Some(theme);
+        self
+    }
+
     /// Intercept paste payloads (images, files) before the default text insertion.
     ///
     /// `true` consumes the paste so nothing is inserted, `false` falls through
@@ -167,6 +176,9 @@ impl RenderOnce for Editor {
             .when_some(self.aria_label, |this, label| this.aria_label(label))
             .when_some(self.context_menu_builder, |this, build| {
                 this.context_menu(move |menu, window, cx| build(menu, window, cx))
+            })
+            .when_some(self.highlight_theme, |this, theme| {
+                this.highlight_theme(theme)
             })
             .when_some(self.paste_handler, |this, handler| {
                 this.on_paste(move |item, window, cx| handler(item, window, cx))

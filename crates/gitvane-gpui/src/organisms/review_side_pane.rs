@@ -705,6 +705,7 @@ fn pending_editor(
             blocked: edit.blocked,
             busy,
             readonly: false,
+            language: None,
             type_text: ReviewAction::TypeDraftEdit,
             save: ReviewAction::SaveDraftComment,
             cancel: ReviewAction::CancelDraftEdit,

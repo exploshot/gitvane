@@ -6,6 +6,7 @@ use crate::atoms::{
     press_if, text_input,
 };
 use crate::element_ids::KEY_ESCAPE;
+use crate::model::SyntaxLanguage;
 use crate::shortcuts::{ConfirmDialog, DIALOG_CONTEXT};
 use gpui_base::v_flex;
 
@@ -21,6 +22,7 @@ pub struct DraftEditor<'a, A> {
     pub blocked: Option<&'static str>,
     pub busy: bool,
     pub readonly: bool,
+    pub language: Option<SyntaxLanguage>,
     pub type_text: fn(String) -> A,
     pub save: A,
     pub cancel: A,
@@ -68,6 +70,7 @@ pub fn draft_editor<A: Clone + 'static>(
             .tab_navigates()
             .autofocus(true)
             .readonly(editor.readonly)
+            .language(editor.language)
             .invalid(editor.blocked.is_some() && !editor.buffer.trim().is_empty()),
         )
         .child(

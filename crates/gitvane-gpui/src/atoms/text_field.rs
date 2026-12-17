@@ -8,12 +8,15 @@ use gpui::{
 };
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_component::input::{
-    IndentInline, Input, InputEvent, InputState, OutdentInline, Textarea, TextareaState,
+    Editor, EditorState, IndentInline, Input, InputEvent, InputState, OutdentInline, TabSize,
+    Textarea, TextareaState,
 };
 
 use super::pressable::ActionHandler;
+use crate::model::SyntaxLanguage;
 use crate::shortcuts::{FocusNext, FocusPrev, TEXT_FIELD_CONTEXT};
 use crate::theme::{self, ThemeStyle};
+use crate::theme_bridge::editor_theme;
 
 type EditHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type TextEditHandler = Box<dyn Fn(String, &mut Window, &mut App)>;
@@ -69,10 +72,48 @@ pub(crate) fn sync_value<M: InputModeKind>(
     })
 }
 
+const SPACES_2: TabSize = TabSize { tab_size: 2, hard_tabs: false };
+const SPACES_4: TabSize = TabSize { tab_size: 4, hard_tabs: false };
+const HARD_TAB: TabSize = TabSize { tab_size: 4, hard_tabs: true };
+
+fn tab_size(language: SyntaxLanguage) -> TabSize {
+    match language {
+        "go" | "make" => HARD_TAB,
+        "rust" | "python" | "c" | "cpp" | "csharp" => SPACES_4,
+        _ => SPACES_2,
+    }
+}
+
+pub(super) fn code_state(
+    text: &str,
+    language: Option<SyntaxLanguage>,
+    window: &mut Window,
+    cx: &mut gpui::Context<EditorState>,
+) -> EditorState {
+    let state = EditorState::new(window, cx).default_value(text.to_owned());
+    match language {
+        Some(language) => state.language(language).tab_size(tab_size(language)),
+        None => state,
+    }
+}
+
+pub(super) fn code_editor(
+    state: &Entity<EditorState>,
+    language: Option<SyntaxLanguage>,
+    readonly: bool,
+) -> Editor {
+    let editor = Editor::new(state).readonly(readonly);
+    match editor_theme(language) {
+        Some(theme) => editor.highlight_theme(theme),
+        None => editor,
+    }
+}
+
 #[derive(Clone)]
 enum Surface {
     Line(Entity<InputState>),
     Area(Entity<TextareaState>),
+    Code(Entity<EditorState>),
 }
 
 macro_rules! on_surface {
@@ -80,6 +121,7 @@ macro_rules! on_surface {
         match $surface {
             Surface::Line($state) => $body,
             Surface::Area($state) => $body,
+            Surface::Code($state) => $body,
         }
     };
 }
@@ -176,6 +218,7 @@ pub struct TextInput {
     readonly: bool,
     tab_navigates: bool,
     selector: Option<&'static str>,
+    language: Option<SyntaxLanguage>,
     handlers: Handlers,
 }
 
@@ -198,6 +241,7 @@ pub fn text_input(
         readonly: false,
         tab_navigates: false,
         selector: None,
+        language: None,
         handlers: Handlers { edit: Rc::new(on_edit), enter: None, focus: None },
     }
 }
@@ -247,6 +291,11 @@ impl TextInput {
         self
     }
 
+    pub fn language(mut self, language: Option<SyntaxLanguage>) -> Self {
+        self.language = language;
+        self
+    }
+
     pub fn embedded(mut self) -> Self {
         self.embedded = true;
         self
@@ -279,8 +328,11 @@ impl RenderOnce for TextInput {
         let multiline = self.height_px.is_some();
         let autofocus = self.autofocus;
         let masked = self.masked;
+        let language = self.language;
         let field = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-            let surface = if multiline {
+            let surface = if multiline && language.is_some() {
+                Surface::Code(cx.new(|cx| code_state("", language, window, cx)))
+            } else if multiline {
                 Surface::Area(cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)))
             } else {
                 Surface::Line(
@@ -316,6 +368,13 @@ impl RenderOnce for TextInput {
                 .readonly(self.readonly)
                 .appearance(!self.embedded)
                 .bg(surface_bg)
+                .w_full()
+                .type_primary()
+                .into_any_element(),
+            Surface::Code(state) => code_editor(state, language, self.readonly)
+                .appearance(!self.embedded)
+                .bg(surface_bg)
+                .when_some(self.height_px, |area, height_px| area.h(px(height_px)))
                 .w_full()
                 .type_primary()
                 .into_any_element(),

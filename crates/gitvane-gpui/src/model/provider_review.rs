@@ -40,7 +40,6 @@ use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
-use crate::model::Before;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
@@ -61,6 +60,7 @@ use crate::model::{
     card_thread_block, is_image_path, issue_key_texts, parse_hunk, place, state_pill,
     wrapping_step,
 };
+use crate::model::{Before, Emphasis, SyntaxLanguage, syntax_language, text_emphases};
 use crate::theme;
 
 fn thread_write_unavailable() -> Error {
@@ -195,6 +195,7 @@ pub struct ReviewThread {
     pub outdated: bool,
     pub anchor: Option<ThreadAnchor>,
     pub hunk: Option<Vec<HunkLine>>,
+    pub hunk_emphases: Vec<Emphasis>,
     pub raw_original: Option<Vec<String>>,
     pub comments: Vec<ReviewThreadComment>,
 }
@@ -242,7 +243,7 @@ impl ReviewThread {
             return None;
         };
         let mut suggestions = comment.segments.iter().filter_map(|segment| match segment {
-            BodySegment::Suggestion { original, suggested } => Some((original, suggested)),
+            BodySegment::Suggestion { original, suggested, .. } => Some((original, suggested)),
             BodySegment::Markdown(_) => None,
         });
         let (original, suggested) = suggestions.next().filter(|_| suggestions.next().is_none())?;
@@ -1754,6 +1755,7 @@ type ThreadRefusal = (&'static str, Error);
 fn thread_comment(
     comment: &ProviderReviewComment,
     original: Option<&[String]>,
+    language: Option<SyntaxLanguage>,
     viewer_can_dismiss: bool,
     origin: &AvatarOrigin,
     reference_urls: Option<&ReferenceUrls>,
@@ -1771,6 +1773,7 @@ fn thread_comment(
         segments: anchor_segments(
             body_segments(&link_references(&comment.body, reference_urls)),
             original,
+            language,
         ),
         reactions: comment.reactions.clone(),
         minimized: comment.minimized.clone(),
@@ -1854,6 +1857,10 @@ fn thread_rows(
             anchored.as_ref().map(|lines| lines.iter().map(|line| line.text.to_string()).collect());
         let raw_original: Option<Vec<String>> =
             anchored.map(|lines| lines.iter().map(|line| line.raw.to_string()).collect());
+        let language = head.path.as_deref().and_then(syntax_language);
+        let hunk_emphases = hunk.as_deref().map_or_else(Vec::new, |lines| {
+            text_emphases(language, lines.iter().map(|line| line.text.as_str()))
+        });
         threads.push(ReviewThread {
             id: head.thread_id.clone(),
             root_comment_id: head.node_id.clone(),
@@ -1866,6 +1873,7 @@ fn thread_rows(
             outdated,
             anchor,
             hunk,
+            hunk_emphases,
             raw_original,
             comments: group
                 .comments
@@ -1874,6 +1882,7 @@ fn thread_rows(
                     thread_comment(
                         comment,
                         original.as_deref(),
+                        language,
                         viewer_can_dismiss,
                         origin,
                         reference_urls,

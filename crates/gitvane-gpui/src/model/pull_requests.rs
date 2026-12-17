@@ -1009,16 +1009,15 @@ impl PullRequestCardState {
             let mut deferred = 0;
             for group in &mut view.groups {
                 group.rows.retain_mut(|row| {
-                    let Some(deferral) =
-                        deferrals.get(&row.key).filter(|found| is_deferred(found, now_ms))
+                    let Some(remaining) = deferrals
+                        .get(&row.key)
+                        .and_then(|found| remaining_minutes(found, now_ms))
                     else {
                         return true;
                     };
                     deferred += 1;
                     row.pills.push(PillView::new(
-                        copy::pr_deferred_pill(&format_defer_minutes(remaining_minutes(
-                            deferral, now_ms,
-                        ))),
+                        copy::pr_deferred_pill(&format_defer_minutes(remaining)),
                         BadgeTone::Quiet,
                     ));
                     shown

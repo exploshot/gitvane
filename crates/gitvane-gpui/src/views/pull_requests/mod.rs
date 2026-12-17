@@ -340,7 +340,10 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    fn rebuild(&mut self) {
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        if !self.refresh_clock(cx) {
+            return;
+        }
         if let Some(pull_requests) = &self.pull_requests {
             self.state = PullRequestCardState::from_pull_requests(
                 pull_requests,
@@ -363,7 +366,7 @@ impl PullRequestPanel {
         self.filter = filter;
         self.leave_multiplan();
         self.local_selected = false;
-        self.rebuild();
+        self.rebuild(cx);
         self.refresh_merge_options(false, cx);
         self.refresh_offline_marks(cx);
         cx.notify();
@@ -525,7 +528,7 @@ impl PullRequestPanel {
         self.check_queue = check_items(&loaded, now);
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
-        self.rebuild();
+        self.rebuild(cx);
         self.refresh_merge_options(false, cx);
         self.refresh_offline_marks(cx);
         cx.notify();

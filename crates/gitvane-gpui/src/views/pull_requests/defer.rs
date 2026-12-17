@@ -32,6 +32,19 @@ impl PullRequestPanel {
         }
     }
 
+    pub(super) fn refresh_clock(&mut self, cx: &mut Context<Self>) -> bool {
+        match now_seconds() {
+            Ok(now) => {
+                self.now_seconds = now;
+                true
+            }
+            Err(error) => {
+                self.report_error(copy::PR_CLOCK_FAILED, &error, cx);
+                false
+            }
+        }
+    }
+
     pub(super) fn defer_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let keystroke = &event.keystroke;
         if keystroke.key != KEY_Z || keystroke.modifiers.modified() {
@@ -45,6 +58,9 @@ impl PullRequestPanel {
         let Some(row) = self.selected_row() else {
             return;
         };
+        if !self.refresh_clock(cx) {
+            return;
+        }
         let now_ms = unix_millis(self.now_seconds);
         if self.deferrals.get(&row.key).is_some_and(|found| is_deferred(found, now_ms)) {
             self.undefer(row.key, cx);
@@ -63,7 +79,10 @@ impl PullRequestPanel {
                 panel.defer_prompt = Some(DeferPrompt {
                     key: row.key,
                     reference: row.reference,
-                    text: format_defer_minutes(minutes.unwrap_or(DEFAULT_DEFER_MINUTES)),
+                    text: format_defer_minutes(match minutes {
+                        Some(last_used) => last_used,
+                        None => DEFAULT_DEFER_MINUTES,
+                    }),
                 });
             }
             Err(error) => panel.report_error(copy::PR_DEFER_FAILED, &error, cx),
@@ -124,7 +143,7 @@ impl PullRequestPanel {
     }
 
     fn deferrals_changed(&mut self, cx: &mut Context<Self>) {
-        self.rebuild();
+        self.rebuild(cx);
         if self.selected.is_some() && self.selected_row().is_none() {
             self.selected = None;
             self.ci = None;

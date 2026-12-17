@@ -284,7 +284,7 @@ pub const JOB_LOADING_LOCAL_PRS: &str = "Loading local pull requests";
 pub const PR_LOCAL_PANEL_MISSING: &str = "The pull requests view is not available";
 
 pub const PR_DEFER_ACTION: &str = "Defer";
-pub const PR_DEFER_UNDO_ACTION: &str = "Undo deferral";
+pub const PR_CLOCK_FAILED: &str = "Could not read the system clock";
 pub const PR_DEFER_TITLE: &str = "Defer pull request";
 pub const PR_DEFER_LABEL: &str = "Hide for (for example 3d, 12h, 90m, 1w)";
 pub const PR_DEFER_PLACEHOLDER: &str = "3d";

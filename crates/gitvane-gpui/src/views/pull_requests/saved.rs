@@ -108,7 +108,7 @@ impl PullRequestPanel {
             }
             SavedAction::SetSort(sort) => {
                 self.sort = sort;
-                self.rebuild();
+                self.rebuild(cx);
                 cx.notify();
             }
             SavedAction::SetState(state) => {
@@ -126,7 +126,7 @@ impl PullRequestPanel {
             SavedAction::ToggleFilters => self.toggle_filters(cx),
             SavedAction::ToggleDeferred => {
                 self.show_deferred = !self.show_deferred;
-                self.rebuild();
+                self.rebuild(cx);
                 cx.notify();
             }
             SavedAction::CloseFilters => {

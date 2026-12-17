@@ -2761,7 +2761,6 @@ pub const PR_DEFER_INPUT_ID: &str = "pull-request-defer-input";
 pub const PR_DEFER_SUBMIT_ID: &str = "pull-request-defer-submit";
 pub const PR_DEFER_CANCEL_ID: &str = "pull-request-defer-cancel";
 pub const PR_DEFERRED_TOGGLE_ID: &str = "pull-request-deferred-toggle";
-pub const PR_DEFERRED_UNDO_ID: &str = "pull-request-deferred-undo";
 const PR_DEFER_PRESET_PREFIX: &str = "pull-request-defer-preset-";
 
 pub fn pr_defer_preset_id(minutes: u64) -> String {

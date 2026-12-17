@@ -1427,13 +1427,14 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let source = repository_source(&session, path).await?;
-            if let Ok(Some(outcome)) =
-                cached_pull_request_reference(&environment, &source, number, merge_request).await
-            {
-                return Ok(ProviderReference::Preview(Box::new(outcome)));
-            }
-            let network = async {
+            let lookup_reference = async {
+                let source = repository_source(&session, path).await?;
+                let cached =
+                    cached_pull_request_reference(&environment, &source, number, merge_request)
+                        .await?;
+                if let Some(outcome) = cached {
+                    return Ok(ProviderReference::Preview(Box::new(outcome)));
+                }
                 let repository = resolve_linked_repository(&environment, source)
                     .await?
                     .ok_or(Error::RepositoryProviderNotLinked)?;
@@ -1458,12 +1459,12 @@ impl RepositoryRuntime {
                     }
                 }
             };
-            tokio::time::timeout(crate::theme::PROVIDER_REFERENCE_TIMEOUT, network).await.map_err(
-                |_| Error::OperationTimedOut {
-                    operation: PROVIDER_REFERENCE_OPERATION,
-                    budget: crate::theme::PROVIDER_REFERENCE_TIMEOUT,
-                },
-            )?
+            tokio::time::timeout(crate::theme::PROVIDER_REFERENCE_TIMEOUT, lookup_reference)
+                .await
+                .map_err(|_| Error::OperationTimedOut {
+                operation: PROVIDER_REFERENCE_OPERATION,
+                budget: crate::theme::PROVIDER_REFERENCE_TIMEOUT,
+            })?
         })
     }
 

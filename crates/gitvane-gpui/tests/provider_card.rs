@@ -153,7 +153,6 @@ fn gitlab_issue_references_skip_the_pull_request_cache() {
         (ProviderKind::GitLab, false, false),
         (ProviderKind::GitLab, true, true),
     ];
-    assert!(cases.len() >= 4);
     for (kind, merge_request, expected) in cases {
         assert_eq!(denotes_pull_request(kind, merge_request), expected);
     }

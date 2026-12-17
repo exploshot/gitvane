@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Decorations, Div, Stateful, Window, div, px, rgb, transparent_black};
+use gpui::{App, Decorations, Div, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, TooltipExt, icon, press, pressable};
 use crate::copy;
@@ -16,10 +16,12 @@ fn control(
     name: IconName,
     label: &'static str,
     action: WindowControlAction,
+    danger: bool,
     on_control: &WindowControlHandler,
 ) -> Stateful<Div> {
     let palette = theme::palette();
     let on_control = Rc::clone(on_control);
+    let hover_bg = if danger { palette.danger_soft.rgba() } else { rgb(palette.wash_hover) };
     pressable(
         div()
             .flex()
@@ -28,16 +30,14 @@ fn control(
             .justify_center()
             .w(px(theme::WINDOW_CONTROL_WIDTH_PX))
             .h_full()
-            .rounded(px(theme::RADIUS_SM_PX))
-            .border(px(theme::WINDOW_CONTROL_OUTLINE_PX))
-            .border_color(transparent_black())
+            .bg(rgb(palette.surface_raised))
             .child(icon(name, palette.text)),
         id,
         press(move |_, window, cx| on_control(action, window, cx)),
     )
     .debug_selector(move || id.to_owned())
     .hint(label)
-    .hover(|hover| hover.bg(rgb(palette.wash_hover)).border_color(rgb(palette.accent)))
+    .hover(move |hover| hover.bg(hover_bg))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,12 +85,21 @@ pub fn window_controls(
     on_control: &WindowControlHandler,
 ) -> Option<Div> {
     let specs = control_specs(decorations, maximized);
+    let palette = theme::palette();
     (!specs.is_empty()).then(|| {
-        div().flex().flex_none().items_center().self_stretch().children(
-            specs
-                .into_iter()
-                .map(|spec| control(spec.id, spec.icon, spec.label, spec.action, on_control)),
-        )
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .self_stretch()
+            .overflow_hidden()
+            .rounded(px(theme::RADIUS_SM_PX))
+            .border(px(theme::PANEL_BORDER_PX))
+            .border_color(rgb(palette.border))
+            .children(specs.into_iter().map(|spec| {
+                let danger = spec.id == WINDOW_CLOSE_ID;
+                control(spec.id, spec.icon, spec.label, spec.action, danger, on_control)
+            }))
     })
 }
 

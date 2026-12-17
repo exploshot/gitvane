@@ -100,6 +100,7 @@ pub fn workspace_tab(
     };
     let unavailable = matches!(status, Some(TabStatus::Unavailable));
     let close_label = format!("{}{}", copy::TAB_CLOSE_PREFIX, props.label);
+    let tab_hint = props.label.clone();
     let show_label = props.width_px >= theme::TAB_LABEL_COLLAPSE_WIDTH_PX;
     let show_pills = props.width_px >= theme::TAB_PILLS_COLLAPSE_WIDTH_PX;
     let color = if props.current { palette.text } else { palette.text_secondary };
@@ -125,7 +126,8 @@ pub fn workspace_tab(
         press(on_select),
     )
     .when(unavailable, |member| member.opacity(theme::DISABLED_OPACITY))
-    .debug_selector(move || selector.clone());
+    .debug_selector(move || selector.clone())
+    .hint(tab_hint);
     div()
         .group(GROUP)
         .relative()
@@ -140,7 +142,7 @@ pub fn workspace_tab(
         .h(px(theme::CONTROL_H_LG_PX))
         .min_w(px(theme::TAB_MIN_WIDTH_PX))
         .max_w(px(max_width))
-        .rounded(px(theme::RADIUS_MD_PX))
+        .rounded(px(theme::RADIUS_FULL_PX))
         .border_1()
         .border_color(if props.current {
             Hsla::from(rgb(palette.border))

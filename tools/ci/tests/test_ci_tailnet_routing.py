@@ -6,7 +6,10 @@ import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / '.github' / 'workflows'
 EXPECTED_WORKFLOWS = 3
-EXPECTED_JOBS = 5
+EXPECTED_JOBS = 6
+EXPECTED_NETWORK_JOBS = 5
+AGGREGATE_JOB = ('verify.yml', 'verify')
+AGGREGATE_RUN = 'test "$SHARD_RESULT" = success'
 EXPECTED_DAGGER_INSTALLS = 3
 EXPECTED_REGISTRY_PROXY_STEPS = 2
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
@@ -29,9 +32,19 @@ class CiTailnetRoutingTests(unittest.TestCase):
         self.assertGreater(len(jobs), 0)
         return jobs
 
+    def network_jobs(self):
+        jobs = self.jobs()
+        aggregate = [job for path, name, job in jobs if (path, name) == AGGREGATE_JOB]
+        self.assertEqual(len(aggregate), 1)
+        self.assertEqual([step.get('run') for step in aggregate[0]['steps']], [AGGREGATE_RUN])
+        self.assertEqual(aggregate[0]['runs-on'], ['arc-next-git-gui'])
+        network = [entry for entry in jobs if (entry[0], entry[1]) != AGGREGATE_JOB]
+        self.assertEqual(len(network), EXPECTED_NETWORK_JOBS)
+        return network
+
     def test_every_self_hosted_job_joins_tailnet_before_network_work(self):
         hostnames = []
-        for path, name, job in self.jobs():
+        for path, name, job in self.network_jobs():
             with self.subTest(path=path, job=name):
                 self.assertEqual(job['runs-on'], ['arc-next-git-gui'])
                 joins = [(index, step) for index, step in enumerate(job['steps'])
@@ -56,7 +69,7 @@ class CiTailnetRoutingTests(unittest.TestCase):
                 self.assertEqual(job['steps'][-1], leaves[0])
                 self.assertEqual(leaves[0]['run'], f'{TAILNET_SCRIPT} stop')
                 self.assertEqual(leaves[0]['if'], 'always()')
-        self.assertEqual(len(hostnames), EXPECTED_JOBS)
+        self.assertEqual(len(hostnames), EXPECTED_NETWORK_JOBS)
         self.assertEqual(len(set(hostnames)), len(hostnames))
 
     def test_no_workflow_uses_tailscale_action(self):
@@ -68,7 +81,7 @@ class CiTailnetRoutingTests(unittest.TestCase):
             self.assertNotIn('tailnet_join', text)
 
     def test_leased_jobs_use_lease_proxy_not_fixed_engine(self):
-        for path, name, job in self.jobs():
+        for path, name, job in self.network_jobs():
             with self.subTest(path=path, job=name):
                 join = job['steps'][1]
                 self.assertNotIn('--engine', join['run'])
@@ -108,7 +121,7 @@ class CiTailnetRoutingTests(unittest.TestCase):
                               step['run'])
 
     def test_ci_and_guest_use_clean_cache_slot(self):
-        verify = self.workflows['verify.yml']['jobs']['verify']
+        verify = self.workflows['verify.yml']['jobs']['verify-shard']
         gate = next(step for step in verify['steps']
                     if step.get('name') == 'Run verification gate')
         self.assertIn('call --cache-slot=b verify', gate['run'])
@@ -127,8 +140,6 @@ class CiTailnetRoutingTests(unittest.TestCase):
         self.assertEqual(len(entries), len(ENGINE_GROUPS))
         self.assertGreater(len(entries), 0)
         self.assertEqual({entry['engine_group'] for entry in entries}, ENGINE_GROUPS)
-        verify = self.workflows['verify.yml']['jobs']['verify']
-        self.assertIn(verify['concurrency']['group'], ENGINE_GROUPS)
 
 
 if __name__ == '__main__':

@@ -61,8 +61,9 @@ pub const PR_ACCOUNT_UNAVAILABLE: &str = "Account unavailable";
 pub const PR_NOTICE_RECONNECT: &str = "Reconnect this account to see its pull requests.";
 pub const PR_NOTICE_NEVER_SYNCED: &str = "Not synced yet.";
 pub const PR_NOTICE_INCOMPLETE: &str = "Some pull requests could not be loaded.";
+pub const PR_NOTICE_RATE_LIMITED_SHORTLY: &str =
+    "Pull requests: rate limited by the provider, retrying shortly.";
 pub const PR_NOTICE_REASON_AUTHENTICATION: &str = "The sign-in was rejected.";
-pub const PR_NOTICE_REASON_RATE_LIMITED: &str = "The provider rate limited the request.";
 pub const PR_NOTICE_REASON_OFFLINE: &str = "The provider could not be reached.";
 pub const PR_NOTICE_REASON_OTHER: &str = "The provider refused or could not complete the sync.";
 pub const PR_NOTICE_DETAIL_SEPARATOR: &str = ": ";
@@ -204,6 +205,10 @@ pub fn pr_sync_skipped(count: usize) -> String {
 fn pr_team_count(teams: usize) -> String {
     let noun = if teams == 1 { PR_TEAM_SINGULAR } else { PR_TEAM_PLURAL };
     format!("{teams} {noun}")
+}
+
+pub fn pr_notice_rate_limited_at(time: &str) -> String {
+    format!("Pull requests: rate limited by the provider, retrying at {time}.")
 }
 
 pub fn pr_notice_team_current(teams: usize) -> String {

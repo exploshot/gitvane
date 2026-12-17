@@ -13,9 +13,9 @@ use shared_types::provider::{
 use super::review_actions::{approval_rejects_body, offered_verdicts};
 use crate::copy;
 use crate::model::{
-    ManagementConfirmation, PullRequestBarAction, PullRequestRowView, REVIEWER_QUERY_MIN_CHARS,
-    ReviewForm, ReviewTarget, ReviewVerdict, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
-    rank_reviewer_suggestions, verdict_block,
+    LabelView, ManagementConfirmation, PullRequestBarAction, PullRequestRowView,
+    REVIEWER_QUERY_MIN_CHARS, ReviewForm, ReviewTarget, ReviewVerdict, ReviewerPool,
+    ReviewerSuggestion, accepted_reviewer, rank_reviewer_suggestions, verdict_block,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub enum PullRequestControl {
     Checkout,
     RerunChecks,
     Reviewers,
+    Labels,
     Review,
 }
 
@@ -40,6 +41,7 @@ impl PullRequestControl {
             Self::Checkout => copy::PR_ACTION_CHECKOUT,
             Self::RerunChecks => copy::PR_ACTION_RERUN_CHECKS,
             Self::Reviewers => copy::PR_ACTION_ADD_REVIEWER,
+            Self::Labels => copy::PR_ACTION_ADD_LABEL,
             Self::Review => copy::REVIEW_BUTTON,
         }
     }
@@ -53,6 +55,7 @@ impl PullRequestControl {
             Self::Checkout => "checkout",
             Self::RerunChecks => "rerun-checks",
             Self::Reviewers => "add-reviewer",
+            Self::Labels => "add-label",
             Self::Review => "review",
         }
     }
@@ -66,13 +69,14 @@ impl PullRequestControl {
             Self::Checkout => PullRequestBarAction::Checkout,
             Self::RerunChecks => PullRequestBarAction::RerunChecks,
             Self::Reviewers => PullRequestBarAction::AddReviewer,
+            Self::Labels => PullRequestBarAction::AddLabel,
             Self::Review => PullRequestBarAction::OpenReview,
         }
     }
 
     pub fn applies_to(self, row: &PullRequestRowView) -> bool {
         match self {
-            Self::Merge | Self::Close | Self::Reviewers => row.is_open(),
+            Self::Merge | Self::Close | Self::Reviewers | Self::Labels => row.is_open(),
             Self::Reopen => row.detail.state == Some(PrQueryState::Closed),
             Self::MarkReady => row.is_open() && row.detail.draft,
             Self::Checkout => row.is_open(),
@@ -147,6 +151,7 @@ pub struct PullRequestBarView {
     pub admin_direct: bool,
     pub merge_gate: MergeGate,
     pub reviewer_draft: String,
+    pub label_draft: String,
     pub reviewer_suggestions: Vec<ReviewerSuggestion>,
     pub overflow_open: bool,
     pub merge_menu_open: bool,
@@ -311,7 +316,7 @@ pub fn control_block(
         PullRequestControl::Close => {
             write_block(row, bar).or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN))
         }
-        PullRequestControl::Reviewers => write_block(row, bar)
+        PullRequestControl::Reviewers | PullRequestControl::Labels => write_block(row, bar)
             .or_else(|| {
                 (row.repository_can_write == Some(false)).then_some(copy::PR_REVIEWER_READ_ONLY)
             })
@@ -366,6 +371,47 @@ fn action_request(
     }))
 }
 
+const LABEL_SEPARATOR: char = ',';
+const GITHUB_LABEL_MAX_BYTES: usize = 50;
+
+fn current_labels(labels: Option<&[LabelView]>) -> std::result::Result<Vec<String>, &'static str> {
+    labels
+        .map(|labels| labels.iter().map(|label| label.name.clone()).collect())
+        .ok_or(copy::PR_LABELS_UNKNOWN)
+}
+
+pub fn labels_after_add(
+    labels: Option<&[LabelView]>,
+    draft: &str,
+) -> std::result::Result<Vec<String>, &'static str> {
+    let name = draft.trim();
+    if name.is_empty() {
+        return Err(copy::PR_LABEL_EMPTY);
+    }
+    if name.contains(LABEL_SEPARATOR) {
+        return Err(copy::PR_LABEL_SEPARATOR);
+    }
+    if name.len() > GITHUB_LABEL_MAX_BYTES {
+        return Err(copy::PR_LABEL_TOO_LONG);
+    }
+    let mut labels = current_labels(labels)?;
+    if labels.iter().any(|label| label.eq_ignore_ascii_case(name)) {
+        return Err(copy::PR_LABEL_DUPLICATE);
+    }
+    labels.push(name.to_owned());
+    Ok(labels)
+}
+
+pub fn labels_after_remove(
+    labels: Option<&[LabelView]>,
+    name: &str,
+) -> std::result::Result<Vec<String>, &'static str> {
+    let mut labels = current_labels(labels)?;
+    let position = labels.iter().position(|label| label == name).ok_or(copy::PR_LABEL_MISSING)?;
+    labels.remove(position);
+    Ok(labels)
+}
+
 fn checkout_command(row: &PullRequestRowView) -> Result<PullRequestCommand> {
     let head = row
         .head
@@ -391,6 +437,8 @@ pub struct PullRequestBarState {
     merge_method: ProviderMergeMethod,
     pending: Option<PendingWrite>,
     reviewer_draft: String,
+    label_draft: String,
+    adding_label: bool,
     reviewer_pool: ReviewerPool,
     reviewer_provider: Vec<ProviderReviewerCandidate>,
     reviewer_open: bool,
@@ -411,6 +459,7 @@ impl PullRequestBarState {
             admin_direct: false,
             merge_gate: MergeGate::Open,
             reviewer_draft: self.reviewer_draft.clone(),
+            label_draft: self.label_draft.clone(),
             reviewer_suggestions: if self.reviewer_open {
                 self.ranked_reviewers()
             } else {
@@ -443,7 +492,11 @@ impl PullRequestBarState {
             self.reviewer_draft.clear();
             self.reviewer_provider.clear();
         }
+        if delivered && self.adding_label {
+            self.label_draft.clear();
+        }
         self.adding_reviewer = false;
+        self.adding_label = false;
     }
 
     pub fn confirmation(&self, row: &PullRequestRowView) -> Option<ManagementConfirmation> {
@@ -597,6 +650,24 @@ impl PullRequestBarState {
                     ProviderPullRequestAction::RemoveReviewers { reviewers: vec![login] },
                 ),
             ),
+            PullRequestBarAction::EditLabelDraft(text) => {
+                self.label_draft = text;
+                PullRequestBarEffect::None
+            }
+            PullRequestBarAction::AddLabel => {
+                let effect = self.set_labels(
+                    labels_after_add(row.detail.labels.as_deref(), &self.label_draft),
+                    row,
+                    &view,
+                );
+                self.adding_label = matches!(effect, PullRequestBarEffect::Run(_));
+                effect
+            }
+            PullRequestBarAction::RemoveLabel(name) => self.set_labels(
+                labels_after_remove(row.detail.labels.as_deref(), &name),
+                row,
+                &view,
+            ),
             PullRequestBarAction::OpenVerdict(verdict) => {
                 self.overflow_open = false;
                 match verdict_control_block(verdict, row, &view) {
@@ -673,6 +744,23 @@ impl PullRequestBarState {
                 self.overflow_open = false;
                 self.run(PullRequestControl::Checkout, row, &view, checkout_command(row))
             }
+        }
+    }
+
+    fn set_labels(
+        &mut self,
+        labels: std::result::Result<Vec<String>, &'static str>,
+        row: &PullRequestRowView,
+        view: &PullRequestBarView,
+    ) -> PullRequestBarEffect {
+        match labels {
+            Ok(labels) => self.run(
+                PullRequestControl::Labels,
+                row,
+                view,
+                action_request(row, ProviderPullRequestAction::SetLabels { labels }),
+            ),
+            Err(reason) => PullRequestBarEffect::Refused(reason),
         }
     }
 

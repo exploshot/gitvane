@@ -317,8 +317,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'jira_triage', 2),
     ('store', 'owned_remote_data', 11),
 )
-TOOLS_CI_TEST_COUNT = 991
-TOOLS_CI_TEST_DIGEST = '8685d2ce44697a04d4c116f0c3b9242637ea0bcddd9140cbaee572074ac65071'
+TOOLS_CI_TEST_COUNT = 992
+TOOLS_CI_TEST_DIGEST = '31076b9afb5b51473b1aea97a504f30b3c93501c3cbfc530b42a2ea750591caa'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -419,7 +419,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/dependency_insights': 'b8486053ae57a598f69ea4c0a42c2cd7880ffc68c55187a602213d8c4f83df77',
     'gitvane-gpui/insights_view': '6afa4e233226ffab67bb9538f7f105599f44c77112a4877ec73b2fbbbe329bb2',
     'gitvane-gpui/repository_insights': '913b10aff2db64be2b5100c12dad0fc681369576aecb15aaea4c6c05819e6c3e',
-    'gitvane-gpui/stack_panel': 'e2f1f42945b87d40a011be9e239b38a8d590107ed8bd6833e782d036f8edf1db',
+    'gitvane-gpui/stack_panel': 'ad6941d2a28956998b6cd79a642f8a0e8856de16362a6a809a1460532ccecefe',
     'gitvane-gpui/issue_intake': 'c7bfb4ccbbc718065554d5a0eb99c9d3103c6dec464c16a8b5ac0d9f93341f14',
     'gitvane-gpui/operations': '15040abe211409768691f0d230632b86e2e672cd995bb32fc187df9b6c5a6061',
     'gitvane-gpui/management': 'd7f32bce8bb9dd88f8874154980e2002970279b973f3595cbcd5bd94067f5355',

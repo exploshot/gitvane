@@ -1424,3 +1424,13 @@ fn scratch_usage_reads_ext4_blocks_and_rejects_invalid_counts() {
     assert!(layer.used_bytes().is_err());
     assert!(layer.discard().expect("discard").is_empty());
 }
+
+#[test]
+fn unreserved_admission_is_bounded_by_headroom_and_outstanding_bytes() {
+    use agents::microvm::overlay::admitted_unreserved_total;
+    assert_eq!(admitted_unreserved_total(0, 40, 100), Some(40));
+    assert_eq!(admitted_unreserved_total(60, 40, 100), Some(100));
+    assert_eq!(admitted_unreserved_total(61, 40, 100), None);
+    assert_eq!(admitted_unreserved_total(u64::MAX, 1, u64::MAX), None);
+    assert_eq!(admitted_unreserved_total(0, 101, 100), None);
+}

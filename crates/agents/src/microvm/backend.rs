@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
 
-use super::overlay::{ScratchLayer, allocate_scratch};
+use super::overlay::{ScratchLayer, rematerialize_scratch};
 
 pub const MIN_VCPUS: u8 = 1;
 pub const MAX_VCPUS: u8 = 8;
@@ -1166,7 +1166,7 @@ fn copy_sparse_inner(
     let length = source.metadata().map_err(|_| failed())?.len();
     destination.set_len(0).map_err(|_| failed())?;
     if preallocate {
-        allocate_scratch(destination, length, MicroVmStage::Boot)?;
+        rematerialize_scratch(destination, length, MicroVmStage::Boot)?;
     } else {
         destination.set_len(length).map_err(|_| failed())?;
     }

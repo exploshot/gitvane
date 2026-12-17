@@ -219,7 +219,14 @@ pub fn pr_notice_team_refreshed(teams: usize) -> String {
     format!("Team membership refreshed ({}).", pr_team_count(teams))
 }
 
-pub fn pr_number(number: u64) -> String {
+pub const PR_HOVERCARD_OPEN: &str = "Open pull request";
+pub const PR_HOVERCARD_REVIEW: &str = "Review";
+
+pub fn pr_badge_label(number: u64, title: &str) -> String {
+    format!("Pull request #{number}: {title}")
+}
+
+pub fn pr_number(number: impl std::fmt::Display) -> String {
     format!("#{number}")
 }
 

@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
-    action_click, avatar, badge, caps_title, edit_action, icon_button, label_badge, meta_text,
-    muted_text, press_if, surface, text_input,
+    action_click, badge, caps_title, edit_action, icon_button, label_badge, muted_text, press_if,
+    surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -21,12 +21,12 @@ use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
     OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
     PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget,
-    ReviewVerdict, ReviewerView, comment_block, control_block, initials, state_pill,
+    ReviewVerdict, ReviewerView, comment_block, control_block,
 };
 use crate::molecules::{
     DraftEditor, DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button,
     conversation_comment_row, draft_editor, dropdown_host, empty_state, outbox_conflict_row,
-    pull_request_action_bar,
+    pull_request_action_bar, pull_request_summary,
 };
 use crate::organisms::{
     RepositoryPullRequestsHandler, ReviewSubmitDialog, ci_insights_panel, discard_confirmation,
@@ -132,77 +132,6 @@ fn body_text(text: impl Into<SharedString>) -> Div {
         .line_height(gpui::relative(theme::TYPE_BODY_LINE))
         .text_color(rgb(theme::palette().text_secondary))
         .child(text.into())
-}
-
-fn header(row: &PullRequestRowView) -> Div {
-    let state = row.detail.state.as_ref().map(state_pill);
-    v_flex()
-        .gap_2()
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(meta_text(copy::pr_number(row.number)))
-                .children(state.map(|pill| badge(pill.label, pill.tone)))
-                .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone)))
-                .children(
-                    row.detail
-                        .mergeability
-                        .as_ref()
-                        .map(|pill| badge(pill.label.clone(), pill.tone)),
-                ),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .text_size(px(theme::TYPE_TITLE_PX))
-                .line_height(gpui::relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(SharedString::from(row.title.clone())),
-        )
-}
-
-fn person_row(row: &PullRequestRowView) -> Option<Div> {
-    let author = row.author.as_deref()?;
-    let meta = [
-        row.detail.created.as_deref().map(copy::repo_pr_created),
-        row.updated.as_deref().map(copy::repo_pr_updated),
-        row.detail.comments.clone(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(copy::REPO_PR_META_SEPARATOR);
-    Some(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::INLINE_GROUP_GAP_PX))
-            .child(
-                avatar(initials(author), theme::AVATAR_DETAIL_PX).image(row.author_picture.clone()),
-            )
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(theme::DETAIL_IDENTITY_NAME_TEXT_PX))
-                            .child(SharedString::from(author.to_owned())),
-                    )
-                    .when(!meta.is_empty(), |column| {
-                        column.child(
-                            div()
-                                .truncate()
-                                .text_size(px(theme::TEXT_DETAIL_PX))
-                                .text_color(rgb(theme::palette().text_muted))
-                                .child(SharedString::from(meta)),
-                        )
-                    }),
-            ),
-    )
 }
 
 fn reviewer_input(bar: &PullRequestBarView, on_action: &RepositoryPullRequestsHandler) -> Div {
@@ -484,7 +413,7 @@ pub fn pull_request_detail(
 ) -> AnyElement {
     let row = detail.row;
     detail_frame(
-        div().child(header(row)).children(person_row(row)).child(pull_request_action_bar(
+        div().child(pull_request_summary(row)).child(pull_request_action_bar(
             row,
             &detail.bar,
             RepositoryPullRequestsAction::bar,

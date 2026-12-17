@@ -444,6 +444,14 @@ pub fn pull_request_assignee_id(key: &str, login: &str) -> SharedString {
     SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_ASSIGNEE_INFIX}{login}"))
 }
 
+pub const PR_HOVERCARD_ID: &str = "pr-hovercard";
+pub const PR_HOVERCARD_OPEN_ID: &str = "pr-hovercard-open";
+const PR_BADGE_PREFIX: &str = "pr-badge-";
+
+pub fn pull_request_badge_id(key: &str) -> SharedString {
+    SharedString::from(format!("{PR_BADGE_PREFIX}{key}"))
+}
+
 pub fn pull_request_author_id(key: &str) -> SharedString {
     SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_AUTHOR_SUFFIX}"))
 }
@@ -1736,9 +1744,6 @@ pub const STACK_TIMELINE_SELECTOR: &str = "stack-timeline";
 pub const STACK_MERGE_MATCHED_SELECTOR: &str = "stack-merge-matched";
 pub const STACK_MERGE_UNMATCHED_SELECTOR: &str = "stack-merge-unmatched";
 pub const STACK_RESTACK_SUBTREE_ID: &str = "stack-restack-subtree";
-pub const STACK_WALK_PREVIOUS_ID: &str = "stack-walk-previous";
-pub const STACK_WALK_NEXT_ID: &str = "stack-walk-next";
-pub const STACK_WALK_POSITION_SELECTOR: &str = "stack-walk-position";
 pub const STACK_RAIL_COLUMN_ID: &str = "stack-rail-column";
 pub const STACK_CENTRE_COLUMN_ID: &str = "stack-centre-column";
 pub const STACK_SIDE_COLUMN_ID: &str = "stack-side-column";
@@ -1748,12 +1753,11 @@ pub const STACK_JOIN_GATE_SELECTOR: &str = "stack-join-gate";
 const STACK_MODE_PREFIX: &str = "stack-mode-";
 const STACK_TABLE_ROW_PREFIX: &str = "stack-table-row-";
 const STACK_INSPECTOR_FIELD_PREFIX: &str = "stack-inspector-field-";
-const STACK_ORDER_ROW_PREFIX: &str = "stack-order-row-";
-pub fn stack_order_row_id(index: usize) -> String {
-    format!("{STACK_ORDER_ROW_PREFIX}{index}")
-}
 pub fn stack_mode_id(index: usize) -> String {
     format!("{STACK_MODE_PREFIX}{index}")
+}
+pub fn stack_open_pr_id(index: usize) -> String {
+    format!("{STACK_OPEN_PR_PREFIX}{index}")
 }
 pub fn stack_table_row_id(index: usize) -> String {
     format!("{STACK_TABLE_ROW_PREFIX}{index}")
@@ -1786,6 +1790,11 @@ pub const STACK_IMPORT_ID: &str = "stack-import";
 pub const STACK_TRUNK_ROW_SELECTOR: &str = "stack-trunk-row";
 pub const STACK_DISCARD_ID: &str = "stack-discard";
 pub const STACK_RENAME_ID: &str = "stack-rename";
+pub const STACK_MENU_ID: &str = "stack-menu";
+pub const STACK_RESTACK_ID: &str = "stack-restack";
+pub const STACK_ALERT_SELECTOR: &str = "stack-alert";
+pub const STACK_ALERT_PREVIEW_ID: &str = "stack-alert-preview";
+const STACK_OPEN_PR_PREFIX: &str = "stack-open-pr-";
 pub const STACK_PLAN_ENTRY_ID: &str = "stack-plan-entry";
 pub const PR_PLAN_STACK_ID: &str = "pull-request-plan-stack";
 pub const REPO_PR_PLAN_STACK_ID: &str = "repo-pull-request-plan-stack";
@@ -1847,6 +1856,7 @@ const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
 const STACK_RESTORE_BRANCHES_PREFIX: &str = "stack-restore-branches-";
 pub const STACK_RESTORE_OVERFLOW_ID: &str = "stack-restore-overflow";
+pub const STACK_CANDIDATE_OVERFLOW_ID: &str = "stack-candidate-overflow";
 pub const STACK_RESTORE_EMPTY_SELECTOR: &str = "stack-restore-empty";
 const STACK_ATTENTION_PREFIX: &str = "stack-attention-";
 const STACK_IMPORT_REVIEW_PREFIX: &str = "stack-import-review-";

@@ -55,7 +55,6 @@ impl DashboardPullRequestFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DashboardInboxFailure {
     Authentication,
-    RateLimited,
     Offline,
     Other,
 }
@@ -64,9 +63,9 @@ impl From<&PrInboxStaleReason> for DashboardInboxFailure {
     fn from(reason: &PrInboxStaleReason) -> Self {
         match reason {
             PrInboxStaleReason::Authentication => Self::Authentication,
-            PrInboxStaleReason::RateLimited { .. } => Self::RateLimited,
             PrInboxStaleReason::Offline => Self::Offline,
-            PrInboxStaleReason::RefreshStalled
+            PrInboxStaleReason::RateLimited { .. }
+            | PrInboxStaleReason::RefreshStalled
             | PrInboxStaleReason::Provider(_)
             | PrInboxStaleReason::InvalidPage
             | PrInboxStaleReason::PageCap => Self::Other,
@@ -79,6 +78,8 @@ pub enum DashboardPullRequestNotice {
     Reconnect,
     NeverSynced,
     Incomplete(DashboardInboxFailure),
+    // see NGG-4175
+    RateLimited { reset_at: Option<i64> },
     Truncated,
     TeamUnavailable,
     TeamCurrent { teams: usize },
@@ -87,7 +88,19 @@ pub enum DashboardPullRequestNotice {
 
 impl DashboardPullRequestNotice {
     pub fn is_informational(self) -> bool {
-        matches!(self, Self::TeamCurrent { .. } | Self::TeamRefreshed { .. })
+        matches!(
+            self,
+            Self::TeamCurrent { .. } | Self::TeamRefreshed { .. } | Self::RateLimited { .. }
+        )
+    }
+}
+
+fn stale_notice(reason: &PrInboxStaleReason) -> DashboardPullRequestNotice {
+    match reason {
+        PrInboxStaleReason::RateLimited { reset_at } => {
+            DashboardPullRequestNotice::RateLimited { reset_at: *reset_at }
+        }
+        other => DashboardPullRequestNotice::Incomplete(other.into()),
     }
 }
 
@@ -250,9 +263,7 @@ pub fn status_notice(
     match &status.state {
         PrInboxAccountState::ReconnectRequired => Some(DashboardPullRequestNotice::Reconnect),
         PrInboxAccountState::NeverSynced => Some(DashboardPullRequestNotice::NeverSynced),
-        PrInboxAccountState::Failed { reason } => {
-            Some(DashboardPullRequestNotice::Incomplete(reason.into()))
-        }
+        PrInboxAccountState::Failed { reason } => Some(stale_notice(reason)),
         PrInboxAccountState::Truncated => Some(DashboardPullRequestNotice::Truncated),
         PrInboxAccountState::Complete
         | PrInboxAccountState::Partial
@@ -431,11 +442,11 @@ fn page_notice(page: &PrInboxPage) -> Option<DashboardPullRequestNotice> {
         return Some(DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::Other));
     }
     let failure = statuses.iter().find_map(|status| match &status.state {
-        PrInboxAccountState::Failed { reason } => Some(DashboardInboxFailure::from(reason)),
+        PrInboxAccountState::Failed { reason } => Some(stale_notice(reason)),
         _ => None,
     });
-    if let Some(failure) = failure {
-        return Some(DashboardPullRequestNotice::Incomplete(failure));
+    if let Some(notice) = failure {
+        return Some(notice);
     }
     if page.truncated || any_state(|state| matches!(state, PrInboxAccountState::Truncated)) {
         return Some(DashboardPullRequestNotice::Truncated);

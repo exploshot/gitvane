@@ -16,12 +16,13 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 pub use signed_update::SignedUpdate;
 
 use crate::document::{
-    export_snapshot, export_updates, import_into, mutation_failed, new_doc, sorted_keys,
+    export_snapshot, export_updates, merge_verified, mutation_failed, new_doc, sorted_keys,
+    verify_roots,
 };
 
 pub use document::{
-    ContainerShape, MAX_DOCUMENT_BYTES, NAME_SEPARATOR, ReplicaDocument, SCHEMA_VERSION, Schema,
-    TeamDocument, TeamDocumentKind, open_document,
+    ContainerShape, MAX_DOCUMENT_BYTES, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION,
+    Schema, TeamDocument, TeamDocumentKind, open_document,
 };
 pub use multiplan::{Multiplan, MultiplanDocument, MultiplanMember};
 pub use presence::PresenceStore;
@@ -64,8 +65,7 @@ impl GraphDocument {
 
     pub fn from_snapshot(peer: u64, snapshot: &[u8]) -> Result<Self> {
         let document = Self::new(peer)?;
-        import_into(&document.doc, snapshot)?;
-        document.repair_dangling_edges()?;
+        document.merge(snapshot)?;
         Ok(document)
     }
 
@@ -78,7 +78,7 @@ impl GraphDocument {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        import_into(&self.doc, bytes)?;
+        merge_verified(&self.doc, bytes, |doc| verify_roots(doc, &[NODES, EDGES], true))?;
         self.repair_dangling_edges()
     }
 

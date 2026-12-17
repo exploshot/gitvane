@@ -1,0 +1,199 @@
+use loro::{ExportMode, LoroDoc, VersionVector};
+use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::{DiffSide, ReviewAnchor};
+use team_docs::{
+    MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_DOCUMENT_BYTES, MAX_REVIEW_THREADS,
+    ReadMarksDocument, ReviewThreadDocument, ThreadAnchor,
+};
+
+const LOCAL_PEER: u64 = 1;
+const REMOTE_PEER: u64 = 9;
+const SEPARATOR: char = '\u{1f}';
+const POSITION_ONE: &str = "00000000000000000001";
+const OVERSIZE_CHUNK_BYTES: usize = 6 * 1024 * 1024;
+const MAX_CHUNKS: usize = 8;
+
+fn join(parts: &[&str]) -> String {
+    parts.join(&SEPARATOR.to_string())
+}
+
+fn remote_of(snapshot: &[u8]) -> Result<LoroDoc> {
+    let remote = LoroDoc::new();
+    remote.set_peer_id(REMOTE_PEER).map_err(|_| Error::Validation { reason: "peer".to_owned() })?;
+    remote.import(snapshot).map_err(|_| Error::Validation { reason: "import".to_owned() })?;
+    Ok(remote)
+}
+
+fn update_of(remote: &LoroDoc) -> Result<Vec<u8>> {
+    remote.commit();
+    remote
+        .export(ExportMode::all_updates())
+        .map_err(|_| Error::Validation { reason: "export".to_owned() })
+}
+
+fn delta_since(remote: &LoroDoc, known: &VersionVector) -> Result<Vec<u8>> {
+    remote.commit();
+    remote
+        .export(ExportMode::updates(known))
+        .map_err(|_| Error::Validation { reason: "export".to_owned() })
+}
+
+fn anchor_text() -> Result<String> {
+    ThreadAnchor::kept(ReviewAnchor {
+        file_path: "src/a.rs".to_owned(),
+        side: DiffSide::New,
+        line_start: 1,
+        line_end: 1,
+        base_oid: "b".to_owned(),
+        head_oid: "h".to_owned(),
+        context_hash: String::new(),
+        target_hash: String::new(),
+    })
+    .encode()
+}
+
+fn refused_with(result: Result<()>, expected: TeamDocumentRejection) {
+    match result {
+        Err(Error::TeamDocument { reason }) => assert_eq!(reason, expected),
+        other => panic!("expected {expected:?}, got {other:?}"),
+    }
+}
+
+fn insert(remote: &LoroDoc, container: &str, key: &str) -> Result<()> {
+    remote
+        .get_map(container)
+        .insert(key, true)
+        .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
+    Ok(())
+}
+
+fn comment_update(local: &ReviewThreadDocument, body: &str, comments: usize) -> Result<Vec<u8>> {
+    let remote = remote_of(&local.snapshot()?)?;
+    for index in 0..comments {
+        insert(&remote, "comments", &join(&["t1", &format!("c{index}"), "ann", body]))?;
+    }
+    update_of(&remote)
+}
+
+#[test]
+fn undeclared_root_container_is_refused_and_document_unchanged() -> Result<()> {
+    let local = ReadMarksDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let remote = remote_of(&before)?;
+    insert(&remote, "rogue", "k")?;
+    refused_with(local.merge(&update_of(&remote)?), TeamDocumentRejection::UndeclaredContainer);
+    assert_eq!(local.snapshot()?, before);
+    Ok(())
+}
+
+#[test]
+fn non_boolean_value_is_refused_and_document_unchanged() -> Result<()> {
+    let local = ReadMarksDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let remote = remote_of(&before)?;
+    remote
+        .get_map("marks")
+        .insert(&join(&["r", "p", POSITION_ONE]), "not-a-flag")
+        .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
+    refused_with(local.merge(&update_of(&remote)?), TeamDocumentRejection::MalformedRecord);
+    assert_eq!(local.snapshot()?, before);
+    Ok(())
+}
+
+#[test]
+fn valid_remote_update_still_merges() -> Result<()> {
+    let local = ReadMarksDocument::new(LOCAL_PEER)?;
+    let remote = remote_of(&local.snapshot()?)?;
+    insert(&remote, "marks", &join(&["r", "p", POSITION_ONE]))?;
+    local.merge(&update_of(&remote)?)?;
+    assert_eq!(local.read_position("r", "p")?, Some(1));
+    Ok(())
+}
+
+#[test]
+fn remote_thread_count_past_the_limit_is_refused() -> Result<()> {
+    let local = ReviewThreadDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let anchor = anchor_text()?;
+    let build = |count: usize| -> Result<Vec<u8>> {
+        let remote = remote_of(&before)?;
+        for index in 0..count {
+            insert(&remote, "threads", &join(&[&format!("t{index:03}"), &anchor]))?;
+        }
+        update_of(&remote)
+    };
+    refused_with(local.merge(&build(MAX_REVIEW_THREADS + 1)?), TeamDocumentRejection::ThreadLimit);
+    assert_eq!(local.snapshot()?, before);
+    local.merge(&build(MAX_REVIEW_THREADS)?)?;
+    assert_eq!(local.threads()?.len(), MAX_REVIEW_THREADS);
+    Ok(())
+}
+
+#[test]
+fn remote_comment_count_past_the_limit_is_refused() -> Result<()> {
+    let local = ReviewThreadDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    refused_with(
+        local.merge(&comment_update(&local, "x", MAX_COMMENTS_PER_THREAD + 1)?),
+        TeamDocumentRejection::CommentLimit,
+    );
+    assert_eq!(local.snapshot()?, before);
+    local.merge(&comment_update(&local, "x", MAX_COMMENTS_PER_THREAD)?)?;
+    Ok(())
+}
+
+#[test]
+fn remote_comment_body_one_byte_over_is_refused_and_exact_is_accepted() -> Result<()> {
+    let local = ReviewThreadDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let over = "b".repeat(MAX_COMMENT_BODY_BYTES + 1);
+    refused_with(
+        local.merge(&comment_update(&local, &over, 1)?),
+        TeamDocumentRejection::BodyTooLarge,
+    );
+    assert_eq!(local.snapshot()?, before);
+    let exact = "b".repeat(MAX_COMMENT_BODY_BYTES);
+    local.merge(&comment_update(&local, &exact, 1)?)?;
+    Ok(())
+}
+
+fn noise(length: usize, seed: u64) -> String {
+    let mut state = seed;
+    (0..length)
+        .map(|_| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            char::from(b'a' + u8::try_from((state >> 33) % 26).unwrap_or(0))
+        })
+        .collect()
+}
+
+#[test]
+fn update_that_takes_the_snapshot_over_the_cap_is_refused() -> Result<()> {
+    let local = ReadMarksDocument::new(LOCAL_PEER)?;
+    let mut accepted = 0usize;
+    let mut refusal = None;
+    for chunk in 0..MAX_CHUNKS {
+        let before = local.snapshot()?;
+        let remote = remote_of(&before)?;
+        let known = remote.oplog_vv();
+        let reader = noise(OVERSIZE_CHUNK_BYTES, u64::try_from(chunk).unwrap_or(0) + 1);
+        insert(&remote, "marks", &join(&[&reader, "p", POSITION_ONE]))?;
+        let update = delta_since(&remote, &known)?;
+        assert!(update.len() <= MAX_DOCUMENT_BYTES);
+        match local.merge(&update) {
+            Ok(()) => accepted += 1,
+            Err(error) => {
+                assert_eq!(local.snapshot()?, before);
+                refusal = Some(error);
+                break;
+            }
+        }
+    }
+    assert!(accepted >= 1);
+    refused_with(
+        Err(refusal.ok_or_else(|| Error::Validation { reason: "never refused".to_owned() })?),
+        TeamDocumentRejection::TooLarge,
+    );
+    assert!(local.snapshot()?.len() <= MAX_DOCUMENT_BYTES);
+    Ok(())
+}

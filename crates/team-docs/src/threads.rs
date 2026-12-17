@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Result, TeamDocumentRejection};
 
 use crate::document::{
-    MAX_DOCUMENT_BYTES, ReplicaDocument, export_snapshot, export_updates, import_into,
-    mutation_failed, new_doc, sorted_keys,
+    ReplicaDocument, export_snapshot, export_updates, merge_verified, mutation_failed, new_doc,
+    sorted_keys, verify_roots,
 };
 use crate::rejected;
 
@@ -104,17 +104,11 @@ impl ThreadDocument {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        if bytes.len() > MAX_DOCUMENT_BYTES {
-            return Err(rejected(TeamDocumentRejection::TooLarge));
-        }
-        let scratch = LoroDoc::new();
-        import_into(&scratch, &self.snapshot()?)?;
-        import_into(&scratch, bytes)?;
-        Self::verify(&scratch)?;
-        import_into(&self.doc, bytes)
+        merge_verified(&self.doc, bytes, Self::verify)
     }
 
     fn verify(doc: &LoroDoc) -> Result<()> {
+        verify_roots(doc, &[PROVIDER_THREADS, LOCAL_THREADS, POSTED_LOCAL_THREADS], false)?;
         Self::records(doc, PROVIDER_THREADS)?;
         for container in [LOCAL_THREADS, POSTED_LOCAL_THREADS] {
             for record in Self::records(doc, container)? {

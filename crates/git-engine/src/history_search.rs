@@ -94,10 +94,18 @@ pub fn search_history(
             continue;
         }
         progress(examined)?;
-        let mut find_options = DiffFindOptions::new();
-        find_options.renames(true);
-        diff.find_similar(Some(&mut find_options)).map_err(|error| git_err(OPERATION, error))?;
-        match commit_matches(&repo, &diff, request, pattern.as_ref(), &|| progress(examined))? {
+        let checkpoint = || progress(examined);
+        let verdict = match commit_matches(&repo, &diff, request, pattern.as_ref(), &checkpoint)? {
+            Verdict::Miss => Verdict::Miss,
+            Verdict::Match | Verdict::Oversized => {
+                let mut find_options = DiffFindOptions::new();
+                find_options.renames(true);
+                diff.find_similar(Some(&mut find_options))
+                    .map_err(|error| git_err(OPERATION, error))?;
+                commit_matches(&repo, &diff, request, pattern.as_ref(), &checkpoint)?
+            }
+        };
+        match verdict {
             Verdict::Match => hits.push(search_hit(&commit)?),
             Verdict::Miss => (),
             Verdict::Oversized => truncated = true,

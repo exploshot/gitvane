@@ -555,6 +555,9 @@ pub enum Error {
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
+    #[error("git operation '{operation}' hit lock contention: {detail}")]
+    GitContention { operation: &'static str, detail: String },
+
     #[error("file inspection refused for '{path}': {reason}")]
     FileInspectionRefused { path: String, reason: &'static str },
 
@@ -1273,6 +1276,10 @@ impl Error {
             Self::RemoteCall { code, .. } => *code == JOB_CANCELLED_CODE,
             _ => false,
         }
+    }
+
+    pub const fn is_transient_read_failure(&self) -> bool {
+        matches!(self, Self::GitContention { .. } | Self::RepositoryScopeBusy)
     }
 
     pub const fn is_repository_unavailable(&self) -> bool {

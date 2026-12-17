@@ -565,6 +565,7 @@ define_error_codes! {
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,
     Error::MergeCleanupRecovery { .. } => "merge_cleanup_recovery", Refused,
     Error::Git { .. } => "git", Internal,
+    Error::GitContention { .. } => "git_contention", Busy,
     Error::GitSubprocessTimeout { .. } => "git_subprocess_timeout", Transport,
     Error::OperationTimedOut { .. } => "operation_timed_out", Transport,
     Error::WatchBudgetExceeded => "watch_budget_exceeded", Unavailable,

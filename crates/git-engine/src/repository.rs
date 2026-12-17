@@ -2463,7 +2463,11 @@ pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBu
 }
 
 pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {
-    Error::Git { operation, detail: err.message().to_string() }
+    let detail = err.message().to_string();
+    match err.code() {
+        git2::ErrorCode::Locked => Error::GitContention { operation, detail },
+        _ => Error::Git { operation, detail },
+    }
 }
 
 pub(crate) fn core_symlinks_enabled(

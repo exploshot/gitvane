@@ -6,6 +6,7 @@ pub const DIFF_LOAD_FAILED: &str = "Could not load the diff";
 pub const IMAGE_LOAD_FAILED: &str = "Could not load the image";
 pub const SYNTAX_UNRESOLVED_LANGUAGE: &str = "No syntax grammar for this language";
 pub const SYNTAX_THEME_UNBUILDABLE: &str = "Could not build the editor syntax theme";
+pub const SYNTAX_THEME_SUBJECT: &str = "editor";
 pub const SYNTAX_OVERSIZE: &str = "File too large to syntax highlight";
 pub const DIFF_IDLE: &str = "Select a commit to see its changes";
 pub const DIFF_TOO_LARGE: &str = "This diff is too large to display";

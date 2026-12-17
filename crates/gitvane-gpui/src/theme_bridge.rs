@@ -10,6 +10,11 @@ use serde_json::json;
 use crate::model::{CAPTURE_KINDS, SyntaxFailure, SyntaxLanguage, record_syntax_failure};
 use crate::theme::{self, Palette};
 
+const STYLE_KEY: &str = "style";
+const SYNTAX_KEY: &str = "syntax";
+const COLOR_KEY: &str = "color";
+const HEX_COLOR_PREFIX: char = '#';
+
 const SELECTION_ALPHA: f32 = 0.45;
 const SEARCH_MATCH_ALPHA: f32 = 0.75;
 
@@ -26,10 +31,10 @@ thread_local! {
 fn build_theme(dark: bool, language: Option<SyntaxLanguage>) -> Option<Arc<HighlightTheme>> {
     let base = if dark { HighlightTheme::default_dark() } else { HighlightTheme::default_light() };
     let mut value = serde_json::to_value(&*base).ok()?;
-    let syntax = value.get_mut("style")?.get_mut("syntax")?.as_object_mut()?;
+    let syntax = value.get_mut(STYLE_KEY)?.get_mut(SYNTAX_KEY)?.as_object_mut()?;
     for (capture, kind) in CAPTURE_KINDS {
-        let color = format!("#{:06x}", theme::syntax_color(dark, language, kind));
-        syntax.insert(capture.to_owned(), json!({ "color": color }));
+        let color = format!("{HEX_COLOR_PREFIX}{:06x}", theme::syntax_color(dark, language, kind));
+        syntax.insert(capture.to_owned(), json!({ COLOR_KEY: color }));
     }
     serde_json::from_value::<HighlightTheme>(value).ok().map(Arc::new)
 }

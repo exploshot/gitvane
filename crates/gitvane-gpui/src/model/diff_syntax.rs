@@ -16,7 +16,9 @@ const REPLACEMENT_LINES_LIMIT: usize = 32;
 
 pub type SyntaxLanguage = &'static str;
 
-const EXTENSIONS: [(&str, SyntaxLanguage); 41] = [
+const FILE_NAMES: [(&str, SyntaxLanguage); 2] = [("makefile", "make"), ("gnumakefile", "make")];
+
+const EXTENSIONS: [(&str, SyntaxLanguage); 39] = [
     ("ts", "typescript"),
     ("mts", "typescript"),
     ("cts", "typescript"),
@@ -56,8 +58,6 @@ const EXTENSIONS: [(&str, SyntaxLanguage); 41] = [
     ("mdx", "markdown"),
     ("mk", "make"),
     ("make", "make"),
-    ("makefile", "make"),
-    ("gnumakefile", "make"),
 ];
 
 pub const CAPTURE_KINDS: [(&str, SyntaxKind); 21] = [
@@ -329,11 +329,10 @@ pub fn syntax_emphases(
 
 pub fn syntax_language(path: &str) -> Option<SyntaxLanguage> {
     let name = path.rsplit('/').next()?;
+    let table: &[(&str, SyntaxLanguage)] =
+        if name.contains('.') { &EXTENSIONS } else { &FILE_NAMES };
     let key = name.rsplit_once('.').map_or(name, |(_, extension)| extension);
-    EXTENSIONS
-        .iter()
-        .find(|(known, _)| known.eq_ignore_ascii_case(key))
-        .map(|(_, language)| *language)
+    table.iter().find(|(known, _)| known.eq_ignore_ascii_case(key)).map(|(_, language)| *language)
 }
 
 fn is_word_part(character: char) -> bool {

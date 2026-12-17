@@ -128,6 +128,9 @@ pub fn anchor_segments(
     anchored: Option<&[String]>,
     language: Option<SyntaxLanguage>,
 ) -> Vec<BodySegment> {
+    if anchored.is_none() && language.is_none() {
+        return segments;
+    }
     segments
         .into_iter()
         .map(|segment| match segment {

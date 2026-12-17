@@ -37,6 +37,7 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
 };
+use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget,
     CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled,
@@ -53,7 +54,6 @@ use crate::model::{
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
 };
-use crate::model::{RepositoryPullRequestsAction, syntax_language};
 use crate::molecules::{
     CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, ThreadAction, ThreadIntent,
     draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
@@ -3258,7 +3258,6 @@ impl Render for ReviewView {
             let blocked = composer.block();
             let busy = composer.saving();
             let new_side = composer.target().side == DiffSide::New;
-            let language = syntax_language(&composer.target().path);
             Rc::new(move || {
                 v_flex()
                     .gap_1()
@@ -3281,7 +3280,6 @@ impl Render for ReviewView {
                             blocked,
                             busy,
                             readonly: busy,
-                            language,
                             type_text: ReviewAction::TypeBody,
                             save: ReviewAction::SaveDraftComment,
                             cancel: ReviewAction::CancelDraftComment,

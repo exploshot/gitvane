@@ -43,7 +43,6 @@ pub fn review_submit_panel<A: Clone + 'static>(
             blocked: dialog.blocked,
             busy: dialog.submitting,
             readonly: dialog.submitting,
-            language: None,
             type_text: dialog.type_text,
             save: dialog.confirm.clone(),
             cancel: dialog.cancel.clone(),

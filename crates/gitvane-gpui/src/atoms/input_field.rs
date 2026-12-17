@@ -209,7 +209,7 @@ impl CodeEditor {
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
         let language = syntax_language(path);
-        let state = cx.new(|cx| code_state(text, language, window, cx));
+        let state = cx.new(|cx| code_state(text, SharedString::default(), language, window, cx));
         state.update(cx, |state, cx| state.focus(window, cx));
         let subscription = subscribe_text(&state, window, cx, on_change, None::<NoEnter<V>>);
         Self { state, language, _subscription: subscription }

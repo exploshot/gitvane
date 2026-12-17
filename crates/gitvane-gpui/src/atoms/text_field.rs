@@ -75,22 +75,29 @@ pub(crate) fn sync_value<M: InputModeKind>(
 const SPACES_2: TabSize = TabSize { tab_size: 2, hard_tabs: false };
 const SPACES_4: TabSize = TabSize { tab_size: 4, hard_tabs: false };
 const HARD_TAB: TabSize = TabSize { tab_size: 4, hard_tabs: true };
+const HARD_TAB_LANGUAGES: [SyntaxLanguage; 2] = ["go", "make"];
+const SPACES_4_LANGUAGES: [SyntaxLanguage; 5] = ["rust", "python", "c", "cpp", "csharp"];
+const PLAIN_LANGUAGE_KEY: &str = "plain";
 
 fn tab_size(language: SyntaxLanguage) -> TabSize {
-    match language {
-        "go" | "make" => HARD_TAB,
-        "rust" | "python" | "c" | "cpp" | "csharp" => SPACES_4,
-        _ => SPACES_2,
+    if HARD_TAB_LANGUAGES.contains(&language) {
+        HARD_TAB
+    } else if SPACES_4_LANGUAGES.contains(&language) {
+        SPACES_4
+    } else {
+        SPACES_2
     }
 }
 
 pub(super) fn code_state(
     text: &str,
+    placeholder: impl Into<SharedString>,
     language: Option<SyntaxLanguage>,
     window: &mut Window,
     cx: &mut gpui::Context<EditorState>,
 ) -> EditorState {
-    let state = EditorState::new(window, cx).default_value(text.to_owned());
+    let state =
+        EditorState::new(window, cx).default_value(text.to_owned()).placeholder(placeholder);
     match language {
         Some(language) => state.language(language).tab_size(tab_size(language)),
         None => state,
@@ -191,7 +198,7 @@ fn watch(
 ) -> [Subscription; 2] {
     let edits = shared.clone();
     let carets = shared.clone();
-    let ignore_enter = matches!(surface, Surface::Area(_));
+    let ignore_enter = matches!(surface, Surface::Area(_) | Surface::Code(_));
     on_surface!(surface, state => [
         cx.subscribe_in(state, window, move |_, state, event: &InputEvent, window, cx| {
             if ignore_enter && matches!(event, InputEvent::PressEnter { .. }) {
@@ -329,29 +336,33 @@ impl RenderOnce for TextInput {
         let autofocus = self.autofocus;
         let masked = self.masked;
         let language = self.language;
-        let field = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-            let surface = if multiline && language.is_some() {
-                Surface::Code(cx.new(|cx| code_state("", language, window, cx)))
-            } else if multiline {
-                Surface::Area(cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)))
-            } else {
-                Surface::Line(
-                    cx.new(|cx| {
+        let field = window.use_keyed_state(
+            (self.id.clone(), language.map_or(PLAIN_LANGUAGE_KEY, |language| language)),
+            cx,
+            |window, cx| {
+                let surface = if multiline && language.is_some() {
+                    Surface::Code(cx.new(|cx| code_state("", placeholder, language, window, cx)))
+                } else if multiline {
+                    Surface::Area(
+                        cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)),
+                    )
+                } else {
+                    Surface::Line(cx.new(|cx| {
                         InputState::new(window, cx).placeholder(placeholder).masked(masked)
-                    }),
-                )
-            };
-            let shared = Rc::new(Shared {
-                handlers: RefCell::new(self.handlers.clone()),
-                last_caret: Cell::new(Caret::default()),
-                edits: RefCell::new(Vec::new()),
-            });
-            let subscriptions = watch(&surface, &shared, window, cx);
-            if autofocus {
-                surface.focus(window, cx);
-            }
-            FieldState { surface, shared, _subscriptions: subscriptions }
-        });
+                    }))
+                };
+                let shared = Rc::new(Shared {
+                    handlers: RefCell::new(self.handlers.clone()),
+                    last_caret: Cell::new(Caret::default()),
+                    edits: RefCell::new(Vec::new()),
+                });
+                let subscriptions = watch(&surface, &shared, window, cx);
+                if autofocus {
+                    surface.focus(window, cx);
+                }
+                FieldState { surface, shared, _subscriptions: subscriptions }
+            },
+        );
         let surface = field.read(cx).surface.clone();
         let shared = field.read(cx).shared.clone();
         *shared.handlers.borrow_mut() = self.handlers;

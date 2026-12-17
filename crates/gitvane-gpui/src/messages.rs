@@ -30,7 +30,9 @@ pub fn report_syntax_failures(messages: &Entity<MessageCentre>, cx: &mut App) {
                 (copy::SYNTAX_UNRESOLVED_LANGUAGE, language)
             }
             SyntaxFailure::Oversize(language) => (copy::SYNTAX_OVERSIZE, language),
-            SyntaxFailure::UnbuildableTheme => (copy::SYNTAX_THEME_UNBUILDABLE, "editor"),
+            SyntaxFailure::UnbuildableTheme => {
+                (copy::SYNTAX_THEME_UNBUILDABLE, copy::SYNTAX_THEME_SUBJECT)
+            }
         };
         messages.update(cx, |messages, cx| messages.push(summary, Some(language.to_owned()), cx));
     }

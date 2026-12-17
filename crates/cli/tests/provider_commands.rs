@@ -90,6 +90,9 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "outbox-retry"],
         &["gv", "pr", "outbox-discard"],
         &["gv", "pr", "outbox-resolve"],
+        &["gv", "pr", "defer"],
+        &["gv", "pr", "deferred"],
+        &["gv", "pr", "undefer"],
         &["gv", "review", "local"],
     ];
     let tree = Cli::command();

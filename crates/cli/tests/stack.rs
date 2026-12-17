@@ -16,8 +16,9 @@ use std::sync::Arc;
 
 const NATIVE_PROVENANCE: &str = "{\"kind\":\"native\"}";
 const STACK_SUBCOMMAND: &str = "stack";
-const STACK_READS: [&str; 20] = [
+const STACK_READS: [&str; 21] = [
     "list",
+    "candidates",
     "show",
     "preview",
     "restore-points",
@@ -40,8 +41,8 @@ const STACK_READS: [&str; 20] = [
 ];
 const STACK_RECOVERY_MUTATIONS: [&str; 5] =
     ["dropped", "import", "reparent", "refresh-restore", "restore-backup"];
-const STACK_PROVIDER_MUTATIONS: [&str; 5] =
-    ["submit", "submit-recover", "land", "land-recover", "bind-provider"];
+const STACK_PROVIDER_MUTATIONS: [&str; 6] =
+    ["submit", "submit-recover", "land", "land-recover", "bind-provider", "adopt-remote"];
 const LEASE_OWNER: &str = "marc";
 const LEASE_TASK: &str = "ngg-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
@@ -66,6 +67,9 @@ const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 const REMOTE_CANDIDATE_REMOTE: &str = "origin";
 const REMOTE_CANDIDATE_HOST: &str = "github.com";
 const REMOTE_CANDIDATE_FULL_PATH: &str = "group/project";
+const REMOTE_CANDIDATE_MIRROR_DIRECTORY: &str = "remote-mirror.git";
+const REMOTE_CANDIDATE_REWRITE_KEY_PREFIX: &str = "url.";
+const REMOTE_CANDIDATE_REWRITE_KEY_SUFFIX: &str = ".insteadOf";
 const REMOTE_CANDIDATE_BRANCH_A: &str = "feature-a";
 const REMOTE_CANDIDATE_BRANCH_B: &str = "feature-b";
 const REMOTE_CANDIDATE_PR_A: i32 = 101;
@@ -1230,8 +1234,8 @@ fn remote_targeting_is_rejected_before_touching_the_local_repository() {
 
 #[test]
 fn clap_rejects_missing_and_empty_stack_arguments() {
-    const NO_ARGUMENT_COMMANDS: [&str; 5] =
-        ["list", "overlaps", "revision", "incomplete", "recoverable"];
+    const NO_ARGUMENT_COMMANDS: [&str; 7] =
+        ["list", "overlaps", "revision", "incomplete", "recoverable", "candidates", "adopt-remote"];
     const SUBCOMMAND_COMMANDS: [&str; 2] = ["plan", "dropped"];
     let command = gitvane_cli::Cli::command();
     let stack = command.find_subcommand(STACK_SUBCOMMAND).unwrap();
@@ -2149,22 +2153,13 @@ fn adoption_tips(stacked: &StackedFixture) -> (String, String) {
 
 fn adoption_stack_replies(stacked: &StackedFixture) -> Vec<providers::transport::TransportResult> {
     let (lower_tip, upper_tip) = adoption_tips(stacked);
-    (0..2)
-        .flat_map(|_| {
-            [
-                submission_repository_response(),
-                submission_stack_list_response(&[
-                    (&stacked.node_branch, &stacked.trunk_branch, &lower_tip, BIND_OPEN_PR_NUMBER),
-                    (
-                        ADOPTION_UPPER_BRANCH,
-                        &stacked.node_branch,
-                        &upper_tip,
-                        BIND_SECOND_PR_NUMBER,
-                    ),
-                ]),
-            ]
-        })
-        .collect()
+    let stack_list = || {
+        submission_stack_list_response(&[
+            (&stacked.node_branch, &stacked.trunk_branch, &lower_tip, BIND_OPEN_PR_NUMBER),
+            (ADOPTION_UPPER_BRANCH, &stacked.node_branch, &upper_tip, BIND_SECOND_PR_NUMBER),
+        ])
+    };
+    vec![submission_repository_response(), stack_list(), stack_list()]
 }
 
 fn adopted_node<'a>(stack: &'a shared_types::Stack, branch: &str) -> &'a shared_types::StackNode {
@@ -2353,7 +2348,6 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
             tip,
             BIND_OPEN_PR_NUMBER,
         ),
-        submission_repository_response(),
         submission_list_response(
             &stacked.node_branch,
             &stacked.trunk_branch,
@@ -2915,7 +2909,6 @@ fn bind_provider_confirmation_refuses_a_stale_preview() {
             tip,
             BIND_OPEN_PR_NUMBER,
         ),
-        submission_repository_response(),
         submission_list_response(
             &stacked.node_branch,
             &stacked.trunk_branch,
@@ -3138,7 +3131,6 @@ fn confirm_actions_create_pull_requests_with_parent_bases() {
     let transport = SubmissionTransport::new(vec![
         submission_repository_response(),
         submission_response("feature", "main", &"a".repeat(40), 1),
-        submission_repository_response(),
         submission_response("feature/child", "feature", &"b".repeat(40), 2),
     ]);
     let (adapter, identity) = submission_adapter(Arc::clone(&transport));
@@ -3206,7 +3198,7 @@ fn confirm_actions_create_pull_requests_with_parent_bases() {
     .unwrap();
     assert_eq!(next_preview.nodes[0].provider_binding, saved.nodes[0].provider_binding);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 3);
     let posts: Vec<_> =
         requests.iter().filter(|request| request.method() == reqwest::Method::POST).collect();
     assert_eq!(posts.len(), 2);
@@ -3698,6 +3690,31 @@ fn remote_candidate_fixture() -> (common::Fixture, tempfile::TempDir, String, gi
         format!("refs/remotes/{REMOTE_CANDIDATE_REMOTE}/{REMOTE_CANDIDATE_BRANCH_B}");
     let feature_a = create_remote_commit(&fixture, &branch_a_ref, fixture.head, "feature a");
     let feature_b = create_remote_commit(&fixture, &branch_b_ref, feature_a, "feature b");
+    let mirror_path = fixture.temp.path().join(REMOTE_CANDIDATE_MIRROR_DIRECTORY);
+    git2::Repository::init_bare(&mirror_path).unwrap();
+    let mut mirror_remote = fixture.repo.remote_anonymous(mirror_path.to_str().unwrap()).unwrap();
+    mirror_remote
+        .push(
+            &[
+                format!("{branch_a_ref}:{LOCAL_BRANCH_REF_PREFIX}{REMOTE_CANDIDATE_BRANCH_A}"),
+                format!("{branch_b_ref}:{LOCAL_BRANCH_REF_PREFIX}{REMOTE_CANDIDATE_BRANCH_B}"),
+            ],
+            None,
+        )
+        .unwrap();
+    drop(mirror_remote);
+    fixture
+        .repo
+        .config()
+        .unwrap()
+        .set_str(
+            &format!(
+                "{REMOTE_CANDIDATE_REWRITE_KEY_PREFIX}{}{REMOTE_CANDIDATE_REWRITE_KEY_SUFFIX}",
+                mirror_path.to_str().unwrap()
+            ),
+            &format!("https://{REMOTE_CANDIDATE_HOST}/{REMOTE_CANDIDATE_FULL_PATH}.git"),
+        )
+        .unwrap();
 
     let store = store::open_peer_sql_store(data_dir.path()).unwrap();
     let instance = ProviderInstance::new(

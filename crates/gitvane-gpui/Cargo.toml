@@ -298,6 +298,10 @@ name = "diff_close"
 path = "tests/diff_close.rs"
 
 [[test]]
+name = "mermaid_segments"
+path = "tests/mermaid_segments.rs"
+
+[[test]]
 name = "diff_pane_expansion"
 path = "tests/diff_pane_expansion.rs"
 

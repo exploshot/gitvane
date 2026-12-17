@@ -515,6 +515,7 @@ pub const HOVERCARD_OFFSET_Y_PX: f32 = 16.0;
 pub const TITLEBAR_HEIGHT_PX: f32 = 52.0;
 pub const TITLEBAR_INSET_PX: f32 = if cfg!(target_os = "macos") { 72.0 } else { 12.0 };
 pub const SPACE_16_PX: f32 = 16.0;
+pub const AGENT_SETUP_MAX_WIDTH_PX: f32 = 640.0;
 pub const SPACE_10_PX: f32 = 10.0;
 pub const SPACE_HAIRLINE_PX: f32 = 2.0;
 pub const TAB_LABEL_MIN_WIDTH_PX: f32 = 80.0;

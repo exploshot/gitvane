@@ -1,0 +1,30 @@
+pub const AGENT_SETUP_TITLE: &str = "Set up agents";
+pub const AGENT_SETUP_INTRO: &str = "Agents work in an isolated guest and use your model accounts. Three things must be ready before the first run.";
+pub const AGENT_SETUP_REOPEN: &str = "Setup guide";
+pub const AGENT_SETUP_CLOSE: &str = "Close guide";
+pub const AGENT_SETUP_CHECK_AGAIN: &str = "Check again";
+pub const AGENT_SETUP_CHECKING: &str = "Checking what is ready";
+pub const AGENT_SETUP_OPEN_PROVIDERS: &str = "Open model providers";
+pub const AGENT_SETUP_OPEN_IMAGE: &str = "Open guest image";
+pub const AGENT_SETUP_OPEN_LAYERS: &str = "Open guest layers";
+
+pub const AGENT_SETUP_STEP_PROVIDER: &str = "Connect a model provider";
+pub const AGENT_SETUP_STEP_PROVIDER_DETAIL: &str = "Agents need at least one enabled Codex or Claude Code account to talk to a model.";
+pub const AGENT_SETUP_STEP_IMAGE: &str = "Select or create a guest image";
+pub const AGENT_SETUP_IMAGE_DETAIL: &str = "Pick the guest image agents boot from, then add the Codex or Claude Code layer. Image and layer are explained below.";
+pub const AGENT_SETUP_STEP_READY: &str = "Check readiness";
+pub const AGENT_SETUP_READY: &str = "Everything is ready. Start a run from the Runs tab.";
+
+pub const GUEST_IMAGE_EXPLANATION: &str = "The guest image is the base system every agent microVM boots from. GitVane downloads it once and keeps it unchanged.";
+pub const GUEST_LAYER_EXPLANATION: &str = "A guest layer adds tools such as Codex, Claude Code or a Rust toolchain on top of the guest image. Layers are optional extras; the image itself never changes.";
+
+pub const AGENT_SETUP_GAP_PROVIDER: &str = "No model provider is connected and enabled.";
+pub const AGENT_SETUP_GAP_IMAGE: &str = "The guest image is not installed or cannot boot.";
+pub const AGENT_SETUP_GAP_LAYER: &str = "No guest layer provides Codex or Claude Code.";
+
+pub const AGENT_SETUP_STEP_DONE: &str = "Done";
+pub const AGENT_SETUP_STEP_TODO: &str = "To do";
+
+pub const JOB_CHECKING_AGENT_SETUP: &str = "Checking agent setup";
+pub const AGENT_SETUP_LOAD_FAILED: &str = "The agent setup could not be checked";
+pub const AGENT_SETUP_LOAD_GROUP: &str = "agent-setup-load";

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_core::agent_run_setup::submit_agent_run;
+use gitvane_core::model_providers::{AgentSetupGap, agent_setup_gaps, agent_settings_status};
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::AccountRegistry;
 use shared_types::agent_bus::{
@@ -428,6 +429,15 @@ impl AgentRunBackend {
             let registry = store.load_configured_account_registry_revision()?.0;
             let concurrency = enabled_pool_concurrency(&registry)?;
             Ok((registry, concurrency))
+        })
+    }
+
+    pub fn setup_gaps(&self) -> RuntimeFuture<Vec<AgentSetupGap>> {
+        let (backend, store) = (self.clone(), Arc::clone(&self.store));
+        run_on(&self.handle, async move {
+            let (registry, _) = backend.pool().await?;
+            let status = agent_settings_status(&store, &app_data_dir()?).await?;
+            Ok(agent_setup_gaps(&registry, &status))
         })
     }
 }

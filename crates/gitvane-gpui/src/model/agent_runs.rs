@@ -429,6 +429,7 @@ pub enum AgentRunAction {
     OpenArtifact(String),
     LoadMoreArtifact,
     NewTask,
+    OpenSetup,
     EditTask(TaskField, String),
     SetTaskKind(TaskKind),
     SubmitTask,

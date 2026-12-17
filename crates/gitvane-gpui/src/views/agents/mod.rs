@@ -6,7 +6,7 @@ use std::time::{Instant, SystemTime};
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton,
+    App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, Stateful, WeakEntity,
     Window, div,
 };
@@ -28,6 +28,7 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, f
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
+    AgentSetupModel, ManagedPage,
     AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest, DragOutcome,
     FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
     ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
@@ -51,7 +52,12 @@ mod channels;
 mod dispatch;
 mod environment;
 mod reload_state;
+mod setup;
 mod surfaces;
+
+pub struct AgentSetupSettingsRequested(pub ManagedPage);
+
+impl EventEmitter<AgentSetupSettingsRequested> for AgentsView {}
 
 pub struct AgentsView {
     backend: FlowBackend,
@@ -78,6 +84,7 @@ pub struct AgentsView {
     run_search: Option<SearchInput>,
     channels: ChannelsState,
     environment: AgentEnvironmentModel,
+    setup: AgentSetupModel,
     map: AgentMapSession,
 }
 
@@ -123,6 +130,7 @@ impl AgentsView {
             run_search: None,
             channels: ChannelsState::default(),
             environment: AgentEnvironmentModel::default(),
+            setup: AgentSetupModel::default(),
             map: AgentMapSession::default(),
         }
     }
@@ -577,6 +585,7 @@ impl AgentsView {
                 self.update_task(|draft| draft.pick_branch(name))
             }
             AgentRunAction::SubmitTask => self.submit_task(cx),
+            AgentRunAction::OpenSetup => self.open_setup(cx),
             AgentRunAction::CloseTask => {
                 if !self.task_pending() {
                     self.task = None;
@@ -615,6 +624,7 @@ impl AgentsView {
             return;
         }
         self.reload(cx);
+        self.sync_setup(cx);
         if self.runs.mode().needs_runs() && !self.runs.loaded() {
             self.reload_runs(cx);
         }
@@ -1184,8 +1194,9 @@ impl Render for AgentsView {
                 let width = self.model.panes().rail().rendered_width();
                 let mut panels = self.channel_panels(window, cx);
                 panels.extend(self.environment_panels(cx));
-                pane(
-                    row()
+                let workspace = match self.setup_surface(cx) {
+                    Some(guide) => row().child(guide),
+                    None => row()
                         .child(agent_run_list(&self.runs, &on_run_action, &run_search, width))
                         .child(split_gutter(Some(rail_handle)))
                         .child(agent_run_inspector(
@@ -1195,7 +1206,8 @@ impl Render for AgentsView {
                             &on_run_action,
                             panels,
                         )),
-                )
+                };
+                pane(workspace)
                 .children(agent_run_confirmation(&self.runs, &on_run_action))
                 .children(agent_task_dialog(
                     self.task.as_ref().zip(self.repository.as_deref()),

@@ -2,6 +2,7 @@ mod account_form;
 mod agent_channels;
 mod agent_environment;
 mod agent_map;
+mod agent_setup;
 mod agent_metrics;
 mod agent_runs;
 mod agent_task_draft;
@@ -167,6 +168,7 @@ pub use agent_channels::{
 pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,
 };
+pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
 pub use agent_metrics::{
     DayRow, KindRow, MetricsReady, MetricsView, Share, TILE_LABELS, metrics_view,

@@ -1,0 +1,98 @@
+use gitvane_core::model_providers::AgentSetupGap;
+
+use super::load_gate::PanelGate;
+use super::managed::ManagedPage;
+use crate::copy;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentSetupAction {
+    Close,
+    Recheck,
+    OpenSettings(ManagedPage),
+}
+
+pub struct SetupStep {
+    pub title: &'static str,
+    pub detail: &'static str,
+    pub done: bool,
+    pub pages: &'static [(ManagedPage, &'static str, &'static str)],
+}
+
+const PROVIDER_PAGES: &[(ManagedPage, &str, &str)] = &[(
+    ManagedPage::ModelProviders,
+    copy::AGENT_SETUP_OPEN_PROVIDERS,
+    crate::element_ids::AGENT_SETUP_PROVIDERS_ID,
+)];
+
+const IMAGE_PAGES: &[(ManagedPage, &str, &str)] = &[
+    (
+        ManagedPage::GuestImage,
+        copy::AGENT_SETUP_OPEN_IMAGE,
+        crate::element_ids::AGENT_SETUP_IMAGE_ID,
+    ),
+    (
+        ManagedPage::UserLayers,
+        copy::AGENT_SETUP_OPEN_LAYERS,
+        crate::element_ids::AGENT_SETUP_LAYERS_ID,
+    ),
+];
+
+#[derive(Debug, Default)]
+pub struct AgentSetupModel {
+    pub gaps: PanelGate<Vec<AgentSetupGap>, ()>,
+    requested: bool,
+}
+
+impl AgentSetupModel {
+    pub fn request(&mut self) {
+        self.requested = true;
+    }
+
+    pub fn dismiss(&mut self) {
+        self.requested = false;
+    }
+
+    pub fn needs_check(&self) -> bool {
+        !self.gaps.ready().is_some_and(Vec::is_empty)
+    }
+
+    pub fn incomplete(&self) -> bool {
+        self.gaps.ready().is_some_and(|gaps| !gaps.is_empty())
+    }
+
+    pub fn visible(&self, no_runs: bool) -> bool {
+        self.requested || (no_runs && self.incomplete())
+    }
+
+    pub fn steps(&self) -> Option<[SetupStep; 2]> {
+        let gaps = self.gaps.ready()?;
+        let missing = |gap| gaps.contains(&gap);
+        Some([
+            SetupStep {
+                title: copy::AGENT_SETUP_STEP_PROVIDER,
+                detail: copy::AGENT_SETUP_STEP_PROVIDER_DETAIL,
+                done: !missing(AgentSetupGap::ModelProvider),
+                pages: PROVIDER_PAGES,
+            },
+            SetupStep {
+                title: copy::AGENT_SETUP_STEP_IMAGE,
+                detail: copy::AGENT_SETUP_IMAGE_DETAIL,
+                done: !missing(AgentSetupGap::GuestImage) && !missing(AgentSetupGap::AgentLayer),
+                pages: IMAGE_PAGES,
+            },
+        ])
+    }
+
+    pub fn missing_lines(&self) -> Vec<&'static str> {
+        self.gaps
+            .ready()
+            .into_iter()
+            .flatten()
+            .map(|gap| match gap {
+                AgentSetupGap::ModelProvider => copy::AGENT_SETUP_GAP_PROVIDER,
+                AgentSetupGap::GuestImage => copy::AGENT_SETUP_GAP_IMAGE,
+                AgentSetupGap::AgentLayer => copy::AGENT_SETUP_GAP_LAYER,
+            })
+            .collect()
+    }
+}

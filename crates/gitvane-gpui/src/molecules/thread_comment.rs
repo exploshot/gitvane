@@ -204,6 +204,9 @@ impl ThreadFace<'_> {
             ))
         };
         row()
+            .when(picking, |row| {
+                row.h(px(theme::INLINE_THREAD_MINIMIZE_PROMPT_HEIGHT_PX)).flex_wrap()
+            })
             .overflow_hidden()
             .children(REACTIONS.iter().enumerate().filter_map(|(slot, reaction)| {
                 self.reaction_chip(index, slot, comment, *reaction, picking)

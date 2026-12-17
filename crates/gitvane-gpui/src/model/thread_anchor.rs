@@ -244,8 +244,10 @@ fn comment_rows(
     if comment.is_minimized() && !display.expanded.contains(&index) {
         return theme::INLINE_THREAD_COLLAPSED_COMMENT_ROWS;
     }
-    let prompt_rows = usize::from(display.prompt_for(index) == Some(CommentPromptKind::Minimize))
-        * theme::INLINE_THREAD_MINIMIZE_PROMPT_EXTRA_ROWS;
+    let prompt_rows = usize::from(matches!(
+        display.prompt_for(index),
+        Some(CommentPromptKind::Minimize | CommentPromptKind::React)
+    )) * theme::INLINE_THREAD_MINIMIZE_PROMPT_EXTRA_ROWS;
     theme::INLINE_THREAD_COMMENT_CHROME_ROWS
         + prompt_rows
         + comment.control_rows()

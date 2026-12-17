@@ -418,5 +418,9 @@ name = "review_blame"
 path = "tests/review_blame.rs"
 
 [[test]]
+name = "review_thread_column"
+path = "tests/review_thread_column.rs"
+
+[[test]]
 name = "blame_picture"
 path = "tests/blame_picture.rs"

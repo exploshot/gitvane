@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{Before, BlameCommit, BlameModel, CommitCard, InspectionRequest};
 use gitvane_gpui::views::{BlameCardParts, BlameHost};
-use gpui::{Context, Entity, TestAppContext};
+use gpui::{AppContext, Context, Entity, TestAppContext};
 use shared_types::FileBlame;
 
 const PATH: &str = "a.rs";

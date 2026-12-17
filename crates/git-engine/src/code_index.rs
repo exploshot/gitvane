@@ -177,10 +177,10 @@ fn collect_symbols(
         if started.elapsed() >= limits.parse_timeout {
             return Err(skipped(CodeIndexSkip::ParseTimeout));
         }
-        if let Some(kind) = symbol_kind(language, node) {
-            if let Some(symbol) = build_symbol(node, kind, language, text, limits)? {
-                symbols.push(symbol);
-            }
+        if let Some(kind) = symbol_kind(language, node)
+            && let Some(symbol) = build_symbol(node, kind, language, text, limits)?
+        {
+            symbols.push(symbol);
         }
         let count = node.child_count();
         for index in (0..count).rev() {

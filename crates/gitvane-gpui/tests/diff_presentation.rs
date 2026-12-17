@@ -9,9 +9,9 @@ use gitvane_gpui::element_ids::{
     diff_line_selector,
 };
 use gitvane_gpui::model::{
-    Anchoring, DiffLayout, DiffModel, DiffRow, LineAnchor, SyntaxKind, SyntaxLanguage, TextRun,
-    TokenCache, changed_word_ranges, flatten, syntax_emphases, syntax_language, text_runs,
-    word_emphasis,
+    Anchoring, DiffLayout, DiffModel, DiffRow, LineAnchor, SyntaxFailure, SyntaxKind,
+    SyntaxLanguage, TextRun, TokenCache, changed_word_ranges, flatten, syntax_emphases,
+    syntax_language, take_syntax_failures, text_runs, word_emphasis,
 };
 use gitvane_gpui::molecules::GapAction;
 use gitvane_gpui::organisms::{
@@ -34,7 +34,7 @@ const BODY_LINES: usize = 40;
 const GUTTERS_PER_LINE: f32 = 2.0;
 const PINNED_SCROLL_ROWS: f32 = 5.0;
 const LONG_LINE_BYTES: usize = 5000;
-const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 19] = [
+const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 26] = [
     ("src/a.rs", Some("rust")),
     ("a.ts", Some("typescript")),
     ("a.tsx", Some("tsx")),
@@ -47,6 +47,13 @@ const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 19] = [
     ("ci.yml", Some("yaml")),
     ("src/Program.cs", Some("csharp")),
     ("README.md", Some("markdown")),
+    ("a.py", Some("python")),
+    ("run.sh", Some("bash")),
+    ("a.css", Some("css")),
+    ("a.html", Some("html")),
+    ("main.go", Some("go")),
+    ("a.h", Some("c")),
+    ("a.cpp", Some("cpp")),
     ("Makefile", None),
     ("notes.txt", None),
     ("dir.rs/readme", None),
@@ -149,6 +156,32 @@ fn csharp_diff_lines_highlight_keywords_numbers_strings_and_comments() {
     assert!(found.contains(&(SyntaxKind::Keyword, "public".to_owned())), "{found:?}");
     assert!(found.contains(&(SyntaxKind::Number, "42".to_owned())), "{found:?}");
     assert!(found.iter().any(|(kind, _)| *kind == SyntaxKind::Comment), "{found:?}");
+}
+
+#[test]
+fn csharp_and_typescript_color_types_functions_strings_and_comments() {
+    let cases = [
+        ("csharp", "public List<string> Run() { return Load(\"a\"); } // done"),
+        ("typescript", "const items: Map<string, number> = load('a'); // done"),
+    ];
+    let mut populated = 0;
+    for (language, text) in cases {
+        let found = kinds(text, language);
+        for kind in [
+            SyntaxKind::Keyword,
+            SyntaxKind::Type,
+            SyntaxKind::Function,
+            SyntaxKind::String,
+            SyntaxKind::Comment,
+        ] {
+            assert!(
+                found.iter().any(|(found_kind, _)| *found_kind == kind),
+                "{language} {kind:?} {found:?}"
+            );
+            populated += 1;
+        }
+    }
+    assert!(populated >= 10);
 }
 
 #[test]
@@ -468,4 +501,35 @@ fn the_close_control_is_a_tab_stop_that_the_enter_key_activates() {
     window.simulate_keystrokes("enter");
     window.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").expect("keystroke") });
     assert_eq!(closes.get(), 1);
+}
+
+#[test]
+fn flattened_csharp_lines_color_every_scope_and_an_unknown_grammar_is_reported() {
+    let text = "[Obsolete] public decimal Total() => order.Amount + 1; // sum";
+    let lines = vec![text_line(DiffLineOrigin::Addition, 1, text)];
+    let files = vec![Arc::new(file("src/Order.cs", vec![hunk(false, lines)]))];
+    let rows = flatten(
+        &files,
+        &[],
+        DiffLayout::Unified,
+        Anchoring::Staging,
+        &mut TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+    );
+    let colored: Vec<SyntaxKind> = rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::Unified(view) => Some(text_runs(text, &view.emphasis).into_owned()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|run| run.syntax)
+        .collect();
+    for kind in [SyntaxKind::Keyword, SyntaxKind::Number, SyntaxKind::Comment] {
+        assert!(colored.contains(&kind), "{kind:?} missing from {colored:?}");
+    }
+    assert!(take_syntax_failures().is_empty());
+    syntax_emphases(Some("klingon"), &[text_line(DiffLineOrigin::Context, 1, text)], |line| {
+        Cow::Borrowed(line.content.as_str())
+    });
+    assert_eq!(take_syntax_failures(), vec![SyntaxFailure::UnresolvedLanguage("klingon")]);
 }

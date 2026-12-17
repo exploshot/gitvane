@@ -14,7 +14,7 @@ use crate::atoms::{ScrollRegion, press, text_action};
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector};
 use crate::jobs::{is_endpoint_unsupported, is_superseded};
-use crate::model::WorktreeFailure;
+use crate::model::{SyntaxFailure, WorktreeFailure, take_syntax_failures};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
 
@@ -22,6 +22,18 @@ const CLIPBOARD_GROUP: &str = "clipboard";
 const TOAST_GROUP: &str = "toast";
 pub const MESSAGES_TARGET: &str = "gitvane::messages";
 pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
+
+pub fn report_syntax_failures(messages: &Entity<MessageCentre>, cx: &mut App) {
+    for failure in take_syntax_failures() {
+        let (summary, language) = match failure {
+            SyntaxFailure::UnresolvedLanguage(language) => {
+                (copy::SYNTAX_UNRESOLVED_LANGUAGE, language)
+            }
+            SyntaxFailure::Oversize(language) => (copy::SYNTAX_OVERSIZE, language),
+        };
+        messages.update(cx, |messages, cx| messages.push(summary, Some(language.to_owned()), cx));
+    }
+}
 
 pub fn failure_detail(error: &Error) -> String {
     if is_endpoint_unsupported(error) {

@@ -64,7 +64,7 @@ use crate::instrumentation::{
 use crate::jobs::{
     BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
 };
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, report_syntax_failures};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
@@ -5767,6 +5767,7 @@ async fn follow(
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        report_syntax_failures(&self.messages, cx);
         let render_started = Instant::now();
         if self.dependency_config_focus_pending {
             self.dependency_config_focus_pending = false;

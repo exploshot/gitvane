@@ -270,8 +270,8 @@ pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps
 pub use diff_pane::DiffPane;
 pub use diff_range::{LineRange, RangeGesture, RangeSource};
 pub use diff_syntax::{
-    Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_emphases,
-    syntax_language, text_runs, word_emphasis,
+    Emphasis, SyntaxFailure, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges,
+    syntax_emphases, syntax_language, take_syntax_failures, text_runs, word_emphasis,
 };
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};

@@ -3,11 +3,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
 
-use gpui::HighlightStyle;
-use gpui_base::input::{HighlightStyleResolver, Rope};
-use gpui_component::highlighter::SyntaxHighlighter;
+use gpui_base::input::Rope;
+use gpui_component::highlighter::{LanguageRegistry, SyntaxHighlighter};
 use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
 
 use crate::theme;
@@ -18,7 +16,7 @@ const REPLACEMENT_LINES_LIMIT: usize = 32;
 
 pub type SyntaxLanguage = &'static str;
 
-const EXTENSIONS: [(&str, SyntaxLanguage); 16] = [
+const EXTENSIONS: [(&str, SyntaxLanguage); 35] = [
     ("ts", "typescript"),
     ("mts", "typescript"),
     ("cts", "typescript"),
@@ -35,26 +33,73 @@ const EXTENSIONS: [(&str, SyntaxLanguage); 16] = [
     ("cs", "csharp"),
     ("md", "markdown"),
     ("markdown", "markdown"),
+    ("py", "python"),
+    ("pyi", "python"),
+    ("sh", "bash"),
+    ("bash", "bash"),
+    ("zsh", "bash"),
+    ("css", "css"),
+    ("html", "html"),
+    ("htm", "html"),
+    ("go", "go"),
+    ("c", "c"),
+    ("h", "c"),
+    ("cc", "cpp"),
+    ("cpp", "cpp"),
+    ("cxx", "cpp"),
+    ("hpp", "cpp"),
+    ("hh", "cpp"),
+    ("hxx", "cpp"),
+    ("csx", "csharp"),
+    ("jsonc", "json"),
 ];
 
-const CAPTURE_KINDS: [(&str, SyntaxKind); 9] = [
+const CAPTURE_KINDS: [(&str, SyntaxKind); 17] = [
     ("keyword", SyntaxKind::Keyword),
     ("boolean", SyntaxKind::Keyword),
     ("constant.builtin", SyntaxKind::Keyword),
+    ("variable.builtin", SyntaxKind::Keyword),
+    ("type", SyntaxKind::Type),
+    ("constructor", SyntaxKind::Type),
+    ("function", SyntaxKind::Function),
+    ("constant", SyntaxKind::Type),
     ("title", SyntaxKind::Keyword),
     ("string", SyntaxKind::String),
     ("text.literal", SyntaxKind::String),
     ("link_uri", SyntaxKind::String),
     ("number", SyntaxKind::Number),
     ("comment", SyntaxKind::Comment),
+    ("property", SyntaxKind::Property),
+    ("attribute", SyntaxKind::Attribute),
+    ("tag", SyntaxKind::Tag),
 ];
-
-const SYNTAX_KINDS: [SyntaxKind; 4] =
-    [SyntaxKind::Keyword, SyntaxKind::String, SyntaxKind::Number, SyntaxKind::Comment];
 
 thread_local! {
     static HIGHLIGHTERS: RefCell<HashMap<SyntaxLanguage, SyntaxHighlighter>> =
         RefCell::new(HashMap::new());
+    static FAILURES: RefCell<Vec<SyntaxFailure>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyntaxFailure {
+    UnresolvedLanguage(SyntaxLanguage),
+    Oversize(SyntaxLanguage),
+}
+
+fn record_failure(failure: SyntaxFailure) {
+    FAILURES.with_borrow_mut(|failures| {
+        if !failures.contains(&failure) {
+            failures.push(failure);
+        }
+    });
+}
+
+pub fn take_syntax_failures() -> Vec<SyntaxFailure> {
+    FAILURES.with_borrow_mut(std::mem::take)
+}
+
+fn language_resolves(language: SyntaxLanguage) -> bool {
+    LanguageRegistry::singleton().language(language).is_some_and(|config| config.has_grammar())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,29 +108,22 @@ pub enum SyntaxKind {
     String,
     Number,
     Comment,
+    Type,
+    Function,
+    Property,
+    Attribute,
+    Tag,
 }
 
 impl SyntaxKind {
-    fn mark(self) -> HighlightStyle {
-        HighlightStyle { fade_out: Some(self as u8 as f32), ..HighlightStyle::default() }
-    }
-
-    fn of_mark(style: &HighlightStyle) -> Option<Self> {
-        SYNTAX_KINDS.into_iter().find(|kind| kind.mark() == *style)
-    }
-}
-
-struct KindResolver;
-
-impl HighlightStyleResolver for KindResolver {
-    fn style(&self, name: &str) -> Option<HighlightStyle> {
+    fn of_capture(name: &str) -> Option<Self> {
         CAPTURE_KINDS
             .iter()
             .find(|(prefix, _)| {
                 name.strip_prefix(prefix)
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
             })
-            .map(|(_, kind)| kind.mark())
+            .map(|(_, kind)| *kind)
     }
 }
 
@@ -128,46 +166,41 @@ impl SideSyntax {
     }
 
     fn highlight(&self) -> Vec<Vec<SyntaxRange>> {
-        let plain = || vec![Vec::new(); self.lines.len()];
         if self.text.len() > theme::SYNTAX_SIDE_BYTES_LIMIT {
-            return plain();
+            record_failure(SyntaxFailure::Oversize(self.language));
+            return vec![Vec::new(); self.lines.len()];
         }
-        HIGHLIGHTERS.with_borrow_mut(|cache| {
-            let highlighter =
-                cache.entry(self.language).or_insert_with(|| SyntaxHighlighter::new(self.language));
-            let started = Instant::now();
-            if !highlighter.update(
-                None,
-                &Rope::from_str(&self.text),
-                Some(theme::SYNTAX_PARSE_BUDGET),
-            ) {
-                cache.remove(self.language);
-                return plain();
+        let captures = HIGHLIGHTERS.with_borrow_mut(|cache| {
+            cache
+                .entry(self.language)
+                .or_insert_with(|| SyntaxHighlighter::new(self.language))
+                .capture_names(&Rope::from_str(&self.text))
+        });
+        let mut kinds: Vec<Option<SyntaxKind>> = vec![None; self.text.len()];
+        for (range, name) in captures {
+            if let Some(kind) = SyntaxKind::of_capture(&name) {
+                kinds[range.start.min(self.text.len())..range.end.min(self.text.len())]
+                    .fill(Some(kind));
             }
-            self.lines
-                .iter()
-                .map(|line| {
-                    if line.len() > LINE_BYTES_LIMIT
-                        || started.elapsed() > theme::SYNTAX_PARSE_BUDGET
-                    {
-                        return Vec::new();
-                    }
-                    let mut ranges: Vec<SyntaxRange> = highlighter
-                        .styles(line, &KindResolver)
-                        .into_iter()
-                        .filter_map(|(range, style)| {
-                            Some(SyntaxRange {
-                                range: range.start - line.start..range.end - line.start,
-                                kind: SyntaxKind::of_mark(&style)?,
-                            })
-                        })
-                        .take(LINE_TOKENS_LIMIT)
-                        .collect();
-                    ranges.sort_by_key(|entry| entry.range.start);
-                    ranges
-                })
-                .collect()
-        })
+        }
+        self.lines
+            .iter()
+            .map(|line| {
+                if line.len() > LINE_BYTES_LIMIT {
+                    return Vec::new();
+                }
+                let mut offset = 0;
+                kinds[line.clone()]
+                    .chunk_by(|left, right| left == right)
+                    .filter_map(|chunk| {
+                        let range = offset..offset + chunk.len();
+                        offset = range.end;
+                        chunk[0].map(|kind| SyntaxRange { range, kind })
+                    })
+                    .take(LINE_TOKENS_LIMIT)
+                    .collect()
+            })
+            .collect()
     }
 }
 
@@ -220,6 +253,10 @@ pub fn syntax_emphases(
     let Some(language) = language else {
         return vec![Emphasis::default(); lines.len()];
     };
+    if !language_resolves(language) {
+        record_failure(SyntaxFailure::UnresolvedLanguage(language));
+        return vec![Emphasis::default(); lines.len()];
+    }
     let removed = Arc::new(SideSyntax::new(
         language,
         lines.iter().filter(|line| line.origin != DiffLineOrigin::Addition).map(text),

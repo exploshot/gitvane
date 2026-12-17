@@ -289,8 +289,6 @@ pub const PR_DEFER_TITLE: &str = "Defer pull request";
 pub const PR_DEFER_LABEL: &str = "Hide for (for example 3d, 12h, 90m, 1w)";
 pub const PR_DEFER_PLACEHOLDER: &str = "3d";
 pub const PR_DEFER_CONFIRM: &str = "Defer";
-pub const PR_DEFER_INVALID_DURATION: &str =
-    "Enter a whole number followed by m, h, d or w, up to one year";
 pub const PR_DEFER_FAILED: &str = "Could not defer the pull request";
 pub const PR_UNDEFER_FAILED: &str = "Could not undo the deferral";
 pub const PR_DEFER_LOAD_FAILED: &str = "Could not load deferred pull requests";

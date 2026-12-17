@@ -3223,6 +3223,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "pr.outbox-retry",
         "pr.outbox-discard",
         "pr.outbox-resolve",
+        "pr.defer",
+        "pr.undefer",
         "pr.thread-open",
         "pr.thread-post-back",
         "device.changes",

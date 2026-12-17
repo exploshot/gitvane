@@ -1,14 +1,13 @@
-use gitvane_core::pull_request_deferrals::{PullRequestDeferral, is_deferred};
+use gitvane_core::pull_request_deferrals::{
+    PullRequestDeferral, format_defer_minutes, is_deferred, parse_defer_minutes,
+};
 use gpui::{AnyElement, Context, KeyDownEvent};
 use shared_errors::Result;
 
 use super::{PullRequestPanel, forward};
 use crate::copy;
 use crate::element_ids::KEY_Z;
-use crate::model::{
-    DEFAULT_DEFER_MINUTES, DeferAction, DeferPrompt, format_defer_minutes, parse_defer_minutes,
-    unix_millis,
-};
+use crate::model::{DEFAULT_DEFER_MINUTES, DeferAction, DeferPrompt, unix_millis};
 use crate::organisms::defer_pull_request_modal;
 use crate::pull_requests::now_seconds;
 

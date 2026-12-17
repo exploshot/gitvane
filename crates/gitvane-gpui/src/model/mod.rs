@@ -436,7 +436,7 @@ pub use pull_request_actions::{
 };
 pub use pull_request_defer::{
     DEFAULT_DEFER_MINUTES, DEFER_PRESET_MINUTES, DeferAction, DeferPrompt, Deferrals,
-    format_defer_minutes, parse_defer_minutes, remaining_minutes, unix_millis,
+    unix_millis,
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{

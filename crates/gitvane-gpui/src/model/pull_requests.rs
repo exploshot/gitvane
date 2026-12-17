@@ -30,7 +30,7 @@ use crate::model::TooltipCard;
 use crate::model::link_references;
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{PrListSort, ReviewBucket, RowFacts, has_reviewed};
-use crate::model::pull_request_defer::{Deferrals, format_defer_minutes, remaining_minutes};
+use crate::model::pull_request_defer::Deferrals;
 use crate::model::repository_pull_requests::{PullRequestStateFilter, count_text};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
@@ -38,6 +38,9 @@ use crate::model::times::{
     clock_label,
 };
 use crate::theme;
+use gitvane_core::pull_request_deferrals::{
+    format_defer_minutes, pull_request_key, remaining_minutes,
+};
 
 const LABEL_COLOR_HEX_DIGITS: usize = 6;
 const HEX_RADIX: u32 = 16;
@@ -740,7 +743,7 @@ pub(super) fn row_view(
         .map(|url| Arc::new(ReferenceUrls::new(inbox.provider_kind, url)));
     PullRequestRowView {
         provider_kind: Some(inbox.provider_kind),
-        key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
+        key: pull_request_key(&inbox.connection_id, &inbox.pull_request.id),
         connection_id: inbox.connection_id.clone(),
         repository_remote_id: inbox.repository_remote_id.clone(),
         title: inbox.pull_request.title.clone(),

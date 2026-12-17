@@ -10,6 +10,7 @@ use shared_types::{
     MAX_VIEWER_TEAMS, PrInboxBucket, PrInboxStateScope, PrTeamMembershipUnavailableReason,
     ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
 };
+use tokio::sync::Mutex;
 
 use crate::contract::{
     account::verify_account as verify_account_value,
@@ -80,6 +81,7 @@ pub struct GithubAdapter {
     client: ApiClient,
     pub(crate) sync_pages: ProbeCache<SyncPageKey, PullRequestSyncPage>,
     pub(crate) inbox_pages: ProbeCache<InboxPageKey, PullRequestInboxPage>,
+    repository_paths: Mutex<HashMap<RepositoryIdentity, Vec<String>>>,
 }
 
 pub(crate) type SyncPageKey = (String, String, Option<String>);
@@ -208,6 +210,7 @@ impl GithubAdapter {
                 INBOX_MIN_PROBE_INTERVAL_SECONDS,
                 PullRequestInboxPage::without_rate_limit,
             ),
+            repository_paths: Mutex::new(HashMap::new()),
             client,
         })
     }
@@ -350,11 +353,19 @@ impl GithubAdapter {
         if repository.scope() != self.scope() {
             return Err(wire::rejected("repository account scope"));
         }
+        let cacheable = self.scope().instance().deployment() == Deployment::Cloud;
+        if cacheable && let Some(path) = self.repository_paths.lock().await.get(repository) {
+            return Ok(path.clone());
+        }
         let resolved = self.repository(repository.locator()).await?;
         if resolved.remote_id != *repository.remote_id() {
             return Err(wire::rejected("repository identity changed"));
         }
-        self.resolved_repository_path(repository, &resolved)
+        let path = self.resolved_repository_path(repository, &resolved)?;
+        if cacheable {
+            self.repository_paths.lock().await.insert(repository.clone(), path.clone());
+        }
+        Ok(path)
     }
 
     async fn repository_path_once(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {

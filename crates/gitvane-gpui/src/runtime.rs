@@ -3647,19 +3647,18 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let mut attempt = 0;
+            let mut progress = session.index_progress()?;
             loop {
                 let insights = session
                     .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await
                     .and_then(|output| output.into_message_insights())?;
                 if insights.availability != shared_types::MessageAvailability::Indexing
-                    || attempt >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
+                    || path.to_str().is_none_or(shared_types::endpoint::is_remote_endpoint)
                 {
                     return Ok(insights);
                 }
-                attempt += 1;
-                tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
+                progress.changed().await.map_err(|_| Error::HistoryIndexServiceStopped)?;
             }
         })
     }

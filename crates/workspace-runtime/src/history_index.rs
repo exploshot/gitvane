@@ -6,6 +6,8 @@ use std::sync::{
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use tokio::sync::watch;
+
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
@@ -241,6 +243,7 @@ type HotspotSlot = Arc<Mutex<Option<crate::file_hotspots::FileHotspots>>>;
 pub struct HistoryIndexService {
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
+    progress_changes: watch::Sender<u64>,
     entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
     pin_guards: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     validated_layouts: Arc<Mutex<HashSet<String>>>,
@@ -1702,11 +1705,20 @@ impl HistoryIndexService {
         scope: Arc<RepositoryScope>,
         scheduler: GitScheduler,
         runtime: tokio::runtime::Handle,
-        progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
+        observer: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
     ) -> Self {
+        let (progress_changes, _) = watch::channel(0_u64);
+        let notifier = progress_changes.clone();
+        let progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync> =
+            Arc::new(move |event| {
+                let outcome = observer(event);
+                notifier.send_modify(|generation| *generation += 1);
+                outcome
+            });
         Self {
             db,
             progress,
+            progress_changes,
             entries: Arc::new(Mutex::new(HashMap::new())),
             pin_guards: Mutex::new(HashMap::new()),
             validated_layouts: Arc::new(Mutex::new(HashSet::new())),
@@ -1729,6 +1741,10 @@ impl HistoryIndexService {
 
     pub fn scheduler(&self) -> GitScheduler {
         self.scheduler.clone()
+    }
+
+    pub fn subscribe_progress(&self) -> watch::Receiver<u64> {
+        self.progress_changes.subscribe()
     }
 
     #[cfg(feature = "test-support")]

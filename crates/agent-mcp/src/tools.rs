@@ -167,8 +167,14 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
                 preview: request.clone(),
             }
         }
-        ToolCallInput::CodeGrep(_) | ToolCallInput::CodeTree(_) | ToolCallInput::BlobRead(_) => {
-            return Err(rejected(AgentToolingRejection::ProtocolRejected));
+        ToolCallInput::CodeGrep(request) => {
+            crate::retrieval::code_grep(source, grant, request, checkpoint.clone()).await?
+        }
+        ToolCallInput::CodeTree(request) => {
+            crate::retrieval::code_tree(source, grant, request, checkpoint.clone()).await?
+        }
+        ToolCallInput::BlobRead(request) => {
+            crate::retrieval::blob_read(source, grant, request, checkpoint.clone()).await?
         }
         ToolCallInput::TeamDocumentEdge(request) => {
             // apply: NGG-46

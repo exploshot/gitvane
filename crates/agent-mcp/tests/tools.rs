@@ -21,6 +21,7 @@ const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const DIGEST: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 const FENCE: u64 = 7;
+const REPOSITORY_IDENTITY: &str = "fixture-repository";
 const SHORT_DEADLINE: Duration = Duration::from_millis(10);
 const NORMAL_DEADLINE: Duration = Duration::from_secs(1);
 const STALLED_READ: Duration = Duration::from_secs(5);
@@ -76,6 +77,10 @@ impl ToolReadSource for FakeSource {
             tokio::time::sleep(self.authorization_delay).await;
         }
         Ok(ToolDecision::Allowed)
+    }
+
+    async fn repository_identity(&self, _grant: &RunToolGrant) -> Result<String> {
+        Ok(REPOSITORY_IDENTITY.to_owned())
     }
 
     async fn read(

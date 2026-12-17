@@ -25,6 +25,8 @@ mod ci_insights_cache;
 mod closed_store;
 #[path = "../commit_graph_cache.rs"]
 mod commit_graph_cache;
+#[path = "../code_index_cache.rs"]
+mod code_index_cache;
 #[path = "../commit_index.rs"]
 mod commit_index;
 #[path = "../commit_index_layout_migration.rs"]

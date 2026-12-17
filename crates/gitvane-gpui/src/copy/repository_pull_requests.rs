@@ -186,6 +186,9 @@ pub fn repo_pr_checks(success: i64, failure: i64, pending: i64) -> String {
     format!("{success} passed, {failure} failed, {pending} pending")
 }
 
+pub const REPO_PR_STACK_COLLAPSE: &str = "Collapse stack";
+pub const REPO_PR_STACK_EXPAND: &str = "Expand stack";
+
 pub fn repo_pr_stack_row(designation: &str) -> String {
     format!("stack: {designation}")
 }

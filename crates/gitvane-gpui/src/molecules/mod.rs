@@ -240,7 +240,9 @@ pub use pull_request_badge::{
 };
 pub use pull_request_hovercard::pull_request_hovercard;
 pub use pull_request_people::{assignee_stack, label_badges, reviewer_stack};
-pub use pull_request_row::{PullRequestRowOptions, author_chip, ci_status, pull_request_row};
+pub use pull_request_row::{
+    PullRequestRowOptions, StackDisclosure, author_chip, ci_status, pull_request_row,
+};
 pub use pull_request_summary::pull_request_summary;
 pub use radio_row::{disabled_radio_row, radio_row};
 pub use rebase_step_row::{

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -395,6 +395,20 @@ impl LinkedView {
         rows
     }
 
+    pub fn shown(
+        &self,
+        filter: &PullRequestFilter,
+        collapsed: &HashSet<String>,
+    ) -> Vec<&PullRequestRowView> {
+        let mut leaders = HashSet::new();
+        let mut rows = self.visible(filter);
+        rows.retain(|row| match row.stack_key() {
+            Some(key) if collapsed.contains(&key) => leaders.insert(key),
+            _ => true,
+        });
+        rows
+    }
+
     pub fn visible_count(&self, filter: &PullRequestFilter) -> usize {
         self.rows.iter().filter(|row| filter.matches(row)).count()
     }
@@ -418,6 +432,7 @@ pub enum RepositoryPullRequestsAction {
     Select(u64),
     PlanStack,
     ToggleMark(u64),
+    ToggleStack(String),
     TakeMarkedOffline,
     TakeRepositoryOffline,
     AskReleaseRepositoryOffline,
@@ -525,6 +540,7 @@ pub struct RepositoryPullRequestsModel {
     resync: bool,
     selected: Option<u64>,
     marked: BTreeSet<u64>,
+    collapsed_stacks: HashSet<String>,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
     bar: PullRequestBarState,
@@ -1241,6 +1257,16 @@ impl RepositoryPullRequestsModel {
         }
     }
 
+    pub fn collapsed_stacks(&self) -> &HashSet<String> {
+        &self.collapsed_stacks
+    }
+
+    pub fn toggle_stack(&mut self, key: String) {
+        if !self.collapsed_stacks.remove(&key) {
+            self.collapsed_stacks.insert(key);
+        }
+    }
+
     pub fn toggle_mark(&mut self, number: u64) {
         if !self.marked.remove(&number) {
             self.marked.insert(number);
@@ -1487,7 +1513,8 @@ impl RepositoryPullRequestsModel {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return None;
         };
-        let numbers: Vec<u64> = view.visible(&self.filter).iter().map(|row| row.number).collect();
+        let numbers: Vec<u64> =
+            view.shown(&self.filter, &self.collapsed_stacks).iter().map(|row| row.number).collect();
         let current =
             self.selected.and_then(|selected| numbers.iter().position(|n| *n == selected));
         let target = match (movement, current) {

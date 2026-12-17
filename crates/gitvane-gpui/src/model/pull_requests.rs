@@ -507,6 +507,10 @@ impl ViewerSignals {
 }
 
 impl PullRequestRowView {
+    pub fn stack_key(&self) -> Option<String> {
+        self.detail.stack_name.as_ref().map(|name| format!("{}/{name}", self.repository))
+    }
+
     pub fn is_open(&self) -> bool {
         self.detail.state == Some(PrQueryState::Open)
     }
@@ -584,6 +588,7 @@ pub struct PullRequestRowDetail {
     pub failed_checks: Option<i64>,
     pub checks_unknown: bool,
     pub stack_designation: Option<String>,
+    pub stack_name: Option<String>,
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
     pub self_reviewed: bool,
@@ -823,6 +828,7 @@ pub(super) fn row_detail(
             display.stack_position,
             display.stack_size,
         ),
+        stack_name: display.stack_name.clone(),
         ci: display.ci_rollup.clone().map(|rollup| row_ci(rollup, counts)),
         change: display
             .additions

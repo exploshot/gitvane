@@ -3473,6 +3473,7 @@ impl Render for ReviewView {
                     | RepositoryPullRequestsAction::Select(_)
                     | RepositoryPullRequestsAction::PlanStack
                     | RepositoryPullRequestsAction::ToggleMark(_)
+                    | RepositoryPullRequestsAction::ToggleStack(_)
                     | RepositoryPullRequestsAction::TakeMarkedOffline
                     | RepositoryPullRequestsAction::TakeRepositoryOffline
                     | RepositoryPullRequestsAction::AskReleaseRepositoryOffline

@@ -50,7 +50,7 @@ pub fn parse_defer_minutes(text: &str) -> Result<u64> {
 
 pub fn format_defer_minutes(minutes: u64) -> String {
     let (symbol, per_unit) = DURATION_UNITS.iter().fold(MINUTE_UNIT, |best, unit| {
-        if minutes % unit.1 == 0 && unit.1 > best.1 { *unit } else { best }
+        if minutes.is_multiple_of(unit.1) && unit.1 > best.1 { *unit } else { best }
     });
     format!("{}{symbol}", minutes / per_unit)
 }

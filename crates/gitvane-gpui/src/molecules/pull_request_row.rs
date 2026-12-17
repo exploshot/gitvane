@@ -1,5 +1,4 @@
 use std::ops::Range;
-use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
@@ -8,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    AvatarSource, BadgeTone, IconButtonKind, IconName, TooltipExt, avatar, badge, icon_button,
-    meta_text, press, pull_request_state_icon, status_icon,
+    AvatarSource, BadgeTone, IconButtonKind, IconName, SharedClickHandler, TooltipExt, avatar,
+    badge, icon_button, meta_text, press, pull_request_state_icon, status_icon,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -46,7 +45,7 @@ fn change_stats(additions: i64, deletions: i64) -> Div {
 
 pub struct StackDisclosure {
     pub collapsed: bool,
-    pub on_toggle: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    pub on_toggle: SharedClickHandler,
 }
 
 fn stack_toggle(key: &str, disclosure: StackDisclosure) -> Stateful<Div> {

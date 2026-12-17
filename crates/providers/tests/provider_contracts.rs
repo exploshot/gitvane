@@ -4306,6 +4306,34 @@ mod github_merge_controls {
 }
 
 #[tokio::test]
+async fn github_description_images_keep_their_full_resolution() {
+    use providers::github_blob::{BlobImage, DescriptionImage};
+
+    const WIDTH: u32 = 2_400;
+    const HEIGHT: u32 = 1_800;
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(WIDTH, HEIGHT)
+        .write_to(&mut buffer, image::ImageFormat::Png)
+        .unwrap();
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        Ok(HttpResponse {
+            status: StatusCode::OK,
+            headers: HeaderMap::new(),
+            body: buffer.into_inner(),
+        }),
+    ]);
+    let github = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let source = DescriptionImage::Blob(
+        BlobImage::parse("https://github.com/group/project/blob/main/big.png", None).unwrap(),
+    );
+    let bytes = github.description_image(&identity(&scope), &source).await.unwrap();
+    let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (WIDTH, HEIGHT));
+}
+
+#[tokio::test]
 async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credentials() {
     use providers::github_blob::{BlobImage, DescriptionImage};
 

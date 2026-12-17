@@ -9,7 +9,7 @@ use shared_types::{
     ProviderRepositoryKey, StackOperation, StackOperationKind, StackStepAction, StackStepState,
 };
 
-use crate::cli_provider::{LinkedAccount, resolve_linked_account};
+use crate::cli_provider::{LinkedAccount, LinkedAccountLookup, find_linked_account};
 use crate::provider_commands::ProviderFuture;
 use crate::repository_provider_links;
 use crate::stack_commands::{STACK_SERVICES, list_recoverable_stack_operation_candidates_impl};
@@ -30,13 +30,28 @@ pub struct LinkedAccountMutation {
     pub linked: LinkedAccount,
 }
 
+#[derive(Clone, serde::Serialize)]
+pub struct LinkedAccountLookupMutation {
+    #[serde(skip)]
+    pub lookup: LinkedAccountLookup,
+}
+
+pub fn find_linked_account_blocking(
+    sql: &Arc<store::SqlStore>,
+    canonical: &Path,
+    common: &Path,
+) -> Result<LinkedAccountLookupMutation> {
+    let discovery = repository_provider_links::repository_link_discovery(canonical, common)?;
+    let lookup = block_on(find_linked_account(sql, discovery))?;
+    Ok(LinkedAccountLookupMutation { lookup })
+}
+
 pub fn resolve_linked_account_blocking(
     sql: &Arc<store::SqlStore>,
     canonical: &Path,
     common: &Path,
 ) -> Result<LinkedAccountMutation> {
-    let discovery = repository_provider_links::repository_link_discovery(canonical, common)?;
-    let linked = block_on(resolve_linked_account(sql, discovery))?;
+    let linked = find_linked_account_blocking(sql, canonical, common)?.lookup.into_linked()?;
     Ok(LinkedAccountMutation { linked })
 }
 

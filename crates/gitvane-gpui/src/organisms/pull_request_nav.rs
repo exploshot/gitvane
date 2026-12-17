@@ -1,10 +1,12 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, Svg, div, px, rgb};
+use gpui::{App, Div, MouseButton, Pixels, Point, SharedString, Stateful, Svg, div, px, rgb};
 
 use crate::atoms::{
-    ClickHandler, IconButtonKind, IconName, IconSize, ScrollRegion, SurfaceVariant, action_click,
-    control_chrome, count_badge, icon_button, icon_sized, press, press_if, pressable, selected_row,
-    surface,
+    ActionHandler, ClickHandler, IconButtonKind, IconName, IconSize, ScrollRegion, SurfaceVariant,
+    action_click, control_chrome, count_badge, icon_button, icon_sized, press, press_if, pressable,
+    selected_row, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -13,12 +15,14 @@ use crate::element_ids::{
     saved_row_selector,
 };
 use crate::model::{
-    MultiplanChoice, SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow, ViewMove,
+    ContextTarget, MultiplanChoice, SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow,
 };
 use crate::molecules::{STASH_ROW_GROUP, group_heading, stash_row_actions};
 use crate::organisms::SavedHandler;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+
+pub type SavedMenuHandler = ActionHandler<(ContextTarget, Point<Pixels>)>;
 
 pub struct PullRequestNavView<'a> {
     pub width_px: f32,
@@ -36,6 +40,7 @@ pub struct PullRequestNavHandlers<'a> {
     pub on_compose: ClickHandler,
     pub on_programme: &'a dyn Fn(&str) -> ClickHandler,
     pub on_action: &'a SavedHandler,
+    pub on_menu: &'a SavedMenuHandler,
 }
 
 struct Node {
@@ -79,7 +84,7 @@ fn programmes(
 ) -> Div {
     let compose = icon_button(
         MULTIPLAN_NEW_ID,
-        IconName::Plus,
+        IconName::Layers,
         copy::MULTIPLAN_NEW_PROGRAMME,
         IconButtonKind::Compact,
         Some(on_compose),
@@ -136,44 +141,31 @@ fn saved_node(
     kind: SavedKind,
     row: &SavedRow,
     marks: (bool, bool),
-    on_action: &SavedHandler,
+    handlers: (&SavedHandler, &SavedMenuHandler),
 ) -> Div {
     let (selected, cursor) = marks;
-    let slug = kind.slug();
-    let mut actions = Vec::new();
-    if row.can_move_up {
-        actions.push((
-            IconName::ChevronUp,
-            copy::MODEL_ACTION_MOVE_UP,
-            SavedAction::MoveView(row.id.clone(), ViewMove::Up),
-        ));
-    }
-    if row.can_move_down {
-        actions.push((
-            IconName::ChevronDown,
-            copy::MODEL_ACTION_MOVE_DOWN,
-            SavedAction::MoveView(row.id.clone(), ViewMove::Down),
-        ));
-    }
-    if row.editable {
-        actions.push((IconName::Pencil, copy::SAVED_EDIT, SavedAction::Edit(row.id.clone())));
-    }
-    actions.push((IconName::X, copy::SAVED_DELETE, SavedAction::AskDelete(kind, row.id.clone())));
-    let buttons = actions.into_iter().map(|(icon, label, action)| {
-        icon_button(
-            saved_row_action_id(slug, &row.id, label),
-            icon,
-            label,
-            IconButtonKind::Compact,
-            press(action_click(on_action, action)),
-        )
-    });
+    let (on_action, on_menu) = handlers;
+    let target = ContextTarget::Saved(kind, row.clone());
+    let open = {
+        let on_menu = Rc::clone(on_menu);
+        Rc::new(move |position: Point<Pixels>, cx: &mut App| {
+            on_menu((target.clone(), position), cx)
+        })
+    };
+    let more_open = Rc::clone(&open);
+    let more = icon_button(
+        saved_row_action_id(kind.slug(), &row.id, copy::SAVED_MORE_ACTIONS),
+        IconName::Ellipsis,
+        copy::SAVED_MORE_ACTIONS,
+        IconButtonKind::Compact,
+        press(move |event, _, cx| more_open(event.position(), cx)),
+    );
     let leading = row
         .rejected
         .then(|| icon_sized(IconName::TriangleAlert, IconSize::Nav, theme::palette().warning));
     let body = node(
         Node {
-            id: SharedString::from(saved_row_selector(slug, &row.id)),
+            id: SharedString::from(saved_row_selector(kind.slug(), &row.id)),
             label: SharedString::from(row.name.clone()),
             count: row.count.clone(),
             selected,
@@ -181,8 +173,9 @@ fn saved_node(
             leading,
         },
         press_if(row.applicable, action_click(on_action, SavedAction::Apply(kind, row.id.clone()))),
-    );
-    div().group(STASH_ROW_GROUP).relative().flex().child(body).child(stash_row_actions(buttons))
+    )
+    .on_mouse_down(MouseButton::Right, move |event, _, cx| open(event.position, cx));
+    div().group(STASH_ROW_GROUP).relative().flex().child(body).child(stash_row_actions([more]))
 }
 
 fn saved_section(
@@ -190,7 +183,7 @@ fn saved_section(
     title: &'static str,
     saved: &SavedPullRequests,
     add: Option<Stateful<Div>>,
-    on_action: &SavedHandler,
+    handlers: (&SavedHandler, &SavedMenuHandler),
 ) -> Option<Div> {
     let rows = saved.rows(kind);
     if rows.is_empty() && add.is_none() {
@@ -202,7 +195,7 @@ fn saved_section(
         |(index, row)| {
             let selected = applied.is_some_and(|(_, id)| *id == row.id);
             let cursor = list_focused && index == saved.active_index();
-            saved_node(kind, row, (selected, cursor), on_action)
+            saved_node(kind, row, (selected, cursor), handlers)
         },
     )))
 }
@@ -210,9 +203,10 @@ fn saved_section(
 pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {
     let saved = view.saved;
     let on_action = handlers.on_action;
+    let saved_handlers = (on_action, handlers.on_menu);
     let add_filter = icon_button(
         SAVED_SAVE_CURRENT_ID,
-        IconName::Plus,
+        IconName::Bookmark,
         copy::SAVED_SAVE_CURRENT,
         IconButtonKind::Compact,
         press_if(saved.naming().is_none(), action_click(on_action, SavedAction::BeginNaming)),
@@ -220,16 +214,21 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
     let add_view = saved.account_id().map(|_| {
         icon_button(
             SAVED_NEW_VIEW_ID,
-            IconName::Plus,
+            IconName::ListFilter,
             copy::SAVED_NEW_VIEW,
             IconButtonKind::Compact,
             press_if(saved.editor().is_none(), action_click(on_action, SavedAction::NewView)),
         )
     });
-    let filters =
-        saved_section(SavedKind::Filter, copy::PR_NAV_FILTERS, saved, Some(add_filter), on_action)
-            .filter(|_| !view.local_only);
-    let views = saved_section(SavedKind::View, copy::PR_NAV_VIEWS, saved, add_view, on_action)
+    let filters = saved_section(
+        SavedKind::Filter,
+        copy::PR_NAV_FILTERS,
+        saved,
+        Some(add_filter),
+        saved_handlers,
+    )
+    .filter(|_| !view.local_only);
+    let views = saved_section(SavedKind::View, copy::PR_NAV_VIEWS, saved, add_view, saved_handlers)
         .filter(|_| !view.local_only);
     let PullRequestNavHandlers { on_multiplan, on_local, on_compose, on_programme, .. } = handlers;
     let local = local_bucket(&view, on_local);

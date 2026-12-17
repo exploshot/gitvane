@@ -162,6 +162,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     )
     .with_engine(engine)
     .with_cache(Arc::clone(&cache))
+    .with_gitvane_account()
     .with_agent_status_loader(Arc::new(|_, _| {
         Box::pin(async { Ok(agent_status(Some(true), Some(false), true)) })
     }))

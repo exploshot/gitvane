@@ -45,6 +45,15 @@ pub enum DiffLayout {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum AfterReviewSubmit {
+    #[default]
+    OpenNext,
+    Close,
+    KeepOpen,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GraphHoverLineage {
     #[default]
     Ancestors,
@@ -195,62 +204,8 @@ pub struct KeyboardSettings {
     pub bindings: std::collections::BTreeMap<String, String>,
 }
 
-const KEYBOARD_SHORTCUT_IDS: &[&str] = &[
-    "workspace-open-settings",
-    "workspace-open-shortcuts",
-    "workspace-zoom-in",
-    "workspace-zoom-out",
-    "workspace-zoom-reset",
-    "repo-stage-selected",
-    "repo-unstage-selected",
-    "repo-commit",
-    "repo-fetch",
-    "repo-pull",
-    "repo-push",
-    "repo-refresh",
-    "navigation-open-global-search",
-    "navigation-open-command-palette",
-    "navigation-new-tab",
-    "navigation-close-tab",
-    "navigation-show-home",
-    "navigation-show-repository",
-    "navigation-show-pull-requests",
-    "navigation-show-agents",
-    "graph-commit-details",
-    "navigation-move-tab-left",
-    "navigation-move-tab-right",
-    "diff-previous-hunk",
-    "diff-next-hunk",
-    "review-mode-files",
-    "review-mode-comments",
-    "review-mode-constellation",
-    "review-next-step",
-    "review-previous-step",
-    "review-next-file",
-    "review-previous-file",
-    "review-shortcut-sheet",
-    "review-next-stack",
-    "review-previous-stack",
-    "review-toggle-node",
-    "review-fit",
-    "review-toggle-reviewed",
-    "review-merge",
-    "review-auto-merge",
-    "navigation-focus-search",
-    "repo-move-commit-down",
-    "repo-move-commit-up",
-    "review-approve",
-    "review-comment",
-    "review-request-changes",
-    "review-submit",
-    "toggle-blame",
-    "issues-start-work",
-    "issues-open-in-provider",
-    "workspace-confirm-dialog",
-    "workspace-cancel-dialog",
-];
-
-const EXCLUSIVE_SHORTCUT_PAIRS: &[(&str, &str)] = &[("repo-commit", "workspace-confirm-dialog")];
+const EXCLUSIVE_SHORTCUT_PAIRS: &[(&str, &str)] =
+    &[(crate::shortcut_ids::COMMIT_STAGED_ID, crate::shortcut_ids::CONFIRM_DIALOG_ID)];
 
 pub fn shortcuts_exclusive(first: &str, second: &str) -> bool {
     EXCLUSIVE_SHORTCUT_PAIRS
@@ -264,7 +219,9 @@ pub fn check_keyboard_bindings(
     use shared_errors::SettingsEditRejection as Rejection;
     let mut seen: Vec<(&str, &str)> = Vec::new();
     for (id, chord) in bindings {
-        if !KEYBOARD_SHORTCUT_IDS.contains(&id.as_str()) {
+        if !crate::shortcut_ids::SHORTCUT_IDS.contains(&id.as_str())
+            && !crate::shortcut_ids::RETIRED_SHORTCUT_IDS.contains(&id.as_str())
+        {
             return Err(Rejection::UnknownShortcut);
         }
         if chord == KEYBOARD_UNBOUND {
@@ -539,6 +496,7 @@ pub struct AppSettings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
     pub diff_layout: DiffLayout,
+    pub after_review_submit: AfterReviewSubmit,
     pub review_order: crate::review_order::ReviewOrderRules,
     pub dependency_insights: crate::dependency_insights::DependencyInsightSettings,
     pub branch_integration: BranchIntegrationSettings,

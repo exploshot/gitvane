@@ -1035,7 +1035,7 @@ impl Render for GraphHost {
         let act: RefAct = Rc::new(move |entry, _| acts.borrow_mut().push(entry.id.clone()));
         let copied = Rc::clone(&self.acts);
         let on_copy: HashAction = Rc::new(move |text, _| copied.borrow_mut().push(text.to_owned()));
-        let on_issue: IssueOpen = Rc::new(|_, _, _| {});
+        let on_issue: IssueOpen = Rc::new(|_, _, _, _| {});
         let on_issue_hover: IssueHover = Rc::new(|_, _, _, _| {});
         let host = cx.entity();
         let on_card: CardHover = Rc::new(move |target, hovered, _, app| {

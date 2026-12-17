@@ -40,10 +40,11 @@ use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
+use crate::model::Before;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
-use crate::model::person_picture::login_picture;
+use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
 use crate::model::pull_requests::checks_ci;
 use crate::model::rebase::short_oid;
@@ -1097,26 +1098,22 @@ impl ProviderReviewModel {
 
     pub fn selected_reviewed(&self) -> Option<bool> {
         let file = self.selected_file()?;
-        self.marks.file_id(&file.path)?;
-        Some(self.marks.is_reviewed(&file.path))
+        self.marks.available().then(|| self.marks.is_reviewed(&file.path))
     }
 
     pub fn marks(&self) -> &ReviewMarks {
         &self.marks
     }
 
-    pub fn selected_mark_request(&self) -> Option<(ReviewAnalysisScope, Vec<MarkChange>)> {
-        let file = self.selected_file()?;
-        let file_id = self.marks.file_id(&file.path)?;
-        let scope = self.marks.scope()?.clone();
-        Some((scope, self.marks.file_changes(file_id)))
+    pub fn selected_mark_request(&self) -> Result<(ReviewAnalysisScope, Vec<MarkChange>)> {
+        let unavailable = || refused(copy::REVIEW_MARK_UNAVAILABLE);
+        let file = self.selected_file().ok_or_else(unavailable)?;
+        let scope = self.marks.scope().ok_or_else(unavailable)?.clone();
+        Ok((scope, self.marks.file_changes(&file.path)))
     }
 
-    pub fn apply_marks_snapshot(&mut self, snapshot: Option<ReviewMarksSnapshot>) -> Result<()> {
-        match snapshot {
-            Some(snapshot) => self.marks.apply_snapshot(snapshot),
-            None => self.marks.clear(),
-        }
+    pub fn apply_marks_snapshot(&mut self, snapshot: ReviewMarksSnapshot) -> Result<()> {
+        self.marks.apply_snapshot(snapshot);
         self.rebuild_rows()
     }
 
@@ -1458,6 +1455,16 @@ impl ProviderReviewModel {
         ))
     }
 
+    pub fn blame_target(&self) -> Option<Before> {
+        let path = self.selected_file()?.path.clone();
+        let revision = self.request.as_ref()?.head_oid.clone();
+        Some(Before { revision, path })
+    }
+
+    pub fn picture_of(&self, email: &str) -> Option<AvatarSource> {
+        email_picture(&self.target.avatar_origin, &HashMap::new(), email)
+    }
+
     pub fn apply_local_diff(
         &mut self,
         generation: u64,
@@ -1475,8 +1482,7 @@ impl ProviderReviewModel {
     pub fn next_unreviewed_file(&self) -> Option<usize> {
         let after = self.selected?;
         self.files.iter().enumerate().skip(after + 1).find_map(|(index, file)| {
-            let markable = self.marks.file_id(&file.path).is_some();
-            (markable && !self.marks.is_reviewed(&file.path)).then_some(index)
+            (self.marks.available() && !self.marks.is_reviewed(&file.path)).then_some(index)
         })
     }
 

@@ -122,3 +122,5 @@ mod unused_public_api;
 mod write_outcome;
 #[path = "../youtrack.rs"]
 mod youtrack;
+#[path = "../youtrack_state_names.rs"]
+mod youtrack_state_names;

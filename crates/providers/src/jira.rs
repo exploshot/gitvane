@@ -13,8 +13,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, RateLimitKind, Result};
 use shared_types::jira_outbox::ASSIGNEE_SELF;
 use shared_types::{
-    IssueComment, IssueDetails, IssueRelation, IssueSource, JiraAttachment, JiraDetails,
-    JiraFieldKind, JiraTransition, TrackerAssignee, TrackerConnection, TrackerField,
+    IssueComment, IssueDetails, IssueRelation, IssueSource, IssueTransition, JiraAttachment,
+    JiraDetails, JiraFieldKind, TrackerAssignee, TrackerConnection, TrackerField,
     TrackerIssueOutcome, TrackerIssuePreview, TrackerLinkedIssue, TrackerProject, TrackerSource,
     TrackerStateCategory, TrackerSubtaskProgress, TrackerUnavailableReason,
 };
@@ -923,7 +923,7 @@ impl JiraClient {
         self.require_status(response, StatusCode::NO_CONTENT).await.map(|_| ())
     }
 
-    pub async fn transitions(&self, issue_id: &str) -> Result<Vec<JiraTransition>> {
+    pub async fn transitions(&self, issue_id: &str) -> Result<Vec<IssueTransition>> {
         validate_issue_id(issue_id)?;
         let endpoint = format!("rest/api/3/issue/{issue_id}/transitions");
         let response = self.request(Method::GET, &endpoint, None).await?;
@@ -942,7 +942,7 @@ impl JiraClient {
                 if !id.bytes().all(|byte| byte.is_ascii_digit()) {
                     return Err(wire::rejected("transitions.id"));
                 }
-                Ok(JiraTransition { id, name: wire::text(row, "name")? })
+                Ok(IssueTransition { id, name: wire::text(row, "name")? })
             })
             .collect()
     }

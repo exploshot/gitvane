@@ -525,7 +525,7 @@ struct HeaderHost {
 impl Render for HeaderHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let action: HashAction = Rc::new(|_, _| {});
-        let on_issue: IssueOpen = Rc::new(|_, _, _| {});
+        let on_issue: IssueOpen = Rc::new(|_, _, _, _| {});
         let on_issue_hover: IssueHover = Rc::new(|_, _, _, _| {});
         commit_header(&CommitHeaderProps {
             header: &self.header,
@@ -540,6 +540,7 @@ impl Render for HeaderHost {
 }
 
 fn mount_header(cx: &mut TestAppContext, header: CommitHeader) -> &mut VisualTestContext {
+    cx.update(gpui_component::init);
     let (_, window) = cx.add_window_view(move |_, _| HeaderHost { header });
     support::redraw(window);
     window
@@ -575,7 +576,7 @@ impl Render for DetailHost {
             on_file: Rc::new(|_, _| {}),
             on_file_context: Rc::new(|_, _, _| {}),
             on_intent: Rc::new(move |intent, _| intents.borrow_mut().push(intent)),
-            on_issue: Rc::new(|_, _, _| {}),
+            on_issue: Rc::new(|_, _, _, _| {}),
             on_issue_hover: Rc::new(|_, _, _, _| {}),
         };
         commit_detail(

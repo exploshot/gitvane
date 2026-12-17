@@ -243,7 +243,7 @@ fn inbox_fields(node: InboxNode) -> Result<(PullRequestFields, InboxRepository)>
                 })
             })
         }),
-        body: None,
+        body: Some(node.body),
         changed_files: None,
         comment_count: None,
     };

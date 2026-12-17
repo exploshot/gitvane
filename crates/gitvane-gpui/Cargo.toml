@@ -54,6 +54,10 @@ name = "ref_row"
 path = "tests/ref_row.rs"
 
 [[test]]
+name = "lru"
+path = "tests/lru.rs"
+
+[[test]]
 name = "recent_display"
 path = "tests/recent_display.rs"
 
@@ -120,6 +124,10 @@ path = "tests/repository_pull_requests.rs"
 [[test]]
 name = "reviewer_suggestions"
 path = "tests/reviewer_suggestions.rs"
+
+[[test]]
+name = "review_mark_unavailable"
+path = "tests/review_mark_unavailable.rs"
 
 [[test]]
 name = "review_sidebar_row"
@@ -382,8 +390,8 @@ name = "core_flow_smoke"
 path = "tests/core_flow_smoke.rs"
 
 [[test]]
-name = "commit_message_reflow"
-path = "tests/commit_message_reflow.rs"
+name = "commit_trailer_breaks"
+path = "tests/commit_trailer_breaks.rs"
 
 [[test]]
 name = "review_submit_outbox"
@@ -400,6 +408,10 @@ path = "tests/review_sync_failure.rs"
 [[test]]
 name = "repository_offline_ready"
 path = "tests/repository_offline_ready.rs"
+
+[[test]]
+name = "review_blame"
+path = "tests/review_blame.rs"
 
 [[test]]
 name = "blame_picture"

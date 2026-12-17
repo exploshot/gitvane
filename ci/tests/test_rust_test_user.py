@@ -49,18 +49,19 @@ class RustTestUserTests(unittest.TestCase):
         verify_lane = source.split('private async verifyBody(', 1)[1].split('  @func()', 1)[0]
         self.assertIn('this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, VERIFY_TIMEOUT_MS)', test_lane)
         self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs)', verify_lane)
-        self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated'])"), 2)
+        self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])"), 2)
         self.assertNotIn('UNPRIVILEGED_WORKSPACE_TEST_ARGS', source)
         workspace_invocations = re.findall(r"\.withExec\(\[\.\.\.CARGO_SNAPSHOT, 'test', [^\n]*'--workspace'[^\n]*", source)
         self.assertGreaterEqual(len(workspace_invocations), 2)
-        self.assertTrue(all("'--doc'" in invocation for invocation in workspace_invocations))
+        guest_pins = "'--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'"
+        self.assertTrue(all("'--doc'" in invocation or guest_pins in invocation for invocation in workspace_invocations))
+        self.assertEqual(sum(guest_pins in invocation for invocation in workspace_invocations), 1)
 
     def test_serial_budget_phase_follows_shards_and_accounts_population(self):
         source = CI_SOURCE.read_text()
         body = source.split('private async runPreparedTestShards(', 1)[1].split('\n  }', 1)[0]
         self.assertLess(body.index('await verifyLanes('), body.index("'run-serial', manifest"))
         self.assertIn('inventory.selected - inventory.serialSelected', body)
-        self.assertIn('if (inventory.mode === \'lease\') return output', body)
         self.assertIn('Number(serialPopulation[0][2]) !== inventory.serialSelected', body)
         self.assertIn('Number(serialPopulation[0][3]) + Number(serialPopulation[0][4])', body)
 
@@ -122,7 +123,7 @@ class RustTestUserTests(unittest.TestCase):
         self.assertLess(verify_lane.index("SHARDED_CARGO_TESTS, 'run-root'"), verify_lane.index('this.rustTestContainer(rust)'))
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", package_lane)
         invocation = source.split('private packageTestInvocation(', 1)[1].split('\n  }', 1)[0]
-        self.assertIn('const rootTests = ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)', invocation)
+        self.assertIn('const rootTests = rootOnlyTests(packageName, target => target === testTarget)', invocation)
         self.assertIn('const rootOnlyTarget = rootTests.length > 0', invocation)
         self.assertIn("rootSkips.flatMap(name => ['--skip', name])", invocation)
         self.assertIn('if (invocation.rootTests.length > 0)', package_lane)

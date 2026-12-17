@@ -224,12 +224,12 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('await this.engineCapacity(source, runId)', verify)
         self.assertIn('? VERIFY_LANE_NAMES', verify)
         self.assertIn('CARGO_LANE_NAMES', verify)
-        for name in ['muslClippy', 'muslDaemonTests', 'repositoryLeaseTests']:
+        for name in ['muslClippy', 'muslDaemonTests']:
             self.assertIn('cargoJobs: number = 0', self.method(source, name))
 
     def test_make_and_docs_expose_positive_shared_engine_overrides(self):
         make = MAKEFILE.read_text()
-        self.assertIn('read_dagger_var.py', make)
+        self.assertIn('$(GATE_SCRIPT) settings --silence-seconds', make)
         self.assertIn('GATE_SIZING_ARGS', make)
         self.assertIn('__INVALID_DAGGER_VAR__', make)
         self.assertIn('GATE_CARGO_JOBS', make)
@@ -266,8 +266,6 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertEqual(len({key for _, key in volumes}), 2)
         self.assertIn("CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
         self.assertEqual(source.count("'release-default'"), 1)
-        self.assertIn('const jobs = await this.probedCargoJobs(source, cargoJobs)', self.method(source, 'repositoryLeaseTests'))
-        self.assertIn('this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)', self.method(source, 'repositoryLeaseTests'))
         verify = self.method(source, 'verify')
         self.assertIn(
             'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
@@ -285,6 +283,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn("const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'", source)
         self.assertIn("const CARGO_REAL_ACCEPTANCE_JOBS = '1'", source)
         self.assertIn('acceptanceBase = rust', verify)
+        self.assertIn("const clippyLane = (): Promise<string> => rust.withExec(CLIPPY_ALL_TARGETS)", verify)
+        self.assertIn("if (!tests) rust = rust.withExec(CLIPPY_ALL_TARGETS)", verify)
+        self.assertIn("{ name: 'volume', run: volumeChain }", verify)
+        self.assertIn('maxConcurrent: 2, reportAll: true', verify)
         self.assertIn("acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS)", verify)
         self.assertIn(".withExec(['python3', CARGO_REAL_ACCEPTANCE])", verify)
         self.assertIn('return verifyLanes([', verify)
@@ -293,12 +295,9 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('maxConcurrent: 1, reportAll: true', verify)
         self.assertNotIn(".withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])", verify)
         precompile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])"
-        lease_compile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])"
         discovery = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST"
         execution = 'this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs)'
         self.assertEqual(verify.count(precompile), 1)
-        self.assertEqual(verify.count(lease_compile), 1)
-        self.assertLess(verify.index(precompile), verify.index(lease_compile))
         self.assertLess(verify.index(precompile), verify.index("SHARDED_CARGO_TESTS, 'run-root'"))
         self.assertLess(verify.index("SHARDED_CARGO_TESTS, 'run-root'"), verify.index('rust = this.rustTestContainer(rust)'))
         self.assertLess(verify.index(discovery), verify.index('rust = this.rustTestContainer(rust)'))
@@ -311,12 +310,13 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('const output = await verifyLanes(', shards)
         self.assertIn('const concurrentShards = Math.min(count, cargoJobs, MAX_CONCURRENT_TEST_SHARDS)', shards)
         self.assertIn('maxConcurrent: concurrentShards', shards)
-        self.assertIn(".withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs, concurrentShards)))", shards)
+        self.assertIn(".withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs * SHARD_TEST_THREAD_JOB_FACTOR, concurrentShards)))", shards)
         container = self.method(source, 'rustToolchainContainer')
         self.assertIn(".withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs)))", container)
         musl = self.method(source, 'muslContainer')
         self.assertIn(".withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs)))", musl)
-        self.assertIn('const MAX_CONCURRENT_TEST_SHARDS = 2', source)
+        self.assertIn('const MAX_CONCURRENT_TEST_SHARDS = 4', source)
+        self.assertIn('const SHARD_TEST_THREAD_JOB_FACTOR = 2', source)
         self.assertIn('reportAll: true', shards)
         self.assertIn('Number(population[3]) !== Number(population[2])', shards)
         runner = (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text()
@@ -330,10 +330,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
         names = re.search(r'export const CARGO_LANE_NAMES = new Set<.*?>\(\[(.*?)\]\)', lane_source, re.DOTALL)
         self.assertIsNotNone(names)
         cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
-        self.assertEqual(len(cargo_lanes), 7)
+        self.assertEqual(len(cargo_lanes), 6)
         self.assertEqual(
             set(cargo_lanes),
-            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'licenseAudit'},
+            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'gitCredentialAttributes', 'licenseAudit'},
         )
         self.assertIn('  PRODUCTION_CHECK_LANE,\n', names.group(1))
         self.assertIn('laneNames, CARGO_LANE_NAMES', self.method(source, 'verify'))

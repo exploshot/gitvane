@@ -3,7 +3,6 @@ from contextlib import chdir
 import importlib.util
 from pathlib import Path
 import re
-import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -26,6 +25,7 @@ REFUSALS = (
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 import lane_targets
 import package_test
+from fake_child import FakeChild
 
 spec = importlib.util.spec_from_file_location('gate_lane_options', GATE_PATH)
 gate = importlib.util.module_from_spec(spec)
@@ -51,10 +51,14 @@ class LaneOptionTests(unittest.TestCase):
         gate.canonical_verify_command(canonical, fast=True)
 
     def test_verify_accepts_the_verify_minutes_budget_after_the_sizing_options(self):
-        sizing = ['--cargo-jobs=4', '--lane-concurrency=2', '--verify-minutes=60']
+        sizing = ['--cargo-jobs=4', '--lane-concurrency=2', '--verify-minutes=30']
         validate(['--run-id=fixture', *sizing])
         canonical = [*BASE, 'verify', '--source=.', '--run-id=fixture', *sizing]
         gate.canonical_verify_command(canonical)
+
+    def test_verify_refuses_a_budget_above_the_maximum(self):
+        with self.assertRaisesRegex(ValueError, 'exceeds'):
+            validate(['--run-id=fixture', f'--verify-minutes={gate.MAX_VERIFY_MINUTES + 1}'])
 
     def test_verify_refuses_repeated_unknown_and_misplaced_lane_options(self):
         refused = (
@@ -70,6 +74,29 @@ class LaneOptionTests(unittest.TestCase):
                      *LANE_ARGUMENTS, '--run-id=fixture']
         with self.assertRaises(ValueError):
             gate.canonical_verify_command(misplaced, fast=True)
+
+    def test_fast_verify_accepts_changed_paths_as_the_final_argument(self):
+        changed = '--changed-paths=/x/list'
+        arguments = ['--run-id=fixture', '--cargo-jobs=4', *LANE_ARGUMENTS, '--macos-sdk=/sdk', changed]
+        validate(arguments)
+        gate.canonical_verify_command([*BASE, 'verify', '--source=.', '--tests=false', *arguments], fast=True)
+        validate(['--run-id=fixture', changed])
+
+    def test_verify_refuses_duplicate_empty_and_misplaced_changed_paths(self):
+        changed = '--changed-paths=/x/list'
+        refused = (
+            ['--run-id=fixture', changed, changed],
+            ['--run-id=fixture', '--changed-paths='],
+            [changed, '--run-id=fixture'],
+            ['--run-id=fixture', changed, '--macos-sdk=/sdk'],
+        )
+        for arguments in refused:
+            with self.subTest(arguments=arguments):
+                with self.assertRaises(ValueError):
+                    validate(arguments)
+                with self.assertRaises(ValueError):
+                    gate.canonical_verify_command(
+                        [*BASE, 'verify', '--source=.', '--tests=false', *arguments], fast=True)
 
     def test_lane_gate_names_every_refusal_before_it_returns_a_lane(self):
         body = lane_gate_body()
@@ -92,6 +119,45 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn('--lane-package=$(call shell-quote,$(LANE_PACKAGE))', forwarded)
         self.assertIn('--lane-tests=$(call shell-quote,$(LANE_TESTS))', forwarded)
         self.assertGreaterEqual(makefile.count('$(GATE_LANE_ARGS)'), 2)
+
+
+class LaneStampTests(unittest.TestCase):
+    def arguments(self, command):
+        return argparse.Namespace(command=command, stamp=FAST_STAMP)
+
+    def test_the_stamp_is_keyed_by_package_and_records_the_invocation_targets(self):
+        args = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
+                               '--lane-tests=b a,c'])
+        self.assertEqual(gate.lane_stamp_path(args), Path('.gate.lane.store'))
+        self.assertEqual(gate.lane_stamp_body(args, 'abc').split(), ['abc', 'a', 'b', 'c'])
+
+    def test_a_stamp_of_the_same_revision_merges_its_targets(self):
+        args = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
+                               '--lane-tests=c b'])
+        body = gate.lane_stamp_body(args, 'abc', 'abc\na\nb\n')
+        self.assertEqual(body.split(), ['abc', 'a', 'b', 'c'])
+
+    def test_a_stamp_of_another_revision_is_replaced(self):
+        args = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
+                               '--lane-tests=c b'])
+        body = gate.lane_stamp_body(args, 'def', 'abc\na\nb\n')
+        self.assertEqual(body.split(), ['def', 'b', 'c'])
+
+    def test_a_red_rerun_drops_its_targets_from_the_same_revision_stamp(self):
+        green = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
+                                '--lane-tests=a b'])
+        red = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store', '--lane-tests=b'])
+        stamped = gate.lane_stamp_body(green, 'abc')
+        self.assertEqual(gate.lane_stamp_without_run(red, 'abc', stamped).split(), ['abc', 'a'])
+
+    def test_a_red_rerun_of_every_target_leaves_no_stamp(self):
+        green = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store', '--lane-tests=a'])
+        stamped = gate.lane_stamp_body(green, 'abc')
+        self.assertEqual(gate.lane_stamp_without_run(green, 'abc', stamped), '')
+        self.assertEqual(gate.lane_stamp_without_run(green, 'def', stamped), '')
+
+    def test_a_run_without_lane_options_writes_no_lane_stamp(self):
+        self.assertIsNone(gate.lane_stamp_path(self.arguments([*BASE, *FAST_VERIFY])))
 
 
 class LaneTargetTests(unittest.TestCase):
@@ -127,32 +193,29 @@ class LaneTargetTests(unittest.TestCase):
 
 class ZeroTestRefusalTests(unittest.TestCase):
     def run_package(self, outputs):
-        completed = [subprocess.CompletedProcess([], 0, stdout=output) for output in outputs]
-        with mock.patch.object(package_test.subprocess, 'run', side_effect=completed):
-            return package_test.run('store', 'cache_roles')
+        children = [FakeChild(output) for output in outputs]
+        declared = {'cache_roles': []}
+        with mock.patch.object(package_test.subprocess, 'Popen', side_effect=children), \
+                mock.patch.object(package_test, 'declared_targets', return_value=declared):
+            return package_test.run('store', ['cache_roles'])
 
     def test_a_target_that_ran_no_tests_is_refused(self):
-        self.assertEqual(self.run_package(['test result: ok. 0 passed; 0 failed\n']), 1)
+        self.assertEqual(self.run_package([section('cache_roles', 0)]), 1)
 
     def test_a_target_that_passed_tests_is_accepted(self):
-        output = 'test result: ok. 3 passed; 0 failed\n'
-        self.assertEqual(package_passed(output), 3)
-        self.assertEqual(self.run_package([output]), 0)
+        self.assertEqual(self.run_package([section('cache_roles', 3)]), 0)
+
+    def test_output_streams_line_by_line_with_an_elapsed_line_per_group(self):
+        with mock.patch.object(package_test.sys.stdout, 'write') as write:
+            self.run_package([section('cache_roles', 3)])
+        written = ''.join(call.args[0] for call in write.call_args_list)
+        self.assertIn('test result: ok. 3 passed', written)
+        self.assertIn('store/cache_roles finished in', written)
 
 
-class DiscoveryFailureTests(unittest.TestCase):
-    def test_a_discovery_failure_reports_stdout_and_stderr(self):
-        listing = subprocess.CompletedProcess([], 101, stdout='error[E0432]: unresolved import\n',
-                                              stderr='cargo snapshot: lock_wait\n')
-        with mock.patch.object(package_test.subprocess, 'run', return_value=listing):
-            with self.assertRaises(ValueError) as raised:
-                package_test.budget_names('daemon-binding', 'watch_binding', ['cargo'])
-        self.assertIn('error[E0432]: unresolved import', str(raised.exception))
-        self.assertIn('cargo snapshot: lock_wait', str(raised.exception))
-
-
-def package_passed(output):
-    return package_test.passed_count(output)
+def section(name, passed):
+    return (f'     Running tests/{name}.rs (target/debug/deps/{name}-0123abcd)\n'
+            f'test result: ok. {passed} passed; 0 failed\n')
 
 
 if __name__ == '__main__':

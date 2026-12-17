@@ -11,12 +11,12 @@ ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z_0-9]*=')
 MAKE_ASSIGNMENT = re.compile(
     r'^(?:(?:override|export) )?([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|\?=|\+=|=)\s*(.*)$')
 KNOWN_SITES = (
-    (156, 'build-cli', 'xcrun'),
-    (321, 'guest-image-dev-publish', 'python3'),
-    (324, 'guest-image-dev-install', 'python3'),
-    (450, 'build-daemon', 'xcrun'),
-    (511, 'microvm-measurement-macos-testbin', 'xcrun'),
-    (572, 'GPUI_MACOS_PREPARE', 'xcrun'),
+    (186, 'build-cli', 'xcrun'),
+    (335, 'guest-image-dev-publish', 'python3'),
+    (338, 'guest-image-dev-install', 'python3'),
+    (464, 'build-daemon', 'xcrun'),
+    (525, 'microvm-measurement-macos-testbin', 'xcrun'),
+    (586, 'GPUI_MACOS_PREPARE', 'xcrun'),
 )
 BUILTINS = {
     ':', '.', '[', 'break', 'cd', 'command', 'continue', 'echo', 'eval',
@@ -371,7 +371,13 @@ def scan_rendered(rendered, target, line, invocations, variables, inherited,
                 ['tools/ci/gate.py', 'lane'], ['tools/ci/gate.py', 'run'],
                 ['tools/ci/gate.py', 'verify'],
                 ['tools/ci/gate.py', 'locked-shell'],
-                ['$(GATE_SCRIPT)', 'locked-shell']):
+                ['$(GATE_SCRIPT)', 'locked-shell'],
+                ['tools/ci/gate.py', 'lease-exec'],
+                ['$(GATE_SCRIPT)', 'lease-exec'],
+                ['$(GATE_SCRIPT)', 'settings'],
+                ['$(GATE_SCRIPT)', 'gate-state'],
+                ['tools/ci/gate.py', 'settings'],
+                ['tools/ci/gate.py', 'gate-state']):
             start = False
             position += 1
             continue

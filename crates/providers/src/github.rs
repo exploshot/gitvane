@@ -47,6 +47,8 @@ const INVALID_GHES_ORIGINS: &str =
 pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
 pub const MAX_OBSERVED_NATIVE_STACK_PAGES: usize = 100;
 pub const MAX_GITHUB_ISSUE_SCAN_PAGES: usize = 10;
+const GITHUB_REASON_COMPLETED: &str = "completed";
+const GITHUB_REASON_NOT_PLANNED: &str = "not_planned";
 const GITHUB_ISSUE_STATE_OPEN: &str = "open";
 const GITHUB_ISSUE_STATE_CLOSED: &str = "closed";
 const GITHUB_PULL_STATE_ALL: &str = "all";
@@ -521,6 +523,43 @@ impl GithubAdapter {
         self.reference_issue(repository, number)
             .await?
             .ok_or(Error::ProviderIssueIsPullRequest { number })
+    }
+
+    pub async fn transition_issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        transition: shared_types::provider::ProviderIssueTransition,
+    ) -> Result<ProviderIssue> {
+        use shared_types::provider::ProviderIssueTransition as Transition;
+        let mut path = pre_send(self.repository_path(repository).await)?;
+        path.extend(["issues".into(), pre_send(positive_number(number))?]);
+        let parse = |value: &Value| {
+            crate::provider_issues::github_issue(
+                value,
+                self.scope().instance(),
+                repository.locator(),
+            )?
+            .ok_or(Error::ProviderIssueIsPullRequest { number })
+        };
+        pre_send(parse(&pre_send(self.client.get(&borrow_path(&path)).await)?))?;
+        let body = match transition {
+            Transition::Reopen => json!({ "state": GITHUB_ISSUE_STATE_OPEN }),
+            Transition::Close => {
+                json!({ "state": GITHUB_ISSUE_STATE_CLOSED, "state_reason": GITHUB_REASON_COMPLETED })
+            }
+            Transition::CloseNotPlanned => {
+                json!({ "state": GITHUB_ISSUE_STATE_CLOSED, "state_reason": GITHUB_REASON_NOT_PLANNED })
+            }
+        };
+        let outcome = self.client.patch(&borrow_path(&path), body).await?;
+        crate::provider_issues::settled_transition(
+            outcome,
+            parse,
+            number,
+            transition,
+            self.scope().instance().kind(),
+        )
     }
 
     async fn issue_with_details(

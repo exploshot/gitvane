@@ -87,6 +87,16 @@ pub trait ProviderCommandConnection: Send + Sync {
             }
         })
     }
+    fn transition_issue<'a>(
+        &'a self,
+        _repository: &'a identity::RepositoryIdentity,
+        _number: u64,
+        _transition: ProviderIssueTransition,
+    ) -> ProviderFuture<'a, ProviderIssue> {
+        Box::pin(
+            async move { Err(Error::Validation { reason: ISSUE_TRANSITION_UNKNOWN.to_owned() }) },
+        )
+    }
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -239,13 +249,16 @@ const GITLAB_BROWSER_SEPARATOR: &str = "-";
 const GITLAB_PROJECT_ID_INVALID: &str = "GitLab project id must be numeric";
 const PROVIDER_REFERENCE_NUMBER_INVALID: &str = "Provider reference number must be positive";
 const PROVIDER_REFERENCE_KIND_CHANGED: &str = "Provider reference kind changed";
+const ISSUE_TRANSITION_UNKNOWN: &str = "issue transition is not offered by this provider";
 const PROVIDER_ISSUE_NUMBER_CHANGED: &str = "Provider issue number changed";
 const PROVIDER_REQUEST_NUMBER_CHANGED: &str = "Provider pull request number changed";
 const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires GitLab";
 const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the page limit";
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
 const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
-const MAX_REFERENCE_FACT_PAGES: usize = 20;
+const MAX_PROVIDER_PAGES: usize = 20;
+const COMMENT_PAGE_LIMIT: &str = "Provider comments exceed the page limit";
+const COMMENT_CURSOR_REPEATED: &str = "Provider comments repeated a page";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ReferenceCheckSelection {
@@ -695,6 +708,20 @@ pub async fn get_provider_issue_impl(
     connection.issue(&identity, number).await
 }
 
+pub async fn transition_provider_issue_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+    transition_id: &str,
+) -> Result<ProviderIssue, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    let transition =
+        ProviderIssueTransition::resolve(connection.scope().instance().kind(), transition_id)
+            .ok_or_else(|| Error::Validation { reason: ISSUE_TRANSITION_UNKNOWN.to_owned() })?;
+    connection.transition_issue(&identity, number, transition).await
+}
+
 pub async fn get_provider_reference_impl(
     source: &impl ProviderCommandSource,
     repository: ProviderRepository,
@@ -789,39 +816,64 @@ async fn reference_checks(
 }
 
 pub async fn collect_reference_check_pages<F, Fut>(
-    mut read: F,
+    read: F,
     selection: ReferenceCheckSelection,
 ) -> Result<ProviderCheckPage, Error>
 where
     F: FnMut(PageCursor) -> Fut,
     Fut: Future<Output = Result<ProviderCheckPage, Error>>,
 {
-    let mut cursor = PageCursor::First;
-    let mut visited = HashSet::new();
+    let pages = collect_cursor_pages(
+        read,
+        |page| page.next_cursor.clone(),
+        MAX_PROVIDER_PAGES,
+        (REFERENCE_FACT_CURSOR_REPEATED, REFERENCE_FACT_PAGE_LIMIT),
+    )
+    .await?;
     let mut contexts = HashSet::new();
     let mut items = Vec::new();
     let mut diagnostics = Vec::new();
-    for _ in 0..MAX_REFERENCE_FACT_PAGES {
-        let page = read(cursor).await?;
+    for page in pages {
         items.extend(page.items.into_iter().filter(|item| {
             selection != ReferenceCheckSelection::LatestByContext
                 || contexts.insert(item.name.clone())
         }));
         diagnostics.extend(page.diagnostics);
-        let Some(next) = page.next_cursor else {
-            let items = if selection == ReferenceCheckSelection::CurrentPipeline {
-                current_pipeline(items)?
-            } else {
-                items
-            };
-            return Ok(ProviderCheckPage { items, next_cursor: None, diagnostics });
+    }
+    let items = if selection == ReferenceCheckSelection::CurrentPipeline {
+        current_pipeline(items)?
+    } else {
+        items
+    };
+    Ok(ProviderCheckPage { items, next_cursor: None, diagnostics })
+}
+
+async fn collect_cursor_pages<P, F, Fut>(
+    mut read: F,
+    next_cursor: impl Fn(&P) -> Option<String>,
+    page_limit: usize,
+    (repeated, exceeded): (&str, &str),
+) -> Result<Vec<P>, Error>
+where
+    F: FnMut(PageCursor) -> Fut,
+    Fut: Future<Output = Result<P, Error>>,
+{
+    let mut cursor = PageCursor::First;
+    let mut visited = HashSet::new();
+    let mut pages = Vec::new();
+    for _ in 0..page_limit {
+        let page = read(cursor).await?;
+        let next = next_cursor(&page);
+        pages.push(page);
+        let Some(next) = next else {
+            return Ok(pages);
         };
         if !visited.insert(next.clone()) {
-            return Err(invalid(REFERENCE_FACT_CURSOR_REPEATED));
+            return Err(invalid(repeated));
         }
         cursor = PageCursor::from_next(&next)?;
     }
-    Err(invalid(REFERENCE_FACT_PAGE_LIMIT))
+    Err(invalid(exceeded))
 }
 
 fn current_pipeline(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
@@ -999,7 +1051,20 @@ pub async fn load_provider_review_comments_impl(
     number: u64,
 ) -> Result<ProviderCommentPage, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
-    connection.comments(&repository, number, PageCursor::First).await
+    let pages = collect_cursor_pages(
+        |cursor| connection.comments(&repository, number, cursor),
+        |page| page.next_cursor.clone(),
+        MAX_PROVIDER_PAGES,
+        (COMMENT_CURSOR_REPEATED, COMMENT_PAGE_LIMIT),
+    )
+    .await?;
+    let mut items = Vec::new();
+    let mut pending_review = None;
+    for page in pages {
+        items.extend(page.items);
+        pending_review = page.pending_review.or(pending_review);
+    }
+    Ok(ProviderCommentPage { items, pending_review, next_cursor: None })
 }
 
 pub async fn load_provider_review_events_impl(

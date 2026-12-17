@@ -21,8 +21,8 @@ use crate::element_ids::{
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, failure_detail,
-    is_browsable, near_end,
+    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, RequestOutcome,
+    failure_detail, is_browsable, near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
@@ -55,6 +55,13 @@ fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
 impl RepositoryView {
     pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
         if action.writes() && self.issues.write_busy() {
+            let closing_menu = matches!(action, IssuesAction::OpenStatusMenu(index)
+                if self.issues.status_menu_open() && self.issues.selected_index() == Some(index));
+            if closing_menu {
+                self.issues.set_status_menu(false);
+            } else {
+                self.warn(copy::ISSUE_ACTION_BUSY, None, cx);
+            }
             return;
         }
         self.sync_issue_branches();
@@ -102,21 +109,28 @@ impl RepositoryView {
                 self.load_provider_issue_detail(index, cx);
             }
             IssuesAction::CloseDetail => self.issues.deselect(),
-            IssuesAction::LoadTransitions => self.start_jira(
-                copy::JOB_LOADING_JIRA_TRANSITIONS,
-                copy::JIRA_TRANSITIONS_FAILED,
-                None,
-                Some(JiraIssueAction::Transitions),
-                cx,
-            ),
+            IssuesAction::LoadTransitions => self.load_transitions(cx),
             IssuesAction::ChooseTransition(index) => self.issues.choose_transition(index),
-            IssuesAction::ApplyTransition => self.start_jira(
-                copy::JOB_APPLYING_JIRA_TRANSITION,
-                copy::JIRA_TRANSITION_FAILED,
-                Some((copy::JIRA_TRANSITIONED, IssuesModel::clear_transitions)),
-                self.issues.chosen_transition_id().map(JiraIssueAction::Transition),
-                cx,
-            ),
+            IssuesAction::ApplyTransition => self.apply_transition(cx),
+            IssuesAction::OpenStatusMenu(index) => {
+                if self.issues.status_menu_open() && self.issues.selected_index() == Some(index) {
+                    self.issues.set_status_menu(false);
+                } else {
+                    self.issues_action(IssuesAction::SelectIssue(index), cx);
+                    self.issues.set_status_menu(true);
+                    self.issues_action(IssuesAction::LoadTransitions, cx);
+                }
+            }
+            IssuesAction::PickStatus(index) => {
+                self.issues.set_status_menu(false);
+                if index < self.issues.transitions().len() {
+                    self.issues.choose_transition(index);
+                    self.issues_action(IssuesAction::ApplyTransition, cx);
+                } else {
+                    self.warn(copy::ISSUE_STATUS_STALE, None, cx);
+                }
+            }
+            IssuesAction::CloseStatusMenu => self.issues.set_status_menu(false),
             IssuesAction::PostComment => self.start_jira(
                 copy::JOB_COMMENTING_JIRA_ISSUE,
                 copy::JIRA_COMMENT_FAILED,
@@ -211,12 +225,20 @@ impl RepositoryView {
         if !near_end(total, window.end, viewport) {
             return;
         }
-        if let Some((generation, cursor)) = self.issues.begin_more() {
+        self.load_next_issue_pages(cx);
+    }
+
+    fn load_next_issue_pages(&mut self, cx: &mut Context<Self>) -> bool {
+        let tracker = self.issues.begin_more();
+        let provider = self.issues.next_provider_page();
+        let started = tracker.is_some() || provider.is_some();
+        if let Some((generation, cursor)) = tracker {
             self.load_issues(generation, cursor, cx);
         }
-        if let Some((generation, cursor)) = self.issues.next_provider_page() {
+        if let Some((generation, cursor)) = provider {
             self.load_provider_issues(generation, cursor, cx);
         }
+        started
     }
 
     pub(super) fn observe_issue_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -314,6 +336,7 @@ impl RepositoryView {
                 Ok(Some(_)) => {}
                 Ok(None) => {
                     view.issues.apply_provider(generation, None, false);
+                    view.settle_requested_issue(cx);
                 }
                 Err(error) => {
                     view.provider_read_failed(generation, copy::PROVIDER_LINK_FAILURE, &error, cx);
@@ -347,6 +370,7 @@ impl RepositoryView {
                         view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                     }
                     view.restore_issue_anchor(anchor);
+                    view.settle_requested_issue(cx);
                 }
                 Err(error) => view.provider_read_failed(
                     generation,
@@ -381,6 +405,7 @@ impl RepositoryView {
         if self.issues.apply_provider_failed(generation, is_user_cancelled(error)) {
             self.report_read_error(summary, error, cx);
         }
+        self.settle_requested_issue(cx);
     }
 
     fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
@@ -428,6 +453,7 @@ impl RepositoryView {
                     if view.issues.apply_failed(generation, is_user_cancelled(&error)) {
                         view.report_read_error(copy::ISSUES_LOAD_FAILED, &error, cx);
                     }
+                    view.settle_requested_issue(cx);
                 }
             }
         });
@@ -464,12 +490,38 @@ impl RepositoryView {
             return;
         }
         self.restore_issue_anchor(anchor);
+        self.settle_requested_issue(cx);
         let (report_stale, fresh) = self.issues.unreported(stale, failures);
         if report_stale {
             self.warn(copy::ISSUES_STALE, None, cx);
         }
         if let Some(detail) = failure_detail(&fresh, &connections) {
             self.warn(copy::ISSUES_LIST_FAILURE, Some(detail), cx);
+        }
+    }
+
+    pub(super) fn open_issue_in_list(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.dismiss_issue_cards();
+        self.show_subview(RepositorySubview::Issues, cx);
+        self.issues.request(key);
+        self.settle_requested_issue(cx);
+    }
+
+    fn settle_requested_issue(&mut self, cx: &mut Context<Self>) {
+        match self.issues.settle_request() {
+            Some(RequestOutcome::Select(index)) => {
+                self.issues_action(IssuesAction::SelectIssue(index), cx)
+            }
+            Some(RequestOutcome::Missing(key)) => self.warn(copy::ISSUE_NOT_IN_LIST, Some(key), cx),
+            Some(RequestOutcome::Paging) => {
+                if !self.load_next_issue_pages(cx)
+                    && let Some(key) = self.issues.clear_request()
+                {
+                    self.warn(copy::ISSUE_NOT_IN_LIST, Some(key), cx);
+                }
+            }
+            Some(RequestOutcome::Waiting) => {}
+            None => {}
         }
     }
 
@@ -539,9 +591,58 @@ impl RepositoryView {
             view.issues.set_write_busy(false);
             match outcome {
                 Ok(value) => on_done(view, value, cx),
-                Err(error) => view.report_operation_error(failure, &error, cx),
+                Err(error) => {
+                    view.issues.set_status_menu(false);
+                    view.report_operation_error(failure, &error, cx)
+                }
             }
         });
+    }
+
+    fn load_transitions(&mut self, cx: &mut Context<Self>) {
+        let provider =
+            self.issues.selected_index().and_then(|index| self.issues.provider_transitions(index));
+        match (provider, self.issues.selected().cloned()) {
+            (Some(transitions), Some(target)) => self.issues.set_transitions(&target, transitions),
+            _ => self.start_jira(
+                copy::JOB_LOADING_ISSUE_TRANSITIONS,
+                copy::ISSUE_TRANSITIONS_FAILED,
+                None,
+                Some(JiraIssueAction::Transitions),
+                cx,
+            ),
+        }
+    }
+
+    fn apply_transition(&mut self, cx: &mut Context<Self>) {
+        let provider =
+            self.issues.selected_index().and_then(|index| self.issues.provider_target(index));
+        let (Some((repository, number)), Some(target), Some(transition_id)) =
+            (provider, self.issues.selected().cloned(), self.issues.chosen_transition_id())
+        else {
+            self.start_jira(
+                copy::JOB_APPLYING_ISSUE_TRANSITION,
+                copy::ISSUE_TRANSITION_FAILED,
+                Some((copy::ISSUE_TRANSITIONED, IssuesModel::clear_transitions)),
+                self.issues.chosen_transition_id().map(JiraIssueAction::Transition),
+                cx,
+            );
+            return;
+        };
+        let working = self.runtime.transition_provider_issue(repository, number, transition_id);
+        self.spawn_issue_write(
+            copy::JOB_APPLYING_ISSUE_TRANSITION,
+            copy::ISSUE_TRANSITION_FAILED,
+            working,
+            move |view, _, cx| {
+                view.announce(copy::ISSUE_TRANSITIONED, cx);
+                if view.issues.selected() == Some(&target) {
+                    view.issues.clear_transitions();
+                }
+                view.refresh_issues(cx);
+            },
+            cx,
+        );
     }
 
     fn start_jira(
@@ -646,6 +747,7 @@ impl RepositoryView {
             sort: self.issues.sort(),
             cached: self.issues.cached_provider || self.issues.cached_tracker,
             hide_reviewed: self.issues.hide_reviewed,
+            status_menu: self.issues.status_menu_open(),
             review: rows.iter().find(|row| row.cursor).map(|row| row.reviewed == Some(true)),
             scope: self.issues.filter(),
             input,

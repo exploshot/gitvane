@@ -65,8 +65,8 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertIn('.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)', source)
         self.assertIn('return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name', source)
         self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME))', source)
-        self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)))', source)
-        self.assertIn('`${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_TEST_CACHE}`', source)
+        self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))', source)
+        self.assertIn('`${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_CHECK_CACHE}`', source)
         self.assertIn('`${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`', source)
 
 

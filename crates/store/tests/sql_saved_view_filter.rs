@@ -1,15 +1,15 @@
 // see NGG-236
 
 use shared_errors::{Error, SavedPrViewRejection};
-use shared_types::{PrQuery, PrQueryState};
+use shared_types::{PrQuery, PrQueryRange, PrQueryReview, PrQueryState};
 use store::{
     CURRENT_ACCOUNT_IDENTITY, DEFAULT_PRESET_COUNT, MAX_LABEL_BYTES, PRESET_ASSIGNED_TO_ME_NAME,
     PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME, PRESET_FAILING_CI_SLOT, PRESET_ID_PREFIX,
     PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_SLOT, PULL_REQUEST_LIST_LIMIT,
     PresetSeedOutcome, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestObservation,
-    PullRequestPage, PullRequestRecord, PullRequestReviewer, PullRequestReviewerKind,
-    PullRequestReviewerState, PullRequestState, PullRequestSyncScope, RecordId,
-    SAVED_PR_VIEW_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
+    PullRequestPage, PullRequestRecord, PullRequestReviewDecision, PullRequestReviewer,
+    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncScope,
+    RecordId, SAVED_PR_VIEW_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
     SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SavedViewFilter, SqlStore, parse_persisted_filter, preset_id,
 };
 
@@ -1175,7 +1175,8 @@ async fn unknown_facts_do_not_match_known_value_predicates() {
     }
     let unknown_negated =
         matching(&store, &PrQuery::Not(Box::new(PrQuery::HasConflict(true)))).await;
-    assert!(unknown_negated.is_empty());
+    assert_eq!(unknown_negated.len(), 1);
+    assert_eq!(unknown_negated[0].id, pr.id);
 }
 
 #[tokio::test]
@@ -1201,8 +1202,9 @@ async fn negated_compound_queries_keep_rows_with_a_known_false_child() {
         PrQuery::State(PrQueryState::Open),
     ])));
     let matched = matching(&store, &not_both).await;
-    assert_eq!(matched.len(), 2);
+    assert_eq!(matched.len(), 3);
     assert!(matched.iter().any(|record| record.id == closed_unknown.id));
+    assert!(matched.iter().any(|record| record.id == open_unknown.id));
     assert!(matched.iter().any(|record| record.id == open_clear.id));
 
     let not_either = PrQuery::Not(Box::new(PrQuery::Or(vec![
@@ -1210,8 +1212,9 @@ async fn negated_compound_queries_keep_rows_with_a_known_false_child() {
         PrQuery::State(PrQueryState::Closed),
     ])));
     let matched = matching(&store, &not_either).await;
-    assert_eq!(matched.len(), 1);
-    assert_eq!(matched[0].id, open_clear.id);
+    assert_eq!(matched.len(), 2);
+    assert!(matched.iter().any(|record| record.id == open_unknown.id));
+    assert!(matched.iter().any(|record| record.id == open_clear.id));
 }
 
 #[tokio::test]
@@ -1256,7 +1259,7 @@ async fn negated_compound_queries_include_missing_two_valued_facts() {
     let matched = matching(&store, &not_author_and_conflict).await;
     assert_eq!(
         matched.iter().map(|record| &record.id).collect::<Vec<_>>(),
-        vec![&known_other.id, &missing_author.id]
+        vec![&known_other.id, &unknown_match.id, &missing_labels.id, &missing_author.id]
     );
 
     let not_label_and_conflict = PrQuery::Not(Box::new(PrQuery::And(vec![
@@ -1266,8 +1269,82 @@ async fn negated_compound_queries_include_missing_two_valued_facts() {
     let matched = matching(&store, &not_label_and_conflict).await;
     assert_eq!(
         matched.iter().map(|record| &record.id).collect::<Vec<_>>(),
-        vec![&known_other.id, &missing_labels.id]
+        vec![&known_other.id, &unknown_match.id, &missing_labels.id, &missing_author.id]
     );
+}
+
+#[tokio::test]
+async fn unknown_data_never_matches_a_predicate_so_its_negation_includes_it() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    seed_provider(&store).await;
+    let repo = provider_repository();
+    let mut approved =
+        pull_request_for("f1", 1, Some("Alice"), Some(&["bug"]), PullRequestState::Open, &repo.id);
+    approved.title = "Fix Parser".to_string();
+    approved.review_decision = Some(PullRequestReviewDecision::Approved);
+    approved.facts.head_ref_name = Some("feat/a".to_string());
+    approved.facts.created_at = Some(100);
+    approved.display.comment_count = Some(5);
+    let unknown = pull_request_for("f2", 2, None, None, PullRequestState::Open, &repo.id);
+    let mut changes =
+        pull_request_for("f3", 3, Some("bob"), Some(&[]), PullRequestState::Open, &repo.id);
+    changes.review_decision = Some(PullRequestReviewDecision::ChangesRequested);
+    changes.facts.head_ref_name = Some("feat/c".to_string());
+    changes.facts.created_at = Some(300);
+    changes.display.comment_count = Some(1);
+    let mut required =
+        pull_request_for("f4", 4, Some("bob"), Some(&["bug"]), PullRequestState::Open, &repo.id);
+    required.review_decision = Some(PullRequestReviewDecision::ReviewRequired);
+    required.facts.head_ref_name = Some("feat/d".to_string());
+    required.facts.created_at = Some(200);
+    required.display.comment_count = Some(9);
+    let seeded = [&approved, &unknown, &changes, &required];
+    for record in seeded {
+        write(&store, record).await;
+    }
+    assert!(population(&store, &repo.id).await >= seeded.len());
+
+    let not = |query: PrQuery| PrQuery::Not(Box::new(query));
+    let created_from_150 = PrQueryRange { min: Some(150), max: None };
+    let comments_up_to_5 = PrQueryRange { min: None, max: Some(5) };
+    let created_up_to_100 = PrQueryRange { min: None, max: Some(100) };
+    let cases = [
+        (PrQuery::Author("alice".to_string()), vec![1]),
+        (not(PrQuery::Author("alice".to_string())), vec![4, 3, 2]),
+        (PrQuery::TitleContains("fix parser".to_string()), vec![1]),
+        (not(PrQuery::HeadBranch("feat/a".to_string())), vec![4, 3, 2]),
+        (PrQuery::Created(created_from_150), vec![4, 3]),
+        (not(PrQuery::Created(created_from_150)), vec![2, 1]),
+        (PrQuery::Comments(comments_up_to_5), vec![3, 1]),
+        (PrQuery::Review(PrQueryReview::Approved), vec![1]),
+        (PrQuery::Review(PrQueryReview::Required), vec![4]),
+        (PrQuery::Review(PrQueryReview::None), vec![2]),
+        (PrQuery::HasLabel(true), vec![4, 1]),
+        (PrQuery::HasLabel(false), vec![3]),
+        (not(PrQuery::HasLabel(true)), vec![3, 2]),
+        (
+            PrQuery::Or(vec![
+                PrQuery::Author("bob".to_string()),
+                PrQuery::Created(created_up_to_100),
+            ]),
+            vec![4, 3, 1],
+        ),
+        (
+            not(PrQuery::Or(vec![
+                PrQuery::Author("bob".to_string()),
+                PrQuery::HeadBranch("feat/a".to_string()),
+            ])),
+            vec![2],
+        ),
+        (not(PrQuery::IsDraft(true)), vec![4, 3, 2, 1]),
+    ];
+    assert!(cases.len() >= 16);
+    for (query, expected) in cases {
+        let numbers: Vec<i32> =
+            matching(&store, &query).await.iter().map(|record| record.number).collect();
+        assert_eq!(numbers, expected, "{query:?}");
+    }
 }
 
 #[tokio::test]

@@ -90,6 +90,8 @@ mod outbox_conflicts;
 mod ownership_gaps;
 mod person_picture;
 mod pr_list_query;
+mod pr_qualifiers;
+mod pr_query_expr;
 mod pr_saved_views;
 mod preview_comparison;
 mod preview_runtime;
@@ -245,7 +247,7 @@ pub use dependency_insights::{
     DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
     DependencyOriginView, DependencyRowView, DependencySelection, DependencySettled,
     DependencySort, DependencyStatus, DependencyStep, RiskGroup, SeverityBand, StatusNote,
-    ecosystem_tone, read_notices, read_omission, severity_style,
+    TokenReleaseLoad, ecosystem_tone, read_notices, read_omission, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,
@@ -255,7 +257,7 @@ pub use dependency_policy_form::{
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
-    StatCells, StatsTruncation, StatusCode, Unavailable, initials, reflow_message,
+    StatCells, StatsTruncation, StatusCode, Unavailable, initials, with_trailer_breaks,
 };
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
@@ -335,8 +337,8 @@ pub use issue_pill::IssuePill;
 pub use issue_ranges::{issue_key_texts, issue_ranges};
 pub use issues::{
     IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
-    IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
-    source_name,
+    IssueView, IssuesAction, IssuesBody, IssuesModel, RequestOutcome, assignee_label,
+    failure_detail, hover_key, source_name,
 };
 pub use lane_geometry::{
     Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,
@@ -409,6 +411,7 @@ pub use pr_list_query::{
     PrListSort, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion, TermKey, TokenFix,
     Validity, open_only_query, suggestions,
 };
+pub use pr_qualifiers::qualifier_names;
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
@@ -526,12 +529,11 @@ pub use source_dialog::{
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{
-    AttentionKind, StackAction, StackAttention, StackBody, StackBranchRow, StackCandidateRow,
-    StackCard, StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow,
-    StackGrid, StackInspector, StackMode, StackModeTab, StackModel, StackOutcome,
-    StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
-    StackTableRow, StackTitle, StackTrunkRow, import_issues, remote_stack_notice, stack_label,
-    submission_notice,
+    StackAction, StackBody, StackBranchRow, StackCandidateRow, StackCard, StackChip,
+    StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid, StackInspector,
+    StackMode, StackModeTab, StackModel, StackOutcome, StackOverviewGroup, StackPlan,
+    StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections, StackTableRow, StackTitle,
+    StackTrunkRow, import_issues, remote_stack_notice, stack_label, submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};

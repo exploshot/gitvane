@@ -1,8 +1,7 @@
 export const VERIFY_LANE_NAMES = [
   'rust',
-  'muslClippy',
   'muslDaemonTests',
-  'repositoryLeaseTests',
+  'muslClippy',
   'gitCredentialAttributes',
   'youtrackTests',
   'hookTests',
@@ -25,7 +24,6 @@ export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | typ
   'muslClippy',
   'muslDaemonTests',
   'macosClippy',
-  'repositoryLeaseTests',
   'gitCredentialAttributes',
   'licenseAudit',
   PRODUCTION_CHECK_LANE,

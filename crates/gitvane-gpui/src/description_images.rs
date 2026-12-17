@@ -18,6 +18,7 @@ use tokio::runtime::Handle;
 use crate::{
     atoms::markdown_text,
     copy,
+    lru::Lru,
     messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail},
     organisms::{FocusTrap, dismissable_overlay},
     runtime::run_read_on,
@@ -27,6 +28,9 @@ use crate::{
 const MAX_DESCRIPTION_IMAGES: usize = 12;
 const VISIBLE_DESCRIPTIONS: usize = 2;
 const MAX_CACHED_IMAGES: usize = MAX_DESCRIPTION_IMAGES * VISIBLE_DESCRIPTIONS;
+const BYTES_PER_MIB: usize = 1024 * 1024;
+const CACHED_BYTE_BUDGET: usize = 192 * BYTES_PER_MIB;
+const ACTIVE_WINDOW: Duration = Duration::from_secs(10);
 const CACHE_TTL: Duration = Duration::from_secs(300);
 const REPORTED_SCOPE_LIMIT: usize = 64;
 const REPORTED_DETAIL_LIMIT: usize = 16;
@@ -236,29 +240,60 @@ struct Request {
     image: DescriptionImage,
 }
 
+struct Slot {
+    loaded: Instant,
+    touched: Instant,
+    bytes: usize,
+}
+
 #[derive(Default)]
-struct Recent(VecDeque<(Request, Instant)>);
+struct Recent(Lru<Request, Slot>);
 
 impl Global for Recent {}
 
 impl Recent {
-    fn touch(&mut self, request: &Request) -> Option<Request> {
+    fn touch(&mut self, request: &Request) -> Vec<Request> {
         let now = Instant::now();
-        if let Some(position) = self.0.iter().position(|(key, _)| key == request) {
-            let (key, loaded) = self.0.remove(position)?;
-            if loaded.elapsed() < CACHE_TTL {
-                self.0.push_back((key, loaded));
-                return None;
+        let expired = match self.0.touch(request) {
+            Some(slot) if slot.loaded.elapsed() < CACHE_TTL => {
+                slot.touched = now;
+                return Vec::new();
             }
-            self.0.push_back((request.clone(), now));
-            return Some(key);
+            Some(_) => true,
+            None => false,
+        };
+        self.0.remove(request);
+        self.0.insert(request.clone(), Slot { loaded: now, touched: now, bytes: 0 });
+        let mut evicted = self.0.trim(MAX_CACHED_IMAGES);
+        if expired {
+            evicted.push(request.clone());
         }
-        self.0.push_back((request.clone(), now));
-        if self.0.len() > MAX_CACHED_IMAGES {
-            return self.0.pop_front().map(|(key, _)| key);
-        }
-        None
+        evicted
     }
+
+    fn record(&mut self, request: &Request, bytes: usize) -> Vec<Request> {
+        let Some(slot) = self.0.touch(request) else { return Vec::new() };
+        if slot.bytes == bytes {
+            return Vec::new();
+        }
+        slot.bytes = bytes;
+        self.0.trim_bytes(
+            CACHED_BYTE_BUDGET,
+            |slot| slot.bytes,
+            |slot| slot.touched.elapsed() < ACTIVE_WINDOW,
+        )
+    }
+}
+
+fn rendered_bytes(rendered: &RenderImage) -> usize {
+    (0..rendered.frame_count()).filter_map(|frame| rendered.as_bytes(frame)).map(<[u8]>::len).sum()
+}
+
+fn evict(evicted: &Request, window: &mut Window, cx: &mut App) {
+    if let Some(Ok(rendered)) = window.get_asset::<Request>(evicted, cx) {
+        cx.drop_image(rendered, Some(window));
+    }
+    cx.remove_asset::<Request>(evicted);
 }
 
 type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
@@ -289,13 +324,17 @@ impl Document {
         }
         self.images.insert(image.clone());
         let request = Request { scope: self.scope.clone(), image };
-        if let Some(evicted) = cx.default_global::<Recent>().touch(&request) {
-            if let Some(Ok(rendered)) = window.get_asset::<Request>(&evicted, cx) {
-                cx.drop_image(rendered, Some(window));
-            }
-            cx.remove_asset::<Request>(&evicted);
+        for evicted in cx.default_global::<Recent>().touch(&request) {
+            evict(&evicted, window, cx);
         }
-        window.use_asset::<Request>(&request, cx)
+        let loaded = window.use_asset::<Request>(&request, cx);
+        if let Some(Ok(rendered)) = &loaded {
+            let bytes = rendered_bytes(rendered);
+            for evicted in cx.default_global::<Recent>().record(&request, bytes) {
+                evict(&evicted, window, cx);
+            }
+        }
+        loaded
     }
 }
 

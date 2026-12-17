@@ -8,8 +8,8 @@ use std::time::SystemTime;
 use gitvane_core::dependency_config;
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
-    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, MatchedInventory, ReleaseFetch,
-    ReleaseStatus, is_dependency_source, summarize_file,
+    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
+    MatchedInventory, ReleaseFetch, ReleaseStatus, is_dependency_source, summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
@@ -265,6 +265,13 @@ pub struct DependencyLoad {
 }
 
 #[derive(Debug)]
+pub struct TokenReleaseLoad {
+    pub generation: u64,
+    pub latest: Arc<AtomicU64>,
+    pub rows: Vec<DependencyInsight>,
+}
+
+#[derive(Debug)]
 struct DetailSlot {
     generation: u64,
     scanned: bool,
@@ -292,6 +299,8 @@ pub struct DependencyInsightsModel {
     detail_for: Option<(String, String)>,
     slots: HashMap<String, DetailSlot>,
     tokens: DependencyTokens,
+    released: Vec<DependencyReleaseRow>,
+    token_releases: LoadGate,
     inventory: InventoryState,
 }
 
@@ -668,6 +677,8 @@ impl DependencyInsightsModel {
         self.detail_for = None;
         self.slots.clear();
         self.tokens = DependencyTokens::default();
+        self.released.clear();
+        self.token_releases.begin();
     }
 
     pub fn dismiss_detail(&mut self) {
@@ -692,7 +703,40 @@ impl DependencyInsightsModel {
         else {
             return;
         };
-        self.tokens = DependencyTokens::build(selected, insights);
+        self.tokens = DependencyTokens::build(selected, insights, &self.released);
+    }
+
+    pub fn begin_token_releases(&mut self) -> Option<TokenReleaseLoad> {
+        let rows: Vec<DependencyInsight> = self
+            .summary
+            .iter()
+            .flat_map(|summary| &summary.insights)
+            .filter(|insight| insight.resolved.is_some())
+            .cloned()
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let generation = self.token_releases.begin();
+        Some(TokenReleaseLoad { generation, latest: self.token_releases.latest_handle(), rows })
+    }
+
+    pub fn token_releases_admit(&self, generation: u64) -> bool {
+        self.token_releases.admits(generation)
+    }
+
+    pub fn apply_token_releases(&mut self, generation: u64, fetch: ReleaseFetch) -> Option<Error> {
+        if !self.token_releases.admits(generation) {
+            return None;
+        }
+        let ReleaseFetch::Fetched(fetched) = fetch else {
+            return None;
+        };
+        let incident = fetched.incident();
+        self.released = fetched.rows;
+        let path = self.tokens.path().to_owned();
+        self.focus_tokens(&path);
+        incident
     }
 
     pub fn open_detail(&mut self, selected: &str, name: &str) -> bool {
@@ -730,7 +774,7 @@ impl DependencyInsightsModel {
             return None;
         }
         if self.tokens.path() == detail.path {
-            self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
+            self.tokens = DependencyTokens::build(&detail.path, &detail.insights, &self.released);
         }
         if let Some(file) = self
             .summary

@@ -2,7 +2,6 @@ pub const HISTORY_SCOPE_DETACHED: &str = "History list is unavailable";
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";
 pub const SIDEBAR_EXPAND: &str = "Expand Explorer";
 pub const SIDEBAR_NEW_BRANCH: &str = "New branch";
-pub const SIDEBAR_FETCH_ALL: &str = "Fetch all remotes";
 pub const SIDEBAR_MORE_ACTIONS: &str = "More repository actions";
 pub const SIDEBAR_REVEAL_HEAD: &str = "Scroll the graph to HEAD";
 pub const SECTION_ACTION_WORKTREES: &str = "Manage worktrees";

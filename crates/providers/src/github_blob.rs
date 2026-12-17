@@ -17,7 +17,6 @@ const GITHUB: &str = "https://github.com/";
 const MAX_DIMENSION: u32 = 8_192;
 const MAX_ALLOCATION: u64 = 32 * 1024 * 1024;
 const MAX_CONCURRENT_DECODES: usize = 2;
-const MAX_EDGE: u32 = 1_280;
 const INVALID_IMAGE: &str = "GitHub image is not a supported or decodable image";
 const UNSUPPORTED_SCOPE: &str = "GitHub image requests are limited to the GitHub cloud API origin";
 const HTTPS_SCHEME: &str = "https";
@@ -224,11 +223,6 @@ fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
     let image = reader.decode().map_err(undecodable)?;
-    let image = if image.width().max(image.height()) > MAX_EDGE {
-        image.thumbnail(MAX_EDGE, MAX_EDGE)
-    } else {
-        image
-    };
     let mut png = Cursor::new(Vec::new());
     image.write_to(&mut png, ImageFormat::Png).map_err(undecodable)?;
     Ok(png.into_inner())

@@ -66,7 +66,7 @@ impl PullRequestControl {
             Self::Checkout => PullRequestBarAction::Checkout,
             Self::RerunChecks => PullRequestBarAction::RerunChecks,
             Self::Reviewers => PullRequestBarAction::AddReviewer,
-            Self::Review => PullRequestBarAction::SetVerdictMenu(true),
+            Self::Review => PullRequestBarAction::OpenReview,
         }
     }
 
@@ -154,7 +154,6 @@ pub struct PullRequestBarView {
     pub busy: bool,
     pub local_repository_open: bool,
     pub review_open: bool,
-    pub verdict_menu_open: bool,
     pub verdict: ReviewForm,
 }
 
@@ -400,7 +399,6 @@ pub struct PullRequestBarState {
     reviewer_queued: Option<String>,
     reported_reviewer_failures: HashSet<Discriminant<Error>>,
     adding_reviewer: bool,
-    verdict_menu_open: bool,
     verdict: ReviewForm,
     busy: bool,
 }
@@ -424,7 +422,6 @@ impl PullRequestBarState {
             busy: self.busy,
             local_repository_open,
             review_open: false,
-            verdict_menu_open: self.verdict_menu_open,
             verdict: self.verdict.clone(),
         }
     }
@@ -509,6 +506,7 @@ impl PullRequestBarState {
         let view = self.view_for(row, local_repository_open);
         match action {
             PullRequestBarAction::OpenReview => {
+                self.overflow_open = false;
                 PullRequestBarEffect::OpenReview(ReviewTarget::from_row(row))
             }
             PullRequestBarAction::OpenInBrowser => {
@@ -561,6 +559,7 @@ impl PullRequestBarState {
                 self.stage(PullRequestControl::Merge, PendingWrite::AdminMerge(method), row, &view)
             }
             PullRequestBarAction::Close => {
+                self.overflow_open = false;
                 self.stage(PullRequestControl::Close, PendingWrite::Close, row, &view)
             }
             PullRequestBarAction::EditReviewerDraft(text) => {
@@ -598,12 +597,8 @@ impl PullRequestBarState {
                     ProviderPullRequestAction::RemoveReviewers { reviewers: vec![login] },
                 ),
             ),
-            PullRequestBarAction::SetVerdictMenu(open) => {
-                self.verdict_menu_open = open;
-                PullRequestBarEffect::None
-            }
             PullRequestBarAction::OpenVerdict(verdict) => {
-                self.verdict_menu_open = false;
+                self.overflow_open = false;
                 match verdict_control_block(verdict, row, &view) {
                     Some(reason) => PullRequestBarEffect::Refused(reason),
                     None => {

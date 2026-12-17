@@ -16,13 +16,17 @@ use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 
+use crate::cli_provider::LinkedAccountLookup;
 use crate::conflict_agent;
 use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
-use crate::remote_stacks::{RemoteStackReadout, read_remote_stacks};
+use crate::remote_stacks::{
+    RemoteStackReadout, bind_cached_pull_requests, linked_provider, read_cached_open_pull_requests,
+    read_remote_stacks,
+};
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
-use crate::stack_import_binding::ImportProviderObservations;
 use crate::stack_plan;
+use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
     self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
@@ -169,11 +173,17 @@ pub async fn read_stack_panel(
         }
         StackDiscoveryState::RepositoryUnavailable => Vec::new(),
     };
-    let remote = match listing.discovery_state {
-        StackDiscoveryState::Available => read_remote_stacks(&store, path.clone(), &listing).await,
-        StackDiscoveryState::RepositoryUnavailable => RemoteStackReadout::default(),
+    let cached = match listing.discovery_state {
+        StackDiscoveryState::Available => {
+            Some(read_cached_open_pull_requests(&store, path.clone()).await)
+        }
+        StackDiscoveryState::RepositoryUnavailable => None,
     };
-    let Some(selected) = selected_stack(&listing, wanted.as_deref()).cloned() else {
+    let remote = match &cached {
+        Some(cached) => read_remote_stacks(cached, &listing),
+        None => RemoteStackReadout::default(),
+    };
+    let Some(mut selected) = selected_stack(&listing, wanted.as_deref()).cloned() else {
         let listing_store = std::sync::Arc::clone(&store);
         let restore_points = run_blocking(STACK_PANEL_READ, move || {
             stack_commands::list_stack_restore_points_impl(
@@ -195,6 +205,9 @@ pub async fn read_stack_panel(
             remote,
         });
     };
+    if let Some(Ok(cached)) = &cached {
+        bind_cached_pull_requests(&mut selected, cached);
+    }
     let latest_operation =
         read_latest_operation(&store, identity.clone(), selected.id.as_str()).await?;
     let reading = selected.clone();
@@ -562,18 +575,21 @@ pub async fn confirm_import(
     path: PathBuf,
     tool: ForeignStackTool,
     preview: StackImportPreview,
+    warnings: CredentialWarningSink,
 ) -> Result<StackImportOutcome> {
     let store = session.store();
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    let provider = linked_provider(session, path.clone(), Arc::clone(&warnings)).await;
     session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-            let choices = preview.membership_choices.clone();
-            stack_commands::confirm_stack_import_impl(
-                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
+            let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
+            stack_provider_binding::confirm_import_and_bind_impl(
+                scope,
                 tool,
                 preview,
-                choices,
-                ImportProviderObservations { observations: Vec::new(), issues: Vec::new() },
-                None,
+                provider.as_deref(),
+                &repo_path,
+                &warnings,
             )
         })
         .await
@@ -674,21 +690,43 @@ pub async fn reparent_onto_upstream(
         .await
 }
 
-async fn submission_provider(
+async fn linked_account_lookup(
+    session: &DashboardSession,
+    path: PathBuf,
+) -> Result<LinkedAccountLookup> {
+    let sql = session.store();
+    let common = session.stack_identity(&path)?;
+    let found = session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            stack_submission_session::find_linked_account_blocking(&sql, &canonical, &common)
+        })
+        .await?;
+    Ok(found.lookup)
+}
+
+pub(crate) async fn submission_provider(
     session: &DashboardSession,
     path: PathBuf,
     warnings: CredentialWarningSink,
 ) -> Result<Arc<dyn SubmissionProvider>> {
-    let store = session.store();
-    let sql = Arc::clone(&store);
-    let common = session.stack_identity(&path)?;
-    let resolved = session
-        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            context.checkpoint()?;
-            stack_submission_session::resolve_linked_account_blocking(&sql, &canonical, &common)
-        })
-        .await?;
-    LinkedSubmissionProvider::open(resolved.linked, &store, None, warnings).await
+    let linked = linked_account_lookup(session, path).await?.into_linked()?;
+    LinkedSubmissionProvider::open(linked, &session.store(), None, warnings).await
+}
+
+pub(crate) async fn find_submission_provider(
+    session: &DashboardSession,
+    path: PathBuf,
+    warnings: CredentialWarningSink,
+) -> Result<Option<Arc<dyn SubmissionProvider>>> {
+    match linked_account_lookup(session, path).await? {
+        LinkedAccountLookup::Linked(linked) => Ok(Some(
+            LinkedSubmissionProvider::open(*linked, &session.store(), None, warnings).await?,
+        )),
+        LinkedAccountLookup::NoProviderAccount | LinkedAccountLookup::NoRepositoryBinding => {
+            Ok(None)
+        }
+    }
 }
 
 pub async fn preview_submission(

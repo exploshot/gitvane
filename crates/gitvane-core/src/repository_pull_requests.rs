@@ -7,8 +7,9 @@ use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
 use shared_types::{
-    CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkResolution,
-    LinkedProviderRepository, MappedProviderRepository, StaleRemoteUrl,
+    CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkOutcome,
+    ForwardRepositoryLinkResolution, LinkedProviderRepository, MappedProviderRepository,
+    StaleRemoteUrl,
 };
 use workspace_runtime::blocking::run_blocking;
 
@@ -23,7 +24,7 @@ use crate::pull_request_sync::SyncProgressSender;
 use crate::pull_requests::{
     list_cached_pull_requests_for_scope, normalize_pull_request, process_cache_snapshot,
 };
-use crate::repository_provider_links::{self, resolve_forward_link};
+use crate::repository_provider_links::{self, resolve_forward_link, resolve_remote_forward_link};
 
 pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
 pub const FIRST_PAGE: u32 = 0;
@@ -57,6 +58,7 @@ pub struct LinkedPullRequests {
 #[derive(Debug, Clone)]
 pub enum LocalListing {
     Listed(Vec<git_engine::LocalPullRequest>),
+    RemoteEndpoint,
     Unavailable(NotLinkedReason),
     Refused(LocalReviewRefusal),
 }
@@ -73,7 +75,7 @@ impl RepositoryPullRequests {
     pub fn local_listing_problem(&self) -> Option<&LocalListing> {
         match self {
             Self::Linked(linked) => match &linked.local {
-                LocalListing::Listed(_) => None,
+                LocalListing::Listed(_) | LocalListing::RemoteEndpoint => None,
                 problem => Some(problem),
             },
             _ => None,
@@ -154,7 +156,10 @@ async fn list_local_records(path: PathBuf) -> Result<Vec<git_engine::LocalPullRe
     run_blocking(LOCAL_LIST_OPERATION, move || local_pull_request_records(utf8(&path)?)).await
 }
 
-async fn list_local_beside_linked(path: PathBuf) -> Result<LocalListing> {
+async fn list_local_beside_linked(path: Option<PathBuf>) -> Result<LocalListing> {
+    let Some(path) = path else {
+        return Ok(LocalListing::RemoteEndpoint);
+    };
     match list_local(path).await {
         Ok(git_engine::ListLocalPullRequestsOutcome::Listed(records)) => {
             Ok(LocalListing::Listed(records))
@@ -226,15 +231,15 @@ async fn list_first_page_with_open(
 
 enum Resolved {
     Settled(RepositoryPullRequests),
-    Local(PathBuf),
-    Connected(MappedProviderRepository, PathBuf),
+    Local(Option<PathBuf>),
+    Connected(MappedProviderRepository, Option<PathBuf>),
 }
 
 async fn map_connected(
     environment: &ProviderEnvironment,
     linked: LinkedProviderRepository,
     linked_remote_id: Option<String>,
-    path: PathBuf,
+    local_path: Option<PathBuf>,
 ) -> Result<Resolved> {
     let listing = environment.provider().accounts().await?;
     let Some(account) =
@@ -262,7 +267,7 @@ async fn map_connected(
         },
     )
     .await?;
-    Ok(Resolved::Connected(mapped, path))
+    Ok(Resolved::Connected(mapped, local_path))
 }
 
 pub fn candidate_not_visible(error: &Error) -> bool {
@@ -344,6 +349,34 @@ struct Discovery {
     unchecked_candidates: bool,
 }
 
+#[derive(Debug, Clone)]
+pub enum RepositorySource {
+    Local(PathBuf),
+    Remote { remotes: Vec<git_engine::RemoteEntry> },
+}
+
+impl From<PathBuf> for RepositorySource {
+    fn from(path: PathBuf) -> Self {
+        Self::Local(path)
+    }
+}
+
+impl RepositorySource {
+    fn into_local_path(self) -> Option<PathBuf> {
+        match self {
+            Self::Local(path) => Some(path),
+            Self::Remote { .. } => None,
+        }
+    }
+
+    async fn forward_link(&self, store: &store::SqlStore) -> Result<ForwardRepositoryLinkOutcome> {
+        match self {
+            Self::Local(path) => resolve_forward_link(store, link_discovery(path).await?).await,
+            Self::Remote { remotes } => resolve_remote_forward_link(store, remotes).await,
+        }
+    }
+}
+
 pub(crate) async fn link_discovery(
     path: &Path,
 ) -> Result<repository_provider_links::RepositoryLinkDiscovery> {
@@ -372,12 +405,11 @@ pub(crate) struct CachedRepository {
 
 pub(crate) async fn cached_repository(
     environment: &ProviderEnvironment,
-    path: PathBuf,
+    source: &RepositorySource,
 ) -> Result<Option<CachedRepository>> {
     let store = environment.store();
-    let discovery = link_discovery(&path).await?;
     let ForwardRepositoryLinkResolution::Resolved { repository: linked } =
-        resolve_forward_link(store, discovery).await?.resolution
+        source.forward_link(store).await?.resolution
     else {
         return Ok(None);
     };
@@ -408,10 +440,10 @@ pub(crate) async fn cached_repository(
 
 pub async fn triage_links(
     environment: &ProviderEnvironment,
-    path: PathBuf,
+    source: &RepositorySource,
 ) -> Result<Option<TriageLinks>> {
     let Some(CachedRepository { repository, kind, account, id }) =
-        cached_repository(environment, path).await?
+        cached_repository(environment, source).await?
     else {
         return Ok(None);
     };
@@ -422,9 +454,11 @@ pub async fn triage_links(
     Ok(Some(TriageLinks { repository, kind, links, titles }))
 }
 
-async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
-    let discovery = link_discovery(path).await?;
-    let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
+async fn discover(
+    environment: &ProviderEnvironment,
+    source: &RepositorySource,
+) -> Result<Discovery> {
+    let outcome = source.forward_link(environment.store()).await?;
     let mut newly_cached = false;
     let mut unchecked_candidates = false;
     for candidate in unverified_candidates(&outcome.resolution) {
@@ -437,12 +471,12 @@ async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Disc
     if !newly_cached {
         return Ok(Discovery { resolution: outcome.resolution, unchecked_candidates });
     }
-    let resolution = resolve_forward_link(environment.store(), discovery).await?.resolution;
+    let resolution = source.forward_link(environment.store()).await?.resolution;
     Ok(Discovery { resolution, unchecked_candidates })
 }
 
-async fn resolve(environment: &ProviderEnvironment, path: PathBuf) -> Result<Resolved> {
-    let discovery = discover(environment, &path).await?;
+async fn resolve(environment: &ProviderEnvironment, source: RepositorySource) -> Result<Resolved> {
+    let discovery = discover(environment, &source).await?;
     match plan_link(discovery.resolution) {
         LinkPlan::NotLinked(NotLinkedReason::UnverifiedCandidate)
             if discovery.unchecked_candidates =>
@@ -454,21 +488,21 @@ async fn resolve(environment: &ProviderEnvironment, path: PathBuf) -> Result<Res
         LinkPlan::NotLinked(reason) => {
             Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(reason)))
         }
-        LinkPlan::Local => Ok(Resolved::Local(path)),
+        LinkPlan::Local => Ok(Resolved::Local(source.into_local_path())),
         LinkPlan::Ambiguous(candidates) => {
             Ok(Resolved::Settled(RepositoryPullRequests::Ambiguous(candidates)))
         }
         LinkPlan::Connect { repository, linked_remote_id } => {
-            map_connected(environment, repository, linked_remote_id, path).await
+            map_connected(environment, repository, linked_remote_id, source.into_local_path()).await
         }
     }
 }
 
 async fn resolve_or_unavailable(
     environment: &ProviderEnvironment,
-    path: PathBuf,
+    source: RepositorySource,
 ) -> Result<Resolved> {
-    match resolve(environment, path).await {
+    match resolve(environment, source).await {
         Err(error) => match unavailable_reason(&error) {
             Some(reason) => Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(reason))),
             None => Err(error),
@@ -479,9 +513,9 @@ async fn resolve_or_unavailable(
 
 pub async fn resolve_linked_repository(
     environment: &ProviderEnvironment,
-    path: PathBuf,
+    source: impl Into<RepositorySource>,
 ) -> Result<Option<ProviderRepository>> {
-    match resolve_or_unavailable(environment, path).await? {
+    match resolve_or_unavailable(environment, source.into()).await? {
         Resolved::Connected(mapped, _) => Ok(Some(mapped.repository)),
         Resolved::Settled(_) | Resolved::Local(_) => Ok(None),
     }
@@ -489,17 +523,20 @@ pub async fn resolve_linked_repository(
 
 pub async fn load_repository_pull_requests(
     environment: &ProviderEnvironment,
-    path: PathBuf,
+    source: impl Into<RepositorySource>,
     state: Option<PrQueryState>,
 ) -> Result<RepositoryPullRequests> {
-    match resolve_or_unavailable(environment, path).await? {
+    match resolve_or_unavailable(environment, source.into()).await? {
         Resolved::Settled(settled) => Ok(settled),
-        Resolved::Local(path) => Ok(RepositoryPullRequests::Local(list_local_records(path).await?)),
-        Resolved::Connected(mapped, path) => {
+        Resolved::Local(Some(path)) => {
+            Ok(RepositoryPullRequests::Local(list_local_records(path).await?))
+        }
+        Resolved::Local(None) => Ok(RepositoryPullRequests::Local(Vec::new())),
+        Resolved::Connected(mapped, local_path) => {
             let scope = linked_scope(environment, &mapped.repository).await?;
             let (page, open_pull_requests) =
                 list_first_page_with_open(environment, scope, state).await?;
-            let local = list_local_beside_linked(path).await?;
+            let local = list_local_beside_linked(local_path).await?;
             Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
                 repository: mapped.repository,
                 stale_remote_url: mapped.stale_remote_url,

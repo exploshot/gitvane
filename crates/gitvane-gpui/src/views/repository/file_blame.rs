@@ -1,20 +1,15 @@
-use std::time::SystemTime;
-
-use gpui::prelude::*;
-use gpui::{App, ClickEvent, Context, Deferred, Pixels, Point, Window, px};
+use gpui::{App, ClickEvent, Context, Entity, Window, px};
 use shared_errors::Result;
-use shared_types::{FileBlame, FileHistoryEntry};
+use shared_types::FileHistoryEntry;
 
 use super::RepositoryView;
-use super::operations::push_note;
 use super::tracked::LoadKind;
 use crate::atoms::ClickHandler;
 use crate::copy;
-use crate::model::times::epoch_seconds;
-use crate::model::{Before, DiffMode, InspectionEffect};
-use crate::molecules::{blame_hovercard, hovercard_host, keyed_hover};
+use crate::messages::MessageCentre;
+use crate::model::{Before, BlameCommit, BlameModel, CommitCard, DiffMode, InspectionRequest};
 use crate::organisms::DetailIntent;
-use crate::theme;
+use crate::views::{BlameCardParts, BlameHost, report_inspection};
 
 impl RepositoryView {
     pub(super) fn toggle_history(&mut self, cx: &mut Context<Self>) {
@@ -47,47 +42,58 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let effect = self.detail_mut().inspection_mut().apply(generation, outcome);
-        self.report_inspection(effect, cx);
-    }
-
-    fn report_inspection(&mut self, effect: InspectionEffect, cx: &mut Context<Self>) {
-        if let InspectionEffect::Failed(detail) = effect {
-            push_note(&self.messages, copy::INSPECTION_FAILED, Some(detail), cx);
-        }
-        cx.notify();
+        report_inspection(&self.messages, effect, cx);
     }
 
     pub(super) fn toggle_blame(&mut self, cx: &mut Context<Self>) {
-        if self.detail.blame().enabled() {
-            self.detail_mut().blame_mut().disable();
-            self.dismiss_blame_card();
-            cx.notify();
-            return;
-        }
-        let Some((path, revision)) = self.revision_file() else {
-            return;
-        };
-        self.detail_mut().inspection_mut().close();
-        self.load_blame(Before { revision, path }, cx);
-    }
-
-    pub(super) fn reload_blame(&mut self, cx: &mut Context<Self>) {
         if !self.detail.blame().enabled() {
-            return;
+            self.detail_mut().inspection_mut().close();
         }
-        match self.revision_file() {
-            Some((path, revision)) if self.detail.blame().targets(&path, &revision) => {}
-            Some((path, revision)) => self.load_blame(Before { revision, path }, cx),
-            None => {
-                self.detail_mut().blame_mut().disable();
-                self.dismiss_blame_card();
-            }
-        }
+        let target = self.blame_target();
+        self.flip_blame(target, cx);
     }
 
-    fn load_blame(&mut self, target: Before, cx: &mut Context<Self>) {
-        self.dismiss_blame_card();
-        let request = self.detail_mut().blame_mut().begin(target);
+    pub(super) fn sync_blame(&mut self, cx: &mut Context<Self>) {
+        let target = self.blame_target();
+        self.reload_blame(target, cx);
+    }
+
+    fn blame_target(&self) -> Option<Before> {
+        self.revision_file().map(|(path, revision)| Before { revision, path })
+    }
+
+    fn blame_before(&mut self, before: Before, cx: &mut Context<Self>) {
+        let was_file = self.diff.mode() == DiffMode::File;
+        self.diff.set_mode(DiffMode::File);
+        if let Some((path, revision)) = self.revision_file().filter(|_| !was_file) {
+            self.load_file_view(path, revision, cx);
+        }
+        self.begin_blame(before, cx);
+    }
+}
+
+impl BlameHost for RepositoryView {
+    fn blame_model(&self) -> &BlameModel {
+        self.detail.blame()
+    }
+
+    fn blame_model_mut(&mut self) -> &mut BlameModel {
+        self.detail_mut().blame_mut()
+    }
+
+    fn blame_card(&self) -> &CommitCard {
+        &self.blame_card
+    }
+
+    fn blame_card_mut(&mut self) -> &mut CommitCard {
+        &mut self.blame_card
+    }
+
+    fn blame_messages(&self) -> &Entity<MessageCentre> {
+        &self.messages
+    }
+
+    fn start_blame(&mut self, request: InspectionRequest, cx: &mut Context<Self>) {
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
         let loading = self.runtime.file_blame(self.path.clone(), request);
@@ -98,43 +104,11 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| view.apply_blame(generation, outcome, cx),
         );
-        cx.notify();
     }
 
-    fn apply_blame(&mut self, generation: u64, outcome: Result<FileBlame>, cx: &mut Context<Self>) {
-        let now = epoch_seconds(SystemTime::now());
-        let effect = self.detail_mut().blame_mut().apply(generation, outcome, now);
-        self.report_inspection(effect, cx);
-    }
-
-    fn blame_before(&mut self, before: Before, cx: &mut Context<Self>) {
-        let was_file = self.diff.mode() == DiffMode::File;
-        self.diff.set_mode(DiffMode::File);
-        if let Some((path, revision)) = self.revision_file().filter(|_| !was_file) {
-            self.load_file_view(path, revision, cx);
-        }
-        self.load_blame(before, cx);
-    }
-
-    pub(super) fn hover_blame_card(
-        &mut self,
-        sha: &str,
-        entered: bool,
-        pointer: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        self.hover_card(|view| &mut view.blame_card, sha, entered, pointer, None, cx);
-    }
-
-    pub(super) fn dismiss_blame_card(&mut self) {
-        self.blame_card.dismiss();
-    }
-
-    pub(super) fn blame_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
-        let sha = self.blame_card.open()?.to_owned();
-        let commit = self.detail.blame().commit(&sha)?;
+    fn blame_card_parts(&self, commit: &BlameCommit, cx: &mut Context<Self>) -> BlameCardParts<'_> {
         let entity = cx.entity();
-        let on_hover = keyed_hover(&Self::hover_action(&entity, Self::hover_blame_card), &sha);
+        let sha = commit.sha.clone();
         let on_show: ClickHandler = {
             let entity = entity.clone();
             Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -150,21 +124,12 @@ impl RepositoryView {
                 entity.update(cx, |this, cx| this.blame_before(before.clone(), cx))
             })
         });
-        let actions = self.card_actions(&entity);
-        Some(hovercard_host(
-            blame_hovercard(
-                commit,
-                self.graph.picture_of(&commit.email),
-                self.settings.issue_binding(),
-                &actions,
-                on_show,
-                on_before,
-            )
-            .into_any_element(),
-            theme::COMMIT_CARD_WIDTH_PX,
-            self.blame_card.anchor(),
-            on_hover,
-            None,
-        ))
+        BlameCardParts {
+            picture: self.graph.picture_of(&commit.email),
+            binding: self.settings.issue_binding(),
+            actions: self.card_actions(&entity),
+            on_show: Some(on_show),
+            on_before,
+        }
     }
 }

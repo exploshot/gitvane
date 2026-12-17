@@ -19,7 +19,13 @@ use clap::{Args, Parser};
 use shared_errors::Error;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
+pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
+    option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
+const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
+static VERSION_LABEL: LazyLock<String> =
+    LazyLock::new(|| gitvane_core::build_identity::version_label(BUILD_COMMIT));
 const ABOUT: &str = "Standalone GitVane repository operations";
 const REPO_HELP: &str = "Repository directory; defaults to discovery from the current directory";
 const JSON_HELP: &str = "Emit versioned JSON; complete logs stream one response per page";
@@ -33,7 +39,7 @@ const VALUE_FLAGS: [&str; 4] = ["--repo", "--remote", "--daemon", "--grant"];
 const EMPTY_ARGUMENT: &str = "argument must not be empty";
 
 #[derive(Debug, Parser, PartialEq, Eq)]
-#[command(name = "gv", version = gitvane_core::build_identity::version_label(), about = ABOUT, color = clap::ColorChoice::Never)]
+#[command(name = "gv", version = VERSION_LABEL.as_str(), about = ABOUT, color = clap::ColorChoice::Never)]
 pub struct Cli {
     #[command(flatten)]
     pub global: GlobalArgs,

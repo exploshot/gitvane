@@ -36,44 +36,44 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
-    CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard, ComposerSurface,
-    ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout,
-    DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
-    RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode,
-    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
-    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
-    canvas_centre, failure_detail, files_failure_reportable, is_browsable, node_file,
-    ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
-    split_status_diagnostics, sync_outcome, thread_slot,
+    BlameCommit, BlameModel, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget,
+    CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled,
+    DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction, InspectionRequest, LineAnchor,
+    LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
+    ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts,
+    ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
+    files_failure_reportable, is_browsable, node_file, ownership_window_start, patch_download_name,
+    prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
 };
 use crate::molecules::{
-    CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent, draft_editor,
-    hovercard_host, keyed_hover, preview_runtime_hovercard,
+    CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, ThreadAction, ThreadIntent,
+    draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
-    CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
-    DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas,
-    PendingEdit, PullRequestDetail, RepositoryPullRequestsHandler, RerunUi, ReviewAction,
-    ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide, ReviewSubmitDialog,
-    ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer, discard_confirmation,
-    node_canvas, pull_request_detail, pull_request_detail_loading, revert_hunk_action,
-    review_submit_dialog, review_workspace, scrim_modal, stack_modal, step_hunk,
+    BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction,
+    ComposerBuilder, DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction,
+    LayoutAction, NodeCanvas, PendingEdit, PullRequestDetail, RepositoryPullRequestsHandler,
+    RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide,
+    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
+    discard_confirmation, node_canvas, pull_request_detail, pull_request_detail_loading,
+    revert_hunk_action, review_submit_dialog, review_workspace, scrim_modal, stack_modal,
+    step_hunk,
 };
 use crate::picker::picked_save_path;
-use crate::pull_requests::ProviderRequestMode;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
 use crate::views::{
-    RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
-    pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
-    spawn_reviewer_search,
+    BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
+    drive_hover_card, pull_request_command_work, spawn_ci_insights, spawn_merge_options,
+    spawn_pull_request_command, spawn_reviewer_search, spawn_token_releases,
 };
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
@@ -82,8 +82,7 @@ use shared_types::provider::{
     ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::{
-    DiffLine, DiffSide, DiffTarget, PrSyncSummary, ReviewAnalysisScope, ReviewNodeId,
-    ReviewRepositoryProgress,
+    DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -125,7 +124,7 @@ pub enum ReviewEvent {
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
-    PullRequestsResynced(ProviderRepository),
+    Submitted { target: ReviewTarget, verdict: ReviewVerdict },
     OfflineStateChanged,
 }
 
@@ -167,7 +166,6 @@ pub struct ReviewView {
     noticed: HashSet<ReviewNotice>,
     credential_pending: bool,
     overflow_open: bool,
-    submitted: bool,
     verdict_menu_open: bool,
     issue_read: u64,
     issue_writes_pending: usize,
@@ -204,8 +202,53 @@ pub struct ReviewView {
     repository_watch: Option<Subscription>,
     dependencies: DependencyInsightsModel,
     dependency_card: CommitCard,
+    blame: BlameModel,
+    blame_card: CommitCard,
     files_settled: bool,
     snapshot_key: Option<PullRequestSnapshotKey>,
+}
+
+impl BlameHost for ReviewView {
+    fn blame_model(&self) -> &BlameModel {
+        &self.blame
+    }
+
+    fn blame_model_mut(&mut self) -> &mut BlameModel {
+        &mut self.blame
+    }
+
+    fn blame_card(&self) -> &CommitCard {
+        &self.blame_card
+    }
+
+    fn blame_card_mut(&mut self) -> &mut CommitCard {
+        &mut self.blame_card
+    }
+
+    fn blame_messages(&self) -> &Entity<MessageCentre> {
+        &self.messages
+    }
+
+    fn start_blame(&mut self, request: InspectionRequest, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            self.reset_blame();
+            self.messages
+                .update(cx, |messages, cx| messages.push(copy::BLAME_NEEDS_REPOSITORY, None, cx));
+            return;
+        };
+        let generation = request.generation;
+        let loading = self.runtime.file_blame(path, request);
+        self.spawn_tracked(copy::JOB_LOADING_BLAME, loading, cx, move |view, outcome, cx| {
+            view.apply_blame(generation, outcome, cx)
+        });
+    }
+
+    fn blame_card_parts(&self, commit: &BlameCommit, _: &mut Context<Self>) -> BlameCardParts<'_> {
+        let on_copy: HashAction = Rc::new(|text: &str, cx: &mut App| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()))
+        });
+        BlameCardParts::without_issues(self.model.picture_of(&commit.email), on_copy)
+    }
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -246,7 +289,6 @@ impl ReviewView {
             noticed: HashSet::new(),
             credential_pending: false,
             overflow_open: false,
-            submitted: false,
             verdict_menu_open: false,
             issue_read: 0,
             issue_writes_pending: 0,
@@ -283,6 +325,8 @@ impl ReviewView {
             repository_watch: None,
             dependencies: DependencyInsightsModel::default(),
             dependency_card: CommitCard::default(),
+            blame: BlameModel::default(),
+            blame_card: CommitCard::default(),
             files_settled: false,
             snapshot_key: None,
         };
@@ -462,6 +506,7 @@ impl ReviewView {
                     match applied {
                         Ok(true) => {
                             view.select(0, cx);
+                            view.sync_blame(cx);
                             view.constellation.set_drawable(HashSet::new());
                             view.absorb_files(0, cx);
                             view.reconcile_constellation_head(cx);
@@ -1092,6 +1137,9 @@ impl ReviewView {
                 match outcome {
                     Ok(Some(linked)) => {
                         let path = linked.path.clone();
+                        if view.linked.as_ref().is_none_or(|current| current.path != path) {
+                            view.reset_blame();
+                        }
                         view.linked = Some(linked);
                         view.load_review_hotspots(path.clone(), cx);
                         view.load_review_stack(path.clone(), cx);
@@ -1099,11 +1147,13 @@ impl ReviewView {
                         view.load_dependencies(cx);
                     }
                     Ok(None) => {
+                        view.reset_blame();
                         view.linked = None;
                         view.stack = ReviewStackNav::Unlinked;
                         view.ownership.reset();
                     }
                     Err(error) => {
+                        view.reset_blame();
                         view.linked = None;
                         view.stack = ReviewStackNav::Failed;
                         view.ownership.reset();
@@ -1344,12 +1394,15 @@ impl ReviewView {
     }
 
     fn toggle_reviewed(&mut self, cx: &mut Context<Self>) {
-        if let Some((scope, changes)) = self.model.selected_mark_request() {
-            let advance = (self.model.selected_reviewed() == Some(false))
-                .then_some(self.model.selected())
-                .flatten()
-                .map(Advance::File);
-            self.save_marks(scope, changes, advance, cx);
+        match self.model.selected_mark_request() {
+            Ok((scope, changes)) => {
+                let advance = (self.model.selected_reviewed() == Some(false))
+                    .then_some(self.model.selected())
+                    .flatten()
+                    .map(Advance::File);
+                self.save_marks(scope, changes, advance, cx);
+            }
+            Err(error) => self.report(copy::REVIEW_MARK_FAILED, &error, cx),
         }
     }
 
@@ -1689,7 +1742,7 @@ impl ReviewView {
         match self.drafts.begin_submit(&request, verdict) {
             SubmitRoute::Draft(plan) => {
                 let submitting = self.runtime.submit_review_draft(*plan);
-                self.track_submission(submitting, synced_repository, Some(unsent), cx);
+                self.track_submission(submitting, verdict, Some(unsent), cx);
             }
             SubmitRoute::Plain => self.queue_review(request, synced_repository, unsent, cx),
             SubmitRoute::Refused(reason) => {
@@ -1709,6 +1762,7 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         let number = request.number;
+        let verdict = unsent.verdict;
         let queueing = self.runtime.queue_provider_review(request);
         let runtime = self.runtime.clone();
         self.spawn_tracked(None, queueing, cx, move |view, outcome, cx| match outcome {
@@ -1718,7 +1772,7 @@ impl ReviewView {
                     runtime.replay_pull_request_outbox(repository.clone(), pull_request_id, number);
                 let confirmed =
                     Box::pin(async move { replaying.await.and_then(replay_held).map(|()| true) });
-                view.track_submission(confirmed, repository, None, cx);
+                view.track_submission(confirmed, verdict, None, cx);
             }
             Err(error) => {
                 view.drafts.finish_operation();
@@ -1732,7 +1786,7 @@ impl ReviewView {
     fn track_submission(
         &mut self,
         submitting: RuntimeFuture<bool>,
-        repository: ProviderRepository,
+        verdict: ReviewVerdict,
         unsent: Option<UnsentReview>,
         cx: &mut Context<Self>,
     ) {
@@ -1753,9 +1807,10 @@ impl ReviewView {
                 view.drafts.finish_operation();
                 match outcome {
                     Ok(()) => {
-                        view.submitted = true;
-                        view.resync_pull_requests(repository, cx);
-                        view.load(cx);
+                        cx.emit(ReviewEvent::Submitted {
+                            target: view.model.target().clone(),
+                            verdict,
+                        });
                     }
                     Err(error) => {
                         if let Some(unsent) = unsent {
@@ -1774,48 +1829,6 @@ impl ReviewView {
         let form = self.model.form_mut();
         form.open(unsent.verdict);
         form.set_body(unsent.body);
-    }
-
-    fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
-        let syncing = self.runtime.sync_repository_pull_requests(
-            repository.clone(),
-            None,
-            ProviderRequestMode::Interactive,
-        );
-        self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
-            match outcome {
-                Ok(summary) => {
-                    view.replay_outbox(&repository, &summary, cx);
-                    let outcome = sync_outcome(&summary);
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
-                    });
-                    if outcome.reload {
-                        cx.emit(ReviewEvent::PullRequestsResynced(repository));
-                    }
-                }
-                Err(error) => view.report(copy::REPO_PR_SYNC_FAILED, &error, cx),
-            }
-            cx.emit(ReviewEvent::OfflineStateChanged);
-        });
-    }
-
-    fn replay_outbox(
-        &mut self,
-        repository: &ProviderRepository,
-        summary: &PrSyncSummary,
-        cx: &mut Context<Self>,
-    ) {
-        let PrSyncSummary::Synced { provider_account_id, .. } = summary else {
-            return;
-        };
-        let replaying =
-            self.runtime.replay_repository_outbox(repository.clone(), provider_account_id.clone());
-        self.spawn_tracked(copy::JOB_REPLAYING_OUTBOX, replaying, cx, |view, outcome, cx| {
-            if let Err(error) = outcome.and_then(replay_held) {
-                view.report(copy::OUTBOX_REPLAY_FAILED, &error, cx);
-            }
-        });
     }
 
     fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -1890,6 +1903,7 @@ impl ReviewView {
         }
         self.dependency_card.dismiss();
         self.focus_dependency_tokens();
+        self.sync_blame(cx);
     }
 
     fn focus_dependency_tokens(&mut self) {
@@ -1922,6 +1936,7 @@ impl ReviewView {
                 match view.dependencies.settle(generation, outcome) {
                     DependencySettled::Applied(reasons) => {
                         view.focus_dependency_tokens();
+                        view.load_token_releases(cx);
                         if let Some(reasons) = reasons {
                             view.report_diagnostics(copy::DEPENDENCY_FAILED, &reasons, cx);
                         }
@@ -1934,6 +1949,31 @@ impl ReviewView {
                 cx.notify();
             },
         );
+    }
+
+    fn load_token_releases(&mut self, cx: &mut Context<Self>) {
+        if let (Some(linked), Some(load)) =
+            (self.linked.as_ref(), self.dependencies.begin_token_releases())
+        {
+            let env = (&self.jobs, &self.messages, &self.runtime);
+            spawn_token_releases(
+                env,
+                &linked.path,
+                load,
+                |view: &mut Self| &mut view.dependencies,
+                cx,
+            );
+        }
+    }
+
+    fn toggle_blame(&mut self, cx: &mut Context<Self>) {
+        let target = self.model.blame_target();
+        self.flip_blame(target, cx);
+    }
+
+    fn sync_blame(&mut self, cx: &mut Context<Self>) {
+        let target = self.model.blame_target();
+        self.reload_blame(target, cx);
     }
 
     fn dismiss_dependency_card(&mut self) {
@@ -3265,6 +3305,14 @@ impl Render for ReviewView {
             cx,
         );
         let dependency_card = self.dependency_card_host(cx);
+        let on_blame: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_blame(cx)))
+        };
+        let on_blame_hover = Self::blame_hover_action(&entity);
+        let picture_of = |email: &str| self.model.picture_of(email);
+        let head = self.model.blame_target().map(|target| target.revision);
+        let blame_card = self.blame_card_host(cx);
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.model.diff(),
@@ -3280,6 +3328,14 @@ impl Render for ReviewView {
                 close_focus: &self.close_focus,
                 on_edit: None,
                 tools: None,
+                blame: head.as_deref().map(|revision| BlameTools {
+                    revision,
+                    on_blame: self.linked.is_some().then_some(&on_blame),
+                    on_blame_hover: &on_blame_hover,
+                    blame_highlight: self.blame_card.hovered(),
+                    blame: &self.blame,
+                    picture_of: &picture_of,
+                }),
                 on_context: &no_context,
                 on_less_all: &no_less,
                 on_hunk_step: &on_hunk_step,
@@ -3572,10 +3628,11 @@ impl Render for ReviewView {
                 stack: self.stack.layers(),
                 stack_designation: target.stack_designation.as_deref(),
                 list: target.list_position(),
-                next_emphasised: self.submitted,
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
-                side_width: self.side.width(),
+                side_width: self
+                    .side
+                    .fit_review_side(&self.tree, f32::from(window.viewport_size().width)),
                 rows: self.model.rows(),
                 file_count: self.model.file_count(),
                 changed_total: self.model.changed_file_total(),
@@ -3653,6 +3710,7 @@ impl Render for ReviewView {
         .children(self.stack_open.then(|| stack_modal(self.stack.layers(), &on_action)))
         .children(preview_card)
         .children(dependency_card)
+        .children(blame_card)
         .children(check_log_dialog)
     }
 }

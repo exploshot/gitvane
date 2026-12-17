@@ -5,6 +5,7 @@ import importlib.util
 import tomllib
 import re
 import sys
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,6 +45,7 @@ REQUIRED_ADDITIONAL_TARGETS = (
 )
 
 
+@cache
 def tokens(source):
     result = []
     index = 0

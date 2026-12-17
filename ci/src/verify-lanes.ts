@@ -1,7 +1,7 @@
 export const FAILURE_DRAIN_MS = 250
 const MS_PER_MINUTE = 60 * 1000
-export const DEFAULT_VERIFY_MINUTES = 45
-export const MAX_VERIFY_MINUTES = 600
+export const DEFAULT_VERIFY_MINUTES = 30
+export const MAX_VERIFY_MINUTES = DEFAULT_VERIFY_MINUTES
 export const VERIFY_TIMEOUT_MS = DEFAULT_VERIFY_MINUTES * MS_PER_MINUTE
 
 export function verifyTimeoutMs(minutes: number): number {

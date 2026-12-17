@@ -23,6 +23,7 @@ POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
 HARNESS_PATH = re.compile(r'^\s*Running (\S+)')
 TEST_RESULT = re.compile(r'^test (\S+) \.\.\. \w+')
 COMPILER_ARTIFACT = 'compiler-artifact'
+LIST_ARGUMENT = '--list'
 EXPECTED_IGNORED_TESTS = {
     'workspace-runtime/workspace_runtime_integration': (
         'local_clone::clone_repository_helper',
@@ -215,25 +216,24 @@ SERIAL_BUDGET_TESTS = {
     ),
 }
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
-LISTED_BINARY = re.compile(r'^\s*Running .+ \(.*/deps/(\w+)-[0-9a-f]+\)$')
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 88),
     'git-engine': ('git_engine_integration', 2496),
     'agents': ('agents_integration', 605),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1022),
-    'providers': ('providers_integration', 1080),
+    'store': ('store_integration', 1024),
+    'providers': ('providers_integration', 1086),
     'shared-errors': ('shared_errors_integration', 61),
-    'shared-types': ('shared_types_integration', 523),
+    'shared-types': ('shared_types_integration', 524),
     'workspace-runtime': ('workspace_runtime_integration', 1883),
-    'gitvane-cli': ('gitvane_cli_integration', 1570),
+    'gitvane-cli': ('gitvane_cli_integration', 1574),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 585,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 606, 'git-engine': 2492, 'shared-types': 524, 'workspace-runtime': 1886, 'gitvane-cli': 1570}
+MACOS_CONSOLIDATED_TESTS = {'agents': 606, 'git-engine': 2492, 'shared-types': 525, 'workspace-runtime': 1886, 'gitvane-cli': 1574}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1909}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 20),
@@ -257,7 +257,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'dashboard_flow', 76),
     ('gitvane-gpui', 'footer_parity', 28),
     ('gitvane-gpui', 'status_footer', 9),
-    ('gitvane-gpui', 'shortcuts', 19),
+    ('gitvane-gpui', 'shortcuts', 20),
     ('gitvane-gpui', 'core_flow_smoke', 8),
     ('gitvane-gpui', 'command_palette', 16),
     ('gitvane-gpui', 'surface_exclusivity', 13),
@@ -266,14 +266,15 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'history_job', 1),
     ('gitvane-gpui', 'history_load_work', 3),
     ('gitvane-gpui', 'source_open_split', 8),
+    ('gitvane-gpui', 'lru', 2),
     ('gitvane-gpui', 'recent_display', 2),
     ('gitvane-gpui', 'times', 1),
     ('gitvane-gpui', 'icons', 5),
     ('gitvane-gpui', 'ref_row', 3),
-    ('gitvane-gpui', 'pull_request_card', 14),
+    ('gitvane-gpui', 'pull_request_card', 15),
     ('gitvane-gpui', 'window_placement', 9),
     ('gitvane-gpui', 'repository_model', 61),
-    ('gitvane-gpui', 'repository_pull_requests', 26),
+    ('gitvane-gpui', 'repository_pull_requests', 31),
     ('gitvane-core', 'repository_pull_requests', 4),
     ('gitvane-gpui', 'commit_graph', 97),
     ('gitvane-gpui', 'diff_viewer', 24),
@@ -281,7 +282,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'diff_context', 12),
     ('gitvane-gpui', 'diff_close', 5),
     ('gitvane-gpui', 'commit_detail', 27),
-    ('gitvane-gpui', 'commit_message_reflow', 1),
+    ('gitvane-gpui', 'commit_trailer_breaks', 1),
     ('gitvane-gpui', 'diff_reload_keeps_view', 1),
     ('workspace-runtime', 'dashboard_status_memo', 2),
     ('workspace-runtime', 'hotspot_memo', 1),
@@ -294,10 +295,10 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'repository_insights', 19),
     ('gitvane-gpui', 'insights_view', 3),
     ('gitvane-gpui', 'ci_insights', 3),
-    ('gitvane-gpui', 'dependency_insights', 10),
+    ('gitvane-gpui', 'dependency_insights', 11),
     ('gitvane-core', 'dependency_diff_summary', 2),
     ('gitvane-gpui', 'operations', 45),
-    ('gitvane-gpui', 'stack_panel', 12),
+    ('gitvane-gpui', 'stack_panel', 14),
     ('gitvane-gpui', 'issue_intake', 26),
     ('gitvane-gpui', 'management', 45),
     ('gitvane-gpui', 'context_menu', 23),
@@ -316,8 +317,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'jira_triage', 2),
     ('store', 'owned_remote_data', 11),
 )
-TOOLS_CI_TEST_COUNT = 906
-TOOLS_CI_TEST_DIGEST = '7d5047f542f411a6bc956ab3bf2fe96760aad37ab27838e3439306903a5d60ba'
+TOOLS_CI_TEST_COUNT = 968
+TOOLS_CI_TEST_DIGEST = 'f30b079b5abcdbd106837e62172f7c6e5a8c93c1b78a3aea870b69830ddb50a7'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -363,11 +364,11 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': 'f552a2b2763904af3a86e10ecbb9cbcf4e8ec994dc1399ae3bdae2e0410ecbf0',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'ac8fe2a9cf7e84636ea1e6e6b7ce08015da88fcecefac9e5cc43fc94bd1ba3ae',
-    'store': 'c2c6f230d42f39e87576685c88968e24b3f59f011bbfcd8722ba48ac3273e0cc',
-    'providers': 'f35aa5f14575f1ac6e24b967d1b1eb755a8e2e2f76a1aa01cecaf7df74b942f1',
+    'store': 'd2257aa24bae9e5014db865d76e74bd09318e617c3b056a1c6c0862fc5e2f2aa',
+    'providers': '6d2f65cd041056ea4f0f5d59b64093d049adec0077f0c6a10896fc8fc2cbc281',
     'shared-errors': 'ca720818a0c0499d300c0212fd3e830830876ff0ec15ebee23fe2ed831b81699',
     'shared-types': '708731cc9e9ad4482ca134c15df416eba5cf8bde3ae84d9c33f832c9ea6b2a55',
-    'gitvane-cli': '3d44910807eba750f317a7a2da8e5345b9b05632429dc71b6004f90601c5040d',
+    'gitvane-cli': '7644f16f90dc073667caa490cc6659c7c7f5e754de544929b10fe17ccc4faca1',
     'workspace-runtime': '8a518d9390db17a2775c6ef93891075a41cb17e8af9f4e2db7b330352ab5f1c1',
     'workspace-runtime+lease-test-support': '77a3da43e2f120bdc4c5b178be96baf82f6bbbdcea73012a6bcae41711dbd294',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
@@ -381,16 +382,17 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/history_job': '2e9cf2159a00255af9322a8d93118aacb5e60e325d53de2347f193fa64340899',
     'gitvane-gpui/history_load_work': 'a376d6b183247b1c5129f3d3c9f174a4757d7365dbb962f9f9df0dde27ee12a2',
     'gitvane-gpui/source_open_split': 'e29e02a9d05913eb2394c4488ba99ff08cf7fc9f30483247b784fda2f282feca',
-    'gitvane-gpui/shortcuts': '60c532a33ebed12b82bb6491330f7628b8e8ed311574ec4d2079be3c6e1313a6',
+    'gitvane-gpui/shortcuts': '2410f684cd11296a87c77c71685c4a69442ad1e08bed89557f16316dd6d8513f',
     'gitvane-gpui/core_flow_smoke': '5adeea37bcf1708e667b6cc13b78e0608d8688e363c176b79d7e560997b73437',
     'gitvane-gpui/status_footer': '87cf065ba6c1bef94b81b5e10d9fe0d672b0492bc6b5d27587ec027f9b1d80ec',
+    'gitvane-gpui/lru': '46550360473b51331091915f42a7eae10d4663b9552efb3808607fb4902f4c6e',
     'gitvane-gpui/recent_display': '0b3a3a1aefb23e9770994a19b2c9909e5f1dfb00bd19e20607a71fcde49d3ced',
     'gitvane-gpui/icons': '0e103ca4dac7029bc93db616113e56004548339b1cef8d9c31e98eb46740afa5',
     'gitvane-gpui/times': '28dca4c4225cbb23f4ecf7e970ed10af8b704f64a90a8042fa6821fbf8c1b4ba',
     'gitvane-gpui/window_placement': '810db3f8c17145fe1c39bdb0110fcb53979287c26812a4a80fb1a5fd7b3f1d22',
-    'gitvane-gpui/pull_request_card': 'cd6d5edafe965b591259a4b7384548d4832af361761bb9a64192c07fb075d08f',
+    'gitvane-gpui/pull_request_card': '3cc13274548f4a608f988a569c90cfeb8c634141c902fa6a69a0ba40b68e68bb',
     'gitvane-gpui/repository_model': 'c498f4e3e6a4f06c6efba80523701bf61bef31bf35f75127614c68867024a51d',
-    'gitvane-gpui/repository_pull_requests': 'f75a7eeeba86fba6b815e2610b42b32f64ae57ad682710d993872d7d73dde47f',
+    'gitvane-gpui/repository_pull_requests': '02596cbb22670c50a89d3a9c7fb461503356a461162a6f6175449ca36ed76071',
     'gitvane-gpui/diff_viewer': '872ff08a96893e405b39246d78900f046bd48f08b1026f6b34849d0c7a54565a',
     'gitvane-gpui/diff_presentation': 'a2436d89838d267aad907488a3b5ae4da716e5e4017ae8ba0515dbc208d3a13a',
     'gitvane-gpui/diff_context': 'e2997d273566a1df5a2949eddc558dfe90139efc79344d99c102cdf0705d5715',
@@ -398,7 +400,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/managed_settings': '129eeeb20912be913ab1589c09aad73e9a3add981d39836f6a00ed62e828263b',
     'gitvane-gpui/settings_view': '7e06493f18088e7d149e1936209420d78e5796c19c8bf982fd2997478a25f788',
     'gitvane-gpui/commit_detail': 'c64a2b7313bc242180a0a65665f20a12f640d7a01d3f080f0b9784f0b74d79e3',
-    'gitvane-gpui/commit_message_reflow': '3d7fbaa9844b1bd78c796cd014e31dec22e61589b47d780fbd31afc49c914401',
+    'gitvane-gpui/commit_trailer_breaks': 'a6070f9d0813043c79406fed0fa664db638e2c584da0914fb42030a5951b1100',
     'gitvane-gpui/diff_reload_keeps_view': '0b58ed760f2d7f5d5fc87bdc71b93bdf970c427f0a5d7d989ef9e72edef2894d',
     'workspace-runtime/dashboard_status_memo': 'eb2fdc821e7c7a3684c33091615d7e70aedee1009a649532ccae276f5e6f1735',
     'workspace-runtime/hotspot_memo': '47f6336aaa7d6375709760bb8a878abd960ef5a41881da264988950a4e4c733d',
@@ -414,10 +416,10 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/remote_worker_panel': '9e0de7106bdcc4d983c36fd9734718735183f3acf587fd56d792269006243cde',
     'gitvane-gpui/file_inspection': '69cc92d783e5b0ed329f8ee4a52933e9f786c6c10a18e53e06c0b09366632cf7',
     'gitvane-gpui/ci_insights': '0f7c9911b2f0edc76cde406acaa80110974068d1986bcfc3e6db456e19963f83',
-    'gitvane-gpui/dependency_insights': '6d19f198e10e14e1467e7549cda1d171c912002311773d7a0cac3d3752955429',
+    'gitvane-gpui/dependency_insights': 'b8486053ae57a598f69ea4c0a42c2cd7880ffc68c55187a602213d8c4f83df77',
     'gitvane-gpui/insights_view': '6afa4e233226ffab67bb9538f7f105599f44c77112a4877ec73b2fbbbe329bb2',
     'gitvane-gpui/repository_insights': '913b10aff2db64be2b5100c12dad0fc681369576aecb15aaea4c6c05819e6c3e',
-    'gitvane-gpui/stack_panel': 'aefd5c042c2966653f5a758f8f5e9496ddcf420f6d0085b21c518aee61182d5e',
+    'gitvane-gpui/stack_panel': 'e2f1f42945b87d40a011be9e239b38a8d590107ed8bd6833e782d036f8edf1db',
     'gitvane-gpui/issue_intake': 'c7bfb4ccbbc718065554d5a0eb99c9d3103c6dec464c16a8b5ac0d9f93341f14',
     'gitvane-gpui/operations': '15040abe211409768691f0d230632b86e2e672cd995bb32fc187df9b6c5a6061',
     'gitvane-gpui/management': 'd7f32bce8bb9dd88f8874154980e2002970279b973f3595cbcd5bd94067f5355',
@@ -435,13 +437,13 @@ MACOS_NAME_DIGESTS = {
     'git-engine': 'e8fe129eb329214d3ebfff420561136440c64998bb41674472bd1fea52523a8b',
     'agents': 'b5620759f53965ff683feae356a11df8f330b7a3eb02083b281157f33de16165',
     'shared-types': 'e256dd54adf192760c1ed2b5a54e5252c06dc5ec85e008b64cf7ed9c7ad26064',
-    'gitvane-cli': '082fbea92b03f656fcc57f80afbb8841ab9459827ed15652e0ecdfdaa4ec3896',
+    'gitvane-cli': '514b559387767526695e56f10c913ace4ffc533fb5f58612659a202f9da80199',
     'workspace-runtime': '802ca8f40b9343c7cb1e1066acd0a399e42ecd80661df6f9950de7261875dc83',
     'workspace-runtime+lease-test-support': '11211bedcab3599ee3b0aa22571e2c70818646bc36908405d24ab9adce294b6e',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2495),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1021),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1023),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -490,6 +492,7 @@ ADDED_TEST_NAMES = {
         'unavailable_account_row_without_an_origin_has_no_web_url',
         'card_is_hidden_without_provider_accounts',
         'group_views_carry_notices_and_empty_lines',
+        'branch_and_label_values_keep_their_case',
     ),
     'gitvane-gpui/repository_model': (
         'sections_follow_the_fixed_order',
@@ -519,6 +522,7 @@ ADDED_TEST_NAMES = {
         'graph_pages::streamed_wide_graph_externalizes_state_and_renders_across_pages',
     ),
     'store': (
+        'sql_saved_view_filter::unknown_data_never_matches_a_predicate_so_its_negation_includes_it',
         'sql_pull_request_sync::ingest_page_failure_leaves_rows_and_revision_unchanged',
         'engine_safety::a_commit_from_another_handle_advances_the_subscribed_counter',
         'engine_safety::a_burst_of_foreign_commits_is_published_up_to_the_last_one',
@@ -573,6 +577,7 @@ ADDED_TEST_NAMES = {
         'settings_watch::a_repository_override_shadows_global_only_for_repository_scope_keys',
     ),
     'shared-types': (
+        'pr_query::qualifier_variants_round_trip_and_ranges_are_validated',
         'agent_tooling::credential_prefix_decodes_every_production_marker_at_every_escape_split',
         'agent_tooling::credential_prefix_preserves_literal_and_malformed_escape_detection',
         'agent_tooling::credential_prefix_retains_decoded_markers_across_long_ignored_separators',
@@ -807,15 +812,11 @@ def expected_discovered(package, target, expected, features=None, skip=None):
     return expected
 
 
-def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
-    arguments = ['--locked', '-p', package]
-    if features is not None:
-        arguments.extend(['--features', features])
-    arguments.extend(['--test', target, '--', '--list'])
+def assert_discovered(package, target, expected, listing, features=None, skip=None):
     if skip is not None:
-        arguments.extend(['--skip', skip])
+        listing = skipped_listing(listing, skip)
     expected = expected_discovered(package, target, expected, features, skip)
-    check_listing(package, target, expected, cargo(arguments, launcher), features, skip)
+    check_listing(package, target, expected, listing, features, skip)
 
 
 def check_listing(package, target, expected, output, features=None, skip=None):
@@ -877,21 +878,6 @@ def assert_inventory_targets_exist():
         raise ValueError(f'test name inventory keys without a discovered target: {sorted(unknown)}')
 
 
-def listing_sections(output):
-    sections = {}
-    current = None
-    for line in output.splitlines():
-        binary = LISTED_BINARY.fullmatch(line)
-        if binary:
-            current = binary.group(1)
-            if current in sections:
-                raise ValueError(f'{current}: listed by more than one test binary')
-            sections[current] = []
-        elif current is not None:
-            sections[current].append(line)
-    return {target: '\n'.join(lines) for target, lines in sections.items()}
-
-
 def skipped_listing(listing, skip):
     kept = [
         line for line in listing.splitlines()
@@ -902,28 +888,18 @@ def skipped_listing(listing, skip):
     return '\n'.join([*kept, f'{count} tests, 0 benchmarks'])
 
 
-def listing_groups(requests):
-    groups = {}
-    for package, target, _, _ in requests:
-        targets = groups.setdefault(package, [])
-        if target not in targets:
-            targets.append(target)
-    return groups
-
-
-def group_listings(package, targets, launcher=None):
-    arguments = ['--locked', '-p', package]
-    for target in targets:
-        arguments.extend(['--test', target])
-    arguments.extend(['--', '--list'])
-    sections = listing_sections(cargo(arguments, launcher))
-    if set(sections) != set(targets):
-        raise ValueError(
-            f'{package}: listed test binaries differ from the selection: '
-            f'missing {sorted(set(targets) - set(sections))}, '
-            f'unexpected {sorted(set(sections) - set(targets))}'
-        )
-    return {(package, target): sections[target] for target in targets}
+def prepared_listing(manifest, package, target):
+    matches = [binary for binary in manifest['binaries']
+               if (binary['package'], binary['target']) == (package, target)]
+    if len(matches) != 1:
+        raise ValueError(f'{package}/{target}: {len(matches)} prepared test executables')
+    binary = matches[0]
+    result = subprocess.run([binary['executable'], LIST_ARGUMENT], cwd=binary['cwd'],
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            check=False)
+    if result.returncode:
+        raise ValueError(f'{binary["executable"]} exited {result.returncode}: {result.stderr}')
+    return result.stdout
 
 
 def consolidated_requests():
@@ -937,19 +913,18 @@ def consolidated_requests():
     return requests
 
 
-def consolidated(launcher=None):
+def consolidated(workspace_manifest):
     assert_inventory_targets_exist()
+    workspace = json.loads(Path(workspace_manifest).read_text())
     requests = consolidated_requests()
-    listings = {}
-    for package, targets in listing_groups(requests).items():
-        listings.update(group_listings(package, targets, launcher))
+    if not requests:
+        raise ValueError('no consolidated test population requested')
+    unified_package, unified_target, unified_features, unified_expected = FEATURE_TESTS
     for package, target, expected, skip in requests:
-        listing = listings[(package, target)]
-        if skip is not None:
-            listing = skipped_listing(listing, skip)
-        check_listing(package, target, expected_discovered(package, target, expected, None, skip), listing, None, skip)
-    package, target, features, expected = FEATURE_TESTS
-    assert_discovered(package, target, expected, features=features, launcher=launcher)
+        features = None
+        if (package, target) == (unified_package, unified_target):
+            features, expected = unified_features, unified_expected
+        assert_discovered(package, target, expected, prepared_listing(workspace, package, target), features, skip)
 
 
 def main(argv, launcher=None):
@@ -974,9 +949,9 @@ def main(argv, launcher=None):
             raise ValueError('platform mode requires a target triple, comma-separated sources and cargo arguments')
         target_platform(rest[0], rest[1].split(SOURCE_SEPARATOR), rest[2:], launcher)
     elif mode == 'consolidated':
-        if rest:
-            raise ValueError('consolidated mode takes no arguments')
-        consolidated(launcher)
+        if len(rest) != 1:
+            raise ValueError('consolidated mode requires the workspace manifest')
+        consolidated(*rest)
     else:
         raise ValueError(f'unknown lane population mode: {mode}')
 

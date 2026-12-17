@@ -1,9 +1,10 @@
 use reqwest::Url;
 use serde_json::Value;
-use shared_errors::Result;
-use shared_types::provider::{ProviderIssue, ProviderRequestState};
+use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::provider::{ProviderIssue, ProviderIssueTransition, ProviderRequestState};
 use shared_types::{IssueComment, IssueDetails, IssueRelation, IssueSource};
 
+use crate::contract::dto::{UNCERTAIN_WRITE, WriteOutcome};
 use crate::contract::identity::{ProviderInstance, ProviderKind, RepositoryLocator};
 use crate::contract::time::Timestamp;
 use crate::transport::{
@@ -286,4 +287,28 @@ fn issue(
         comment_count: wire::optional_count(value, comment_field)?,
         details: None,
     })
+}
+
+pub(crate) fn settled_transition(
+    outcome: WriteOutcome<Value>,
+    parse: impl FnOnce(&Value) -> Result<ProviderIssue>,
+    number: u64,
+    transition: ProviderIssueTransition,
+    provider: ProviderKind,
+) -> Result<ProviderIssue> {
+    let post_send = |error: Error| error.with_dispatch_phase(DispatchPhase::PostSend);
+    let (written, _fault) = outcome.into_parts::<ProviderIssue>().map_err(|_| {
+        post_send(Error::Provider {
+            provider: provider.label().to_owned(),
+            detail: UNCERTAIN_WRITE.to_owned(),
+        })
+    })?;
+    let issue = parse(&written).map_err(post_send)?;
+    if issue.number != number {
+        return Err(post_send(wire::rejected("issue number")));
+    }
+    if issue.state != transition.resulting_state() {
+        return Err(post_send(wire::rejected("issue state")));
+    }
+    Ok(issue)
 }

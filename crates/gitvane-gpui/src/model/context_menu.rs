@@ -19,7 +19,7 @@ use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
 use super::{
     ARRANGEABLE_SECTIONS, IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RefSectionKind,
-    RepositorySurface, SidebarLayout,
+    RepositorySurface, SavedAction, SavedKind, SavedRow, SidebarLayout, ViewMove,
 };
 use crate::copy;
 use crate::element_ids as ids;
@@ -240,10 +240,9 @@ pub enum ContextTarget {
         available: bool,
     },
     Sections(SidebarLayout),
+    Saved(SavedKind, SavedRow),
     Header {
         tags: Option<usize>,
-        submodules_loading: bool,
-        managing_worktrees: bool,
     },
     Folder {
         prefix: String,
@@ -328,8 +327,6 @@ pub enum ContextCommand {
     IgnoreFile,
     OpenSettings,
     OpenRelease,
-    ManageWorktrees,
-    RefreshSubmodules,
     ExpandAllFolders,
     CollapseAllFolders,
     CopyFolderPrefix,
@@ -339,6 +336,10 @@ pub enum ContextCommand {
     CopyRemoteUrl,
     EditRemote,
     RemoveRemote,
+    SavedEdit,
+    SavedMoveUp,
+    SavedMoveDown,
+    SavedDelete,
     ToggleSection(RefSectionKind),
 }
 
@@ -419,8 +420,6 @@ impl ContextCommand {
             Self::IgnoreFile => copy::MENU_IGNORE_FILE,
             Self::OpenSettings => copy::REPOSITORY_SETTINGS,
             Self::OpenRelease => copy::PALETTE_ACTION_RELEASE,
-            Self::ManageWorktrees => copy::SECTION_ACTION_WORKTREES,
-            Self::RefreshSubmodules => copy::SECTION_ACTION_SUBMODULES,
             Self::ExpandAllFolders => copy::MENU_EXPAND_ALL_FOLDERS,
             Self::CollapseAllFolders => copy::MENU_COLLAPSE_ALL_FOLDERS,
             Self::CopyFolderPrefix => copy::MENU_COPY_FOLDER_PREFIX,
@@ -429,6 +428,10 @@ impl ContextCommand {
             Self::FetchRemote => copy::MENU_FETCH_REMOTE,
             Self::CopyRemoteUrl => copy::MENU_COPY_REMOTE_URL,
             Self::EditRemote => copy::MENU_EDIT_REMOTE,
+            Self::SavedEdit => copy::SAVED_EDIT,
+            Self::SavedMoveUp => copy::MODEL_ACTION_MOVE_UP,
+            Self::SavedMoveDown => copy::MODEL_ACTION_MOVE_DOWN,
+            Self::SavedDelete => copy::SAVED_DELETE,
             Self::RemoveRemote => copy::MENU_REMOVE_REMOTE,
             Self::ToggleSection(kind) => kind.title(),
         }
@@ -503,8 +506,6 @@ impl ContextCommand {
             Self::IgnoreFile => ids::CONTEXT_SLUG_IGNORE_FILE,
             Self::OpenSettings => ids::CONTEXT_SLUG_OPEN_SETTINGS,
             Self::OpenRelease => ids::CONTEXT_SLUG_OPEN_RELEASE,
-            Self::ManageWorktrees => ids::CONTEXT_SLUG_MANAGE_WORKTREES,
-            Self::RefreshSubmodules => ids::CONTEXT_SLUG_REFRESH_SUBMODULES,
             Self::ExpandAllFolders => ids::CONTEXT_SLUG_EXPAND_ALL_FOLDERS,
             Self::CollapseAllFolders => ids::CONTEXT_SLUG_COLLAPSE_ALL_FOLDERS,
             Self::CopyFolderPrefix => ids::CONTEXT_SLUG_COPY_FOLDER_PREFIX,
@@ -513,6 +514,10 @@ impl ContextCommand {
             Self::FetchRemote => ids::CONTEXT_SLUG_FETCH_REMOTE,
             Self::CopyRemoteUrl => ids::CONTEXT_SLUG_COPY_REMOTE_URL,
             Self::EditRemote => ids::CONTEXT_SLUG_EDIT_REMOTE,
+            Self::SavedEdit => ids::CONTEXT_SLUG_SAVED_EDIT,
+            Self::SavedMoveUp => ids::CONTEXT_SLUG_SAVED_MOVE_UP,
+            Self::SavedMoveDown => ids::CONTEXT_SLUG_SAVED_MOVE_DOWN,
+            Self::SavedDelete => ids::CONTEXT_SLUG_SAVED_DELETE,
             Self::RemoveRemote => ids::CONTEXT_SLUG_REMOVE_REMOTE,
             Self::ToggleSection(kind) => kind.slug(),
         }
@@ -529,7 +534,7 @@ impl ContextCommand {
 
     pub fn danger(self) -> bool {
         (self.destructive() && self != Self::Revert)
-            || matches!(self, Self::PurgeHistory | Self::RemoveRemote)
+            || matches!(self, Self::PurgeHistory | Self::RemoveRemote | Self::SavedDelete)
     }
 
     pub fn mode_label(self) -> &'static str {
@@ -857,11 +862,12 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::File { .. } => FILE_GROUPS,
         ContextTarget::ReviewFile(_) => &[&[&[C::PurgeHistory]]],
         ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
+        ContextTarget::Saved(..) => {
+            &[&[&[C::SavedEdit, C::SavedMoveUp, C::SavedMoveDown], &[C::SavedDelete]]]
+        }
         ContextTarget::Commit { .. } => &[COMMIT_GROUPS],
         ContextTarget::WorkingFile { .. } => &[WORKING_FILE_GROUPS],
-        ContextTarget::Header { .. } => {
-            &[&[&[C::OpenSettings, C::OpenRelease, C::ManageWorktrees, C::RefreshSubmodules]]]
-        }
+        ContextTarget::Header { .. } => &[&[&[C::OpenSettings, C::OpenRelease]]],
         ContextTarget::Sections(_) => &[SECTION_GROUPS],
         ContextTarget::Worktree { .. } => &[WORKTREE_GROUPS],
         ContextTarget::Folder { .. } => &[&[
@@ -908,6 +914,9 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
         (ContextTarget::Folder { deletion, .. }, C::DeleteFolderRemoteBranches) => {
             deletion.as_ref().is_none_or(|deletion| deletion.remote.is_none())
         }
+        (ContextTarget::Saved(_, row), C::SavedEdit) => !row.editable,
+        (ContextTarget::Saved(_, row), C::SavedMoveUp) => !row.can_move_up,
+        (ContextTarget::Saved(_, row), C::SavedMoveDown) => !row.can_move_down,
         (ContextTarget::Worktree { locked, .. }, C::LockWorktree) => *locked,
         (ContextTarget::Worktree { locked, .. }, C::UnlockWorktree) => !*locked,
         _ => false,
@@ -1005,12 +1014,6 @@ fn blocked(
             Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),
             None => Some(copy::RELEASE_TAGS_UNAVAILABLE),
         },
-        (ContextTarget::Header { submodules_loading, .. }, C::RefreshSubmodules) => {
-            needs(!*submodules_loading, copy::MENU_REASON_SUBMODULES_LOADING)
-        }
-        (ContextTarget::Header { managing_worktrees, .. }, C::ManageWorktrees) => {
-            needs(!*managing_worktrees, copy::MENU_REASON_WORKTREES_OPEN)
-        }
         (
             ContextTarget::Worktree { current, locked, branch, .. },
             C::RemoveWorktree | C::RemoveWorktreeWithBranch,
@@ -1312,12 +1315,6 @@ fn effect_on_mainline(
         (ContextTarget::Header { .. }, C::OpenRelease) => {
             Ok(ContextEffect::Surface(RepositorySurface::Releases))
         }
-        (ContextTarget::Header { .. }, C::ManageWorktrees) => {
-            Ok(ContextEffect::Surface(RepositorySurface::Worktrees))
-        }
-        (ContextTarget::Header { .. }, C::RefreshSubmodules) => {
-            Ok(ContextEffect::Management(ManagementAction::RefreshSubmodules))
-        }
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
             plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })
         }
@@ -1600,6 +1597,7 @@ fn subject(target: &ContextTarget) -> Option<String> {
         | ContextTarget::ReviewFile(path)
         | ContextTarget::Worktree { path, .. } => path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
+        ContextTarget::Saved(_, row) => row.name.clone(),
         ContextTarget::Header { .. } | ContextTarget::Sections(_) => return None,
         ContextTarget::Folder { prefix, deletion, .. } => {
             let deletion = deletion.as_ref()?;
@@ -1788,6 +1786,22 @@ impl ContextMenu {
         let outcome = effect(&open.target, command, head)?;
         self.close();
         Ok(Some(outcome))
+    }
+
+    pub fn take_saved(&mut self, command: ContextCommand) -> Option<SavedAction> {
+        let ContextTarget::Saved(kind, row) = self.target()? else {
+            return None;
+        };
+        let id = row.id.clone();
+        let action = match command {
+            C::SavedEdit => SavedAction::Edit(id),
+            C::SavedMoveUp => SavedAction::MoveView(id, ViewMove::Up),
+            C::SavedMoveDown => SavedAction::MoveView(id, ViewMove::Down),
+            C::SavedDelete => SavedAction::AskDelete(*kind, id),
+            _ => return None,
+        };
+        self.close();
+        Some(action)
     }
 
     pub fn choose_mainline(&mut self, parent: u32) -> Result<(), OperationRefusal> {

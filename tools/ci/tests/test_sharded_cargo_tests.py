@@ -1,4 +1,5 @@
 import importlib.util
+import getpass
 import io
 import json
 import os
@@ -32,6 +33,77 @@ def manifest(mode, binaries, skips=()):
 
 
 class ShardedCargoTests(unittest.TestCase):
+    def setUp(self):
+        records = tempfile.TemporaryDirectory()
+        self.addCleanup(records.cleanup)
+        self.records = Path(records.name) / 'executed'
+        patcher = mock.patch.object(shards, 'EXECUTED_DIRECTORY', self.records)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        source_home = Path(records.name) / 'source-home'
+        source_home.mkdir()
+        (source_home / '.gitconfig').write_text('')
+        self.passthrough_user_switch = mock.patch.object(
+            shards.rust_test_runner, 'unprivileged_command',
+            side_effect=lambda command, environment: command)
+        for patcher in (
+                mock.patch.dict(shards.os.environ, {
+                    'RUST_TEST_HOME': str(source_home),
+                    'RUST_TEST_USER': getpass.getuser()}),
+                self.passthrough_user_switch):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_shards_and_serial_write_executed_records_that_check_executed_sums(self):
+        ordinary = binary('store', 'store_integration', ['ordinary', 'timed_one'])
+        data = manifest('workspace', [ordinary])
+        data['serialSelected'] = 1
+        data['rootTests'] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            with mock.patch.dict(shards.lane_population.SERIAL_BUDGET_TESTS,
+                                 {'store/store_integration': ('timed_one',)}, clear=True), \
+                    mock.patch.object(shards, 'validate_manifest_executables'), \
+                    mock.patch.object(shards, 'shard_environment', return_value={}), \
+                    mock.patch.object(shards, 'run_binary', return_value=(True, 1, 0, 1)), \
+                    redirect_stdout(io.StringIO()):
+                shards.run(path, 0, 1)
+                shards.run_serial(path)
+                self.assertEqual(sorted(item.name for item in self.records.iterdir()),
+                                 ['serial.log', 'shard-0.log'])
+                shards.check_executed(path, self.records)
+                (self.records / 'serial.log').unlink()
+                with self.assertRaisesRegex(ValueError, 'expected 2, executed 1'):
+                    shards.check_executed(path, self.records)
+
+    def test_check_executed_sums_a_bin_and_test_target_sharing_a_name(self):
+        data = manifest('workspace', [binary('gitvane-daemon', 'verify_daemon_bundle', []),
+                                      binary('gitvane-daemon', 'verify_daemon_bundle', ['a', 'b'])])
+        data['rootTests'] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            self.records.mkdir()
+            record = self.records / 'shard-0.log'
+            record.write_text('LANE_TARGET gitvane-daemon/verify_daemon_bundle executed=0\n'
+                              'LANE_TARGET gitvane-daemon/verify_daemon_bundle executed=2\n')
+            with redirect_stdout(io.StringIO()):
+                shards.check_executed(path, self.records)
+                record.write_text('LANE_TARGET gitvane-daemon/verify_daemon_bundle executed=1\n')
+                with self.assertRaisesRegex(ValueError, 'expected 2, executed 1'):
+                    shards.check_executed(path, self.records)
+
+    def test_check_executed_fails_without_records(self):
+        data = manifest('workspace', [binary('store', 'store_integration', ['one'])])
+        data['rootTests'] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            self.records.mkdir()
+            with self.assertRaisesRegex(ValueError, 'no executed-test records'):
+                shards.check_executed(path, self.records)
+
     def test_unprivileged_binary_preserves_limits_and_shard_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             environment = {'TMPDIR': directory, 'HOME': f'{directory}/home',
@@ -155,22 +227,28 @@ class ShardedCargoTests(unittest.TestCase):
                     mock.patch.object(shards, 'COPY_ROOT', copied), \
                     mock.patch.object(shards, 'package_metadata', return_value={
                         'store-id': {'name': 'store',
-                                     'manifest_path': '/src/crates/store/Cargo.toml'}}), \
+                                     'manifest_path': '/src/crates/store/Cargo.toml',
+                                     'targets': [{'name': 'store_integration',
+                                                  'kind': ['test']}]}}), \
                     mock.patch.object(shards.subprocess, 'Popen', return_value=process), \
                     mock.patch.object(shards, 'test_names',
-                                      return_value=['repository_leases::one']), \
-                    mock.patch.object(shards, 'MIN_TEST_BINARIES', {'lease': 1}), \
-                    mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'lease': 1}):
-                shards.prepare(output, 'lease')
+                                      return_value=['one', 'other']), \
+                    mock.patch.object(shards, 'MIN_TEST_BINARIES', {'package': 1}), \
+                    mock.patch.object(shards.lane_population, 'pinned_population',
+                                      return_value=2):
+                shards.prepare(output, 'package', [{'package': 'store',
+                                                    'target': 'store_integration',
+                                                    'name': 'one'}],
+                               package='store', target='store_integration')
                 data = json.loads(output.read_text())
                 shards.validate_manifest_executables(data)
             recorded = Path(data['binaries'][0]['executable'])
             self.assertEqual(recorded, executable)
             self.assertEqual(data['built'][0]['executable'], str(recorded))
-            snapshot = copied / 'lease'
+            snapshot = copied / 'package'
             self.assertEqual((snapshot / 'debug/deps/store-hash').read_text(),
                              executable.read_text())
-            self.assertEqual((copied / 'lease/debug/gv').read_text(),
+            self.assertEqual((snapshot / 'debug/gv').read_text(),
                              sidecar.read_text())
             self.assertEqual((snapshot / 'debug/build/ngg-hash/out/capabilities.json').read_text(),
                              capability.read_text())
@@ -184,7 +262,7 @@ class ShardedCargoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             copied = root / 'copied'
-            runtime = copied / 'lease'
+            runtime = copied / 'workspace'
             runtime.mkdir(parents=True)
             external = root / 'outside'
             external.write_text('binary')
@@ -194,7 +272,7 @@ class ShardedCargoTests(unittest.TestCase):
             with mock.patch.object(shards, 'TARGET_ROOT', root / 'target'), \
                     mock.patch.object(shards, 'COPY_ROOT', copied):
                 with self.assertRaises(ValueError) as caught:
-                    shards.validate_manifest_executables(manifest('lease', [item]))
+                    shards.validate_manifest_executables(manifest('workspace', [item]))
             self.assertEqual(str(caught.exception),
                              f'test executable is outside the target directory: {external}')
 
@@ -207,11 +285,11 @@ class ShardedCargoTests(unittest.TestCase):
             executable.write_text('binary')
             executable.chmod(0o755)
             copied = root / 'copied'
-            (copied / 'lease').mkdir(parents=True)
+            (copied / 'workspace').mkdir(parents=True)
             item = binary('store', 'store_integration',
                           ['repository_leases::one'], str(executable))
             path = root / 'manifest.json'
-            path.write_text(json.dumps(manifest('lease', [item])))
+            path.write_text(json.dumps(manifest('workspace', [item])))
             with mock.patch.object(shards, 'TARGET_ROOT', target), \
                     mock.patch.object(shards, 'COPY_ROOT', copied), \
                     mock.patch.object(shards, 'run_binary') as run_binary:
@@ -226,7 +304,7 @@ class ShardedCargoTests(unittest.TestCase):
             root = Path(directory).resolve()
             target = root / 'target'
             copied = root / 'copied'
-            runtime = copied / 'lease'
+            runtime = copied / 'workspace'
             executable = target / 'debug/deps/harness'
             executable.parent.mkdir(parents=True)
             executable.write_text(
@@ -248,7 +326,7 @@ class ShardedCargoTests(unittest.TestCase):
             item = binary('store', 'store_integration',
                           ['repository_leases::one'], str(executable))
             path = root / 'manifest.json'
-            path.write_text(json.dumps(manifest('lease', [item])))
+            path.write_text(json.dumps(manifest('workspace', [item])))
             with mock.patch.object(shards, 'TARGET_ROOT', target), \
                     mock.patch.object(shards, 'COPY_ROOT', copied), \
                     mock.patch.dict(shards.os.environ,
@@ -259,7 +337,7 @@ class ShardedCargoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             copied = root / 'copied'
-            runtime = copied / 'lease'
+            runtime = copied / 'workspace'
             target = root / 'target'
             executable = target / 'debug/deps/harness'
             executable.parent.mkdir(parents=True)
@@ -272,7 +350,7 @@ class ShardedCargoTests(unittest.TestCase):
             item = binary('store', 'store_integration',
                           ['repository_leases::one'], str(executable))
             path = root / 'manifest.json'
-            path.write_text(json.dumps(manifest('lease', [item])))
+            path.write_text(json.dumps(manifest('workspace', [item])))
             with mock.patch.object(shards, 'TARGET_ROOT', target), \
                     mock.patch.object(shards, 'COPY_ROOT', copied), \
                     mock.patch.object(shards, 'run_binary',
@@ -449,7 +527,7 @@ class ShardedCargoTests(unittest.TestCase):
         items = [binary('store', f'integration_{index}',
                         [f'repository_leases::test_{index}'])
                  for index in range(2)]
-        data = manifest('lease', items)
+        data = manifest('workspace', items)
         environments = []
 
         def run_binary(_binary, _names, _unprivileged, environment):
@@ -615,14 +693,6 @@ class ShardedCargoTests(unittest.TestCase):
         self.assertEqual(sum(len(group) for selection in selections
                              for _, group in selection), len(names))
 
-    def test_lease_selection_excludes_other_feature_tests(self):
-        names = ['repository_leases::first', 'lease_gate::second',
-                 'other::third']
-        selected = shards.selected_names(binary('workspace-runtime',
-                                                  'workspace_runtime_integration', names),
-                                         'lease', [])
-        self.assertEqual(selected, names[:2])
-
     def test_skipped_only_binary_is_not_executed(self):
         data = manifest('workspace', [binary('store', 'store_integration',
                                             ['sql_permissions::requires_root']),
@@ -654,7 +724,7 @@ class ShardedCargoTests(unittest.TestCase):
                           ['repository_leases::one', 'lease_gate::two'],
                           str(executable))
             item['cwd'] = directory
-            data = manifest('lease', [item])
+            data = manifest('workspace', [item])
             selections = shards.shard_selections(data, 2)
             self.assertEqual(len(selections), 1)
             self.assertEqual([sum(len(names) for _, names in selection)
@@ -689,7 +759,7 @@ class ShardedCargoTests(unittest.TestCase):
                      for index in range(3)]
             for item in items:
                 item['cwd'] = directory
-            data = manifest('lease', items)
+            data = manifest('workspace', items)
             selections = shards.shard_selections(data, 5)
             self.assertEqual(len(selections), len(items))
             self.assertEqual([sum(len(names) for _, names in selection)
@@ -734,6 +804,7 @@ class ShardedCargoTests(unittest.TestCase):
                                  (True, 2, 0, 2))
 
     def test_unprivileged_binary_restores_limits_after_switching_user(self):
+        self.passthrough_user_switch.stop()
         def execute(command, **kwargs):
             self.assertEqual(command[:5], ['runuser', '-u', 'test-runner', '--', 'env'])
             self.assertEqual(command[6:9], [sys.executable, str(shards.rust_test_runner.SCRIPT),
@@ -861,7 +932,7 @@ class ShardedCargoTests(unittest.TestCase):
             self.assertEqual(shards.run_binary(item, names, False),
                              (False, 1, 1, 2))
             path = Path(directory) / 'manifest.json'
-            path.write_text(json.dumps(manifest('lease', [item])))
+            path.write_text(json.dumps(manifest('workspace', [item])))
             with self.assertRaisesRegex(ValueError, '1 binaries failed'), \
                     mock.patch.object(shards, 'validate_manifest_executables'):
                 shards.run(path, 0, 1)
@@ -990,7 +1061,7 @@ class ShardedCargoTests(unittest.TestCase):
             second = binary('package', 'second', ['repository_leases::one'],
                             str(executable))
             first['cwd'] = second['cwd'] = directory
-            data = manifest('lease', [first, second])
+            data = manifest('workspace', [first, second])
             path = Path(directory) / 'manifest.json'
             path.write_text(json.dumps(data))
             with mock.patch.object(shards, 'validate_manifest_executables'):

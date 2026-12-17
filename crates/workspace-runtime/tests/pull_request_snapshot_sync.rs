@@ -581,7 +581,8 @@ async fn resumed_sync_with_selected_file_stored_fetches_threads_before_remaining
     let calls = source.calls();
     let position = |call: &str| calls.iter().position(|recorded| recorded == call).expect(call);
     assert!(!calls.iter().any(|call| call == "files:0"));
-    assert!(position("threads:false") < position("files:2"));
+    assert!(!calls.iter().any(|call| call == "threads:false"));
+    assert!(position("threads:true") < position("files:2"));
 }
 
 async fn sync_at_head(

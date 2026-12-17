@@ -14,6 +14,7 @@ import time
 import shutil
 import threading
 from types import SimpleNamespace
+from gate_lock_probe import gate_lock_run
 from process_bounds import PROCESS_START_SECONDS, ceiling, outlasting
 
 
@@ -437,28 +438,10 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertIn('engine resolution', args.log.read_text())
             self.assertFalse(args.raw.read_bytes())
 
-    def test_precommand_times_out_and_emits_failure_sentinel(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            command = [sys.executable, '-c',
-                       f'import time; time.sleep({outlasting(PROBE_CAP_SECONDS)})']
-            args = Arguments(command=command, label='git-path', sentinel='__INVALID_GIT_PATH__',
-                             silence_seconds=outlasting(PROBE_CAP_SECONDS))
-            output = io.StringIO()
-            errors = io.StringIO()
-            with mock.patch.object(gate, 'PROBE_DEFAULT_SECONDS', PROBE_CAP_SECONDS):
-                with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': str(PROBE_CAP_SECONDS)}):
-                    started = time.monotonic()
-                    with redirect_stdout(output), redirect_stderr(errors):
-                        self.assertEqual(gate.precommand(args), 1)
-                    self.assertLess(time.monotonic() - started,
-                                    ceiling(PROBE_CAP_SECONDS))
-            self.assertEqual(output.getvalue().strip(), args.sentinel)
-            self.assertIn('gate-precommand: git-path failed', errors.getvalue())
-
     def test_precommand_caps_probe_at_silence_bound(self):
         command = [sys.executable, '-c',
                    f'import time; time.sleep({outlasting(PROBE_SILENCE_SECONDS)})']
-        args = Arguments(command=command, label='git-path', sentinel='__INVALID_GIT_PATH__',
+        args = Arguments(command=command, label='git-path',
                          silence_seconds=PROBE_SILENCE_SECONDS)
         output = io.StringIO()
         errors = io.StringIO()
@@ -468,11 +451,11 @@ class GateSupervisorTests(unittest.TestCase):
                 self.assertEqual(gate.precommand(args), 1)
             elapsed = time.monotonic() - started
         self.assertLess(elapsed, ceiling(args.silence_seconds))
-        self.assertEqual(output.getvalue().strip(), args.sentinel)
+        self.assertEqual(output.getvalue(), '')
         self.assertIn('Gate silence bound expired', errors.getvalue())
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         invocations = [line for line in make.splitlines() if 'gate.py precommand' in line]
-        self.assertEqual(len(invocations), 11)
+        self.assertEqual(len(invocations), 10)
         for invocation in invocations:
             self.assertTrue('--silence-seconds "$${GATE_SILENCE_SECONDS}"' in invocation
                             or '--silence-seconds $(call shell-quote,$(parse-silence))' in invocation)
@@ -1373,7 +1356,7 @@ class GateSupervisorTests(unittest.TestCase):
     def test_cleanup_targets_use_advisory_lock(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         guarded = make.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
-        self.assertEqual(len(guarded), 50)
+        self.assertEqual(len(guarded), 49)
         targets = ('build-daemon', 'remote-live-testbin', 'gpui-macos-binary')
         self.assertTrue(set(targets) <= set(guarded))
         self.assertIn('locked-shell --lock "$(GATE_LOCK)"', make)
@@ -1872,10 +1855,7 @@ class GateSupervisorTests(unittest.TestCase):
                 cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            derived = subprocess.run([sys.executable, str(gate_copy), 'lock-path',
-                                      '--engine', 'tcp://fixture.invalid:1234',
-                                      '--docker-host', ''], cwd=root, capture_output=True,
-                                     text=True, check=True)
+            derived = gate_lock_run(gate_copy, root, 'tcp://fixture.invalid:1234')
             derived_lock = Path(derived.stdout.strip())
             derived_evidence = subprocess.run(
                 ['git', 'rev-parse', '--git-path', 'gate.evidence.lock'], cwd=root,

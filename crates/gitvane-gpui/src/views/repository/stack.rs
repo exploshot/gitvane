@@ -6,11 +6,9 @@ use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent};
 use gitvane_core::remote_stacks::RemoteStackGap;
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
-use super::operations::push_note;
 use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
-use crate::jobs::{JobAction, JobOutcome};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -101,22 +99,11 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            StackAction::ReviewImport(index) => {
-                if let Err(refusal) = self.stack.review_import(index) {
-                    self.refuse_management(refusal.line(), cx);
-                }
-            }
             StackAction::ToggleMembership(position) => {
                 if let Err(refusal) = self.stack.toggle_membership(position) {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            StackAction::DismissImport(index) => {
-                if let Err(refusal) = self.stack.dismiss_import(index) {
-                    self.refuse_management(refusal.line(), cx);
-                }
-            }
-            StackAction::DismissHandoff => self.stack.dismiss_handoff(),
             StackAction::CloseImportReview => self.stack.close_import_review(),
             StackAction::Recover(index) => self.run_stack(self.stack.recover_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
@@ -212,74 +199,7 @@ impl RepositoryView {
                 self.reveal_stack_history(index, Some(commit), cx);
             }
         }
-        self.sync_stack_jobs(cx);
         cx.notify();
-    }
-
-    pub(super) fn finish_stack_jobs_on_release(&self, cx: &mut Context<Self>) {
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        cx.on_release(move |view, cx| {
-            for (id, _) in &view.stack_jobs {
-                if let Err(error) =
-                    jobs.update(cx, |jobs, cx| jobs.finish(*id, JobOutcome::Cancelled, cx))
-                {
-                    push_note(&messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn sync_stack_jobs(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.stack.attention();
-        let (kept, ended): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stack_jobs)
-            .into_iter()
-            .partition(|(_, tracked)| wanted.iter().any(|entry| entry.kind == tracked.kind));
-        for (id, _) in ended {
-            self.settle_stack_job(id, JobOutcome::Finished, cx);
-        }
-        self.stack_jobs = kept;
-        for attention in wanted {
-            let tracked =
-                self.stack_jobs.iter().position(|(_, tracked)| tracked.kind == attention.kind);
-            let label = match attention.entry.detail.is_empty() {
-                true => attention.entry.label.clone(),
-                false => [attention.entry.label.as_str(), attention.entry.detail.as_str()]
-                    .join(copy::STACK_DETAIL_SEPARATOR),
-            };
-            let actions: Vec<JobAction> = attention
-                .entry
-                .actions
-                .iter()
-                .map(|&(action, action_label)| {
-                    self.job_action(action_label, cx, move |view, cx| view.stack_action(action, cx))
-                })
-                .collect();
-            match tracked {
-                Some(index) if self.stack_jobs[index].1 == attention => {}
-                Some(index) => {
-                    let id = self.stack_jobs[index].0;
-                    if let Err(error) =
-                        self.jobs.update(cx, |jobs, cx| jobs.revise(id, label, actions, cx))
-                    {
-                        push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
-                    }
-                    self.stack_jobs[index].1 = attention;
-                }
-                None => {
-                    let id = self
-                        .jobs
-                        .update(cx, |jobs, cx| jobs.start_with_actions(label, actions, cx));
-                    self.stack_jobs.push((id, attention));
-                }
-            }
-        }
-    }
-
-    fn settle_stack_job(&self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) {
-        if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
-            push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
-        }
     }
 
     fn step_stack_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -335,7 +255,6 @@ impl RepositoryView {
                         view.report_operation_error(copy::STACK_IMPORT_DETECT_FAILED, &error, cx);
                     }
                 }
-                view.sync_stack_jobs(cx);
             },
         );
     }
@@ -395,7 +314,6 @@ impl RepositoryView {
                             view.load_stack_imports(generation, cx);
                         }
                         view.load_plan(cx);
-                        view.sync_stack_jobs(cx);
                         if view.stack.take_submission_preview_request() {
                             view.run_stack(view.stack.submission_plan(), cx);
                         }
@@ -486,10 +404,15 @@ impl RepositoryView {
         let done_line = plan.done_line();
         let reloads_on_failure =
             matches!(plan, StackPlan::Submit(_) | StackPlan::RecoverSubmission(_));
+        let warning_title = if matches!(plan, StackPlan::AdoptRemote { .. }) {
+            copy::STACK_ADOPT_BIND_WARNING
+        } else {
+            copy::STACK_CREDENTIAL_WARNING
+        };
         let (sink, warnings) = credential_warning_sink();
         let working = self.runtime.run_stack_plan(self.path.clone(), plan, sink);
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
-            view.warn_credentials(drain_warnings(warnings), cx);
+            view.warn_stack(warning_title, drain_warnings(warnings), cx);
             match outcome {
                 Ok(StackOutcome::Previewed(preview)) => {
                     if view.stack.admits(generation) {
@@ -507,7 +430,6 @@ impl RepositoryView {
                     }
                     if view.stack.admits(generation) {
                         view.stack.set_upstream(*check);
-                        view.sync_stack_jobs(cx);
                     }
                 }
                 Ok(StackOutcome::Submitted(receipt)) => {
@@ -534,7 +456,7 @@ impl RepositoryView {
                         None => view.announce(copy::STACK_DONE, cx),
                     }
                     view.stack.forget_imports();
-                    view.stack.note_handoff(imported.record.snapshot.tool);
+                    view.announce(copy::stack_import_handoff(imported.record.snapshot.tool), cx);
                     view.stack.clear_preview();
                     view.reload(cx);
                 }
@@ -594,9 +516,9 @@ impl RepositoryView {
         }
     }
 
-    fn warn_credentials(&mut self, warnings: Vec<String>, cx: &mut Context<Self>) {
+    fn warn_stack(&mut self, title: &'static str, warnings: Vec<String>, cx: &mut Context<Self>) {
         for warning in warnings {
-            self.warn(copy::STACK_CREDENTIAL_WARNING, Some(warning), cx);
+            self.warn(title, Some(warning), cx);
         }
     }
 

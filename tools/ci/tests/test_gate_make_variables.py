@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from gate_lock_probe import gate_lock_run
+
 
 ROOT = Path(__file__).resolve().parents[3]
 GUARDED_GIT_SECONDS = 'GIT_SECONDS = 5'
@@ -327,10 +329,8 @@ class GateMakeVariableTests(unittest.TestCase):
                             expected_docker if expected_engine or docker_variables
                             or 'DOCKER_HOST' in docker_environment else None)
                         self.assertEqual(docker, expected_route_docker)
-                        expected = subprocess.run(
-                            ['python3', 'tools/ci/gate.py', 'lock-path',
-                             '--engine', engine, '--docker-host', docker or ''],
-                            cwd=root, capture_output=True, text=True, check=True)
+                        expected = gate_lock_run(root / 'tools/ci/gate.py', root, engine,
+                                                 docker or '')
                         self.assertEqual(lock, expected.stdout.strip())
                         checked += 1
             self.assertEqual(checked, len(engine_cases) * len(docker_cases))
@@ -488,7 +488,7 @@ endif
 
     def test_command_line_verify_minutes_beat_the_file_and_are_validated(self):
         cases = (
-            ('60', 0, "--verify-minutes='60'"),
+            ('29', 0, "--verify-minutes='29'"),
             ('', 0, "--verify-minutes='30'"),
             ('abc', 2, 'Invalid .env.dagger assignment'),
             ('1.5', 2, 'Invalid .env.dagger assignment'),

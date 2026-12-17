@@ -20,7 +20,9 @@ pub use config::{
     MAX_PROJECT_KEY_BYTES, ValidatedTrackerConnection, validate_issue_id, validate_prefix,
 };
 pub use parser::parse_issue_preview;
-pub use writes::{MAX_COMMENT_BYTES, MAX_WRITE_DESCRIPTION_BYTES, validate_comment};
+pub use writes::{
+    MAX_COMMENT_BYTES, MAX_WRITE_DESCRIPTION_BYTES, parse_state_names, validate_comment,
+};
 
 use crate::contract::auth::ApiToken;
 use crate::issue_retry_after;

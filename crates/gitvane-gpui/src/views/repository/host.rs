@@ -85,7 +85,6 @@ impl RepositoryView {
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
             row_action: Rc::new(|_: &str, _: &mut App| {}),
             stash_drop: Rc::new(|_: StashDropStep, _: &str, _: &mut App| {}),
-            fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             move_section: Rc::new(|_: RefSectionKind, _: RefSectionKind, _: &mut App| {}),
             open_section_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
@@ -95,7 +94,6 @@ impl RepositoryView {
                 on_drop: Rc::new(|_: &str, _: &str, _: Point<Pixels>, _: &mut App| {}),
             },
             toggle_section: Self::bind(&entity, Self::toggle_section),
-            open_section: Self::bind(&entity, Self::open_section),
         };
         let sections: Vec<_> = self.host.section().into_iter().collect();
         let sidebar = repository_sidebar(

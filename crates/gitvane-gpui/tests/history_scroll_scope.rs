@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector};
-use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point, px};
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use tokio::runtime::Runtime;
 
 mod git_fixture;
@@ -44,13 +44,16 @@ fn scrolling_the_history_list_does_not_notify_the_repository_view() {
         support::bounds(window, commit_row_selector(&oldest)).is_none(),
         "the oldest commit is already inside the first window"
     );
-    window.run_until_parked();
+    let list = support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+    window.simulate_mouse_move(list.center(), None, Modifiers::none());
+    for _ in 0..WARMUP_DRAWS {
+        support::redraw(window);
+    }
     let notifications = Rc::new(Cell::new(0usize));
     let counter = Rc::clone(&notifications);
     window.update(|_, cx| {
         cx.observe(&view, move |_, _| counter.set(counter.get() + 1)).detach();
     });
-    let list = support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
     window.simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.0), px(-SCROLL_PIXELS))),

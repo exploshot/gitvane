@@ -7,6 +7,7 @@ pub mod element_ids;
 pub mod flow_backend;
 pub mod instrumentation;
 pub mod jobs;
+pub mod lru;
 pub mod managed;
 pub mod messages;
 pub mod model;

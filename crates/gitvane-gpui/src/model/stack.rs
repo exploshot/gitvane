@@ -75,12 +75,9 @@ pub enum StackAction {
     CheckoutRemote(usize),
     AdoptRemote(usize),
     Import(usize),
-    ReviewImport(usize),
     ToggleMembership(usize),
     CloseImportReview,
     OpenImport,
-    DismissImport(usize),
-    DismissHandoff,
     OpenRename,
     OpenPlan,
     CloseForm,
@@ -274,20 +271,6 @@ impl StackRefusal {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum AttentionKind {
-    Import(ForeignStackTool),
-    Handoff,
-    Upstream(Option<String>),
-    Recovery,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct StackAttention {
-    pub kind: AttentionKind,
-    pub entry: StackEntry,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackEntry {
     pub label: String,
@@ -478,6 +461,7 @@ pub struct StackSections {
     pub restore_points: Vec<StackRestoreRow>,
     pub restore_overflow: Option<String>,
     pub restores_loaded: bool,
+    pub attention: Vec<StackEntry>,
     pub recoveries: Vec<StackEntry>,
     pub show_recoveries: bool,
     pub upstream_matched: StackGrid,
@@ -510,8 +494,6 @@ pub struct StackModel {
     imports: Vec<StackImportOffer>,
     imports_detected: bool,
     import_review: Option<usize>,
-    dismissed_imports: Vec<(ForeignStackTool, String)>,
-    handoff: Option<ForeignStackTool>,
     preview: Option<StackPreview>,
     submission: Option<StackSubmissionPreview>,
     submission_preview_target: Option<String>,
@@ -550,28 +532,13 @@ fn moved_branches(preview: &StackImportPreview) -> Vec<&str> {
         .collect()
 }
 
-fn import_entry_action(index: usize, offer: &StackImportOffer) -> (StackAction, &'static str) {
-    if offer.preview.membership_choices.is_empty() {
-        (StackAction::Import(index), copy::STACK_ACTION_IMPORT)
-    } else {
-        (StackAction::ReviewImport(index), copy::STACK_ACTION_REVIEW_IMPORT)
-    }
-}
-
 fn import_summary_entry(
     offer: &StackImportOffer,
-    reoffered: bool,
     actions: Vec<(StackAction, &'static str)>,
 ) -> StackEntry {
-    let location = offer.preview.snapshot.location.clone();
     StackEntry {
         label: copy::stack_import_heading(offer.tool),
-        detail: match reoffered {
-            true => {
-                [location.as_str(), copy::STACK_REIMPORT_OFFER].join(copy::STACK_DETAIL_SEPARATOR)
-            }
-            false => location,
-        },
+        detail: offer.preview.snapshot.location.clone(),
         actions,
     }
 }
@@ -605,10 +572,6 @@ fn distinct_branches(choices: &[StackMembershipChoice]) -> usize {
     names.sort_unstable();
     names.dedup();
     names.len()
-}
-
-fn notice_entry(label: String, action: (StackAction, &'static str)) -> StackEntry {
-    StackEntry { label, detail: String::new(), actions: vec![action] }
 }
 
 fn candidate_row(
@@ -2228,12 +2191,7 @@ impl StackModel {
     }
 
     fn visible_imports(&self) -> impl Iterator<Item = (usize, &StackImportOffer)> {
-        self.imports.iter().enumerate().filter(|(_, offer)| {
-            let dismissed = self.dismissed_imports.iter().any(|(tool, digest)| {
-                *tool == offer.tool && *digest == offer.preview.snapshot.digest
-            });
-            !dismissed && !self.already_imported(offer)
-        })
+        self.imports.iter().enumerate().filter(|(_, offer)| !self.already_imported(offer))
     }
 
     fn already_imported(&self, offer: &StackImportOffer) -> bool {
@@ -2249,74 +2207,28 @@ impl StackModel {
         })
     }
 
-    fn reoffered(&self, offer: &StackImportOffer) -> bool {
-        self.dismissed_imports.iter().any(|(tool, _)| *tool == offer.tool)
-    }
-
-    pub fn attention(&self) -> Vec<StackAttention> {
+    pub fn attention(&self) -> Vec<StackEntry> {
         let Some(data) = &self.data else {
             return Vec::new();
         };
-        let upstream = self.upstream.as_ref().map(|check| StackAttention {
-            kind: AttentionKind::Upstream(
-                check
-                    .banner
-                    .as_ref()
-                    .map(|banner| banner.plan.stack_id.clone())
-                    .or_else(|| self.selected_id()),
-            ),
-            entry: upstream_entry(check, &data.listing.stacks, self.upstream_review),
-        });
+        let upstream = self
+            .upstream
+            .as_ref()
+            .map(|check| upstream_entry(check, &data.listing.stacks, self.upstream_review));
         let count = data.operations.len() + data.recoverable_operations.len();
-        let recovery = (count > 0).then(|| StackAttention {
-            kind: AttentionKind::Recovery,
-            entry: StackEntry {
-                label: copy::stack_recovery_count(count),
-                detail: String::new(),
-                actions: vec![(
-                    StackAction::ToggleRecoveries,
-                    if self.show_recoveries {
-                        copy::STACK_RECOVERY_HIDE
-                    } else {
-                        copy::STACK_RECOVERY_REVIEW
-                    },
-                )],
-            },
-        });
-        self.import_entries().into_iter().chain(upstream).chain(recovery).collect()
-    }
-
-    fn import_entries(&self) -> Vec<StackAttention> {
-        let offers: Vec<StackAttention> = self
-            .visible_imports()
-            .map(|(index, offer)| StackAttention {
-                kind: AttentionKind::Import(offer.tool),
-                entry: match offer.preview.stacks.is_empty() {
-                    true => notice_entry(
-                        copy::stack_nothing_importable(offer.tool),
-                        (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
-                    ),
-                    false => import_summary_entry(
-                        offer,
-                        self.reoffered(offer),
-                        vec![
-                            import_entry_action(index, offer),
-                            (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
-                        ],
-                    ),
+        let recovery = (count > 0).then(|| StackEntry {
+            label: copy::stack_recovery_count(count),
+            detail: String::new(),
+            actions: vec![(
+                StackAction::ToggleRecoveries,
+                if self.show_recoveries {
+                    copy::STACK_RECOVERY_HIDE
+                } else {
+                    copy::STACK_RECOVERY_REVIEW
                 },
-            })
-            .collect();
-        match (offers.is_empty(), self.handoff) {
-            (true, Some(tool)) => vec![StackAttention {
-                kind: AttentionKind::Handoff,
-                entry: notice_entry(
-                    copy::stack_import_handoff(tool),
-                    (StackAction::DismissHandoff, copy::STACK_ACTION_DISMISS),
-                ),
-            }],
-            _ => offers,
-        }
+            )],
+        });
+        upstream.into_iter().chain(recovery).collect()
     }
 
     fn import_review_entries(&self) -> Vec<StackEntry> {
@@ -2358,7 +2270,6 @@ impl StackModel {
         });
         let submit = import_summary_entry(
             offer,
-            self.reoffered(offer),
             vec![
                 (StackAction::Import(index), copy::STACK_ACTION_IMPORT),
                 (StackAction::CloseImportReview, copy::STACK_ACTION_DISMISS_IMPORT),
@@ -2371,24 +2282,6 @@ impl StackModel {
             .chain(hints)
             .chain([submit])
             .collect()
-    }
-
-    pub fn dismiss_import(&mut self, index: usize) -> Result<(), StackRefusal> {
-        let offer = self.imports.get(index).ok_or(StackRefusal::UnknownRow)?;
-        self.dismissed_imports.retain(|(tool, _)| *tool != offer.tool);
-        self.dismissed_imports.push((offer.tool, offer.preview.snapshot.digest.clone()));
-        if self.import_review == Some(index) {
-            self.import_review = None;
-        }
-        Ok(())
-    }
-
-    pub fn dismiss_handoff(&mut self) {
-        self.handoff = None;
-    }
-
-    pub fn note_handoff(&mut self, tool: ForeignStackTool) {
-        self.handoff = Some(tool);
     }
 
     fn empty_state(&self, data: &StackPanelData) -> StackEmpty {
@@ -2404,7 +2297,7 @@ impl StackModel {
                 (false, true) => copy::STACK_EMPTY_IMPORTABLE_REASON,
                 (false, false) => copy::STACK_EMPTY_REASON,
             },
-            can_import: !importable,
+            can_import: importable,
         }
     }
 
@@ -2705,6 +2598,7 @@ impl StackModel {
                 .collect(),
             restore_overflow: self.restore_overflow(data),
             restores_loaded: self.restores_loaded,
+            attention: self.attention(),
             recoveries: if self.show_recoveries { recovery_entries(data) } else { Vec::new() },
             show_recoveries: self.show_recoveries,
             ..StackSections::default()

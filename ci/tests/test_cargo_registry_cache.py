@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'ci/src/index.ts'
 PUBLIC_ENTRY_FLOOR = 40
-REGISTRY_ENTRY_FLOOR = 40
+REGISTRY_ENTRY_FLOOR = 39
 INLINE_REGISTRY_ENTRIES = ('gpuiMacosBundle', 'licenseNotices', 'gpuiLinuxReleaseBinary')
 ENTRY_DELEGATES = {'gpuiLinuxDeb': 'gpuiLinuxReleaseBinary'}
 PRIVATE_BODY_FLOOR = 30
@@ -269,7 +269,7 @@ class CargoRegistryCache(unittest.TestCase):
                 else:
                     self.assertEqual(len(calls), 1, name)
                     if name == 'verify':
-                        parameters = [*parameters[:-3], 'lane', 'timeoutMs']
+                        parameters = [*parameters[:-4], 'lane', 'timeoutMs', 'changedPaths']
                     self.assertEqual([value.strip() for value in calls[0].split(',')], parameters, name)
         self.assertEqual(methods['cargoLock'].count('this.fetchCargoRegistry('), 0)
         self.assertIn('return this.cargoLockBody(source)', methods['cargoLock'])

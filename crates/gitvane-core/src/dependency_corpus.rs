@@ -27,6 +27,7 @@ const OPERATION: &str = "dependency insights";
 const SECONDS_PER_HOUR: u64 = 3_600;
 const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
     Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
+const ADVISORY_IDLE_RECHECK_INTERVAL: Duration = Duration::from_secs(60);
 const SCHEDULER_GENERATION_STEP: u32 = 1;
 const SCHEDULER_STATUS_LOCK: &str = "advisory scheduler status lock is poisoned";
 const SCHEDULER_GENERATION_EXHAUSTED: &str = "advisory scheduler generation is exhausted";
@@ -196,9 +197,14 @@ pub async fn run_scheduler_with<F, Fut, E, P>(
         if *stop.borrow() {
             return;
         }
+        let wait = if matches!(result, Ok(None)) {
+            ADVISORY_IDLE_RECHECK_INTERVAL
+        } else {
+            ADVISORY_SYNC_CHECK_INTERVAL
+        };
         publish(result);
         tokio::select! {
-            _ = tokio::time::sleep(ADVISORY_SYNC_CHECK_INTERVAL) => {}
+            _ = tokio::time::sleep(wait) => {}
             changed = stop.changed() => {
                 if changed.is_err() || *stop.borrow() {
                     return;

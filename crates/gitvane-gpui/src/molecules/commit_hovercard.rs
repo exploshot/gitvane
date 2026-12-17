@@ -16,7 +16,7 @@ use crate::element_ids::{
 use crate::model::{CommitCardView, issue_ranges};
 use crate::molecules::{
     HashAction, IssueHover, IssueOpen, copy_button, hash_copy_button, hovercard_frame,
-    hovercard_header,
+    hovercard_header, issue_click,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -98,7 +98,9 @@ pub fn issue_pill(
                     .debug_selector(|| COMMIT_CARD_ISSUE_SELECTOR.to_owned())
                     .child(badge(key, BadgeTone::Accent)),
                 COMMIT_CARD_ISSUE_OPEN_ID,
-                press(move |_, window, cx| open(&opened, window.mouse_position(), cx)),
+                press(move |_, window, cx| {
+                    open(&opened, issue_click(window, cx), window.mouse_position(), cx)
+                }),
             )
             .on_hover(move |entered, window, cx| {
                 hover(&hovered_key, *entered, window.mouse_position(), cx)

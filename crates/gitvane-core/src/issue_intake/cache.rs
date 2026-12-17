@@ -75,7 +75,7 @@ pub async fn cached_provider_issue_page(
     mut cursor: Option<String>,
     state: ProviderIssueState,
 ) -> Result<Option<(ProviderRepository, ProviderIssuePage, ProviderKind)>> {
-    let Some(cached) = cached_repository(environment, path).await? else { return Ok(None) };
+    let Some(cached) = cached_repository(environment, &path.into()).await? else { return Ok(None) };
     let mut pages = HashSet::new();
     let mut seen = HashSet::new();
     let mut items = Vec::new();
@@ -125,7 +125,8 @@ impl IssueIntake {
             ));
         }
         if let Some(environment) = environment
-            && let Some(cached) = cached_repository(environment, PathBuf::from(repository)).await?
+            && let Some(cached) =
+                cached_repository(environment, &PathBuf::from(repository).into()).await?
         {
             scopes.push((
                 cached.repository.connection_id,

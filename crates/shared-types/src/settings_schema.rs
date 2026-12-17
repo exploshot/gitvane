@@ -293,6 +293,7 @@ const CLI_OPTIONS: &[SettingChoice] = &[Codex, ClaudeCode];
 pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::RestoreSessionOnLaunch, General, Toggle),
     SettingDescriptor::global(SettingId::FeedbackEmail, General, Text),
+    SettingDescriptor::global(SettingId::FeedbackIdentified, General, Toggle),
     SettingDescriptor::global(SettingId::Density, Appearance, choice(&[Compact, Comfortable, Spacious])),
     SettingDescriptor::global(SettingId::Theme, Appearance, choice(&[System, Light, Dark])),
     SettingDescriptor::global(SettingId::Accent, Appearance, choice(&[Violet, Blue, Teal, Rose, Amber])),
@@ -301,6 +302,11 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::ContentWidth, Appearance, choice(&[Fluid, Readable])),
     SettingDescriptor::global(SettingId::GraphHoverLineage, Appearance, choice(&[Ancestors, Descendants, Both, Off])),
     SettingDescriptor::global(SettingId::DiffLayout, Review, choice(&[Unified, Split])),
+    SettingDescriptor::global(
+        SettingId::AfterReviewSubmit,
+        Review,
+        choice(&[OpenNextReview, CloseReview, KeepReviewOpen]),
+    ),
     SettingDescriptor::global(SettingId::ReviewOrder, Review, ReviewOrder),
     SettingDescriptor::global(SettingId::DependencyNetworkMode, Dependencies, choice(&[Offline, Online])),
     SettingDescriptor::global(SettingId::EnabledEcosystems, Dependencies, Ecosystems),

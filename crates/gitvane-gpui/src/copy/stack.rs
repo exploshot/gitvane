@@ -10,8 +10,6 @@ pub const STACK_EMPTY_CANDIDATES_REASON: &str =
 pub const STACK_EMPTY_IMPORTABLE_REASON: &str =
     "An importable stack was detected. Review its metadata or create a native stack.";
 pub const STACK_ACTION_DISMISS_IMPORT: &str = "Not now";
-pub const STACK_REIMPORT_OFFER: &str =
-    "The foreign stack changed. Review the updated import preview.";
 pub const STACK_IMPORT_HANDOFF_BANNER: &str = "Import keeps the recorded branch relationships. GitVane manages the stack after import; foreign tool metadata stays unchanged.";
 pub const STACK_IMPORT_FROZEN_EXPLANATION: &str =
     "Import keeps the source tool’s Frozen label and leaves these branch refs unchanged.";
@@ -64,6 +62,7 @@ pub const STACK_ACTION_RECOVER: &str = "Recover submission";
 pub const JOB_RECOVERING_SUBMISSION: &str = "Recovering submission";
 pub const STACK_RECOVER_FAILED: &str = "Could not recover the submission";
 pub const STACK_RECOVERED: &str = "Submission recovered";
+pub const STACK_ADOPT_BIND_WARNING: &str = "Stack adopted, pull requests not linked";
 pub const STACK_CREDENTIAL_WARNING: &str = "Credential warning during stack submission";
 pub const STACK_CONFIRM_IMPORT_TITLE: &str = "Import these stacks?";
 pub const STACK_CONFIRM_IMPORT_WARNING: &str = "Branches moved into an imported stack leave their existing stack, and a stack left empty is removed.";
@@ -130,8 +129,8 @@ pub const STACK_FORM_SAVE_NAME: &str = "Save name";
 pub const STACK_ACTION_HISTORY: &str = "Show in graph";
 pub const STACK_ACTION_SHOW_COMMITS: &str = "Commits";
 pub const STACK_ACTION_HIDE_COMMITS: &str = "Hide commits";
+pub const STACK_ATTENTION_TITLE: &str = "Needs attention";
 pub const STACK_IMPORT_REVIEW: &str = "Import preview";
-pub const STACK_ACTION_REVIEW_IMPORT: &str = "Review import";
 pub const STACK_ACTION_KEEP_EXISTING: &str = "Keep in existing stack";
 pub const STACK_ACTION_KEEP_IMPORTED: &str = "Move to imported stack";
 pub const STACK_MEMBERSHIP_EXISTING: &str = "Stays in its existing stack";
@@ -425,10 +424,6 @@ pub fn stack_import_unsupported(tool: shared_types::ForeignStackTool, found: &st
 
 pub fn stack_import_heading(tool: shared_types::ForeignStackTool) -> String {
     format!("Import your {} stack", stack_tool_name(tool))
-}
-
-pub fn stack_nothing_importable(tool: shared_types::ForeignStackTool) -> String {
-    format!("A {} stack was found, but nothing in it can be imported.", stack_tool_name(tool))
 }
 
 pub fn stack_import_handoff(tool: shared_types::ForeignStackTool) -> String {

@@ -202,7 +202,7 @@ fn exercise_jira_action(
     let request = request.recv_timeout(STUB_TIMEOUT).expect("failure stub request");
     assert!(request.starts_with(&format!("{method} {path} HTTP/1.1")), "{request}");
     assert_eq!(failed["status"], "failure", "{failed}");
-    assert_eq!(failed["code"], "provider");
+    assert_eq!(failed["code"], "provider_response");
 }
 
 #[test]

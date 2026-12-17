@@ -9,13 +9,14 @@ use gpui::{
 
 use super::{RepositoryState, RepositoryView};
 use crate::model::{DetailModel, SplitLayout};
+use crate::molecules::IssueClick;
 use crate::organisms::{CommitDetail, DetailActions, DetailIntent, commit_detail, inspector_panel};
 
 pub(super) enum HistoryDetailEvent {
     File(usize),
     FileContext(usize, Point<Pixels>),
     Intent(DetailIntent),
-    IssueOpen(String, Point<Pixels>),
+    IssueOpen(String, IssueClick, Point<Pixels>),
     IssueHover(String, bool, Point<Pixels>),
     Key(KeyDownEvent),
 }
@@ -56,8 +57,8 @@ impl Render for HistoryDetail {
                 HistoryDetailEvent::FileContext(index, position)),
             on_intent: forward!(entity; (intent: DetailIntent) =>
                 HistoryDetailEvent::Intent(intent)),
-            on_issue: forward!(entity; (key: &str, position: Point<Pixels>) =>
-                HistoryDetailEvent::IssueOpen(key.to_owned(), position)),
+            on_issue: forward!(entity; (key: &str, click: IssueClick, position: Point<Pixels>) =>
+                HistoryDetailEvent::IssueOpen(key.to_owned(), click, position)),
             on_issue_hover: forward!(entity;
                 (key: &str, entered: bool, position: Point<Pixels>) =>
                 HistoryDetailEvent::IssueHover(key.to_owned(), entered, position)),
@@ -120,8 +121,8 @@ impl RepositoryView {
                 self.open_file_menu(*index, *position, cx)
             }
             HistoryDetailEvent::Intent(intent) => self.detail_intent(intent.clone(), cx),
-            HistoryDetailEvent::IssueOpen(key, position) => {
-                self.open_issue_card(key, *position, cx)
+            HistoryDetailEvent::IssueOpen(key, click, position) => {
+                self.open_issue(key, *click, *position, cx)
             }
             HistoryDetailEvent::IssueHover(key, entered, position) => {
                 self.hover_pill_card(key, *entered, *position, cx)

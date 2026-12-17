@@ -9,11 +9,11 @@ use gitvane_core::issue_intake::{
 };
 use shared_errors::Result;
 use shared_types::provider::{
-    ProviderIssue, ProviderIssuePage, ProviderIssueState, ProviderKind, ProviderRepository,
-    ProviderRequestState,
+    ProviderIssue, ProviderIssuePage, ProviderIssueState, ProviderIssueTransition, ProviderKind,
+    ProviderRepository, ProviderRequestState,
 };
 use shared_types::{
-    BranchCreateRequest, JiraTransition, TrackerAssignee, TrackerConnection, TrackerField,
+    BranchCreateRequest, IssueTransition, TrackerAssignee, TrackerConnection, TrackerField,
     TrackerIssueListFailure, TrackerIssuePreview, TrackerProject, TrackerProjectLookupFailure,
     TrackerSource, TrackerStateCategory,
 };
@@ -175,6 +175,9 @@ pub enum IssuesAction {
     LoadTransitions,
     ChooseTransition(usize),
     ApplyTransition,
+    OpenStatusMenu(usize),
+    PickStatus(usize),
+    CloseStatusMenu,
     PostComment,
     LinkPullRequest,
 }
@@ -185,6 +188,7 @@ impl IssuesAction {
             self,
             Self::LoadTransitions
                 | Self::ApplyTransition
+                | Self::OpenStatusMenu(_)
                 | Self::PostComment
                 | Self::LinkPullRequest
         )
@@ -299,6 +303,7 @@ struct ProviderEntry {
     preview: TrackerIssuePreview,
     number: u64,
     origin: IssueOrigin,
+    kind: ProviderKind,
 }
 
 #[derive(Debug)]
@@ -314,6 +319,14 @@ enum ProviderListing {
     Unloaded,
     Unlinked,
     Linked(ProviderIssues),
+}
+
+fn provider_transition_label(transition: ProviderIssueTransition) -> &'static str {
+    match transition {
+        ProviderIssueTransition::Reopen => copy::ISSUE_TRANSITION_OPEN,
+        ProviderIssueTransition::Close => copy::ISSUE_TRANSITION_CLOSED,
+        ProviderIssueTransition::CloseNotPlanned => copy::ISSUE_TRANSITION_NOT_PLANNED,
+    }
 }
 
 fn assignee(login: &str) -> TrackerAssignee {
@@ -333,8 +346,11 @@ impl ProviderEntry {
                 icon: None,
             },
             issue_type: None,
-            state: open
-                .then(|| TrackerField { name: copy::ISSUES_FILTER_OPEN.to_owned(), color: None }),
+            state: Some(TrackerField {
+                name: if open { copy::ISSUES_FILTER_OPEN } else { copy::ISSUES_FILTER_CLOSED }
+                    .to_owned(),
+                color: None,
+            }),
             state_category: if open {
                 TrackerStateCategory::Open
             } else {
@@ -357,12 +373,23 @@ impl ProviderEntry {
             latest_comment: None,
             details: issue.details.clone(),
         };
-        Self { preview, number: issue.number, origin: issue.source.into() }
+        Self { preview, number: issue.number, origin: issue.source.into(), kind: issue.source }
     }
+}
+
+const REQUEST_PAGE_CAP: usize = 10;
+
+pub enum RequestOutcome {
+    Waiting,
+    Paging,
+    Select(usize),
+    Missing(String),
 }
 
 #[derive(Debug, Default)]
 pub struct IssuesModel {
+    requested: Option<String>,
+    requested_pages: usize,
     marks: BTreeMap<(String, String), i64>,
     marks_generation: u64,
     pub hide_reviewed: bool,
@@ -391,8 +418,9 @@ pub struct IssuesModel {
     provider_origin: Option<IssueOrigin>,
     cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
-    transitions: Vec<JiraTransition>,
+    transitions: Vec<IssueTransition>,
     transition_choice: usize,
+    status_menu: bool,
     comment: String,
     pull_request_url: String,
     pull_request_title: String,
@@ -712,6 +740,20 @@ impl IssuesModel {
 
     fn is_mentioned(&self, issue: &TrackerIssuePreview) -> bool {
         self.branches.iter().any(|branch| mentions_issue(branch, &issue.issue_id))
+    }
+
+    pub fn provider_transitions(&self, index: usize) -> Option<Vec<IssueTransition>> {
+        let issue = *self.visible().get(index)?;
+        let kind = self.provider_entry(issue)?.kind;
+        Some(
+            ProviderIssueTransition::offered(kind)
+                .iter()
+                .map(|transition| IssueTransition {
+                    id: transition.id().to_owned(),
+                    name: provider_transition_label(*transition).to_owned(),
+                })
+                .collect(),
+        )
     }
 
     pub fn provider_target(&self, index: usize) -> Option<(ProviderRepository, u64)> {
@@ -1082,6 +1124,40 @@ impl IssuesModel {
         )
     }
 
+    pub fn request(&mut self, key: &str) {
+        self.requested = Some(key.to_owned());
+        self.requested_pages = 0;
+    }
+
+    pub fn clear_request(&mut self) -> Option<String> {
+        self.requested.take()
+    }
+
+    pub fn settle_request(&mut self) -> Option<RequestOutcome> {
+        let key = self.requested.clone()?;
+        let named = |issue: &TrackerIssuePreview| {
+            issue.issue_id.trim_start_matches('#').eq_ignore_ascii_case(key.trim_start_matches('#'))
+        };
+        let mut shown = self.visible().iter().position(|issue| named(issue));
+        if shown.is_none() && self.origins().any(|(issue, _)| named(issue)) {
+            self.set_draft(String::new());
+            self.hide_reviewed = false;
+            self.set_source(None);
+            shown = self.visible().iter().position(|issue| named(issue));
+        }
+        if shown.is_none() {
+            if self.tracker_paging.busy || self.provider_pending() {
+                return Some(RequestOutcome::Waiting);
+            }
+            if self.requested_pages < REQUEST_PAGE_CAP {
+                self.requested_pages += 1;
+                return Some(RequestOutcome::Paging);
+            }
+        }
+        self.requested = None;
+        Some(shown.map_or(RequestOutcome::Missing(key), RequestOutcome::Select))
+    }
+
     pub fn target(&self, index: usize) -> Option<IssueTarget> {
         self.visible().get(index).map(|issue| IssueTarget {
             connection_id: issue.connection_id.clone(),
@@ -1141,8 +1217,7 @@ impl IssuesModel {
             };
         }
         self.selected = target;
-        self.transitions.clear();
-        self.transition_choice = 0;
+        self.clear_transitions();
         self.comment.clear();
         self.clear_pull_request();
         self.describe()
@@ -1150,6 +1225,7 @@ impl IssuesModel {
 
     pub fn deselect(&mut self) {
         self.selected = None;
+        self.status_menu = false;
         self.describe();
     }
 
@@ -1236,11 +1312,11 @@ impl IssuesModel {
         }
     }
 
-    pub fn transitions(&self) -> &[JiraTransition] {
+    pub fn transitions(&self) -> &[IssueTransition] {
         &self.transitions
     }
 
-    pub fn set_transitions(&mut self, target: &IssueTarget, transitions: Vec<JiraTransition>) {
+    pub fn set_transitions(&mut self, target: &IssueTarget, transitions: Vec<IssueTransition>) {
         if self.selected.as_ref() == Some(target) {
             self.transitions = transitions;
             self.transition_choice = 0;
@@ -1297,6 +1373,15 @@ impl IssuesModel {
     pub fn clear_transitions(&mut self) {
         self.transitions.clear();
         self.transition_choice = 0;
+        self.status_menu = false;
+    }
+
+    pub fn status_menu_open(&self) -> bool {
+        self.status_menu
+    }
+
+    pub fn set_status_menu(&mut self, open: bool) {
+        self.status_menu = open;
     }
 
     pub fn comment_body(&self) -> Option<String> {

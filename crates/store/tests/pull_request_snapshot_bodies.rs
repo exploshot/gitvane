@@ -161,6 +161,7 @@ async fn stored_total_tracks_writes_overwrites_deletes_and_replacements() {
     let directory = scratch();
     let store = open_store(directory.path());
     store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    commit_comments(&store, Vec::new(), Vec::new(), false).await;
     let empty = store.pull_request_snapshot_body_bytes(key()).await.expect("bytes");
     let first = comment_with_body("c1", "short");
     let second = comment_with_body("c2", "short");

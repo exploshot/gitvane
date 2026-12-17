@@ -29,7 +29,7 @@ use crate::model::ReviewVerdict;
 use crate::model::TooltipCard;
 use crate::model::link_references;
 use crate::model::person_picture::login_picture;
-use crate::model::pr_list_query::{PrListSort, RowFacts, has_reviewed};
+use crate::model::pr_list_query::{PrListSort, ReviewBucket, RowFacts, has_reviewed};
 use crate::model::repository_pull_requests::{PullRequestStateFilter, count_text};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
@@ -371,7 +371,6 @@ pub enum PullRequestBarAction {
     PickReviewer(String),
     DismissReviewerSuggestions,
     RemoveReviewer(String),
-    SetVerdictMenu(bool),
     OpenVerdict(ReviewVerdict),
     TypeVerdictBody(String),
     SubmitVerdict,
@@ -442,6 +441,7 @@ pub struct ViewerSignals {
     pub team_review_requested: bool,
     pub authored: bool,
     pub reviewed: bool,
+    pub approved: bool,
     pub assigned: bool,
     pub stacked_on: bool,
 }
@@ -477,6 +477,11 @@ impl ViewerSignals {
                 reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
                     && is_viewer(&reviewer.login)
                     && has_reviewed(reviewer.state)
+            }),
+            approved: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
+                reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+                    && is_viewer(&reviewer.login)
+                    && reviewer.state == Some(PullRequestReviewerDisplayState::Approved)
             }),
             assigned: pull_request
                 .display
@@ -641,6 +646,24 @@ pub enum PullRequestCardState {
     Hidden,
     Unavailable,
     Ready(PullRequestCardView),
+}
+
+impl PullRequestRowView {
+    pub fn apply_review_verdict(&mut self, verdict: ReviewVerdict) {
+        let Some(decision) = verdict.decision() else {
+            return;
+        };
+        let confirmed = decision_pill(decision);
+        match self.detail.decision.replace(confirmed.clone()) {
+            Some(previous) => {
+                if let Some(pill) = self.pills.iter_mut().find(|pill| **pill == previous) {
+                    *pill = confirmed;
+                }
+            }
+            None => self.pills.insert(0, confirmed),
+        }
+        self.facts.review = ReviewBucket::of(Some(decision), &[]);
+    }
 }
 
 pub(super) fn decision_pill(decision: PrReviewDecision) -> PillView {

@@ -34,6 +34,8 @@ const CREDENTIAL: &str = "keychain:gitlab.com/1";
 const TOKEN: &str = "fixture-token-never-live";
 const ETAG: &str = "\"discussions-v1\"";
 const ETAG_HEADER: &str = "etag";
+const DATE_HEADER: &str = "date";
+const SERVER_DATE: &str = "Tue, 15 Dec 2026 12:00:00 GMT";
 const NUMBER: u64 = 7;
 const EXPECTED_UPSERTS: usize = 1;
 
@@ -74,6 +76,10 @@ fn discussions_reply() -> TransportResult {
     headers.append(
         HeaderName::from_bytes(ETAG_HEADER.as_bytes()).unwrap(),
         HeaderValue::from_str(ETAG).unwrap(),
+    );
+    headers.append(
+        HeaderName::from_bytes(DATE_HEADER.as_bytes()).unwrap(),
+        HeaderValue::from_str(SERVER_DATE).unwrap(),
     );
     Ok(HttpResponse { status: StatusCode::OK, headers, body: serde_json::to_vec(&body).unwrap() })
 }

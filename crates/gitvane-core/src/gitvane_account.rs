@@ -2,8 +2,8 @@ use std::env::VarError;
 use std::sync::Arc;
 
 use providers::gitvane_account::{
-    ACCOUNT_RELAY_URL_ENV, BUILD_ACCOUNT_RELAY_URL, DeviceCredential, OsGitVaneAccountStore,
-    RelayClient, RelayOrigin, RelayPoll, StoredAccount,
+    ACCOUNT_RELAY_URL_ENV, DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
+    RelayPoll, StoredAccount,
 };
 use providers::oauth::secret::OAuthSecret;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
@@ -38,7 +38,7 @@ pub struct GitVaneAccountRelay {
 }
 
 impl GitVaneAccountRelay {
-    pub fn from_environment() -> Result<Self> {
+    pub fn from_environment(baked: Option<&'static str>) -> Result<Self> {
         let runtime = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
             Ok(raw) => Some(raw),
             Err(VarError::NotPresent) => None,
@@ -46,7 +46,7 @@ impl GitVaneAccountRelay {
                 return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
             }
         };
-        let Some(raw) = resolve_account_relay_url(runtime, BUILD_ACCOUNT_RELAY_URL) else {
+        let Some(raw) = resolve_account_relay_url(runtime, baked) else {
             return Ok(Self { configured: None });
         };
         let origin = RelayOrigin::parse(&raw)?;
@@ -65,8 +65,8 @@ impl GitVaneAccountRelay {
     }
 }
 
-pub fn account_service() -> Result<GitVaneAccountService> {
-    Ok(GitVaneAccountService::new(Arc::new(GitVaneAccountRelay::from_environment()?)))
+pub fn account_service(baked: Option<&'static str>) -> Result<GitVaneAccountService> {
+    Ok(GitVaneAccountService::new(Arc::new(GitVaneAccountRelay::from_environment(baked)?)))
 }
 
 fn account_status(

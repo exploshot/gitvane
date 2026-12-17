@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import fnmatch
 import json
 import os
 import subprocess
@@ -11,9 +12,12 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import declared_inputs
+
 RESULT_FIELDS = ('run', 'failures', 'errors', 'skipped', 'unexpected_successes')
 CLASS_FIXTURES = ('setUpClass', 'tearDownClass')
 MODULE_FIXTURES = ('setUpModule', 'tearDownModule')
+RUN_ALL_PATHS = ('tools/ci/parallel_unittest.py', 'tools/ci/declared_inputs.py', 'ci/src/index.ts')
 
 
 def flatten(suite):
@@ -34,11 +38,45 @@ def unit_key(test):
     return test.id()
 
 
-def plan(start, pattern):
+def module_path(module):
+    return Path(sys.modules[module].__file__).resolve().relative_to(Path.cwd()).as_posix()
+
+
+def module_inputs(module):
+    path = Path(sys.modules[module].__file__).resolve()
+    try:
+        return declared_inputs.inputs(Path.cwd(), path, getattr(sys.modules[module], 'INPUTS', ()))
+    except (OSError, SyntaxError, TypeError, ValueError):
+        return set()
+
+
+def select(tests, start, changed):
+    helpers = {path.relative_to(Path.cwd()).as_posix()
+               for path in Path(start).resolve().glob('*.py') if not path.name.startswith('test_')}
+    if not changed or changed & (helpers | set(RUN_ALL_PATHS)):
+        return tests
+    try:
+        paths = {module: module_path(module) for module in {type(test).__module__ for test in tests}}
+    except ValueError:
+        return tests
+    inputs = {module: module_inputs(module) for module in paths}
+
+    def matches(module, path):
+        return path == paths[module] or any(fnmatch.fnmatchcase(path, glob) for glob in inputs[module])
+
+    if any(not (Path.cwd() / path).exists() or not any(matches(module, path) for module in paths)
+           for path in changed):
+        return tests
+    selected = {module for module in paths if not inputs[module] or any(matches(module, path) for path in changed)}
+    return [test for test in tests if type(test).__module__ in selected]
+
+
+def plan(start, pattern, changed):
     loader = unittest.TestLoader()
     tests = list(flatten(loader.discover(start, pattern=pattern)))
     if loader.errors:
         raise SystemExit('\n'.join(['parallel unittest: discovery failed', *loader.errors]))
+    tests = select(tests, start, changed)
     if not tests:
         raise SystemExit(f'parallel unittest: no tests discovered under {start}')
     units = defaultdict(list)
@@ -60,9 +98,9 @@ def run_unit(start, names):
     return names, completed, elapsed, result
 
 
-def run(start, pattern, jobs):
+def run(start, pattern, jobs, fail_on_skip, changed):
     started = time.monotonic()
-    discovered, units = plan(start, pattern)
+    discovered, units = plan(start, pattern, changed)
     totals = dict.fromkeys(RESULT_FIELDS, 0)
     module_elapsed = defaultdict(float)
     failed = []
@@ -83,6 +121,8 @@ def run(start, pattern, jobs):
     print(f'Ran {totals["run"]} tests in {time.monotonic() - started:.3f}s')
     if totals['run'] != discovered:
         failed.append(f'ran {totals["run"]} of {discovered} discovered tests')
+    if fail_on_skip and totals['skipped']:
+        failed.append(f'{totals["skipped"]} skipped tests')
     if failed:
         print('FAILED: ' + ', '.join(failed))
         return 1
@@ -108,15 +148,19 @@ def main():
     discover.add_argument('--start', required=True)
     discover.add_argument('--pattern', default='test*.py')
     discover.add_argument('--jobs', type=int, required=True)
+    discover.add_argument('--fail-on-skip', action='store_true')
+    discover.add_argument('--changed-paths')
     unit = commands.add_parser('unit')
     unit.add_argument('--start', required=True)
     unit.add_argument('--summary', required=True)
     unit.add_argument('names', nargs='+')
     arguments = parser.parse_args()
+    sys.path.insert(0, os.getcwd())
     if arguments.command == 'run':
         if arguments.jobs < 1:
             raise SystemExit('parallel unittest: --jobs must be positive')
-        return run(arguments.start, arguments.pattern, arguments.jobs)
+        changed = set(Path(arguments.changed_paths).read_text().split()) if arguments.changed_paths else set()
+        return run(arguments.start, arguments.pattern, arguments.jobs, arguments.fail_on_skip, changed)
     return run_names(arguments.start, arguments.summary, arguments.names)
 
 

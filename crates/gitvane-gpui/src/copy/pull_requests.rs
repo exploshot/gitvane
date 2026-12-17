@@ -30,6 +30,7 @@ pub const PR_HIDDEN_COUNT_GROUP: &str = "pull-request-hidden-count";
 pub const PR_HIDDEN_COUNT_FAILED: &str = "Could not count pull requests hidden by the filter";
 pub const PR_NOTICE_GROUP: &str = "pull-request-notice";
 pub const PR_CI_GROUP: &str = "pull-request-ci";
+pub const PR_CONVERSATION_GROUP: &str = "pull-request-conversation";
 pub const PR_LOAD_GROUP: &str = "pull-request-load";
 pub const JOB_SYNCING_PULL_REQUESTS: &str = "Syncing pull requests";
 pub const JOB_RESTORING_PROVIDER_ACCOUNTS: &str = "Restoring provider accounts";
@@ -99,6 +100,7 @@ pub const SAVED_NEW_VIEW: &str = "New view";
 pub const SAVED_APPLY: &str = "Apply";
 pub const SAVED_EDIT: &str = "Edit";
 pub const SAVED_DELETE: &str = "Delete";
+pub const SAVED_MORE_ACTIONS: &str = "More actions";
 pub const SAVED_SAVE: &str = "Save";
 pub const SAVED_PREVIEW: &str = "Preview matches";
 pub const SAVED_NAME_LABEL: &str = "Name";
@@ -123,7 +125,24 @@ pub const SAVED_FIELD_HEAD: &str = "Head commit";
 pub const SAVED_FIELD_CI: &str = "CI status";
 pub const SAVED_FIELD_CONFLICT: &str = "Has conflict";
 pub const SAVED_FIELD_STACKED: &str = "Is stacked";
+pub const SAVED_FIELD_DRAFT: &str = "Is draft";
 pub const SAVED_FIELD_STACKED_ON_MINE: &str = "Stacked on my branches";
+pub const SAVED_FIELD_REVIEWED_BY: &str = "Reviewed by";
+pub const SAVED_FIELD_APPROVED_BY: &str = "Approved by";
+pub const SAVED_FIELD_INVOLVES: &str = "Involves";
+pub const SAVED_FIELD_BASE: &str = "Base branch";
+pub const SAVED_FIELD_HEAD_BRANCH: &str = "Head branch";
+pub const SAVED_FIELD_REVIEW: &str = "Review status";
+pub const SAVED_FIELD_HAS_ASSIGNEE: &str = "Has assignee";
+pub const SAVED_FIELD_HAS_LABEL: &str = "Has label";
+pub const SAVED_FIELD_CREATED: &str = "Created";
+pub const SAVED_FIELD_UPDATED: &str = "Updated";
+pub const SAVED_FIELD_MERGED: &str = "Merged";
+pub const SAVED_FIELD_CLOSED: &str = "Closed";
+pub const SAVED_FIELD_COMMENTS: &str = "Comments";
+pub const SAVED_DATE_PLACEHOLDER: &str = ">=2024-01-01 or 2024-01-01..2024-03-31";
+pub const SAVED_COUNT_PLACEHOLDER: &str = ">=5 or 1..10";
+pub const SAVED_VALUE_INVALID: &str = "This value does not fit the selected field.";
 pub const SAVED_VALUE_PLACEHOLDER: &str = "Value";
 pub const SAVED_STATE_PLACEHOLDER: &str = "open, merged, closed or locked";
 pub const SAVED_BOOLEAN_PLACEHOLDER: &str = "true or false";
@@ -140,6 +159,12 @@ pub const SAVED_LOAD_FAILED: &str = "Could not load saved filters and views";
 pub const SAVED_SAVE_FAILED: &str = "Could not save";
 pub const SAVED_DELETE_FAILED: &str = "Could not delete";
 pub const SAVED_PREVIEW_FAILED: &str = "Could not count matching pull requests";
+pub const SAVED_VIEW_UNRENDERABLE: &str = "A saved view cannot be shown";
+
+pub fn saved_view_unrenderable(name: &str) -> String {
+    format!("The saved view \"{name}\" cannot be written as a query")
+}
+
 pub const SAVED_INVALID: &str = "The query is not valid";
 pub const SAVED_RAW_HELP: &str = "Edit the complete saved view query.";
 pub const SAVED_INVALID_CLAUSE: &str = "This condition is not supported.";

@@ -6,6 +6,9 @@ import re
 import unittest
 
 import ts_source
+from tools.ci import declared_inputs
+
+INPUTS = ('ci/tests/test_*.py', 'tools/ci/tests/test_*.py')
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_SOURCE = ROOT / 'ci/src/index.ts'
@@ -14,7 +17,8 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 51
+PUBLIC_SOURCE_FUNCTIONS = 50
+NAMED_NOT_READ = ('tools/shims/**', 'tools/youtrack/**', 'tools/youtrack/yt', '.cargo/**', 'crates/providers/graphql/octokit/**')
 
 
 class SourceFilters(unittest.TestCase):
@@ -166,17 +170,15 @@ class SourceFilters(unittest.TestCase):
         body = ts_source.function_body(source, ts_source.VERIFY_SIGNATURE)
         runners = ts_source.lane_runners(body)
         self.assertGreater(len(runners), 0)
-        self.assertEqual(runners.get('ciTests'), 'this.ciTests(source, runId)')
-        self.assertEqual(runners.get('repositoryLeaseTests'), 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, timeoutMs, repositoryLeaseRust)')
-        self.assertIn("'lease-test-support'", (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text())
+        self.assertEqual(runners.get('ciTests'), 'this.ciTests(source, runId, sizing.cargoJobs, changedPaths)')
+        self.assertIn("'lease-test-support'", (ROOT / 'tools/ci/lane_population.py').read_text())
         self.assertIn("LANE_POPULATION, LANE_POPULATION_HEADERS", source)
         includes = self.ci_array('CI_TEST_SOURCE')
         self.assertIn('ci/tests/**', includes)
         self.assertIn('ci/src/index.ts', includes)
         self.assertIn('Makefile', includes)
         self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
-        self.assertIn('repository-lease-tests --source=.', (ROOT / 'Makefile').read_text())
-        self.assertIn("test.id().startswith('test_source_filters.MountedSourceFilters.')", source)
+        self.assertIn("PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs), '--fail-on-skip'", source)
 
     def test_docs_suite_is_mounted_and_discovered(self):
         source = CI_SOURCE.read_text()
@@ -206,6 +208,23 @@ class SourceFilters(unittest.TestCase):
         for text in samples:
             with self.subTest(text=text), self.assertRaises(AssertionError):
                 self.read_array(text, r'const SOURCE_IGNORE = (\[[^\]]*\])')
+
+    def test_every_derived_input_is_mounted_in_the_ci_test_container(self):
+        for constant, pattern in (('CI_TEST_SOURCE', 'ci/tests/test_*.py'), ('RUST_SOURCE', 'tools/ci/tests/test_*.py')):
+            mounted = self.read_array(CI_SOURCE.read_text(), rf'const {constant} = (\[[^\]]*\])')
+            modules = sorted(ROOT.glob(pattern))
+            self.assertGreater(len(modules), 0)
+            for module in modules:
+                for path in declared_inputs.inputs(ROOT, module, ()) - set(NAMED_NOT_READ):
+                    files = [path] if not path.endswith('/**') else [
+                        file.relative_to(ROOT).as_posix() for file in (ROOT / path[:-3]).rglob('*') if file.is_file()]
+                    with self.subTest(module=module.name, path=path):
+                        self.assertTrue(any(fnmatch.fnmatchcase(file, glob) for file in files for glob in mounted))
+
+    def test_no_test_module_derives_an_empty_input_set(self):
+        modules = [*ROOT.glob('ci/tests/test_*.py'), *ROOT.glob('tools/ci/tests/test_*.py')]
+        self.assertGreater(len(modules), 0)
+        self.assertEqual([m.name for m in modules if not declared_inputs.referenced(ROOT, m)], [])
 
 
 class MountedSourceFilters(unittest.TestCase):

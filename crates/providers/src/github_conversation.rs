@@ -302,6 +302,7 @@ fn parse_issue_comment(value: &Value) -> Result<GithubReviewComment> {
             body: wire::prose(value, "body")?,
             created_at: Timestamp::from_field(value, "created_at")?,
             anchor: None,
+            issue_note: true,
         },
         detail: GithubCommentDetail::from_rest(value)?,
     })

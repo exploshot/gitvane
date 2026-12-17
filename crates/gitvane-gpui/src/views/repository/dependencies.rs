@@ -27,7 +27,7 @@ use crate::theme;
 
 use super::operations::push_note;
 use super::{DiffSlot, RepositoryEvent, RepositoryView};
-use crate::views::{dependency_card_host, dependency_token_hover};
+use crate::views::{dependency_card_host, dependency_token_hover, spawn_token_releases};
 
 impl RepositoryView {
     pub(super) fn comparing(&self) -> bool {
@@ -123,6 +123,19 @@ impl RepositoryView {
         );
     }
 
+    fn load_token_releases(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        if let Some(load) = self.dependencies_mut(slot).begin_token_releases() {
+            let env = (&self.jobs, &self.messages, &self.runtime);
+            spawn_token_releases(
+                env,
+                &self.path,
+                load,
+                move |view: &mut Self| view.dependencies_mut(slot),
+                cx,
+            );
+        }
+    }
+
     fn apply_dependencies(
         &mut self,
         slot: DiffSlot,
@@ -133,6 +146,7 @@ impl RepositoryView {
         match self.dependencies_mut(slot).settle(generation, outcome) {
             DependencySettled::Applied(reasons) => {
                 self.focus_dependency_tokens(slot);
+                self.load_token_releases(slot, cx);
                 self.report_dependency_failure(reasons, cx);
             }
             DependencySettled::Failed(error) => {

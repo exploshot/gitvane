@@ -15,7 +15,7 @@ use providers::issue_tracker::{
 use providers::jira::{JiraClient, JiraCredential, JiraSearchCursor, OsJiraCredentialStore};
 use shared_errors::{Error, JobCancellationCause};
 use shared_types::{
-    BranchRef, JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, NewTrackerIssue, RefKind,
+    BranchRef, IssueTransition, MAX_REPOSITORY_ISSUE_PREFIXES, NewTrackerIssue, RefKind,
     RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
     TrackerFieldUpdate, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
     TrackerIssuePreview, TrackerLinkType, TrackerProjectLookupFailure, TrackerSource,
@@ -2474,7 +2474,7 @@ pub async fn jira_action_admitted<F, Fut, E>(
     issue_id: String,
     action: JiraIssueAction,
     admitted: F,
-) -> Result<Vec<JiraTransition>, E>
+) -> Result<Vec<IssueTransition>, E>
 where
     F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
     Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
@@ -2488,30 +2488,38 @@ where
     let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
     let connection =
         service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
-    if connection.source != TrackerSource::Jira {
-        return Err(E::from(invalid(JIRA_CONNECTION_REQUIRED)));
-    }
-    let client = JiraClient::from_keychain(&connection)?.ok_or_else(|| {
-        Error::MissingCredential { host: connection.base_url.clone(), username: None }
-    })?;
     match action {
-        JiraIssueAction::Transitions => client.transitions(&issue_id).await.map_err(E::from),
+        JiraIssueAction::Transitions => {
+            service.issue_transitions(connection, issue_id).await.map_err(E::from)
+        }
         JiraIssueAction::Transition(id) => {
-            client.transition(&issue_id, &id).await?;
+            service.issue_transition(connection, issue_id, id).await?;
             service.invalidate_connection(&connection_id).await?;
             Ok(Vec::new())
         }
         JiraIssueAction::Comment(body) => {
+            let client = jira_write_client(&connection)?;
             client.comment(&issue_id, &body).await?;
             service.invalidate_connection(&connection_id).await?;
             Ok(Vec::new())
         }
         JiraIssueAction::RemotePrLink { url, title } => {
+            let client = jira_write_client(&connection)?;
             client.remote_pr_link(&issue_id, &url, &title).await?;
             service.invalidate_connection(&connection_id).await?;
             Ok(Vec::new())
         }
     }
+}
+
+fn jira_write_client(connection: &TrackerConnection) -> Result<JiraClient, Error> {
+    if connection.source != TrackerSource::Jira {
+        return Err(invalid(JIRA_CONNECTION_REQUIRED));
+    }
+    JiraClient::from_keychain(connection)?.ok_or_else(|| Error::MissingCredential {
+        host: connection.base_url.clone(),
+        username: None,
+    })
 }
 
 pub enum TrackerWrite {

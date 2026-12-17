@@ -394,7 +394,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIsNotNone(lane)
         self.assertIn("'tools/e2e/**'", mounted.group(1))
         self.assertIn("'test_auto_scale_incus.py'", lane.group(1))
-        self.assertIn('ciTests: () => this.ciTests(source, runId)', self.text)
+        self.assertIn('ciTests: () => this.ciTests(source, runId, sizing.cargoJobs, changedPaths)', self.text)
         suite = unittest.TestLoader().discover(str(ROOT / 'tools/e2e/tests'))
         pending = [suite]
         discovered = set()
@@ -602,7 +602,7 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn("'test'", body)
         self.assertNotIn('MUSL_GATED_TEST', body)
         self.assertIn('const nativeTarget = await this.nativeMuslTarget()', body)
-        self.assertIn('this.muslContainer(source, nativeTarget, cache,', body)
+        self.assertIn('this.muslContainer(source, nativeTarget, nativeCache,', body)
         self.assertIn("'--bin', 'verify_daemon_bundle', '--target', nativeTarget]", body)
         self.assertIn("'install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL]", body)
         self.assertIn("nativeBuilder.file(DAEMON_VERIFY_TOOL)", body)
@@ -760,14 +760,16 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('test-review-scale:', makefile)
         self.assertIn('review-scale-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
 
-    def test_repository_lease_lane_compiles_once_and_derives_shards(self):
-        body = self.lane('repositoryLeaseTests')
-        self.assertEqual(body.count('.withExec('), 1)
-        self.assertIn("SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'", body)
-        self.assertIn('this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, timeoutMs)', body)
-        self.assertIn('const count = Math.min(requestedCount, inventory.selectedBinaries)', self.text)
-        self.assertNotIn('LEASE_TEST_SHARDS', self.text)
-        self.assertIn(".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", self.text)
+    def test_no_lease_prepare_is_chained_onto_the_workspace_chain(self):
+        for body in (self.lane('testBody'), ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)):
+            self.assertIn("'prepare', RUST_TEST_MANIFEST, 'workspace'", body)
+            self.assertNotIn('LEASE_TEST_MANIFEST', body)
+
+    def test_executed_records_travel_as_files_never_as_query_content(self):
+        body = ts_source.method_body(self.text, 'runPreparedTestShards')
+        self.assertNotIn('withNewFile', body)
+        self.assertIn('.withFile(', body)
+        self.assertIn("'check-executed', manifest, EXECUTED_DIRECTORY", body)
 
     def test_every_verify_lane_is_run_id_threaded(self):
         body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
@@ -794,11 +796,7 @@ class LaneWiring(unittest.TestCase):
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
-                if name == 'repositoryLeaseTests':
-                    self.assertEqual(expression, 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, timeoutMs, repositoryLeaseRust)')
-                    self.assertIn("repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", body)
-                    continue
-                self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs)?\)$')
+                self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs(?:, changedPaths)?)?\)$')
                 called = re.match(r'^this\.(\w+)\(', expression)
                 self.assertIsNotNone(called)
                 if called.group(1).endswith('Body'):
@@ -819,12 +817,7 @@ class LaneWiring(unittest.TestCase):
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
-                if name == 'repositoryLeaseTests':
-                    self.assertEqual(runners[name], 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, timeoutMs, repositoryLeaseRust)')
-                    self.assertIn("repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", body)
-                    checked += 1
-                    continue
-                method = re.fullmatch(r'this\.(\w+)\(source, runId(?:, sizing\.cargoJobs)?\)', runners[name])
+                method = re.fullmatch(r'this\.(\w+)\(source, runId(?:, sizing\.cargoJobs(?:, changedPaths)?)?\)', runners[name])
                 self.assertIsNotNone(method)
                 lane_body = self.lane(method.group(1))
                 if name == 'licenseAudit':

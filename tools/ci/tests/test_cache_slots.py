@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from gate_lock_probe import gate_lock_run
 from process_bounds import PROCESS_START_SECONDS
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -29,7 +30,7 @@ CONTROL_OPERATORS = {';', '&&', '||', '|', '&', ';;'}
 SLOT = 'a'
 SLOT_OPTION = '--cache-slot'
 SLOT_FLAG = f'{SLOT_OPTION}={SLOT}'
-MIN_CARGO_TARGET_NAMES = 10
+MIN_CARGO_TARGET_NAMES = 11
 EXPECTED_CARGO_TARGET_MOUNTS = 1
 ENGINE = 'docker-container://fixture-engine'
 DOCKER_HOST = 'ssh://fixture-host'
@@ -53,12 +54,7 @@ class CacheSlotTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', str(self.repository)], check=True)
 
     def lock_path(self, slot=None):
-        command = [sys.executable, str(GATE_PATH), 'lock-path', '--engine', ENGINE,
-                   '--docker-host', DOCKER_HOST]
-        if slot is not None:
-            command.extend(('--cache-slot', slot))
-        return subprocess.run(command, cwd=self.repository, capture_output=True, text=True,
-                              check=False)
+        return gate_lock_run(GATE_PATH, self.repository, ENGINE, DOCKER_HOST, slot or '')
 
     def test_empty_slot_preserves_legacy_lock_path(self):
         self.initialize_repository()
@@ -93,14 +89,8 @@ class CacheSlotTests(unittest.TestCase):
             with self.subTest(slot=slot):
                 with mock.patch.object(gate, 'probe_command') as probe:
                     with self.assertRaisesRegex(ValueError, 'DAGGER_CACHE_SLOT'):
-                        gate.lock_path(argparse.Namespace(engine=ENGINE,
-                                                          docker_host=DOCKER_HOST,
-                                                          cache_slot=slot))
+                        gate.gate_lock(ENGINE, DOCKER_HOST, slot)
                     probe.assert_not_called()
-                result = self.lock_path(slot)
-                self.assertEqual(result.returncode, 2)
-                self.assertIn('DAGGER_CACHE_SLOT must be empty or match', result.stderr)
-                self.assertEqual(result.stdout, '')
 
     def test_lane_refuses_invalid_slot_before_invocation(self):
         arguments = ['gate.py', 'lane', '--silence-seconds', '1', '--', 'dagger',
@@ -156,7 +146,7 @@ class CacheSlotTests(unittest.TestCase):
     def test_daemon_template_requires_a_mounted_cache_argument(self):
         source = CARGO_SOURCE_PATH.read_text()
         templates, mounts = structure.cargo_volume_templates(source)
-        disconnected = source.replace('this.muslContainer(source, nativeTarget, cache,',
+        disconnected = source.replace('this.muslContainer(source, nativeTarget, nativeCache,',
                                       'this.muslContainer(source, nativeTarget, CARGO_TARGET_VOLUME,', 1)
         disconnected_templates, disconnected_mounts = structure.cargo_volume_templates(disconnected)
         self.assertEqual(len(templates), MIN_CARGO_TARGET_NAMES)

@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use shared_types::{DependencyInsight, SourceSpan};
+use gitvane_core::dependency_local::DependencyReleaseRow;
+use shared_types::{DependencyInsight, ReleaseState, SourceSpan};
 
 use super::dependency_insights::{
     DependencyDetailRowView, DependencyStatus, detail_row, insight_state,
 };
 use crate::atoms::BadgeTone;
+use crate::copy;
 
 const TOKEN_QUOTES: [char; 2] = ['"', '\''];
 const SOURCE_POSITION_BASE: u32 = 1;
@@ -64,14 +66,33 @@ fn in_line_start(span: &SourceSpan) -> Option<usize> {
 }
 
 impl DependencyTokens {
-    pub fn build(path: &str, insights: &[DependencyInsight]) -> Self {
+    pub fn build(
+        path: &str,
+        insights: &[DependencyInsight],
+        released: &[DependencyReleaseRow],
+    ) -> Self {
         let mut tokens = Self { path: path.to_owned(), ..Self::default() };
         for insight in insights {
             let status = insight_state(insight.status, insight.provenance.freshness);
+            let mut row = detail_row(insight);
+            let latest = insight
+                .resolved
+                .as_ref()
+                .filter(|_| insight.releases.state != ReleaseState::Known)
+                .and_then(|resolved| {
+                    released.iter().find(|fetched| {
+                        fetched.identity == insight.identity
+                            && fetched.resolved_version == resolved.version
+                    })
+                });
+            if let Some(fetched) = latest {
+                row.release =
+                    copy::dependency_release(fetched.wanted.as_deref(), Some(&fetched.latest));
+            }
             let card = DependencyCardView {
                 ecosystem: insight.identity.ecosystem.name().to_owned(),
                 status,
-                row: detail_row(insight),
+                row,
             };
             let declared = (insight.identity.manifest_path == path)
                 .then_some((insight.declared.span, insight.declared.raw.as_str()));

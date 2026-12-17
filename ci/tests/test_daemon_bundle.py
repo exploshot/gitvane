@@ -447,6 +447,8 @@ class DaemonBundle(unittest.TestCase):
         for program in programs:
             with self.subTest(program=program), self.assertRaises(ValueError):
                 bundle.bounded_process([sys.executable, '-c', program], timeout=0.3)
+
+    def test_process_returns_bounded_output(self):
         self.assertEqual(bundle.bounded_process([sys.executable, '-c', 'print("ok")']), b'ok\n')
 
 

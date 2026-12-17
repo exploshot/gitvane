@@ -24,6 +24,10 @@ const STATE_FIELD: &str = "State";
 const PRIORITY_FIELD: &str = "Priority";
 const TYPE_FIELD: &str = "Type";
 const ASSIGNEE_FIELD: &str = "Assignee";
+const MAX_STATE_VALUES: usize = 128;
+const PROJECT_CUSTOM_FIELDS_SELECTION: &str = "field(name),bundle(values(name))";
+const STATE_VALUES_REJECTED: &str = "state values";
+const ISSUE_KEY_SEPARATOR: char = '-';
 const STATE_KIND: &str = "StateIssueCustomField";
 const ENUM_KIND: &str = "SingleEnumIssueCustomField";
 const USER_KIND: &str = "SingleUserIssueCustomField";
@@ -36,6 +40,7 @@ const WRITE_UNREACHABLE: &str = "could not reach issue tracker";
 const WRITE_REJECTED: &str = "issue tracker rejected the request";
 const WRITE_FAILED: &str = "issue tracker write failed";
 const WRITE_RESPONSE_INVALID: &str = "invalid issue tracker write response";
+const STATE_NOT_ADMITTED: &str = "issue tracker project does not define this state";
 const NOTHING_TO_UPDATE: &str = "no issue field to update";
 const EMPTY_COMMENT: &str = "issue tracker comment is empty";
 const DURATION_REFUSED: &str = "issue tracker did not accept the duration";
@@ -78,6 +83,30 @@ fn single_line<'a>(value: &'a str, limit: usize, name: &str) -> Result<&'a str> 
         return Err(invalid(&format!("invalid issue tracker {name}")));
     }
     Ok(value)
+}
+
+pub fn parse_state_names(value: &Value) -> Result<Vec<String>> {
+    let fields = wire::root_list(value, "customFields")?;
+    let mut state = None;
+    for row in fields {
+        if wire::text(wire::object(row, "field")?, "name")? == STATE_FIELD {
+            state = Some(row);
+            break;
+        }
+    }
+    let state = state.ok_or_else(|| wire::rejected(STATE_VALUES_REJECTED))?;
+    let values = wire::list(wire::object(state, "bundle")?, "values")?;
+    if values.len() > MAX_STATE_VALUES {
+        return Err(wire::rejected(STATE_VALUES_REJECTED));
+    }
+    values
+        .iter()
+        .map(|row| {
+            let name = wire::text(row, "name")?;
+            single_line(&name, MAX_FIELD_VALUE_BYTES, STATE_FIELD)?;
+            Ok(name)
+        })
+        .collect()
 }
 
 fn named_field(name: &str, kind: &str, value: &str) -> Result<Value> {
@@ -138,6 +167,41 @@ impl TrackerClient {
         self.post(&format!("api/issues/{issue_id}/comments"), ID_ONLY, &json!({ "text": body }))
             .await?;
         Ok(())
+    }
+
+    pub async fn state_names(&self, issue_id: &str) -> Result<Vec<String>> {
+        validate_issue_id(issue_id)?;
+        let (project, _) =
+            issue_id.split_once(ISSUE_KEY_SEPARATOR).ok_or_else(|| invalid(WRITE_REJECTED))?;
+        validate_prefix(project)?;
+        let _permit =
+            REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
+        let url =
+            self.connection.endpoint(&format!("api/admin/projects/{project}/customFields"))?;
+        let response = self
+            .client
+            .get(url)
+            .header(AUTHORIZATION, self.token.bearer_header_value()?)
+            .query(&[("fields", PROJECT_CUSTOM_FIELDS_SELECTION)])
+            .send()
+            .await
+            .map_err(|_| failure(WRITE_UNREACHABLE))?;
+        let body = read_body(self.checked(response)?)
+            .await
+            .map_err(|_| failure(WRITE_RESPONSE_INVALID))?;
+        parse_state_names(&body)
+    }
+
+    pub async fn transition_issue(&self, issue_id: &str, state: &str) -> Result<()> {
+        let admitted = self.state_names(issue_id).await?;
+        if !admitted.iter().any(|name| name == state) {
+            return Err(invalid(STATE_NOT_ADMITTED));
+        }
+        self.update_issue_fields(
+            issue_id,
+            &TrackerFieldUpdate { state: Some(state.to_owned()), ..TrackerFieldUpdate::default() },
+        )
+        .await
     }
 
     pub async fn update_issue_fields(

@@ -6,14 +6,14 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
     action_click, avatar, badge, caps_title, edit_action, icon_button, label_badge, meta_text,
-    muted_text, press, press_if, surface, text_input,
+    muted_text, press_if, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
     REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
-    REPO_PR_OPEN_BROWSER_ID, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX,
-    REPO_PR_REVIEWER_SUGGESTIONS_ID, repo_pr_reviewer_suggestion_id, verdict_id,
+    REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID,
+    repo_pr_reviewer_suggestion_id, verdict_id,
 };
 use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, ManagementConfirmation,
@@ -100,7 +100,7 @@ fn body_text(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
+fn header(row: &PullRequestRowView) -> Div {
     let state = row.detail.state.as_ref().map(state_pill);
     v_flex()
         .gap_2()
@@ -111,16 +111,6 @@ fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -
                 .items_center()
                 .gap_2()
                 .child(meta_text(copy::pr_number(row.number)))
-                .child(icon_button(
-                    REPO_PR_OPEN_BROWSER_ID,
-                    IconName::ExternalLink,
-                    copy::REPO_PR_OPEN_BROWSER,
-                    IconButtonKind::Compact,
-                    press(action_click(
-                        on_action,
-                        RepositoryPullRequestsAction::bar(PullRequestBarAction::OpenInBrowser),
-                    )),
-                ))
                 .children(state.map(|pill| badge(pill.label, pill.tone)))
                 .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone)))
                 .children(
@@ -402,9 +392,12 @@ pub fn pull_request_detail(
 ) -> AnyElement {
     let row = detail.row;
     detail_frame(
-        div().child(header(row, on_action)).children(person_row(row)).child(
-            pull_request_action_bar(row, &detail.bar, RepositoryPullRequestsAction::bar, on_action),
-        ),
+        div().child(header(row)).children(person_row(row)).child(pull_request_action_bar(
+            row,
+            &detail.bar,
+            RepositoryPullRequestsAction::bar,
+            on_action,
+        )),
         div()
             .children(sections(row, &detail.bar, on_action))
             .children(detail.conversation.and_then(conversation_section))

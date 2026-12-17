@@ -72,14 +72,12 @@ impl RepositoryView {
             HistorySidebarEvent::ToggleSidebar => self.toggle_sidebar(cx),
             HistorySidebarEvent::NewBranch => self.open_branch_form(cx),
             HistorySidebarEvent::ToggleSection(kind) => self.toggle_section(*kind, cx),
-            HistorySidebarEvent::OpenSection(kind) => self.open_section(*kind, cx),
             HistorySidebarEvent::ToggleFolder(key) => self.toggle_folder(key, cx),
             HistorySidebarEvent::FetchRemote(remote) => {
                 self.fetch_remotes(vec![remote.clone()], cx)
             }
             HistorySidebarEvent::RowAction(row) => self.pull_subtree_row(row, cx),
             HistorySidebarEvent::StashDrop(step, row) => self.step_stash_drop(*step, row, cx),
-            HistorySidebarEvent::FetchAll => self.fetch_all_remotes(cx),
             HistorySidebarEvent::OpenMenu(position) => self.open_header_menu(*position, cx),
             HistorySidebarEvent::MoveSection(dragged, target) => {
                 self.move_section(*dragged, *target, cx)
@@ -193,16 +191,6 @@ impl RepositoryView {
             self.plan_stash(index, ManagementModel::drop_stash, cx);
         }
         cx.notify();
-    }
-
-    fn fetch_all_remotes(&mut self, cx: &mut Context<Self>) {
-        let names = match &self.state {
-            RepositoryState::Ready(data) => {
-                data.remotes.iter().map(|remote| remote.name.clone()).collect()
-            }
-            _ => Vec::new(),
-        };
-        self.fetch_remotes(names, cx);
     }
 
     fn toggle_folder(&mut self, key: &str, cx: &mut Context<Self>) {

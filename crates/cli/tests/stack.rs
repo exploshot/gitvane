@@ -51,6 +51,7 @@ const LAND_TOKEN_ENV: &str = "GV_LAND_TEST_TOKEN";
 const LAND_LINKED_WORKTREE: &str = "linked-land";
 const BIND_OPEN_PR_NUMBER: u64 = 17;
 const BIND_SECOND_PR_NUMBER: u64 = 18;
+const ADOPTION_UPPER_BRANCH: &str = "feature-top";
 const BIND_MERGED_PR_NUMBER: u64 = 21;
 const BIND_FORK_REPOSITORY_ID: u64 = 99;
 const BIND_LAND_REMOTE: &str = "origin";
@@ -2114,6 +2115,78 @@ fn submission_list_response(
     })
 }
 
+fn submission_stack_list_response(
+    entries: &[(&str, &str, &str, u64)],
+) -> providers::transport::TransportResult {
+    let values: Vec<Value> = entries
+        .iter()
+        .map(|(branch, base, head, number)| {
+            let single = submission_response(branch, base, head, *number).unwrap();
+            serde_json::from_slice(&single.body).unwrap()
+        })
+        .collect();
+    Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::OK,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&values).unwrap(),
+    })
+}
+
+fn adoption_tips(stacked: &StackedFixture) -> (String, String) {
+    let head: Value = serde_json::from_str(&stacked.payload).unwrap();
+    (
+        head["nodes"][0]["tipOid"].as_str().unwrap().to_owned(),
+        head["nodes"][1]["tipOid"].as_str().unwrap().to_owned(),
+    )
+}
+
+fn adoption_stack_replies(stacked: &StackedFixture) -> Vec<providers::transport::TransportResult> {
+    let (lower_tip, upper_tip) = adoption_tips(stacked);
+    (0..2)
+        .flat_map(|_| {
+            [
+                submission_repository_response(),
+                submission_stack_list_response(&[
+                    (&stacked.node_branch, &stacked.trunk_branch, &lower_tip, BIND_OPEN_PR_NUMBER),
+                    (
+                        ADOPTION_UPPER_BRANCH,
+                        &stacked.node_branch,
+                        &upper_tip,
+                        BIND_SECOND_PR_NUMBER,
+                    ),
+                ]),
+            ]
+        })
+        .collect()
+}
+
+fn adopted_node<'a>(stack: &'a shared_types::Stack, branch: &str) -> &'a shared_types::StackNode {
+    stack.nodes.iter().find(|node| node.branch_name == branch).unwrap()
+}
+
+fn assert_nodes_bound_to_their_pull_requests(
+    stack: &shared_types::Stack,
+    stacked: &StackedFixture,
+) {
+    assert_eq!(stack.nodes.len(), 2);
+    assert_eq!(
+        adopted_node(stack, &stacked.node_branch)
+            .provider_binding
+            .as_ref()
+            .unwrap()
+            .change_request_number,
+        BIND_OPEN_PR_NUMBER
+    );
+    assert_eq!(
+        adopted_node(stack, ADOPTION_UPPER_BRANCH)
+            .provider_binding
+            .as_ref()
+            .unwrap()
+            .change_request_number,
+        BIND_SECOND_PR_NUMBER
+    );
+}
+
 fn submission_adapter(
     transport: Arc<SubmissionTransport>,
 ) -> (gitvane_core::provider_adapter::Adapter, providers::contract::identity::RepositoryIdentity) {
@@ -2351,6 +2424,217 @@ fn bind_provider_preview_and_confirmation_persist_an_existing_pull_request() {
             .count()
             == 2
     );
+}
+
+fn unbound_adoption_fixture() -> (StackedFixture, String) {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let node_branch = "feature".to_owned();
+    let lower_tip = create_branch_commit(&fixture, &node_branch, fixture.head);
+    let upper_tip = create_branch_commit(&fixture, ADOPTION_UPPER_BRANCH, lower_tip);
+    let identity = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    let identity_text = gitvane_core::stack_commands::path_to_utf8_owned(&identity).unwrap();
+    let repository = git_engine::StackRepository::open(
+        fixture.path.to_str().unwrap(),
+        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+    )
+    .unwrap();
+    let discovery = repository.discover_local_stacks_auto(&identity_text).unwrap();
+    assert_eq!(discovery.stacks.len(), 1);
+    assert_eq!(discovery.stacks[0].stack().nodes.len(), 2);
+    let candidate_id = discovery.stacks[0].stack().id.as_str().to_owned();
+    let stacked = StackedFixture {
+        fixture,
+        data_dir,
+        stack_id: String::new(),
+        trunk_branch,
+        node_branch,
+        payload: serde_json::json!({
+            "nodes": [{ "tipOid": lower_tip.to_string() }, { "tipOid": upper_tip.to_string() }]
+        })
+        .to_string(),
+    };
+    (stacked, candidate_id)
+}
+
+fn adopt_with_provider(
+    stacked: &StackedFixture,
+    candidate_id: String,
+    store: &Arc<store::SqlStore>,
+    provider: &RecoverySubmissionProvider,
+) -> (shared_types::Stack, Vec<String>) {
+    let canonical = stacked.fixture.path.canonicalize().unwrap();
+    let warnings = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&warnings);
+    let sink: gitvane_core::stack_submission_session::CredentialWarningSink =
+        Arc::new(move |warning| sink.lock().unwrap().push(warning));
+    let adopted = gitvane_core::remote_stacks::adopt_and_bind_impl(
+        store,
+        provider,
+        stacked.fixture.path.to_str().unwrap(),
+        &canonical,
+        candidate_id,
+        &NoCancellation,
+        &sink,
+    )
+    .unwrap();
+    let collected = warnings.lock().unwrap().clone();
+    (adopted, collected)
+}
+
+#[test]
+fn adopted_remote_stack_branches_link_to_their_pull_requests() {
+    let (stacked, candidate_id) = unbound_adoption_fixture();
+    let replies = adoption_stack_replies(&stacked);
+    let (store, provider, _, runtime) =
+        bind_provider_fixture(&stacked, SubmissionTransport::new(replies));
+    let _runtime_guard = runtime.enter();
+    let (adopted, warnings) = adopt_with_provider(&stacked, candidate_id, &store, &provider);
+    assert_nodes_bound_to_their_pull_requests(&adopted, &stacked);
+    assert!(warnings.is_empty());
+}
+
+#[test]
+fn imported_stack_nodes_bind_to_their_pull_requests() {
+    let (stacked, _) = unbound_adoption_fixture();
+    let (lower_tip, upper_tip) = adoption_tips(&stacked);
+    let metadata = serde_json::json!({
+        "schemaVersion": 1,
+        "repository": "group/project",
+        "stacks": [{
+            "id": "stack-1",
+            "trunk": { "branch": stacked.trunk_branch },
+            "branches": [
+                { "branch": stacked.node_branch, "head": lower_tip },
+                { "branch": ADOPTION_UPPER_BRANCH, "head": upper_tip }
+            ]
+        }]
+    });
+    std::fs::write(stacked.fixture.path.join(".git").join("gh-stack"), metadata.to_string())
+        .unwrap();
+    let replies = adoption_stack_replies(&stacked);
+    let (store, provider, _, runtime) =
+        bind_provider_fixture(&stacked, SubmissionTransport::new(replies));
+    let _runtime_guard = runtime.enter();
+    let canonical = stacked.fixture.path.canonicalize().unwrap();
+    let repo_path = stacked.fixture.path.to_str().unwrap();
+    let identity_path = git_engine::repository_identity(repo_path).unwrap();
+    let preview = gitvane_core::stack_commands::preview_stack_import_impl(
+        &STACK_SERVICES,
+        Arc::clone(&store),
+        repo_path.to_owned(),
+        shared_types::ForeignStackTool::GhStack,
+        identity_path,
+    )
+    .unwrap()
+    .unwrap();
+    let sink: gitvane_core::stack_submission_session::CredentialWarningSink =
+        Arc::new(|warning| panic!("{warning}"));
+    let outcome = gitvane_core::stack_provider_binding::confirm_import_and_bind_impl(
+        gitvane_core::stack_commands::StackExecutionScope {
+            services: &STACK_SERVICES,
+            store: Arc::clone(&store),
+            canonical,
+        },
+        shared_types::ForeignStackTool::GhStack,
+        preview,
+        Some(&provider),
+        repo_path,
+        &sink,
+    )
+    .unwrap();
+    assert_eq!(outcome.imported_stacks.len(), 1);
+    assert_nodes_bound_to_their_pull_requests(&outcome.imported_stacks[0], &stacked);
+}
+
+#[test]
+fn adopted_remote_stack_on_an_unsupported_provider_stays_adopted_without_error() {
+    let (stacked, candidate_id) = unbound_adoption_fixture();
+    let (store, mut provider, _, runtime) =
+        bind_provider_fixture(&stacked, SubmissionTransport::new(Vec::new()));
+    provider.account.kind = shared_types::provider::ProviderKind::GitLab;
+    provider.repository.provider = shared_types::provider::ProviderKind::GitLab;
+    let _runtime_guard = runtime.enter();
+    let (adopted, warnings) = adopt_with_provider(&stacked, candidate_id, &store, &provider);
+    assert_eq!(adopted.nodes.len(), 2);
+    assert!(adopted.nodes.iter().all(|node| node.provider_binding.is_none()));
+    assert!(warnings.is_empty());
+}
+
+fn linked_provider_warnings(
+    data_dir: &Path,
+    repo_path: &Path,
+    runtime: &tokio::runtime::Runtime,
+) -> (bool, Vec<String>) {
+    let _runtime_guard = runtime.enter();
+    let store = Arc::new(store::open_app_sql_store(data_dir).unwrap());
+    let session = workspace_runtime::dashboard_session::DashboardSession::open(
+        store,
+        shared_types::recent_repositories::RecentRepositoryProfile::Development,
+        Arc::new(workspace_runtime::dashboard_session::UnsupportedRemoteReopener),
+    )
+    .unwrap();
+    runtime.block_on(session.open_repository(repo_path.to_path_buf())).unwrap();
+    let warnings = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&warnings);
+    let sink: gitvane_core::stack_submission_session::CredentialWarningSink =
+        Arc::new(move |warning| sink.lock().unwrap().push(warning));
+    let provider = runtime.block_on(gitvane_core::remote_stacks::linked_provider(
+        &session,
+        repo_path.to_path_buf(),
+        sink,
+    ));
+    let collected = warnings.lock().unwrap().clone();
+    (provider.is_some(), collected)
+}
+
+#[test]
+fn linked_provider_is_silent_when_unlinked_and_warns_when_the_linked_account_is_disconnected() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let unlinked = common::repository();
+    let unlinked_data = tempfile::tempdir().unwrap();
+    let (provider_found, warnings) =
+        linked_provider_warnings(unlinked_data.path(), &unlinked.path, &runtime);
+    assert!(!provider_found);
+    assert!(warnings.is_empty());
+
+    let linked = common::repository();
+    linked.repo.remote(BIND_LAND_REMOTE, "https://github.com/group/project.git").unwrap();
+    let linked_data = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(linked_data.path()).unwrap();
+    let registered = runtime
+        .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").unwrap(),
+            origin: "https://github.com:443".to_owned(),
+            remote_account_id: "1".to_owned(),
+            credential_reference:
+                store::CredentialReference::parse("keychain:github.com/one").unwrap(),
+            login: Some("fixture".to_owned()),
+            remote_repository_id: "42".to_owned(),
+            display_name: "group/project".to_owned(),
+            full_path: "group/project".to_owned(),
+        }))
+        .unwrap();
+    runtime
+        .block_on(gitvane_core::repository_provider_links::persist_forward_link(
+            &sql,
+            linked.path.to_str().unwrap().to_owned(),
+            registered.repository,
+            shared_types::LinkedProviderRepository {
+                provider_account_id: registered.account.id.as_str().to_owned(),
+                host: "github.com".to_owned(),
+                full_path: "group/project".to_owned(),
+            },
+        ))
+        .unwrap();
+    drop(sql);
+    let (provider_found, warnings) =
+        linked_provider_warnings(linked_data.path(), &linked.path, &runtime);
+    assert!(!provider_found);
+    assert_eq!(warnings.len(), 1);
 }
 
 #[test]

@@ -7,13 +7,15 @@ use gpui::{Div, FontWeight, div, px, relative, rgb};
 use super::commit_hash::{CommitHash, HashAction, commit_hash};
 use super::commit_identity::commit_identity;
 use super::issue_text::{IssueHover, IssueOpen, issue_links};
+use crate::atoms::markdown_text;
 use crate::copy;
 use crate::element_ids::{
-    DETAIL_BODY_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR, DETAIL_HEADER_SELECTOR, DETAIL_ISSUE_TEXT_ID,
-    DETAIL_MERGE_NOTE_SELECTOR, DETAIL_PARENT_ROW_SELECTOR, DETAIL_ROOT_NOTE_SELECTOR,
+    DETAIL_BODY_ID, DETAIL_BODY_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR, DETAIL_HEADER_SELECTOR,
+    DETAIL_ISSUE_TEXT_ID, DETAIL_MERGE_NOTE_SELECTOR, DETAIL_PARENT_ROW_SELECTOR,
+    DETAIL_ROOT_NOTE_SELECTOR,
 };
 use crate::model::CommitHeader;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub struct CommitHeaderProps<'a> {
     pub header: &'a CommitHeader,
@@ -143,9 +145,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
             div()
                 .debug_selector(|| DETAIL_BODY_SELECTOR.to_owned())
                 .my(px(theme::SPACE_12_PX))
-                .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
-                .line_height(relative(theme::TYPE_BODY_LINE))
-                .text_color(rgb(palette.text_secondary))
-                .child(body)
+                .type_primary()
+                .child(markdown_text(DETAIL_BODY_ID, body))
         }))
 }

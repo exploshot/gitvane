@@ -915,12 +915,10 @@ impl Render for SidebarHost {
             toggle_section: Rc::new(move |kind: RefSectionKind, _: &mut App| {
                 toggled.borrow_mut().push(kind)
             }),
-            open_section: Rc::new(|_: RefSectionKind, _: &mut App| {}),
             toggle_folder: Rc::new(|_: &str, _: &mut App| {}),
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
             row_action: Rc::new(|_: &str, _: &mut App| {}),
             stash_drop: Rc::new(|_: StashDropStep, _: &str, _: &mut App| {}),
-            fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             move_section: Rc::new(|_: RefSectionKind, _: RefSectionKind, _: &mut App| {}),
             open_section_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),

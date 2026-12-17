@@ -7,6 +7,7 @@ import ctypes
 import errno
 import fcntl
 import hashlib
+import importlib.util
 import math
 import os
 from pathlib import Path, PurePosixPath
@@ -78,18 +79,36 @@ FAST_GATE_LOG = '.gate.fast.log'
 FAST_GATE_STAMP = '.gate.fast.sha'
 ENV_FILES = ('.env.dagger', '.env.dagger.local')
 ENV_READER = ROOT / 'tools/ci/read_dagger_var.py'
+MAKE_FACT_PREFIX = 'FACT.'
+EVIDENCE_LOCK_NAME = 'gate.evidence.lock'
+RAW_LOG_NAME = 'gate.raw.log'
+LEASE_CLIENT = ROOT / 'ci/dagger-lease/dagger-lease'
+LEASE_UNAVAILABLE_STATUS = 75
+LEASE_OFF = '0'
+LEASE_REPOSITORY = 'exploshot/next-git-gui'
+LEASE_ACTIVE_VARIABLE = 'DAGGER_LEASE_ACTIVE'
+LEASE_CONFIG_DIRECTORY = Path('.config/dagger-broker')
+LEASE_URL_FILE_NAME = 'url'
+LEASE_TOKEN_FILE_NAME = 'token'
+LEASE_UNSAFE_JOB_CHARACTERS = re.compile(r'[^a-z0-9]+')
+LEASE_FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 FLAKE = ROOT / 'flake.nix'
 ENGINE_VERSION = re.compile(r'^\s*daggerVersion = "([^"]+)";\s*$', re.MULTILINE)
 PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE)
 CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
 CACHE_SLOT_OPTION = '--cache-slot='
 VERIFY_MINUTES_OPTION = '--verify-minutes='
-DEFAULT_VERIFY_MINUTES = 45
+DEFAULT_VERIFY_MINUTES = 30
+MAX_VERIFY_MINUTES = DEFAULT_VERIFY_MINUTES
 VERIFY_GRACE_SECONDS = 900
 SECONDS_PER_MINUTE = 60
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=', '--verify-minutes=')
-VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
-VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', *VERIFY_LANE_OPTIONS)
+LANE_PACKAGE_OPTION, LANE_TESTS_OPTION = VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
+LANE_STAMP = '.gate.lane.{package}'
+LANE_PACKAGE_NAME = re.compile(r'[A-Za-z0-9_-]+')
+LANE_TARGET_SEPARATOR = re.compile(r'[\s,]+')
+CHANGED_PATHS_OPTION = '--changed-paths='
+VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', CHANGED_PATHS_OPTION, *VERIFY_LANE_OPTIONS)
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -266,17 +285,95 @@ def dagger_variable(name):
     return value
 
 
+def settings_available():
+    return (ROOT / '.git').exists() or any((ROOT / name).exists() for name in ENV_FILES)
+
+
+def lease_setting(name, environment):
+    return environment.get(name) or (dagger_variable(name) if settings_available() else '')
+
+
+def lease_url(environment, config_directory):
+    url = lease_setting('DAGGER_BROKER_URL', environment)
+    if url:
+        return url
+    explicit = lease_setting('DAGGER_BROKER_URL_FILE', environment)
+    path = Path(explicit) if explicit else config_directory / LEASE_URL_FILE_NAME
+    if not explicit and not path.is_file():
+        return ''
+    try:
+        return path.read_text().strip()
+    except (OSError, UnicodeError) as error:
+        raise ValueError('Cannot read the broker URL file') from error
+
+
+def lease_config(environment=None, home=None):
+    environment = os.environ if environment is None else environment
+    config_directory = (Path.home() if home is None else home) / LEASE_CONFIG_DIRECTORY
+    token_file = lease_setting('DAGGER_BROKER_TOKEN_FILE', environment)
+    default_token = config_directory / LEASE_TOKEN_FILE_NAME
+    if not token_file and default_token.is_file():
+        token_file = str(default_token)
+    url = lease_url(environment, config_directory)
+    return (url, token_file) if url and token_file else None
+
+
+def lease_active():
+    return (LEASE_ACTIVE_VARIABLE not in os.environ
+            and lease_setting('DAGGER_LEASE', os.environ) != LEASE_OFF
+            and lease_config() is not None)
+
+
+def lease_job_id(goal):
+    return f'desk-{os.getpid()}-{LEASE_UNSAFE_JOB_CHARACTERS.sub("-", goal.lower()).strip("-")}'
+
+
+def invalidate_verification(goal, log, message):
+    if goal in ('verify', 'verify-fast'):
+        Path(FAST_GATE_STAMP if goal == 'verify-fast' else '.gate.sha').unlink(missing_ok=True)
+        verdict(log, RED, message)
+
+
+def lease_exec(args):
+    log = FAST_GATE_LOG if args.goal == 'verify-fast' else '.gate.log'
+    invalidate_verification(args.goal, log, 'Gate verification has not completed')
+    try:
+        url, token_file = lease_config()
+    except ValueError as error:
+        print(f'gate-lease: {error}', file=sys.stderr)
+        return 1
+    environment = os.environ.copy()
+    environment['DAGGER_BROKER_URL'] = url
+    environment['DAGGER_BROKER_TOKEN_FILE'] = token_file
+    environment[LEASE_ACTIVE_VARIABLE] = '1'
+    process = subprocess.Popen(
+        [sys.executable, str(LEASE_CLIENT), '--require', '--repo', LEASE_REPOSITORY,
+         '--job-id', lease_job_id(args.goal), '--', 'make', '--no-print-directory',
+         *args.goal.split()], env=environment)
+    previous = {signum: signal.signal(signum, lambda signum, _frame: process.send_signal(signum))
+                for signum in LEASE_FORWARDED_SIGNALS}
+    try:
+        status = process.wait()
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    if status == LEASE_UNAVAILABLE_STATUS:
+        invalidate_verification(args.goal, log, 'No engine leased; verification not run')
+        print(f'gate-lease: no engine leased for {args.goal}; unverified, not retrying',
+              file=sys.stderr)
+    return status
+
+
 def routed_engine(args):
     environment = os.environ
     engine = args.engine or environment.get('_EXPERIMENTAL_DAGGER_RUNNER_HOST')
     optional_empty = environment.get('DAGGER_ENGINE_OPTIONAL') == 'yes' and not engine
-    settings_available = (ROOT / '.git').exists() or any((ROOT / name).exists() for name in ENV_FILES)
-    if not engine and settings_available and not optional_empty:
+    if not engine and settings_available() and not optional_empty:
         engine = dagger_variable('_EXPERIMENTAL_DAGGER_RUNNER_HOST')
     docker_host = args.docker_host
     if not args.engine and not docker_host:
         docker_host = environment.get('DOCKER_HOST')
-        if not docker_host and settings_available:
+        if not docker_host and settings_available():
             docker_host = dagger_variable('DOCKER_HOST')
     if not engine and not optional_empty:
         version = ENGINE_VERSION.search(FLAKE.read_text())
@@ -473,8 +570,8 @@ def cache_slot_argument(value):
         raise argparse.ArgumentTypeError(str(error)) from error
 
 
-def lock_path(args):
-    slot = cache_slot(args.cache_slot)
+def gate_lock(engine, docker_host, cache_slot_value):
+    slot = cache_slot(cache_slot_value)
     try:
         result = probe_command(['git', 'rev-parse', '--git-common-dir'], text=True, check=True)
     except (OSError, subprocess.SubprocessError) as error:
@@ -484,15 +581,69 @@ def lock_path(args):
     common_dir = Path(result.stdout.strip()).resolve()
     if not common_dir.is_dir():
         raise GitRepositoryUnavailable(f'Git common directory is unavailable: {common_dir}')
-    docker_host = args.docker_host if urlparse(args.engine).scheme in {
+    docker_host = docker_host if urlparse(engine).scheme in {
         'docker-container', 'docker-image',
     } else ''
-    identity = f'{args.engine}\0{docker_host}'
+    identity = f'{engine}\0{docker_host}'
     if slot:
         identity += f'\0{slot}'
     key = hashlib.sha256(identity.encode()).hexdigest()
-    print(common_dir / f'gate.{key}.lock')
+    return common_dir / f'gate.{key}.lock'
+
+
+def make_fact(name, value, space_mark):
+    if space_mark in value or any(character.isspace() and character != ' ' for character in value):
+        raise ValueError(f'{name} cannot be passed to make: {value!r}')
+    return f'{MAKE_FACT_PREFIX}{name}={value.replace(" ", space_mark)}'
+
+
+def probe_text(command):
+    return probe_command(command, text=True, check=True).stdout.strip()
+
+
+def dagger_settings(names):
+    spec = importlib.util.spec_from_file_location('read_dagger_var', ENV_READER)
+    reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reader)
+    return reader.main(['--settings', *names, '--', *ENV_FILES])
+
+
+def make_facts(args, collect):
+    token = SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
+    try:
+        facts = collect()
+    except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout,
+            GitRepositoryUnavailable) as error:
+        print(f'{args.action}: {error}', file=sys.stderr)
+        return 1
+    finally:
+        SILENCE_DEADLINE.reset(token)
+    print(' '.join([*facts, make_fact('OK', '1', args.space_mark)]))
     return 0
+
+
+def settings(args):
+    def collect():
+        facts = [dagger_settings(args.dagger_names)] if args.dagger_names else []
+        facts.append(make_fact('HOST_OS', probe_text(['uname', '-s']), args.space_mark))
+        facts.append(make_fact('HOST_ARCH', probe_text(['uname', '-m']), args.space_mark))
+        if args.git_paths:
+            for name, git_name in (('EVIDENCE_LOCK', EVIDENCE_LOCK_NAME), ('RAW_LOG', RAW_LOG_NAME)):
+                path = probe_text(['git', 'rev-parse', '--git-path', git_name])
+                if not path:
+                    raise ValueError(f'Cannot resolve Git path {git_name}')
+                facts.append(make_fact(name, path, args.space_mark))
+        return facts
+    return make_facts(args, collect)
+
+
+def gate_state(args):
+    def collect():
+        lock = gate_lock(args.engine, args.docker_host, args.cache_slot)
+        leased = args.lease and lease_active()
+        return [make_fact('LOCK', str(lock), args.space_mark),
+                make_fact('LEASE', 'yes' if leased else '', args.space_mark)]
+    return make_facts(args, collect)
 
 
 def locked_shell(args):
@@ -557,10 +708,8 @@ def locked_shell(args):
         log_token = SILENCE_LOG.set(wrapper_log)
         make_options = os.environ.get('MAKEFLAGS', '').split(' ', 1)[0]
         dry_run = not make_options.startswith('-') and 'n' in make_options
-        if selected_log and not dry_run and args.goal in ('verify', 'verify-fast'):
-            stamp = Path('.gate.fast.sha' if args.goal == 'verify-fast' else '.gate.sha')
-            stamp.unlink(missing_ok=True)
-            verdict(log, RED, 'Gate verification has not completed')
+        if selected_log and not dry_run:
+            invalidate_verification(args.goal, log, 'Gate verification has not completed')
         supervised = argparse.Namespace(log=wrapper_log, raw=raw,
                                         silence_seconds=getattr(args, 'silence_seconds',
                                                                 PROBE_DEFAULT_SECONDS),
@@ -1130,7 +1279,7 @@ def run(args):
                             message = (f'Verification outlived its budget of {wall_seconds}s; '
                                        f'command pid={process.pid} still running; '
                                        f'open output streams={len(streams)}; '
-                                       'recover: raise GATE_VERIFY_MINUTES or inspect the lane report')
+                                       f'the gate exceeded the {MAX_VERIFY_MINUTES}-minute cap; fix the slow lanes, see the lane report')
                         else:
                             message = (f'No {activity} for {args.silence_seconds:g}s; '
                                        f'command pid={process.pid} still running; '
@@ -1245,8 +1394,6 @@ def precommand(args):
         if stderr:
             sys.stderr.buffer.write(stderr)
         print(f'gate-precommand: {args.label} failed ({error})', file=sys.stderr)
-        if args.sentinel:
-            print(args.sentinel)
         return 1
     finally:
         SILENCE_DEADLINE.reset(token)
@@ -1451,7 +1598,7 @@ def validate_verify_command(args):
     if options.count(SOURCE_ARGUMENT) != 1:
         raise ValueError('Verification requires exactly one source argument')
     seen = set()
-    for option in options:
+    for index, option in enumerate(options):
         if option == SOURCE_ARGUMENT:
             continue
         if option == '--tests=false' and Path(args.stamp).name != '.gate.sha':
@@ -1462,8 +1609,12 @@ def validate_verify_command(args):
                     if option.startswith(prefix)), None)
         if key is None or key in seen:
             raise ValueError(f'Unsupported verification argument: {option}')
+        if key == CHANGED_PATHS_OPTION and (index != len(options) - 1 or option == CHANGED_PATHS_OPTION):
+            raise ValueError(f'Invalid verification argument: {option}')
         if key in VERIFY_NUMERIC_OPTIONS and not re.fullmatch(r'[1-9][0-9]*', option[len(key):]):
             raise ValueError(f'Invalid verification argument: {option}')
+        if key == VERIFY_MINUTES_OPTION and int(option[len(key):]) > MAX_VERIFY_MINUTES:
+            raise ValueError(f'Verification budget exceeds {MAX_VERIFY_MINUTES} minutes: {option}')
         seen.add(key)
 
 
@@ -1498,8 +1649,43 @@ def canonical_verify_command(command, source=None, fast=False):
         remaining = remaining[1:]
     if remaining and remaining[0].startswith('--macos-sdk='):
         remaining = remaining[1:]
+    if remaining and remaining[0].startswith(CHANGED_PATHS_OPTION) and remaining[0] != CHANGED_PATHS_OPTION:
+        remaining = remaining[1:]
     if remaining:
         raise ValueError('verify received a noncanonical Dagger argument')
+
+
+def lane_option(command, option):
+    values = [argument[len(option):] for argument in command if argument.startswith(option)]
+    return values[0] if values else ''
+
+
+def lane_stamp_path(args):
+    package = lane_option(args.command, LANE_PACKAGE_OPTION)
+    if package and not LANE_PACKAGE_NAME.fullmatch(package):
+        raise ValueError(f'lane package {package!r} is not a package name')
+    return Path(args.stamp).with_name(LANE_STAMP.format(package=package)) if package else None
+
+
+def lane_run_targets(args):
+    return set(filter(None, LANE_TARGET_SEPARATOR.split(
+        lane_option(args.command, LANE_TESTS_OPTION))))
+
+
+def lane_stamp_without_run(args, revision, existing):
+    previous = existing.splitlines()
+    if not previous or previous[0] != revision:
+        return ''
+    remaining = set(filter(None, previous[1:])) - lane_run_targets(args)
+    return '\n'.join([revision, *sorted(remaining)]) + '\n' if remaining else ''
+
+
+def lane_stamp_body(args, revision, existing=''):
+    targets = lane_run_targets(args)
+    previous = existing.splitlines()
+    if previous and previous[0] == revision:
+        targets.update(filter(None, previous[1:]))
+    return '\n'.join([revision, *sorted(targets)]) + '\n'
 
 
 def verify(args):
@@ -1522,6 +1708,8 @@ def verify_revision(args, finish_preparation):
     log = Path(args.log)
     raw = Path(args.raw)
     stamp.unlink(missing_ok=True)
+    lane_path = None
+    previous_lane = ''
     verdict(log, RED, f'Gate verification has not completed; inspect {raw}')
     if getattr(args, 'managed', False):
         try:
@@ -1535,10 +1723,18 @@ def verify_revision(args, finish_preparation):
         if fast and (stamp.name != FAST_GATE_STAMP or log.name != FAST_GATE_LOG):
             raise ValueError('fast verification requires fast evidence paths')
         canonical_verify_command(args.command, fast=fast)
+        lane_path = lane_stamp_path(args)
+        previous_lane = lane_path.read_text() if lane_path and lane_path.exists() else ''
         revision = git('rev-parse', '--verify', 'HEAD^{commit}')
         tree = git('rev-parse', '--verify', revision + '^{tree}')
         if git('status', '--porcelain', '--untracked-files=all'):
             raise ValueError('verify refuses a dirty tree: commit or stash first')
+        if lane_path:
+            previous_lane = lane_stamp_without_run(args, revision, previous_lane)
+            if previous_lane:
+                lane_path.write_text(previous_lane)
+            else:
+                lane_path.unlink(missing_ok=True)
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         verdict(log, RED, str(error))
         print(f'verify: {error}', file=sys.stderr)
@@ -1583,9 +1779,13 @@ def verify_revision(args, finish_preparation):
         output = raw.read_bytes()
         log.write_bytes(f'{GREEN}\nfailing tests: none\n'.encode() + output)
         stamp.write_text(revision + '\n')
+        if lane_path:
+            lane_path.write_text(lane_stamp_body(args, revision, previous_lane))
         raw.unlink()
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         stamp.unlink(missing_ok=True)
+        if lane_path:
+            lane_path.unlink(missing_ok=True)
         verdict(log, RED, f'Verification evidence rejected ({error})')
         print(f'verify: {error}', file=sys.stderr)
         return 1
@@ -1598,17 +1798,26 @@ def main():
     commands = parser.add_subparsers(dest='action', required=True)
     before = commands.add_parser('precommand')
     before.add_argument('--label', required=True)
-    before.add_argument('--sentinel', default='')
     before.add_argument('--silence-seconds', required=True, type=silence_seconds)
     before.add_argument('command', nargs=argparse.REMAINDER)
     check = commands.add_parser('preflight')
     check.add_argument('--engine', required=True)
     check.add_argument('--docker-host', default='')
     check.add_argument('--log', required=True)
-    path = commands.add_parser('lock-path')
-    path.add_argument('--engine', required=True)
-    path.add_argument('--docker-host', default='')
-    path.add_argument('--cache-slot', default='', type=cache_slot_argument)
+    for action in ('settings', 'gate-state'):
+        facts = commands.add_parser(action)
+        facts.add_argument('--silence-seconds', required=True, type=silence_seconds)
+        facts.add_argument('--space-mark', required=True)
+        if action == 'settings':
+            facts.add_argument('--dagger-names', nargs='+', default=[])
+            facts.add_argument('--git-paths', action='store_true')
+        else:
+            facts.add_argument('--engine', required=True)
+            facts.add_argument('--docker-host', default='')
+            facts.add_argument('--cache-slot', default='', type=cache_slot_argument)
+            facts.add_argument('--lease', action='store_true')
+    leased = commands.add_parser('lease-exec')
+    leased.add_argument('--goal', required=True)
     hold = commands.add_parser('locked-shell')
     hold.add_argument('--lock', required=True)
     hold.add_argument('--evidence-lock', required=True)
@@ -1664,7 +1873,9 @@ def main():
     if args.action == 'run':
         args.nested_gate = nests_lane(args.command)
     return {'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
-            'release': release, 'lock-path': lock_path, 'locked-shell': locked_shell,
+            'release': release, 'settings': settings,
+            'gate-state': gate_state, 'lease-exec': lease_exec,
+            'locked-shell': locked_shell,
             'lock-held': lock_held, 'session-exec': session_exec, 'run': run,
             'verify': verify, 'lane': lane}[args.action](args)
 

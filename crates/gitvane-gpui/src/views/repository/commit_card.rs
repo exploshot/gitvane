@@ -9,7 +9,7 @@ use crate::model::{
     BranchCardView, CardKey, CardMove, CommitCard, CommitCardView, DetailRow, GraphRowKey,
     SelectionGesture, cursor_target,
 };
-use crate::molecules::{HovercardActions, IssueHover};
+use crate::molecules::{HovercardActions, IssueClick, IssueHover};
 use crate::theme;
 use crate::views::{CardOpened, drive_hover_card};
 
@@ -126,8 +126,8 @@ impl RepositoryView {
             Rc::new(move |text: &str, cx: &mut App| {
                 copy_entity.update(cx, |view, cx| view.copy_card_text(text, cx));
             }),
-            Rc::new(move |key: &str, pointer: Point<Pixels>, cx: &mut App| {
-                open_entity.update(cx, |view, cx| view.open_issue_card(key, pointer, cx));
+            Rc::new(move |key: &str, click: IssueClick, pointer: Point<Pixels>, cx: &mut App| {
+                open_entity.update(cx, |view, cx| view.open_issue(key, click, pointer, cx));
             }),
             Self::hover_action(entity, Self::hover_pill_card),
         )

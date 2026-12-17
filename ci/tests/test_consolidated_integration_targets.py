@@ -15,7 +15,7 @@ EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 169),
     'crates/store': ('store', 117),
-    'crates/providers': ('providers', 62),
+    'crates/providers': ('providers', 63),
     'crates/shared-types': ('shared-types', 67),
     'crates/workspace-runtime': ('workspace-runtime', 134),
     'crates/cli': ('cli', 101),
@@ -217,12 +217,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
 
     def test_runtime_population_rejects_a_discovered_test_lost_to_filtering(self):
         output = 'suite::one: test\n1 test, 0 benchmarks\n'
-        with patch.object(population, 'cargo', return_value=output) as cargo:
-            with self.assertRaisesRegex(ValueError, 'expected 2 discovered tests'):
-                population.assert_discovered('sample', 'sample_integration', 2, skip='hidden')
-        cargo.assert_called_once_with(
-            ['--locked', '-p', 'sample', '--test', 'sample_integration',
-             '--', '--list', '--skip', 'hidden'], None)
+        with self.assertRaisesRegex(ValueError, 'expected 2 discovered tests'):
+            population.assert_discovered('sample', 'sample_integration', 2, output, skip='hidden')
 
     @patch.object(population.sys, 'platform', 'linux')
     def test_runtime_population_rejects_a_missing_required_name_at_the_expected_count(self):
@@ -233,18 +229,16 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
             names,
         )
         output = 'unrelated::test: test\n1 test, 0 benchmarks\n'
-        with patch.object(population, 'cargo', return_value=output):
-            with patch.dict(population.CONSOLIDATED_TESTS, {'git-engine': ('integration', 1)}):
-                with self.assertRaisesRegex(ValueError, 'required tests absent'):
-                    population.assert_discovered('git-engine', 'integration', 1)
+        with patch.dict(population.CONSOLIDATED_TESTS, {'git-engine': ('integration', 1)}):
+            with self.assertRaisesRegex(ValueError, 'required tests absent'):
+                population.assert_discovered('git-engine', 'integration', 1, output)
 
     def test_runtime_population_rejects_replaced_names_without_a_count_change(self):
         output = 'sample::replacement: test\n1 test, 0 benchmarks\n'
-        with patch.object(population, 'cargo', return_value=output):
-            with patch.dict(population.CONSOLIDATED_TESTS, {'sample': ('integration', 1)}):
-                with patch.dict(population.EXPECTED_NAME_DIGESTS, {'sample': '0' * 64}):
-                    with self.assertRaises(ValueError) as caught:
-                        population.assert_discovered('sample', 'integration', 1)
+        with patch.dict(population.CONSOLIDATED_TESTS, {'sample': ('integration', 1)}):
+            with patch.dict(population.EXPECTED_NAME_DIGESTS, {'sample': '0' * 64}):
+                with self.assertRaises(ValueError) as caught:
+                    population.assert_discovered('sample', 'integration', 1, output)
         actual = hashlib.sha256(b'replacement').hexdigest()
         self.assertIn(f'expected digest {"0" * 64}', str(caught.exception))
         self.assertIn(f'actual digest {actual}', str(caught.exception))
@@ -258,9 +252,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         output += f'\n{len(names)} tests, 0 benchmarks\n'
         target, linux_count = population.CONSOLIDATED_TESTS['workspace-runtime']
         with patch.object(population.sys, 'platform', 'darwin'):
-            with patch.object(population, 'cargo', return_value=output):
-                population.assert_discovered('workspace-runtime', target, linux_count)
+            population.assert_discovered('workspace-runtime', target, linux_count, output)
 
     def test_runtime_population_is_wired_into_workspace_gate(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
-        self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated'])"), 2)
+        self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])"), 2)

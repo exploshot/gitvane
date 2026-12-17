@@ -373,7 +373,9 @@ fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream(
         .unwrap();
     for (name, tracked) in [("ci/3941", Some("origin/main")), ("ci/3942", None)] {
         let mut branch = fixture.repo.branch(name, &commit, false).unwrap();
-        branch.set_upstream(tracked).unwrap();
+        if tracked.is_some() {
+            branch.set_upstream(tracked).unwrap();
+        }
         fixture.repo.set_head(&format!("refs/heads/{name}")).unwrap();
 
         let (exit, reply) = json_in(&fixture.path, ["push", "--set-upstream"]);

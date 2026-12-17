@@ -293,12 +293,10 @@ pub struct SidebarActions {
     pub toggle: ToggleSidebar,
     pub new_branch: ToggleSidebar,
     pub toggle_section: ToggleSection,
-    pub open_section: ToggleSection,
     pub toggle_folder: ToggleFolder,
     pub fetch_remote: FetchRemote,
     pub row_action: RowAction,
     pub stash_drop: StashDropHandler,
-    pub fetch_all: ToggleSidebar,
     pub open_menu: OpenHeaderMenu,
     pub move_section: SectionMove,
     pub open_section_menu: SectionMenu,
@@ -342,7 +340,6 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
         SidebarHeader { name: frame.name, path: frame.path, collapsed },
         move |_, _, cx| toggle(cx),
         header_button(frame.chip.is_some(), &actions.new_branch),
-        header_button(frame.can_fetch, &actions.fetch_all),
         menu_button(frame.can_open_menu, &actions.open_menu),
     );
     let shell = surface(SurfaceVariant::Island)
@@ -419,15 +416,7 @@ fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
         let id = chip.id.clone();
         press(move |_, _, cx| select(&id, cx))
     });
-    let section_button = |kind: RefSectionKind| {
-        let open = Rc::clone(&actions.open_section);
-        press(move |_, _, cx| open(kind, cx))
-    };
-    sidebar_rail(
-        reveal_button,
-        section_button(RefSectionKind::Stashes),
-        section_button(RefSectionKind::Worktrees),
-    )
+    sidebar_rail(reveal_button)
 }
 
 fn menu_button(enabled: bool, open: &OpenHeaderMenu) -> Option<ClickHandler> {

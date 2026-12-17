@@ -865,6 +865,7 @@ fn parse_record(
             stack_size,
             stack_name,
             created_at: facts.created_at,
+            closed_at: None,
             mergeability,
         },
         facts,

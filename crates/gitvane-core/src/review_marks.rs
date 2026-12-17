@@ -20,9 +20,7 @@ pub async fn set_review_mark_impl(
         provider,
     )
     .await?;
-    store
-        .set_review_mark_for_current_scope(request.scope.clone(), request.node_id, content_anchor)
-        .await?;
+    store.set_review_mark(request.scope.clone(), request.node_id, content_anchor).await?;
     store.list_review_marks(request.scope).await
 }
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, Point,
-    SharedString, Size, WeakEntity, Window, px,
+    SharedString, Size, WeakEntity, Window,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
@@ -28,7 +28,7 @@ use crate::model::{
     names_folder, names_remote, push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
-    ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
+    ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
@@ -99,11 +99,9 @@ impl RepositoryView {
 
     pub(super) fn open_header_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let target = match &self.state {
-            RepositoryState::Ready(data) => Ok(ContextTarget::Header {
-                tags: data.tags.listed().map(Vec::len),
-                submodules_loading: self.loads.in_flight(),
-                managing_worktrees: self.management.tab() == Some(ManagementTab::Worktrees),
-            }),
+            RepositoryState::Ready(data) => {
+                Ok(ContextTarget::Header { tags: data.tags.listed().map(Vec::len) })
+            }
             _ => Err(copy::REFUSAL_TARGET_CHANGED),
         };
         self.open_context_menu(target, position, cx);
@@ -566,9 +564,7 @@ impl RepositoryView {
             Ok(target) => {
                 self.close_ref_menu(cx);
                 self.toolbar_menu = None;
-                self.context.open(target);
-                self.context_position = position;
-                self.context_focus_pending = true;
+                self.context.show(target, position);
             }
             Err(refusal) => self.warn(refusal, None, cx),
         }
@@ -587,12 +583,12 @@ impl RepositoryView {
                 let head = self.context_head();
                 match self.context.activate(command, head.as_ref()) {
                     Ok(Some(effect)) => self.apply_context_effect(effect, cx),
-                    Ok(None) => self.context_focus_pending = self.context.awaiting_input(),
+                    Ok(None) => self.context.focus_pending = self.context.awaiting_input(),
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }
             }
             ContextAction::ChooseMainline(parent) => match self.context.choose_mainline(parent) {
-                Ok(()) => self.context_focus_pending = self.context.awaiting_input(),
+                Ok(()) => self.context.focus_pending = self.context.awaiting_input(),
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
             ContextAction::Confirm => {
@@ -605,7 +601,7 @@ impl RepositoryView {
             }
             ContextAction::Submit => match self.context.submit_prompt() {
                 Ok(Some(effect)) => self.apply_context_effect(effect, cx),
-                Ok(None) => self.context_focus_pending = self.context.awaiting_input(),
+                Ok(None) => self.context.focus_pending = self.context.awaiting_input(),
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
         }
@@ -789,17 +785,16 @@ impl RepositoryView {
             })
             .collect();
         let multiline = self.context.multiline_prompt();
-        if self.context_focus_pending {
-            self.context_focus_pending = false;
+        if self.context.take_focus_pending() {
             match (self.context.prompt(), self.searches.get(CONTEXT_PROMPT_ID)) {
                 (Some(_), Some(search)) if !multiline => search.focus(window, cx),
                 (Some(_), _) if multiline => {}
-                _ => window.focus(&self.context_focus, cx),
+                _ => window.focus(&self.context.focus, cx),
             }
         }
         let handler = self.context_handler(cx);
         if let Some(confirmation) = self.context.confirmation() {
-            return Some(confirmation_modal(&confirmation, &self.context_focus, &handler));
+            return Some(confirmation_modal(&confirmation, &self.context.focus, &handler));
         }
         let label = self.context.prompt_label();
         let field = self.context.prompt().and_then(|_| {
@@ -835,18 +830,7 @@ impl RepositoryView {
         });
         match field {
             Some(field) if multiline => Some(reword_modal(label?, field, &handler)),
-            field => Some(context_menu(
-                &ContextMenuView {
-                    items: &items,
-                    picker: self.context.picker(),
-                    position: self.context_position,
-                    max_height: window.viewport_size().height - px(theme::SPACE_12_PX * 2.0),
-                    highlight: self.context.highlight(),
-                    focus: &self.context_focus,
-                },
-                field,
-                &handler,
-            )),
+            field => Some(context_menu(&self.context, &items, window, field, &handler)),
         }
     }
 

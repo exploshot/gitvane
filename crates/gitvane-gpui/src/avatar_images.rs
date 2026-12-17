@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ use tokio::runtime::Handle;
 
 use crate::atoms::AvatarSource;
 use crate::copy;
+use crate::lru::Lru;
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::runtime::run_on;
 use crate::theme;
@@ -27,62 +28,6 @@ const MAX_ATTEMPTS: u32 = 3;
 const RETRY_BACKOFF: Duration = Duration::from_secs(2);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 const REFRESH_COALESCE: Duration = Duration::from_millis(50);
-
-struct Lru<V> {
-    entries: HashMap<String, (u64, V)>,
-    order: BTreeMap<u64, String>,
-    tick: u64,
-}
-
-impl<V> Lru<V> {
-    fn new() -> Self {
-        Self { entries: HashMap::new(), order: BTreeMap::new(), tick: 0 }
-    }
-
-    fn next_tick(&mut self) -> u64 {
-        self.tick += 1;
-        self.tick
-    }
-
-    fn touch(&mut self, key: &str) -> Option<&V> {
-        let tick = self.next_tick();
-        let entry = self.entries.get_mut(key)?;
-        self.order.remove(&entry.0);
-        entry.0 = tick;
-        self.order.insert(tick, key.to_owned());
-        Some(&entry.1)
-    }
-
-    fn contains(&self, key: &str) -> bool {
-        self.entries.contains_key(key)
-    }
-
-    fn insert(&mut self, key: String, value: V) -> Option<V> {
-        let replaced = self.remove(&key);
-        let tick = self.next_tick();
-        self.order.insert(tick, key.clone());
-        self.entries.insert(key, (tick, value));
-        replaced
-    }
-
-    fn remove(&mut self, key: &str) -> Option<V> {
-        let (tick, value) = self.entries.remove(key)?;
-        self.order.remove(&tick);
-        Some(value)
-    }
-
-    fn pop_oldest(&mut self) -> Option<(String, V)> {
-        let (_, key) = self.order.pop_first()?;
-        let (_, value) = self.entries.remove(&key)?;
-        Some((key, value))
-    }
-
-    fn trim(&mut self, limit: usize) {
-        for _ in 0..self.entries.len().saturating_sub(limit) {
-            self.pop_oldest();
-        }
-    }
-}
 
 struct ReadyImage {
     image: Arc<RenderImage>,
@@ -103,11 +48,11 @@ struct AvatarImages {
     fetcher: Arc<AvatarFetcher>,
     handle: Handle,
     messages: Entity<MessageCentre>,
-    ready: Lru<ReadyImage>,
+    ready: Lru<String, ReadyImage>,
     ready_bytes: usize,
-    others: Lru<Settled>,
+    others: Lru<String, Settled>,
     pending: HashSet<String>,
-    reported: Lru<()>,
+    reported: Lru<String, ()>,
     refresh_queued: bool,
 }
 

@@ -197,9 +197,10 @@ pub use issue_hovercard::{
     SourcePick, SourcePicker, card_sections, issue_hovercard, issue_hovercard_loading,
 };
 pub use issue_row::{
-    IssueMenu, IssueRowStyle, issue_cells, issue_headings, issue_icon, issue_row, state_pill,
+    IssueMenu, IssueRowStyle, StatusOptions, issue_cells, issue_headings, issue_icon, issue_row,
+    state_pill,
 };
-pub use issue_text::{IssueHover, IssueOpen, issue_links, issue_text};
+pub use issue_text::{IssueClick, IssueHover, IssueOpen, issue_click, issue_links, issue_text};
 pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box};
 pub use managed_row::{managed_row, value_row};

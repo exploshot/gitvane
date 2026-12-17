@@ -255,6 +255,50 @@ pub enum ProviderIssueState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum ProviderIssueTransition {
+    Reopen,
+    Close,
+    CloseNotPlanned,
+}
+
+const GITHUB_TRANSITIONS: [ProviderIssueTransition; 3] = [
+    ProviderIssueTransition::Reopen,
+    ProviderIssueTransition::Close,
+    ProviderIssueTransition::CloseNotPlanned,
+];
+const GITLAB_TRANSITIONS: [ProviderIssueTransition; 2] =
+    [ProviderIssueTransition::Reopen, ProviderIssueTransition::Close];
+
+impl ProviderIssueTransition {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Reopen => "reopen",
+            Self::Close => "close",
+            Self::CloseNotPlanned => "close-not-planned",
+        }
+    }
+
+    pub fn offered(kind: ProviderKind) -> &'static [Self] {
+        match kind {
+            ProviderKind::GitHub => &GITHUB_TRANSITIONS,
+            ProviderKind::GitLab => &GITLAB_TRANSITIONS,
+        }
+    }
+
+    pub fn resolve(kind: ProviderKind, id: &str) -> Option<Self> {
+        Self::offered(kind).iter().copied().find(|transition| transition.id() == id)
+    }
+
+    pub const fn resulting_state(self) -> ProviderRequestState {
+        match self {
+            Self::Reopen => ProviderRequestState::Open,
+            Self::Close | Self::CloseNotPlanned => ProviderRequestState::Closed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ProviderRequestState {
     Open,
     Closed,

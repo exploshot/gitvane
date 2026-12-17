@@ -5,7 +5,7 @@ use gpui::{
     Div, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, div, px,
     rgb,
 };
-use shared_types::{JiraTransition, TrackerIssuePreview};
+use shared_types::{IssueTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
@@ -27,9 +27,9 @@ use crate::model::{
     IssueView, IssuesAction, IssuesBody,
 };
 use crate::molecules::{
-    IssueMenu, IssueRowStyle, action_row, card_sections, centred_empty_state, choice_segments,
-    empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row,
-    keyed_hover, panel_frame,
+    IssueMenu, IssueRowStyle, StatusOptions, action_row, card_sections, centred_empty_state,
+    choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard,
+    issue_row, keyed_hover, panel_frame,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme::{self, ThemeStyle};
@@ -59,7 +59,7 @@ pub struct IssueDetail<'a> {
     pub index: usize,
     pub view: &'a IssueView,
     pub issue: &'a TrackerIssuePreview,
-    pub transitions: &'a [JiraTransition],
+    pub transitions: &'a [IssueTransition],
     pub chosen_transition: usize,
     pub jira: JiraInputs,
     pub rich: Option<Div>,
@@ -73,6 +73,7 @@ pub struct IssuesPanel<'a> {
     pub state: IssueStateFilter,
     pub sort: IssueSort,
     pub hide_reviewed: bool,
+    pub status_menu: bool,
     pub cached: bool,
     pub review: Option<bool>,
     pub scope: IssueFilter,
@@ -89,6 +90,7 @@ struct IssueTable<'a> {
     previews: &'a [&'a TrackerIssuePreview],
     style: IssueRowStyle,
     selected: Option<usize>,
+    status_menu: Option<(usize, StatusOptions<'a>)>,
     card: Option<&'a IssueCard<'a>>,
 }
 
@@ -117,7 +119,7 @@ fn issue_table(
     on_context: &IssueContext,
     scroll: &ScrollHandle,
 ) -> Div {
-    let IssueTable { rows, previews, style, selected, card } = table;
+    let IssueTable { rows, previews, style, selected, status_menu, card } = table;
     let total = rows.len().min(previews.len());
     let window = scrolled_rows(scroll, total, theme::ROW_H_PX);
     let start = window.start;
@@ -133,16 +135,19 @@ fn issue_table(
                 revealed: entry.cursor || selected == Some(index),
                 ..style
             };
-            let row = issue_row(index, issue, entry.source, &row_style, on_action, on_context)
-                .id(SharedString::from(issue_row_id(index)))
-                .when(entry.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
-                .when(!entry.cursor, |row| {
-                    row.hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
-                })
-                .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
-                    context(index, event.position, cx)
-                })
-                .on_hover(keyed_hover(on_hover, &entry.hover_key));
+            let options =
+                status_menu.filter(|(open, _)| *open == index).map(|(_, options)| options);
+            let row =
+                issue_row(index, issue, entry.source, &row_style, options, on_action, on_context)
+                    .id(SharedString::from(issue_row_id(index)))
+                    .when(entry.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
+                    .when(!entry.cursor, |row| {
+                        row.hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
+                    })
+                    .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+                        context(index, event.position, cx)
+                    })
+                    .on_hover(keyed_hover(on_hover, &entry.hover_key));
             let panel = card.filter(|card| card.index == index).map(|card| {
                 let content = issue_hovercard(&CardView::tracker(card.view, card.issue), None);
                 hovercard_host(
@@ -166,7 +171,7 @@ fn issue_table(
 
 fn jira_section(
     index: usize,
-    transitions: &[JiraTransition],
+    transitions: &[IssueTransition],
     chosen: usize,
     inputs: JiraInputs,
     on_action: &IssuesHandler,
@@ -389,9 +394,17 @@ pub fn issues_panel(
         show_source,
         card,
         detail,
+        status_menu,
         ..
     } = props;
     let selected = detail.as_ref().map(|detail| detail.index);
+    let status_menu = detail.as_ref().filter(|_| status_menu).map(|detail| {
+        let options = match detail.transitions {
+            [] if detail.jira.busy => StatusOptions::Loading,
+            transitions => StatusOptions::Ready(transitions),
+        };
+        (detail.index, options)
+    });
     let list = match body {
         IssuesBody::Loading => skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element(),
         IssuesBody::Withheld => div().into_any_element(),
@@ -419,7 +432,8 @@ pub fn issues_panel(
             .into_any_element(),
         IssuesBody::Rows(rows) => {
             let style = IssueRowStyle { now, show_source, revealed: false, reviewed: None };
-            let table = IssueTable { rows, previews, style, selected, card: card.as_ref() };
+            let table =
+                IssueTable { rows, previews, style, selected, status_menu, card: card.as_ref() };
             issue_table(table, on_action, on_hover, on_context, scroll).into_any_element()
         }
         IssuesBody::Unlinked(rows) => div()

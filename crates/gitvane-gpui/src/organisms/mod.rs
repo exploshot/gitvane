@@ -112,7 +112,7 @@ pub use branch_review::{BranchReviewHandler, branch_review_panel};
 pub use check_log_modal::{CheckLogModal, check_log_modal};
 pub use ci_insights::{ci_insights_content, ci_insights_panel};
 pub use code_search::{CodeSearchReveal, code_search_panel};
-pub use command_palette::{PickHandler, command_palette};
+pub use command_palette::{PickHandler, command_palette, palette_child_index};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
@@ -126,7 +126,7 @@ pub use commit_graph::{
 pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{
-    ContextHandler, ContextMenuView, confirmation_modal, context_menu, reword_modal,
+    ContextHandler, ContextHost, confirmation_modal, context_menu, reword_modal,
 };
 pub use dependency_chips::dependency_chips;
 pub use dependency_config_dialog::dependency_config_dialog;
@@ -137,9 +137,9 @@ pub use dependency_insights::{
 pub use dependency_policy_form::{PolicyHost, PolicyTyped};
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
-    AgentMarkers, CloseAction, ComposerBuilder, DependencyLens, DiffTools, DiffViewer, FileContent,
-    FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LineAction, ModeAction,
-    ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
+    AgentMarkers, BlameTools, CloseAction, ComposerBuilder, DependencyLens, DiffTools, DiffViewer,
+    FileContent, FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LineAction,
+    ModeAction, ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
@@ -203,7 +203,9 @@ pub use pull_request_header::{
     HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader, ScopeRow,
     pull_request_header,
 };
-pub use pull_request_nav::{PullRequestNavHandlers, PullRequestNavView, pull_request_nav};
+pub use pull_request_nav::{
+    PullRequestNavHandlers, PullRequestNavView, SavedMenuHandler, pull_request_nav,
+};
 pub use pull_request_preview_panel::pr_preview_panel;
 pub use pull_request_states::{
     pull_request_detail_loading, pull_request_loading_card, pull_request_no_account,

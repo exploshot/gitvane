@@ -28,7 +28,7 @@ use gpui::{Context, Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px
 use gpui_base::{h_flex, v_flex};
 use shared_types::jira_outbox::{ASSIGNEE_CLEAR, JiraEdit, JiraField, JiraQueueAction};
 use shared_types::outbox::OutboxState;
-use shared_types::{JiraTransition, TrackerConnection, TrackerIssuePreview};
+use shared_types::{IssueTransition, TrackerConnection, TrackerIssuePreview};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -64,7 +64,7 @@ pub(super) struct Triage {
     inbox: Inbox,
     editor: Option<Editor>,
     limit_draft: Option<(Editor, String)>,
-    transitions: Vec<JiraTransition>,
+    transitions: Vec<IssueTransition>,
     busy: bool,
     queue_busy: bool,
     queue_open: bool,
@@ -336,10 +336,15 @@ impl RepositoryView {
                     let Some(connection) = state.connections.first().cloned() else { return };
                     let generation = state.generation;
                     let key = issue.issue_id.clone();
-                    let work = self.runtime.triage_transitions(connection, key.clone());
+                    let work = self.runtime.jira_action(
+                        self.path.clone(),
+                        connection.connection_id.clone(),
+                        key.clone(),
+                        gitvane_core::issue_trackers::JiraIssueAction::Transitions,
+                    );
                     self.focus_search(TRIAGE_INPUT_ID, cx);
                     self.spawn_tracked(
-                        copy::JOB_LOADING_JIRA_TRANSITIONS,
+                        copy::JOB_LOADING_ISSUE_TRANSITIONS,
                         work,
                         cx,
                         move |view, result, cx| {
@@ -356,7 +361,7 @@ impl RepositoryView {
                             match result {
                                 Ok(choices) => view.triage.transitions = choices,
                                 Err(error) => view.report_read_error(
-                                    copy::JIRA_TRANSITIONS_FAILED,
+                                    copy::ISSUE_TRANSITIONS_FAILED,
                                     &error,
                                     cx,
                                 ),
@@ -729,6 +734,7 @@ impl RepositoryView {
                         issue,
                         triaged.then(|| reviewed(view, issue)),
                         pending,
+                        crate::molecules::state_pill(issue),
                     ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.triage.editor = None;

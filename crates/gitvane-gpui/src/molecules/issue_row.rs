@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, Pixels, Point, SharedString, div, px, rgb};
-use shared_types::{TrackerIssuePreview, TrackerStateCategory};
+use gpui::{AnyElement, App, Div, Pixels, Point, SharedString, div, px, rgb};
+use gpui_base::v_flex;
+use shared_types::{IssueTransition, TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, avatar, badge,
@@ -10,12 +11,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_ASSIGNEE_SLUG, ISSUE_MENU_SLUG, ISSUE_UPDATED_SLUG, ISSUES_HEADINGS_SELECTOR,
-    issue_action_id, issue_row_id,
+    ISSUE_ASSIGNEE_SLUG, ISSUE_MENU_SLUG, ISSUE_STATUS_MENU_ID, ISSUE_STATUS_OPTION_ID,
+    ISSUE_STATUS_SLUG, ISSUE_UPDATED_SLUG, ISSUES_HEADINGS_SELECTOR, issue_action_id, issue_row_id,
 };
 use crate::model::times::{absolute_label, relative_short};
 use crate::model::triage::{field, story_points};
 use crate::model::{IssueOrigin, IssuesAction, assignee_label, initials, source_name};
+use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
 use crate::theme::{self, ThemeStyle};
 
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -89,6 +91,57 @@ pub fn state_pill(issue: &TrackerIssuePreview) -> Div {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum StatusOptions<'a> {
+    Loading,
+    Ready(&'a [IssueTransition]),
+}
+
+fn status_note(text: &'static str) -> AnyElement {
+    div().px_3().py_2().child(muted_text(text)).into_any_element()
+}
+
+fn status_dropdown(
+    index: usize,
+    issue: &TrackerIssuePreview,
+    options: Option<StatusOptions>,
+    on_action: &ActionHandler<IssuesAction>,
+) -> Div {
+    let toggle = Rc::clone(on_action);
+    let dismiss = Rc::clone(on_action);
+    let trigger = pressable(
+        state_pill(issue),
+        issue_action_id(index, ISSUE_STATUS_SLUG),
+        press(move |_, _, cx| {
+            cx.stop_propagation();
+            toggle(IssuesAction::OpenStatusMenu(index), cx);
+        }),
+    );
+    let current_state = issue.state.as_ref().map(|state| state.name.as_str());
+    let panel = options.map(|options| match options {
+        StatusOptions::Loading => status_note(copy::ISSUE_STATUS_LOADING),
+        StatusOptions::Ready([]) => status_note(copy::ISSUE_STATUS_EMPTY),
+        StatusOptions::Ready(transitions) => v_flex()
+            .children(transitions.iter().enumerate().map(|(position, transition)| {
+                menu_row(
+                    (ISSUE_STATUS_OPTION_ID, position),
+                    SharedString::from(transition.name.clone()),
+                    current_state.is_some_and(|name| name == transition.name),
+                    press(action_click(on_action, IssuesAction::PickStatus(position))),
+                )
+            }))
+            .into_any_element(),
+    });
+    dropdown_host(
+        (ISSUE_STATUS_MENU_ID, index),
+        trigger,
+        panel,
+        theme::TAB_MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(IssuesAction::CloseStatusMenu, cx),
+    )
+}
+
 fn source_cell(source: Option<IssueOrigin>) -> Div {
     let content = match source {
         Some(source) => {
@@ -149,6 +202,7 @@ pub fn issue_cells(
     issue: &TrackerIssuePreview,
     reviewed: Option<bool>,
     pending: bool,
+    state: Div,
 ) -> Div {
     leading_columns()
         .child(cell(theme::ICON_MD_PX).children(reviewed.map(|done| {
@@ -166,7 +220,7 @@ pub fn issue_cells(
                 .child(SharedString::from(issue.issue_id.clone())),
         )
         .child(title_cell().child(SharedString::from(issue.summary.clone())))
-        .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(state_pill(issue)))
+        .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(state))
         .child(cell(theme::CONTROL_H_PX).child(muted_text(story_points(issue).to_owned())))
         .child(cell(theme::CONTROL_H_PX).child(priority_icon(issue, index)))
         .child(cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(assignee_icon(issue, index)))
@@ -177,6 +231,7 @@ pub fn issue_row(
     issue: &TrackerIssuePreview,
     source: Option<IssueOrigin>,
     style: &IssueRowStyle,
+    status_options: Option<StatusOptions>,
     on_action: &ActionHandler<IssuesAction>,
     on_menu: &IssueMenu,
 ) -> Div {
@@ -193,8 +248,9 @@ pub fn issue_row(
         None => updated_cell.into_any_element(),
     };
     let menu = Rc::clone(on_menu);
+    let state = status_dropdown(index, issue, status_options, on_action);
     let select = pressable(
-        issue_cells(index, issue, style.reviewed, false)
+        issue_cells(index, issue, style.reviewed, false, state)
             .children(style.show_source.then(|| source_cell(source)))
             .child(updated_cell),
         issue_action_id(index, copy::DEPENDENCY_DETAILS),

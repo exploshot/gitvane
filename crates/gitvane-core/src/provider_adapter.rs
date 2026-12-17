@@ -213,6 +213,18 @@ impl Adapter {
         }
     }
 
+    pub async fn transition_issue(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        transition: shared_types::provider::ProviderIssueTransition,
+    ) -> Result<ProviderIssue, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.transition_issue(repository, number, transition).await,
+            Self::GitLab(adapter) => adapter.transition_issue(repository, number, transition).await,
+        }
+    }
+
     pub async fn reference_issue(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -902,6 +914,7 @@ fn conversation_dtos(
             body: review.body,
             created_at,
             anchor: None,
+            issue_note: false,
         };
         let mut item = comment_dto(summary, Some(thread_id), None);
         item.head_oid = review.commit_oid;
@@ -2749,7 +2762,12 @@ fn gitlab_comment_page(page: Page<domain::ReviewThread>) -> Result<ProviderComme
     let mut items = Vec::new();
     for thread in page.items {
         for comment in thread.comments {
-            items.push(comment_dto(comment, Some(thread.id.clone()), Some(thread.resolved)));
+            let issue_note = comment.issue_note;
+            let mut item = comment_dto(comment, Some(thread.id.clone()), Some(thread.resolved));
+            if issue_note {
+                item.kind = Some(ProviderCommentKind::IssueComment);
+            }
+            items.push(item);
         }
     }
     Ok(ProviderCommentPage {

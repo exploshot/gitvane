@@ -1,5 +1,6 @@
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderReviewAction};
+use shared_types::pull_request_ipc::PrReviewDecision;
 use shared_types::review_draft_ipc::ReviewDraftVerdictDto;
 
 use crate::copy;
@@ -21,6 +22,14 @@ impl ReviewVerdict {
             Self::Comment => ProviderReviewAction::Comment,
             Self::Approve => ProviderReviewAction::Approve,
             Self::RequestChanges => ProviderReviewAction::RequestChanges,
+        }
+    }
+
+    pub fn decision(self) -> Option<PrReviewDecision> {
+        match self {
+            Self::Comment => None,
+            Self::Approve => Some(PrReviewDecision::Approved),
+            Self::RequestChanges => Some(PrReviewDecision::ChangesRequested),
         }
     }
 

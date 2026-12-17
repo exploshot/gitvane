@@ -139,6 +139,7 @@ pub struct ReviewComment {
     pub body: String,
     pub created_at: Timestamp,
     pub anchor: Option<CommentAnchor>,
+    pub issue_note: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

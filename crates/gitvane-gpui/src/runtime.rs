@@ -43,7 +43,8 @@ use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
     get_provider_reference_impl, get_provider_review_files_impl, get_provider_review_status_impl,
     load_provider_review_comments_impl, provider_issue_browser_url_impl, repository_identity,
-    run_provider_pull_request_action_impl, write_provider_review_comment_impl,
+    run_provider_pull_request_action_impl, transition_provider_issue_impl,
+    write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{Connection, ProviderService};
@@ -59,10 +60,11 @@ use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
-    repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
+    RepositoryPullRequests, RepositorySource, load_repository_pull_requests,
+    load_repository_pull_requests_page, repository_ci_insights, resolve_linked_repository,
+    sync_repository_pull_requests,
 };
-use gitvane_core::review_analysis::current_review_analysis_scope;
+use gitvane_core::review_analysis::{current_review_analysis_scope, review_mark_scope};
 use gitvane_core::review_analysis_start::{
     ReviewObservers, ReviewPageSink, ReviewProgressSink, start_review_analysis,
 };
@@ -118,7 +120,7 @@ use shared_types::{
     CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
     GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
+    HistorySearchRequest, ImageBlobRead, IssueTransition, JobId, JobProgress,
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
     ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
@@ -181,10 +183,11 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
-    PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
-    RangeSummary, RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget,
-    StackOutcome, StackPlan, commit_range,
+    AccountViews, ConversationComment, FlowDecision, InspectionRequest, Listing,
+    LocalPullRequestDraft, MarkChange, PageRequest, PreviewRuntimeState, PreviewTarget,
+    ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
+    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
+    commit_range, conversation_comments,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -856,15 +859,30 @@ struct RunServicesSlot {
     bus: Option<BusService>,
 }
 
+async fn repository_source(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+) -> Result<RepositorySource> {
+    if !is_remote_path(&path) {
+        return Ok(RepositorySource::Local(path));
+    }
+    let remotes = session
+        .load(path, ReadOperation::ResolveRepositoryProviderLink {})
+        .await?
+        .into_resolve_repository_provider_link()?;
+    Ok(RepositorySource::Remote { remotes })
+}
+
 async fn linked_connection(
+    session: &Arc<DashboardSession>,
     providers: Option<RepositoryProviders>,
     path: PathBuf,
 ) -> Result<Option<(ProviderRepository, Arc<Connection>)>> {
-    local_path(&path)?;
     let Some(providers) = providers else {
         return Ok(None);
     };
-    let Some(repository) = resolve_linked_repository(&providers.environment, path).await? else {
+    let source = repository_source(session, path).await?;
+    let Some(repository) = resolve_linked_repository(&providers.environment, source).await? else {
         return Ok(None);
     };
     let connection = providers.environment.provider().connection(&repository.connection_id).await?;
@@ -1151,9 +1169,12 @@ impl RepositoryRuntime {
         state: Option<PrQueryState>,
     ) -> RuntimeFuture<RepositoryPullRequests> {
         let providers = self.providers();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let providers = providers?;
-            let loaded = load_repository_pull_requests(&providers.environment, path, state).await?;
+            let source = repository_source(&session, path).await?;
+            let loaded =
+                load_repository_pull_requests(&providers.environment, source, state).await?;
             if let RepositoryPullRequests::Linked(linked) = &loaded {
                 sync_listed_pull_requests(&providers.sync, &linked.page.items).await?;
             }
@@ -1344,13 +1365,34 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn transition_provider_issue(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        transition_id: String,
+    ) -> RuntimeFuture<ProviderIssue> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            transition_provider_issue_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+                &transition_id,
+            )
+            .await
+        })
+    }
+
     pub fn linked_provider(
         &self,
         path: PathBuf,
     ) -> RuntimeFuture<Option<(ProviderRepository, ProviderKind)>> {
         let providers = self.providers.clone();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let Some((repository, connection)) = linked_connection(providers, path).await? else {
+            let Some((repository, connection)) =
+                linked_connection(&session, providers, path).await?
+            else {
                 return Ok(None);
             };
             Ok(Some((repository, connection.account.kind)))
@@ -1362,8 +1404,11 @@ impl RepositoryRuntime {
         path: PathBuf,
     ) -> RuntimeFuture<Option<EmailLoginsOutcome>> {
         let providers = self.providers.clone();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let Some((repository, connection)) = linked_connection(providers, path).await? else {
+            let Some((repository, connection)) =
+                linked_connection(&session, providers, path).await?
+            else {
                 return Ok(None);
             };
             let identity = repository_identity(connection.adapter.scope(), &repository)?;
@@ -1378,9 +1423,11 @@ impl RepositoryRuntime {
         merge_request: bool,
     ) -> RuntimeFuture<ProviderReference> {
         let providers = self.providers();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let repository = resolve_linked_repository(&environment, path)
+            let source = repository_source(&session, path).await?;
+            let repository = resolve_linked_repository(&environment, source)
                 .await?
                 .ok_or(Error::RepositoryProviderNotLinked)?;
             let provider = environment.provider();
@@ -1452,6 +1499,15 @@ impl RepositoryRuntime {
             )
             .await
         })
+    }
+
+    pub fn provider_review_conversation(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<Vec<ConversationComment>> {
+        let comments = self.provider_review_comments(repository, number);
+        Box::pin(async move { conversation_comments(comments.await?) })
     }
 
     pub fn write_provider_review_comment(
@@ -1614,25 +1670,25 @@ impl RepositoryRuntime {
     pub fn review_marks_snapshot(
         &self,
         review: WorkspaceReview,
-    ) -> RuntimeFuture<Option<ReviewMarksSnapshot>> {
+    ) -> RuntimeFuture<ReviewMarksSnapshot> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
             let store = environment.store();
             let provider = environment.provider();
-            let Some((scope, manifest)) =
+            let scope = review_mark_scope(&review, store, provider).await?;
+            let mut paths = HashMap::new();
+            if let Some((analysis_scope, manifest)) =
                 complete_review_analysis(&review, store, provider).await?
-            else {
-                return Ok(None);
-            };
-            let mut file_ids = HashMap::new();
-            each_stored_page(store, &scope, &manifest, |page| {
-                file_ids.extend(page.files.into_iter().map(|file| (file.path, file.id)));
-                Ok(())
-            })
-            .await?;
+            {
+                each_stored_page(store, &analysis_scope, &manifest, |page| {
+                    paths.extend(page.files.into_iter().map(|file| (file.id, file.path)));
+                    Ok(())
+                })
+                .await?;
+            }
             let marks = list_review_marks_impl(store, provider, &review, scope.clone()).await?;
-            Ok(Some(ReviewMarksSnapshot { scope, file_ids, marks }))
+            Ok(ReviewMarksSnapshot { scope, paths, marks })
         })
     }
 
@@ -2250,7 +2306,7 @@ impl RepositoryRuntime {
         connection_id: String,
         issue_id: String,
         action: JiraIssueAction,
-    ) -> RuntimeFuture<Vec<JiraTransition>> {
+    ) -> RuntimeFuture<Vec<IssueTransition>> {
         let issues = self.issue_intake();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -2659,14 +2715,14 @@ impl RepositoryRuntime {
                         .await?;
                 }
                 StackPlan::AdoptRemote { remote_name, branches } => {
-                    adopt_remote_stack(&session, path, remote_name, branches).await?;
+                    adopt_remote_stack(&session, path, remote_name, branches, sink).await?;
                 }
                 StackPlan::Rename(stack, name) => {
                     stack_panel::rename_stack(&session, path, stack, name).await?;
                 }
                 StackPlan::Import(tool, preview) => {
                     let outcome =
-                        stack_panel::confirm_import(&session, path, tool, *preview).await?;
+                        stack_panel::confirm_import(&session, path, tool, *preview, sink).await?;
                     return Ok(StackOutcome::Imported(Box::new(outcome)));
                 }
                 StackPlan::Checkout(target) => {
@@ -4201,15 +4257,6 @@ impl RepositoryRuntime {
         let intake = self.issue_intake();
         run_on(&self.handle, async move { intake?.triage(connection, action).await })
     }
-
-    pub fn triage_transitions(
-        &self,
-        connection: shared_types::TrackerConnection,
-        key: String,
-    ) -> RuntimeFuture<Vec<JiraTransition>> {
-        let intake = self.issue_intake();
-        run_on(&self.handle, async move { intake?.triage_transitions(connection, key).await })
-    }
 }
 
 impl RepositoryRuntime {
@@ -4226,9 +4273,12 @@ impl RepositoryRuntime {
             let Some(providers) = providers else { return Ok(None) };
             let intake = intake?;
             let bindings = tracker_bindings(&session, &intake, &path).await?;
-            let Some(mut links) =
-                gitvane_core::repository_pull_requests::triage_links(&providers.environment, path)
-                    .await?
+            let source = repository_source(&session, path).await?;
+            let Some(mut links) = gitvane_core::repository_pull_requests::triage_links(
+                &providers.environment,
+                &source,
+            )
+            .await?
             else {
                 return Ok(None);
             };

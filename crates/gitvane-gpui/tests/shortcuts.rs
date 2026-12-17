@@ -226,7 +226,10 @@ fn zoom_actions_are_workspace_chords_without_a_context() {
     let workspace = registry
         .entries()
         .iter()
-        .filter(|entry| entry.group == "Workspace" && entry.id != OPEN_SHORTCUTS_ID)
+        .filter(|entry| {
+            entry.group == "Workspace"
+                && ![OPEN_SHORTCUTS_ID, CONFIRM_DIALOG_ID, CANCEL_DIALOG_ID].contains(&entry.id)
+        })
         .count();
     assert_eq!(workspace, expected.len());
     for (id, label) in expected {
@@ -385,4 +388,16 @@ fn rebinding_before_the_component_bindings_are_captured_is_a_typed_error() {
         let refused = rebind_keys(bindings, cx);
         assert!(matches!(refused, Err(shared_errors::Error::Validation { .. })), "{refused:?}");
     });
+}
+
+#[test]
+fn every_registry_id_is_accepted_by_durable_validation() {
+    let registry = ShortcutRegistry::defaults(Platform::Other);
+    let entries = registry.entries();
+    assert!(entries.len() >= shared_types::shortcut_ids::SHORTCUT_IDS.len());
+    for entry in entries {
+        let bindings = std::iter::once((entry.id.to_owned(), String::new())).collect();
+        let checked = shared_types::durable::check_keyboard_bindings(&bindings);
+        assert!(checked.is_ok(), "{} {checked:?}", entry.id);
+    }
 }

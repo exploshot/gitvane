@@ -23,7 +23,7 @@ use shared_types::{StackId, StackNavigationJoin, StackNavigationLink, StackNavig
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET: &str = "fixture-token-never-live";
 const CREATED: &str = "2026-09-06T12:00:00Z";
-const GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT: usize = 6;
+const GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT: usize = 4;
 const GITHUB_DESCRIPTION_STALE_REQUEST_COUNT: usize = 2;
 
 struct ScriptedTransport {
@@ -408,9 +408,7 @@ async fn github_update_description_confirms_after_matching_readback() {
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         response(before),
-        response(github_repository(scope.instance())),
         response(after.clone()),
-        response(github_repository(scope.instance())),
         response(after),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -425,7 +423,7 @@ async fn github_update_description_confirms_after_matching_readback() {
     transport.assert_exhausted(GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT);
-    let patch = &requests[3];
+    let patch = &requests[2];
     assert_eq!(patch.method(), Method::PATCH);
     assert!(patch.url().path().ends_with("/repositories/42/pulls/7"));
     let payload: Value = serde_json::from_slice(patch.body().unwrap().as_bytes().unwrap()).unwrap();
@@ -440,9 +438,7 @@ async fn github_update_description_readback_mismatch_is_a_typed_error() {
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         response(before),
-        response(github_repository(scope.instance())),
         response(unchanged.clone()),
-        response(github_repository(scope.instance())),
         response(unchanged),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();

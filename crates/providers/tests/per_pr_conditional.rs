@@ -318,6 +318,9 @@ const GRAPHQL_DATE_SECONDS: i64 = 1_796_990_400;
 const SERVER_DATE: &str = "Thu, 01 Jan 1970 00:01:40 GMT";
 const SERVER_DATE_SECONDS: i64 = 100;
 const GRAPHQL_PATH: &str = "/graphql";
+const GITHUB_CLOUD_API_ORIGIN: &str = "https://api.github.com";
+const GITHUB_ENTERPRISE_API_ORIGIN: &str = "https://github.com/api/v3";
+const REPOSITORY_PATH_SUFFIX: &str = "/repos/group/project";
 const PROBE_OPERATION: &str = "PullRequestConversationProbe";
 const THREADS_OPERATION: &str = "PullRequestReviewThreads";
 
@@ -402,7 +405,7 @@ impl RoutedTransport {
                 "number": 7, "reviewThreads": {
                     "pageInfo": {"hasNextPage": false, "endCursor": null},
                     "nodes": [untouched, edited]}}}, "rateLimit": {"cost": 1}}})
-        } else if request.path == "/repos/group/project" {
+        } else if request.path.ends_with(REPOSITORY_PATH_SUFFIX) {
             json!({"id": 42, "full_name": "group/project", "fork": false,
                 "default_branch": "main",
                 "permissions": {"pull": true, "push": false, "admin": false},
@@ -437,10 +440,14 @@ impl HttpTransport for RoutedTransport {
 }
 
 fn github_scope(deployment: Deployment) -> AccountScope {
+    let api_origin = match deployment {
+        Deployment::Cloud => GITHUB_CLOUD_API_ORIGIN,
+        Deployment::SelfHosted => GITHUB_ENTERPRISE_API_ORIGIN,
+    };
     let instance = ProviderInstance::new(
         ProviderKind::GitHub,
         deployment,
-        InstanceOrigin::parse("https://api.github.com").unwrap(),
+        InstanceOrigin::parse(api_origin).unwrap(),
         InstanceOrigin::parse("https://github.com").unwrap(),
     );
     AccountScope::new(instance, AccountId::new("1").unwrap())
@@ -567,7 +574,7 @@ async fn github_repository_lookup_is_resolved_once_per_adapter() {
     adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
     adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
 
-    assert_eq!(transport.count(|request| request.path == "/repos/group/project"), 1);
+    assert_eq!(transport.count(|request| request.path.ends_with(REPOSITORY_PATH_SUFFIX)), 1);
 }
 
 #[tokio::test]
@@ -578,7 +585,7 @@ async fn self_hosted_github_repository_lookup_runs_on_every_call() {
     adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
     adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
 
-    assert_eq!(transport.count(|request| request.path == "/repos/group/project"), 2);
+    assert_eq!(transport.count(|request| request.path.ends_with(REPOSITORY_PATH_SUFFIX)), 2);
 }
 
 #[tokio::test]
@@ -594,5 +601,5 @@ async fn a_failed_github_repository_lookup_is_not_cached() {
     assert!(adapter.list_change_requests(&reassigned, PageCursor::First).await.is_err());
     assert!(adapter.list_change_requests(&reassigned, PageCursor::First).await.is_err());
 
-    assert_eq!(transport.count(|request| request.path == "/repos/group/project"), 2);
+    assert_eq!(transport.count(|request| request.path.ends_with(REPOSITORY_PATH_SUFFIX)), 2);
 }

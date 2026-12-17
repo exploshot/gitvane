@@ -346,7 +346,6 @@ async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
         let transport = ScriptedTransport::new(vec![
             response(github_repository(scope.instance())),
             response(issue_response),
-            response(github_repository(scope.instance())),
             response(github_pull(scope.instance())),
         ]);
         let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -356,11 +355,11 @@ async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
         assert_eq!(pull.number, 7);
         assert_eq!(pull.source.ref_name, "topic");
         assert_eq!(pull.target.ref_name, "main");
-        transport.assert_exhausted(4);
+        transport.assert_exhausted(3);
         let requests = transport.requests.lock().unwrap();
-        assert_eq!(requests.len(), 4);
+        assert_eq!(requests.len(), 3);
         assert_eq!(requests[1].url().path(), "/repositories/42/issues/7");
-        assert_eq!(requests[3].url().path(), "/repositories/42/pulls/7");
+        assert_eq!(requests[2].url().path(), "/repositories/42/pulls/7");
         observed += 1;
     }
     assert_eq!(observed, expected_cases);
@@ -598,9 +597,7 @@ async fn github_cloud_issue_pages_follow_the_repository_id_next_link_and_reject_
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         Ok(first_page),
-        response(github_repository(scope.instance())),
         response(json!([issue(2)])),
-        response(github_repository(scope.instance())),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
 
@@ -635,9 +632,9 @@ async fn github_cloud_issue_pages_follow_the_repository_id_next_link_and_reject_
         "{refused:?}"
     );
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 3);
     assert_eq!(requests[1].url().path(), "/repositories/42/issues");
-    assert_eq!(requests[3].url().path(), "/repositories/42/issues");
+    assert_eq!(requests[2].url().path(), "/repositories/42/issues");
 }
 
 #[tokio::test]
@@ -712,7 +709,6 @@ async fn github_issue_scan_preserves_the_next_page_after_a_pull_request_only_bud
             .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
         replies.push(Ok(reply));
     }
-    replies.push(response(github_repository(scope.instance())));
     replies.push(response(json!([{
         "number": 973,
         "title": "Issue after pull requests",
@@ -742,7 +738,7 @@ async fn github_issue_scan_preserves_the_next_page_after_a_pull_request_only_bud
     assert_eq!(following.items.len(), 1);
     assert_eq!(following.items[0].number, 973);
     assert!(following.next.is_none());
-    transport.assert_exhausted(MAX_GITHUB_ISSUE_SCAN_PAGES + 3);
+    transport.assert_exhausted(MAX_GITHUB_ISSUE_SCAN_PAGES + 2);
 }
 fn github_pull(instance: &ProviderInstance) -> Value {
     json!({"id":900,"number":7,"title":"Review","body":"body","state":"open","draft":true,
@@ -1532,8 +1528,14 @@ async fn github_files_follow_canonical_repository_id_links_without_relaxing_scop
                 .unwrap(),
             );
             let mut replies = vec![response(github_repository(scope.instance())), Ok(first)];
+            let (repository_lookups_after_first_page, second_page_index) = match deployment {
+                Deployment::Cloud => (0, 2),
+                Deployment::SelfHosted => (1, 3),
+            };
             if linked_id == 42 {
-                replies.push(response(github_repository(scope.instance())));
+                for _ in 0..repository_lookups_after_first_page {
+                    replies.push(response(github_repository(scope.instance())));
+                }
                 replies.push(response(json!([file("second.rs")])));
             }
             let transport = ScriptedTransport::new(replies);
@@ -1553,13 +1555,16 @@ async fn github_files_follow_canonical_repository_id_links_without_relaxing_scop
             let paths: Vec<_> =
                 first.items.iter().chain(&second.items).map(|file| file.path.as_str()).collect();
             assert_eq!(paths, ["first.rs", "second.rs"]);
-            transport.assert_exhausted(4);
+            transport.assert_exhausted(second_page_index + 1);
             let requests = transport.requests.lock().unwrap();
-            for index in [1, 3] {
+            for index in [1, second_page_index] {
                 assert!(requests[index].url().path().ends_with(&linked_path));
             }
             assert!(
-                requests[3].url().query_pairs().any(|(key, value)| key == "page" && value == "2")
+                requests[second_page_index]
+                    .url()
+                    .query_pairs()
+                    .any(|(key, value)| key == "page" && value == "2")
             );
         }
     }
@@ -1579,7 +1584,7 @@ async fn github_changed_locator_identity_is_rejected_before_id_scoped_requests()
 }
 
 #[tokio::test]
-async fn reopened_github_changed_files_revalidate_repository_identity_and_page_validator() {
+async fn reopened_github_changed_files_revalidate_the_page_validator() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "reopened-files");
     let file = json!({"filename":"first.rs","status":"modified","additions":1,"deletions":0});
     let mut first = response(json!([file])).unwrap();
@@ -1587,7 +1592,6 @@ async fn reopened_github_changed_files_revalidate_repository_identity_and_page_v
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         Ok(first),
-        response(github_repository(scope.instance())),
         response_with(StatusCode::NOT_MODIFIED, &[]),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -1597,12 +1601,11 @@ async fn reopened_github_changed_files_revalidate_repository_identity_and_page_v
     assert_eq!(first.items.len(), 1);
     assert_eq!(reopened.items.len(), 1);
     assert_eq!(first.items[0].path, reopened.items[0].path);
-    transport.assert_exhausted(4);
+    transport.assert_exhausted(3);
     let requests = transport.requests.lock().unwrap();
     assert!(requests[0].url().path().ends_with("/repos/group/project"));
     assert!(requests[1].url().path().ends_with("/repositories/42/pulls/7/files"));
-    assert!(requests[2].url().path().ends_with("/repos/group/project"));
-    assert_eq!(requests[3].headers().get("if-none-match").unwrap(), "\"files-v1\"");
+    assert_eq!(requests[2].headers().get("if-none-match").unwrap(), "\"files-v1\"");
 }
 
 #[tokio::test]
@@ -1703,7 +1706,6 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         response(github_pull(scope.instance())),
-        response(github_repository(scope.instance())),
         response(github_review()),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -1721,9 +1723,9 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
     };
     let result = adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap();
     assert!(matches!(result, WriteOutcome::Confirmed(_)));
-    transport.assert_exhausted(4);
+    transport.assert_exhausted(3);
     let requests = transport.requests.lock().unwrap();
-    let request = &requests[3];
+    let request = &requests[2];
     assert_eq!(request.method(), Method::POST);
     assert_eq!(request.url().path(), "/repositories/42/pulls/7/reviews");
     let payload: Value =
@@ -3150,7 +3152,6 @@ async fn github_bodyless_approval_is_submitted_with_the_inspected_head() {
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         response(github_pull(scope.instance())),
-        response(github_repository(scope.instance())),
         response(github_review()),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -3164,10 +3165,10 @@ async fn github_bodyless_approval_is_submitted_with_the_inspected_head() {
         adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap(),
         WriteOutcome::Confirmed(_)
     ));
-    transport.assert_exhausted(4);
+    transport.assert_exhausted(3);
     let requests = transport.requests.lock().unwrap();
     let payload: Value =
-        serde_json::from_slice(requests[3].body().unwrap().as_bytes().unwrap()).unwrap();
+        serde_json::from_slice(requests[2].body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(payload["event"], "APPROVE");
     assert_eq!(payload["commit_id"], HEAD);
     assert_eq!(payload["body"], "");

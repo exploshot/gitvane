@@ -107,10 +107,13 @@ pub fn put_cached_commit_nodes(
     Ok(())
 }
 
+pub(crate) fn is_object_hex(oid: &str) -> bool {
+    matches!(oid.len(), SHA1_HEX_BYTES | SHA256_HEX_BYTES)
+        && oid.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 fn node_key(repository_id: &str, oid: &str) -> Result<Vec<u8>, Error> {
-    if !matches!(oid.len(), SHA1_HEX_BYTES | SHA256_HEX_BYTES)
-        || !oid.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
+    if !is_object_hex(oid) {
         return Err(node_error("node_key_validation")("invalid repository identity or commit OID"));
     }
     let mut key = repository_prefix(repository_id)?;

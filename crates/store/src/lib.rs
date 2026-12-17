@@ -51,6 +51,12 @@ mod cache_compaction;
 mod cache_engine;
 mod cache_retention;
 mod cache_roles;
+mod code_index_cache;
+pub use code_index_cache::{
+    CODE_INDEX_AGGREGATE_BUDGET_BYTES, CODE_INDEX_NAMESPACE_BUDGET_BYTES,
+    CODE_INDEX_SHARD_MAX_BYTES, CODE_INDEX_TOKEN_MAX_BYTES, get_code_postings, get_code_symbols,
+    put_code_postings, put_code_symbols,
+};
 mod ci_insights;
 mod commit_graph;
 mod commit_nodes;

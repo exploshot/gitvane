@@ -7,7 +7,7 @@ use shared_types::endpoint::{
 };
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 29;
+pub const SCHEMA_VERSION: u32 = 30;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -236,6 +236,13 @@ pub const COMMIT_INDEX_PIN_LAYOUT: TableDefinition<(&[u8], &[u8]), &[u8]> =
     TableDefinition::new("commit_index_pin_layout_v2");
 pub const COMMIT_INDEX_PIN_COVERAGE: TableDefinition<(&[u8], &[u8]), u64> =
     TableDefinition::new("commit_index_pin_coverage_v2");
+
+pub const CODE_SYMBOLS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("code_symbols_v1");
+pub const CODE_POSTINGS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("code_postings_v1");
+pub const CODE_INDEX_RECENCY_TABLE: TableDefinition<u64, &[u8]> =
+    TableDefinition::new("code_index_recency_v1");
 
 pub const REPOSITORY_ACTIVITY_META: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("repository_activity_meta_v1");

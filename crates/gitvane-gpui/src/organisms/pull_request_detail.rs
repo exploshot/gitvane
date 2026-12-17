@@ -12,11 +12,12 @@ use crate::copy;
 use crate::element_ids::{
     PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
     REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
-    REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID,
+    REPO_PR_LABEL_INPUT_ID, REPO_PR_LABEL_REMOVE_PREFIX, REPO_PR_REVIEWER_INPUT_ID,
+    REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID,
     repo_pr_reviewer_suggestion_id, verdict_id,
 };
 use crate::model::{
-    CiInsightsBody, ComparisonView, ConversationComment, ManagementConfirmation,
+    CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
     OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
     PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewVerdict,
     ReviewerView, control_block,
@@ -151,6 +152,75 @@ fn reviewer_input(bar: &PullRequestBarView, on_action: &RepositoryPullRequestsHa
     )
 }
 
+fn add_row(input: impl IntoElement, button: impl IntoElement) -> Div {
+    div().flex().items_center().gap_2().child(div().flex_1().min_w_0().child(input)).child(button)
+}
+
+fn labels_section(
+    row: &PullRequestRowView,
+    bar: &PullRequestBarView,
+    labels: &[LabelView],
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    let editable = row.is_open();
+    let control = PullRequestControl::Labels;
+    let blocked = control_block(control, row, bar);
+    section(
+        copy::REPO_PR_SECTION_LABELS,
+        v_flex()
+            .gap_1()
+            .child(div().flex().flex_wrap().gap_2().children(labels.iter().map(|label| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(label_badge(label.name.clone(), label.color))
+                    .when(editable, |chip| {
+                        chip.child(icon_button(
+                            verdict_id(REPO_PR_LABEL_REMOVE_PREFIX, &label.name),
+                            IconName::Minus,
+                            blocked.unwrap_or(copy::PR_ACTION_REMOVE_LABEL),
+                            IconButtonKind::Compact,
+                            press_if(
+                                blocked.is_none(),
+                                action_click(
+                                    on_action,
+                                    RepositoryPullRequestsAction::bar(
+                                        PullRequestBarAction::RemoveLabel(label.name.clone()),
+                                    ),
+                                ),
+                            ),
+                        ))
+                    })
+            })))
+            .when(editable, |list| {
+                list.child(add_row(
+                    text_input(
+                        REPO_PR_LABEL_INPUT_ID,
+                        &bar.label_draft,
+                        copy::PR_LABEL_PLACEHOLDER,
+                        edit_action(on_action, |text| {
+                            RepositoryPullRequestsAction::bar(PullRequestBarAction::EditLabelDraft(
+                                text,
+                            ))
+                        }),
+                    )
+                    .on_enter_action(
+                        on_action,
+                        RepositoryPullRequestsAction::bar(PullRequestBarAction::AddLabel),
+                    ),
+                    control_button(
+                        control,
+                        ButtonKind::Ghost,
+                        blocked,
+                        RepositoryPullRequestsAction::bar,
+                        on_action,
+                    ),
+                ))
+            }),
+    )
+}
+
 fn reviewers_section(
     row: &PullRequestRowView,
     bar: &PullRequestBarView,
@@ -207,20 +277,16 @@ fn reviewers_section(
                     )
             }))
             .when(editable, |list| {
-                list.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(reviewer_input(bar, on_action).flex_1().min_w_0())
-                        .child(control_button(
-                            control,
-                            ButtonKind::Ghost,
-                            blocked,
-                            RepositoryPullRequestsAction::bar,
-                            on_action,
-                        )),
-                )
+                list.child(add_row(
+                    reviewer_input(bar, on_action),
+                    control_button(
+                        control,
+                        ButtonKind::Ghost,
+                        blocked,
+                        RepositoryPullRequestsAction::bar,
+                        on_action,
+                    ),
+                ))
             }),
     )
 }
@@ -231,7 +297,7 @@ fn sections(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Vec<Div> {
     let detail = &row.detail;
-    let labels = detail.labels.as_ref().filter(|labels| !labels.is_empty());
+    let labels = detail.labels.as_deref().filter(|labels| row.is_open() || !labels.is_empty());
     let reviewers: Vec<&ReviewerView> = detail.reviewers.iter().flatten().collect();
     let assignees = detail.assignees.as_ref().filter(|assignees| !assignees.is_empty());
     [
@@ -253,14 +319,7 @@ fn sections(
             });
             section_with_action(copy::REPO_PR_SECTION_CHECKS, action, body_text(checks))
         }),
-        labels.map(|labels| {
-            section(
-                copy::REPO_PR_SECTION_LABELS,
-                div().flex().flex_wrap().gap_2().children(
-                    labels.iter().map(|label| label_badge(label.name.clone(), label.color)),
-                ),
-            )
-        }),
+        labels.map(|labels| labels_section(row, bar, labels, on_action)),
         (row.is_open() || !reviewers.is_empty())
             .then(|| reviewers_section(row, bar, &reviewers, on_action)),
         assignees.map(|assignees| {

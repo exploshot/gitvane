@@ -13,7 +13,6 @@ shared-types = { workspace = true }
 workspace-runtime = { workspace = true }
 git-engine = { workspace = true }
 store = { workspace = true }
-team-docs = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

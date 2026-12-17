@@ -491,6 +491,7 @@ define_error_codes! {
     Error::HistoryIndexServiceStopped => "history_index_service_stopped", Unavailable,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
+    Error::RemoteBranchUnavailable { .. } => "remote_branch_unavailable", NotFound,
     Error::RevisionFileNotFound { .. } => "revision_file_not_found", NotFound,
     Error::RevisionInvalid { .. } => "revision_invalid", InvalidInput,
     Error::RevisionAmbiguous { .. } => "revision_ambiguous", InvalidInput,

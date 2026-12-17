@@ -892,6 +892,9 @@ pub enum Error {
     #[error("revision '{revision}' was not found")]
     RevisionNotFound { revision: String },
 
+    #[error("branch '{branch_name}' could not be fetched from remote '{remote_name}'")]
+    RemoteBranchUnavailable { branch_name: String, remote_name: String },
+
     #[error("path '{path}' was not found at revision '{revision}'")]
     RevisionFileNotFound { revision: String, path: String },
 

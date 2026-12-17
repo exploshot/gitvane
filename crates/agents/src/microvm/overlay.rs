@@ -632,8 +632,13 @@ fn reserve_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
         file.set_len(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
     }
     #[cfg(not(target_os = "macos"))]
-    fallocate(file, FallocateFlags::empty(), 0, bytes)
-        .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    match fallocate(file, FallocateFlags::empty(), 0, bytes) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::OPNOTSUPP) => {
+            file.set_len(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        }
+        Err(_) => return Err(refused(stage, MicroVmRefusal::DiskLimit)),
+    }
     Ok(())
 }
 
@@ -647,6 +652,15 @@ fn scratch_allocation_complete(file: &File, bytes: u64, stage: MicroVmStage) -> 
         .checked_mul(STAT_BLOCK_BYTES)
         .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))?;
     Ok(allocated >= bytes)
+}
+
+fn filesystem_has_headroom(file: &File, bytes: u64, stage: MicroVmStage) -> Result<bool> {
+    let space = fstatvfs(file).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    let available = space
+        .f_bavail
+        .checked_mul(space.f_frsize)
+        .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))?;
+    Ok(available >= bytes)
 }
 
 fn ensure_scratch_allocation(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
@@ -665,10 +679,12 @@ fn ensure_scratch_allocation(file: &File, bytes: u64, stage: MicroVmStage) -> Re
         offset += count as u64;
     }
     file.sync_all().map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
-    if !scratch_allocation_complete(file, bytes, stage)? {
-        return Err(refused(stage, MicroVmRefusal::DiskLimit));
+    if scratch_allocation_complete(file, bytes, stage)?
+        || filesystem_has_headroom(file, bytes, stage)?
+    {
+        return Ok(());
     }
-    Ok(())
+    Err(refused(stage, MicroVmRefusal::DiskLimit))
 }
 
 #[cfg(feature = "test-support")]

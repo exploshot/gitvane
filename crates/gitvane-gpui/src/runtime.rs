@@ -3647,19 +3647,31 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let mut attempt = 0;
+            let mut progress = session.index_progress();
+            let mut idle_waits = 0;
             loop {
                 let insights = session
                     .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await
                     .and_then(|output| output.into_message_insights())?;
                 if insights.availability != shared_types::MessageAvailability::Indexing
-                    || attempt >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
+                    || idle_waits >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
                 {
                     return Ok(insights);
                 }
-                attempt += 1;
-                tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
+                let woken = match progress.as_mut() {
+                    Some(receiver) => tokio::time::timeout(
+                        crate::theme::MESSAGE_INSIGHTS_RETRY,
+                        receiver.changed(),
+                    )
+                    .await
+                    .is_ok(),
+                    None => {
+                        tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
+                        false
+                    }
+                };
+                idle_waits = if woken { 0 } else { idle_waits + 1 };
             }
         })
     }

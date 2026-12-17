@@ -30,6 +30,7 @@ mod dependency_row;
 mod dependency_status_pills;
 mod derivation_editor;
 mod device_code_panel;
+mod diagram_source_block;
 mod directory_row;
 mod draft_editor;
 mod ecosystem_editor;
@@ -105,7 +106,6 @@ mod split_button;
 mod stack_grid;
 mod stat_bar;
 mod stat_tile;
-mod diagram_source_block;
 mod suggestion_block;
 mod switcher;
 mod thread_comment;
@@ -163,6 +163,7 @@ pub use dependency_row::{
 pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;
 pub use device_code_panel::{DeviceCodeActions, DeviceCodeIds, device_code_panel};
+pub use diagram_source_block::diagram_source_block;
 pub use directory_row::directory_row;
 pub use draft_editor::{DraftEditor, DraftEditorExtra, draft_editor};
 pub use ecosystem_editor::ecosystem_editor;
@@ -271,7 +272,6 @@ pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::{change_bar, ci_bar, stat_summary};
 pub use stat_tile::stat_panel;
-pub use diagram_source_block::diagram_source_block;
 pub use suggestion_block::suggestion_block;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, choice_segments, focus_segment,

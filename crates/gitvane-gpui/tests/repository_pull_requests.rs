@@ -1010,13 +1010,14 @@ fn a_collapsed_stack_shows_only_its_first_pull_request() {
     assert!(all.len() > 1);
     let key = all[0].stack_key().expect("stacked row");
     assert_eq!(view.shown(model.filter(), model.collapsed_stacks()).len(), all.len());
+    let first = all[0].number;
     model.toggle_stack(key.clone());
     let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
         panic!("linked body");
     };
     let shown = view.shown(model.filter(), model.collapsed_stacks());
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].number, all[0].number);
+    assert_eq!(shown[0].number, first);
     model.toggle_stack(key);
     assert!(model.collapsed_stacks().is_empty());
 }

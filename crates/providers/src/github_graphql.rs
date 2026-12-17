@@ -144,6 +144,13 @@ pub(crate) struct MarkPullRequestReadyForReview;
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/convert_pull_request_to_draft.graphql"
+)]
+pub(crate) struct ConvertPullRequestToDraft;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
     query_path = "graphql/github/minimize_comment.graphql",
     extern_enums("ReportedContentClassifiers")
 )]

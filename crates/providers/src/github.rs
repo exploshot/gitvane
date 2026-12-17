@@ -1177,6 +1177,12 @@ impl GithubAdapter {
                 let node_id = pre_send(wire::text(&pull_request, "node_id"))?;
                 self.mark_pull_request_ready(&node_id).await
             }
+            ProviderPullRequestAction::ConvertToDraft => {
+                path.extend(["pulls".into(), number_path]);
+                let pull_request = pre_send(self.client.get(&borrow_path(&path)).await)?;
+                let node_id = pre_send(wire::text(&pull_request, "node_id"))?;
+                self.convert_pull_request_to_draft(&node_id).await
+            }
         }
     }
 
@@ -1565,7 +1571,8 @@ fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Re
         | ProviderPullRequestAction::DisableAutoMerge
         | ProviderPullRequestAction::Enqueue
         | ProviderPullRequestAction::Dequeue
-        | ProviderPullRequestAction::MarkReady => Ok(Value::Null),
+        | ProviderPullRequestAction::MarkReady
+        | ProviderPullRequestAction::ConvertToDraft => Ok(Value::Null),
     }
 }
 

@@ -39,10 +39,10 @@ use workspace_runtime::repository_scope::{
 
 use crate::GlobalArgs;
 use crate::commands::pr_action::{
-    self, CLOSE_NAMES, DEQUEUE_NAMES, DISABLE_AUTO_MERGE_NAMES, ENABLE_AUTO_MERGE_NAMES,
-    ENQUEUE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs, PullRequestMergeOptionsArgs,
-    PullRequestWriteArgs, READY_NAMES, REMOVE_REVIEWERS_NAMES, REOPEN_NAMES,
-    REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES, RERUN_JOB_NAMES,
+    self, CLOSE_NAMES, DEQUEUE_NAMES, DISABLE_AUTO_MERGE_NAMES, DRAFT_NAMES,
+    ENABLE_AUTO_MERGE_NAMES, ENQUEUE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs,
+    PullRequestMergeOptionsArgs, PullRequestWriteArgs, READY_NAMES, REMOVE_REVIEWERS_NAMES,
+    REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES, RERUN_JOB_NAMES,
 };
 use crate::commands::pr_create::{self, PullRequestCreateArgs};
 use crate::commands::transport::TokenArgs;
@@ -258,6 +258,11 @@ pub enum PrCommand {
     },
     #[command(about = "Mark a draft pull request ready after a preview and confirmation")]
     Ready {
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Convert an open pull request to draft after a preview and confirmation")]
+    Draft {
         #[command(flatten)]
         write: PullRequestWriteArgs,
     },
@@ -1220,6 +1225,16 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
                 write,
                 ProviderPullRequestAction::MarkReady,
                 READY_NAMES,
+            )
+            .await
+        }
+        PrCommand::Draft { write } => {
+            pr_action::run_action(
+                local,
+                &sql,
+                write,
+                ProviderPullRequestAction::ConvertToDraft,
+                DRAFT_NAMES,
             )
             .await
         }

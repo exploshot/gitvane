@@ -567,6 +567,25 @@ mod github_merge {
     }
 
     #[test]
+    fn an_open_non_draft_pull_request_converts_to_draft_and_a_draft_refuses() {
+        let mut row = row();
+        row.detail.state = Some(PrQueryState::Open);
+        let mut bar = PullRequestBarState::default();
+        assert!(PullRequestControl::ConvertToDraft.applies_to(&row));
+        let Effect::Run(PullRequestCommand::Action(request)) =
+            bar.apply(Click::ConvertToDraft, &row, false)
+        else {
+            panic!("expected a convert to draft action")
+        };
+        assert_eq!(request.action, Action::ConvertToDraft);
+        bar.finish(true);
+        row.detail.draft = true;
+        assert!(!PullRequestControl::ConvertToDraft.applies_to(&row));
+        assert!(PullRequestControl::MarkReady.applies_to(&row));
+        assert!(matches!(bar.apply(Click::ConvertToDraft, &row, false), Effect::Refused(_)));
+    }
+
+    #[test]
     fn only_the_confirmed_github_action_is_dispatched() {
         let mut row = row();
         row.detail.failed_checks = Some(1);

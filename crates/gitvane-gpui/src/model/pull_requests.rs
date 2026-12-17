@@ -370,6 +370,7 @@ pub enum PullRequestBarAction {
     Close,
     Reopen,
     MarkReady,
+    ConvertToDraft,
     Checkout,
     RerunChecks,
     SetMergeMenu(bool),

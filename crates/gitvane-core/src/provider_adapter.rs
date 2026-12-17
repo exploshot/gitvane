@@ -107,6 +107,8 @@ const MERGE_DEQUEUED: &str = "GitHub removed the pull request from the merge que
 const CONFIRMED_CLOSE_DETAIL: &str = "The provider confirmed the pull request is closed";
 const CONFIRMED_REOPEN_DETAIL: &str = "The provider confirmed the pull request is reopened";
 const CONFIRMED_MARK_READY_DETAIL: &str = "The provider confirmed the pull request is ready";
+const CONFIRMED_CONVERT_TO_DRAFT_DETAIL: &str =
+    "The provider confirmed the pull request is a draft";
 const CONFIRMED_RERUN_DETAIL: &str = "The provider confirmed the failed checks were rerun";
 const CONFIRMED_RERUN_JOB_DETAIL: &str = "The provider confirmed the job was rerun";
 const CONFIRMED_REVIEWERS_DETAIL: &str = "The provider confirmed the requested reviewers";
@@ -1692,6 +1694,7 @@ fn action_confirmed_detail(action: &ProviderPullRequestAction) -> &'static str {
         ProviderPullRequestAction::Close => CONFIRMED_CLOSE_DETAIL,
         ProviderPullRequestAction::Reopen => CONFIRMED_REOPEN_DETAIL,
         ProviderPullRequestAction::MarkReady => CONFIRMED_MARK_READY_DETAIL,
+        ProviderPullRequestAction::ConvertToDraft => CONFIRMED_CONVERT_TO_DRAFT_DETAIL,
         ProviderPullRequestAction::RerunFailedChecks => CONFIRMED_RERUN_DETAIL,
         ProviderPullRequestAction::RerunJob { .. } => CONFIRMED_RERUN_JOB_DETAIL,
         ProviderPullRequestAction::RequestReviewers { .. } => CONFIRMED_REVIEWERS_DETAIL,

@@ -62,10 +62,14 @@ fn overflow_groups(
     [
         review.into_iter().collect::<Vec<_>>(),
         verdicts.collect(),
-        [PullRequestControl::Checkout, PullRequestControl::Close]
-            .into_iter()
-            .filter_map(listed)
-            .collect(),
+        [
+            PullRequestControl::Checkout,
+            PullRequestControl::ConvertToDraft,
+            PullRequestControl::Close,
+        ]
+        .into_iter()
+        .filter_map(listed)
+        .collect(),
         copies
             .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser, None)])
             .chain(take_offline)

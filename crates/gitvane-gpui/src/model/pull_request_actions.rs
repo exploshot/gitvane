@@ -24,6 +24,7 @@ pub enum PullRequestControl {
     Close,
     Reopen,
     MarkReady,
+    ConvertToDraft,
     Checkout,
     RerunChecks,
     Reviewers,
@@ -38,6 +39,7 @@ impl PullRequestControl {
             Self::Close => copy::PR_ACTION_CLOSE,
             Self::Reopen => copy::PR_ACTION_REOPEN,
             Self::MarkReady => copy::PR_ACTION_MARK_READY,
+            Self::ConvertToDraft => copy::PR_ACTION_CONVERT_TO_DRAFT,
             Self::Checkout => copy::PR_ACTION_CHECKOUT,
             Self::RerunChecks => copy::PR_ACTION_RERUN_CHECKS,
             Self::Reviewers => copy::PR_ACTION_ADD_REVIEWER,
@@ -52,6 +54,7 @@ impl PullRequestControl {
             Self::Close => "close",
             Self::Reopen => "reopen",
             Self::MarkReady => "mark-ready",
+            Self::ConvertToDraft => "convert-to-draft",
             Self::Checkout => "checkout",
             Self::RerunChecks => "rerun-checks",
             Self::Reviewers => "add-reviewer",
@@ -66,6 +69,7 @@ impl PullRequestControl {
             Self::Close => PullRequestBarAction::Close,
             Self::Reopen => PullRequestBarAction::Reopen,
             Self::MarkReady => PullRequestBarAction::MarkReady,
+            Self::ConvertToDraft => PullRequestBarAction::ConvertToDraft,
             Self::Checkout => PullRequestBarAction::Checkout,
             Self::RerunChecks => PullRequestBarAction::RerunChecks,
             Self::Reviewers => PullRequestBarAction::AddReviewer,
@@ -79,6 +83,7 @@ impl PullRequestControl {
             Self::Merge | Self::Close | Self::Reviewers | Self::Labels => row.is_open(),
             Self::Reopen => row.detail.state == Some(PrQueryState::Closed),
             Self::MarkReady => row.is_open() && row.detail.draft,
+            Self::ConvertToDraft => row.is_open() && !row.detail.draft,
             Self::Checkout => row.is_open(),
             Self::Review => row.is_open() && !row.viewer.authored,
             Self::RerunChecks => row.detail.failed_checks.is_some_and(|failed| failed > 0),
@@ -196,6 +201,7 @@ impl PullRequestCommand {
                 ProviderPullRequestAction::Close => copy::JOB_PR_CLOSE,
                 ProviderPullRequestAction::Reopen => copy::JOB_PR_REOPEN,
                 ProviderPullRequestAction::MarkReady => copy::JOB_PR_MARK_READY,
+                ProviderPullRequestAction::ConvertToDraft => copy::JOB_PR_CONVERT_TO_DRAFT,
                 ProviderPullRequestAction::RerunFailedChecks => copy::JOB_PR_RERUN_CHECKS,
                 ProviderPullRequestAction::RerunJob { .. } => copy::JOB_PR_RERUN_JOB,
                 ProviderPullRequestAction::RequestReviewers { .. } => copy::JOB_PR_REVIEWERS,
@@ -218,6 +224,7 @@ impl PullRequestCommand {
                 ProviderPullRequestAction::Close => copy::PR_CLOSE_FAILED,
                 ProviderPullRequestAction::Reopen => copy::PR_REOPEN_FAILED,
                 ProviderPullRequestAction::MarkReady => copy::PR_MARK_READY_FAILED,
+                ProviderPullRequestAction::ConvertToDraft => copy::PR_CONVERT_TO_DRAFT_FAILED,
                 ProviderPullRequestAction::RerunFailedChecks => copy::PR_RERUN_CHECKS_FAILED,
                 ProviderPullRequestAction::RerunJob { .. } => copy::PR_RERUN_JOB_FAILED,
                 ProviderPullRequestAction::RequestReviewers { .. } => copy::PR_REVIEWERS_FAILED,
@@ -329,6 +336,15 @@ pub fn control_block(
                 Some(copy::PR_ACTION_NOT_OPEN)
             } else if !row.detail.draft {
                 Some(copy::PR_ACTION_NOT_DRAFT)
+            } else {
+                None
+            }
+        }),
+        PullRequestControl::ConvertToDraft => write_block(row, bar).or_else(|| {
+            if !row.is_open() {
+                Some(copy::PR_ACTION_NOT_OPEN)
+            } else if row.detail.draft {
+                Some(copy::PR_ACTION_ALREADY_DRAFT)
             } else {
                 None
             }
@@ -733,6 +749,12 @@ impl PullRequestBarState {
                 row,
                 &view,
                 action_request(row, ProviderPullRequestAction::MarkReady),
+            ),
+            PullRequestBarAction::ConvertToDraft => self.run(
+                PullRequestControl::ConvertToDraft,
+                row,
+                &view,
+                action_request(row, ProviderPullRequestAction::ConvertToDraft),
             ),
             PullRequestBarAction::RerunChecks => self.run(
                 PullRequestControl::RerunChecks,

@@ -5,7 +5,7 @@ import { NIX_CONFIG, NIX_IMAGE } from './sidecar_bundle.js'
 const NIX_PACKAGES = ['gitvane-daemon', 'gitvane-gpui']
 const LISTING_LINE_CAP = 200
 const NIX_TESTS = 'nix/tests'
-const NIX_TEST_SOURCE = ['flake.nix', 'flake.lock', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'vendor/**', 'nix/**', 'packaging/**']
+const NIX_TEST_SOURCE = ['flake.nix', 'flake.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', '.cargo/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'vendor/**', 'nix/**', 'packaging/**']
 const NIX_TEST_PYTHON = 'nixpkgs#python3'
 const NIX_TEST_DISCOVERY = `import unittest; suite = unittest.defaultTestLoader.discover('${NIX_TESTS}'); assert suite.countTestCases() > 0, 'no nix tests discovered'`
 

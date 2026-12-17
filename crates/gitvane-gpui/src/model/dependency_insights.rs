@@ -17,12 +17,12 @@ use shared_errors::{Error, Result};
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
-    AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
-    DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyNode, DependencyNotice, DependencyOrigin,
-    DependencyOriginOutcome, DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState,
-    DependencyReadLimit, DependencyRelation, DependencyUnavailable, Ecosystem, PolicyGroup,
-    PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState, waiver_cap,
+    AdvisoryVersionRange, DependencyComparison, DependencyCooldown, DependencyIdentity,
+    DependencyInsight, DependencyInsightFailureReason, DependencyInsightStatus,
+    DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyNotice,
+    DependencyOrigin, DependencyOriginOutcome, DependencyPolicy, DependencyPolicyDraft,
+    DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyUnavailable,
+    Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState, waiver_cap,
 };
 
 use super::dependency_compare::{
@@ -1191,6 +1191,7 @@ impl InventoryData {
 
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
+        view.cooldown = state.cooldown;
         view.manifests = self.manifests.len();
         view.online = self.online_scan_available;
         view.advisories_status = if self.advisories_offline {
@@ -1300,6 +1301,7 @@ struct InventoryState {
     origin: OriginLoad,
     facets: Vec<FacetValue>,
     policies: Vec<DependencyPolicy>,
+    cooldown: DependencyCooldown,
     today: i64,
     query: String,
     compare: bool,
@@ -1434,6 +1436,7 @@ pub struct DependencyInventoryView {
     pub body: DependencyInventoryBody,
     pub facets: Vec<FacetGroupView>,
     pub policies: Vec<DependencyPolicyView>,
+    pub cooldown: DependencyCooldown,
     pub filtered: bool,
     pub summary: Option<DependencyCompareSummary>,
     pub sort: DependencySort,
@@ -1963,6 +1966,7 @@ impl DependencyInsightsModel {
     pub fn apply_policies(&mut self, generation: u64, state: DependencyPolicyState, today: i64) {
         if self.inventory.policy_loads.admits(generation) {
             self.inventory.policies = state.policies;
+            self.inventory.cooldown = state.cooldown;
             self.inventory.today = today;
         }
     }

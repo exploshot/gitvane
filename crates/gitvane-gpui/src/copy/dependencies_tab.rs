@@ -45,6 +45,16 @@ pub const DEPENDENCY_POLICY_WAIVER: &str = "waiver";
 pub const DEPENDENCY_POLICIES_FAILED: &str = "Dependency policies could not be loaded";
 pub const JOB_LOADING_DEPENDENCY_POLICIES: &str = "Loading dependency policies";
 pub const DEPENDENCY_SECTION_DATA: &str = "Data";
+pub const DEPENDENCY_SECTION_COOLDOWN: &str = "Cooldown";
+pub const DEPENDENCY_COOLDOWN_HOLD: &str = "Hold new releases";
+pub const DEPENDENCY_COOLDOWN_CARGO: &str = "Cargo";
+pub const DEPENDENCY_COOLDOWN_NPM: &str = "npm";
+pub const DEPENDENCY_COOLDOWN_BYPASS: &str = "Security fixes bypass";
+pub const DEPENDENCY_COOLDOWN_YES: &str = "yes";
+pub const DEPENDENCY_COOLDOWN_NO: &str = "no";
+pub fn dependency_cooldown_days(days: u32) -> String {
+    format!("{days} d")
+}
 pub const DEPENDENCY_GROUP_BY_RISK: &str = "Group by risk";
 pub const DEPENDENCY_COMPARE_REFS: &str = "Compare refs";
 pub const DEPENDENCY_DATA_OFFLINE: &str = "offline";

@@ -257,6 +257,34 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
     )
 }
 
+fn cooldown_section(view: &DependencyInventoryView) -> Div {
+    let cooldown = &view.cooldown;
+    let overrides = [
+        (copy::DEPENDENCY_COOLDOWN_CARGO, cooldown.crates_io_days),
+        (copy::DEPENDENCY_COOLDOWN_NPM, cooldown.npm_days),
+    ]
+    .into_iter()
+    .filter_map(|(label, days)| Some(labelled_row(label, cooldown_value(days?))));
+    let bypass = if cooldown.security_bypass {
+        copy::DEPENDENCY_COOLDOWN_YES
+    } else {
+        copy::DEPENDENCY_COOLDOWN_NO
+    };
+    section(
+        copy::DEPENDENCY_SECTION_COOLDOWN,
+        std::iter::once(labelled_row(
+            copy::DEPENDENCY_COOLDOWN_HOLD,
+            cooldown_value(cooldown.global_days),
+        ))
+        .chain(overrides)
+        .chain(std::iter::once(labelled_row(copy::DEPENDENCY_COOLDOWN_BYPASS, muted_text(bypass)))),
+    )
+}
+
+fn cooldown_value(days: u32) -> Div {
+    div().child(muted_text(copy::dependency_cooldown_days(days)))
+}
+
 fn config_section(available: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
     section(
         copy::DEPENDENCY_SECTION_CONFIG,
@@ -292,6 +320,7 @@ pub fn dependency_sidebar(
         )
         .children(facets_sections(props.view, on_action))
         .child(policies_section(props.view, on_action))
+        .child(cooldown_section(props.view))
         .child(data_section(&props, on_action))
         .child(config_section(props.config_available, on_action))
 }

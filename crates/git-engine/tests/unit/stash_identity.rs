@@ -112,7 +112,10 @@ fn public_pop_refuses_contended_stash_lock_before_checkout() {
     let request =
         StashPopRequest { index: 0, oid: fixture.oids[2].to_string(), reinstate_index: false };
     let error = crate::pop_stash(fixture.directory.path().to_str().unwrap(), &request).unwrap_err();
-    assert!(matches!(error, shared_errors::Error::Git { operation: "pop_stash", .. }));
+    assert!(
+        matches!(error, shared_errors::Error::GitContention { operation: "pop_stash", .. }),
+        "{error:?}"
+    );
     assert_eq!(fixture.identities(), before);
     assert_eq!(
         std::fs::read_to_string(fixture.directory.path().join("file.txt")).unwrap(),

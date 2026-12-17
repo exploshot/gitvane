@@ -25,7 +25,6 @@ use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const STAT_BLOCK_BYTES: u64 = 512;
-static OUTSTANDING_UNRESERVED_BYTES: AtomicU64 = AtomicU64::new(0);
 const DIRECTORY_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
@@ -102,6 +101,9 @@ impl BaseImage {
     }
 }
 
+// see NGG-4220: headroom is bounded process-wide, not per filesystem
+static OUTSTANDING_UNRESERVED_BYTES: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScratchReservation {
     Reserved,
@@ -109,25 +111,27 @@ pub enum ScratchReservation {
 }
 
 pub struct ScratchAllocation {
-    reservation: ScratchReservation,
     unreserved_bytes: u64,
 }
 
 impl ScratchAllocation {
-    fn reserved() -> Self {
-        Self { reservation: ScratchReservation::Reserved, unreserved_bytes: 0 }
+    pub(crate) fn reserved() -> Self {
+        Self { unreserved_bytes: 0 }
     }
 
-    pub fn reservation(&self) -> ScratchReservation {
-        self.reservation
+    fn release(&mut self) {
+        let bytes = std::mem::take(&mut self.unreserved_bytes);
+        let _ = OUTSTANDING_UNRESERVED_BYTES.fetch_update(
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+            |outstanding| Some(outstanding.saturating_sub(bytes)),
+        );
     }
 }
 
 impl Drop for ScratchAllocation {
     fn drop(&mut self) {
-        if self.unreserved_bytes > 0 {
-            OUTSTANDING_UNRESERVED_BYTES.fetch_sub(self.unreserved_bytes, Ordering::SeqCst);
-        }
+        self.release();
     }
 }
 
@@ -141,10 +145,7 @@ fn account_unreserved(bytes: u64, headroom: u64, stage: MicroVmStage) -> Result<
             admitted_unreserved_total(outstanding, bytes, headroom)
         })
         .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
-    Ok(ScratchAllocation {
-        reservation: ScratchReservation::Unreserved { headroom },
-        unreserved_bytes: bytes,
-    })
+    Ok(ScratchAllocation { unreserved_bytes: bytes })
 }
 
 #[derive(Clone, Copy)]
@@ -397,15 +398,10 @@ impl ScratchLayer {
     pub fn reset_environment(&self) -> Result<()> {
         let bytes = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Boot))?.len();
         let mut slot = self.allocation.lock().map_err(|_| failed(MicroVmStage::Boot))?;
-        *slot = ScratchAllocation::reserved();
+        slot.release();
         self.scratch.set_len(0).map_err(|_| failed(MicroVmStage::Boot))?;
         *slot = allocate_scratch(&self.scratch, bytes, MicroVmStage::Boot)?;
         Ok(())
-    }
-
-    pub fn scratch_reservation(&self) -> Result<ScratchReservation> {
-        let slot = self.allocation.lock().map_err(|_| failed(MicroVmStage::Boot))?;
-        Ok(slot.reservation())
     }
 
     pub fn publish_environment(&self, cache: &AgentEnvironmentCache, key: &str) -> Result<()> {
@@ -434,6 +430,7 @@ impl ScratchLayer {
     }
 
     pub fn discard(self) -> Result<Vec<TeardownResidue>> {
+        self.allocation.lock().map_err(|_| failed(MicroVmStage::Reconcile))?.release();
         discard_directory(&self.root, &self.session, Some(self.directory.as_ref()))
     }
 
@@ -646,14 +643,6 @@ pub(crate) fn allocate_scratch(
     stage: MicroVmStage,
 ) -> Result<ScratchAllocation> {
     allocate_scratch_with(file, bytes, stage, reserve_scratch)
-}
-
-pub(crate) fn rematerialize_scratch(
-    file: &File,
-    bytes: u64,
-    stage: MicroVmStage,
-) -> Result<ScratchReservation> {
-    materialize_scratch(file, bytes, stage, reserve_scratch)
 }
 
 fn allocate_scratch_with(
@@ -1142,4 +1131,22 @@ fn diagnostic_write_error(os_error: Option<i32>) -> Error {
     cause.source = shared_errors::HostFailureSource::Io;
     cause.os_error = os_error;
     Error::MicroVmHostRejected { cause: Box::new(cause) }
+}
+
+#[cfg(feature = "test-support")]
+pub fn outstanding_unreserved_bytes_for_test() -> u64 {
+    OUTSTANDING_UNRESERVED_BYTES.load(Ordering::SeqCst)
+}
+
+#[cfg(feature = "test-support")]
+pub fn unreserved_allocation_for_test(bytes: u64, headroom: u64) -> Result<ScratchAllocation> {
+    account_unreserved(bytes, headroom, MicroVmStage::Preflight)
+}
+
+#[cfg(feature = "test-support")]
+impl ScratchLayer {
+    pub fn hold_allocation_for_test(&self, allocation: ScratchAllocation) -> Result<()> {
+        *self.allocation.lock().map_err(|_| failed(MicroVmStage::Boot))? = allocation;
+        Ok(())
+    }
 }

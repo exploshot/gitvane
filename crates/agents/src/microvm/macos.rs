@@ -2696,12 +2696,15 @@ fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
     if disk_digest(&source, plan.session_id())? != plan.scratch_digest() {
         return Ok(false);
     }
-    if let Err(error) = copy_sparse_preallocated(&source, scratch, plan.session_id()) {
-        if disk_digest(&source, plan.session_id())? == plan.scratch_digest() {
-            return Err(error);
+    match copy_sparse_preallocated(&source, scratch, plan.session_id()) {
+        Ok(allocation) => plan.hold_scratch_allocation(allocation)?,
+        Err(error) => {
+            if disk_digest(&source, plan.session_id())? == plan.scratch_digest() {
+                return Err(error);
+            }
+            restore_scratch_source(plan)?;
+            return Ok(false);
         }
-        restore_scratch_source(plan)?;
-        return Ok(false);
     }
     if disk_digest(scratch, plan.session_id())? != plan.scratch_digest() {
         restore_scratch_source(plan)?;

@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
 
-use super::overlay::{ScratchLayer, rematerialize_scratch};
+use super::overlay::{ScratchAllocation, ScratchLayer, allocate_scratch};
 
 pub const MIN_VCPUS: u8 = 1;
 pub const MAX_VCPUS: u8 = 8;
@@ -438,6 +438,7 @@ pub struct DevicePlan {
     kernel_file: File,
     base_file: File,
     scratch_file: File,
+    scratch_allocation: Mutex<ScratchAllocation>,
     share_file: File,
     layer_files: Vec<File>,
     layer_digests: Vec<[u8; SHA256_BYTES]>,
@@ -618,6 +619,7 @@ impl DevicePlan {
             kernel_file,
             base_file,
             scratch_file,
+            scratch_allocation: Mutex::new(ScratchAllocation::reserved()),
             share_file,
             layer_files,
             layer_digests: spec.layers.iter().map(|layer| layer.sha256).collect(),
@@ -661,6 +663,15 @@ impl DevicePlan {
             SnapshotFallbackReason::BlankScratchDigestMismatch
         }
     }
+    pub(crate) fn hold_scratch_allocation(&self, allocation: ScratchAllocation) -> Result<()> {
+        *self.scratch_allocation.lock().map_err(|_| Error::MicroVmFailed {
+            stage: MicroVmStage::Boot,
+            session_id: self.session_id.clone(),
+            cause: None,
+        })? = allocation;
+        Ok(())
+    }
+
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
     }
@@ -854,7 +865,8 @@ pub(crate) fn restore_scratch_source(plan: &DevicePlan) -> Result<()> {
     if scratch_matches {
         return Ok(());
     }
-    copy_sparse_preallocated(plan.scratch_source(), scratch, plan.session_id())?;
+    let allocation = copy_sparse_preallocated(plan.scratch_source(), scratch, plan.session_id())?;
+    plan.hold_scratch_allocation(allocation)?;
     if disk_digest(plan.scratch_source(), plan.session_id())? != plan.scratch_digest()
         || disk_digest(scratch, plan.session_id())? != plan.scratch_digest()
     {
@@ -1149,7 +1161,7 @@ pub(crate) fn copy_sparse(
     destination: &File,
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
-    copy_sparse_inner(source, destination, session_id, false)
+    copy_sparse_inner(source, destination, session_id, false).map(drop)
 }
 
 fn copy_sparse_inner(
@@ -1157,7 +1169,7 @@ fn copy_sparse_inner(
     destination: &File,
     session_id: &MicroVmSessionId,
     preallocate: bool,
-) -> Result<()> {
+) -> Result<ScratchAllocation> {
     let failed = || Error::MicroVmFailed {
         stage: MicroVmStage::Boot,
         session_id: session_id.clone(),
@@ -1165,11 +1177,12 @@ fn copy_sparse_inner(
     };
     let length = source.metadata().map_err(|_| failed())?.len();
     destination.set_len(0).map_err(|_| failed())?;
-    if preallocate {
-        rematerialize_scratch(destination, length, MicroVmStage::Boot)?;
+    let allocation = if preallocate {
+        allocate_scratch(destination, length, MicroVmStage::Boot)?
     } else {
         destination.set_len(length).map_err(|_| failed())?;
-    }
+        ScratchAllocation::reserved()
+    };
     let mut offset = 0_u64;
     let mut buffer = [0_u8; HASH_BUFFER_BYTES];
     while offset < length {
@@ -1211,14 +1224,14 @@ fn copy_sparse_inner(
         offset = boundary;
     }
     destination.sync_all().map_err(|_| failed())?;
-    Ok(())
+    Ok(allocation)
 }
 
 pub(crate) fn copy_sparse_preallocated(
     source: &File,
     destination: &File,
     session_id: &MicroVmSessionId,
-) -> Result<()> {
+) -> Result<ScratchAllocation> {
     copy_sparse_inner(source, destination, session_id, true)
 }
 
@@ -1228,7 +1241,7 @@ pub fn copy_sparse_preallocated_for_test(
     destination: &File,
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
-    copy_sparse_preallocated(source, destination, session_id)
+    copy_sparse_preallocated(source, destination, session_id).map(drop)
 }
 
 fn open_regular(

@@ -1434,3 +1434,36 @@ fn unreserved_admission_is_bounded_by_headroom_and_outstanding_bytes() {
     assert_eq!(admitted_unreserved_total(u64::MAX, 1, u64::MAX), None);
     assert_eq!(admitted_unreserved_total(0, 101, 100), None);
 }
+
+#[test]
+fn unreserved_guard_releases_outstanding_bytes_on_drop() {
+    use agents::microvm::overlay::{
+        outstanding_unreserved_bytes_for_test, unreserved_allocation_for_test,
+    };
+    let before = outstanding_unreserved_bytes_for_test();
+    let allocation = unreserved_allocation_for_test(1, u64::MAX).expect("admitted");
+    assert!(outstanding_unreserved_bytes_for_test() > before);
+    drop(allocation);
+    assert_eq!(outstanding_unreserved_bytes_for_test(), before);
+}
+
+#[test]
+fn discard_releases_unreserved_bytes_while_clones_survive() {
+    use agents::microvm::overlay::{
+        outstanding_unreserved_bytes_for_test, unreserved_allocation_for_test,
+    };
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("layer");
+    let retained = layer.clone();
+    let before = outstanding_unreserved_bytes_for_test();
+    layer
+        .hold_allocation_for_test(unreserved_allocation_for_test(1, u64::MAX).expect("admitted"))
+        .expect("held");
+    assert!(outstanding_unreserved_bytes_for_test() > before);
+    layer.discard().expect("discard");
+    assert_eq!(outstanding_unreserved_bytes_for_test(), before);
+    drop(retained);
+    assert_eq!(outstanding_unreserved_bytes_for_test(), before);
+}

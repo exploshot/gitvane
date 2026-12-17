@@ -630,6 +630,7 @@ pub const HSCROLLBAR_HEIGHT_PX: f32 = 6.0;
 pub const HSCROLLBAR_MIN_THUMB_PX: f32 = 24.0;
 pub const PROVIDER_REFERENCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 pub const CHECK_LOG_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+pub const CHECK_LOG_BACKOFF_MAX_DOUBLINGS: u32 = 3;
 pub const FEEDBACK_LOG_VIEWPORT_PX: f32 = 128.0;
 pub const SOURCE_LIST_MAX_HEIGHT_PX: f32 = 220.0;
 pub const SOURCE_LIST_MAX_ROWS: usize = 200;

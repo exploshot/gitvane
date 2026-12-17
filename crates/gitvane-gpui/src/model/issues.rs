@@ -1,3 +1,4 @@
+use std::cell::{Cell, Ref, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::mem::{Discriminant, discriminant};
@@ -379,6 +380,12 @@ impl ProviderEntry {
 
 const REQUEST_PAGE_CAP: usize = 10;
 
+#[derive(Debug, Clone, Copy)]
+enum Slot {
+    Tracker(usize),
+    Provider(usize),
+}
+
 pub enum RequestOutcome {
     Waiting,
     Paging,
@@ -392,7 +399,9 @@ pub struct IssuesModel {
     requested_pages: usize,
     marks: BTreeMap<(String, String), i64>,
     marks_generation: u64,
-    pub hide_reviewed: bool,
+    hide_reviewed: bool,
+    order: RefCell<Vec<Slot>>,
+    order_fresh: Cell<bool>,
     pub cached_tracker: bool,
     pub cached_provider: bool,
     provider_refresh: bool,
@@ -554,6 +563,7 @@ impl IssuesModel {
 
     pub fn set_draft(&mut self, draft: String) {
         self.draft = draft;
+        self.stale();
         self.unlatch();
     }
 
@@ -591,15 +601,73 @@ impl IssuesModel {
             || origins.next().is_some_and(|first| origins.any(|origin| origin != first))
     }
 
-    fn origins(&self) -> impl Iterator<Item = (&TrackerIssuePreview, Option<IssueOrigin>)> {
+    fn indexed(&self) -> impl Iterator<Item = (Slot, &TrackerIssuePreview, Option<IssueOrigin>)> {
         let tracker = self.listing.iter().flat_map(|listing| {
-            listing.issues.iter().map(move |issue| {
-                (issue, source_of(listing, &issue.connection_id).map(IssueOrigin::from))
+            listing.issues.iter().enumerate().map(move |(index, issue)| {
+                (
+                    Slot::Tracker(index),
+                    issue,
+                    source_of(listing, &issue.connection_id).map(IssueOrigin::from),
+                )
             })
         });
-        let provider =
-            self.provider_entries().iter().map(|entry| (&entry.preview, Some(entry.origin)));
+        let provider = self
+            .provider_entries()
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (Slot::Provider(index), &entry.preview, Some(entry.origin)));
         tracker.chain(provider)
+    }
+
+    fn origins(&self) -> impl Iterator<Item = (&TrackerIssuePreview, Option<IssueOrigin>)> {
+        self.indexed().map(|(_, issue, origin)| (issue, origin))
+    }
+
+    fn stale(&self) {
+        self.order_fresh.set(false);
+    }
+
+    pub fn hide_reviewed(&self) -> bool {
+        self.hide_reviewed
+    }
+
+    pub fn set_hide_reviewed(&mut self, hide: bool) {
+        self.hide_reviewed = hide;
+        self.stale();
+    }
+
+    fn resolve(&self, slot: Slot) -> Option<(&TrackerIssuePreview, Option<IssueOrigin>)> {
+        match slot {
+            Slot::Tracker(index) => {
+                let listing = self.listing.as_ref()?;
+                let issue = listing.issues.get(index)?;
+                Some((issue, source_of(listing, &issue.connection_id).map(IssueOrigin::from)))
+            }
+            Slot::Provider(index) => {
+                let entry = self.provider_entries().get(index)?;
+                Some((&entry.preview, Some(entry.origin)))
+            }
+        }
+    }
+
+    fn order(&self) -> Ref<'_, Vec<Slot>> {
+        if !self.order_fresh.get() {
+            let mut shown: Vec<_> = self.admitted().collect();
+            match self.sort {
+                IssueSort::Updated => {
+                    shown.sort_by_key(|(_, issue, _)| Reverse(issue.updated_at_millis))
+                }
+                IssueSort::Title => {
+                    shown.sort_by_cached_key(|(_, issue, _)| issue.summary.to_lowercase())
+                }
+                IssueSort::Id => {
+                    shown.sort_by(|left, right| left.1.issue_id.cmp(&right.1.issue_id))
+                }
+            }
+            *self.order.borrow_mut() = shown.into_iter().map(|(slot, ..)| slot).collect();
+            self.order_fresh.set(true);
+        }
+        self.order.borrow()
     }
 
     pub fn scope(&self) -> IssueScope {
@@ -613,10 +681,12 @@ impl IssuesModel {
     pub fn set_scope(&mut self, filter: IssueFilter) {
         self.filter = filter;
         self.listing = None;
+        self.stale();
     }
 
     pub fn set_source(&mut self, source: Option<IssueOrigin>) {
         self.source = source;
+        self.stale();
         if self.state == IssueStateFilter::Closed && !self.source.is_some_and(IssueOrigin::provider)
         {
             self.state = IssueStateFilter::Open;
@@ -657,6 +727,7 @@ impl IssuesModel {
             return;
         };
         entry.preview = ProviderEntry::new(&linked.repository, issue).preview;
+        self.stale();
     }
 
     fn unlatch(&mut self) {
@@ -696,6 +767,7 @@ impl IssuesModel {
 
     pub fn set_branches(&mut self, branches: Vec<String>) {
         self.branches = branches;
+        self.stale();
     }
 
     fn provider_shown(&self) -> bool {
@@ -826,6 +898,7 @@ impl IssuesModel {
         }
         let Some((repository, page)) = outcome else {
             self.provider = ProviderListing::Unlinked;
+            self.stale();
             return false;
         };
         let repeated = page
@@ -841,6 +914,7 @@ impl IssuesModel {
         };
         append_new(&mut entries, incoming, |entry| entry.preview.issue_id.clone());
         self.provider = ProviderListing::Linked(ProviderIssues { repository, entries, next });
+        self.stale();
         repeated
     }
 
@@ -849,11 +923,13 @@ impl IssuesModel {
             (state == IssueStateFilter::Closed) != (self.state == IssueStateFilter::Closed);
         self.provider_refresh |= crossing;
         self.state = state;
+        self.stale();
         self.clear_cancelled();
     }
 
     pub fn set_sort(&mut self, sort: IssueSort) {
         self.sort = sort;
+        self.stale();
     }
 
     pub fn tracker_current(&self, generation: u64) -> bool {
@@ -887,6 +963,7 @@ impl IssuesModel {
             return false;
         }
         self.listing = Some(listing);
+        self.stale();
         self.cached_tracker = true;
         true
     }
@@ -916,6 +993,7 @@ impl IssuesModel {
     pub fn apply_marks(&mut self, generation: u64, marks: BTreeMap<(String, String), i64>) {
         if self.marks_generation == generation {
             self.marks = marks;
+            self.stale();
         }
     }
 
@@ -927,6 +1005,7 @@ impl IssuesModel {
 
     pub fn apply_mark(&mut self, target: IssueTarget, stamp: Option<i64>) {
         self.begin_marks();
+        self.stale();
         let key = (target.connection_id, target.issue_id);
         if let Some(value) = stamp {
             self.marks.insert(key, value);
@@ -976,6 +1055,7 @@ impl IssuesModel {
         }
         self.cached_tracker = incoming.stale;
         self.tracker_paging.busy = false;
+        self.stale();
         let sent = std::mem::take(&mut self.tracker_sent);
         if let (true, Some(current)) = (appended, self.listing.as_mut()) {
             append_new(&mut current.issues, incoming.issues, |issue| {
@@ -994,29 +1074,25 @@ impl IssuesModel {
     }
 
     pub fn visible_count(&self) -> usize {
-        self.admitted().count()
+        self.order().len()
     }
 
-    fn admitted(&self) -> impl Iterator<Item = (&TrackerIssuePreview, Option<IssueOrigin>)> {
+    fn admitted(&self) -> impl Iterator<Item = (Slot, &TrackerIssuePreview, Option<IssueOrigin>)> {
         let needle = self.draft.trim().to_lowercase();
-        self.origins()
-            .filter(|(issue, _)| !self.hide_reviewed || self.reviewed(issue) != Some(true))
-            .filter(|(issue, _)| self.state.admits(issue.state_category))
-            .filter(|(_, origin)| self.source.is_none_or(|wanted| *origin == Some(wanted)))
-            .filter(|(issue, _)| self.filter != IssueFilter::Mentioned || self.is_mentioned(issue))
-            .filter(move |(issue, _)| {
+        self.indexed()
+            .filter(|(_, issue, _)| !self.hide_reviewed || self.reviewed(issue) != Some(true))
+            .filter(|(_, issue, _)| self.state.admits(issue.state_category))
+            .filter(|(_, _, origin)| self.source.is_none_or(|wanted| *origin == Some(wanted)))
+            .filter(|(_, issue, _)| {
+                self.filter != IssueFilter::Mentioned || self.is_mentioned(issue)
+            })
+            .filter(move |(_, issue, _)| {
                 needle.is_empty() || super::triage::searchable(issue).contains(&needle)
             })
     }
 
     fn tagged(&self) -> Vec<(&TrackerIssuePreview, Option<IssueOrigin>)> {
-        let mut shown: Vec<_> = self.admitted().collect();
-        match self.sort {
-            IssueSort::Updated => shown.sort_by_key(|(issue, _)| Reverse(issue.updated_at_millis)),
-            IssueSort::Title => shown.sort_by_cached_key(|(issue, _)| issue.summary.to_lowercase()),
-            IssueSort::Id => shown.sort_by(|left, right| left.0.issue_id.cmp(&right.0.issue_id)),
-        }
-        shown
+        self.order().iter().filter_map(|slot| self.resolve(*slot)).collect()
     }
 
     fn tracker_shown(&self) -> bool {
@@ -1141,7 +1217,7 @@ impl IssuesModel {
         let mut shown = self.visible().iter().position(|issue| named(issue));
         if shown.is_none() && self.origins().any(|(issue, _)| named(issue)) {
             self.set_draft(String::new());
-            self.hide_reviewed = false;
+            self.set_hide_reviewed(false);
             self.set_source(None);
             shown = self.visible().iter().position(|issue| named(issue));
         }

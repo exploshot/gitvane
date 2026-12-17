@@ -1,11 +1,11 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, Entity, ScrollHandle, Stateful, div, px, rgb};
 use gpui_component::input::InputState;
 use shared_types::{AgentRun, AgentRunId};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, SurfaceVariant, action_click, icon_button,
-    input_field, press, scroll_column, skeleton_line, surface,
+    ActionHandler, IconButtonKind, IconName, SurfaceVariant, action_click, flow_list, flow_window,
+    icon_button, input_field, press, scroll_column, skeleton_line, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -13,7 +13,9 @@ use crate::element_ids::{
     AGENT_RUNS_NO_MATCHES_SELECTOR, AGENT_RUNS_RAIL_EMPTY_SELECTOR, AGENT_RUNS_SEARCH_ID,
     agent_run_control_id,
 };
-use crate::model::{AgentRunAction, AgentRunsModel, RunControl, RunGroup, run_controls};
+use crate::model::{
+    AgentRunAction, AgentRunsModel, RowHeights, RunControl, RunGroup, run_controls,
+};
 use crate::molecules::{agent_run_row, empty_state, searched_empty_state, section_header};
 use crate::theme;
 use gpui_base::v_flex;
@@ -48,33 +50,58 @@ fn row_controls(run: &AgentRun, on_action: &ActionHandler<AgentRunAction>) -> Ve
         .collect()
 }
 
-fn group_section(
+enum Entry<'a> {
+    Header(RunGroup, usize),
+    Run(&'a AgentRun),
+}
+
+fn entries<'a>(
     model: &AgentRunsModel,
-    (group, runs): (RunGroup, Vec<&AgentRun>),
+    groups: Vec<(RunGroup, Vec<&'a AgentRun>)>,
+) -> Vec<Entry<'a>> {
+    groups
+        .into_iter()
+        .flat_map(|(group, runs)| {
+            let shown = if model.is_folded(group) { Vec::new() } else { runs.clone() };
+            std::iter::once(Entry::Header(group, runs.len()))
+                .chain(shown.into_iter().map(Entry::Run))
+        })
+        .collect()
+}
+
+fn entry_lines(entry: &Entry) -> usize {
+    match entry {
+        Entry::Header(..) => theme::AGENT_RUN_HEADER_LINES,
+        Entry::Run(_) => theme::AGENT_RUN_ROW_LINES,
+    }
+}
+
+fn entry_row(
+    model: &AgentRunsModel,
+    entry: &Entry,
     selected: Option<AgentRunId>,
     on_action: &ActionHandler<AgentRunAction>,
-) -> Vec<AnyElement> {
-    let folded = model.is_folded(group);
-    let header = section_header(
-        AGENT_RUN_GROUP_PREFIX,
-        group as usize,
-        group.title(),
-        Some(runs.len().to_string().into()),
-        !folded,
-        action_click(on_action, AgentRunAction::ToggleGroup(group)),
-        None,
-    );
-    let rows = runs.into_iter().filter(|_| !folded).map(|run| {
-        agent_run_row(
+) -> AnyElement {
+    match entry {
+        Entry::Header(group, count) => section_header(
+            AGENT_RUN_GROUP_PREFIX,
+            *group as usize,
+            group.title(),
+            Some(count.to_string().into()),
+            !model.is_folded(*group),
+            action_click(on_action, AgentRunAction::ToggleGroup(*group)),
+            None,
+        )
+        .into_any_element(),
+        Entry::Run(run) => agent_run_row(
             run,
             model.row_progress(run),
             selected == Some(run.run_id),
             row_controls(run, on_action),
             action_click(on_action, AgentRunAction::Select(run.run_id)),
         )
-        .into_any_element()
-    });
-    std::iter::once(header.into_any_element()).chain(rows).collect()
+        .into_any_element(),
+    }
 }
 
 fn skeleton() -> Div {
@@ -84,32 +111,48 @@ fn skeleton() -> Div {
         .children((0..SKELETON_ROWS).map(|_| skeleton_line(SKELETON_WIDTH)))
 }
 
-fn body(model: &AgentRunsModel, on_action: &ActionHandler<AgentRunAction>) -> Vec<AnyElement> {
+fn static_body(rows: Vec<AnyElement>) -> AnyElement {
+    scroll_column(AGENT_RUNS_LIST_ID).children(rows).into_any_element()
+}
+
+fn body(
+    model: &AgentRunsModel,
+    scroll: &ScrollHandle,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> AnyElement {
     if model.unavailable() {
-        return Vec::new();
+        return static_body(Vec::new());
     }
     if !model.loaded() {
-        return vec![skeleton().into_any_element()];
+        return static_body(vec![skeleton().into_any_element()]);
     }
     if model.runs().is_empty() {
-        return vec![
+        return static_body(vec![
             empty_state(copy::AGENT_RUNS_EMPTY_TITLE, None, AGENT_RUNS_RAIL_EMPTY_SELECTOR)
                 .into_any_element(),
-        ];
+        ]);
     }
     let groups = model.visible_groups();
     if groups.is_empty() {
-        return vec![
+        return static_body(vec![
             searched_empty_state(copy::AGENT_RUNS_NO_MATCHES, AGENT_RUNS_NO_MATCHES_SELECTOR)
                 .into_any_element(),
-        ];
+        ]);
     }
     let selected = model.selected_run().map(|run| run.run_id);
-    groups.into_iter().flat_map(|group| group_section(model, group, selected, on_action)).collect()
+    let entries = entries(model, groups);
+    let heights = RowHeights::stacked(theme::AGENT_RUN_LINE_PX, entries.iter().map(entry_lines));
+    let window = flow_window(scroll, &heights);
+    let rows = entries[window.clone()]
+        .iter()
+        .map(|entry| entry_row(model, entry, selected, on_action))
+        .collect();
+    flow_list(AGENT_RUNS_LIST_ID, scroll, &heights, window, rows, None).into_any_element()
 }
 
 pub fn agent_run_list(
     model: &AgentRunsModel,
+    scroll: &ScrollHandle,
     on_action: &ActionHandler<AgentRunAction>,
     search: &Entity<InputState>,
     width_px: f32,
@@ -133,6 +176,6 @@ pub fn agent_run_list(
                 .min_h_0()
                 .border_t_1()
                 .border_color(rgb(theme::palette().border))
-                .child(scroll_column(AGENT_RUNS_LIST_ID).children(body(model, on_action))),
+                .child(body(model, scroll, on_action)),
         )
 }

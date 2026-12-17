@@ -76,7 +76,9 @@ impl RepositoryView {
             }
             IssuesAction::SetSort(sort) => self.issues.set_sort(sort),
             IssuesAction::SavedQueries => self.open_jira(cx),
-            IssuesAction::ToggleReviewed => self.issues.hide_reviewed = !self.issues.hide_reviewed,
+            IssuesAction::ToggleReviewed => {
+                self.issues.set_hide_reviewed(!self.issues.hide_reviewed())
+            }
             IssuesAction::Review(done) => self.review_issue(done, cx),
             IssuesAction::SetSource(source) if self.triage.open => {
                 self.triage.close();
@@ -746,7 +748,7 @@ impl RepositoryView {
             state: self.issues.state(),
             sort: self.issues.sort(),
             cached: self.issues.cached_provider || self.issues.cached_tracker,
-            hide_reviewed: self.issues.hide_reviewed,
+            hide_reviewed: self.issues.hide_reviewed(),
             status_menu: self.issues.status_menu_open(),
             review: rows.iter().find(|row| row.cursor).map(|row| row.reviewed == Some(true)),
             scope: self.issues.filter(),

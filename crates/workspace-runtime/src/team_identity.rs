@@ -53,17 +53,18 @@ impl ChangeSummary {
     }
 }
 
-fn read_local_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceKey> {
-    let (key, created) = DeviceKey::load_or_create_marked(vault)?;
-    if created {
-        store::trust_device(store, &key.device_id().to_hex())?;
-    }
-    Ok(key)
+pub fn trust_scope(admission: &RepositoryAdmission) -> Result<String> {
+    Ok(repository_identity_from_directory(admission.common())?.as_str().to_owned())
 }
 
-fn require_trusted_local(store: &SqlStore, key: DeviceKey) -> Result<DeviceKey> {
+fn document_trust_scope(store: &SqlStore, document: &str) -> Result<String> {
+    store::team_document_repository(store, document)?
+        .ok_or_else(|| rejected(TeamDocumentRejection::UnknownDocument))
+}
+
+fn require_trusted_local(store: &SqlStore, repository: &str, key: DeviceKey) -> Result<DeviceKey> {
     let local = key.device_id().to_hex();
-    if store::list_trusted_devices(store)?.contains(&local) {
+    if store::list_trusted_devices(store, repository)?.contains(&local) {
         Ok(key)
     } else {
         Err(Error::TeamDocumentDevice {
@@ -73,30 +74,56 @@ fn require_trusted_local(store: &SqlStore, key: DeviceKey) -> Result<DeviceKey> 
     }
 }
 
-pub fn local_device_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceKey> {
-    require_trusted_local(store, read_local_key(store, vault)?)
+pub fn local_device_key(
+    store: &SqlStore,
+    vault: &dyn KeyVault,
+    repository: &str,
+) -> Result<DeviceKey> {
+    let key = local_device(vault)?;
+    store::trust_device(store, repository, &key.device_id().to_hex())?;
+    Ok(key)
 }
 
-pub fn existing_local_device_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceKey> {
+pub fn existing_local_device_key(
+    store: &SqlStore,
+    vault: &dyn KeyVault,
+    repository: &str,
+) -> Result<DeviceKey> {
     let key = DeviceKey::load_existing(vault)?
         .ok_or_else(|| rejected(TeamDocumentRejection::KeyUnavailable))?;
-    require_trusted_local(store, key)
+    require_trusted_local(store, repository, key)
 }
 
-pub fn device_identity(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceIdentity> {
-    Ok(DeviceIdentity { device_id: read_local_key(store, vault)?.device_id().to_hex() })
+pub fn local_device(vault: &dyn KeyVault) -> Result<DeviceKey> {
+    Ok(DeviceKey::load_or_create_marked(vault)?.0)
 }
 
-pub fn trusted_devices(store: &SqlStore, vault: &dyn KeyVault) -> Result<TrustedDevices> {
-    let local = device_identity(store, vault)?.device_id;
-    Ok(TrustedDevices { local, trusted: store::list_trusted_devices(store)? })
+pub fn device_identity(vault: &dyn KeyVault) -> Result<DeviceIdentity> {
+    Ok(DeviceIdentity { device_id: local_device(vault)?.device_id().to_hex() })
 }
 
-pub fn trust(store: &SqlStore, device_hex: &str) -> Result<()> {
-    store::trust_device(store, &DeviceId::from_hex(device_hex)?.to_hex())
+pub fn trusted_devices(
+    store: &SqlStore,
+    vault: &dyn KeyVault,
+    admission: &RepositoryAdmission,
+) -> Result<TrustedDevices> {
+    let local = device_identity(vault)?.device_id;
+    Ok(TrustedDevices {
+        local,
+        trusted: store::list_trusted_devices(store, &trust_scope(admission)?)?,
+    })
 }
 
-pub fn untrust(store: &SqlStore, vault: &dyn KeyVault, device_hex: &str) -> Result<bool> {
+pub fn trust(store: &SqlStore, admission: &RepositoryAdmission, device_hex: &str) -> Result<()> {
+    store::trust_device(store, &trust_scope(admission)?, &DeviceId::from_hex(device_hex)?.to_hex())
+}
+
+pub fn untrust(
+    store: &SqlStore,
+    vault: &dyn KeyVault,
+    admission: &RepositoryAdmission,
+    device_hex: &str,
+) -> Result<bool> {
     let device = DeviceId::from_hex(device_hex)?.to_hex();
     if let Some(key) = DeviceKey::load_existing(vault)?
         && key.device_id().to_hex() == device
@@ -106,15 +133,20 @@ pub fn untrust(store: &SqlStore, vault: &dyn KeyVault, device_hex: &str) -> Resu
             reason: TeamDocumentRejection::LocalDeviceUntrust,
         });
     }
-    store::untrust_device(store, &device)
+    store::untrust_device(store, &trust_scope(admission)?, &device)
 }
 
-pub fn trusted_device_set(store: &SqlStore) -> Result<HashSet<DeviceId>> {
-    store::list_trusted_devices(store)?.iter().map(|hex| DeviceId::from_hex(hex)).collect()
+pub fn trusted_device_set(store: &SqlStore, repository: &str) -> Result<HashSet<DeviceId>> {
+    store::list_trusted_devices(store, repository)?
+        .iter()
+        .map(|hex| DeviceId::from_hex(hex))
+        .collect()
 }
 
 fn load_log(store: &SqlStore, document: &str) -> Result<(AttributedGraph, TeamLogHead)> {
-    let mut graph = AttributedGraph::new(document, LOCAL_PEER, trusted_device_set(store)?)?;
+    let repository = document_trust_scope(store, document)?;
+    let mut graph =
+        AttributedGraph::new(document, LOCAL_PEER, trusted_device_set(store, &repository)?)?;
     let log = store::read_team_log(store, document)?;
     for bytes in log.changes {
         if bytes.len() > MAX_CHANGE_BYTES {
@@ -143,9 +175,9 @@ pub fn create_graph_document(
 ) -> Result<ChangeSummary> {
     git_engine::validated_team_document_identifier(document)?;
     let repository = repository_identity_from_directory(admission.common())?;
-    let key = local_device_key(store, vault)?;
+    let key = local_device_key(store, vault, repository.as_str())?;
     let change = SignedChange::sign(&key, document, None, Vec::new(), None)?;
-    AttributedGraph::new(document, LOCAL_PEER, trusted_device_set(store)?)?
+    AttributedGraph::new(document, LOCAL_PEER, trusted_device_set(store, repository.as_str())?)?
         .apply(change.clone())?;
     store::create_team_document(
         store,
@@ -179,7 +211,7 @@ pub fn revert_change(
 ) -> Result<ChangeSummary> {
     let target = ChangeId::from_hex(change_hex)?;
     let (mut graph, head) = load_log(store, document)?;
-    let key = local_device_key(store, vault)?;
+    let key = local_device_key(store, vault, &document_trust_scope(store, document)?)?;
     let change = graph.revert(&key, agent, target)?;
     persist_change(store, &change, head)?;
     Ok(ChangeSummary::of(&change, graph.is_reverted(change.id())))
@@ -207,7 +239,7 @@ pub fn edit_existing_document_edge(
     if graph.changes().next().is_none() {
         return Err(rejected(TeamDocumentRejection::UnknownDocument));
     }
-    let key = existing_local_device_key(store, vault)?;
+    let key = existing_local_device_key(store, vault, repository)?;
     let ops = edge_ops(&graph, from, to, edit)?;
     sign_and_persist(store, &key, graph, head, document, agent, ops)
 }

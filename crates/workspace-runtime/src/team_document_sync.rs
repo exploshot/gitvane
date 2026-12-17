@@ -69,6 +69,7 @@ impl TeamDocumentReplica {
         let name = document.clone();
         let data_dir = self.data_dir.clone();
         let key = Arc::clone(&self.key);
+        let trust_scope = crate::team_identity::trust_scope(&self.admission)?;
         run_publication_job(
             Arc::clone(&self.scope),
             Arc::clone(&self.admission),
@@ -79,6 +80,7 @@ impl TeamDocumentReplica {
                 checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
                 let trusted = crate::team_identity::trusted_device_set(
                     &store::open_peer_sql_store(&data_dir)?,
+                    &trust_scope,
                 )?;
                 let merged = team_docs::open_document(&name, peer)?;
                 let mut skipped = Vec::new();
@@ -225,6 +227,7 @@ fn fold_local_store(
 
 pub(crate) struct LocalPeer<'a> {
     pub(crate) peer_id: u64,
+    pub(crate) trust_scope: &'a str,
     pub(crate) data_dir: &'a Path,
     pub(crate) vault: &'a dyn team_docs::KeyVault,
 }
@@ -237,12 +240,12 @@ pub(crate) fn synchronise(
     checkpoint: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<TeamDocumentSyncOutcome, Error> {
-    let LocalPeer { peer_id, data_dir, vault } = local;
+    let LocalPeer { peer_id, trust_scope, data_dir, vault } = local;
     checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
     let peer = peer_ref_name(peer_id);
     let store = store::open_peer_sql_store(data_dir)?;
-    let key = crate::team_identity::local_device_key(&store, vault)?;
-    let trusted = crate::team_identity::trusted_device_set(&store)?;
+    let key = crate::team_identity::local_device_key(&store, vault, trust_scope)?;
+    let trusted = crate::team_identity::trusted_device_set(&store, trust_scope)?;
     let document = team_docs::open_document(&request.document, peer_id)?;
     let mut skipped = Vec::new();
     git_engine::fetch_team_documents(path, &request.remote_name, credentials, environment)?;
@@ -295,6 +298,7 @@ pub async fn team_document_peer(
 pub struct PeerDocumentReplica {
     template: TeamDocumentReplica,
     repository: String,
+    trust_scope: String,
     store: store::SqlStore,
     key: Arc<DeviceKey>,
 }
@@ -310,7 +314,8 @@ impl PeerDocumentReplica {
     ) -> Result<Self, Error> {
         let repository = repository_key(&admission)?;
         let store = store::open_peer_sql_store(&data_dir)?;
-        let key = crate::team_identity::local_device_key(&store, vault)?;
+        let trust_scope = crate::team_identity::trust_scope(&admission)?;
+        let key = crate::team_identity::local_device_key(&store, vault, &trust_scope)?;
         let key = Arc::new(key);
         let template = TeamDocumentReplica {
             scope,
@@ -321,7 +326,7 @@ impl PeerDocumentReplica {
             data_dir,
             key: Arc::clone(&key),
         };
-        Ok(Self { template, repository, store, key })
+        Ok(Self { template, repository, trust_scope, store, key })
     }
 
     pub fn open_in_app_data(
@@ -348,7 +353,7 @@ impl PeerDocumentReplica {
     }
 
     pub fn trusted_devices(&self) -> Result<Vec<String>, Error> {
-        store::list_trusted_devices(&self.store)
+        store::list_trusted_devices(&self.store, &self.trust_scope)
     }
 
     pub fn remember_peer_address(
@@ -360,17 +365,18 @@ impl PeerDocumentReplica {
     }
 
     pub fn peer_routes(&self) -> Result<Vec<(team_docs::DeviceId, Vec<SocketAddr>)>, Error> {
-        peer_routes(&self.store, self.key.device_id())
+        peer_routes(&self.store, self.trusted_devices()?, self.key.device_id())
     }
 }
 
 pub fn peer_routes(
     store: &store::SqlStore,
+    trusted: Vec<String>,
     own: team_docs::DeviceId,
 ) -> Result<Vec<(team_docs::DeviceId, Vec<SocketAddr>)>, Error> {
     let mut stored = store::team_peer_addresses(store)?;
     let mut routes = Vec::new();
-    for device in store::list_trusted_devices(store)? {
+    for device in trusted {
         let id = team_docs::DeviceId::from_hex(&device)?;
         if id == own {
             continue;

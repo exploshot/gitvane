@@ -76,7 +76,7 @@ fn edge_edits_are_limited_to_the_creating_repository() {
     let (own, own_identity) = admit(directory.path(), "own");
     let (_, other_identity) = admit(directory.path(), "other");
     create_graph_document(&store, &vault, &own, BOUND_DOCUMENT).expect("create");
-    let key = local_device_key(&store, &vault).expect("key");
+    let key = local_device_key(&store, &vault, &own_identity).expect("key");
     let seed = SignedChange::sign(
         &key,
         UNBOUND_DOCUMENT,

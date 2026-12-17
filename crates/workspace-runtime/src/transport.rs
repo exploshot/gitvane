@@ -168,10 +168,15 @@ where
     });
     let TransportAuthority { scope, admission, credentials, vault, data_dir } = authority;
     let team_peer = match &operation {
-        TransportOperation::TeamDocumentSync { request } => Some(
-            crate::team_document_sync::team_document_peer(&admission, &request.document, &data_dir)
-                .await?,
-        ),
+        TransportOperation::TeamDocumentSync { request } => Some(TeamPeer {
+            peer: crate::team_document_sync::team_document_peer(
+                &admission,
+                &request.document,
+                &data_dir,
+            )
+            .await?,
+            trust_scope: crate::team_identity::trust_scope(&admission)?,
+        }),
         _ => None,
     };
     let common = admission.common().to_path_buf();
@@ -265,9 +270,14 @@ impl<'a> LazyPublication<'a> {
     }
 }
 
+struct TeamPeer {
+    peer: u64,
+    trust_scope: String,
+}
+
 struct DispatchScope<'a> {
     data_dir: &'a Path,
-    team_peer: Option<u64>,
+    team_peer: Option<TeamPeer>,
     vault: &'a dyn team_docs::KeyVault,
 }
 
@@ -321,12 +331,17 @@ fn dispatch_transport(
                 .map(TransportResult::RemoteTip)
         }
         TransportOperation::TeamDocumentSync { request } => {
-            let peer = team_peer
+            let TeamPeer { peer, trust_scope } = team_peer
                 .ok_or_else(|| Error::Validation { reason: PEER_UNRESOLVED.to_owned() })?;
             crate::team_document_sync::synchronise(
                 path,
                 &request,
-                crate::team_document_sync::LocalPeer { peer_id: peer, data_dir, vault },
+                crate::team_document_sync::LocalPeer {
+                    peer_id: peer,
+                    trust_scope: &trust_scope,
+                    data_dir,
+                    vault,
+                },
                 credentials,
                 authority,
                 environment,

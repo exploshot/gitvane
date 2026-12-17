@@ -19,7 +19,7 @@ use workspace_runtime::presence::{
     PresenceContext, PresenceHost, PresenceState, programme_document,
 };
 use workspace_runtime::team_document_sync::{PeerDocumentReplica, peer_routes};
-use workspace_runtime::team_identity::{create_graph_document, local_device_key};
+use workspace_runtime::team_identity::{create_graph_document, local_device};
 
 use super::{RepositoryRuntime, RuntimeFuture, run_on};
 
@@ -36,7 +36,6 @@ struct ServeState {
 }
 
 struct ActiveReplica {
-    store: Arc<SqlStore>,
     current: Mutex<Option<ActiveDocument>>,
     changed: AtomicBool,
 }
@@ -84,7 +83,10 @@ impl TeamDocumentReplica for ActiveReplica {
     }
 
     async fn trusted_devices(&self) -> Result<Vec<String>> {
-        store::list_trusted_devices(&self.store)
+        match self.current.lock().await.as_ref() {
+            Some(active) => active.replica.trusted_devices(),
+            None => Ok(Vec::new()),
+        }
     }
 }
 
@@ -129,19 +131,15 @@ impl TeamDocumentRuntime {
     }
 
     async fn open(&self) -> Result<Session> {
-        let keyed = Arc::clone(&self.store);
-        let key = run_blocking(TEAM_DOCUMENT_OPERATION, move || {
-            local_device_key(&keyed, &local_key_vault())
-        })
-        .await?;
+        let key =
+            run_blocking(TEAM_DOCUMENT_OPERATION, move || local_device(&local_key_vault())).await?;
         let trusted = Arc::clone(&self.store);
         let (endpoint, host) =
-            bind_team_endpoint(&key, move || store::list_trusted_devices(&trusted)).await?;
+            bind_team_endpoint(&key, move || store::list_all_trusted_devices(&trusted)).await?;
         let session = Session {
             endpoint: Arc::new(endpoint),
             host,
             replica: Arc::new(ActiveReplica {
-                store: Arc::clone(&self.store),
                 current: Mutex::new(None),
                 changed: AtomicBool::new(false),
             }),
@@ -208,7 +206,8 @@ impl TeamDocumentRuntime {
             PresenceState { display_name, context: PresenceContext::Programme(programme) },
         )?;
         let mut exchanges = JoinSet::new();
-        for (peer, addresses) in peer_routes(&self.store, own)? {
+        let trusted = store::list_all_trusted_devices(&self.store)?;
+        for (peer, addresses) in peer_routes(&self.store, trusted, own)? {
             let endpoint = Arc::clone(&session.endpoint);
             let host = Arc::clone(&session.host);
             let document = document.clone();
@@ -281,7 +280,10 @@ impl TeamDocumentRuntime {
         let session = self.session.get_or_try_init(|| self.open()).await?;
         let document = programme_document(&programme);
         self.activate_replica(session, dashboard, repository, document.clone()).await?;
-        let routes = peer_routes(&self.store, session.host.hub().own())?;
+        let routes = match session.replica.current.lock().await.as_ref() {
+            Some(active) => active.replica.peer_routes()?,
+            None => Vec::new(),
+        };
         let outcomes =
             session.endpoint.sync_peers(session.replica.as_ref(), &document, &routes).await;
         let mut tick = SyncTick::default();

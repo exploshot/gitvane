@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agents::{LeaseService, SystemLeaseClock};
@@ -59,10 +59,28 @@ struct Side {
     replica: Arc<PeerDocumentReplica>,
 }
 
-fn trust_each_other(data_dir: &Path, own: &DeviceId, other: &DeviceId) {
+fn trust_for(data_dir: &Path, repository: &Path, devices: &[&DeviceId]) -> String {
     let store = store::open_peer_sql_store(data_dir).unwrap();
-    store::trust_device(&store, &own.to_hex()).unwrap();
-    store::trust_device(&store, &other.to_hex()).unwrap();
+    let scope = repository_identity_from_directory(repository).unwrap().as_str().to_owned();
+    for device in devices {
+        store::trust_device(&store, &scope, &device.to_hex()).unwrap();
+    }
+    scope
+}
+
+fn open_replica(
+    data_dir: PathBuf,
+    repository: &Path,
+    vault: &MemoryVault,
+) -> Arc<PeerDocumentReplica> {
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(repository).unwrap();
+    scope.grant_repository_identity(identity, repository, GrantSource::UserDialog).unwrap();
+    let admission = Arc::new(scope.admit(repository).unwrap());
+    let leases = Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock)).unwrap());
+    let gate = Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    Arc::new(PeerDocumentReplica::open(scope, admission, scheduler, gate, data_dir, vault).unwrap())
 }
 
 fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title: &str) -> Side {
@@ -82,17 +100,8 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
     .unwrap();
     let data_dir = root.path().join("data");
     let own = key.device_id();
-    trust_each_other(&data_dir, &own, other);
-    let scope = Arc::new(RepositoryScope::default());
-    let identity = repository_identity_from_directory(&repository).unwrap();
-    scope.grant_repository_identity(identity, &repository, GrantSource::UserDialog).unwrap();
-    let admission = Arc::new(scope.admit(&repository).unwrap());
-    let leases = Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock)).unwrap());
-    let gate = Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
-    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
-    let replica = Arc::new(
-        PeerDocumentReplica::open(scope, admission, scheduler, gate, data_dir, vault).unwrap(),
-    );
+    trust_for(&data_dir, &repository, &[&own, other]);
+    let replica = open_replica(data_dir, &repository, vault);
     Side { _root: root, repository: repository_text, replica }
 }
 
@@ -140,4 +149,62 @@ async fn peer_document_replicas_converge_over_iroh_through_stored_routes() {
     let trusted = HashSet::from([server_device, client_device]);
     assert_eq!(merged_titles(&client.repository, &trusted), expected);
     assert_eq!(merged_titles(&server.repository, &trusted), expected);
+}
+
+#[tokio::test]
+async fn a_device_trusted_for_one_repository_is_refused_the_documents_of_another() {
+    let server_vault = MemoryVault::default();
+    let client_vault = MemoryVault::default();
+    let server_device = DeviceKey::load_or_create_marked(&server_vault).unwrap().0.device_id();
+    let client_device = DeviceKey::load_or_create_marked(&client_vault).unwrap().0.device_id();
+    let client = side(&client_vault, &server_device, CLIENT_SEED_PEER, CLIENT_PLAN, CLIENT_TITLE);
+
+    let server_root = tempfile::tempdir().unwrap();
+    let data_dir = server_root.path().join("data");
+    let trusted_repository = server_root.path().join("trusted");
+    let untrusted_repository = server_root.path().join("untrusted");
+    git2::Repository::init(&trusted_repository).unwrap();
+    git2::Repository::init(&untrusted_repository).unwrap();
+    let trusted_scope =
+        trust_for(&data_dir, &trusted_repository, &[&server_device, &client_device]);
+    let untrusted_scope = trust_for(&data_dir, &untrusted_repository, &[&server_device]);
+    let trusted_replica = open_replica(data_dir.clone(), &trusted_repository, &server_vault);
+    let untrusted_replica = open_replica(data_dir, &untrusted_repository, &server_vault);
+
+    let trusted_hex = trusted_replica.trusted_devices().unwrap();
+    assert!(!trusted_hex.is_empty());
+    assert_ne!(trusted_scope, untrusted_scope);
+    assert!(trusted_hex.contains(&client_device.to_hex()));
+    assert!(!untrusted_replica.trusted_devices().unwrap().contains(&client_device.to_hex()));
+
+    let outcomes = sync_against(&untrusted_replica, &client, server_device).await;
+    assert_eq!(outcomes.len(), 1);
+    assert!(outcomes[0].result.is_err());
+
+    let outcomes = sync_against(&trusted_replica, &client, server_device).await;
+    assert_eq!(outcomes.len(), 1);
+    assert!(outcomes[0].result.is_ok());
+}
+
+async fn sync_against(
+    server: &Arc<PeerDocumentReplica>,
+    client: &Side,
+    server_device: DeviceId,
+) -> Vec<providers::team_document_iroh::PeerSyncOutcome> {
+    let trusted = Arc::clone(server);
+    let presence = Arc::new(PresenceHost::new(server_device, move || trusted.trusted_devices()));
+    let endpoint = Arc::new(TeamDocumentEndpoint::bind(server.key(), None).await.unwrap());
+    let port = endpoint.bound_sockets().first().unwrap().port();
+    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+    let serving = tokio::spawn({
+        let endpoint = Arc::clone(&endpoint);
+        let replica = Arc::new(IrohReplica(Arc::clone(server)));
+        async move { endpoint.serve(replica, presence).await }
+    });
+    let routes = vec![(server_device, vec![address])];
+    let dialer = TeamDocumentEndpoint::bind(client.replica.key(), None).await.unwrap();
+    let outcomes =
+        dialer.sync_peers(&IrohReplica(Arc::clone(&client.replica)), DOCUMENT, &routes).await;
+    serving.abort();
+    outcomes
 }

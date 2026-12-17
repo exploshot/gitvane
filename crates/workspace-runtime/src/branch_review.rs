@@ -523,7 +523,7 @@ impl BranchReview {
     }
 
     fn reviewer(&self) -> Result<String> {
-        Ok(device_identity(&self.store, self.vault.as_ref())?.device_id)
+        Ok(device_identity(self.vault.as_ref())?.device_id)
     }
 
     fn scope(&self) -> ReviewScope {

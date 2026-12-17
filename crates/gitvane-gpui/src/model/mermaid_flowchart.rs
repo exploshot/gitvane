@@ -5,7 +5,7 @@ use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MermaidError {
-    NotFlowchart,
+    WrongKind,
     Unsupported,
     Malformed,
     TooLarge,
@@ -70,7 +70,7 @@ pub struct Flowchart {
 }
 
 const KEYWORDS: [&str; 2] = ["graph", "flowchart"];
-const COMMENT_PREFIX: &str = "%%";
+pub(super) const COMMENT_PREFIX: &str = "%%";
 const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 6] = [
     ("((", "))", DiagramShape::Rounded),
     ("([", "])", DiagramShape::Rounded),
@@ -82,13 +82,13 @@ const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 6] = [
 const EDGE_CHARS: [char; 4] = ['-', '=', '.', '>'];
 const LABEL_BAR: char = '|';
 const OPEN_LINK_MIN: usize = 3;
-const QUOTE: char = '"';
+pub(super) const QUOTE: char = '"';
 
-fn is_id_char(character: char) -> bool {
+pub(super) fn is_id_char(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
-fn split_while(text: &str, keep: impl Fn(char) -> bool) -> (&str, &str) {
+pub(super) fn split_while(text: &str, keep: impl Fn(char) -> bool) -> (&str, &str) {
     match text.find(|character| !keep(character)) {
         Some(end) => text.split_at(end),
         None => (text, ""),
@@ -170,10 +170,10 @@ impl Flowchart {
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with(COMMENT_PREFIX));
-        let header = lines.next().ok_or(MermaidError::NotFlowchart)?;
+        let header = lines.next().ok_or(MermaidError::WrongKind)?;
         let mut words = header.trim_end_matches(';').split_whitespace();
         if !words.next().is_some_and(|word| KEYWORDS.contains(&word)) {
-            return Err(MermaidError::NotFlowchart);
+            return Err(MermaidError::WrongKind);
         }
         let direction = match words.next() {
             None => Direction::TopDown,

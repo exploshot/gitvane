@@ -4,7 +4,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, ElementId, div, px, rgb};
 
 use crate::atoms::{EdgeTone, Stroke, edge_layer};
-use crate::model::{DiagramShape, Flowchart, FlowchartLayout, PlacedNode};
+use crate::model::{
+    DiagramShape, Flowchart, FlowchartLayout, PlacedNode, SequenceDiagram, SequenceLayout, Vertex,
+};
 use crate::molecules::diagram_source_block;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -51,19 +53,14 @@ fn edge_label(center: (f32, f32), label: String) -> impl IntoElement {
         .child(label)
 }
 
-fn flowchart_element(id: ElementId, layout: FlowchartLayout) -> AnyElement {
-    let strokes: Rc<[Stroke]> =
-        layout.edges.iter().map(|edge| (edge.tail, edge.tip, EdgeTone::Faint)).collect();
-    let arrows: Rc<[Stroke]> = layout
-        .edges
-        .iter()
-        .filter(|edge| edge.arrow)
-        .map(|edge| (edge.tail, edge.tip, EdgeTone::Faint))
-        .collect();
-    let labels = layout.edges.iter().filter_map(|edge| {
-        let middle = ((edge.tail.0 + edge.tip.0) / 2.0, (edge.tail.1 + edge.tip.1) / 2.0);
-        edge.label.clone().map(|label| edge_label(middle, label))
-    });
+fn diagram_canvas(
+    id: ElementId,
+    size: (f32, f32),
+    nodes: &[PlacedNode],
+    strokes: Rc<[Stroke]>,
+    arrows: Rc<[Stroke]>,
+    labels: Vec<(Vertex, String)>,
+) -> AnyElement {
     v_flex()
         .id(id)
         .overflow_x_scroll()
@@ -71,19 +68,50 @@ fn flowchart_element(id: ElementId, layout: FlowchartLayout) -> AnyElement {
             div()
                 .relative()
                 .flex_none()
-                .w(px(layout.size.0))
-                .h(px(layout.size.1))
+                .w(px(size.0))
+                .h(px(size.1))
                 .child(edge_layer(strokes, arrows))
-                .children(layout.nodes.iter().map(node_element))
-                .children(labels),
+                .children(nodes.iter().map(node_element))
+                .children(labels.into_iter().map(|(at, label)| edge_label(at, label))),
         )
         .into_any_element()
 }
 
+fn tone(segments: impl Iterator<Item = (Vertex, Vertex)>) -> Rc<[Stroke]> {
+    segments.map(|(tail, tip)| (tail, tip, EdgeTone::Faint)).collect()
+}
+
+fn flowchart_element(id: ElementId, layout: FlowchartLayout) -> AnyElement {
+    let strokes = tone(layout.edges.iter().map(|edge| (edge.tail, edge.tip)));
+    let arrows =
+        tone(layout.edges.iter().filter(|edge| edge.arrow).map(|edge| (edge.tail, edge.tip)));
+    let labels = layout
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            let middle = ((edge.tail.0 + edge.tip.0) / 2.0, (edge.tail.1 + edge.tip.1) / 2.0);
+            edge.label.clone().map(|label| (middle, label))
+        })
+        .collect();
+    diagram_canvas(id, layout.size, &layout.nodes, strokes, arrows, labels)
+}
+
+fn sequence_element(id: ElementId, layout: SequenceLayout) -> AnyElement {
+    let strokes = tone(layout.strokes.iter().copied());
+    let arrows = tone(layout.arrows.iter().copied());
+    diagram_canvas(id, layout.size, &layout.nodes, strokes, arrows, layout.labels)
+}
+
 pub fn diagram_block(id: impl Into<ElementId>, source: &str) -> AnyElement {
     let id = id.into();
-    match Flowchart::parse(source) {
-        Ok(chart) => flowchart_element(id, chart.layout()),
+    if source.len() > theme::DIAGRAM_MAX_SOURCE_BYTES {
+        return diagram_source_block(id, source).into_any_element();
+    }
+    if let Ok(chart) = Flowchart::parse(source) {
+        return flowchart_element(id, chart.layout());
+    }
+    match SequenceDiagram::parse(source) {
+        Ok(diagram) => sequence_element(id, diagram.layout()),
         Err(_) => diagram_source_block(id, source).into_any_element(),
     }
 }

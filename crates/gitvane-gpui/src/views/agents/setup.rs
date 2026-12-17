@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{Context, Div};
 
-use super::{AgentSetupSettingsRequested, AgentsView};
 use super::reload_state::RunsJob;
+use super::{AgentSetupSettingsRequested, AgentsView};
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::model::{AgentSetupAction, Begin};

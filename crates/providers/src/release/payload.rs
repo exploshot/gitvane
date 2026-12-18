@@ -170,6 +170,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                 state: ReleaseState::Known,
                 latest_release_day,
                 release_days,
+                license: None,
             })
         }
         None => Ok(ReleaseAvailability { state: ReleaseState::Known, ..Default::default() }),

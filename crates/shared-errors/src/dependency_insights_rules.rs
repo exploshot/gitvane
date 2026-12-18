@@ -60,4 +60,20 @@ pub enum DependencyInsightsRejection {
     ReleaseHttpStatusRejected { ecosystem: String, status: u16 },
     #[error("{ecosystem} release request rate limited")]
     ReleaseRateLimited { ecosystem: String, retry_after_seconds: Option<u64> },
+    #[error("version bump of {package} from {current} to {target} is not newer")]
+    BumpTargetNotNewer { package: String, current: String, target: String },
+    #[error("lockfile {lockfile} cannot be rewritten for {package}: {reason}")]
+    LockfileNeedsResolver { lockfile: String, package: String, reason: String },
+    #[error("lockfile format of {lockfile} is not supported")]
+    LockfileFormatUnsupported { lockfile: String },
+    #[error("bump path {path} is not an allowed manifest or lockfile")]
+    BumpPathNotAllowed { path: String },
+    #[error("usage scan over {files} files exceeds the cap of {limit}")]
+    UsageScanOverCap { files: u64, limit: u64 },
+    #[error("cooldown of {days} days exceeds the maximum of {maximum}")]
+    CooldownOutOfRange { days: u32, maximum: u32 },
+    #[error("licence expression of {package} is invalid")]
+    LicenseExpressionInvalid { package: String },
+    #[error("dependency action {action} is not available yet")]
+    ActionNotAvailable { action: String },
 }

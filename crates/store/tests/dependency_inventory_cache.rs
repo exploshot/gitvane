@@ -35,6 +35,8 @@ fn read(commit: &str) -> DependencyInventoryRead {
                 },
                 manifest: "Cargo.toml".to_owned(),
                 lockfile: Some("Cargo.lock".to_owned()),
+                span: None,
+                license: None,
             }],
             truncated: false,
         },

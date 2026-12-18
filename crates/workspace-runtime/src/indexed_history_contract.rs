@@ -1,9 +1,13 @@
 use super::{ReadOperation, ReadResult};
 use shared_errors::{Error, Result};
+use shared_types::dependency_actions::{
+    MAX_PATHS_PER_PACKAGE, MAX_TREE_NODES, MAX_USAGE_TEXT_BYTES, MAX_USAGES,
+};
 use shared_types::repository_insights::RepositoryActivity;
 use shared_types::{
-    DEPENDENCY_ECOSYSTEMS, DependencyInsightSelector, DependencyInventoryOutcome,
+    BumpTarget, DEPENDENCY_ECOSYSTEMS, DependencyInsightSelector, DependencyInventoryOutcome,
     DependencyOriginOutcome, HistoryIndexStatus, MAX_DEPENDENCY_INSIGHTS,
+    MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
 
 const ACTIVITY_DAYS_PER_WEEK: usize = 7;
@@ -377,6 +381,24 @@ impl ReadOperation {
                         .enumerate()
                         .all(|(index, kind)| !ecosystems[..index].contains(kind))
             }
+            Self::DependencyTree { manifest, .. } => dependency_path(manifest),
+            Self::DependencyPaths { identity, .. } | Self::DependencyLocations { identity, .. } => {
+                dependency_identity(identity)
+            }
+            Self::DependencyUsages { query } => {
+                query.validated().is_ok() && dependency_identity(&query.identity)
+            }
+            Self::DependencyBumpPlan { identity, target, .. } => {
+                dependency_identity(identity)
+                    && match target {
+                        BumpTarget::Fixed(version) => {
+                            !version.is_empty()
+                                && version.len() <= MAX_DEPENDENCY_VERSION_BYTES
+                                && !version.chars().any(char::is_control)
+                        }
+                        BumpTarget::Latest | BumpTarget::Wanted => true,
+                    }
+            }
             Self::DependencyOrigin { manifest, identity, .. } => {
                 manifest == &identity.manifest_path
                     && (DependencyInsightSelector { identity: identity.clone(), version: None })
@@ -395,6 +417,18 @@ impl ReadOperation {
         if valid { Ok(()) } else { Err(invalid(INVALID_REQUEST)) }
     }
 }
+fn dependency_identity(identity: &shared_types::DependencyIdentity) -> bool {
+    (DependencyInsightSelector { identity: identity.clone(), version: None }).validated().is_ok()
+}
+
+fn dependency_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_DEPENDENCY_PATH_BYTES
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
 impl ReadResult {
     pub fn settle_remote_history(self, request: &ReadOperation) -> Result<Self> {
         self.validate_indexed_history(&request.remote_history_request()?)?;
@@ -735,6 +769,24 @@ impl ReadResult {
                     | DependencyOriginOutcome::Unknown
                     | DependencyOriginOutcome::Unavailable { .. } => true,
                 }
+            }
+            (Self::DependencyTree(view), ReadOperation::DependencyTree { .. }) => {
+                view.nodes.len() <= MAX_TREE_NODES
+                    && view.roots.iter().all(|root| (*root as usize) < view.nodes.len())
+                    && view.nodes.iter().all(|node| {
+                        node.children.iter().all(|child| (*child as usize) < view.nodes.len())
+                    })
+            }
+            (Self::DependencyPaths(paths), ReadOperation::DependencyPaths { .. }) => {
+                paths.len() <= MAX_PATHS_PER_PACKAGE
+            }
+            (Self::DependencyLocations(_), ReadOperation::DependencyLocations { .. }) => true,
+            (Self::DependencyUsages(report), ReadOperation::DependencyUsages { .. }) => {
+                report.usages.len() <= MAX_USAGES
+                    && report.usages.iter().all(|usage| usage.text.len() <= MAX_USAGE_TEXT_BYTES)
+            }
+            (Self::DependencyBumpPlan(plan), ReadOperation::DependencyBumpPlan { .. }) => {
+                plan.validated().is_ok()
             }
             (Self::HistorySearch(value), ReadOperation::HistorySearch { .. }) => {
                 value.examined <= git_engine::MAX_HISTORY_SEARCH_COMMITS

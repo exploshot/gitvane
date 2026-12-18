@@ -12,7 +12,8 @@ use tokio::time::Instant;
 use super::{ReleaseFuture, ReleaseRequest, ReleaseTransport, rejected};
 use crate::retry_after::{ParsedRetryAfter, parse_retry_after};
 
-pub const RELEASE_ORIGIN_ALLOWLIST: [&str; 2] = ["https://crates.io", "https://registry.npmjs.org"];
+pub const RELEASE_ORIGIN_ALLOWLIST: [&str; 3] =
+    ["https://crates.io", "https://registry.npmjs.org", "https://index.crates.io"];
 pub const RELEASE_USER_AGENT: &str =
     "GitVane/0.1 (desktop dependency release metadata; opt-in scan)";
 pub const MAX_RELEASE_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -229,8 +230,13 @@ fn origin(ecosystem: Ecosystem) -> &'static str {
     }
 }
 
+fn origin_allowed(ecosystem: Ecosystem, serialized: &str) -> bool {
+    serialized == origin(ecosystem)
+        || (ecosystem == Ecosystem::CratesIo && serialized == RELEASE_ORIGIN_ALLOWLIST[2])
+}
+
 fn validate_origin(ecosystem: Ecosystem, url: &Url) -> Result<()> {
-    if url.origin().ascii_serialization() != origin(ecosystem)
+    if !origin_allowed(ecosystem, &url.origin().ascii_serialization())
         || url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()

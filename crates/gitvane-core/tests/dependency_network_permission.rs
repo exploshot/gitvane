@@ -23,6 +23,7 @@ impl ReleaseTransport for RecordingTransport {
                 state: ReleaseState::Known,
                 latest_release_day: None,
                 release_days: Default::default(),
+                license: None,
             })
         })
     }

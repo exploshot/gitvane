@@ -22,8 +22,9 @@ use shared_types::{
     TagCreateOutcome, TagCreateRequest,
 };
 use shared_types::{
-    ConflictResolution, PatchApplyOutcome, PatchApplyRequest, ProjectFileWrite, RebasePause,
-    RebasePlan, RebaseRecovery, SuggestionApplyRequest, WorkingFileSave, WorkingFileSaveRequest,
+    ConflictResolution, DependencyBumpPlan, PatchApplyOutcome, PatchApplyRequest, ProjectFileWrite,
+    RebasePause, RebasePlan, RebaseRecovery, SuggestionApplyRequest, WorkingFileSave,
+    WorkingFileSaveRequest,
 };
 use shared_types::{
     LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
@@ -67,6 +68,9 @@ pub enum MutationOperation {
     },
     WriteProjectConfig {
         files: Vec<ProjectFileWrite>,
+    },
+    WriteDependencyBump {
+        plan: DependencyBumpPlan,
     },
     DiscardHunk {
         selection: HunkSelection,
@@ -379,6 +383,7 @@ pub enum MutationResult {
     ApplySuggestion(WorkingFileSave),
     IgnoreFile(()),
     WriteProjectConfig(usize),
+    WriteDependencyBump(usize),
     DiscardHunk(()),
     RestorePaths(Vec<String>),
     ApplyPatch(PatchApplyOutcome),
@@ -520,6 +525,7 @@ impl MutationOperation {
             Self::ApplySuggestion { .. } => "apply_suggestion",
             Self::IgnoreFile { .. } => "ignore_file",
             Self::WriteProjectConfig { .. } => "write_project_config",
+            Self::WriteDependencyBump { .. } => "write_dependency_bump",
             Self::DiscardHunk { .. } => "discard_hunk",
             Self::RestorePaths { .. } => "restore_paths",
             Self::ApplyPatch { .. } => "apply_patch",
@@ -641,6 +647,7 @@ impl MutationResult {
         into_apply_suggestion => ApplySuggestion: WorkingFileSave,
         into_ignore_file => IgnoreFile: (),
         into_write_project_config => WriteProjectConfig: usize,
+        into_write_dependency_bump => WriteDependencyBump: usize,
         into_discard_hunk => DiscardHunk: (),
         into_restore_paths => RestorePaths: Vec<String>,
         into_apply_patch => ApplyPatch: PatchApplyOutcome,
@@ -727,6 +734,7 @@ impl MutationResult {
                 | (Self::ApplySuggestion(_), MutationOperation::ApplySuggestion { .. })
                 | (Self::IgnoreFile(_), MutationOperation::IgnoreFile { .. })
                 | (Self::WriteProjectConfig(_), MutationOperation::WriteProjectConfig { .. })
+                | (Self::WriteDependencyBump(_), MutationOperation::WriteDependencyBump { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
                 | (Self::RestorePaths(_), MutationOperation::RestorePaths { .. })
                 | (
@@ -1047,6 +1055,10 @@ fn dispatch_mutation(
         MutationOperation::WriteProjectConfig { files } => {
             git_engine::write_project_files(path, &files, &CONFIG_PATHS)
                 .map(MutationResult::WriteProjectConfig)
+        }
+        MutationOperation::WriteDependencyBump { plan } => {
+            crate::dependency_reads::apply_bump(path, &plan)
+                .map(MutationResult::WriteDependencyBump)
         }
         MutationOperation::RestorePaths { paths } => {
             git_engine::restore_paths(path, &paths).map(MutationResult::RestorePaths)

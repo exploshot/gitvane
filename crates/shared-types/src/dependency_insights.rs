@@ -3,7 +3,7 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use crate::WorkspaceReview;
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 4;
-pub const DEPENDENCY_RESOLVER_VERSION: u32 = 2;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 3;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
 pub const PACKAGE_SOURCE_COUNT: usize = 5;
@@ -330,6 +330,7 @@ pub struct ReleaseAvailability {
     pub state: ReleaseState,
     pub latest_release_day: Option<i64>,
     pub release_days: std::collections::BTreeMap<String, i64>,
+    pub license: Option<String>,
 }
 
 impl Default for ReleaseAvailability {
@@ -341,6 +342,7 @@ impl Default for ReleaseAvailability {
             state: ReleaseState::Unknown,
             latest_release_day: None,
             release_days: std::collections::BTreeMap::new(),
+            license: None,
         }
     }
 }
@@ -523,6 +525,8 @@ pub struct DependencyNode {
     pub relation: DependencyRelation,
     pub manifest: String,
     pub lockfile: Option<String>,
+    pub span: Option<SourceSpan>,
+    pub license: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

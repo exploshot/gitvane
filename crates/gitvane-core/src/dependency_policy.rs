@@ -4,9 +4,10 @@ use std::path::Path;
 pub use dependency_insights::policy::{RiskGroup, UpdateKind, UpdateStatus, compare_versions};
 use dependency_insights::policy::{extended_until, parse_version, update_kind, validate_policy};
 pub use dependency_insights::severity::{SeverityBand, band as severity_band};
-use shared_errors::{Error, Result};
+use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
-    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, PolicyGroup, PolicyKind,
+    COOLDOWN_MAX_DAYS, DependencyCooldown, DependencyPolicy, DependencyPolicyDraft,
+    DependencyPolicyState, PolicyGroup, PolicyKind,
 };
 use store::{SqlStore, get_dependency_policy_state, update_dependency_policy_state};
 use workspace_runtime::repository_settings::identity;
@@ -108,6 +109,67 @@ pub fn extend(
         }
         Ok(until)
     })
+}
+
+pub fn set_cooldown(
+    store: &SqlStore,
+    common_directory: &Path,
+    cooldown: DependencyCooldown,
+) -> Result<()> {
+    if let Some(days) = [Some(cooldown.global_days), cooldown.npm_days, cooldown.crates_io_days]
+        .into_iter()
+        .flatten()
+        .find(|days| *days > COOLDOWN_MAX_DAYS)
+    {
+        return Err(Error::DependencyInsights {
+            reason: DependencyInsightsRejection::CooldownOutOfRange {
+                days,
+                maximum: COOLDOWN_MAX_DAYS,
+            },
+        });
+    }
+    update_dependency_policy_state(store, identity(common_directory)?, |state| {
+        state.cooldown = cooldown;
+        Ok(())
+    })
+}
+
+#[derive(Debug)]
+pub enum PolicyChange {
+    Save(DependencyPolicyDraft),
+    Remove(PolicyGroup),
+    Extend(PolicyGroup),
+    Cooldown(DependencyCooldown),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyOutcome {
+    Saved,
+    Removed,
+    Extended(i64),
+    CooldownSaved,
+}
+
+pub fn apply(
+    store: &SqlStore,
+    common_directory: &Path,
+    change: PolicyChange,
+    today: i64,
+) -> Result<PolicyOutcome> {
+    match change {
+        PolicyChange::Save(draft) => {
+            save(store, common_directory, &draft, today).map(|()| PolicyOutcome::Saved)
+        }
+        PolicyChange::Remove(group) => {
+            remove(store, common_directory, &group).map(|()| PolicyOutcome::Removed)
+        }
+        PolicyChange::Extend(group) => {
+            extend(store, common_directory, &group, today).map(PolicyOutcome::Extended)
+        }
+        PolicyChange::Cooldown(cooldown) => {
+            set_cooldown(store, common_directory, cooldown).map(|()| PolicyOutcome::CooldownSaved)
+        }
+    }
 }
 
 fn ensure_group(state: &DependencyPolicyState, group: &PolicyGroup) -> Result<()> {

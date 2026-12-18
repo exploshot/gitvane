@@ -5,15 +5,16 @@ use shared_types::history_purge::{PurgeManifest, RefScope};
 use shared_types::repository_insights::{ActivityQuery, HistorySizeOutcome, RepositoryActivity};
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
 use shared_types::{
+    BumpTarget, DependencyBumpPlan, DependencyIdentity, DependencyInventoryOutcome,
+    DependencyLocations, DependencyOriginOutcome, DependencyPath, DependencyRevision,
+    DependencyTreeView, DependencyUsageQuery, DependencyUsageReport, Ecosystem,
+};
+use shared_types::{
     CommitIdentity, ContextTargetState, DestructiveOperation, OperationConsequence,
 };
 use shared_types::{
     CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
     HistoryIndexStatus, RemoteEntry,
-};
-use shared_types::{
-    DependencyIdentity, DependencyInventoryOutcome, DependencyOriginOutcome, DependencyRevision,
-    Ecosystem,
 };
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
@@ -267,6 +268,26 @@ pub enum ReadOperation {
         manifest: String,
         identity: DependencyIdentity,
     },
+    DependencyTree {
+        revision: DependencyRevision,
+        manifest: String,
+    },
+    DependencyPaths {
+        revision: DependencyRevision,
+        identity: DependencyIdentity,
+    },
+    DependencyLocations {
+        revision: DependencyRevision,
+        identity: DependencyIdentity,
+    },
+    DependencyUsages {
+        query: DependencyUsageQuery,
+    },
+    DependencyBumpPlan {
+        revision: DependencyRevision,
+        identity: DependencyIdentity,
+        target: BumpTarget,
+    },
     StashShowConfig {},
     StashShowPatch {
         old_sha: Option<String>,
@@ -496,6 +517,11 @@ pub enum ReadResult {
     HistorySize(HistorySizeOutcome),
     DependencyInventory(DependencyInventoryOutcome),
     DependencyOrigin(DependencyOriginOutcome),
+    DependencyTree(DependencyTreeView),
+    DependencyPaths(Vec<DependencyPath>),
+    DependencyLocations(DependencyLocations),
+    DependencyUsages(DependencyUsageReport),
+    DependencyBumpPlan(DependencyBumpPlan),
     StashShowConfig(git_engine::StashShowConfig),
     StashShowPatch(String),
     CommitPatch(String),
@@ -603,6 +629,11 @@ impl ReadOperation {
             Self::HistorySize { .. } => "get_history_size",
             Self::DependencyInventory { .. } => "get_dependency_inventory",
             Self::DependencyOrigin { .. } => "get_dependency_origin",
+            Self::DependencyTree { .. } => "get_dependency_tree",
+            Self::DependencyPaths { .. } => "get_dependency_paths",
+            Self::DependencyLocations { .. } => "get_dependency_locations",
+            Self::DependencyUsages { .. } => "get_dependency_usages",
+            Self::DependencyBumpPlan { .. } => "get_dependency_bump_plan",
             Self::StashShowConfig { .. } => "stash_show_config",
             Self::StashShowPatch { .. } => "stash_show_patch",
             Self::CommitIdentity { .. } => "get_commit_identity",
@@ -707,7 +738,12 @@ impl ReadOperation {
             Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::HistorySize { .. }
             | Self::DependencyInventory { .. }
-            | Self::DependencyOrigin { .. } => GitOperationKind::HeavyRead,
+            | Self::DependencyOrigin { .. }
+            | Self::DependencyTree { .. }
+            | Self::DependencyPaths { .. }
+            | Self::DependencyLocations { .. }
+            | Self::DependencyUsages { .. }
+            | Self::DependencyBumpPlan { .. } => GitOperationKind::HeavyRead,
             Self::StashShowConfig { .. } => GitOperationKind::Read,
             Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
@@ -813,6 +849,11 @@ impl ReadResult {
         into_history_size => HistorySize: HistorySizeOutcome,
         into_dependency_inventory => DependencyInventory: DependencyInventoryOutcome,
         into_dependency_origin => DependencyOrigin: DependencyOriginOutcome,
+        into_dependency_tree => DependencyTree: DependencyTreeView,
+        into_dependency_paths => DependencyPaths: Vec<DependencyPath>,
+        into_dependency_locations => DependencyLocations: DependencyLocations,
+        into_dependency_usages => DependencyUsages: DependencyUsageReport,
+        into_dependency_bump_plan => DependencyBumpPlan: DependencyBumpPlan,
         into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
         into_stash_show_patch => StashShowPatch: String,
         into_create_patch_from_commit => CommitPatch: String,
@@ -946,6 +987,11 @@ impl ReadResult {
                 | (Self::HistorySize(_), ReadOperation::HistorySize { .. })
                 | (Self::DependencyInventory(_), ReadOperation::DependencyInventory { .. })
                 | (Self::DependencyOrigin(_), ReadOperation::DependencyOrigin { .. })
+                | (Self::DependencyTree(_), ReadOperation::DependencyTree { .. })
+                | (Self::DependencyPaths(_), ReadOperation::DependencyPaths { .. })
+                | (Self::DependencyLocations(_), ReadOperation::DependencyLocations { .. })
+                | (Self::DependencyUsages(_), ReadOperation::DependencyUsages { .. })
+                | (Self::DependencyBumpPlan(_), ReadOperation::DependencyBumpPlan { .. })
                 | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
@@ -1783,6 +1829,42 @@ fn dispatch_read(
             validated(
                 ReadResult::DependencyOrigin(outcome),
                 &ReadOperation::DependencyOrigin { revision, manifest, identity },
+            )
+        }
+        ReadOperation::DependencyTree { revision, manifest } => {
+            let view = crate::dependency_reads::read_tree(path, &revision, &manifest)?;
+            validated(
+                ReadResult::DependencyTree(view),
+                &ReadOperation::DependencyTree { revision, manifest },
+            )
+        }
+        ReadOperation::DependencyPaths { revision, identity } => {
+            let paths = crate::dependency_reads::read_paths(path, &revision, &identity)?;
+            validated(
+                ReadResult::DependencyPaths(paths),
+                &ReadOperation::DependencyPaths { revision, identity },
+            )
+        }
+        ReadOperation::DependencyLocations { revision, identity } => {
+            let locations = crate::dependency_reads::read_locations(path, &revision, &identity)?;
+            validated(
+                ReadResult::DependencyLocations(locations),
+                &ReadOperation::DependencyLocations { revision, identity },
+            )
+        }
+        ReadOperation::DependencyUsages { query } => {
+            let report = crate::dependency_reads::read_usages(path, &query, checkpoint)?;
+            validated(
+                ReadResult::DependencyUsages(report),
+                &ReadOperation::DependencyUsages { query },
+            )
+        }
+        ReadOperation::DependencyBumpPlan { revision, identity, target } => {
+            let plan =
+                crate::dependency_reads::read_bump_plan(path, &revision, &identity, &target)?;
+            validated(
+                ReadResult::DependencyBumpPlan(plan),
+                &ReadOperation::DependencyBumpPlan { revision, identity, target },
             )
         }
         ReadOperation::StashShowConfig {} => {

@@ -80,6 +80,8 @@ pub fn inventory_with_direct(
             relation: DependencyRelation::Direct,
             manifest: row.identity.manifest_path.clone(),
             lockfile: Some(resolved.lockfile_path.clone()),
+            span: None,
+            license: None,
         });
         groups.entry(resolved.lockfile_path.as_str()).or_default().push(row);
     }
@@ -315,6 +317,8 @@ fn walk<'g>(
             resolved_version: found.node.version.clone(),
             manifest: found.identity.manifest_path.clone(),
             lockfile: Some(lockfile.to_owned()),
+            span: None,
+            license: None,
             relation: DependencyRelation::Transitive {
                 depth: found.depth,
                 parents: found.parents.into_iter().map(|(_, parent)| parent).collect(),

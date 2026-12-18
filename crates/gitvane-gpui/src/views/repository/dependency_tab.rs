@@ -26,8 +26,9 @@ use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, PolicyHost, PolicyTyped, dependency_delta_pane,
     dependency_detail_pane, dependency_inventory_panel, dependency_sidebar,
 };
-use crate::runtime::{DependencyDetailRequest, PolicyChange, PolicyOutcome};
+use crate::runtime::DependencyDetailRequest;
 use crate::theme;
+use gitvane_core::dependency_policy::{PolicyChange, PolicyOutcome};
 
 const DEPENDENCY_NOTICE_GROUP: &str = "repository-dependency-notice";
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
@@ -447,6 +448,9 @@ impl RepositoryView {
             PolicyChange::Extend(_) => {
                 (copy::JOB_EXTENDING_DEPENDENCY_POLICY, copy::DEPENDENCY_POLICY_EXTEND_FAILED)
             }
+            PolicyChange::Cooldown(_) => {
+                (copy::JOB_SAVING_DEPENDENCY_COOLDOWN, copy::DEPENDENCY_COOLDOWN_SAVE_FAILED)
+            }
         };
         let today = epoch_day(SystemTime::now());
         let updating = self.runtime.dependency_policy_update(&self.path, change, today);
@@ -457,6 +461,7 @@ impl RepositoryView {
                     Ok(copy::DEPENDENCY_POLICY_SAVED.to_owned())
                 }
                 PolicyOutcome::Removed => Ok(copy::DEPENDENCY_POLICY_REMOVED.to_owned()),
+                PolicyOutcome::CooldownSaved => Ok(copy::DEPENDENCY_COOLDOWN_SAVED.to_owned()),
                 PolicyOutcome::Extended(day) => day_label(day)
                     .map(|date| copy::dependency_policy_extended(&date))
                     .ok_or_else(|| Error::Validation {

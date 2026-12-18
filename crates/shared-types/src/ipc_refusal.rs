@@ -537,6 +537,14 @@ pub enum IpcDependencyInsightsRefusal {
     ReleaseRequestFailed,
     ReleaseHttpStatusRejected,
     ReleaseRateLimited,
+    BumpTargetNotNewer,
+    LockfileNeedsResolver,
+    LockfileFormatUnsupported,
+    BumpPathNotAllowed,
+    UsageScanOverCap,
+    CooldownOutOfRange,
+    LicenseExpressionInvalid,
+    ActionNotAvailable,
 }
 
 impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsightsRefusal {
@@ -629,6 +637,30 @@ impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsights
             }
             shared_errors::DependencyInsightsRejection::DependencyNameTooLong { .. } => {
                 Self::DependencyNameTooLong
+            }
+            shared_errors::DependencyInsightsRejection::BumpTargetNotNewer { .. } => {
+                Self::BumpTargetNotNewer
+            }
+            shared_errors::DependencyInsightsRejection::LockfileNeedsResolver { .. } => {
+                Self::LockfileNeedsResolver
+            }
+            shared_errors::DependencyInsightsRejection::LockfileFormatUnsupported { .. } => {
+                Self::LockfileFormatUnsupported
+            }
+            shared_errors::DependencyInsightsRejection::BumpPathNotAllowed { .. } => {
+                Self::BumpPathNotAllowed
+            }
+            shared_errors::DependencyInsightsRejection::UsageScanOverCap { .. } => {
+                Self::UsageScanOverCap
+            }
+            shared_errors::DependencyInsightsRejection::CooldownOutOfRange { .. } => {
+                Self::CooldownOutOfRange
+            }
+            shared_errors::DependencyInsightsRejection::LicenseExpressionInvalid { .. } => {
+                Self::LicenseExpressionInvalid
+            }
+            shared_errors::DependencyInsightsRejection::ActionNotAvailable { .. } => {
+                Self::ActionNotAvailable
             }
         }
     }

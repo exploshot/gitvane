@@ -113,6 +113,7 @@ fn sample_insight() -> DependencyInsight {
             state: ReleaseState::Known,
             latest_release_day: None,
             release_days: Default::default(),
+            license: None,
         },
         provenance: AdvisoryProvenance {
             source: AdvisorySourceKind::OsvBulkExport,

@@ -6,11 +6,13 @@ use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
 };
 use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
-use shared_errors::{Error, Result};
+use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
-    DependencyIdentity, DependencyInventoryOutcome, DependencyInventoryRead, DependencyOrigin,
-    DependencyOriginOutcome, DependencyReadLimit, DependencyRelation, DependencyRevision,
-    DependencyUnavailable, Ecosystem,
+    BumpTarget, DependencyBumpPlan, DependencyIdentity, DependencyInventoryOutcome,
+    DependencyInventoryRead, DependencyLocations, DependencyOrigin, DependencyOriginOutcome,
+    DependencyPath, DependencyReadLimit, DependencyRelation, DependencyRevision,
+    DependencyTreeView, DependencyUnavailable, DependencyUsageQuery, DependencyUsageReport,
+    Ecosystem,
 };
 use store::engine::Engine;
 
@@ -19,6 +21,12 @@ use crate::reads::{ReadOperation, ReadResult};
 type Documents = BTreeMap<String, Vec<u8>>;
 
 pub const ORIGIN_WALK_COMMIT_CAP: usize = 2_000;
+const TREE_ACTION: &str = "dependency_tree";
+const PATHS_ACTION: &str = "dependency_paths";
+const LOCATIONS_ACTION: &str = "dependency_locations";
+const USAGES_ACTION: &str = "dependency_usages";
+const BUMP_PLAN_ACTION: &str = "dependency_bump_plan";
+const BUMP_WRITE_ACTION: &str = "write_dependency_bump";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 
 pub fn read_inventory(
@@ -43,6 +51,58 @@ pub fn read_origin(
     settle(origin_at(path, revision, manifest, identity, checkpoint), |reason| {
         DependencyOriginOutcome::Unavailable { reason }
     })
+}
+
+fn unavailable_action(action: &str) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::ActionNotAvailable { action: action.to_owned() },
+    }
+}
+
+pub fn read_tree(
+    _path: &str,
+    _revision: &DependencyRevision,
+    _manifest: &str,
+) -> Result<DependencyTreeView> {
+    Err(unavailable_action(TREE_ACTION))
+}
+
+pub fn read_paths(
+    _path: &str,
+    _revision: &DependencyRevision,
+    _identity: &DependencyIdentity,
+) -> Result<Vec<DependencyPath>> {
+    Err(unavailable_action(PATHS_ACTION))
+}
+
+pub fn read_locations(
+    _path: &str,
+    _revision: &DependencyRevision,
+    _identity: &DependencyIdentity,
+) -> Result<DependencyLocations> {
+    Err(unavailable_action(LOCATIONS_ACTION))
+}
+
+pub fn read_usages(
+    _path: &str,
+    _query: &DependencyUsageQuery,
+    _checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<DependencyUsageReport> {
+    Err(unavailable_action(USAGES_ACTION))
+}
+
+pub fn read_bump_plan(
+    _path: &str,
+    _revision: &DependencyRevision,
+    _identity: &DependencyIdentity,
+    _target: &BumpTarget,
+) -> Result<DependencyBumpPlan> {
+    Err(unavailable_action(BUMP_PLAN_ACTION))
+}
+
+pub fn apply_bump(_path: &str, plan: &DependencyBumpPlan) -> Result<usize> {
+    plan.validated()?;
+    Err(unavailable_action(BUMP_WRITE_ACTION))
 }
 
 pub async fn fetch_dependency_inventory<R, F>(
@@ -72,6 +132,70 @@ where
     read(ReadOperation::DependencyOrigin { revision, manifest, identity })
         .await?
         .into_dependency_origin()
+}
+
+pub async fn fetch_dependency_tree<R, F>(
+    read: &R,
+    revision: DependencyRevision,
+    manifest: String,
+) -> Result<DependencyTreeView>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    read(ReadOperation::DependencyTree { revision, manifest }).await?.into_dependency_tree()
+}
+
+pub async fn fetch_dependency_paths<R, F>(
+    read: &R,
+    revision: DependencyRevision,
+    identity: DependencyIdentity,
+) -> Result<Vec<DependencyPath>>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    read(ReadOperation::DependencyPaths { revision, identity }).await?.into_dependency_paths()
+}
+
+pub async fn fetch_dependency_locations<R, F>(
+    read: &R,
+    revision: DependencyRevision,
+    identity: DependencyIdentity,
+) -> Result<DependencyLocations>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    read(ReadOperation::DependencyLocations { revision, identity })
+        .await?
+        .into_dependency_locations()
+}
+
+pub async fn fetch_dependency_usages<R, F>(
+    read: &R,
+    query: DependencyUsageQuery,
+) -> Result<DependencyUsageReport>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    read(ReadOperation::DependencyUsages { query }).await?.into_dependency_usages()
+}
+
+pub async fn fetch_dependency_bump_plan<R, F>(
+    read: &R,
+    revision: DependencyRevision,
+    identity: DependencyIdentity,
+    target: BumpTarget,
+) -> Result<DependencyBumpPlan>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    read(ReadOperation::DependencyBumpPlan { revision, identity, target })
+        .await?
+        .into_dependency_bump_plan()
 }
 
 fn settle<T>(result: Result<T>, unavailable: impl FnOnce(DependencyUnavailable) -> T) -> Result<T> {

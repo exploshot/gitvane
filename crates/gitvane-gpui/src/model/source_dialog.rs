@@ -330,18 +330,26 @@ impl SourceForm {
     }
 
     pub fn url_hint(&self) -> String {
-        let Ok(url) = CloneUrl::try_from(self.text(SourceField::Url).trim().to_owned()) else {
+        let text = self.text(SourceField::Url).trim();
+        if text.is_empty() {
             return copy::CLONE_URL_HINT.to_owned();
+        }
+        let url = match CloneUrl::try_from(text.to_owned()) {
+            Ok(url) => url,
+            Err(error) => return copy::clone_url_invalid(&error),
         };
         let transport = match url.transport() {
             CloneTransport::Ssh => copy::CLONE_HINT_SSH,
             CloneTransport::Https => copy::CLONE_HINT_HTTPS,
-            CloneTransport::Local => copy::CLONE_HINT_LOCAL,
+            CloneTransport::Local => return copy::CLONE_HINT_LOCAL.to_owned(),
         };
-        match detect_forge(&url, &[]).map(|target| target.kind) {
-            Ok(ForgeKind::GitHub) => copy::clone_hint(copy::CLONE_FORGE_GITHUB, transport),
-            Ok(ForgeKind::GitLab) => copy::clone_hint(copy::CLONE_FORGE_GITLAB, transport),
-            _ => transport.to_owned(),
+        match detect_forge(&url, &[]) {
+            Ok(target) => match target.kind {
+                ForgeKind::GitHub => copy::clone_hint(copy::CLONE_FORGE_GITHUB, transport),
+                ForgeKind::GitLab => copy::clone_hint(copy::CLONE_FORGE_GITLAB, transport),
+                ForgeKind::Unknown => transport.to_owned(),
+            },
+            Err(error) => copy::clone_url_invalid(&error),
         }
     }
 

@@ -82,6 +82,10 @@ pub fn clone_hint(forge: &str, transport: &str) -> String {
     format!("{forge} · {transport}")
 }
 
+pub fn clone_url_invalid(error: &impl std::fmt::Display) -> String {
+    format!("Not a cloneable URL: {error}")
+}
+
 pub fn clone_failure(failure: CloneFailure) -> &'static str {
     match failure {
         CloneFailure::DestinationRefused => "The destination path was refused.",

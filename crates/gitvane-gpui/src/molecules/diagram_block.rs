@@ -5,8 +5,8 @@ use gpui::{AnyElement, ElementId, div, px, rgb};
 
 use crate::atoms::{EdgeTone, ScrollRegion, Stroke, edge_layer};
 use crate::model::{
-    DiagramShape, Flowchart, FlowchartLayout, PlacedNode, SequenceDiagram, SequenceLayout, Vertex,
-    parse_state_diagram,
+    DiagramLayout, DiagramShape, Flowchart, FlowchartLayout, PlacedNode, SequenceDiagram, Vertex,
+    class_layout, gantt_layout, parse_state_diagram, pie_layout,
 };
 use crate::molecules::diagram_source_block;
 use crate::theme::{self, ThemeStyle};
@@ -96,7 +96,7 @@ fn flowchart_element(id: ElementId, layout: FlowchartLayout) -> AnyElement {
     diagram_canvas(id, layout.size, &layout.nodes, strokes, arrows, labels)
 }
 
-fn sequence_element(id: ElementId, layout: SequenceLayout) -> AnyElement {
+fn strokes_element(id: ElementId, layout: DiagramLayout) -> AnyElement {
     let strokes = tone(layout.strokes.iter().copied());
     let arrows = tone(layout.arrows.iter().copied());
     diagram_canvas(id, layout.size, &layout.nodes, strokes, arrows, layout.labels)
@@ -110,8 +110,13 @@ pub fn diagram_block(id: impl Into<ElementId>, source: &str) -> AnyElement {
     if let Ok(chart) = Flowchart::parse(source).or_else(|_| parse_state_diagram(source)) {
         return flowchart_element(id, chart.layout());
     }
-    match SequenceDiagram::parse(source).and_then(|diagram| diagram.layout()) {
-        Ok(layout) => sequence_element(id, layout),
+    let layout = SequenceDiagram::parse(source)
+        .and_then(|diagram| diagram.layout())
+        .or_else(|_| class_layout(source))
+        .or_else(|_| pie_layout(source))
+        .or_else(|_| gantt_layout(source));
+    match layout {
+        Ok(layout) => strokes_element(id, layout),
         Err(_) => diagram_source_block(id, source).into_any_element(),
     }
 }

@@ -1,6 +1,7 @@
+use crate::copy;
 use crate::model::Vertex;
 use crate::model::mermaid_flowchart::{
-    COMMENT_PREFIX, DiagramShape, MermaidError, PlacedNode, QUOTE, is_id_char, split_while,
+    DiagramShape, MermaidError, PlacedNode, QUOTE, content_lines, is_id_char, split_while,
 };
 use crate::theme;
 
@@ -18,6 +19,14 @@ const ARROW_DASHED_OPEN: &str = "-->";
 const ARROW_CHARS: [char; 2] = ['-', '>'];
 const LABEL_SEPARATOR: char = ':';
 const NOTE_TARGET_SEPARATOR: char = ',';
+const FRAME_KEYWORDS: [&str; 3] = ["loop", "alt", "opt"];
+const BRANCH_KEYWORD: &str = "else";
+const BRANCH_FRAME: &str = "alt";
+const CLOSE_KEYWORD: &str = "end";
+const ACTIVATE_KEYWORD: &str = "activate";
+const DEACTIVATE_KEYWORD: &str = "deactivate";
+const ACTIVATE_MARK: char = '+';
+const DEACTIVATE_MARK: char = '-';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Participant {
@@ -36,6 +45,17 @@ enum NotePlacement {
 enum Event {
     Message { from: usize, to: usize, label: String, dashed: bool, arrow: bool },
     Note { placement: NotePlacement, label: String },
+    Open { keyword: &'static str, label: String },
+    Branch { label: String },
+    Close,
+    Activate(usize),
+    Deactivate(usize),
+}
+
+impl Event {
+    fn takes_row(&self) -> bool {
+        !matches!(self, Self::Close | Self::Activate(_) | Self::Deactivate(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +65,7 @@ pub struct SequenceDiagram {
 }
 
 #[derive(Debug, Clone)]
-pub struct SequenceLayout {
+pub struct DiagramLayout {
     pub size: (f32, f32),
     pub nodes: Vec<PlacedNode>,
     pub strokes: Vec<(Vertex, Vertex)>,
@@ -53,7 +73,7 @@ pub struct SequenceLayout {
     pub labels: Vec<(Vertex, String)>,
 }
 
-fn checked_label(text: &str) -> Result<String, MermaidError> {
+pub(super) fn checked_label(text: &str) -> Result<String, MermaidError> {
     let label = text.trim().trim_matches(QUOTE).trim();
     if label.chars().count() > theme::DIAGRAM_MAX_LABEL_CHARS {
         return Err(MermaidError::TooLarge);
@@ -71,22 +91,22 @@ fn parse_arrow(token: &str) -> Result<(bool, bool), MermaidError> {
     }
 }
 
-fn within_budget(strokes: &[(Vertex, Vertex)]) -> Result<(), MermaidError> {
+pub(super) fn within_budget(strokes: &[(Vertex, Vertex)]) -> Result<(), MermaidError> {
     if strokes.len() > theme::SEQUENCE_MAX_STROKE_SEGMENTS {
         return Err(MermaidError::TooLarge);
     }
     Ok(())
 }
 
-fn text_width(text: &str) -> f32 {
+pub(super) fn text_width(text: &str) -> f32 {
     text.chars().count() as f32 * theme::DIAGRAM_CHAR_WIDTH_PX
 }
 
-fn box_width(text: &str) -> f32 {
+pub(super) fn box_width(text: &str) -> f32 {
     text_width(text) + theme::DIAGRAM_NODE_PAD_PX * 2.0
 }
 
-fn dashes(from: Vertex, to: Vertex) -> Vec<(Vertex, Vertex)> {
+pub(super) fn dashes(from: Vertex, to: Vertex) -> Vec<(Vertex, Vertex)> {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let length = dx.hypot(dy);
     if length == 0.0 {
@@ -189,7 +209,16 @@ impl SequenceDiagram {
         }
         let (token, rest) =
             split_while(rest.trim_start(), |character| ARROW_CHARS.contains(&character));
+        let (token, deactivate) = match token.strip_suffix(DEACTIVATE_MARK) {
+            Some(bare) if bare.contains('>') => (bare, true),
+            _ => (token, false),
+        };
         let (dashed, arrow) = parse_arrow(token)?;
+        let rest = rest.trim_start();
+        let (activate, rest) = match rest.strip_prefix(ACTIVATE_MARK) {
+            Some(after) => (true, after),
+            None => (false, rest),
+        };
         let (to_id, rest) = split_while(rest.trim_start(), is_id_char);
         if to_id.is_empty() {
             return Err(MermaidError::Malformed);
@@ -204,7 +233,23 @@ impl SequenceDiagram {
         if from == to {
             return Err(MermaidError::Unsupported);
         }
-        self.push_event(Event::Message { from, to, label, dashed, arrow })
+        self.push_event(Event::Message { from, to, label, dashed, arrow })?;
+        if activate {
+            self.push_event(Event::Activate(to))?;
+        }
+        if deactivate {
+            self.push_event(Event::Deactivate(from))?;
+        }
+        Ok(())
+    }
+
+    fn lifeline(&mut self, rest: &str, event: fn(usize) -> Event) -> Result<(), MermaidError> {
+        let id = rest.trim();
+        if id.is_empty() || !id.chars().all(is_id_char) {
+            return Err(MermaidError::Malformed);
+        }
+        let index = self.participant_index(id, None)?;
+        self.push_event(event(index))
     }
 
     fn statement(&mut self, line: &str) -> Result<(), MermaidError> {
@@ -212,17 +257,24 @@ impl SequenceDiagram {
         if PARTICIPANT_KEYWORDS.contains(&word) && rest.starts_with(char::is_whitespace) {
             return self.declaration(rest);
         }
-        match (word == NOTE_KEYWORD, rest.starts_with(char::is_whitespace)) {
-            (true, true) => self.note(rest.trim_start()),
+        let spaced = rest.starts_with(char::is_whitespace);
+        let frame = FRAME_KEYWORDS.iter().copied().find(|keyword| *keyword == word);
+        if let Some(keyword) = frame.filter(|_| spaced || rest.is_empty()) {
+            let label = checked_label(rest)?;
+            return self.push_event(Event::Open { keyword, label });
+        }
+        match word {
+            NOTE_KEYWORD if spaced => self.note(rest.trim_start()),
+            BRANCH_KEYWORD => self.push_event(Event::Branch { label: checked_label(rest)? }),
+            CLOSE_KEYWORD if rest.is_empty() => self.push_event(Event::Close),
+            ACTIVATE_KEYWORD if spaced => self.lifeline(rest, Event::Activate),
+            DEACTIVATE_KEYWORD if spaced => self.lifeline(rest, Event::Deactivate),
             _ => self.message(line),
         }
     }
 
     pub fn parse(source: &str) -> Result<Self, MermaidError> {
-        let mut lines = source
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with(COMMENT_PREFIX));
+        let mut lines = content_lines(source);
         if lines.next() != Some(HEADER) {
             return Err(MermaidError::WrongKind);
         }
@@ -236,7 +288,7 @@ impl SequenceDiagram {
         Ok(diagram)
     }
 
-    pub fn layout(&self) -> Result<SequenceLayout, MermaidError> {
+    pub fn layout(&self) -> Result<DiagramLayout, MermaidError> {
         let widest_box = self.participants.iter().map(|p| box_width(&p.label)).fold(0.0, f32::max);
         let label_pitch = self
             .events
@@ -245,14 +297,15 @@ impl SequenceDiagram {
                 Event::Message { from, to, label, .. } => {
                     Some(box_width(label) / from.abs_diff(*to) as f32)
                 }
-                Event::Note { .. } => None,
+                _ => None,
             })
             .fold(0.0, f32::max);
         let pitch = widest_box.max(label_pitch) + theme::SEQUENCE_COLUMN_GAP_PX;
         let column = |index: usize| index as f32 * pitch + widest_box / 2.0;
         let height = theme::DIAGRAM_NODE_HEIGHT_PX;
         let top = height / 2.0;
-        let bottom = height + theme::SEQUENCE_ROW_PX * (self.events.len() + 1) as f32 + top;
+        let rows = self.events.iter().filter(|event| event.takes_row()).count();
+        let bottom = height + theme::SEQUENCE_ROW_PX * (rows + 1) as f32 + top;
         let mut nodes = Vec::new();
         for (index, participant) in self.participants.iter().enumerate() {
             let size = (box_width(&participant.label), height);
@@ -272,8 +325,32 @@ impl SequenceDiagram {
             strokes.extend(dashes((column(index), top + top), (column(index), bottom - top)));
             within_budget(&strokes)?;
         }
-        for (row, event) in self.events.iter().enumerate() {
-            let y = height + theme::SEQUENCE_ROW_PX * (row + 1) as f32;
+        let half_row = theme::SEQUENCE_ROW_PX / 2.0;
+        let frame_left = column(0) - widest_box / 2.0;
+        let frame_right = column(self.participants.len() - 1) + widest_box / 2.0;
+        let frame_span = |depth: usize| {
+            let inset = depth as f32 * theme::SEQUENCE_FRAME_INSET_PX;
+            (frame_left + inset, frame_right - inset)
+        };
+        let mut y = height;
+        let mut frames: Vec<(&str, f32)> = Vec::new();
+        let mut bars: Vec<Vec<f32>> = vec![Vec::new(); self.participants.len()];
+        let bar_node = |participant: usize, from: f32, to: f32, depth: usize| PlacedNode {
+            label: String::new(),
+            shape: DiagramShape::Box,
+            center: (
+                column(participant) + depth as f32 * theme::SEQUENCE_ACTIVATION_WIDTH_PX / 2.0,
+                (from + to) / 2.0,
+            ),
+            size: (
+                theme::SEQUENCE_ACTIVATION_WIDTH_PX,
+                to - from + theme::SEQUENCE_ACTIVATION_PAD_PX * 2.0,
+            ),
+        };
+        for event in &self.events {
+            if event.takes_row() {
+                y += theme::SEQUENCE_ROW_PX;
+            }
             match event {
                 Event::Message { from, to, label, dashed, arrow } => {
                     let (tail, tip) = ((column(*from), y), (column(*to), y));
@@ -312,19 +389,67 @@ impl SequenceDiagram {
                         size: (width, height),
                     });
                 }
+                Event::Open { keyword, label } => {
+                    let top = y - half_row;
+                    let text = copy::diagram_frame_label(keyword, label);
+                    labels.push((
+                        (frame_span(frames.len()).0 + theme::SEQUENCE_NOTE_GAP_PX, top),
+                        text,
+                    ));
+                    frames.push((*keyword, top));
+                }
+                Event::Branch { label } => {
+                    let (keyword, _) = frames.last().ok_or(MermaidError::Malformed)?;
+                    if *keyword != BRANCH_FRAME {
+                        return Err(MermaidError::Malformed);
+                    }
+                    let (left, right) = frame_span(frames.len() - 1);
+                    let line = y - half_row;
+                    strokes.extend(dashes((left, line), (right, line)));
+                    within_budget(&strokes)?;
+                    labels.push((
+                        (left + theme::SEQUENCE_NOTE_GAP_PX, line),
+                        copy::diagram_branch_label(label),
+                    ));
+                }
+                Event::Close => {
+                    let (_, top) = frames.pop().ok_or(MermaidError::Malformed)?;
+                    let (left, right) = frame_span(frames.len());
+                    let base = y + half_row;
+                    strokes.extend([
+                        ((left, top), (right, top)),
+                        ((right, top), (right, base)),
+                        ((right, base), (left, base)),
+                        ((left, base), (left, top)),
+                    ]);
+                }
+                Event::Activate(participant) => bars[*participant].push(y),
+                Event::Deactivate(participant) => {
+                    let start = bars[*participant].pop().ok_or(MermaidError::Malformed)?;
+                    let depth = bars[*participant].len();
+                    nodes.push(bar_node(*participant, start, y, depth));
+                }
+            }
+        }
+        if !frames.is_empty() {
+            return Err(MermaidError::Malformed);
+        }
+        for (participant, open) in bars.iter().enumerate() {
+            for (depth, start) in open.iter().enumerate() {
+                nodes.push(bar_node(participant, *start, y, depth));
             }
         }
         let margin = theme::DIAGRAM_MARGIN_PX;
         let left =
-            nodes.iter().map(|node| node.center.0 - node.size.0 / 2.0).fold(f32::MAX, f32::min);
+            nodes.iter().map(|node| node.center.0 - node.size.0 / 2.0).fold(frame_left, f32::min);
         let right =
-            nodes.iter().map(|node| node.center.0 + node.size.0 / 2.0).fold(f32::MIN, f32::max);
+            nodes.iter().map(|node| node.center.0 + node.size.0 / 2.0).fold(frame_right, f32::max);
         let shift = |point: Vertex| (point.0 - left + margin, point.1 + margin);
         for node in &mut nodes {
             node.center = shift(node.center);
         }
         let shift_pair = |(a, b): (Vertex, Vertex)| (shift(a), shift(b));
-        Ok(SequenceLayout {
+        Ok(DiagramLayout {
             size: (right - left + margin * 2.0, bottom + top + margin * 2.0),
             nodes,
             strokes: strokes.into_iter().map(shift_pair).collect(),

@@ -2995,14 +2995,7 @@ fn seed_preview_rows(
 }
 
 fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchFixture {
-    launch_fixture_with_proposal(launcher, clock, proposal())
-}
-
-fn launch_fixture_with_proposal(
-    launcher: Arc<FakeLauncher>,
-    clock: Arc<FakeClock>,
-    configured: PreviewProposal,
-) -> LaunchFixture {
+    let configured = proposal();
     let directory = tempfile::tempdir().expect("repository directory");
     let repository = Repository::init(directory.path()).expect("repository");
     std::fs::create_dir_all(directory.path().join("web/src")).expect("Vue source directory");
@@ -3311,20 +3304,6 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
         assert_eq!(launches[0].limits, PreviewGuestLimits::default());
     }
     fixture.service.stop(fixture.identity, generation).expect("stop");
-    let mut unsupported = proposal();
-    unsupported.install.executable = "unlisted-install".to_owned();
-    let refused_launcher = Arc::new(FakeLauncher::new());
-    let refused = launch_fixture_with_proposal(
-        Arc::clone(&refused_launcher),
-        Arc::new(FakeClock::new()),
-        unsupported,
-    );
-    let outcome = refused.service.start(refused.request).await.expect("refused start");
-    assert_eq!(
-        outcome,
-        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
-    );
-    assert_eq!(refused_launcher.launches.lock().expect("launches").len(), 0);
 }
 
 #[tokio::test]

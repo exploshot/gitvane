@@ -196,7 +196,8 @@ const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
-const clippyProduction = (container: Container): Container => PRODUCTION_CHECKS.reduce((linted, selection) => linted.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...selection, '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]), container)
+const clippyProduction = (container: Container): Container => container.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_CHECKS.flat(), '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS])
+const workspaceFeatureUnification = (container: Container): Container => container.withEnvVariable(FEATURE_UNIFICATION_VARIABLE, FEATURE_UNIFICATION_WORKSPACE)
 const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
@@ -872,7 +873,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async clippyBody(source: Directory): Promise<string> {
-    return clippyProduction(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
+    return clippyProduction(workspaceFeatureUnification(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source))))
       .withExec(CLIPPY_ALL_TARGETS))
       .stdout()
   }
@@ -1436,7 +1437,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
       rustTestShards = rust
     }
-    const clippyLinted = (container: Container): Container => clippyProduction(container.withExec(CLIPPY_ALL_TARGETS))
+    const clippyLinted = (container: Container): Container => clippyProduction(workspaceFeatureUnification(container).withExec(CLIPPY_ALL_TARGETS))
     const clippyLane = (): Promise<string> => clippyLinted(rust).stdout()
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])

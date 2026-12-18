@@ -535,6 +535,7 @@ pub struct RepositoryPullRequestsModel {
     page_failed: bool,
     resync: bool,
     selected: Option<u64>,
+    requested: Option<u64>,
     marked: BTreeSet<u64>,
     collapsed_stacks: HashSet<String>,
     ci: Option<CiInsightsBody>,
@@ -1074,6 +1075,14 @@ impl RepositoryPullRequestsModel {
         self.gate.begin()
     }
 
+    pub fn begin_subview_load(&mut self) -> (u64, bool) {
+        if self.selected_row().is_some() {
+            (self.begin_reload(), false)
+        } else {
+            (self.begin_load(), true)
+        }
+    }
+
     pub fn begin_reload(&mut self) -> u64 {
         self.open_backfill = false;
         self.sync_wanted = false;
@@ -1250,6 +1259,7 @@ impl RepositoryPullRequestsModel {
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
         if let (Some(held), Some(RepositoryPullRequestsBody::Linked(view))) = (held, &mut self.body)
+            && view.has_more
             && view.row(held.number).is_none()
         {
             view.rows.push(held);
@@ -1512,6 +1522,17 @@ impl RepositoryPullRequestsModel {
         self.ci = Some(CiInsightsBody::Loading);
         self.conversation = None;
         Some((repository, number))
+    }
+
+    pub fn request_selection(&mut self, number: u64) -> Option<(ProviderRepository, u64)> {
+        self.requested = Some(number);
+        self.select(number)
+    }
+
+    pub fn take_requested_selection(&mut self) -> Option<(ProviderRepository, u64)> {
+        let number = self.requested.take()?;
+        let listed = self.visible_rows().iter().any(|row| row.number == number);
+        if listed { self.select(number) } else { None }
     }
 
     pub fn clear_selection(&mut self) {

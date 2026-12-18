@@ -1067,16 +1067,49 @@ fn refused_searches_show_no_rows_and_carry_a_typed_error() {
 }
 
 #[test]
-fn approving_reloads_in_place_and_keeps_the_selected_pull_request_open() {
+fn showing_the_pull_requests_subview_keeps_the_selected_pull_request_open() {
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &linked(false, false));
     assert!(model.select(FIRST_KEY).is_some());
-    let generation = model.begin_reload();
+    let (generation, auto_sync) = model.begin_subview_load();
+    assert!(!auto_sync);
     model.apply_loaded(generation, &linked(false, false), NOW).expect("reload applies");
     assert_eq!(model.selected_row().map(|row| row.number), Some(FIRST_KEY));
-    let generation = model.begin_load();
-    model.apply_loaded(generation, &linked(false, false), NOW).expect("load applies");
+}
+
+#[test]
+fn showing_the_subview_without_a_selection_loads_fresh_and_syncs() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    let (_, auto_sync) = model.begin_subview_load();
+    assert!(auto_sync);
+}
+
+#[test]
+fn a_requested_selection_survives_the_load_that_deselects() {
+    let mut model = RepositoryPullRequestsModel::default();
+    assert!(model.request_selection(FIRST_KEY).is_none());
+    load(&mut model, &linked(false, false));
     assert!(model.selected_row().is_none());
+    assert_eq!(model.take_requested_selection().map(|(_, number)| number), Some(FIRST_KEY));
+    assert_eq!(model.selected_row().map(|row| row.number), Some(FIRST_KEY));
+    assert!(model.take_requested_selection().is_none());
+}
+
+#[test]
+fn a_reload_that_no_longer_lists_the_selected_pull_request_clears_the_selection() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    assert!(model.select(FIRST_KEY).is_some());
+    let mut shrunk = linked(false, false);
+    let RepositoryPullRequests::Linked(content) = &mut shrunk else {
+        panic!("linked expected");
+    };
+    content.page.items.retain(|item| item.number != NUMBER_FIRST);
+    let generation = model.begin_reload();
+    model.apply_loaded(generation, &shrunk, NOW).expect("reload applies");
+    assert!(model.selected_row().is_none());
+    assert!(visible_numbers(&model).len() < EXPECTED_ROWS);
 }
 
 #[test]

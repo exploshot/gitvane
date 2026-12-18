@@ -16,9 +16,9 @@ use gitvane_core::stack_submission_session::{
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    BranchCreateRequest, JobId, Stack, StackDiscoveryState, StackId, StackOperation,
-    StackOperationState, StackPauseReason, StackPreview, StackRestorePoint, StackStepAction,
-    StackStepState, StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
+    JobId, Stack, StackDiscoveryState, StackId, StackOperation, StackOperationState,
+    StackPauseReason, StackPreview, StackRestorePoint, StackStepAction, StackStepState,
+    StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
     StackSubmissionReceipt,
 };
 use std::path::{Path, PathBuf};
@@ -954,19 +954,15 @@ async fn adopt_remote(
     }
     let fetch = remote_stacks::member_fetch_request(&remote_name, &branches)?;
     local.transport(TransportOperation::Fetch { request: fetch }, &token).await?;
-    let missing = {
+    let operations = {
         let repo_path = repo_path.clone();
         let remote_name = remote_name.clone();
         let branches = branches.clone();
-        blocking(move || remote_stacks::branches_to_create(&repo_path, &remote_name, &branches))
+        blocking(move || remote_stacks::adoption_mutations(&repo_path, &remote_name, &branches))
             .await?
     };
-    for (branch_name, remote_oid) in missing {
-        local
-            .mutate(MutationOperation::CreateBranch {
-                request: BranchCreateRequest { branch_name, start_point: remote_oid },
-            })
-            .await?;
+    for operation in operations {
+        local.mutate(operation).await?;
     }
     let identity = identity_path(local)?;
     let refreshed = stack_commands::list_stacks_for_repository_impl(

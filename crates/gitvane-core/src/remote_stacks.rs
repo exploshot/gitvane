@@ -323,20 +323,13 @@ pub async fn adopt_remote_stack(
 ) -> Result<Stack> {
     let repo_path =
         refresh_member_heads(session, &path, &remote_name, &branches, &warnings).await?;
-    let missing = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
+    let operations = run_blocking(REMOTE_STACK_ADOPT_PLAN, {
         let (remote_name, branches) = (remote_name.clone(), branches.clone());
-        move || branches_to_create(&repo_path, &remote_name, &branches)
+        move || adoption_mutations(&repo_path, &remote_name, &branches)
     })
     .await?;
-    for (branch, remote_oid) in missing {
-        session
-            .mutate(
-                path.clone(),
-                MutationOperation::CreateBranch {
-                    request: BranchCreateRequest { start_point: remote_oid, branch_name: branch },
-                },
-            )
-            .await?;
+    for operation in operations {
+        session.mutate(path.clone(), operation).await?;
     }
     let listing = read_stack_listing(session, path.clone()).await?;
     let candidate_id = find_remote_stack_candidate_id(&listing, &branches)?;
@@ -542,23 +535,35 @@ pub fn adopt_and_bind_impl(
     Ok(bind_best_effort(store, provider, repo_path, adopted, warnings))
 }
 
-pub fn branches_to_create(
+pub fn adoption_mutations(
     repo_path: &str,
     remote_name: &str,
     branches: &[String],
-) -> Result<Vec<(String, String)>> {
-    let mut missing = Vec::new();
+) -> Result<Vec<MutationOperation>> {
+    let mut operations = Vec::new();
     for branch in branches {
         let remote_oid = remote_head(repo_path, remote_name, branch)?;
         match git_engine::resolve_revision(repo_path, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
         {
             Ok(local_oid) if local_oid == remote_oid => {}
-            Ok(local_oid) => reconcile_local_branch(repo_path, branch, &local_oid, &remote_oid)?,
-            Err(Error::RevisionNotFound { .. }) => missing.push((branch.clone(), remote_oid)),
+            Ok(local_oid) => operations.extend(reconcile_local_branch(
+                repo_path,
+                branch,
+                &local_oid,
+                &remote_oid,
+            )?),
+            Err(Error::RevisionNotFound { .. }) => {
+                operations.push(MutationOperation::CreateBranch {
+                    request: BranchCreateRequest {
+                        start_point: remote_oid,
+                        branch_name: branch.clone(),
+                    },
+                });
+            }
             Err(error) => return Err(error),
         }
     }
-    Ok(missing)
+    Ok(operations)
 }
 
 fn reconcile_local_branch(
@@ -566,23 +571,21 @@ fn reconcile_local_branch(
     branch: &str,
     local_oid: &str,
     remote_oid: &str,
-) -> Result<()> {
+) -> Result<Option<MutationOperation>> {
     let divergence = git_engine::branch_divergences(
         repo_path,
         remote_oid,
         std::slice::from_ref(&local_oid.to_owned()),
     )?;
     match divergence.as_slice() {
-        [Some((_, 0))] => Ok(()),
-        [Some((0, _))] => git_engine::fast_forward_branch(
-            repo_path,
-            &BranchFastForwardRequest {
+        [Some((_, 0))] => Ok(None),
+        [Some((0, _))] => Ok(Some(MutationOperation::FastForwardBranch {
+            request: BranchFastForwardRequest {
                 branch_name: branch.to_owned(),
                 target: Some(remote_oid.to_owned()),
                 expected_tip_oid: Some(local_oid.to_owned()),
             },
-        )
-        .map(|_| ()),
+        })),
         [Some((ahead, behind))] => Err(Error::RemoteBranchDiverged {
             branch_name: branch.to_owned(),
             ahead: *ahead,

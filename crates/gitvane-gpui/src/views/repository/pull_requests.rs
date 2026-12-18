@@ -325,6 +325,11 @@ impl RepositoryView {
         self.spawn_repository_pull_requests_load(generation, auto_sync, cx);
     }
 
+    pub(super) fn show_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
+        let (generation, auto_sync) = self.repository_pull_requests.begin_subview_load();
+        self.spawn_repository_pull_requests_load(generation, auto_sync, cx);
+    }
+
     pub fn reload_linked_pull_requests(
         &mut self,
         repository: &ProviderRepository,
@@ -467,6 +472,12 @@ impl RepositoryView {
                     view.reload_pull_request_views(cx);
                     view.sync_context_review(cx);
                     view.start_requested_preview(cx);
+                    if let Some((repository, number)) =
+                        view.repository_pull_requests.take_requested_selection()
+                    {
+                        view.load_ci_insights(repository, number, cx);
+                        view.load_outbox(cx);
+                    }
                     if auto_sync
                         && view.subview == RepositorySubview::PullRequests
                         && let Some(repository) = view.repository_pull_requests.begin_auto_sync()

@@ -123,7 +123,9 @@ use crate::organisms::{
     source_editor, stash_page, step_hunk, working_tree,
 };
 use crate::pull_requests::now_seconds;
-use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture, StatusRequest};
+use crate::runtime::{
+    DeferredListings, ReadFuture, RepositoryRuntime, RuntimeFuture, StatusRequest,
+};
 use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
 };
@@ -1013,25 +1015,6 @@ impl RepositoryView {
             self.load_subtrees(cx);
             self.load_recoverable(cx);
             self.load_attached_tracker_bindings(false, cx);
-            self.select_head_on_open(cx);
-        }
-    }
-
-    fn select_head_on_open(&mut self, cx: &mut Context<Self>) {
-        if self.graph_selected.is_some() {
-            return;
-        }
-        let RepositoryState::Ready(data) = &self.state else {
-            return;
-        };
-        let Some(head) = data.head_oid(&self.path) else {
-            return;
-        };
-        let Some(parents) = self.graph.detail(&head).map(|(node, _)| node.parents.clone()) else {
-            return;
-        };
-        if self.select_commit(&head, parents, SelectionGesture::Replace, cx) {
-            self.verify_selection(cx);
         }
     }
 
@@ -2784,11 +2767,15 @@ impl RepositoryView {
         let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead, Vec::new());
         let unstaged =
             self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, Vec::new());
-        let loading = async move {
-            match (staged.await, unstaged.await) {
-                (Err(error), Err(_)) => Err(error),
-                (staged, unstaged) => Ok((staged, unstaged)),
-            }
+        let started = staged.started.clone();
+        let loading = ReadFuture {
+            started,
+            work: Box::pin(async move {
+                match (staged.await, unstaged.await) {
+                    (Err(error), Err(_)) => Err(error),
+                    (staged, unstaged) => Ok((staged, unstaged)),
+                }
+            }),
         };
         self.spawn_single_flight(
             LoadKind::Stats,

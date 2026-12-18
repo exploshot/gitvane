@@ -284,7 +284,8 @@ pub fn mark_started(
     id: u64,
     cx: &mut AsyncApp,
 ) {
-    let reported = jobs.update(cx, |jobs, cx| jobs.report(id, 0, None, cx));
+    let reported =
+        jobs.update(cx, |jobs, cx| jobs.report(id, theme::JOB_STARTED_COMPLETED_UNITS, None, cx));
     report_untracked(messages, reported, cx);
 }
 

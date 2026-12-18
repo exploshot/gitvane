@@ -32,19 +32,3 @@ fn a_graph_reload_dispatches_one_selection_check() {
     assert!(dispatched > 0);
     assert_eq!(dispatched, 1);
 }
-
-#[test]
-fn opening_a_repository_selects_head_and_checks_it_once() {
-    let (root, tokio) = fixture(HISTORY_COMMITS);
-    let repository = root.path().join("repository");
-    let head = revision(&repository, "HEAD");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
-    mounted.first_page();
-    mounted.wait_until(
-        |mounted| mounted.observe(|view| view.selected_commit().map(str::to_owned)).is_some(),
-        "opening never selected a commit",
-    );
-    assert_eq!(mounted.observe(|view| view.selected_commit().map(str::to_owned)), Some(head));
-    assert_eq!(mounted.observe(RepositoryView::selection_checks_started), 1);
-}

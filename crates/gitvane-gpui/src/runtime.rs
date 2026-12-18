@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::io::Read;
@@ -6,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use crate::instrumentation::{
@@ -184,6 +184,7 @@ use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinato
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
+use workspace_runtime::review_precompute::in_background_lane;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
@@ -494,43 +495,74 @@ impl Drop for AbortOnDrop {
     }
 }
 
-thread_local! {
-    static LAST_READ_START: RefCell<Option<Arc<Notify>>> = const { RefCell::new(None) };
+pub struct ReadFuture<T> {
+    pub started: Arc<Notify>,
+    pub work: RuntimeFuture<T>,
 }
 
-pub fn take_read_start() -> Option<Arc<Notify>> {
-    LAST_READ_START.with(|slot| slot.borrow_mut().take())
+impl<T> Future for ReadFuture<T> {
+    type Output = Result<T>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.work.as_mut().poll(cx)
+    }
+}
+
+pub trait ReadStart {
+    fn read_start(&self) -> Option<Arc<Notify>>;
+}
+
+impl<T> ReadStart for RuntimeFuture<T> {
+    fn read_start(&self) -> Option<Arc<Notify>> {
+        None
+    }
+}
+
+impl<T> ReadStart for ReadFuture<T> {
+    fn read_start(&self) -> Option<Arc<Notify>> {
+        Some(Arc::clone(&self.started))
+    }
 }
 
 fn spawned<T: Send + 'static>(
     handle: &Handle,
     task: impl Future<Output = Result<T>> + Send + 'static,
     abort_on_drop: bool,
-) -> RuntimeFuture<T> {
+) -> ReadFuture<T> {
     let started = Arc::new(Notify::new());
-    LAST_READ_START.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&started)));
-    let announce: ReadStarted = Arc::new(move || started.notify_one());
+    let announce: ReadStarted = {
+        let started = Arc::clone(&started);
+        Arc::new(move || started.notify_one())
+    };
     let joined = handle.spawn(announcing_start(announce, task));
     let abort = abort_on_drop.then(|| AbortOnDrop(joined.abort_handle()));
-    Box::pin(async move {
+    let work = Box::pin(async move {
         let _held = abort;
         joined
             .await
             .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
-    })
+    });
+    ReadFuture { started, work }
 }
 
 pub fn run_on<T: Send + 'static>(
     handle: &Handle,
     task: impl Future<Output = Result<T>> + Send + 'static,
 ) -> RuntimeFuture<T> {
-    spawned(handle, task, false)
+    spawned(handle, task, false).work
 }
 
 pub fn run_read_on<T: Send + 'static>(
     handle: &Handle,
     task: impl Future<Output = Result<T>> + Send + 'static,
 ) -> RuntimeFuture<T> {
+    spawned(handle, task, true).work
+}
+
+pub fn run_started_on<T: Send + 'static>(
+    handle: &Handle,
+    task: impl Future<Output = Result<T>> + Send + 'static,
+) -> ReadFuture<T> {
     spawned(handle, task, true)
 }
 
@@ -2415,9 +2447,9 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn load(&self, path: PathBuf, clock: StartupClock) -> RuntimeFuture<RepositoryData> {
+    pub fn load(&self, path: PathBuf, clock: StartupClock) -> ReadFuture<RepositoryData> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             session.invalidate_reads()?;
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
             let branches = read_retried(
@@ -2488,33 +2520,38 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn load_listings(&self, path: PathBuf) -> RuntimeFuture<DeferredListings> {
+    pub fn load_listings(&self, path: PathBuf) -> ReadFuture<DeferredListings> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             let (tags, worktrees, submodules) = tokio::join!(
-                read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags),
+                in_background_lane(read_listing(
+                    &session,
+                    &path,
+                    ReadOperation::Tags {},
+                    ReadResult::into_tags
+                )),
                 read_worktree_listing(&session, &path),
-                read_listing(
+                in_background_lane(read_listing(
                     &session,
                     &path,
                     ReadOperation::Submodules {},
                     ReadResult::into_list_submodules
-                ),
+                )),
             );
             Ok(DeferredListings { tags, worktrees, submodules })
         })
     }
 
-    pub fn load_subtrees(&self, path: PathBuf) -> RuntimeFuture<SubtreeListing> {
+    pub fn load_subtrees(&self, path: PathBuf) -> ReadFuture<SubtreeListing> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             session.load(path, ReadOperation::Subtrees {}).await?.into_list_subtrees()
         })
     }
 
-    pub fn branch_divergence(&self, path: PathBuf) -> RuntimeFuture<Vec<BranchRef>> {
+    pub fn branch_divergence(&self, path: PathBuf) -> ReadFuture<Vec<BranchRef>> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             local_path(&path)?;
             let mut retries = 0;
             loop {
@@ -2539,13 +2576,9 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn read_stacks(
-        &self,
-        path: PathBuf,
-        wanted: Option<String>,
-    ) -> RuntimeFuture<StackPanelData> {
+    pub fn read_stacks(&self, path: PathBuf, wanted: Option<String>) -> ReadFuture<StackPanelData> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             stack_panel::read_stack_panel(&session, path, wanted).await
         })
     }
@@ -2936,9 +2969,9 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn command_options(&self, path: PathBuf) -> RuntimeFuture<RepositoryCommandOptions> {
+    pub fn command_options(&self, path: PathBuf) -> ReadFuture<RepositoryCommandOptions> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             local_path(&path)?;
             session.command_options(path).await
         })
@@ -3264,9 +3297,9 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         revision: String,
-    ) -> RuntimeFuture<Vec<BranchRef>> {
+    ) -> ReadFuture<Vec<BranchRef>> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             session
                 .load(path, ReadOperation::BranchesContaining { revision })
                 .await?
@@ -3315,7 +3348,7 @@ impl RepositoryRuntime {
         sha: String,
         parents: Vec<String>,
     ) -> RuntimeFuture<Vec<DiffFileStats>> {
-        self.diff_stats(path, commit_diff_target(&sha, &parents), Vec::new())
+        Box::pin(self.diff_stats(path, commit_diff_target(&sha, &parents), Vec::new()))
     }
 
     pub fn diff_stats(
@@ -3323,9 +3356,9 @@ impl RepositoryRuntime {
         path: PathBuf,
         target: DiffTarget,
         paths: Vec<String>,
-    ) -> RuntimeFuture<Vec<DiffFileStats>> {
+    ) -> ReadFuture<Vec<DiffFileStats>> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             session
                 .load(path, ReadOperation::DiffStats { target, paths, tracked_only: false })
                 .await?
@@ -3337,9 +3370,9 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         request: InspectionRequest,
-    ) -> RuntimeFuture<Vec<FileHistoryEntry>> {
+    ) -> ReadFuture<Vec<FileHistoryEntry>> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             let InspectionRequest { path: file, revision, .. } = request;
             session
                 .load(path, ReadOperation::FileHistory { path: file, revision: Some(revision) })
@@ -3348,13 +3381,9 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn file_blame(
-        &self,
-        path: PathBuf,
-        request: InspectionRequest,
-    ) -> RuntimeFuture<FileBlame> {
+    pub fn file_blame(&self, path: PathBuf, request: InspectionRequest) -> ReadFuture<FileBlame> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             let InspectionRequest { path: file, revision, .. } = request;
             session
                 .load(path, ReadOperation::FileBlame { path: file, revision: Some(revision) })
@@ -3368,9 +3397,9 @@ impl RepositoryRuntime {
         path: PathBuf,
         lane: JobLane,
         request: StatusRequest,
-    ) -> RuntimeFuture<RepositoryStatus> {
+    ) -> ReadFuture<RepositoryStatus> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             retry_superseded(|| {
                 let session = Arc::clone(&session);
                 let path = path.clone();
@@ -3389,9 +3418,9 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         paths: Vec<String>,
-    ) -> RuntimeFuture<Vec<WorktreeStateRead>> {
+    ) -> ReadFuture<Vec<WorktreeStateRead>> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             local_path(&path)?;
             session
                 .read(path, ReadOperation::WorktreeStates { paths })
@@ -3436,10 +3465,12 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn commit_identity(&self, path: PathBuf) -> RuntimeFuture<Option<CommitIdentity>> {
+    pub fn commit_identity(&self, path: PathBuf) -> ReadFuture<Option<CommitIdentity>> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
-            session.load(path, ReadOperation::CommitIdentity {}).await?.into_get_commit_identity()
+        run_started_on(&self.handle, async move {
+            in_background_lane(session.load(path, ReadOperation::CommitIdentity {}))
+                .await?
+                .into_get_commit_identity()
         })
     }
 
@@ -3621,9 +3652,9 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         paths: Vec<String>,
-    ) -> RuntimeFuture<shared_types::repository_insights::CouplingReport> {
+    ) -> ReadFuture<shared_types::repository_insights::CouplingReport> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             session
                 .load(path, ReadOperation::Coupling { paths: paths.clone() })
                 .await?
@@ -3658,9 +3689,9 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         message: Option<String>,
-    ) -> RuntimeFuture<shared_types::MessageInsights> {
+    ) -> ReadFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
-        run_read_on(&self.handle, async move {
+        run_started_on(&self.handle, async move {
             let mut progress = session.index_progress();
             let mut idle_waits = 0;
             loop {
@@ -4252,8 +4283,8 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn agent_leases(&self, path: PathBuf) -> RuntimeFuture<Vec<AgentWorktreeLease>> {
-        run_read_on(&self.handle, read_agent_leases(path))
+    pub fn agent_leases(&self, path: PathBuf) -> ReadFuture<Vec<AgentWorktreeLease>> {
+        run_started_on(&self.handle, read_agent_leases(path))
     }
 
     pub fn break_agent_lease(&self, path: PathBuf, lease_id: String) -> RuntimeFuture<()> {

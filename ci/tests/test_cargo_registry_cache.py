@@ -269,7 +269,7 @@ class CargoRegistryCache(unittest.TestCase):
                 else:
                     self.assertEqual(len(calls), 1, name)
                     if name == 'verify':
-                        parameters = [*parameters[:-5], 'lane', 'timeoutMs', 'changedPaths', 'lanes']
+                        parameters = [*parameters[:-4], 'laneGates', 'timeoutMs', 'changedPaths', 'lanes']
                     self.assertEqual([value.strip() for value in calls[0].split(',')], parameters, name)
         self.assertEqual(methods['cargoLock'].count('this.fetchCargoRegistry('), 0)
         self.assertIn('return this.cargoLockBody(source)', methods['cargoLock'])

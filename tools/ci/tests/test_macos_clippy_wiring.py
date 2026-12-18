@@ -28,7 +28,7 @@ class MacosClippyWiringTests(unittest.TestCase):
                 self.assertIn('if [ -n "$$sdk" ]; then', recipe)
                 self.assertIn('"$$sdk/usr/include/stdio.h"', recipe)
                 self.assertIn('"$$sdk/usr/lib/libSystem.tbd"', recipe)
-                self.assertIn('set -- "--macos-sdk=$$sdk"', recipe)
+                self.assertRegex(recipe, r'set -- (?:"\$\$@" )?"--macos-sdk=\$\$sdk"')
                 self.assertIn('$(GATE_DAGGER_RUN) verify', recipe)
                 self.assertIn('"$$@"', recipe.split('$(GATE_DAGGER_RUN) verify', 1)[1])
                 self.assertLess(recipe.index('if [ -n "$$sdk" ]; then'), recipe.index('$(GATE_DAGGER_RUN) verify'))
@@ -42,7 +42,7 @@ class MacosClippyWiringTests(unittest.TestCase):
                 self.assertLess(recipe.index('if [ -n "$$sdk" ]; then'), recipe.index('test -f "$$sdk/usr/include/stdio.h"'))
                 self.assertIn('MACOS_SDK does not point to a complete macOS SDK directory', recipe)
                 self.assertLess(recipe.index('exit 1; };', recipe.index('test -f "$$sdk/usr/include/stdio.h"')), recipe.index('$(GATE_DAGGER_RUN) verify'))
-                self.assertLess(recipe.index('test -f "$$sdk/usr/lib/libSystem.tbd"'), recipe.index('set -- "--macos-sdk=$$sdk"'))
+                self.assertLess(recipe.index('test -f "$$sdk/usr/lib/libSystem.tbd"'), recipe.index('"--macos-sdk=$$sdk"'))
 
     def test_missing_sdk_is_reported_as_skipped_without_a_pass(self):
         source = CI_SOURCE.read_text()

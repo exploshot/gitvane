@@ -104,14 +104,11 @@ MAX_VERIFY_MINUTES = DEFAULT_VERIFY_MINUTES
 VERIFY_GRACE_SECONDS = 900
 SECONDS_PER_MINUTE = 60
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=', '--verify-minutes=')
-LANE_PACKAGE_OPTION, LANE_TESTS_OPTION = VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
-LANE_STAMP = '.gate.lane.{package}'
-LANE_LOG = '.gate.lane.{package}.log'
-LANE_PACKAGE_ENVIRONMENT = 'LANE_PACKAGE'
-LANE_PACKAGE_NAME = re.compile(r'[A-Za-z0-9_-]+')
-LANE_TARGET_SEPARATOR = re.compile(r'[\s,]+')
+LANE_TARGETS_OPTION = '--lane-targets='
+FAST_LANES_RECORD = '.gate.fast.lanes'
+LANE_ENTRY = re.compile(r'([A-Za-z0-9_-]+):([A-Za-z0-9_]+(?:,[A-Za-z0-9_]+)*)')
 CHANGED_PATHS_OPTION = '--changed-paths='
-VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', CHANGED_PATHS_OPTION, *VERIFY_LANE_OPTIONS)
+VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', CHANGED_PATHS_OPTION, LANE_TARGETS_OPTION)
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -331,27 +328,15 @@ def lease_job_id(goal):
     return f'desk-{os.getpid()}-{LEASE_UNSAFE_JOB_CHARACTERS.sub("-", goal.lower()).strip("-")}'
 
 
-def lane_package_name(package):
-    if package and not LANE_PACKAGE_NAME.fullmatch(package):
-        raise ValueError(f'lane package {package!r} is not a package name')
-    return package
-
-
-def lane_package_from_environment():
-    return lane_package_name(os.environ.get(LANE_PACKAGE_ENVIRONMENT, ''))
-
-
 def goal_log(goal):
-    package = lane_package_from_environment()
-    if goal == 'verify-fast' and package:
-        return LANE_LOG.format(package=package)
     return FAST_GATE_LOG if goal == 'verify-fast' else '.gate.log'
 
 
 def invalidate_verification(goal, log, message):
     if goal in ('verify', 'verify-fast'):
-        if not (goal == 'verify-fast' and lane_package_from_environment()):
-            Path(FAST_GATE_STAMP if goal == 'verify-fast' else '.gate.sha').unlink(missing_ok=True)
+        Path(FAST_GATE_STAMP if goal == 'verify-fast' else '.gate.sha').unlink(missing_ok=True)
+        if goal == 'verify-fast':
+            Path(FAST_LANES_RECORD).unlink(missing_ok=True)
         verdict(log, RED, message)
 
 
@@ -649,7 +634,6 @@ def make_facts(args, collect):
 
 def settings(args):
     def collect():
-        lane_package_name(args.lane_package)
         facts = [dagger_settings(args.dagger_names)] if args.dagger_names else []
         facts.append(make_fact('HOST_OS', probe_text(['uname', '-s']), args.space_mark))
         facts.append(make_fact('HOST_ARCH', probe_text(['uname', '-m']), args.space_mark))
@@ -1669,9 +1653,8 @@ def canonical_verify_command(command, source=None, fast=False):
     for option in VERIFY_NUMERIC_OPTIONS:
         if remaining and remaining[0].startswith(option):
             remaining = remaining[1:]
-    for option in VERIFY_LANE_OPTIONS:
-        if remaining and remaining[0].startswith(option):
-            remaining = remaining[1:]
+    if remaining and remaining[0].startswith(LANE_TARGETS_OPTION):
+        remaining = remaining[1:]
     if remaining[:1] == ['--report-all=true']:
         remaining = remaining[1:]
     if remaining and remaining[0].startswith('--macos-sdk='):
@@ -1687,32 +1670,15 @@ def lane_option(command, option):
     return values[0] if values else ''
 
 
-def lane_stamp_path(args):
-    package = lane_option(args.command, LANE_PACKAGE_OPTION)
-    if package and not LANE_PACKAGE_NAME.fullmatch(package):
-        raise ValueError(f'lane package {package!r} is not a package name')
-    return Path(args.stamp).with_name(LANE_STAMP.format(package=package)) if package else None
-
-
-def lane_run_targets(args):
-    return set(filter(None, LANE_TARGET_SEPARATOR.split(
-        lane_option(args.command, LANE_TESTS_OPTION))))
-
-
-def lane_stamp_without_run(args, revision, existing):
-    previous = existing.splitlines()
-    if not previous or previous[0] != revision:
-        return ''
-    remaining = set(filter(None, previous[1:])) - lane_run_targets(args)
-    return '\n'.join([revision, *sorted(remaining)]) + '\n' if remaining else ''
-
-
-def lane_stamp_body(args, revision, existing=''):
-    targets = lane_run_targets(args)
-    previous = existing.splitlines()
-    if previous and previous[0] == revision:
-        targets.update(filter(None, previous[1:]))
-    return '\n'.join([revision, *sorted(targets)]) + '\n'
+def lane_record(args, revision):
+    entries = lane_option(args.command, LANE_TARGETS_OPTION).split()
+    lines = []
+    for entry in entries:
+        matched = LANE_ENTRY.fullmatch(entry)
+        if matched is None:
+            raise ValueError(f'lane targets entry {entry!r} is not package:target[,target]')
+        lines.append(f"{matched.group(1)} {matched.group(2).replace(',', ' ')}")
+    return '\n'.join([revision, *lines]) + '\n'
 
 
 def verify(args):
@@ -1734,11 +1700,11 @@ def verify_revision(args, finish_preparation):
     stamp = Path(args.stamp)
     log = Path(args.log)
     raw = Path(args.raw)
-    lane_gate = bool(lane_option(args.command, LANE_PACKAGE_OPTION))
-    if not lane_gate:
-        stamp.unlink(missing_ok=True)
-    lane_path = None
-    previous_lane = ''
+    fast = getattr(args, 'fast', False)
+    lanes = stamp.with_name(FAST_LANES_RECORD)
+    stamp.unlink(missing_ok=True)
+    if fast:
+        lanes.unlink(missing_ok=True)
     verdict(log, RED, f'Gate verification has not completed; inspect {raw}')
     if getattr(args, 'managed', False):
         try:
@@ -1748,23 +1714,14 @@ def verify_revision(args, finish_preparation):
             print(f'verify: {error}', file=sys.stderr)
             return 1
     try:
-        fast = getattr(args, 'fast', False)
-        expected_log = LANE_LOG.format(package=lane_option(args.command, LANE_PACKAGE_OPTION)) if lane_gate else FAST_GATE_LOG
-        if fast and (stamp.name != FAST_GATE_STAMP or log.name != expected_log):
+        if fast and (stamp.name != FAST_GATE_STAMP or log.name != FAST_GATE_LOG):
             raise ValueError('fast verification requires fast evidence paths')
         canonical_verify_command(args.command, fast=fast)
-        lane_path = lane_stamp_path(args)
-        previous_lane = lane_path.read_text() if lane_path and lane_path.exists() else ''
         revision = git('rev-parse', '--verify', 'HEAD^{commit}')
         tree = git('rev-parse', '--verify', revision + '^{tree}')
         if git('status', '--porcelain', '--untracked-files=all'):
             raise ValueError('verify refuses a dirty tree: commit or stash first')
-        if lane_path:
-            previous_lane = lane_stamp_without_run(args, revision, previous_lane)
-            if previous_lane:
-                lane_path.write_text(previous_lane)
-            else:
-                lane_path.unlink(missing_ok=True)
+        record = lane_record(args, revision)
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         verdict(log, RED, str(error))
         print(f'verify: {error}', file=sys.stderr)
@@ -1808,16 +1765,14 @@ def verify_revision(args, finish_preparation):
             raise ValueError('HEAD or working tree changed during verification')
         output = raw.read_bytes()
         log.write_bytes(f'{GREEN}\nfailing tests: none\n'.encode() + output)
-        if not lane_gate:
-            stamp.write_text(revision + '\n')
-        if lane_path:
-            lane_path.write_text(lane_stamp_body(args, revision, previous_lane))
+        stamp.write_text(revision + '\n')
+        if fast:
+            lanes.write_text(record)
         raw.unlink()
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
-        if not lane_gate:
-            stamp.unlink(missing_ok=True)
-        if lane_path:
-            lane_path.unlink(missing_ok=True)
+        stamp.unlink(missing_ok=True)
+        if fast:
+            lanes.unlink(missing_ok=True)
         verdict(log, RED, f'Verification evidence rejected ({error})')
         print(f'verify: {error}', file=sys.stderr)
         return 1
@@ -1843,7 +1798,6 @@ def main():
         if action == 'settings':
             facts.add_argument('--dagger-names', nargs='+', default=[])
             facts.add_argument('--git-paths', action='store_true')
-            facts.add_argument('--lane-package', default='')
         else:
             facts.add_argument('--engine', required=True)
             facts.add_argument('--docker-host', default='')

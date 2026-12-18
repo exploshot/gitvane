@@ -13,13 +13,14 @@ INDEX_PATH = ROOT / 'ci/src/index.ts'
 FAST_STAMP = '.gate.fast.sha'
 BASE = ['dagger', 'call', '--progress', 'plain', '-m', 'ci']
 FAST_VERIFY = ['verify', '--source=.', '--tests=false', '--run-id=fixture']
-LANE_ARGUMENTS = ['--lane-package=store', '--lane-tests=cache_roles']
+LANE_ARGUMENTS = ['--lane-targets=store:cache_roles,lib agents:lease']
 REFUSALS = (
     'lane gate runs with --tests=false',
     'lane gate needs LANE_TESTS',
     'LANE_PACKAGE must be a package name',
     'LANE_TESTS entry is not a test target',
     'LANE_TESTS entry needs the root-only runner',
+    'lane gate names a package twice',
 )
 
 sys.path.insert(0, str(ROOT / 'tools/ci'))
@@ -39,12 +40,12 @@ def validate(arguments):
 
 def lane_gate_body():
     source = INDEX_PATH.read_text()
-    start = source.index('private laneGate(')
-    return source[start:source.index('private async withinLaneBudget', start)]
+    start = source.index('private laneGates(')
+    return source[start:source.index('private async withinFastBudget', start)]
 
 
 class LaneOptionTests(unittest.TestCase):
-    def test_fast_verify_accepts_both_lane_options_once(self):
+    def test_fast_verify_accepts_the_lane_targets_option_once(self):
         validate(['--run-id=fixture', *LANE_ARGUMENTS])
         canonical = [*BASE, 'verify', '--source=.', '--tests=false',
                      '--run-id=fixture', *LANE_ARGUMENTS]
@@ -62,9 +63,10 @@ class LaneOptionTests(unittest.TestCase):
 
     def test_verify_refuses_repeated_unknown_and_misplaced_lane_options(self):
         refused = (
-            ['--run-id=fixture', *LANE_ARGUMENTS, '--lane-package=agents'],
+            ['--run-id=fixture', *LANE_ARGUMENTS, *LANE_ARGUMENTS],
             ['--run-id=fixture', '--lane-target=cache_roles'],
-            ['--run-id=fixture', '--lane-tests'],
+            ['--run-id=fixture', '--lane-targets'],
+            ['--run-id=fixture', '--lane-package=store'],
         )
         for arguments in refused:
             with self.subTest(arguments=arguments):
@@ -98,66 +100,51 @@ class LaneOptionTests(unittest.TestCase):
                     gate.canonical_verify_command(
                         [*BASE, 'verify', '--source=.', '--tests=false', *arguments], fast=True)
 
-    def test_lane_gate_names_every_refusal_before_it_returns_a_lane(self):
+    def test_lane_gates_name_every_refusal_before_they_return(self):
         body = lane_gate_body()
         positions = [body.index(message) for message in REFUSALS]
         self.assertEqual(len(positions), body.count('throw new Error('))
-        self.assertEqual(positions, sorted(positions))
-        self.assertLess(positions[-1], body.index('return { packageName, testTargets }'))
+        self.assertLess(positions[-1], body.index('return gates'))
 
-    def test_lane_gate_refuses_tests_without_package_and_root_only_targets(self):
+    def test_lane_gates_refuse_bad_packages_and_root_only_targets(self):
         body = lane_gate_body()
-        self.assertRegex(body, r'if \(packageName\.length === 0 && laneTests\.length === 0\) return undefined')
+        self.assertRegex(body, r'if \(entries\.length === 0\) return \[\]')
         self.assertRegex(body, r'PACKAGE_NAME_PATTERN\.test\(packageName\)')
         self.assertRegex(body, r'LANE_TEST_TARGET_PATTERN\.test\(target\)')
         self.assertRegex(body, r'ROOT_ONLY_TESTS\.some\(')
 
-    def test_makefile_forwards_both_lane_options_when_either_is_set(self):
+    def test_the_package_tests_run_after_clippy_in_the_one_fast_gate(self):
+        source = INDEX_PATH.read_text()
+        verify_body = source[source.index('private async verifyBody('):]
+        clippy = verify_body.index('CLIPPY_PRODUCTION_TARGETS), laneGates)')
+        self.assertLess(clippy, verify_body.index('verifyLanes('))
+        self.assertNotIn('laneOnlyBody', source)
+        self.assertIn('withinFastBudget(gate())', source)
+
+    def test_makefile_computes_the_targets_and_passes_one_option(self):
         makefile = (ROOT / 'Makefile').read_text()
-        forwarded = re.search(r'override GATE_LANE_ARGS = (.*)', makefile).group(1)
-        self.assertIn('$(or $(LANE_PACKAGE),$(LANE_TESTS))', forwarded)
-        self.assertIn('--lane-package=$(call shell-quote,$(LANE_PACKAGE))', forwarded)
-        self.assertIn('--lane-tests=$(call shell-quote,$(LANE_TESTS))', forwarded)
-        self.assertGreaterEqual(makefile.count('$(GATE_LANE_ARGS)'), 2)
+        self.assertIn('tools/ci/touched_lanes.py', makefile)
+        self.assertIn('"--lane-targets=$$lanes"', makefile)
+        self.assertNotIn('LANE_PACKAGE', makefile)
+        self.assertNotIn('LANE_TESTS', makefile)
 
 
-class LaneStampTests(unittest.TestCase):
-    def arguments(self, command):
-        return argparse.Namespace(command=command, stamp=FAST_STAMP)
+class LaneRecordTests(unittest.TestCase):
+    def record(self, entries):
+        args = argparse.Namespace(command=[*BASE, *FAST_VERIFY, f'--lane-targets={entries}'])
+        return gate.lane_record(args, 'abc')
 
-    def test_the_stamp_is_keyed_by_package_and_records_the_invocation_targets(self):
-        args = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
-                               '--lane-tests=b a,c'])
-        self.assertEqual(gate.lane_stamp_path(args), Path('.gate.lane.store'))
-        self.assertEqual(gate.lane_stamp_body(args, 'abc').split(), ['abc', 'a', 'b', 'c'])
+    def test_the_record_lists_each_package_with_its_targets(self):
+        self.assertEqual(self.record('store:a,b agents:lease').splitlines(),
+                         ['abc', 'store a b', 'agents lease'])
 
-    def test_a_stamp_of_the_same_revision_merges_its_targets(self):
-        args = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
-                               '--lane-tests=c b'])
-        body = gate.lane_stamp_body(args, 'abc', 'abc\na\nb\n')
-        self.assertEqual(body.split(), ['abc', 'a', 'b', 'c'])
-
-    def test_a_stamp_of_another_revision_is_replaced(self):
-        args = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
-                               '--lane-tests=c b'])
-        body = gate.lane_stamp_body(args, 'def', 'abc\na\nb\n')
-        self.assertEqual(body.split(), ['def', 'b', 'c'])
-
-    def test_a_red_rerun_drops_its_targets_from_the_same_revision_stamp(self):
-        green = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store',
-                                '--lane-tests=a b'])
-        red = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store', '--lane-tests=b'])
-        stamped = gate.lane_stamp_body(green, 'abc')
-        self.assertEqual(gate.lane_stamp_without_run(red, 'abc', stamped).split(), ['abc', 'a'])
-
-    def test_a_red_rerun_of_every_target_leaves_no_stamp(self):
-        green = self.arguments([*BASE, *FAST_VERIFY, '--lane-package=store', '--lane-tests=a'])
-        stamped = gate.lane_stamp_body(green, 'abc')
-        self.assertEqual(gate.lane_stamp_without_run(green, 'abc', stamped), '')
-        self.assertEqual(gate.lane_stamp_without_run(green, 'def', stamped), '')
-
-    def test_a_run_without_lane_options_writes_no_lane_stamp(self):
-        self.assertIsNone(gate.lane_stamp_path(self.arguments([*BASE, *FAST_VERIFY])))
+    def test_a_malformed_entry_is_refused(self):
+        refused = 0
+        for entry in ('store', 'store:', '../x:a', 'store:a;b', 'store:a,'):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                self.record(entry)
+            refused += 1
+        self.assertEqual(refused, 5)
 
 
 class LaneTargetTests(unittest.TestCase):

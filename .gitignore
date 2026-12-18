@@ -12,7 +12,7 @@ node_modules
 .gate.sha
 .gate.fast.log
 .gate.fast.sha
-.gate.lane.*
+.gate.fast.lanes
 .gate.yt-poll/
 .yt-poll/
 dist

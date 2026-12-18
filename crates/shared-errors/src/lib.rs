@@ -900,6 +900,12 @@ pub enum Error {
     #[error("branch '{branch_name}' could not be fetched from remote '{remote_name}'")]
     RemoteBranchUnavailable { branch_name: String, remote_name: String },
 
+    #[error(
+        "local branch '{branch_name}' has diverged from its remote counterpart: \
+         {ahead} ahead, {behind} behind"
+    )]
+    RemoteBranchDiverged { branch_name: String, ahead: usize, behind: usize },
+
     #[error("path '{path}' was not found at revision '{revision}'")]
     RevisionFileNotFound { revision: String, path: String },
 

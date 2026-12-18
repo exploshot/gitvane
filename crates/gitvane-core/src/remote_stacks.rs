@@ -6,8 +6,8 @@ use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::{
-    BranchCreateRequest, CheckoutRequest, FetchRequest, RefDeleteRequest, Stack, StackListing,
-    StackProviderBinding,
+    BranchCreateRequest, BranchFastForwardRequest, CheckoutRequest, FetchRequest, RefDeleteRequest,
+    Stack, StackListing, StackProviderBinding,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -33,8 +33,6 @@ use crate::team_document_endpoint::local_key_vault;
 pub const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
 const REMOTE_STACK_ADOPT_PLAN: &str = "remote_stack_adopt_plan";
 const REMOTE_STACK_DROP_STALE_TRACKING: &str = "remote_stack_drop_stale_tracking";
-const REMOTE_STACK_BRANCH_DIVERGED: &str =
-    "a local branch points elsewhere than its remote counterpart";
 const REMOTE_STACK_BRANCH_MISSING: &str = "a stacked pull request has no head or base branch";
 const REMOTE_STACK_REMOTE_MISSING: &str =
     "no remote of this repository matches the linked repository";
@@ -555,15 +553,41 @@ pub fn branches_to_create(
         match git_engine::resolve_revision(repo_path, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
         {
             Ok(local_oid) if local_oid == remote_oid => {}
-            Ok(_) => {
-                return Err(Error::BranchMutationRefused {
-                    branch_name: branch.clone(),
-                    detail: REMOTE_STACK_BRANCH_DIVERGED.to_owned(),
-                });
-            }
+            Ok(local_oid) => reconcile_local_branch(repo_path, branch, &local_oid, &remote_oid)?,
             Err(Error::RevisionNotFound { .. }) => missing.push((branch.clone(), remote_oid)),
             Err(error) => return Err(error),
         }
     }
     Ok(missing)
+}
+
+fn reconcile_local_branch(
+    repo_path: &str,
+    branch: &str,
+    local_oid: &str,
+    remote_oid: &str,
+) -> Result<()> {
+    let divergence = git_engine::branch_divergences(
+        repo_path,
+        remote_oid,
+        std::slice::from_ref(&local_oid.to_owned()),
+    )?;
+    match divergence.as_slice() {
+        [Some((_, 0))] => Ok(()),
+        [Some((0, _))] => git_engine::fast_forward_branch(
+            repo_path,
+            &BranchFastForwardRequest {
+                branch_name: branch.to_owned(),
+                target: Some(remote_oid.to_owned()),
+                expected_tip_oid: Some(local_oid.to_owned()),
+            },
+        )
+        .map(|_| ()),
+        [Some((ahead, behind))] => Err(Error::RemoteBranchDiverged {
+            branch_name: branch.to_owned(),
+            ahead: *ahead,
+            behind: *behind,
+        }),
+        _ => Err(Error::RevisionInvalid { revision: local_oid.to_owned() }),
+    }
 }

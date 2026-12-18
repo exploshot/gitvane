@@ -1961,6 +1961,11 @@ pub fn adopt_stack_candidate_impl(
         .find(|validated| validated.stack().id.as_str() == candidate_id)
         .and_then(|validated| discovery_candidate(validated.stack().clone(), &saved))
         .ok_or_else(|| Error::Validation { reason: STACK_CANDIDATE_STALE.to_string() })?;
+    let into_stack_id =
+        into_stack_id.or_else(|| match candidate.overlapping_stack_ids.as_slice() {
+            [only] => Some(only.as_str().to_owned()),
+            _ => None,
+        });
     match into_stack_id {
         None if candidate.overlapping_stack_ids.is_empty() => {
             create_stack_impl(services, store, repo_path, candidate.stack, canonical, job_context)

@@ -1097,6 +1097,19 @@ fn a_requested_selection_survives_the_load_that_deselects() {
 }
 
 #[test]
+fn a_later_user_selection_supersedes_a_requested_selection() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    assert!(model.request_selection(FIRST_KEY).is_some());
+    let second = u64::try_from(NUMBER_SECOND).expect("positive number");
+    assert!(model.select(second).is_some());
+    let generation = model.begin_reload();
+    model.apply_loaded(generation, &linked(false, false), NOW).expect("reload applies");
+    assert!(model.take_requested_selection().is_none());
+    assert_eq!(model.selected_row().map(|row| row.number), Some(second));
+}
+
+#[test]
 fn a_reload_that_no_longer_lists_the_selected_pull_request_clears_the_selection() {
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &linked(false, false));

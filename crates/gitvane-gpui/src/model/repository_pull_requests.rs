@@ -1517,6 +1517,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn select(&mut self, number: u64) -> Option<(ProviderRepository, u64)> {
         let repository = self.repository.clone()?;
+        self.requested = None;
         self.selected = Some(number);
         self.bar.reset();
         self.ci = Some(CiInsightsBody::Loading);
@@ -1525,8 +1526,9 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn request_selection(&mut self, number: u64) -> Option<(ProviderRepository, u64)> {
+        let selection = self.select(number);
         self.requested = Some(number);
-        self.select(number)
+        selection
     }
 
     pub fn take_requested_selection(&mut self) -> Option<(ProviderRepository, u64)> {
@@ -1536,6 +1538,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn clear_selection(&mut self) {
+        self.requested = None;
         self.selected = None;
         self.ci = None;
         self.conversation = None;

@@ -77,6 +77,7 @@ fn empty(line: &'static str, detail: &'static str) -> Div {
 fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAction>) -> Div {
     match &props.view.body {
         DependencyInventoryBody::Loading => skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS),
+        DependencyInventoryBody::Blank => div(),
         DependencyInventoryBody::Unavailable(line) => {
             empty(line, copy::DEPENDENCY_UNAVAILABLE_DETAIL)
         }

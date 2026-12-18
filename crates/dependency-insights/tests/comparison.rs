@@ -48,7 +48,6 @@ fn finding_key_lookup_bounds_duplicate_comparisons() {
 }
 use dependency_insights::matcher::{match_insight, match_pair};
 use dependency_insights::npm::{NpmLockfile, RegistryContext, RegistryProvenance, parse_manifest};
-use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::*;
 use store::advisory::{AdvisoryPackage, AdvisoryStore};
 
@@ -117,6 +116,17 @@ fn finding(id: &str, introduced: &str, fixed: Option<&str>) -> AdvisoryFinding {
         source_licence: "CC0-1.0".into(),
         withdrawn: false,
     }
+}
+
+fn assert_rejected(input: &DependencyInsight, record: AdvisoryFinding, id: &str) {
+    let result = match_insight(input, &[record], &provenance()).expect("row state");
+    assert_eq!(result.status, DependencyInsightStatus::Failed);
+    assert_eq!(
+        result.failure_reason,
+        Some(DependencyInsightFailureReason::RejectedAdvisoryRecords {
+            identifiers: vec![id.to_owned()]
+        })
+    );
 }
 
 fn matched(version: &str, records: &[AdvisoryFinding]) -> DependencyInsight {
@@ -356,11 +366,10 @@ fn private_sources_and_invalid_ranges_never_become_clear() {
     assert!(checked >= 4);
     input.identity.source = PackageSource::Registry;
     let invalid = finding(FIXED_ID, ">=1 || <2", None);
-    match_insight(&input, &[invalid], &provenance())
-        .expect_err("ecosystem expression is not an OSV boundary");
+    assert_rejected(&input, invalid, FIXED_ID);
     let mut empty = finding(FIXED_ID, "0", None);
     empty.affected_ranges.clear();
-    match_insight(&input, &[empty], &provenance()).expect_err("missing coverage");
+    assert_rejected(&input, empty, FIXED_ID);
 }
 
 #[test]
@@ -373,7 +382,7 @@ fn matching_rejects_oversized_evidence_and_inverted_ranges() {
     let records = vec![finding(FIXED_ID, "0", None); MAX_ADVISORY_FINDINGS + 1];
     match_insight(&input, &records, &provenance()).expect_err("finding count cap");
     let inverted = finding(FIXED_ID, HEAD_VERSION, Some(BASE_VERSION));
-    match_insight(&input, &[inverted], &provenance()).expect_err("inverted range");
+    assert_rejected(&input, inverted, FIXED_ID);
     let mut oversized = finding(FIXED_ID, "0", None);
     oversized.identifier.aliases = vec!["CVE-fixture".into(); MAX_ADVISORY_ALIASES + 1];
     match_insight(&input, &[oversized], &provenance()).expect_err("alias count cap");
@@ -410,17 +419,15 @@ fn limit_ranges_exclude_the_endpoint_without_claiming_a_fix() {
 }
 
 #[test]
-fn limits_at_or_before_introduced_are_refused_instead_of_clear() {
+fn limits_at_or_before_introduced_leave_the_interval_empty() {
     let input = dependency(PACKAGE, BASE_VERSION);
     let mut advisory = finding(UNCHANGED_ID, HEAD_VERSION, None);
     for limit in [BASE_VERSION, HEAD_VERSION] {
         advisory.affected_ranges[0].limit = Some(limit.into());
-        assert!(matches!(
-            match_insight(&input, std::slice::from_ref(&advisory), &provenance()),
-            Err(Error::DependencyInsights {
-                reason: DependencyInsightsRejection::AdvisoryRecordInvalid { .. }
-            })
-        ));
+        let result = match_insight(&input, std::slice::from_ref(&advisory), &provenance())
+            .expect("empty interval");
+        assert_eq!(result.status, DependencyInsightStatus::Clear);
+        assert!(result.findings.is_empty());
     }
 }
 
@@ -500,12 +507,7 @@ fn ecosystem_two_part_endpoints_match_all_boundaries() {
 fn invalid_last_affected_and_oversized_exact_versions_are_refused() {
     let mut advisory = finding(UNCHANGED_ID, HEAD_VERSION, None);
     advisory.affected_ranges[0].last_affected = Some(BASE_VERSION.into());
-    match_insight(
-        &dependency(PACKAGE, BASE_VERSION),
-        std::slice::from_ref(&advisory),
-        &provenance(),
-    )
-    .expect_err("inverted inclusive endpoint");
+    assert_rejected(&dependency(PACKAGE, BASE_VERSION), advisory.clone(), UNCHANGED_ID);
     advisory.affected_ranges[0].last_affected = Some(HEAD_VERSION.into());
     assert!(!matched(HEAD_VERSION, std::slice::from_ref(&advisory)).findings.is_empty());
     advisory.affected_versions = vec![BASE_VERSION.into(); MAX_ADVISORY_AFFECTED_VERSIONS + 1];
@@ -661,8 +663,7 @@ fn invalid_exact_advisory_version_is_refused_instead_of_clear() {
     let mut record = finding(FIXED_ID, "0", None);
     record.affected_ranges.clear();
     record.affected_versions = vec!["not-a-version".to_owned()];
-    match_insight(&dependency(PACKAGE, BASE_VERSION), &[record], &provenance())
-        .expect_err("invalid evidence cannot become clear");
+    assert_rejected(&dependency(PACKAGE, BASE_VERSION), record, FIXED_ID);
 }
 
 #[test]
@@ -755,4 +756,25 @@ fn rejected_package_marker_fails_unresolved_registry_dependency() {
     );
     assert_eq!(head[0].status, DependencyInsightStatus::Unknown);
     assert_eq!(head[0].failure_reason, None);
+}
+
+#[test]
+fn rejected_range_shape_fails_only_its_record_and_keeps_the_valid_match() {
+    let input = dependency(PACKAGE, BASE_VERSION);
+    let valid = finding(FIXED_ID, "0", Some(HEAD_VERSION));
+    let mut limited = finding(INTRODUCED_ID, "3.0.0", None);
+    limited.affected_ranges[0].limit = Some(HEAD_VERSION.into());
+    let mut broken = finding(UNCHANGED_ID, "0", None);
+    broken.affected_ranges.clear();
+    broken.affected_versions = vec!["1.2.3.4".into()];
+    let result = match_insight(&input, &[valid, limited, broken], &provenance()).expect("row");
+    assert_eq!(result.status, DependencyInsightStatus::Failed);
+    assert_eq!(result.findings.len(), 1);
+    assert_eq!(result.findings[0].identifier.primary, FIXED_ID);
+    assert_eq!(
+        result.failure_reason,
+        Some(DependencyInsightFailureReason::RejectedAdvisoryRecords {
+            identifiers: vec![UNCHANGED_ID.to_owned()]
+        })
+    );
 }

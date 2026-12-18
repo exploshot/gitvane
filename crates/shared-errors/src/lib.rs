@@ -948,6 +948,9 @@ pub enum Error {
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
 
+    #[error("no guest layer provides binary '{executable}' for the preview command")]
+    PreviewGuestBinaryMissing { executable: String },
+
     #[error("preview source path '{}' is unavailable: {reason}", path.display())]
     PreviewSourceUnavailable { path: PathBuf, reason: PreviewSourceUnavailableReason },
 

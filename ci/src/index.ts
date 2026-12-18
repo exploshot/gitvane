@@ -117,6 +117,7 @@ const EXECUTED_DIRECTORY = '/tmp/executed'
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const PACKAGE_TEST_BUILD = '--build'
+const PACKAGE_TEST_BUILD_JOB_FACTOR = 2
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const RUST_TEST_SHARDS = 4
@@ -1460,7 +1461,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       : rust
     const clippyWithPackageTests = async (): Promise<string> => {
       if (laneGates.length === 0) return clippyLane()
-      const built = this.laneGateBuild(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId), laneGates)
+      const built = this.laneGateBuild(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, Math.min(capacity.cpu_count, sizing.cargoJobs * PACKAGE_TEST_BUILD_JOB_FACTOR), CARGO_SHARDED_TEST_VOLUME)), runId), laneGates)
       const compiled = await verifyLanes([
         { name: 'clippy', run: clippyLane },
         { name: 'packageTestBuild', run: async () => (await built.sync(), '') },

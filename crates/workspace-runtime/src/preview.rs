@@ -202,6 +202,8 @@ pub struct PreviewService {
     peer: bool,
     repository_scope: Option<Arc<RepositoryScope>>,
     scheduler: Option<GitScheduler>,
+    guest_data_dir: Option<PathBuf>,
+    guest_layer_fetcher: Option<crate::preview_guest_layers::PreviewLayerFetcher>,
 }
 
 pub struct PreviewAdapterSource {
@@ -294,6 +296,14 @@ impl PreviewService {
         self
     }
 
+    pub fn with_guest_layer_fetcher(
+        mut self,
+        fetcher: crate::preview_guest_layers::PreviewLayerFetcher,
+    ) -> Self {
+        self.guest_layer_fetcher = Some(fetcher);
+        self
+    }
+
     async fn scheduled_repository<T>(
         &self,
         repository_path: &str,
@@ -368,18 +378,33 @@ impl PreviewService {
     ) -> Self {
         let resource_dir = resource_dir.map(Path::to_path_buf);
         let app_data_dir = app_data_dir.to_path_buf();
+        let launcher_data_dir = app_data_dir.clone();
         let resolve: Arc<PreviewLauncherResolver> = Arc::new(move || {
             let resource_dir = resource_dir.as_deref().ok_or(Error::MicroVmRefused {
                 stage: shared_errors::MicroVmStage::Artifact,
                 reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
             })?;
             let bundle =
-                crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, &app_data_dir)?;
+                crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, &launcher_data_dir)?;
             Ok(Arc::new(bundle.replaceable_preview_launcher()))
         });
         let launcher: Arc<dyn PreviewGuestLauncher> =
             Arc::new(ReloadingPreviewLauncher { resolve });
-        Self::with_launcher_and_clock(store, launcher, Arc::new(SystemPreviewClock))
+        let mut service =
+            Self::with_launcher_and_clock(store, launcher, Arc::new(SystemPreviewClock));
+        service.guest_data_dir = Some(app_data_dir);
+        service
+    }
+
+    async fn provision_guest_layers(&self, proposal: &PreviewProposal) -> Result<()> {
+        let layers = crate::preview_guest_layers::required_layers(proposal)?;
+        match (&self.guest_data_dir, &self.scheduler, &self.guest_layer_fetcher) {
+            (Some(data_dir), Some(scheduler), Some(fetcher)) => {
+                crate::preview_guest_layers::ensure_layers(scheduler, data_dir, fetcher, &layers)
+                    .await
+            }
+            _ => Ok(()),
+        }
     }
 
     #[cfg(feature = "test-support")]
@@ -763,6 +788,8 @@ impl PreviewService {
             peer: true,
             repository_scope: None,
             scheduler: None,
+            guest_data_dir: None,
+            guest_layer_fetcher: None,
         }
     }
 
@@ -787,6 +814,8 @@ impl PreviewService {
             peer: false,
             repository_scope: None,
             scheduler: None,
+            guest_data_dir: None,
+            guest_layer_fetcher: None,
         }
     }
 
@@ -801,6 +830,7 @@ impl PreviewService {
         let proposal = resolve_preview_proposal(&layers, &context)
             .map_err(|_| invalid())?
             .ok_or_else(invalid)?;
+        crate::preview_guest_layers::required_layers(&proposal)?;
         let digest = proposal.digest().map_err(|_| invalid())?;
         self.store.put_preview_layers(identity, layers, proposal, expected_prior_digest)?;
         Ok(digest)
@@ -1523,6 +1553,7 @@ impl PreviewService {
         {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
         }
+        self.provision_guest_layers(&proposal).await?;
         let session = {
             let mut live = self.live.lock().map_err(|_| state_error())?;
             if live.contains_key(&request.identity) {

@@ -70,7 +70,8 @@ impl PreviewHost {
                 Some(resources.as_path()),
             )
             .with_repository_scope(dashboard.repository_scope())
-            .with_scheduler(dashboard.scheduler()),
+            .with_scheduler(dashboard.scheduler())
+            .with_guest_layer_fetcher(Arc::new(providers::guest_layers::GuestLayerFetcher::new()?)),
         );
         *slot = Some(Arc::clone(&service));
         Ok(Some(service))

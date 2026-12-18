@@ -336,7 +336,7 @@ async fn environment_proxy_carries_the_request_without_no_proxy() {
 #[tokio::test(flavor = "multi_thread")]
 async fn unsupported_proxy_scheme_is_refused() {
     let refused = GuestLayerFetcher::with_proxy_environment(Client::builder(), |name| {
-        Ok((name == "ALL_PROXY").then(|| "socks5://proxy.example".to_owned()))
+        Ok((name == "ALL_PROXY").then(|| "ftp://proxy.example".to_owned()))
     });
     assert!(matches!(
         refused,
@@ -345,4 +345,14 @@ async fn unsupported_proxy_scheme_is_refused() {
             ..
         })
     ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn socks_proxy_schemes_are_accepted() {
+    for scheme in ["socks5", "socks5h"] {
+        let fetcher = GuestLayerFetcher::with_proxy_environment(Client::builder(), |name| {
+            Ok((name == "ALL_PROXY").then(|| format!("{scheme}://proxy.example:1080")))
+        });
+        assert!(fetcher.is_ok(), "{scheme}");
+    }
 }

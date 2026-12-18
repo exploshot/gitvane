@@ -45,7 +45,7 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
     ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, SyntaxLanguage, agent_status_rows, appearance_draft, category_group,
+    SettingsState, SyntaxKind, SyntaxLanguage, agent_status_rows, appearance_draft, category_group,
     live_effect, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{

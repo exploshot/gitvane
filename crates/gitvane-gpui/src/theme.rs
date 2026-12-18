@@ -5,10 +5,10 @@ use crate::model::{SyntaxKind, SyntaxLanguage};
 use gpui::{App, BoxShadow, FontFeatures, Rgba, Styled, WindowAppearance, point, px, rgb, rgba};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX,
-    GraphHoverLineage, SYNTAX_COLOR_PREFIX, SurfaceDensity, SyntaxScheme, parse_syntax_color,
+    GraphHoverLineage, SYNTAX_COLOR_KEY_SEPARATOR, SYNTAX_COLOR_PREFIX, SurfaceDensity,
+    SyntaxScheme, parse_syntax_color,
 };
 
-const SYNTAX_KEY_SEPARATOR: char = '.';
 const BASE_REM_PX: f32 = 16.0;
 const PERCENT: u32 = 100;
 const ROW_PADDING_COMPACT_PX: f32 = 8.0;
@@ -481,7 +481,7 @@ pub const SYNTAX_HEX_FIELD_PX: f32 = 96.0;
 pub const DEFAULT_SYNTAX_LANGUAGE: SyntaxLanguage = "typescript";
 
 pub fn syntax_color_key(language: SyntaxLanguage, kind: SyntaxKind) -> String {
-    format!("{language}{SYNTAX_KEY_SEPARATOR}{}", kind.key())
+    format!("{language}{SYNTAX_COLOR_KEY_SEPARATOR}{}", kind.key())
 }
 
 pub fn syntax_color_hex(color: u32) -> String {
@@ -504,7 +504,7 @@ fn parsed_overrides(
 ) -> HashMap<String, HashMap<SyntaxKind, u32>> {
     let mut overrides: HashMap<String, HashMap<SyntaxKind, u32>> = HashMap::new();
     for (key, color) in colors {
-        let parsed = key.split_once(SYNTAX_KEY_SEPARATOR).and_then(|(language, kind)| {
+        let parsed = key.split_once(SYNTAX_COLOR_KEY_SEPARATOR).and_then(|(language, kind)| {
             let kind = SyntaxKind::ALL.into_iter().find(|candidate| candidate.key() == kind)?;
             Some((language, kind, parse_syntax_color(color)?))
         });
@@ -538,15 +538,11 @@ pub fn syntax_color(dark: bool, language: Option<SyntaxLanguage>, kind: SyntaxKi
     if let Some(color) = overridden {
         return color;
     }
-    let language_tone = SYNTAX_OVERRIDES
+    let classic = scheme == SyntaxScheme::Classic;
+    let tone = SYNTAX_OVERRIDES
         .iter()
-        .filter(|_| scheme == SyntaxScheme::Classic)
-        .find(|entry| Some(entry.0) == language && entry.1 == kind)
-        .map(|entry| entry.2);
-    let tone = match language_tone {
-        Some(tone) => tone,
-        None => scheme_tone(scheme, kind),
-    };
+        .find(|entry| classic && Some(entry.0) == language && entry.1 == kind)
+        .map_or_else(|| scheme_tone(scheme, kind), |entry| entry.2);
     if dark { tone.dark } else { tone.light }
 }
 

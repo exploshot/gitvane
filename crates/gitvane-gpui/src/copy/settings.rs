@@ -8,7 +8,7 @@ use workspace_runtime::settings_document::NumberBounds;
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::VALUE_UNSET;
-use crate::model::{ManagedPage, SavedSession};
+use crate::model::{ManagedPage, SavedSession, SyntaxKind};
 
 pub const SETTINGS_TITLE: &str = "Settings";
 pub const SETTINGS_SEARCH_PLACEHOLDER: &str = "Search settings";
@@ -556,8 +556,7 @@ pub const SYNTAX_LANGUAGE_COPY: [(&str, &str, &str); 17] = [
     ("make", "Makefile", "build: main.o util.o ; $(CC) -o app $^ # 42"),
 ];
 
-pub const fn syntax_kind_label(kind: crate::model::SyntaxKind) -> &'static str {
-    use crate::model::SyntaxKind;
+pub const fn syntax_kind_label(kind: SyntaxKind) -> &'static str {
     match kind {
         SyntaxKind::Keyword => "Keyword",
         SyntaxKind::String => "String",

@@ -3267,6 +3267,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "clone.remote",
         "clone.progress",
         "clone.cancel",
+        "forge.repos",
         "remote-host.consent.grant",
         "remote-host.consent.revoke",
         "review.submit",
@@ -3343,6 +3344,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "clone.local",
         "clone.remote",
         "clone.cancel",
+        "forge.repos",
         "remote-host.consent.grant",
         "remote-host.consent.revoke",
     ] {

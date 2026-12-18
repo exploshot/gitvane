@@ -668,7 +668,6 @@ impl RepositoryView {
         view.restore_pane_layout(cx);
         view.restore_graph_view(cx);
         view.restore_sidebar_layout(cx);
-        view.load_recoverable(cx);
         if remote {
             view.open_loads(cx);
             return view;
@@ -850,7 +849,9 @@ impl RepositoryView {
         };
         self.sync_operation_job(cx);
         if matches!(self.state, RepositoryState::Ready(_)) {
-            self.load_subtrees(cx);
+            if !self.open_deferred {
+                self.load_subtrees(cx);
+            }
             if !self.graph.in_flight() {
                 self.finish_first_page(cx);
             }
@@ -1009,6 +1010,8 @@ impl RepositoryView {
             self.load_deferred_open(cx);
             self.load_listings(cx);
             self.load_divergence(cx);
+            self.load_subtrees(cx);
+            self.load_recoverable(cx);
         }
     }
 
@@ -1156,7 +1159,6 @@ impl RepositoryView {
     }
 
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
-        let was_staging = self.graph.staging();
         let shown_before = self.graph.display_len();
         let effect = self.graph.apply(generation, outcome);
         self.drop_retired_rows(cx);
@@ -1176,9 +1178,6 @@ impl RepositoryView {
             PageEffect::Applied => {
                 self.finish_first_page(cx);
                 self.restore_scroll();
-                if was_staging {
-                    self.verify_selection(cx);
-                }
             }
             PageEffect::Retry { before: false } => self.load_page(cx),
             PageEffect::Retry { before: true } => self.load_before(cx),
@@ -1206,9 +1205,13 @@ impl RepositoryView {
             selected.clone(),
             self.graph.seed_filter(),
         );
-        self.spawn_tracked(copy::JOB_CHECKING_SELECTION, checking, cx, move |view, outcome, cx| {
-            view.apply_selection_check(generation, &selected, outcome, cx)
-        });
+        self.spawn_single_flight(
+            LoadKind::SelectionCheck,
+            copy::JOB_CHECKING_SELECTION,
+            checking,
+            cx,
+            move |view, outcome, cx| view.apply_selection_check(generation, &selected, outcome, cx),
+        );
     }
 
     fn apply_selection_check(

@@ -25,6 +25,7 @@ pub(super) enum LoadKind {
     MessageInsights,
     Stacks,
     Leases,
+    SelectionCheck,
 }
 
 tracked_view!(RepositoryView);
@@ -97,7 +98,8 @@ impl RepositoryView {
             | LoadKind::MessageInsights
             | LoadKind::BranchContains
             | LoadKind::Stacks
-            | LoadKind::Leases => {}
+            | LoadKind::Leases
+            | LoadKind::SelectionCheck => {}
         }
     }
 

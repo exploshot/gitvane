@@ -5105,7 +5105,13 @@ impl RepositoryView {
         self.subview = subview;
         match subview {
             RepositorySubview::History => {}
-            RepositorySubview::PullRequests => self.load_repository_pull_requests(true, cx),
+            RepositorySubview::PullRequests => {
+                if self.repository_pull_requests.selected_row().is_some() {
+                    self.reload_repository_pull_requests(cx)
+                } else {
+                    self.load_repository_pull_requests(true, cx)
+                }
+            }
             RepositorySubview::Stacks => self.load_stacks(None, cx),
             RepositorySubview::Issues => self.refresh_issues(cx),
             RepositorySubview::Insights => {

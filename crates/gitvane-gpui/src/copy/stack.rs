@@ -270,7 +270,6 @@ pub const JOB_SAVING_STACK_PLAN: &str = "Saving draft plan";
 pub const JOB_DISCARDING_STACK_PLAN: &str = "Discarding draft plan";
 pub const JOB_CHECKING_OUT_STACK_BRANCH: &str = "Checking out branch";
 pub const JOB_ADOPTING_TIP: &str = "Adopting the branch tip";
-pub const JOB_OPENING_STACK_PR: &str = "Looking up the pull request";
 
 pub const STACK_LOAD_FAILED: &str = "Could not read the stacks";
 pub const STACK_PREVIEW_FAILED: &str = "Could not preview the restack";
@@ -287,7 +286,6 @@ pub const STACK_RENAME_FAILED: &str = "Could not rename the stack";
 pub const STACK_CREATE_FAILED: &str = "Could not create the stack";
 pub const STACK_CHECKOUT_FAILED: &str = "Could not check out the branch";
 pub const STACK_ADOPT_TIP_FAILED: &str = "Could not adopt the branch tip";
-pub const STACK_OPEN_PR_FAILED: &str = "Could not open the pull request";
 pub const STACK_DONE: &str = "Stack updated";
 
 pub fn stack_restore_label(stack: &str) -> String {

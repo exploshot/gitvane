@@ -7,9 +7,8 @@ use shared_types::agent_runtime::AgentRunId;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackCheckoutRefresh,
     StackDiscoveryState, StackImportOutcome, StackImportPreview, StackListing, StackMergeDetection,
-    StackMergeProviderHint, StackOperation, StackPreview, StackProviderBinding,
-    StackReconciliation, StackRestorePoint, StackSubmissionPreview, StackSubmissionPreviewRequest,
-    StackSubmissionReceipt,
+    StackMergeProviderHint, StackOperation, StackPreview, StackReconciliation, StackRestorePoint,
+    StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
@@ -18,8 +17,6 @@ use workspace_runtime::jobs::MutationInterruption;
 
 use crate::cli_provider::LinkedAccountLookup;
 use crate::conflict_agent;
-use crate::provider_commands::change_request_browser_url_impl;
-use crate::provider_service::ProviderService;
 use crate::remote_stacks::{
     RemoteStackReadout, bind_cached_pull_requests, linked_provider, read_cached_open_pull_requests,
     read_remote_stacks,
@@ -30,7 +27,7 @@ use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
     self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
-    git_config_credentials, git_config_source,
+    git_config_source, provider_first_credentials,
 };
 
 const STACK_PANEL_READ: &str = "stack_panel_read";
@@ -39,7 +36,6 @@ const STACK_PLAN_DRAFT: &str = "stack_plan_draft";
 const IMPORT_TOOLS: [ForeignStackTool; 3] =
     [ForeignStackTool::GhStack, ForeignStackTool::Graphite, ForeignStackTool::GitButler];
 const STACK_PANEL_JOB_KEY: &str = "gitvane-stack-panel";
-const PULL_REQUEST_ACCOUNT_MISSING: &str = "the stack pull request account is not connected";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackPanelData {
@@ -447,22 +443,6 @@ pub async fn adopt_candidate(
         .await
 }
 
-pub async fn pull_request_url(
-    provider: &ProviderService,
-    binding: StackProviderBinding,
-) -> Result<String> {
-    let listing = provider.accounts().await?;
-    let account = stack_submission::bound_account(&listing, &binding.account_id, binding.provider)
-        .ok_or_else(|| Error::Validation { reason: PULL_REQUEST_ACCOUNT_MISSING.to_owned() })?;
-    change_request_browser_url_impl(
-        provider,
-        account.connection_id.clone(),
-        binding.remote_repository_id,
-        binding.change_request_number,
-    )
-    .await
-}
-
 pub async fn update_stack(
     session: &DashboardSession,
     path: PathBuf,
@@ -740,7 +720,7 @@ pub async fn preview_submission(
     let provider = submission_provider(session, path.clone(), warnings).await?;
     let canonical = session.stack_identity(&path)?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
-    let credentials = git_config_credentials(&path);
+    let credentials = provider_first_credentials(&store, &path);
     run_blocking(STACK_PANEL_READ, move || {
         stack_submission::preview_stack_submission_impl(
             &store,
@@ -765,7 +745,7 @@ pub async fn confirm_submission(
 ) -> Result<StackSubmissionReceipt> {
     let store = session.store();
     let provider = submission_provider(session, path.clone(), warnings).await?;
-    let credentials = git_config_credentials(&path);
+    let credentials = provider_first_credentials(&store, &path);
     session
         .stack_mutation(
             path,

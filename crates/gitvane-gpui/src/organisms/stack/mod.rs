@@ -8,7 +8,7 @@ mod table;
 
 use gpui::prelude::*;
 
-use gpui::{Deferred, Div, FocusHandle, Stateful, div, px, rgb};
+use gpui::{AnyElement, Deferred, Div, FocusHandle, Stateful, div, px, rgb};
 
 use self::centre::centre_column;
 use self::common::loading_body;
@@ -25,8 +25,7 @@ use crate::element_ids::{
     STACK_PANEL_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{
-    ConsequenceView, ManagementConfirmation, PullRequestRowView, SplitLayout, StackAction,
-    StackBody, StackPlanView,
+    ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
 };
 use crate::molecules::{DismissHandler, IssueHover, empty_state};
 use crate::organisms::SidebarKeyHandler;
@@ -62,7 +61,7 @@ pub struct StackSide<'a> {
     pub layout: &'a SplitLayout,
     pub on_intent: IntentAction,
     pub handle: Option<Stateful<Div>>,
-    pub pull_request: Option<&'a PullRequestRowView>,
+    pub pull_request: Option<AnyElement>,
 }
 
 fn body_content(

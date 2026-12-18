@@ -67,6 +67,7 @@ actions!(
         DiffPreviousHunk,
         DiffNextHunk,
         ToggleBlame,
+        PullRequestApprove,
         IssueStartWork,
         IssueOpenInProvider
     ]
@@ -82,6 +83,8 @@ const DIALOG_SCOPE: &str = "ConfirmPanel || (ConfirmPanel > Input)";
 pub const TAB_OWNER_CONTEXT: &str = "TabOwner";
 pub const TEXT_FIELD_TAB_OWNER_CONTEXT: &str = "TextField TabOwner";
 pub const REPOSITORY_CONTEXT: &str = "RepositoryView";
+pub const PULL_REQUESTS_LIST_CONTEXT: &str = "PullRequestsList";
+const PULL_REQUESTS_LIST_SCOPE: &str = "PullRequestsList && !TextField";
 pub const ISSUES_LIST_CONTEXT: &str = "IssuesList";
 const ISSUES_LIST_SCOPE: &str = "IssuesList && !TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
@@ -576,6 +579,12 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             .outside_text(),
         diff::<ToggleBlame>(TOGGLE_BLAME_ID, copy::SHORTCUT_TOGGLE_BLAME_LABEL, plain("b"))
             .outside_text(),
+        review::<PullRequestApprove>(
+            PULL_REQUEST_APPROVE_ID,
+            copy::SHORTCUT_PULL_REQUEST_APPROVE_LABEL,
+            plain("a"),
+        )
+        .scoped(PULL_REQUESTS_LIST_SCOPE),
         issues::<IssueStartWork>(
             ISSUE_START_WORK_ID,
             copy::SHORTCUT_ISSUE_START_WORK_LABEL,

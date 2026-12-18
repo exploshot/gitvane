@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::contract::auth::ApiToken;
+use providers::token_credentials::StoredProviderCredentialSource;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccountListing, ProviderAccountView};
@@ -20,6 +21,7 @@ use crate::stack_submission_recovery;
 const UNCERTAIN_SUBMISSION_MISSING: &str = "no uncertain submission exists for this stack";
 const UNCERTAIN_SUBMISSION_AMBIGUOUS: &str =
     "more than one uncertain submission exists for this stack";
+const CREDENTIAL_STATE_UNAVAILABLE: &str = "provider credential selection state is unavailable";
 const CONNECTION_MISMATCH: &str = "stack submission connection names another account";
 
 pub type CredentialWarningSink = Arc<dyn Fn(String) + Send + Sync>;
@@ -127,6 +129,78 @@ pub fn git_config_source(repository: &Path) -> Arc<dyn git_engine::CredentialSou
 
 pub fn git_config_credentials(repository: &Path) -> Arc<dyn git_engine::RepositoryCredentials> {
     Arc::new(SingleSourceCredentials(git_config_source(repository)))
+}
+
+struct ProviderFirstSource {
+    store: Arc<store::SqlStore>,
+    helper: Arc<dyn git_engine::CredentialSource>,
+    selected: std::sync::Mutex<
+        Option<(git_engine::RemoteIdentity, Arc<dyn git_engine::CredentialSource>)>,
+    >,
+}
+
+impl ProviderFirstSource {
+    fn resolve(
+        &self,
+        remote: &git_engine::RemoteIdentity,
+    ) -> Result<Arc<dyn git_engine::CredentialSource>> {
+        let mut selected = self
+            .selected
+            .lock()
+            .map_err(|_| Error::Validation { reason: CREDENTIAL_STATE_UNAVAILABLE.to_owned() })?;
+        if let Some((cached, source)) = selected.as_ref()
+            && cached == remote
+        {
+            return Ok(Arc::clone(source));
+        }
+        let mut source = Arc::clone(&self.helper);
+        for profile in store::list_provider_profiles(&self.store)?.profiles {
+            if git_engine::RemoteIdentity::parse(&profile.account.web_origin)? == *remote {
+                let scope = crate::provider_commands::profile_scope(&profile)?;
+                source = Arc::new(StoredProviderCredentialSource::new(
+                    remote.clone(),
+                    scope,
+                    profile,
+                    Arc::clone(&self.helper),
+                ));
+                break;
+            }
+        }
+        *selected = Some((remote.clone(), Arc::clone(&source)));
+        Ok(source)
+    }
+}
+
+impl git_engine::CredentialSource for ProviderFirstSource {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::GitCredential> {
+        self.resolve(request.remote())?.credential(request)
+    }
+
+    fn authenticated(&self) {
+        self.helper.authenticated();
+    }
+
+    fn rejected(&self) {
+        self.helper.rejected();
+    }
+
+    fn take_warning(&self) -> Option<String> {
+        self.helper.take_warning()
+    }
+}
+
+pub fn provider_first_credentials(
+    store: &Arc<store::SqlStore>,
+    repository: &Path,
+) -> Arc<dyn git_engine::RepositoryCredentials> {
+    Arc::new(SingleSourceCredentials(Arc::new(ProviderFirstSource {
+        store: Arc::clone(store),
+        helper: git_config_source(repository),
+        selected: std::sync::Mutex::new(None),
+    })))
 }
 
 pub struct UncertainSubmission {

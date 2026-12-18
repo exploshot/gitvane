@@ -104,6 +104,7 @@ pub const SHORTCUT_REVIEW_HELP_LABEL: &str = "Show every review shortcut";
 pub const SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL: &str = "Go to the previous hunk";
 pub const SHORTCUT_DIFF_NEXT_HUNK_LABEL: &str = "Go to the next hunk";
 pub const SHORTCUT_TOGGLE_BLAME_LABEL: &str = "Toggle blame";
+pub const SHORTCUT_PULL_REQUEST_APPROVE_LABEL: &str = "Approve the selected pull request in the list";
 pub const SHORTCUT_ISSUE_START_WORK_LABEL: &str = "Start work on the selected issue";
 pub const SHORTCUT_ISSUE_OPEN_LABEL: &str = "Open the selected issue in the provider";
 pub const PALETTE_ACTION_BRANCH_REVIEW: &str = "Review branch";

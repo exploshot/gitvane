@@ -2,13 +2,14 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{
-    App, ClipboardItem, Context, Deferred, Div, Entity, IntoElement, KeyDownEvent, Pixels, Point,
+    AnyElement, App, ClipboardItem, Context, Deferred, Div, Entity, IntoElement, KeyDownEvent,
+    Pixels, Point,
 };
 
 use gitvane_core::remote_stacks::RemoteStackGap;
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
-use super::{LoadKind, RepositoryState, RepositoryView};
+use super::{LoadKind, RepositoryState, RepositorySubview, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
@@ -91,11 +92,10 @@ impl RepositoryView {
             StackAction::ReparentUpstream => self.run_stack(self.stack.reparent_plan(), cx),
             StackAction::DismissUpstream => self.stack.dismiss_upstream(),
             StackAction::SetMode(mode) => self.stack.set_mode(mode),
-            StackAction::SelectBranch(index) => {
-                if let Err(refusal) = self.stack.focus_branch(index) {
-                    self.refuse_management(refusal.line(), cx);
-                }
-            }
+            StackAction::SelectBranch(index) => match self.stack.focus_branch(index) {
+                Ok(()) => self.select_focused_stack_pull_request(cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             StackAction::Apply => {
                 if let Err(refusal) = self.stack.request_apply() {
                     self.refuse_management(refusal.line(), cx);
@@ -125,9 +125,13 @@ impl RepositoryView {
             }
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
             StackAction::AdoptTip(index) => self.run_stack(self.stack.adopt_tip_plan(index), cx),
-            StackAction::OpenPullRequest(index) => {
-                self.run_stack(self.stack.pull_request_plan(index), cx)
-            }
+            StackAction::OpenPullRequest(index) => match self.stack.pull_request_number(index) {
+                Ok(number) => {
+                    self.select_repository_pull_request(number, cx);
+                    self.show_subview(RepositorySubview::PullRequests, cx);
+                }
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             StackAction::OpenDiff(index) => match self.stack.diff_oids(index) {
                 Ok((old, new)) => self.compare_commits(old, new, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -307,6 +311,7 @@ impl RepositoryView {
                         );
                         let remote_gap = data.remote.gap.clone();
                         view.stack.set_data(data, epoch_seconds(SystemTime::now()));
+                        view.select_focused_stack_pull_request(cx);
                         view.announce_remote_stack_gap(remote_gap, cx);
                         view.warn_unavailable_trunk(cx);
                         for detail in view.stack.take_failures() {
@@ -465,13 +470,6 @@ impl RepositoryView {
                     view.stack.clear_preview();
                     view.reload(cx);
                 }
-                Ok(StackOutcome::PullRequestUrl(url)) => {
-                    if is_browsable(&url) {
-                        cx.open_url(&url);
-                    } else {
-                        view.warn(copy::STACK_OPEN_PR_FAILED, None, cx);
-                    }
-                }
                 Ok(StackOutcome::ConflictAgentStarted(run_id)) => {
                     view.announce(copy::STACK_CONFLICT_AGENT_STARTED, cx);
                     match view.stack.track_agent_run(run_id) {
@@ -597,6 +595,27 @@ impl RepositoryView {
         ))
     }
 
+    fn focused_pull_request_detail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let focused = self.stack.focused_pull_request_number(self.stack_pull_requests())?;
+        let selected = self.repository_pull_requests.selected_row()?;
+        (selected.number == focused).then(|| self.pull_request_detail_body(cx))
+    }
+
+    fn select_focused_stack_pull_request(&mut self, cx: &mut Context<Self>) {
+        let focused = self.stack.focused_pull_request_number(self.stack_pull_requests());
+        let selected = self.repository_pull_requests.selected_row().map(|row| row.number);
+        if let Some(number) = focused.filter(|number| selected != Some(*number)) {
+            self.select_repository_pull_request(number, cx);
+        }
+    }
+
+    fn select_repository_pull_request(&mut self, number: u64, cx: &mut Context<Self>) {
+        if let Some((repository, number)) = self.repository_pull_requests.select(number) {
+            self.load_ci_insights(repository, number, cx);
+        }
+        self.load_outbox(cx);
+    }
+
     fn stack_side(&self, cx: &mut Context<Self>) -> StackSide<'_> {
         let on_intent: IntentAction = Self::bind(&cx.entity(), Self::detail_intent);
         let handle = (!self.inspector.is_collapsed())
@@ -622,7 +641,7 @@ impl RepositoryView {
             layout: &self.inspector,
             on_intent,
             handle,
-            pull_request: self.stack.focused_pull_request(self.stack_pull_requests()),
+            pull_request: self.focused_pull_request_detail(cx),
         }
     }
 

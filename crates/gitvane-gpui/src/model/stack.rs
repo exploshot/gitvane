@@ -14,10 +14,10 @@ use shared_types::{
     StackMergeKind, StackMergePatchPairing, StackNode, StackNodeOutcome, StackNodePreview,
     StackNodePreviewVerdict, StackOperation, StackOperationKind, StackOperationState, StackPause,
     StackPauseReason, StackPreview, StackPreviewEdge, StackProjectedChain, StackProvenance,
-    StackProviderBinding, StackResolutionTier, StackRestorePoint, StackRestorePointRefusal,
-    StackRestorePointStatus, StackStepAction, StackStepState, StackSubmissionAction,
-    StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionReceipt,
-    StackSubmissionRejection, StackSubmissionRemoteTip, StackSyntheticAnchorVerdict,
+    StackResolutionTier, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
+    StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionOutcome,
+    StackSubmissionPreview, StackSubmissionReceipt, StackSubmissionRejection,
+    StackSubmissionRemoteTip, StackSyntheticAnchorVerdict,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
@@ -146,7 +146,6 @@ pub enum StackPlan {
     Checkout(String),
     CheckoutRemote { remote_name: String, branch_name: String },
     AdoptTip(Stack),
-    OpenPullRequest(StackProviderBinding),
 }
 
 impl StackPlan {
@@ -186,7 +185,6 @@ impl StackPlan {
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
             Self::Checkout(_) | Self::CheckoutRemote { .. } => copy::JOB_CHECKING_OUT_STACK_BRANCH,
             Self::AdoptTip(_) => copy::JOB_ADOPTING_TIP,
-            Self::OpenPullRequest(_) => copy::JOB_OPENING_STACK_PR,
         }
     }
 
@@ -212,7 +210,6 @@ impl StackPlan {
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
             Self::Checkout(_) | Self::CheckoutRemote { .. } => copy::STACK_CHECKOUT_FAILED,
             Self::AdoptTip(_) => copy::STACK_ADOPT_TIP_FAILED,
-            Self::OpenPullRequest(_) => copy::STACK_OPEN_PR_FAILED,
         }
     }
 }
@@ -226,7 +223,6 @@ pub enum StackOutcome {
     CheckoutsRefreshed(usize),
     Imported(Box<StackImportOutcome>),
     UpstreamChecked(Box<StackUpstreamMergeCheck>),
-    PullRequestUrl(String),
     ConflictAgentStarted(AgentRunId),
     ConflictAgentSettled,
     Done,
@@ -3123,9 +3119,13 @@ impl StackModel {
         Ok(StackPlan::AdoptTip(stack))
     }
 
-    pub fn pull_request_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
-        let binding = self.node(index)?.provider_binding.clone();
-        binding.map(StackPlan::OpenPullRequest).ok_or(StackRefusal::NoPullRequest)
+    pub fn pull_request_number(&self, index: usize) -> Result<u64, StackRefusal> {
+        let binding = self.node(index)?.provider_binding.as_ref();
+        binding.map(|binding| binding.change_request_number).ok_or(StackRefusal::NoPullRequest)
+    }
+
+    pub fn focused_pull_request_number(&self, rows: &[PullRequestRowView]) -> Option<u64> {
+        self.focused_pull_request(rows).map(|row| row.number)
     }
 
     pub fn selection_for(&self, index: usize) -> Result<String, StackRefusal> {

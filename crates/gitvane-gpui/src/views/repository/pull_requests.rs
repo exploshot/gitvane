@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_errors::Error;
@@ -40,6 +40,7 @@ use crate::organisms::{
 };
 use crate::pull_requests::now_seconds;
 use crate::pull_requests::{OfflineSet, ProviderRequestMode};
+use crate::shortcuts::{PULL_REQUESTS_LIST_CONTEXT, PullRequestApprove};
 use crate::theme;
 use crate::views::{
     pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
@@ -979,7 +980,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_outbox(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_outbox(&mut self, cx: &mut Context<Self>) {
         let model = &self.repository_pull_requests;
         let Some(row) = model.selected_row().filter(|row| {
             model.offline().get(&row.number).is_some_and(|mark| mark.has_conflicts())
@@ -1071,7 +1072,7 @@ impl RepositoryView {
         );
     }
 
-    fn load_ci_insights(
+    pub(super) fn load_ci_insights(
         &mut self,
         repository: ProviderRepository,
         number: u64,
@@ -1151,6 +1152,13 @@ impl RepositoryView {
             &handler,
         )
         .track_focus(&self.pull_requests_focus)
+        .key_context(PULL_REQUESTS_LIST_CONTEXT)
+        .on_action(cx.listener(|this, _: &PullRequestApprove, _, cx| {
+            this.pull_request_bar_action(
+                PullRequestBarAction::OpenVerdict(ReviewVerdict::Approve),
+                cx,
+            )
+        }))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -1222,7 +1230,7 @@ impl RepositoryView {
                     let posted = view.repository_pull_requests.bar_mut().finish(delivered);
                     view.refresh_merge_options(true, cx);
                     if delivered {
-                        view.load_repository_pull_requests(true, cx);
+                        view.reload_repository_pull_requests(cx);
                     }
                     if posted {
                         view.reload_conversation(cx);
@@ -1238,6 +1246,13 @@ impl RepositoryView {
     }
 
     pub(super) fn pull_request_detail_surface(&self, cx: &mut Context<Self>) -> Div {
+        pull_request_detail_pane(
+            self.pull_request_detail.width(),
+            self.pull_request_detail_body(cx),
+        )
+    }
+
+    pub(super) fn pull_request_detail_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity();
         let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
             Rc::new(move |operation, cx| {
@@ -1246,7 +1261,7 @@ impl RepositoryView {
         let model = &self.repository_pull_requests;
         let preview = model.preview_panel();
         let comparison = model.comparison_view();
-        let body = match model.selected_row() {
+        match model.selected_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
                     row,
@@ -1264,8 +1279,7 @@ impl RepositoryView {
                 &self.pull_requests_handler(cx),
             ),
             None => pull_request_detail_empty(),
-        };
-        pull_request_detail_pane(self.pull_request_detail.width(), body)
+        }
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {

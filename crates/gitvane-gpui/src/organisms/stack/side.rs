@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div};
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, px};
 use gpui_component::scroll::Scrollable;
 
 use super::StackHandler;
@@ -19,14 +19,12 @@ use crate::element_ids::{
     stack_restore_branches_action_id, stack_restore_branches_id, stack_restore_id,
     stack_step_action_id, stack_step_id,
 };
-use crate::model::{
-    PullRequestRowView, StackAction, StackInspector, StackRestoreRow, StackSections,
-};
-use crate::molecules::{empty_state, inspector_field_row, pull_request_summary};
+use crate::model::{StackAction, StackInspector, StackRestoreRow, StackSections};
+use crate::molecules::{empty_state, inspector_field_row};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-fn inspector_header(inspector: &StackInspector, pull_request: Option<&PullRequestRowView>) -> Div {
+fn inspector_header(inspector: &StackInspector, pull_request: Option<AnyElement>) -> Div {
     v_flex()
         .gap_1()
         .child(
@@ -47,7 +45,7 @@ fn inspector_header(inspector: &StackInspector, pull_request: Option<&PullReques
                 })),
         )
         .child(match pull_request {
-            Some(row) => pull_request_summary(row),
+            Some(detail) => div().h(px(theme::STACK_PULL_REQUEST_DETAIL_HEIGHT_PX)).child(detail),
             None => div().child(muted_text(inspector.pull_request.clone())),
         })
 }
@@ -94,7 +92,7 @@ fn inspector_actions(inspector: &StackInspector, on_action: &StackHandler) -> Di
 
 fn branch_details(
     inspector: &StackInspector,
-    pull_request: Option<&PullRequestRowView>,
+    pull_request: Option<AnyElement>,
     on_action: &StackHandler,
 ) -> Div {
     div()
@@ -191,7 +189,7 @@ fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
 
 pub fn side_body(
     sections: &StackSections,
-    pull_request: Option<&PullRequestRowView>,
+    pull_request: Option<AnyElement>,
     on_action: &StackHandler,
 ) -> Scrollable<Div> {
     scroll_column(STACK_SIDE_COLUMN_ID)

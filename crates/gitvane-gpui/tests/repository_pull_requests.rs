@@ -1065,3 +1065,91 @@ fn refused_searches_show_no_rows_and_carry_a_typed_error() {
     assert!(model.filter().parsed.refusal().is_none());
     assert_eq!(visible_numbers(&model).len(), EXPECTED_ROWS);
 }
+
+#[test]
+fn approving_reloads_in_place_and_keeps_the_selected_pull_request_open() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    assert!(model.select(FIRST_KEY).is_some());
+    let generation = model.begin_reload();
+    model.apply_loaded(generation, &linked(false, false), NOW).expect("reload applies");
+    assert_eq!(model.selected_row().map(|row| row.number), Some(FIRST_KEY));
+    let generation = model.begin_load();
+    model.apply_loaded(generation, &linked(false, false), NOW).expect("load applies");
+    assert!(model.selected_row().is_none());
+}
+
+#[test]
+fn a_stack_layer_with_an_open_pull_request_resolves_it_and_opens_it_in_app() {
+    use gitvane_core::remote_stacks::RemoteStackReadout;
+    use gitvane_core::stack_panel::StackPanelData;
+    use gitvane_gpui::model::StackModel;
+    use shared_types::provider::{ProviderKind, ProviderRequestState};
+    use shared_types::{
+        STACK_SCHEMA_VERSION, Stack, StackDiscoveryState, StackId, StackListing, StackNode,
+        StackProvenance, StackProviderBinding,
+    };
+
+    let binding = StackProviderBinding {
+        provider: ProviderKind::GitHub,
+        account_id: "account".to_owned(),
+        remote_repository_id: "repo".to_owned(),
+        source_repository_id: None,
+        change_request_number: FIRST_KEY,
+        last_seen_head_oid: "head".to_owned(),
+        target_branch: BRANCH.to_owned(),
+        state: ProviderRequestState::Open,
+    };
+    let stack = Stack {
+        id: StackId::new("stack".to_owned()),
+        repository_identity: String::new(),
+        trunk_branch: BRANCH.to_owned(),
+        display_name: None,
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![
+            StackNode {
+                branch_name: "layer".to_owned(),
+                tip_oid: "tip".to_owned(),
+                provider_binding: Some(binding),
+            },
+            StackNode {
+                branch_name: "bare".to_owned(),
+                tip_oid: "tip".to_owned(),
+                provider_binding: None,
+            },
+        ],
+        edges: Vec::new(),
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+    };
+    let mut stacks = StackModel::default();
+    stacks.set_data(
+        StackPanelData {
+            listing: StackListing {
+                stacks: Vec::new(),
+                candidates: Vec::new(),
+                rejected: Vec::new(),
+                discovery_state: StackDiscoveryState::Available,
+            },
+            operations: Vec::new(),
+            recoverable_operations: Vec::new(),
+            latest_operation: None,
+            selected: Some(stack),
+            summaries: Vec::new(),
+            reconciliations: Vec::new(),
+            restore_points: Vec::new(),
+            remote: RemoteStackReadout::default(),
+        },
+        0,
+    );
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body expected");
+    };
+    assert_eq!(view.rows.len(), EXPECTED_ROWS);
+    assert_eq!(stacks.focused_pull_request_number(&view.rows), Some(FIRST_KEY));
+    assert_eq!(stacks.pull_request_number(0), Ok(FIRST_KEY));
+    assert!(stacks.pull_request_number(1).is_err());
+}

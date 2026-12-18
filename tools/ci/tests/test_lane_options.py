@@ -130,7 +130,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn('withinFastBudget(gate())', source)
         self.assertIn("FAST_GATE_BUDGET_MINUTES = 15", source)
 
-    def test_the_build_step_is_one_invocation_for_every_gated_package(self):
+    def test_the_build_step_is_one_runner_call_for_every_gated_package(self):
         source = INDEX_PATH.read_text()
         start = source.index('private laneGateBuild(')
         body = source[start:source.index('private laneGateRun(', start)]

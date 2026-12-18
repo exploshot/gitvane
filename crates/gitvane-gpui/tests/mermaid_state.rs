@@ -1,4 +1,7 @@
-use gitvane_gpui::model::{Flowchart, MermaidError, parse_state_diagram};
+use gitvane_gpui::model::{
+    DiagramLayout, Flowchart, MermaidError, SequenceDiagram, class_layout, gantt_layout,
+    parse_state_diagram, pie_layout,
+};
 
 #[test]
 fn state_diagram_parses_transitions_and_rejects_composites() {
@@ -41,4 +44,66 @@ fn flowchart_supports_text_edges_and_chains() {
 fn flowchart_ignores_styling_and_flattens_subgraphs() {
     let source = "flowchart LR\n subgraph Group\n  A --> B\n end\n style A fill:#f9f\n classDef c fill:#fff\n class A,B c";
     assert_eq!(counts(Flowchart::parse(source)), Some((2, 1)));
+}
+
+fn sequence(source: &str) -> Result<DiagramLayout, MermaidError> {
+    SequenceDiagram::parse(source)?.layout()
+}
+
+#[test]
+fn sequence_frames_and_activations_draw_bars_and_borders() {
+    let source = "sequenceDiagram\n A->>+B: hi\n loop every\n B-->>-A: ok\n end";
+    let layout = sequence(source);
+    assert_eq!(layout.as_ref().map(|layout| layout.nodes.len()), Ok(5));
+    let plain = sequence("sequenceDiagram\n A->>B: hi\n B-->>A: ok");
+    let drawn = |layout: Result<DiagramLayout, MermaidError>| layout.map(|l| l.strokes.len());
+    assert!(drawn(layout) > drawn(plain));
+    let alt = sequence("sequenceDiagram\n alt a\n A->>B: m\n else b\n B->>A: n\n end");
+    assert_eq!(alt.map(|layout| layout.labels.len()), Ok(4));
+}
+
+#[test]
+fn sequence_rejects_unbalanced_blocks_and_stray_branches() {
+    for source in [
+        "sequenceDiagram\n loop x\n A->>B: m",
+        "sequenceDiagram\n loop x\n A->>B: m\n else y\n end",
+        "sequenceDiagram\n A->>B: m\n deactivate A",
+        "sequenceDiagram\n par x\n A->>B: m\n end",
+    ] {
+        assert!(sequence(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn class_diagram_draws_members_and_relations() {
+    let source =
+        "classDiagram\n class Animal {\n +int age\n }\n Animal <|-- Duck : is a\n Animal : +eat()";
+    let layout = class_layout(source);
+    assert_eq!(layout.as_ref().map(|layout| layout.nodes.len()), Ok(3));
+    assert_eq!(layout.as_ref().map(|layout| layout.labels.len()), Ok(3));
+    assert_eq!(layout.map(|layout| layout.arrows.len()), Ok(1));
+    assert_eq!(class_layout("classDiagram\n A ~~ B").err(), Some(MermaidError::Unsupported));
+}
+
+#[test]
+fn pie_scales_slices_and_rejects_bad_values() {
+    let layout = pie_layout("pie showData title Pets\n \"Dogs\" : 3\n \"Cats\" : 1");
+    assert_eq!(layout.as_ref().map(|layout| layout.nodes.len()), Ok(2));
+    assert_eq!(layout.as_ref().map(|layout| layout.labels.len()), Ok(3));
+    let widths =
+        layout.map(|layout| layout.nodes.iter().map(|node| node.size.0).collect::<Vec<_>>());
+    assert!(widths.is_ok_and(|widths| widths[0] > widths[1] * 2.0));
+    assert_eq!(pie_layout("pie\n \"a\" : -1").err(), Some(MermaidError::Malformed));
+}
+
+#[test]
+fn gantt_places_dependent_tasks_after_their_predecessor() {
+    let source = "gantt\n dateFormat YYYY-MM-DD\n section A\n T1 :done, a1, 2024-01-01, 3d\n T2 :after a1, 2d";
+    let layout = gantt_layout(source);
+    assert_eq!(layout.as_ref().map(|layout| layout.nodes.len()), Ok(2));
+    assert_eq!(layout.as_ref().map(|layout| layout.labels.len()), Ok(3));
+    let starts = layout
+        .map(|layout| layout.nodes.iter().map(|n| n.center.0 - n.size.0 / 2.0).collect::<Vec<_>>());
+    assert!(starts.is_ok_and(|starts| starts[1] > starts[0]));
+    assert_eq!(gantt_layout("gantt\n dateFormat DD-MM").err(), Some(MermaidError::Unsupported));
 }

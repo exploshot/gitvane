@@ -188,6 +188,21 @@ pub const DIAGRAM_NOTICE_SEPARATOR: &str = " - ";
 pub fn diagram_too_large_notice(bytes: usize, cap: usize) -> String {
     format!("This diagram source is {bytes} bytes, above the {cap} byte limit; showing its source")
 }
+pub fn diagram_frame_label(keyword: &str, label: &str) -> String {
+    match label.is_empty() {
+        true => keyword.to_owned(),
+        false => format!("{keyword} [{label}]"),
+    }
+}
+pub fn diagram_pie_slice(label: &str, value: f32, percent: f32, show_data: bool) -> String {
+    match show_data {
+        true => format!("{label}: {value} ({percent:.1}%)"),
+        false => format!("{label}: {percent:.1}%"),
+    }
+}
+pub fn diagram_branch_label(label: &str) -> String {
+    format!("[{label}]")
+}
 pub const DIAGRAM_STATE_START: &str = "start";
 pub const DIAGRAM_STATE_END: &str = "end";
 pub const REVIEW_SUGGESTION_REMOVES_LINES: &str = "Removes the selected lines";

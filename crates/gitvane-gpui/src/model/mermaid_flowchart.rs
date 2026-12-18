@@ -68,7 +68,7 @@ pub struct Flowchart {
 }
 
 const KEYWORDS: [&str; 2] = ["graph", "flowchart"];
-pub(super) const COMMENT_PREFIX: &str = "%%";
+const COMMENT_PREFIX: &str = "%%";
 const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 6] = [
     ("((", "))", DiagramShape::Rounded),
     ("([", "])", DiagramShape::Rounded),
@@ -88,6 +88,13 @@ const SUBGRAPH_KEYWORD: &str = "subgraph";
 const SUBGRAPH_END: &str = "end";
 const OPEN_LINK_MIN: usize = 3;
 pub(super) const QUOTE: char = '"';
+
+pub(super) fn content_lines(source: &str) -> impl Iterator<Item = &str> {
+    source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with(COMMENT_PREFIX))
+}
 
 pub(super) fn is_id_char(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
@@ -244,10 +251,7 @@ impl Flowchart {
     }
 
     pub fn parse(source: &str) -> Result<Self, MermaidError> {
-        let mut lines = source
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with(COMMENT_PREFIX));
+        let mut lines = content_lines(source);
         let header = lines.next().ok_or(MermaidError::WrongKind)?;
         let mut words = header.trim_end_matches(';').split_whitespace();
         if !words.next().is_some_and(|word| KEYWORDS.contains(&word)) {

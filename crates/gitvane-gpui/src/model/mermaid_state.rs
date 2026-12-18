@@ -1,7 +1,6 @@
 use crate::copy;
 use crate::model::mermaid_flowchart::{
-    COMMENT_PREFIX, DiagramShape, Direction, Flowchart, MermaidError, QUOTE, is_id_char,
-    split_while,
+    DiagramShape, Direction, Flowchart, MermaidError, QUOTE, content_lines, is_id_char, split_while,
 };
 
 const HEADERS: [&str; 2] = ["stateDiagram", "stateDiagram-v2"];
@@ -107,10 +106,7 @@ fn statement(
 }
 
 pub fn parse_state_diagram(source: &str) -> Result<Flowchart, MermaidError> {
-    let mut lines = source
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with(COMMENT_PREFIX));
+    let mut lines = content_lines(source);
     if !lines.next().is_some_and(|header| HEADERS.contains(&header)) {
         return Err(MermaidError::WrongKind);
     }

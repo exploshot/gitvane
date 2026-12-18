@@ -1742,7 +1742,11 @@ impl AppShell {
             |this, outcome, cx| {
                 this.first_run = match outcome {
                     Ok(accounts) if accounts.is_empty() => FirstRun::AwaitingRecents,
-                    Ok(_) | Err(_) => FirstRun::Done,
+                    Ok(_) => FirstRun::Done,
+                    Err(error) => {
+                        this.report(copy::ACCOUNTS_LOAD_FAILED, error, cx);
+                        FirstRun::Done
+                    }
                 };
                 this.settle_first_run(cx);
             },

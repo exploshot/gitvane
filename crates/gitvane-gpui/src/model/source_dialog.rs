@@ -582,10 +582,12 @@ impl SourceForm {
             }
             SourceField::Name => self.name_touched = !text.trim().is_empty(),
             SourceField::Url if !self.name_touched => {
-                self.texts[SourceField::Name as usize] = match clone_directory_name(&text) {
-                    Some(name) => name,
-                    None => String::new(),
-                };
+                let derived = clone_directory_name(&text);
+                let name = &mut self.texts[SourceField::Name as usize];
+                name.clear();
+                if let Some(derived) = derived {
+                    *name = derived;
+                }
             }
             _ => {}
         }

@@ -18,7 +18,7 @@ use crate::element_ids::{
 use crate::model::{
     HeadChip, ManagementAction, ManagementTab, RefEntry, RefRowKind, RefRowView, RefSection,
     RefSectionKind, SectionStates, SidebarRow, SidebarTarget, SplitLayout, StashDropStep,
-    StashRowAction, remote_name_row_id, sidebar_rows, stash_index, sticky_section,
+    StashRowAction, remote_name_row_id, stash_index, sticky_section,
 };
 use crate::molecules::{
     BranchDropWiring, ContextRequest, STASH_ROW_GROUP, SectionAction, SectionArrange, SectionMenu,
@@ -152,15 +152,18 @@ fn entry_row(
 
 fn sidebar_row(row: &SidebarRow, frame: &SidebarFrame, actions: &SidebarActions) -> AnyElement {
     match row {
-        SidebarRow::Header { index, section } => header(
-            SIDEBAR_SECTION_PREFIX,
-            *index,
-            section,
-            section.expanded(frame.section_states),
-            frame,
-            actions,
-        )
-        .into_any_element(),
+        SidebarRow::Header { index } => {
+            let section = &frame.sections[*index];
+            header(
+                SIDEBAR_SECTION_PREFIX,
+                *index,
+                section,
+                section.expanded(frame.section_states),
+                frame,
+                actions,
+            )
+            .into_any_element()
+        }
         SidebarRow::Heading { kind, label } => {
             heading_row(*kind, label, frame.can_fetch, actions).into_any_element()
         }
@@ -252,17 +255,14 @@ fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, 
     }
 }
 
-fn sticky_header(
-    rows: &[SidebarRow],
-    frame: &SidebarFrame,
-    actions: &SidebarActions,
-) -> Option<Div> {
+fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> {
     let scrolled = f32::from(frame.scroll.offset().y);
-    let headers = rows
+    let headers = frame
+        .rows
         .iter()
         .enumerate()
         .filter_map(|(position, row)| match row {
-            SidebarRow::Header { index, section } => Some((position, *index, *section)),
+            SidebarRow::Header { index } => Some((position, *index, &frame.sections[*index])),
             SidebarRow::Heading { .. } | SidebarRow::Entry { .. } => None,
         })
         .collect::<Vec<_>>();
@@ -316,6 +316,7 @@ pub struct SidebarFrame<'a> {
     pub path: Option<&'a str>,
     pub chip: Option<&'a HeadChip>,
     pub sections: &'a [RefSection],
+    pub rows: &'a [SidebarRow],
     pub selected: Option<&'a str>,
     pub layout: &'a SplitLayout,
     pub scroll: &'a ScrollHandle,
@@ -351,7 +352,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
     if collapsed {
         return shell.child(rail(frame, actions));
     }
-    let rows = sidebar_rows(frame.sections, frame.section_states, frame.collapsed_folders);
+    let rows = frame.rows;
     let window = scrolled_rows(frame.scroll, rows.len(), theme::ROW_H_PX);
     let body = if frame.sections.is_empty() {
         empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
@@ -389,7 +390,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
                 )
                 .pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)),
             )
-            .children(sticky_header(&rows, frame, actions))
+            .children(sticky_header(frame, actions))
             .into_any_element()
     };
     shell

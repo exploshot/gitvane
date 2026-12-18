@@ -13,7 +13,7 @@ use crate::element_ids::SPLIT_HANDLE_ID;
 use crate::jobs::track;
 use crate::model::{
     Listing, ManagementAction, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide,
-    StashDropStep,
+    StashDropStep, sidebar_rows,
 };
 use crate::molecules::BranchDropWiring;
 use crate::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
@@ -96,6 +96,7 @@ impl RepositoryView {
             toggle_section: Self::bind(&entity, Self::toggle_section),
         };
         let sections: Vec<_> = self.host.section().into_iter().collect();
+        let rows = sidebar_rows(&sections, &self.section_states, &self.collapsed_folders);
         let sidebar = repository_sidebar(
             div(),
             &SidebarFrame {
@@ -103,6 +104,7 @@ impl RepositoryView {
                 path: None,
                 chip: None,
                 sections: &sections,
+                rows: &rows,
                 selected: self.selected.as_deref(),
                 layout: &self.sidebar,
                 scroll: &self.sidebar_scroll,

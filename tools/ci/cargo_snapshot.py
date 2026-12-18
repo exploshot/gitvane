@@ -46,6 +46,15 @@ STRUCTURAL_HELPER_PACKAGE = 'git-engine'
 STRUCTURAL_HELPER_BINARY = 'gitvane-structural-helper'
 NO_RUN_FLAG = '--no-run'
 UNIT_SET_DIGEST_LENGTH = 12
+DEPENDENCY_ARTIFACT_DIRECTORY = ('debug', 'deps')
+DEPENDENCY_ARTIFACT_SUFFIXES = ('.rlib', '.rmeta', '.so', '.dylib')
+
+
+def dependency_artifact_count(target):
+    directory = target.joinpath(*DEPENDENCY_ARTIFACT_DIRECTORY)
+    if not directory.is_dir():
+        return 0
+    return sum(1 for entry in os.scandir(directory) if entry.name.endswith(DEPENDENCY_ARTIFACT_SUFFIXES))
 
 
 def atomic_write_json(path, data):
@@ -570,7 +579,8 @@ def compile_snapshot(arguments):
         else:
             recorded_marker = {}
 
-        trace('cache_state', marker_present=raw_marker is not None, journal_present=raw_journal is not None)
+        trace('cache_state', marker_present=raw_marker is not None, journal_present=raw_journal is not None,
+              dependency_artifacts=dependency_artifact_count(target))
         if journal_data is not None:
             last_success = dict(journal_data['last_success'])
             attempted_packages = dict(journal_data['attempted_packages'])

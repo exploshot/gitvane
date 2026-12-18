@@ -707,8 +707,21 @@ pub fn repository_link_discovery(
     let repo_path = repo_path
         .to_str()
         .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?;
-    let remotes = git_engine::list_remotes(repo_path)?;
+    let remotes = with_configured_urls(
+        git_engine::list_remotes(repo_path)?,
+        git_engine::list_configured_remotes(repo_path)?,
+    );
     repository_link_discovery_from_remotes(canonical_git_dir, &remotes)
+}
+
+fn with_configured_urls(
+    mut effective: Vec<git_engine::RemoteEntry>,
+    configured: Vec<git_engine::RemoteEntry>,
+) -> Vec<git_engine::RemoteEntry> {
+    let rewritten: Vec<git_engine::RemoteEntry> =
+        configured.into_iter().filter(|entry| !effective.contains(entry)).collect();
+    effective.extend(rewritten);
+    effective
 }
 
 fn repository_link_discovery_from_remotes(
@@ -760,7 +773,10 @@ pub fn discover_admitted_repository_link(
                     reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_string(),
                 });
             }
-            let remotes = git_engine::list_remotes_pinned(directory)?;
+            let remotes = with_configured_urls(
+                git_engine::list_remotes_pinned(directory)?,
+                git_engine::list_configured_remotes_pinned(directory)?,
+            );
             repository_link_discovery_from_remotes(admission.common(), &remotes)
         })
         .map_err(|error| match error {

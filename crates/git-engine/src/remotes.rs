@@ -505,23 +505,55 @@ fn requested_credential(
 }
 
 pub fn list_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
+    list_remotes_viewed(repo_path, RemoteUrlView::Effective)
+}
+
+pub fn list_configured_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
+    list_remotes_viewed(repo_path, RemoteUrlView::Configured)
+}
+
+fn list_remotes_viewed(repo_path: &str, view: RemoteUrlView) -> Result<Vec<RemoteEntry>, Error> {
     let repo = open_repository(repo_path)?;
     let config = repo.config().map_err(|error| git_err(OP_REMOTES, error))?;
-    remotes_in_config(&config)
+    remotes_in_config(&config, view)
 }
 
 pub fn list_remotes_pinned(directory: &std::fs::File) -> Result<Vec<RemoteEntry>, Error> {
+    list_remotes_pinned_viewed(directory, RemoteUrlView::Effective)
+}
+
+pub fn list_configured_remotes_pinned(
+    directory: &std::fs::File,
+) -> Result<Vec<RemoteEntry>, Error> {
+    list_remotes_pinned_viewed(directory, RemoteUrlView::Configured)
+}
+
+fn list_remotes_pinned_viewed(
+    directory: &std::fs::File,
+    view: RemoteUrlView,
+) -> Result<Vec<RemoteEntry>, Error> {
     #[cfg(target_os = "macos")]
-    return crate::repository::with_pinned_repository_config(directory, remotes_in_config);
+    return crate::repository::with_pinned_repository_config(directory, |config| {
+        remotes_in_config(config, view)
+    });
     #[cfg(not(target_os = "macos"))]
     {
         let repo = crate::repository::open_pinned_repository(directory)?;
         let config = repo.config().map_err(|error| git_err(OP_REMOTES, error))?;
-        remotes_in_config(&config)
+        remotes_in_config(&config, view)
     }
 }
 
-fn remotes_in_config(config: &git2::Config) -> Result<Vec<RemoteEntry>, Error> {
+#[derive(Clone, Copy)]
+enum RemoteUrlView {
+    Effective,
+    Configured,
+}
+
+fn remotes_in_config(
+    config: &git2::Config,
+    view: RemoteUrlView,
+) -> Result<Vec<RemoteEntry>, Error> {
     let mut names = BTreeSet::new();
     let mut rewrites = Vec::new();
     let mut entries = config.entries(None).map_err(|error| git_err(OP_REMOTES, error))?;
@@ -558,7 +590,10 @@ fn remotes_in_config(config: &git2::Config) -> Result<Vec<RemoteEntry>, Error> {
             Err(error) if error.code() == ErrorCode::NotFound => String::new(),
             Err(error) => return Err(git_err(OP_FIND_REMOTE, error)),
         };
-        let url = if url.is_empty() { url } else { rewrite_remote_url(&rewrites, &url) };
+        let url = match view {
+            RemoteUrlView::Effective if !url.is_empty() => rewrite_remote_url(&rewrites, &url),
+            _ => url,
+        };
         remotes.push(RemoteEntry { name, sanitized_url: url_without_userinfo(&url) });
     }
     Ok(remotes)

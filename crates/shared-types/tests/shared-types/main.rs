@@ -24,6 +24,8 @@ mod daemon_artifact;
 mod daemon_bootstrap;
 #[path = "../daemon_probe.rs"]
 mod daemon_probe;
+#[path = "../dependency_actions.rs"]
+mod dependency_actions;
 #[path = "../dependency_insights.rs"]
 mod dependency_insights;
 #[path = "../diff_layout_settings.rs"]

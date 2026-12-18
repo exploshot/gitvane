@@ -58,6 +58,8 @@ mod dashboard_session;
 mod database_compatibility;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
+#[path = "../dependency_bump_apply.rs"]
+mod dependency_bump_apply;
 #[path = "../dependency_missing_path.rs"]
 mod dependency_missing_path;
 #[path = "../diff_stats_cache.rs"]

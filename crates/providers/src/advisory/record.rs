@@ -459,8 +459,6 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
     };
     let mut limits = Vec::new();
     let mut events = Vec::new();
-    let mut has_fixed = false;
-    let mut has_last_affected = false;
     for mut event in range.events {
         if let Some(limit) = &mut event.limit {
             if limit.as_str() != OSV_UNBOUNDED_LIMIT {
@@ -470,8 +468,6 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
             limits.push(event.limit);
             continue;
         }
-        has_fixed |= event.fixed.is_some();
-        has_last_affected |= event.last_affected.is_some();
         let all_versions = event.introduced.as_deref() == Some(OSV_ALL_VERSIONS);
         let raw = event
             .introduced
@@ -488,9 +484,6 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
             Some(version)
         };
         events.push((version, event));
-    }
-    if has_fixed && has_last_affected {
-        return Err(invalid(name, INVALID_RANGE_EVENTS));
     }
     if limits.is_empty() {
         limits.push(None);

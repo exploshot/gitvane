@@ -1446,6 +1446,7 @@ pub enum DependencyLineView {
 pub enum DependencyInventoryBody {
     #[default]
     Loading,
+    Blank,
     Unavailable(&'static str),
     NoManifests,
     NoMatches,
@@ -2482,9 +2483,7 @@ impl DependencyInsightsModel {
         }
         match &state.load {
             InventoryLoad::Idle => view.body = DependencyInventoryBody::NoManifests,
-            InventoryLoad::Failed => {
-                view.body = DependencyInventoryBody::Unavailable(copy::DEPENDENCY_INVENTORY_FAILED)
-            }
+            InventoryLoad::Failed => view.body = DependencyInventoryBody::Blank,
             InventoryLoad::Loading => {}
             InventoryLoad::Unavailable(reason) => {
                 view.body = DependencyInventoryBody::Unavailable(unavailable_line(*reason))
@@ -2565,9 +2564,7 @@ impl DependencyInsightsModel {
         view.body = match &state.compare_load {
             _ if base == self.head_ref() => DependencyInventoryBody::SameRef,
             CompareLoad::Loading => DependencyInventoryBody::Loading,
-            CompareLoad::Idle => {
-                DependencyInventoryBody::Unavailable(copy::DEPENDENCY_COMPARE_FAILED)
-            }
+            CompareLoad::Idle => DependencyInventoryBody::Blank,
             CompareLoad::Unavailable(reason) => {
                 DependencyInventoryBody::Unavailable(unavailable_line(*reason))
             }

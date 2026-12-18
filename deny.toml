@@ -96,6 +96,7 @@ name = "mergiraf"
 [[bans.deny]]
 name = "git2"
 wrappers = [
+  "agent-mcp",
   "git-engine",
   "gitvane-core",
   "review-analysis",

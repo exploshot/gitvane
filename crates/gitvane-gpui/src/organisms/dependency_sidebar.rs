@@ -80,11 +80,13 @@ fn data_row(
 }
 
 fn manifests_status(view: &DependencyInventoryView) -> AnyElement {
-    if matches!(view.body, DependencyInventoryBody::Loading) {
-        icon_sized(IconName::LoaderCircle, IconSize::Chip, theme::palette().text_faint)
-            .into_any_element()
-    } else {
-        muted_text(copy::dependency_data_manifests(view.manifests)).into_any_element()
+    match view.body {
+        DependencyInventoryBody::Loading => {
+            icon_sized(IconName::LoaderCircle, IconSize::Chip, theme::palette().text_faint)
+                .into_any_element()
+        }
+        DependencyInventoryBody::Blank => div().into_any_element(),
+        _ => muted_text(copy::dependency_data_manifests(view.manifests)).into_any_element(),
     }
 }
 

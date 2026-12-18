@@ -66,10 +66,17 @@ pub fn match_pair(
                     now_millis,
                 )?;
                 if !identifiers.is_empty() {
+                    let mut merged: BTreeSet<String> = identifiers.into_iter().collect();
+                    if let Some(DependencyInsightFailureReason::RejectedAdvisoryRecords {
+                        identifiers: matched,
+                    }) = matched_row.failure_reason.take()
+                    {
+                        merged.extend(matched);
+                    }
                     matched_row.status = DependencyInsightStatus::Failed;
                     matched_row.failure_reason =
                         Some(DependencyInsightFailureReason::RejectedAdvisoryRecords {
-                            identifiers,
+                            identifiers: merged.into_iter().collect(),
                         });
                 }
             }
@@ -129,32 +136,19 @@ pub fn match_insight(
     validate_provenance(provenance)?;
     let resolved = input.resolved.as_ref().ok_or_else(|| invalid(INVALID_INPUT))?;
     let version = parse_version(&resolved.version, AdvisoryRangeKind::Semver)?;
+    let mut rejected = BTreeSet::new();
     for record in records {
         validate_finding(record)?;
         if record.withdrawn {
             continue;
         }
-        if record.affected_ranges.is_empty() && record.affected_versions.is_empty() {
-            return Err(invalid(INVALID_RANGE));
-        }
-        let mut affected = false;
-        for exact in &record.affected_versions {
-            let canonical = match input.identity.ecosystem {
-                Ecosystem::Npm => match exact.strip_prefix(NPM_VERSION_PREFIX) {
-                    Some(canonical) => canonical,
-                    None => exact.as_str(),
-                },
-                Ecosystem::CratesIo => exact.as_str(),
-            };
-            affected |= parse_version(canonical, AdvisoryRangeKind::Ecosystem)?
-                .cmp_precedence(&version)
-                .is_eq();
-        }
-        for range in &record.affected_ranges {
-            affected |= range_contains(range, &version)?;
-        }
-        if affected {
-            output.findings.push(record.clone());
+        match record_affects(input.identity.ecosystem, record, &version) {
+            Ok(true) => output.findings.push(record.clone()),
+            Ok(false) => {}
+            Err(Error::DependencyInsights { .. }) => {
+                rejected.insert(record.identifier.primary.clone());
+            }
+            Err(error) => return Err(error),
         }
     }
     output.findings = deduplicate_findings(&output.findings)?;
@@ -163,7 +157,42 @@ pub fn match_insight(
     } else {
         DependencyInsightStatus::Vulnerable
     };
+    if !rejected.is_empty() {
+        output.status = DependencyInsightStatus::Failed;
+        output.failure_reason = Some(DependencyInsightFailureReason::RejectedAdvisoryRecords {
+            identifiers: rejected.into_iter().collect(),
+        });
+    }
     Ok(output)
+}
+
+fn record_affects(
+    ecosystem: Ecosystem,
+    record: &AdvisoryFinding,
+    version: &Version,
+) -> Result<bool> {
+    if record.affected_ranges.is_empty() && record.affected_versions.is_empty() {
+        return Err(invalid(INVALID_RANGE));
+    }
+    for fixed in &record.fixed_versions {
+        parse_version(fixed, AdvisoryRangeKind::Semver)?;
+    }
+    let mut affected = false;
+    for exact in &record.affected_versions {
+        let canonical = match ecosystem {
+            Ecosystem::Npm => match exact.strip_prefix(NPM_VERSION_PREFIX) {
+                Some(canonical) => canonical,
+                None => exact.as_str(),
+            },
+            Ecosystem::CratesIo => exact.as_str(),
+        };
+        affected |=
+            parse_version(canonical, AdvisoryRangeKind::Ecosystem)?.cmp_precedence(version).is_eq();
+    }
+    for range in &record.affected_ranges {
+        affected |= range_contains(range, version)?;
+    }
+    Ok(affected)
 }
 
 fn range_contains(range: &AdvisoryVersionRange, version: &Version) -> Result<bool> {
@@ -182,12 +211,17 @@ fn range_contains(range: &AdvisoryVersionRange, version: &Version) -> Result<boo
         None | Some(OSV_UNBOUNDED_LIMIT) => None,
         Some(value) => Some(parse_version(value, range.kind)?),
     };
-    if let Some(start) = &introduced
-        && (fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
+    if let Some(start) = &introduced {
+        if fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_gt())
             || last.as_ref().is_some_and(|end| start.cmp_precedence(end).is_gt())
-            || limit.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge()))
-    {
-        return Err(invalid(INVALID_RANGE));
+        {
+            return Err(invalid(INVALID_RANGE));
+        }
+        if fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_eq())
+            || limit.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
+        {
+            return Ok(false);
+        }
     }
     Ok(introduced.as_ref().is_none_or(|start| version.cmp_precedence(start).is_ge())
         && fixed.as_ref().is_none_or(|end| version.cmp_precedence(end).is_lt())
@@ -327,9 +361,6 @@ pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
     }
     for version in &finding.affected_versions {
         text(version, MAX_DEPENDENCY_VERSION_BYTES)?;
-    }
-    for version in &finding.fixed_versions {
-        parse_version(version, AdvisoryRangeKind::Semver)?;
     }
     if let AdvisorySeverity::Known { vector, .. } = &finding.severity {
         text(vector, MAX_MATCH_TEXT_BYTES)?;

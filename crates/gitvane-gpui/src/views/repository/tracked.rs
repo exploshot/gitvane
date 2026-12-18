@@ -4,7 +4,7 @@ use shared_errors::Result;
 use super::RepositoryView;
 use super::operations::push_note;
 use crate::copy;
-use crate::jobs::{JobOutcome, discard, is_cancelled, mark_started, settle, tracked_view};
+use crate::jobs::{JobOutcome, discard, is_cancelled, run_started, settle, tracked_view};
 use crate::runtime::ReadStart;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,21 +43,12 @@ impl RepositoryView {
         self.cancel_flight(kind, cx);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        let started = work.read_start();
-        let id = jobs.update(cx, |jobs, cx| match started {
+        let id = jobs.update(cx, |jobs, cx| match work.read_start() {
             Some(_) => jobs.enqueue(label, cx),
             None => jobs.start(label, cx),
         });
         let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let marker = started.map(|started| {
-                let (jobs, messages) = (jobs.clone(), messages.clone());
-                cx.spawn(async move |cx| {
-                    started.notified().await;
-                    mark_started(&jobs, &messages, id, cx);
-                })
-            });
-            let outcome = work.await;
-            drop(marker);
+            let outcome = run_started(&jobs, &messages, id, work, cx).await;
             match &outcome {
                 Err(error) if is_cancelled(error) => discard(&jobs, &messages, id, cx),
                 Err(_) => settle(&jobs, &messages, id, JobOutcome::Failed, cx),

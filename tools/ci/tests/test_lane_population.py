@@ -630,7 +630,7 @@ pub(crate) fn conditional() {}
         root = Path(__file__).resolve().parents[3]
         cases = (
             ('shared-errors', 'crates/shared-errors/tests/main.rs', 11),
-            ('providers', 'crates/providers/tests/providers/main.rs', 63),
+            ('providers', 'crates/providers/tests/providers/main.rs', 64),
         )
         for package, main_path, expected_modules in cases:
             main = root / main_path

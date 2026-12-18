@@ -22,12 +22,12 @@ def constant(source, name):
 class ProductionFeatureSet(unittest.TestCase):
     def test_production_clippy_and_build_select_the_same_packages(self):
         source = SOURCE.read_text()
-        clippy = constant(source, 'CLIPPY_PRODUCTION_TARGETS')
+        clippy = re.search(r'const clippyProduction = [^\n]*', source).group(0)
         build = constant(source, 'PRODUCTION_BINARIES_BUILD')
         checks = re.search(r'^const PRODUCTION_CHECKS = (.*)$', source, re.MULTILINE).group(1)
         packages = re.findall(r'\w+_PACKAGE', checks)
         self.assertGreaterEqual(len(packages), 2)
-        self.assertIn('...PRODUCTION_PACKAGES', clippy)
+        self.assertIn('PRODUCTION_CHECKS.reduce(', clippy)
         self.assertNotIn('--workspace', clippy)
         for package in packages:
             self.assertIn(f"'-p', {package}", build)
@@ -38,8 +38,8 @@ class ProductionFeatureSet(unittest.TestCase):
     def test_full_mode_lints_and_builds_the_production_feature_set(self):
         verify = verify_body(SOURCE.read_text())
         clippy = re.search(r'const clippyLinted = [^\n]*', verify).group(0)
-        self.assertEqual(re.findall(r'withExec\(CLIPPY_\w+\)', clippy),
-                         ['withExec(CLIPPY_ALL_TARGETS)', 'withExec(CLIPPY_PRODUCTION_TARGETS)'])
+        self.assertEqual(re.findall(r'withExec\(CLIPPY_\w+\)|clippyProduction\(', clippy),
+                         ['clippyProduction(', 'withExec(CLIPPY_ALL_TARGETS)'])
         lane = workspace_lane(verify)
         self.assertEqual(lane.count('.withExec(PRODUCTION_BINARIES_BUILD)'), 1)
         installs = re.findall(r"\['install', '-D', `\$\{(\w+)\}/debug/", lane)

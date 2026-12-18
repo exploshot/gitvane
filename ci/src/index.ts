@@ -194,9 +194,7 @@ const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
-const PRODUCTION_PACKAGES = PRODUCTION_CHECKS.flat()
-const productionChecks = (container: Container): Container => PRODUCTION_CHECKS.reduce((checked, selection) => checked.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection]), container)
-const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_PACKAGES, '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
+const clippyProduction = (container: Container): Container => PRODUCTION_CHECKS.reduce((linted, selection) => linted.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...selection, '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]), container)
 const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
@@ -872,9 +870,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async clippyBody(source: Directory): Promise<string> {
-    return this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec(CLIPPY_ALL_TARGETS)
-      .withExec(CLIPPY_PRODUCTION_TARGETS)
+    return clippyProduction(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
+      .withExec(CLIPPY_ALL_TARGETS))
       .stdout()
   }
 
@@ -1447,8 +1444,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
       rustTestShards = rust
     }
-    const clippyLinted = (container: Container): Container => container.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS)
-    const clippyLane = (): Promise<string> => (tests ? clippyLinted(rust) : productionChecks(clippyLinted(rust))).stdout()
+    const clippyLinted = (container: Container): Container => clippyProduction(container.withExec(CLIPPY_ALL_TARGETS))
+    const clippyLane = (): Promise<string> => clippyLinted(rust).stdout()
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))

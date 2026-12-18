@@ -5,6 +5,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+import cargo_snapshot
 import cargo_test_targets
 import lane_population
 import lane_targets
@@ -26,6 +27,8 @@ MISSING_MESSAGE = 'package tests: {package} serial budget tests did not pass: {m
 RAN_MESSAGE = 'package tests: {package}/{target} ran {count} tests'
 INNER_CFG = '#![cfg('
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
+CARGO_SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
+ALL_TESTS = '--tests'
 
 
 def test_command(package, targets, flags=()):
@@ -59,8 +62,17 @@ def gated_by_inner_cfg(package, target):
     return target_source(package, target).read_text().lstrip().startswith(INNER_CFG)
 
 
-def build(package, targets):
-    return subprocess.call(test_command(package, targets, [NO_RUN]))
+def build(packages):
+    selection = [argument for package in packages for argument in ('-p', package)]
+    compiled = [[sys.executable, str(CARGO_SNAPSHOT), 'test', '--locked', *selection, NO_RUN, ALL_TESTS],
+                [sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
+                 '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
+                 '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY]]
+    for command in compiled:
+        status = subprocess.call(command)
+        if status:
+            return status
+    return 0
 
 
 def run(package, targets, root_skips=()):
@@ -144,9 +156,9 @@ def passed_counts(output, sections, modules):
 
 if __name__ == '__main__':
     if len(sys.argv) < 3:
-        raise SystemExit('usage: package_test.py [--build] PACKAGE TARGET [TARGET ...] [-- ROOT_SKIP ...]')
+        raise SystemExit('usage: package_test.py --build PACKAGE [PACKAGE ...] | PACKAGE TARGET [TARGET ...] [-- ROOT_SKIP ...]')
     if sys.argv[1] == BUILD_MODE:
-        raise SystemExit(build(sys.argv[2], sys.argv[3:]))
+        raise SystemExit(build(sys.argv[2:]))
     arguments = sys.argv[2:]
     split = arguments.index('--') if '--' in arguments else len(arguments)
     try:

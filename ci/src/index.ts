@@ -4,7 +4,7 @@ import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -194,6 +194,7 @@ const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
 const PRODUCTION_PACKAGES = PRODUCTION_CHECKS.flat()
+const productionChecks = (container: Container): Container => PRODUCTION_CHECKS.reduce((checked, selection) => checked.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection]), container)
 const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_PACKAGES, '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
 const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
@@ -233,8 +234,12 @@ const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const LANE_TEST_TARGET_PATTERN = /^[A-Za-z0-9_]+$/
 const FAST_GATE_BUDGET_MINUTES = 15
 const FAST_GATE_BUDGET_MS = FAST_GATE_BUDGET_MINUTES * 60_000
-const FAST_GATE_BUDGET_EXIT_CODE = 124
-const FAST_GATE_BUDGET_EXCEEDED = `fast gate exceeded the ${FAST_GATE_BUDGET_MINUTES} minute wall clock budget`
+
+class FastGateBudgetExceeded extends Error {
+  constructor() {
+    super(`fast gate exceeded the ${FAST_GATE_BUDGET_MINUTES} minute wall clock budget`)
+  }
+}
 
 interface LaneGate {
   packageName: string
@@ -1363,13 +1368,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
-  private async productionCheck(source: Directory, runId: string, cargoJobs: number): Promise<string> {
-    return PRODUCTION_CHECKS.reduce(
-      (container, selection) => container.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection]),
-      this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId),
-    ).stdout()
-  }
-
   @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneTargets: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File, lanes: string = ''): Promise<string> {
     const timeoutMs = verifyTimeoutMs(verifyMinutes)
@@ -1388,11 +1386,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const gates = entries.map(entry => {
       const [packageName, targets = ''] = entry.split(':')
       const testTargets = targets.split(',').filter(target => target.length > 0)
-      if (testTargets.length === 0) throw new Error('lane gate needs LANE_TESTS')
-      if (!PACKAGE_NAME_PATTERN.test(packageName)) throw new Error('LANE_PACKAGE must be a package name')
+      if (testTargets.length === 0) throw new Error('lane gate needs test targets')
+      if (!PACKAGE_NAME_PATTERN.test(packageName)) throw new Error('lane target package must be a package name')
       for (const target of testTargets) {
-        if (!LANE_TEST_TARGET_PATTERN.test(target)) throw new Error(`LANE_TESTS entry is not a test target: ${target}`)
-        if (ROOT_ONLY_TESTS.some(test => test.package === packageName && test.target === target)) throw new Error(`LANE_TESTS entry needs the root-only runner: ${target}`)
+        if (!LANE_TEST_TARGET_PATTERN.test(target)) throw new Error(`lane target is not a test target: ${target}`)
+        if (ROOT_ONLY_TESTS.some(test => test.package === packageName && test.target === target)) throw new Error(`lane target needs the root-only runner: ${target}`)
       }
       return { packageName, testTargets }
     })
@@ -1402,11 +1400,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async withinFastBudget(gate: Promise<string>): Promise<string> {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const expired = new Promise<never>(() => {
-      timer = setTimeout(() => {
-        console.error(FAST_GATE_BUDGET_EXCEEDED)
-        process.exit(FAST_GATE_BUDGET_EXIT_CODE)
-      }, FAST_GATE_BUDGET_MS)
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new FastGateBudgetExceeded()), FAST_GATE_BUDGET_MS)
     })
     try {
       return await Promise.race([gate, expired])
@@ -1417,7 +1412,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private laneGateBuild(base: Container, gates: LaneGate[]): Container {
     const validated = gates.reduce((container, gate) => container.withExec([...LANE_TARGETS, gate.packageName, ...gate.testTargets]), base)
-    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, gate.packageName, ...gate.testTargets]), this.withStructuralHelper(this.rustTestContainer(validated)))
+    return this.rustTestContainer(validated)
+      .withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, ...gates.map(gate => gate.packageName)])
+      .withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])
   }
 
   private laneGateRun(built: Container, gates: LaneGate[]): Container {
@@ -1427,7 +1424,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = ''): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
     const baseLaneNames = selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)
-    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | 'macosClippy'> = macosSdk === undefined
+    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, 'macosClippy']
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
@@ -1449,7 +1446,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
       rustTestShards = rust
     }
-    const clippyLane = (): Promise<string> => rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS).stdout()
+    const clippyLinted = (container: Container): Container => container.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS)
+    const clippyLane = (): Promise<string> => (tests ? clippyLinted(rust) : productionChecks(clippyLinted(rust))).stdout()
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
@@ -1523,11 +1521,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const macosClippyRunner = macosSdk === undefined
       ? undefined
       : () => this.macosClippy(source, macosSdk, runId, sizing.cargoJobs)
-    const productionCheckRunner = () => this.productionCheck(source, runId, sizing.cargoJobs)
     const laneTasks = laneNames.map(name => ({ name, run: async () => {
       const started = Date.now()
       try {
-        const runner = name === PRODUCTION_CHECK_LANE ? productionCheckRunner : name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
+        const runner = name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
         if (runner === undefined) throw new Error('macOS Clippy requires a macOS SDK')
         const output = await runner()
         return `${laneTiming(name, started)}\n${output}`

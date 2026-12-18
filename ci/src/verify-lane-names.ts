@@ -17,18 +17,15 @@ export const LIGHT_LANE_NAMES: ReadonlySet<string> = new Set<(typeof VERIFY_LANE
 
 export const RUST_LANE = 'rust' satisfies (typeof VERIFY_LANE_NAMES)[number]
 
-export const PRODUCTION_CHECK_LANE = 'productionCheck'
+export const FAST_VERIFY_LANE_NAMES = [RUST_LANE, 'ciTests'] as const
 
-export const FAST_VERIFY_LANE_NAMES = [RUST_LANE, PRODUCTION_CHECK_LANE, 'ciTests'] as const
-
-export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | 'macosClippy'>([
+export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'>([
   'rust',
   'muslClippy',
   'muslDaemonTests',
   'macosClippy',
   'gitCredentialAttributes',
   'licenseAudit',
-  PRODUCTION_CHECK_LANE,
 ])
 
 export function selectLanes<T extends string>(available: ReadonlyArray<T>, spec: string): ReadonlyArray<T> {

@@ -16,10 +16,10 @@ FAST_VERIFY = ['verify', '--source=.', '--tests=false', '--run-id=fixture']
 LANE_ARGUMENTS = ['--lane-targets=store:cache_roles,lib agents:lease']
 REFUSALS = (
     'lane gate runs with --tests=false',
-    'lane gate needs LANE_TESTS',
-    'LANE_PACKAGE must be a package name',
-    'LANE_TESTS entry is not a test target',
-    'LANE_TESTS entry needs the root-only runner',
+    'lane gate needs test targets',
+    'lane target package must be a package name',
+    'lane target is not a test target',
+    'lane target needs the root-only runner',
     'lane gate names a package twice',
 )
 
@@ -113,7 +113,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertRegex(body, r'LANE_TEST_TARGET_PATTERN\.test\(target\)')
         self.assertRegex(body, r'ROOT_ONLY_TESTS\.some\(')
 
-    def test_the_package_test_build_overlaps_clippy_and_the_run_follows_both(self):
+    def test_one_package_test_build_overlaps_clippy_and_the_run_follows_both(self):
         source = INDEX_PATH.read_text()
         verify_body = source[source.index('private async verifyBody('):]
         body = verify_body[verify_body.index('const clippyWithPackageTests'):]
@@ -130,15 +130,34 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn('withinFastBudget(gate())', source)
         self.assertIn("FAST_GATE_BUDGET_MINUTES = 15", source)
 
-    def test_budget_expiry_exits_the_module_instead_of_leaving_engine_work_running(self):
+    def test_the_build_step_is_one_invocation_for_every_gated_package(self):
+        source = INDEX_PATH.read_text()
+        start = source.index('private laneGateBuild(')
+        body = source[start:source.index('private laneGateRun(', start)]
+        self.assertEqual(body.count('PACKAGE_TEST_BUILD'), 1)
+        self.assertIn('...gates.map(gate => gate.packageName)', body)
+        self.assertNotIn('gates.reduce((container, gate) => container.withExec([\'python3\', PACKAGE_TEST_RUNNER', body)
+        self.assertNotIn('withStructuralHelper', body)
+        self.assertIn('STRUCTURAL_HELPER', body)
+
+    def test_the_fast_gate_has_no_separate_production_check_lane(self):
+        source = INDEX_PATH.read_text()
+        self.assertNotIn('PRODUCTION_CHECK_LANE', source)
+        self.assertNotIn('productionCheckRunner', source)
+        verify_body = source[source.index('private async verifyBody('):]
+        clippy = re.search(r'const clippyLane = [^\n]*', verify_body).group(0)
+        self.assertIn('productionChecks(', clippy)
+        checks = re.search(r'const PRODUCTION_CHECKS = (.*)\n', source).group(1)
+        self.assertGreaterEqual(len(re.findall(r"'-p'", checks)), 2)
+
+    def test_budget_expiry_fails_with_a_typed_error_not_a_process_exit(self):
         source = INDEX_PATH.read_text()
         body = source[source.index('private async withinFastBudget'):]
         body = body[:body.index('\n  }\n')]
-        self.assertIn('console.error(FAST_GATE_BUDGET_EXCEEDED)', body)
-        self.assertIn('process.exit(FAST_GATE_BUDGET_EXIT_CODE)', body)
-        self.assertLess(body.index('console.error'), body.index('process.exit'))
-        self.assertNotIn('reject(', body)
-        self.assertRegex(source, r'const FAST_GATE_BUDGET_EXIT_CODE = [1-9]\d*\n')
+        self.assertIn('reject(new FastGateBudgetExceeded())', body)
+        self.assertNotIn('process.exit', source[source.index('class FastGateBudgetExceeded'):])
+        self.assertRegex(source, r'class FastGateBudgetExceeded extends Error')
+        self.assertNotIn('FAST_GATE_BUDGET_EXIT_CODE', source)
 
     def test_makefile_computes_the_targets_and_passes_one_option(self):
         makefile = (ROOT / 'Makefile').read_text()

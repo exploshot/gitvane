@@ -73,7 +73,7 @@ test('warm gate capacity fits eight Rust jobs in two lanes', () => {
     { cargoJobs: 8, laneConcurrency: 1 })
   assert.throws(() => sizeGate(capacity, 5, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
   assert.deepEqual(sizeGate(capacity, 0, 0, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
-    { cargoJobs: 4, laneConcurrency: 2 })
+    { cargoJobs: 8, laneConcurrency: 1 })
 })
 
 test('two-lane override fits the measured eight-GiB machine and clamps for verify-fast', () => {

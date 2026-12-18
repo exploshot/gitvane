@@ -212,5 +212,5 @@ pub fn dependency_inventory_panel(
                         .child(detail),
                 ),
         )
-        .when(view.packages > 0, |panel| panel.child(footer(view)))
+        .child(footer(view))
 }

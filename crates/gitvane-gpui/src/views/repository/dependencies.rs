@@ -257,7 +257,8 @@ impl RepositoryView {
                 self.dependencies_mut(self.shown_slot()).dismiss_detail()
             }
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
-            DependencyAction::SyncCorpus => self.sync_dependency_corpus(cx),
+            DependencyAction::SyncCorpus => self.sync_dependency_corpus(false, cx),
+            DependencyAction::EnableLookups => self.sync_dependency_corpus(true, cx),
             DependencyAction::OpenSettings => cx.emit(RepositoryEvent::OpenDependencySettings),
             DependencyAction::OpenConfig => self.open_dependency_config(cx),
             DependencyAction::CloseConfig => self.dismiss_dependency_config(),
@@ -275,6 +276,9 @@ impl RepositoryView {
             | DependencyAction::ToggleSidebar
             | DependencyAction::ToggleGroupByRisk
             | DependencyAction::ScanManifests
+            | DependencyAction::StepCooldown(..)
+            | DependencyAction::ToggleSecurityBypass
+            | DependencyAction::ToggleCooldownOverrides
             | DependencyAction::SelectRow(_)
             | DependencyAction::SortBy(_)
             | DependencyAction::ToggleGroup(_)
@@ -515,8 +519,12 @@ impl RepositoryView {
         }
     }
 
-    fn sync_dependency_corpus(&mut self, cx: &mut Context<Self>) {
-        let syncing = self.runtime.dependency_sync_corpus();
+    fn sync_dependency_corpus(&mut self, enable_lookups: bool, cx: &mut Context<Self>) {
+        if self.history_deps_mut().syncing() {
+            return;
+        }
+        let syncing = self.runtime.dependency_sync_corpus(enable_lookups);
+        self.history_deps_mut().set_syncing(true);
         self.spawn_tracked(
             copy::JOB_SYNCING_ADVISORY_CORPUS,
             syncing,
@@ -530,6 +538,7 @@ impl RepositoryView {
         outcome: Result<AdvisoryCorpusSyncOutcome>,
         cx: &mut Context<Self>,
     ) {
+        self.history_deps_mut().set_syncing(false);
         match outcome {
             Ok(synced) => {
                 for error in sync_failures(&synced) {

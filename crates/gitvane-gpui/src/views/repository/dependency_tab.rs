@@ -8,7 +8,9 @@ use gpui::{
     MouseDownEvent, Stateful, div, point, px,
 };
 use shared_errors::{Error, Result};
-use shared_types::{DependencyInsight, DependencyInventoryOutcome, PolicyGroup};
+use shared_types::{
+    DependencyCooldown, DependencyInsight, DependencyInventoryOutcome, PolicyGroup,
+};
 
 use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::{scrolled_rows, scrolled_top, viewport_rows};
@@ -399,8 +401,20 @@ impl RepositoryView {
                 (PolicyChange::Remove, copy::DEPENDENCY_POLICY_REMOVE_FAILED),
                 cx,
             ),
+            DependencyAction::StepCooldown(field, delta) => {
+                let cooldown = self.history_deps_mut().stepped_cooldown(field, delta);
+                self.save_dependency_cooldown(cooldown, cx);
+            }
+            DependencyAction::ToggleSecurityBypass => {
+                let cooldown = self.history_deps_mut().toggled_bypass();
+                self.save_dependency_cooldown(cooldown, cx);
+            }
+            DependencyAction::ToggleCooldownOverrides => {
+                self.history_deps_mut().toggle_cooldown_overrides()
+            }
             DependencyAction::Scan
             | DependencyAction::SyncCorpus
+            | DependencyAction::EnableLookups
             | DependencyAction::OpenSettings
             | DependencyAction::OpenConfig
             | DependencyAction::CloseConfig
@@ -435,6 +449,14 @@ impl RepositoryView {
             Ok(group) => self.change_dependency_policy(change(group), cx),
             Err(error) => self.report_operation_error(failure, &error, cx),
         }
+    }
+
+    fn save_dependency_cooldown(&mut self, cooldown: DependencyCooldown, cx: &mut Context<Self>) {
+        if self.history_deps_mut().cooldown_saving() {
+            return;
+        }
+        self.history_deps_mut().set_cooldown_saving(true);
+        self.change_dependency_policy(PolicyChange::Cooldown(cooldown), cx);
     }
 
     fn change_dependency_policy(&mut self, change: PolicyChange, cx: &mut Context<Self>) {
@@ -475,6 +497,7 @@ impl RepositoryView {
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),
             }
+            view.history_deps_mut().set_cooldown_saving(false);
             cx.notify();
         });
     }

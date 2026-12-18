@@ -101,14 +101,16 @@ class ReleaseHeader(unittest.TestCase):
 
         environment = {'DAGGER_BROKER_URL': 'http://broker.example:8480',
                        'DAGGER_BROKER_TOKEN': 'a' * 40, 'DAGGER_REPO': 'org/repo'}
-        with mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as cache, \
+                mock.patch.dict(os.environ, {'XDG_CACHE_HOME': cache}), \
+                mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
                 mock.patch.object(lease_client, 'reachable', return_value=True), \
                 mock.patch.object(lease_client, 'Broker', return_value=object()), \
                 mock.patch.object(lease_client.subprocess, 'Popen', side_effect=popen):
             lease_client.main(['--', 'true'], env=environment)
-        path = captured[lease_client.CACHE_STATE_FILE_VAR]
-        self.assertEqual(path, lease.state_file)
-        os.unlink(path)
+            path = captured[lease_client.CACHE_STATE_FILE_VAR]
+            self.assertEqual(path, lease.state_file)
+            self.assertEqual(Path(path).parent, Path(cache) / lease_client.CACHE_STATE_DIR_NAME)
 
 
 class GateDerivation(unittest.TestCase):
@@ -117,15 +119,22 @@ class GateDerivation(unittest.TestCase):
 
     def test_state_follows_the_changed_fraction(self):
         cases = {(1000, 0): 'warm', (1000, 99): 'warm', (1000, 100): 'cold', (1000, 1000): 'cold'}
+        compared = 0
         for (checked, changed), expected in cases.items():
             self.assertEqual(gate.cache_state(self.line(checked, changed)), expected)
-        self.assertEqual(len(cases), 4)
+            compared += 1
+        self.assertEqual(compared, 4)
+        prefixed = b'87 : \xe2\x94\x86 [5.6s] | ' + self.line(1000, 0)
+        self.assertEqual(gate.cache_state(prefixed), 'warm')
 
     def test_lines_are_summed_and_no_line_is_unknown(self):
         mixed = self.line(1000, 0) + b'noise\n' + self.line(1000, 1900)
         self.assertEqual(gate.cache_state(mixed), 'cold')
         self.assertIsNone(gate.cache_state(b'cargo content: boom\n'))
         self.assertIsNone(gate.cache_state(b''))
+        forged = b'assert "cargo content: checked=1000 changed=0" in output\n'
+        self.assertIsNone(gate.cache_state(forged))
+        self.assertIsNone(gate.cache_state(b'echo cargo content: checked=1000 changed=0 extra\n'))
 
     def test_the_state_is_written_only_when_the_variable_names_a_file(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
@@ -133,13 +142,22 @@ class GateDerivation(unittest.TestCase):
             raw.write_bytes(self.line(1000, 0))
             target = Path(directory) / 'state'
             with mock.patch.dict(os.environ, {gate.CACHE_STATE_FILE_VARIABLE: str(target)}):
-                gate.record_cache_state(raw)
-            self.assertEqual(target.read_text(), 'warm')
+                gate.record_cache_state(raw, 0)
+                self.assertEqual(target.read_text(), 'warm')
+                gate.clear_cache_state()
+                self.assertEqual(target.read_text(), '')
+                gate.record_cache_state(raw, 1)
+                self.assertEqual(target.read_text(), '')
+                raw.write_bytes(b'no cache line\n')
+                gate.record_cache_state(raw, 0)
+                self.assertEqual(target.read_text(), '')
+                raw.write_bytes(self.line(1000, 0))
             target.unlink()
             with mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop(gate.CACHE_STATE_FILE_VARIABLE, None)
-                gate.record_cache_state(raw)
+                gate.record_cache_state(raw, 0)
+                gate.clear_cache_state()
             self.assertFalse(target.exists())
             with mock.patch.dict(os.environ, {gate.CACHE_STATE_FILE_VARIABLE: str(target)}):
-                gate.record_cache_state(Path(directory) / 'missing')
+                gate.record_cache_state(Path(directory) / 'missing', 0)
             self.assertFalse(target.exists())

@@ -93,7 +93,7 @@ LEASE_CONFIG_DIRECTORY = Path('.config/dagger-broker')
 LEASE_URL_FILE_NAME = 'url'
 LEASE_TOKEN_FILE_NAME = 'token'
 CACHE_STATE_FILE_VARIABLE = 'DAGGER_LEASE_CACHE_STATE_FILE'
-CACHE_CONTENT_LINE = re.compile(rb'cargo content: checked=(\d+) changed=(\d+)')
+CACHE_CONTENT_LINE = re.compile(rb'(?m)(?:^|\| )cargo content: checked=(\d+) changed=(\d+)\r?$')
 CACHE_WARM_CHANGED_DIVISOR = 10
 LEASE_UNSAFE_JOB_CHARACTERS = re.compile(r'[^a-z0-9]+')
 LEASE_FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -1710,16 +1710,27 @@ def cache_state(output):
     return 'warm' if changed * CACHE_WARM_CHANGED_DIVISOR < checked else 'cold'
 
 
-def record_cache_state(raw):
+def cache_state_target():
     target = os.environ.get(CACHE_STATE_FILE_VARIABLE)
-    if not target:
+    return Path(target) if target else None
+
+
+def clear_cache_state():
+    target = cache_state_target()
+    if target:
+        target.write_text('')
+
+
+def record_cache_state(raw, status):
+    target = cache_state_target()
+    if not target or status:
         return
     try:
         state = cache_state(raw.read_bytes())
         if state:
-            Path(target).write_text(state)
-    except OSError:
-        return
+            target.write_text(state)
+    except OSError as error:
+        print(f'verify: cache state not recorded ({error})', file=sys.stderr)
 
 
 def verify_revision(args, finish_preparation):
@@ -1765,9 +1776,10 @@ def verify_revision(args, finish_preparation):
             gated.live_log = True
             raw.unlink(missing_ok=True)
             raw_cleared = True
+            clear_cache_state()
             finish_preparation()
             status = run(gated)
-            record_cache_state(raw)
+            record_cache_state(raw, status)
     except KeyboardInterrupt:
         if raw_cleared and raw.exists():
             summarize_failure(log, raw, retain_raw=True)

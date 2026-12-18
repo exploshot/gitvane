@@ -24,7 +24,6 @@ use shared_types::{
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use workspace_runtime::jobs::MutationInterruption;
-use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::TransportOperation;
 
 const LIST_ABOUT: &str = "List stacks in the repository";

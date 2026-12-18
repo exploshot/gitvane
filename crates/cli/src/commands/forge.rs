@@ -3,7 +3,7 @@ use std::sync::Arc;
 use clap::{Args, Subcommand};
 use gitvane_core::forge_repositories::list_forge_repositories;
 use shared_types::forge_repository::{
-    FIRST_FORGE_PAGE, ForgeRepository, ForgeRepositoryPage, ForgeRepositoryQuery,
+    FIRST_FORGE_PAGE, ForgeRepository, ForgeRepositoryPage, ForgeRepositoryQuery, ForgeVisibility,
 };
 
 use crate::commands::issue::provider_session;
@@ -15,6 +15,9 @@ const FIELD_SEPARATOR: &str = "\t";
 const LINE_SEPARATOR: &str = "\n";
 const MISSING_FIELD: &str = "-";
 const CLONED_MARKER: &str = "cloned at";
+const PUBLIC_LABEL: &str = "public";
+const PRIVATE_LABEL: &str = "private";
+const INTERNAL_LABEL: &str = "internal";
 const MORE_PAGES_NOTICE: &str = "more repositories: pass --page";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -67,7 +70,7 @@ fn repositories_text(page: &ForgeRepositoryPage) -> String {
 fn repository_line(repository: &ForgeRepository) -> String {
     let mut fields = vec![
         repository.full_path.clone(),
-        format!("{:?}", repository.visibility),
+        visibility_label(repository.visibility).to_owned(),
         repository.stars.to_string(),
         repository.pushed_at.as_deref().map_or(MISSING_FIELD.to_owned(), str::to_owned),
     ];
@@ -75,4 +78,12 @@ fn repository_line(repository: &ForgeRepository) -> String {
         fields.push(format!("{CLONED_MARKER} {path}"));
     }
     fields.join(FIELD_SEPARATOR)
+}
+
+fn visibility_label(visibility: ForgeVisibility) -> &'static str {
+    match visibility {
+        ForgeVisibility::Public => PUBLIC_LABEL,
+        ForgeVisibility::Private => PRIVATE_LABEL,
+        ForgeVisibility::Internal => INTERNAL_LABEL,
+    }
 }

@@ -2,7 +2,7 @@ use providers::contract::identity::{Deployment, ProviderInstance};
 use providers::transport::origin::InstanceOrigin;
 use providers::{github, gitlab};
 use serde_json::json;
-use shared_types::forge_repository::ForgeVisibility;
+use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 use shared_types::provider::ProviderKind;
 
 const GITHUB_STARS: u64 = 1234;
@@ -70,4 +70,13 @@ fn gitlab_listing_maps_visibility_stars_and_last_activity() {
     assert_eq!(mapped.stars, GITLAB_STARS);
     assert_eq!(mapped.pushed_at.as_deref(), Some(PUSHED_AT));
     assert_eq!(mapped.summary.full_path, "group/sub/project");
+}
+
+#[test]
+fn github_search_text_cannot_inject_qualifiers() {
+    for search in ["user:other", "tool -user:other", "org:other tool"] {
+        let query = ForgeRepositoryQuery::new(Some(search.to_owned()), Some("mine".to_owned()), 1);
+        assert!(query.is_err());
+    }
+    assert!(ForgeRepositoryQuery::new(Some("tool".to_owned()), Some("mine".to_owned()), 1).is_ok());
 }

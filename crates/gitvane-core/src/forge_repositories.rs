@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use providers::contract::dto::{ForgeRepositoryListing, ForgeRepositorySummary};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::forge_repository::{
     ForgeRepository, ForgeRepositoryPage, ForgeRepositoryQuery, normalized_remote_identity,
 };
@@ -51,7 +51,7 @@ async fn cloned_identities(local_repositories: Vec<String>) -> Result<BTreeMap<S
     run_blocking(LOCAL_IDENTITY_OPERATION, move || {
         let mut identities = BTreeMap::new();
         for path in local_repositories {
-            for remote in available_remotes(&path) {
+            for remote in available_remotes(&path)? {
                 if let Some(identity) = normalized_remote_identity(&remote.sanitized_url) {
                     identities.entry(identity).or_insert_with(|| path.clone());
                 }
@@ -62,8 +62,14 @@ async fn cloned_identities(local_repositories: Vec<String>) -> Result<BTreeMap<S
     .await
 }
 
-fn available_remotes(path: &str) -> Vec<shared_types::RemoteEntry> {
-    git_engine::list_remotes(path).ok().into_iter().flatten().collect()
+fn available_remotes(path: &str) -> Result<Vec<shared_types::RemoteEntry>> {
+    match git_engine::list_remotes(path) {
+        Ok(remotes) => Ok(remotes),
+        Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
+            Ok(Vec::new())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn forge_repository(

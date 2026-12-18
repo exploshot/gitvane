@@ -13,6 +13,8 @@ const OWNER_SEPARATOR: &str = "/";
 const CURRENT_SEGMENT: &str = ".";
 const PARENT_SEGMENT: &str = "..";
 const SCP_SEPARATOR: char = ':';
+const QUALIFIER_SEPARATOR: char = ':';
+const OWNER_EXTRA_CHARS: [char; 3] = ['.', '_', '-'];
 const SCHEME_SEPARATOR: &str = "://";
 const GITHUB_HOST: &str = "github.com";
 const GITLAB_HOST: &str = "gitlab.com";
@@ -85,10 +87,10 @@ impl ForgeRepositoryQuery {
             return Err(invalid_query());
         }
         let search = search.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
-        if search
-            .as_ref()
-            .is_some_and(|text| text.len() > MAX_QUERY_BYTES || text.chars().any(char::is_control))
-        {
+        if search.as_ref().is_some_and(|text| {
+            text.len() > MAX_QUERY_BYTES
+                || text.chars().any(|c| c.is_control() || c == QUALIFIER_SEPARATOR)
+        }) {
             return Err(invalid_query());
         }
         let owner = owner.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
@@ -129,7 +131,7 @@ fn is_owner_path(text: &str) -> bool {
                 && segment != PARENT_SEGMENT
                 && segment
                     .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                    .all(|c| c.is_ascii_alphanumeric() || OWNER_EXTRA_CHARS.contains(&c))
         })
 }
 

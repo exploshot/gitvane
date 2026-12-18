@@ -112,7 +112,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::Theme => setting("Theme", "Light, dark or follow the system.", "Colour", "dark light mode colour scheme"),
         SettingId::Accent => setting("Accent", "Accent colour of the interface.", "Colour", "color highlight"),
         SettingId::SyntaxScheme => setting("Syntax colour scheme", "Colours used for code in diffs, files and the built-in editor.", "Syntax highlighting", "code highlight tokens theme"),
-        SettingId::SyntaxColors => setting("Token colours", "Override the colour of a token kind for one language.", "Syntax highlighting", "code highlight override language token"),
+        SettingId::SyntaxColors => setting("Syntax colour overrides", "Override the colour of one syntax element kind for one language.", "Syntax highlighting", "code highlight override language token"),
         SettingId::FontSizePx => setting("Font size", "Base interface font size.", "Text", "text size type"),
         SettingId::ScalePercent => setting("Interface scale", "Zoom of the whole interface.", "Text", "zoom dpi"),
         SettingId::ContentWidth => setting("Content width", "Fluid or readable page width.", "Layout", ""),

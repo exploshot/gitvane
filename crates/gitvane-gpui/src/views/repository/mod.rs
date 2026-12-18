@@ -2903,9 +2903,10 @@ impl RepositoryView {
             return;
         }
         match self.graph.detail(&head).map(|(node, _)| node.parents.clone()) {
-            Some(parents) => {
+            Some(parents) if self.graph.detail(&previous).is_some() => {
                 self.select_commit(&head, parents, SelectionGesture::Replace, cx);
             }
+            Some(_) => {}
             None => self.head_follow = Some(previous),
         }
     }

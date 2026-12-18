@@ -200,7 +200,7 @@ fn stored_settings_without_dependency_insights_decode_to_the_default() {
     assert_eq!(decoded.dependency_insights, DependencyInsightSettings::default());
 
     let encoded = serde_json::to_value(AppSettings::default()).expect("serialize app settings");
-    assert_eq!(encoded["dependencyInsights"]["networkMode"], json!("offline"));
+    assert_eq!(encoded["dependencyInsights"]["networkMode"], json!("online"));
     assert_eq!(encoded["dependencyInsights"]["enabledEcosystems"], json!(["npm", "cratesIo"]));
 }
 

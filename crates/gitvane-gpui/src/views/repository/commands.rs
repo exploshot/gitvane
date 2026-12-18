@@ -50,6 +50,7 @@ impl RepositoryView {
                     view.management.set_remotes(remotes.clone());
                     if let RepositoryState::Ready(data) = &mut view.state {
                         data.remotes = remotes;
+                        view.data_revision += 1;
                     }
                     cx.notify();
                 }

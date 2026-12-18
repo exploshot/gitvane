@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::io::Read;
@@ -143,7 +144,7 @@ use shared_types::{
 use shared_types::{FileBlame, FileHistoryEntry};
 use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
@@ -170,7 +171,7 @@ use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
-use workspace_runtime::jobs::{JobLane, MutationInterruption};
+use workspace_runtime::jobs::{JobLane, MutationInterruption, ReadStarted, announcing_start};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -493,12 +494,23 @@ impl Drop for AbortOnDrop {
     }
 }
 
+thread_local! {
+    static LAST_READ_START: RefCell<Option<Arc<Notify>>> = const { RefCell::new(None) };
+}
+
+pub fn take_read_start() -> Option<Arc<Notify>> {
+    LAST_READ_START.with(|slot| slot.borrow_mut().take())
+}
+
 fn spawned<T: Send + 'static>(
     handle: &Handle,
     task: impl Future<Output = Result<T>> + Send + 'static,
     abort_on_drop: bool,
 ) -> RuntimeFuture<T> {
-    let joined = handle.spawn(task);
+    let started = Arc::new(Notify::new());
+    LAST_READ_START.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&started)));
+    let announce: ReadStarted = Arc::new(move || started.notify_one());
+    let joined = handle.spawn(announcing_start(announce, task));
     let abort = abort_on_drop.then(|| AbortOnDrop(joined.abort_handle()));
     Box::pin(async move {
         let _held = abort;

@@ -1012,6 +1012,26 @@ impl RepositoryView {
             self.load_divergence(cx);
             self.load_subtrees(cx);
             self.load_recoverable(cx);
+            self.load_attached_tracker_bindings(false, cx);
+            self.select_head_on_open(cx);
+        }
+    }
+
+    fn select_head_on_open(&mut self, cx: &mut Context<Self>) {
+        if self.graph_selected.is_some() {
+            return;
+        }
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let Some(head) = data.head_oid(&self.path) else {
+            return;
+        };
+        let Some(parents) = self.graph.detail(&head).map(|(node, _)| node.parents.clone()) else {
+            return;
+        };
+        if self.select_commit(&head, parents, SelectionGesture::Replace, cx) {
+            self.verify_selection(cx);
         }
     }
 
@@ -3376,7 +3396,7 @@ impl RepositoryView {
             ToolbarAction::Refresh => {
                 self.status_request = StatusRequest::Explicit;
                 self.refresh(cx);
-                self.reload_tracker_bindings(cx);
+                self.load_attached_tracker_bindings(true, cx);
             }
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),

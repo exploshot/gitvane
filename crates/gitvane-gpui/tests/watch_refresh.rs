@@ -34,7 +34,7 @@ const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
 const SETTLE_POLLS: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
-const HISTORY_COMMITS: usize = 80;
+pub(crate) const HISTORY_COMMITS: usize = 80;
 const PAGE_COMMITS: usize = DEFAULT_GRAPH_PAGE_SIZE as usize;
 const PAGED_COMMITS: usize = PAGE_COMMITS + 200;
 const PAGED_SELECTION_DEPTH: usize = PAGE_COMMITS + 100;
@@ -45,7 +45,7 @@ const SCROLL_TOLERANCE_PIXELS: f32 = 0.5;
 const MAIN_BRANCH: &str = "main";
 const TRACKED_FILE: &str = "tracked.txt";
 const ADDED_FILE: &str = "added.txt";
-const MOVED_BRANCH: &str = "moved";
+pub(crate) const MOVED_BRANCH: &str = "moved";
 const SELECTED_REVISION: &str = "HEAD~5";
 
 #[derive(Debug, PartialEq)]
@@ -76,7 +76,7 @@ fn git_command(directory: &Path) -> Command {
     command
 }
 
-fn revision(directory: &Path, name: &str) -> String {
+pub(crate) fn revision(directory: &Path, name: &str) -> String {
     let output = git_command(directory).args(["rev-parse", name]).output().expect("git");
     assert!(
         output.status.success(),
@@ -123,7 +123,7 @@ fn import_history(directory: &Path, commits: usize) {
     assert!(child.wait().expect("fast-import exit").success());
 }
 
-fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
+pub(crate) fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
     let root = tempfile::tempdir().expect("directory");
     let repository = root.path().join("repository");
     git(root.path(), &["init", "--quiet", "--initial-branch", MAIN_BRANCH, "repository"]);
@@ -133,7 +133,7 @@ fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
     (root, Runtime::new().expect("tokio runtime"))
 }
 
-struct Mounted<'a> {
+pub(crate) struct Mounted<'a> {
     dashboard: Entity<DashboardView>,
     shell: Entity<AppShell>,
     messages: Entity<MessageCentre>,
@@ -151,7 +151,7 @@ impl Mounted<'_> {
             .expect("repository view")
     }
 
-    fn observe<T>(&mut self, read: impl FnOnce(&RepositoryView) -> T) -> T {
+    pub(crate) fn observe<T>(&mut self, read: impl FnOnce(&RepositoryView) -> T) -> T {
         self.repository().read_with(&*self.cx, |view, _| read(view))
     }
 
@@ -159,7 +159,7 @@ impl Mounted<'_> {
         support::bounds(self.cx, selector).is_some()
     }
 
-    fn wait_until(&mut self, ready: impl Fn(&mut Self) -> bool, what: &str) {
+    pub(crate) fn wait_until(&mut self, ready: impl Fn(&mut Self) -> bool, what: &str) {
         for _ in 0..POLLS {
             self.redraw();
             if ready(self) {
@@ -271,7 +271,7 @@ impl Mounted<'_> {
             .collect()
     }
 
-    fn select(&mut self, sha: &str) {
+    pub(crate) fn select(&mut self, sha: &str) {
         click_support::click(self.cx, commit_row_selector(sha));
         let expected = sha.to_owned();
         self.wait_until(
@@ -293,7 +293,7 @@ impl Mounted<'_> {
         self.select(sha);
     }
 
-    fn first_page(&mut self) {
+    pub(crate) fn first_page(&mut self) {
         self.wait_until(
             |mounted| mounted.observe(RepositoryView::graph_len) > 0,
             "first history page never loaded",
@@ -314,7 +314,7 @@ impl Mounted<'_> {
     }
 }
 
-fn mount<'a>(
+pub(crate) fn mount<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
     data: &Path,

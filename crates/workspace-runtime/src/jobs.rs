@@ -69,7 +69,7 @@ impl GitOperationKind {
 
 const INTERACTIVE_SLOT_FLOOR: usize = 4;
 const INTERACTIVE_SLOT_CAP: usize = 32;
-const BACKGROUND_SLOT_FLOOR: usize = 1;
+const BACKGROUND_SLOT_FLOOR: usize = 2;
 const BACKGROUND_SLOT_CAP: usize = 8;
 const BACKGROUND_SLOT_DIVISOR: usize = 4;
 const DIFF_FILES_SLOT_CAPACITY: usize = 1;

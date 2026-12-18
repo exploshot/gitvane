@@ -94,6 +94,8 @@ mod messages_tracing;
 mod multiplan_scene;
 #[path = "../no_inline_banners.rs"]
 mod no_inline_banners;
+#[path = "../open_dispatch_once.rs"]
+mod open_dispatch_once;
 #[path = "../operations.rs"]
 mod operations;
 #[path = "../provider_card.rs"]

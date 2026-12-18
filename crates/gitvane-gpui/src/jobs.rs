@@ -472,11 +472,28 @@ pub fn is_superseded(error: &Error) -> bool {
     )
 }
 
+fn is_live_duplicate(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::JobCancelled {
+            cause: JobCancellationCause::SupersededByNewerRequest
+                | JobCancellationCause::SchedulerShutdown,
+            ..
+        }
+    )
+}
+
 pub async fn retry_superseded<T>(mut read: impl FnMut() -> RuntimeFuture<T>) -> Result<T> {
     let mut retries = 0;
     loop {
         match read().await {
-            Err(error) if is_superseded(&error) && retries < SUPERSEDED_RETRY_LIMIT => retries += 1,
+            Err(error)
+                if is_superseded(&error)
+                    && !is_live_duplicate(&error)
+                    && retries < SUPERSEDED_RETRY_LIMIT =>
+            {
+                retries += 1
+            }
             result => return result,
         }
     }

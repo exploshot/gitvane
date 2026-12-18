@@ -63,12 +63,11 @@ def gated_by_inner_cfg(package, target):
 
 
 def build(packages):
-    compiled = [[sys.executable, str(CARGO_SNAPSHOT), 'test', '--locked',
-                 *(argument for package in packages for argument in ('-p', package)),
-                 NO_RUN, ALL_TESTS],
-                [sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
-                 '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
-                 '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY]]
+    compiled = [[sys.executable, str(CARGO_SNAPSHOT), 'test', '--locked', '-p', package,
+                 NO_RUN, ALL_TESTS] for package in packages]
+    compiled.append([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
+                     '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
+                     '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])
     for command in compiled:
         status = subprocess.call(command)
         if status:

@@ -12,7 +12,9 @@ use super::dependency_facets::{
     DELTA_FACET_GROUPS, FacetGroupView, FacetSelection, FacetSubject, FacetValue, PackageId,
     RelationFacet, StatusFacet,
 };
-use super::dependency_insights::{DependencyInventoryBody, ecosystem_tag, ecosystem_tone};
+use super::dependency_insights::{
+    DependencyInventoryBody, DependencyStatus, StatusNote, ecosystem_tag, ecosystem_tone,
+};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -68,11 +70,19 @@ impl DeltaKind {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeltaStatus {
+    pub status: DependencyStatus,
+    pub note: StatusNote,
+    pub unreported: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct DeltaProfile {
     pub risk: RiskGroup,
     pub status: StatusFacet,
     pub relation: RelationFacet,
+    pub cell: DeltaStatus,
 }
 
 #[derive(Debug)]
@@ -145,6 +155,7 @@ pub struct DependencyDeltaRowView {
     pub kind: DeltaKind,
     pub from: Option<String>,
     pub to: Option<String>,
+    pub status: Option<DeltaStatus>,
     pub introduced: Vec<String>,
     pub fixed: Vec<String>,
     pub selected: bool,
@@ -195,9 +206,9 @@ impl DeltaFilter<'_> {
         FacetSubject {
             ecosystem: identity.ecosystem,
             manifest: &identity.manifest_path,
-            status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
+            status: profile.as_ref().map_or(StatusFacet::Unassessed, |profile| profile.status),
             update: entry.update,
-            relation: profile.map(|profile| profile.relation),
+            relation: profile.as_ref().map(|profile| profile.relation),
             change: Some(entry.kind),
             in_query: self.query.is_empty() || identity.name.to_lowercase().contains(self.query),
         }
@@ -298,6 +309,7 @@ pub fn delta_body(
             kind: entry.kind,
             from: entry.delta.from.clone(),
             to: entry.delta.to.clone(),
+            status: (filter.profile)(&entry.delta.identity).map(|profile| profile.cell),
             introduced: advisory_lines(&entry.delta.introduced),
             fixed: advisory_lines(&entry.delta.fixed),
             selected: selected == Some(key),

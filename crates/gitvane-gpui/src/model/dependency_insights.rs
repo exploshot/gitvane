@@ -26,9 +26,11 @@ use shared_types::{
 };
 
 use super::dependency_compare::{
-    CompareResult, DeltaFilter, DeltaProfile, DependencyCompareSummary, DependencyDeltaDetailView,
-    DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body, delta_detail,
+    CompareResult, DeltaFilter, DeltaProfile, DeltaStatus, DependencyCompareSummary,
+    DependencyDeltaDetailView, DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body,
+    delta_detail,
 };
+use super::dependency_explore::{ExploreState, LocationKind};
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroupView, FacetSubject, FacetValue, PackageId,
     RelationFacet, StatusFacet, policy_applies, policy_views,
@@ -110,6 +112,12 @@ pub enum DependencyAction {
     SavePolicy,
     ExtendPolicy(usize),
     RemovePolicy(usize),
+    ToggleTreeNode(u32),
+    OpenLocation(LocationKind),
+    OpenUsage(usize),
+    PlanBump,
+    ConfirmBump,
+    DismissBump,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1186,18 +1194,33 @@ struct InventoryData {
 }
 
 impl InventoryData {
-    fn profile(&self, identity: &DependencyIdentity) -> Option<DeltaProfile> {
+    fn lookup(&self, identity: &DependencyIdentity) -> Option<(&DependencyNode, &NodeFacts)> {
         let key = *self
             .by_name
             .get(&identity.name)?
             .iter()
             .find(|&&key| self.nodes.get(key).is_some_and(|node| node.identity == *identity))?;
-        let (node, facts) = (self.nodes.get(key)?, self.facts.get(key)?);
+        Some((self.nodes.get(key)?, self.facts.get(key)?))
+    }
+
+    fn profile(&self, identity: &DependencyIdentity) -> Option<DeltaProfile> {
+        let (node, facts) = self.lookup(identity)?;
         Some(DeltaProfile {
             risk: facts.risk,
             status: facts.facet,
             relation: RelationFacet::of(&node.relation),
+            cell: DeltaStatus {
+                status: facts.status,
+                note: facts.note.clone(),
+                unreported: facts.unreported
+                    && matches!(facts.risk, RiskGroup::Unassessed | RiskGroup::UpToDate),
+            },
         })
+    }
+
+    fn overlay(&self, identity: &DependencyIdentity) -> Option<(DependencyStatus, usize)> {
+        let (_, facts) = self.lookup(identity)?;
+        Some((facts.status, facts.findings.len()))
     }
 
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
@@ -1310,6 +1333,7 @@ struct InventoryState {
     compares: LoadGate,
     details: LoadGate,
     origins: LoadGate,
+    explore: ExploreState,
     loaded_head: String,
     load: InventoryLoad,
     compare_load: CompareLoad,
@@ -1359,6 +1383,7 @@ impl InventoryState {
     fn drop_selection(&mut self) {
         self.details.begin();
         self.origins.begin();
+        self.explore.reset();
         self.selected = None;
         self.form = None;
         self.origin = OriginLoad::Idle;
@@ -1382,6 +1407,7 @@ pub struct DependencyCompareLoad {
 pub struct DependencySelection {
     pub generation: u64,
     pub origin_generation: u64,
+    pub explore_generation: u64,
     pub manifest: String,
     pub identity: DependencyIdentity,
     pub head: String,
@@ -2202,9 +2228,34 @@ impl DependencyInsightsModel {
         let generation = state.details.begin();
         let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
+        let explore_generation = state.explore.begin(identity.clone());
         state.selected =
             Some(TabDetail { key, identity: identity.clone(), generation, detail: None });
-        Some(DependencySelection { generation, origin_generation, manifest, identity, head, base })
+        Some(DependencySelection {
+            generation,
+            origin_generation,
+            explore_generation,
+            manifest,
+            identity,
+            head,
+            base,
+        })
+    }
+
+    pub fn explore_mut(&mut self) -> &mut ExploreState {
+        &mut self.inventory.explore
+    }
+
+    pub fn explore(&self) -> &ExploreState {
+        &self.inventory.explore
+    }
+
+    pub fn loaded_head(&self) -> &str {
+        &self.inventory.loaded_head
+    }
+
+    pub fn selected_identity(&self) -> Option<&DependencyIdentity> {
+        self.inventory.selected.as_ref().map(|selected| &selected.identity)
     }
 
     pub fn dismiss_selection(&mut self) {
@@ -2266,6 +2317,11 @@ impl DependencyInsightsModel {
         if dependents > 0 {
             why.push(copy::dependency_used_by(dependents));
         }
+        let explore =
+            state.explore.view(matches!(node.relation, DependencyRelation::Direct), &|identity| {
+                self.inventory.data()?.overlay(identity)
+            });
+        why.extend(explore.paths.iter().cloned());
         let cards = state
             .policies
             .iter()
@@ -2293,6 +2349,7 @@ impl DependencyInsightsModel {
                 .form
                 .as_ref()
                 .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
+            explore,
         })
     }
 

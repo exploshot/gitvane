@@ -1734,6 +1734,10 @@ pub const DEPENDENCIES_PART_FACET_LABEL: &str = "facet-label";
 pub const DEPENDENCIES_PART_MENU_OPEN: &str = "menu-open";
 pub const DEPENDENCIES_PART_MENU_COPY: &str = "menu-copy";
 pub const DEPENDENCIES_PART_MENU_POLICY: &str = "menu-policy";
+pub const DEPENDENCIES_PART_TREE: &str = "tree";
+pub const DEPENDENCIES_PART_LOCATION: &str = "location";
+pub const DEPENDENCIES_PART_USAGE: &str = "usage";
+pub const DEPENDENCIES_PART_FIX: &str = "fix";
 
 pub fn dependencies_part_id(part: &str, index: impl std::fmt::Display) -> SharedString {
     SharedString::from(format!("dependencies-{part}-{index}"))

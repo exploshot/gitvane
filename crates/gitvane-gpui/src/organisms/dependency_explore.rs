@@ -1,0 +1,158 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+
+use super::dependency_package_facts::{listed_section, section};
+use crate::atoms::{
+    ActionHandler, BadgeTone, ButtonKind, ChipSize, IconName, IconSize, action_click, button,
+    icon_sized, meta_text, mono_text, muted_text, outline_chip, press, press_if, pressable,
+    text_action,
+};
+use crate::copy;
+use crate::element_ids::{
+    DEPENDENCIES_PART_FIX, DEPENDENCIES_PART_LOCATION, DEPENDENCIES_PART_TREE,
+    DEPENDENCIES_PART_USAGE, dependencies_part_id,
+};
+use crate::model::StatusNote;
+use crate::model::{
+    BumpPlanView, DependencyAction, ExploreView, FixView, TreeRowView, UsageGroupView,
+};
+use crate::molecules::dependency_status_pills;
+use crate::theme;
+use gpui_base::v_flex;
+
+fn tree_row(row: &TreeRowView, on_action: &ActionHandler<DependencyAction>) -> AnyElement {
+    let palette = theme::palette();
+    let chevron = if row.expandable {
+        let name = if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+        icon_sized(name, IconSize::Chip, palette.text_muted).into_any_element()
+    } else {
+        div().size(px(IconSize::Chip.px())).into_any_element()
+    };
+    let content = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * row.depth as f32))
+        .child(chevron)
+        .child(mono_text(SharedString::from(row.name.clone()), palette.text))
+        .child(meta_text(SharedString::from(row.version.clone())))
+        .children(row.status.map(|status| dependency_status_pills(status, &StatusNote::None, None)))
+        .children((row.advisories > 0).then(|| {
+            outline_chip(
+                SharedString::from(copy::dependency_tree_advisories(row.advisories)),
+                BadgeTone::Danger,
+                ChipSize::Compact,
+            )
+        }))
+        .children(
+            row.license
+                .clone()
+                .map(|license| outline_chip(license.into(), BadgeTone::Neutral, ChipSize::Compact)),
+        );
+    let id = dependencies_part_id(DEPENDENCIES_PART_TREE, row.index);
+    let click = press_if(
+        row.expandable,
+        action_click(on_action, DependencyAction::ToggleTreeNode(row.index)),
+    );
+    pressable(content, id, click).into_any_element()
+}
+
+fn usage_group(group: &UsageGroupView, on_action: &ActionHandler<DependencyAction>) -> AnyElement {
+    let palette = theme::palette();
+    v_flex()
+        .gap_1()
+        .child(meta_text(group.title))
+        .children(group.rows.iter().map(|row| {
+            let id = dependencies_part_id(DEPENDENCIES_PART_USAGE, row.index);
+            div()
+                .pl_2()
+                .child(text_action(
+                    id,
+                    SharedString::from(row.location.clone()),
+                    press(action_click(on_action, DependencyAction::OpenUsage(row.index))),
+                ))
+                .child(mono_text(SharedString::from(row.text.clone()), palette.text_secondary))
+        }))
+        .children((group.hidden > 0).then(|| meta_text(copy::dependency_usage_more(group.hidden))))
+        .into_any_element()
+}
+
+fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
+    let palette = theme::palette();
+    v_flex()
+        .gap_1()
+        .child(mono_text(SharedString::from(plan.range.clone()), palette.text))
+        .children(plan.diff.iter().map(|line| {
+            let color = if line.added { palette.success } else { palette.danger };
+            mono_text(SharedString::from(line.text.clone()), color)
+        }))
+        .child(muted_text(plan.lockfile_note))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(button(
+                    ButtonKind::Primary,
+                    dependencies_part_id(DEPENDENCIES_PART_FIX, "apply"),
+                    copy::DEPENDENCY_FIX_APPLY,
+                    press_if(!busy, action_click(on_action, DependencyAction::ConfirmBump)),
+                ))
+                .child(button(
+                    ButtonKind::Ghost,
+                    dependencies_part_id(DEPENDENCIES_PART_FIX, "cancel"),
+                    copy::DEPENDENCY_FIX_CANCEL,
+                    press_if(!busy, action_click(on_action, DependencyAction::DismissBump)),
+                )),
+        )
+}
+
+fn fix_body(fix: &FixView, on_action: &ActionHandler<DependencyAction>) -> Vec<AnyElement> {
+    match &fix.plan {
+        Some(plan) => vec![bump_plan(plan, fix.busy, on_action).into_any_element()],
+        None => vec![
+            button(
+                ButtonKind::Secondary,
+                dependencies_part_id(DEPENDENCIES_PART_FIX, "plan"),
+                copy::DEPENDENCY_FIX_PLAN,
+                press_if(!fix.busy, action_click(on_action, DependencyAction::PlanBump)),
+            )
+            .into_any_element(),
+        ],
+    }
+}
+
+pub fn dependency_explore_sections(
+    explore: &ExploreView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Vec<Div> {
+    let declared = explore.declared.iter().map(|(kind, label)| {
+        text_action(
+            dependencies_part_id(DEPENDENCIES_PART_LOCATION, label),
+            SharedString::from(label.clone()),
+            press(action_click(on_action, DependencyAction::OpenLocation(*kind))),
+        )
+        .into_any_element()
+    });
+    let tree = explore.tree.iter().map(|row| tree_row(row, on_action)).chain(
+        explore
+            .tree_truncated
+            .then(|| meta_text(copy::DEPENDENCY_TREE_TRUNCATED).into_any_element()),
+    );
+    let usages = explore.usages.iter().map(|group| usage_group(group, on_action)).chain(
+        explore
+            .usages_truncated
+            .then(|| meta_text(copy::DEPENDENCY_USAGES_TRUNCATED).into_any_element()),
+    );
+    [
+        listed_section(copy::DEPENDENCY_DECLARED_TITLE, declared.collect()),
+        listed_section(copy::DEPENDENCY_TREE_TITLE, tree.collect()),
+        listed_section(copy::DEPENDENCY_USAGES_TITLE, usages.collect()),
+        explore
+            .fix
+            .offered
+            .then(|| section(copy::DEPENDENCY_FIX_TITLE, fix_body(&explore.fix, on_action), None)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}

@@ -137,7 +137,8 @@ use shared_types::{
     RepositoryTrackerBinding, TrackerIssueOutcome,
 };
 use shared_types::{
-    DependencyIdentity, DependencyInsight, DependencyOriginOutcome, DependencyRevision,
+    BumpTarget, DependencyBumpPlan, DependencyIdentity, DependencyInsight, DependencyOriginOutcome,
+    DependencyRevision, DependencyUsageQuery,
 };
 use shared_types::{FileBlame, FileHistoryEntry};
 use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
@@ -159,7 +160,10 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::dashboard_watch::DashboardWatches;
-use workspace_runtime::dependency_reads::fetch_dependency_origin;
+use workspace_runtime::dependency_reads::{
+    fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
+    fetch_dependency_paths, fetch_dependency_tree, fetch_dependency_usages,
+};
 use workspace_runtime::flow_execution::FlowNodeRunner;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
@@ -186,11 +190,11 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    AccountViews, ConversationComment, DiffRead, FlowDecision, InspectionRequest, Listing,
-    LocalPullRequestDraft, MarkChange, PageRequest, PreviewRuntimeState, PreviewTarget,
-    ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
-    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
-    commit_range, conversation_comments,
+    AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FlowDecision,
+    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest,
+    PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary,
+    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, StackOutcome,
+    StackPlan, commit_range, conversation_comments,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -3966,6 +3970,76 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let read = |operation| session.load(path.clone(), operation);
             fetch_dependency_origin(&read, DependencyRevision::try_new(head)?, identity).await
+        })
+    }
+
+    pub fn dependency_explore(
+        &self,
+        path: PathBuf,
+        head: String,
+        identity: DependencyIdentity,
+        kind: ExploreKind,
+    ) -> RuntimeFuture<ExploreData> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            let revision = DependencyRevision::try_new(head)?;
+            Ok(match kind {
+                ExploreKind::Tree => ExploreData::Tree(
+                    fetch_dependency_tree(&read, revision, identity.manifest_path).await?,
+                ),
+                ExploreKind::Paths => {
+                    ExploreData::Paths(fetch_dependency_paths(&read, revision, identity).await?)
+                }
+                ExploreKind::Locations => ExploreData::Locations(
+                    fetch_dependency_locations(&read, revision, identity).await?,
+                ),
+                ExploreKind::Usages => ExploreData::Usages(
+                    fetch_dependency_usages(
+                        &read,
+                        DependencyUsageQuery {
+                            revision: Some(revision.as_str().to_owned()),
+                            identity,
+                            roots: Vec::new(),
+                        },
+                    )
+                    .await?,
+                ),
+            })
+        })
+    }
+
+    pub fn dependency_bump_plan(
+        &self,
+        path: PathBuf,
+        head: String,
+        identity: DependencyIdentity,
+    ) -> RuntimeFuture<DependencyBumpPlan> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            fetch_dependency_bump_plan(
+                &read,
+                DependencyRevision::try_new(head)?,
+                identity,
+                BumpTarget::Latest,
+            )
+            .await
+        })
+    }
+
+    pub fn dependency_bump_apply(
+        &self,
+        path: PathBuf,
+        plan: DependencyBumpPlan,
+    ) -> RuntimeFuture<usize> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::WriteDependencyBump { plan })
+                .await?
+                .into_write_dependency_bump()
         })
     }
 

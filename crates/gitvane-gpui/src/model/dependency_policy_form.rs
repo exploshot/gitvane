@@ -4,6 +4,7 @@ use shared_types::{
 };
 
 use super::day_label;
+use super::dependency_explore::ExploreView;
 use super::dependency_facets::PolicyExpiry;
 use gitvane_core::dependency_policy::SeverityBand;
 
@@ -211,6 +212,7 @@ pub struct PackageFactsView {
     pub can_set: bool,
     pub stay_enabled: bool,
     pub form: Option<PolicyFormView>,
+    pub explore: ExploreView,
 }
 
 pub fn policy_card(

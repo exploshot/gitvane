@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
+use super::dependency_explore::dependency_explore_sections;
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
     ActionHandler, ChipSize, caps_title, meta_text, mono_text, muted_text, outline_chip, ring_dot,
@@ -14,7 +15,7 @@ use crate::molecules::{dependency_policy_card, segmented_control, severity_badge
 use crate::theme;
 use gpui_base::v_flex;
 
-fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
+pub(super) fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
     let palette = theme::palette();
     let fallback =
         empty.filter(|_| body.is_empty()).map(|text| muted_text(text).into_any_element());
@@ -28,7 +29,7 @@ fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static str>) -> D
         .child(v_flex().gap_1().children(body).children(fallback))
 }
 
-fn listed_section(title: &str, body: Vec<AnyElement>) -> Option<Div> {
+pub(super) fn listed_section(title: &str, body: Vec<AnyElement>) -> Option<Div> {
     (!body.is_empty()).then(|| section(title, body, None))
 }
 
@@ -155,6 +156,7 @@ pub fn dependency_package_facts(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     v_flex()
+        .children(dependency_explore_sections(&facts.explore, on_action))
         .children(listed_section(
             copy::DEPENDENCY_VERSIONS_TITLE,
             facts.versions.iter().map(version_row).collect(),

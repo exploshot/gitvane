@@ -29,6 +29,7 @@ mod conversation;
 mod coupling;
 mod dependency_compare;
 mod dependency_config;
+mod dependency_explore;
 mod dependency_facets;
 mod dependency_insights;
 mod dependency_policy_form;
@@ -243,18 +244,23 @@ pub use dependency_compare::{
 pub use dependency_config::{
     DependencyConfigDialog, config_note_copy, config_tool_label, config_tool_version,
 };
+pub use dependency_explore::{
+    BumpPlanView, DiffLineView, ExploreData, ExploreKind, ExploreView, FixView, LocationKind,
+    TreeRowView, UsageGroupView, UsageRowView,
+};
 pub use dependency_facets::{
     CHIP_FACETS, DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue,
     PackageId, PolicyExpiry, RelationFacet, StatusFacet,
 };
 pub use dependency_insights::{
-    CooldownField, DependencyAction, DependencyColumn, DependencyCompareLoad, DependencyCompareOutcome,
-    DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView, DependencyFindingView,
-    DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryLoad,
-    DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
-    DependencyOriginView, DependencyRowView, DependencySelection, DependencySettled,
-    DependencySort, DependencyStatus, DependencyStep, RiskGroup, SeverityBand, StatusNote,
-    TokenReleaseLoad, ecosystem_tone, read_notices, read_omission, severity_style,
+    CooldownField, DependencyAction, DependencyColumn, DependencyCompareLoad,
+    DependencyCompareOutcome, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
+    DependencyFindingView, DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody,
+    DependencyInventoryLoad, DependencyInventoryRowView, DependencyInventoryView,
+    DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
+    DependencySelection, DependencySettled, DependencySort, DependencyStatus, DependencyStep,
+    RiskGroup, SeverityBand, StatusNote, TokenReleaseLoad, ecosystem_tone, read_notices,
+    read_omission, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,

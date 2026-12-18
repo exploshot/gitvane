@@ -21,8 +21,8 @@ use crate::element_ids::{
 };
 use crate::messages::MessageKind;
 use crate::model::{
-    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, Notice,
-    RefSide, RepositorySubview, day_label, epoch_day, read_notices,
+    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, ExploreKind,
+    Notice, RefSide, RepositorySubview, day_label, epoch_day, read_notices,
 };
 use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, PolicyHost, PolicyTyped, dependency_delta_pane,
@@ -217,6 +217,7 @@ impl RepositoryView {
                 cx,
             )
         });
+        self.load_dependency_exploration(&selection, cx);
         let origin_generation = selection.origin_generation;
         let finding =
             self.runtime.dependency_origin(self.path.clone(), selection.head, selection.identity);
@@ -235,6 +236,106 @@ impl RepositoryView {
                     move |model| model.fail_origin(origin_generation),
                     cx,
                 )
+            },
+        );
+    }
+
+    fn load_dependency_exploration(
+        &mut self,
+        selection: &DependencySelection,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = selection.explore_generation;
+        for (kind, failure) in [
+            (ExploreKind::Tree, copy::DEPENDENCY_TREE_FAILED),
+            (ExploreKind::Paths, copy::DEPENDENCY_PATHS_FAILED),
+            (ExploreKind::Locations, copy::DEPENDENCY_LOCATIONS_FAILED),
+            (ExploreKind::Usages, copy::DEPENDENCY_USAGES_FAILED),
+        ] {
+            let reading = self.runtime.dependency_explore(
+                self.path.clone(),
+                selection.head.clone(),
+                selection.identity.clone(),
+                kind,
+            );
+            self.spawn_tracked(
+                copy::JOB_EXPLORING_DEPENDENCY,
+                reading,
+                cx,
+                move |view, outcome, cx| {
+                    view.settle_dependency_load(
+                        outcome,
+                        failure,
+                        move |model, data| {
+                            model.explore_mut().apply(generation, data);
+                            None
+                        },
+                        move |model| model.explore_mut().fail(generation, kind),
+                        cx,
+                    )
+                },
+            );
+        }
+    }
+
+    fn open_dependency_file(&mut self, target: Option<(String, usize)>, cx: &mut Context<Self>) {
+        let revision = self.history_deps().loaded_head().to_owned();
+        if let Some((path, line)) = target {
+            self.open_revision_file_at_line(revision, path, line, cx);
+        }
+    }
+
+    fn plan_dependency_bump(&mut self, cx: &mut Context<Self>) {
+        let model = self.history_deps_mut();
+        let (Some(generation), Some(identity)) =
+            (model.explore_mut().begin_plan(), model.selected_identity().cloned())
+        else {
+            return;
+        };
+        let head = model.loaded_head().to_owned();
+        let planning = self.runtime.dependency_bump_plan(self.path.clone(), head, identity);
+        self.spawn_tracked(
+            copy::JOB_PLANNING_DEPENDENCY_BUMP,
+            planning,
+            cx,
+            move |view, outcome, cx| {
+                view.settle_dependency_load(
+                    outcome,
+                    copy::DEPENDENCY_BUMP_PLAN_FAILED,
+                    move |model, plan| {
+                        model.explore_mut().apply_plan(generation, plan);
+                        None
+                    },
+                    move |model| model.explore_mut().fail_plan(generation),
+                    cx,
+                )
+            },
+        );
+    }
+
+    fn confirm_dependency_bump(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = self.history_deps_mut().explore_mut().begin_apply() else {
+            return;
+        };
+        let (name, from, to) = (plan.identity.name.clone(), plan.from.clone(), plan.to.clone());
+        let applying = self.runtime.dependency_bump_apply(self.path.clone(), plan);
+        self.spawn_tracked(
+            copy::JOB_APPLYING_DEPENDENCY_BUMP,
+            applying,
+            cx,
+            move |view, outcome, cx| {
+                let applied = outcome.is_ok();
+                view.history_deps_mut().explore_mut().finish_apply(applied);
+                match outcome {
+                    Ok(_) => {
+                        view.announce(copy::dependency_bump_applied(&name, &from, &to), cx);
+                        view.load_dependency_inventory(cx);
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::DEPENDENCY_BUMP_APPLY_FAILED, &error, cx)
+                    }
+                }
+                cx.notify();
             },
         );
     }
@@ -412,6 +513,20 @@ impl RepositoryView {
             DependencyAction::ToggleCooldownOverrides => {
                 self.history_deps_mut().toggle_cooldown_overrides()
             }
+            DependencyAction::ToggleTreeNode(index) => {
+                self.history_deps_mut().explore_mut().toggle(index)
+            }
+            DependencyAction::OpenLocation(kind) => {
+                let target = self.history_deps().explore().location(kind);
+                self.open_dependency_file(target, cx);
+            }
+            DependencyAction::OpenUsage(index) => {
+                let target = self.history_deps().explore().usage(index);
+                self.open_dependency_file(target, cx);
+            }
+            DependencyAction::PlanBump => self.plan_dependency_bump(cx),
+            DependencyAction::ConfirmBump => self.confirm_dependency_bump(cx),
+            DependencyAction::DismissBump => self.history_deps_mut().explore_mut().dismiss_plan(),
             DependencyAction::Scan
             | DependencyAction::SyncCorpus
             | DependencyAction::EnableLookups

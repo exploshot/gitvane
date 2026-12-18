@@ -310,3 +310,51 @@ pub const DEPENDENCY_COOLDOWN_OVERRIDES: &str = "Overrides and security";
 pub const DEPENDENCY_COOLDOWN_INHERIT: &str = "default";
 pub const DEPENDENCY_COOLDOWN_DECREASE: &str = "Fewer days";
 pub const DEPENDENCY_COOLDOWN_INCREASE: &str = "More days";
+
+pub const JOB_EXPLORING_DEPENDENCY: &str = "Reading dependency tree and usages";
+pub const JOB_PLANNING_DEPENDENCY_BUMP: &str = "Planning dependency update";
+pub const JOB_APPLYING_DEPENDENCY_BUMP: &str = "Applying dependency update";
+pub const DEPENDENCY_TREE_FAILED: &str = "Dependency tree could not be read";
+pub const DEPENDENCY_PATHS_FAILED: &str = "Dependency paths could not be read";
+pub const DEPENDENCY_LOCATIONS_FAILED: &str = "Dependency declaration could not be located";
+pub const DEPENDENCY_USAGES_FAILED: &str = "Dependency usages could not be scanned";
+pub const DEPENDENCY_BUMP_PLAN_FAILED: &str = "Dependency update could not be planned";
+pub const DEPENDENCY_BUMP_APPLY_FAILED: &str = "Dependency update could not be applied";
+pub const DEPENDENCY_DECLARED_TITLE: &str = "Declared in";
+pub const DEPENDENCY_TREE_TITLE: &str = "Dependency tree";
+pub const DEPENDENCY_TREE_TRUNCATED: &str = "The tree was cut at its size limit";
+pub const DEPENDENCY_USAGES_TITLE: &str = "Used in";
+pub const DEPENDENCY_USAGES_TRUNCATED: &str = "The scan was cut at its match limit";
+pub const DEPENDENCY_USAGE_IMPORTS: &str = "Imports";
+pub const DEPENDENCY_USAGE_PATHS: &str = "Path references";
+pub const DEPENDENCY_FIX_TITLE: &str = "Fix";
+pub const DEPENDENCY_FIX_PLAN: &str = "Plan update to latest";
+pub const DEPENDENCY_FIX_APPLY: &str = "Apply update";
+pub const DEPENDENCY_FIX_CANCEL: &str = "Cancel";
+pub const DEPENDENCY_PATH_SEPARATOR: &str = " \u{2192} ";
+pub const DEPENDENCY_LOCKFILE_ABSENT: &str =
+    "No lockfile was found; run the package manager to refresh resolution after applying";
+pub const DEPENDENCY_LOCKFILE_UNSUPPORTED: &str =
+    "The lockfile format is not rewritten here; refresh it with the package manager after applying";
+pub const DEPENDENCY_LOCKFILE_RESOLUTION: &str =
+    "The update changes resolution; refresh the lockfile with the package manager after applying";
+
+pub fn dependency_declared_line(path: &str, line: u32) -> String {
+    format!("{path}:{line}")
+}
+
+pub fn dependency_usage_more(count: usize) -> String {
+    format!("and {count} more")
+}
+
+pub fn dependency_fix_range(from: &str, to: &str) -> String {
+    format!("{from} \u{2192} {to}")
+}
+
+pub fn dependency_bump_applied(name: &str, from: &str, to: &str) -> String {
+    format!("Updated {name} from {from} to {to} in the manifest")
+}
+
+pub fn dependency_tree_advisories(count: usize) -> String {
+    format!("{count} advisories")
+}

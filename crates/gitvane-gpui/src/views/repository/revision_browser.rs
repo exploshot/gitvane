@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context};
 use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
-use crate::model::{RevisionBrowserAction, RevisionBrowserModel, short_oid};
+use crate::model::{BrowserRow, RevisionBrowserAction, RevisionBrowserModel, short_oid};
 use crate::organisms::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
 
 pub(super) struct RevisionBrowserState {
@@ -42,6 +42,10 @@ impl RepositoryView {
         else {
             return;
         };
+        self.open_revision_at(revision, cx);
+    }
+
+    fn open_revision_at(&mut self, revision: String, cx: &mut Context<Self>) {
         let generation = self.revision_browser.model.open(revision.clone());
         self.revision_browser.modal.open();
         let listing = self.runtime.list_tree(self.path.clone(), revision);
@@ -52,6 +56,18 @@ impl RepositoryView {
             cx.notify();
         });
         cx.notify();
+    }
+
+    pub(super) fn open_revision_file_at_line(
+        &mut self,
+        revision: String,
+        path: String,
+        line: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_revision_at(revision.clone(), cx);
+        let row = BrowserRow { path, line: Some(line), text: None };
+        self.load_revision_file(row, revision, cx);
     }
 
     fn revision_browser_action(&mut self, action: RevisionBrowserAction, cx: &mut Context<Self>) {
@@ -88,6 +104,10 @@ impl RepositoryView {
         let Some(row) = self.revision_browser.model.row(position) else {
             return;
         };
+        self.load_revision_file(row, revision, cx);
+    }
+
+    fn load_revision_file(&mut self, row: BrowserRow, revision: String, cx: &mut Context<Self>) {
         let generation = self.revision_browser.model.open_file(&row);
         let loading = self.runtime.file_at_revision(self.path.clone(), row.path, revision);
         self.spawn_tracked(copy::JOB_LOADING_FILE_VIEW, loading, cx, move |view, outcome, cx| {

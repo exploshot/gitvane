@@ -48,13 +48,14 @@ const INVENTORY_COLUMNS: [DependencyColumn; 10] = [
     DependencyColumn::Status,
 ];
 
-const DELTA_COLUMNS: [DependencyColumn; 6] = [
+const DELTA_COLUMNS: [DependencyColumn; 7] = [
     DependencyColumn::Package,
     DependencyColumn::Ecosystem,
     DependencyColumn::Manifest,
     DependencyColumn::Update,
     DependencyColumn::Current,
     DependencyColumn::Advisories,
+    DependencyColumn::Status,
 ];
 
 fn inventory_spec(column: DependencyColumn) -> ColumnSpec {
@@ -381,6 +382,17 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
         DependencyColumn::Update => {
             frame.child(div().child(badge(row.kind.label(), row.kind.tone())))
         }
+        DependencyColumn::Status => match &row.status {
+            Some(cell) if !cell.unreported => {
+                frame.child(dependency_status_pills(cell.status, &cell.note, None))
+            }
+            Some(cell) => {
+                frame.child(div().text_color(rgb(palette.text_faint)).child(cell.status.label))
+            }
+            None => frame.child(
+                div().text_color(rgb(palette.text_faint)).child(copy::DEPENDENCY_FACET_UNASSESSED),
+            ),
+        },
         _ => frame.child(advisory_chips(row.introduced.clone(), row.fixed.clone())),
     }
 }

@@ -26,6 +26,7 @@ mod defer_pull_request;
 mod dependency_chips;
 mod dependency_config_dialog;
 mod dependency_detail;
+mod dependency_explore;
 mod dependency_insights;
 mod dependency_package_facts;
 mod dependency_policy_form;

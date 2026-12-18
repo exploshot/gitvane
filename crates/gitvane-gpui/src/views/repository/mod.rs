@@ -282,6 +282,7 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
+    head_follow: Option<String>,
     history_worktrees: Listing<Vec<Worktree>>,
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
@@ -491,6 +492,7 @@ impl RepositoryView {
             reorder_loads: LoadGate::default(),
             reorder_due: false,
             open_deferred: true,
+            head_follow: None,
             history_worktrees: Listing::Pending,
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
@@ -1184,12 +1186,14 @@ impl RepositoryView {
                 self.finish_first_page(cx);
             }
             PageEffect::Prepended => {
+                self.follow_head(cx);
                 let added = self.graph.display_len().saturating_sub(shown_before);
                 let shifted = self.graph_scroll.offset().y - px(row_scroll_offset_px(added));
                 self.graph_scroll.set_offset(gpui::point(px(0.0), shifted));
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
             PageEffect::Applied => {
+                self.follow_head(cx);
                 self.finish_first_page(cx);
                 self.restore_scroll();
             }
@@ -2849,7 +2853,9 @@ impl RepositoryView {
             WorkingTarget::Inspected => self.shown_path(),
         };
         let path_text = path.display().to_string();
-        let previous_head = self.working_model_mut(target).head_sha().map(str::to_owned);
+        let previous_head = (target == WorkingTarget::Current)
+            .then(|| self.working.head_sha().map(str::to_owned))
+            .flatten();
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
                 let failure = WorktreeFailure::classify(&error);
@@ -2865,7 +2871,7 @@ impl RepositoryView {
                 self.dismiss_worktree_messages(&[path_text], cx);
                 self.load_working_stats(generation, target, cx);
                 if target == WorkingTarget::Current {
-                    self.follow_head(previous_head, cx);
+                    self.expect_head_move(previous_head, cx);
                     self.refresh_coupling(cx);
                     self.load_ownership_gaps(cx);
                 }
@@ -2877,18 +2883,31 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn follow_head(&mut self, previous: Option<String>, cx: &mut Context<Self>) {
-        let (Some(previous), Some(head)) = (previous, self.working.head_sha().map(str::to_owned))
-        else {
+    fn expect_head_move(&mut self, previous: Option<String>, cx: &mut Context<Self>) {
+        let moved = previous.filter(|previous| {
+            self.working.head_sha() != Some(previous.as_str())
+                && self.graph_selected.as_deref() == Some(previous.as_str())
+        });
+        self.head_follow = moved.or(self.head_follow.take());
+        self.follow_head(cx);
+    }
+
+    fn follow_head(&mut self, cx: &mut Context<Self>) {
+        let Some(previous) = self.head_follow.take() else {
             return;
         };
-        if head == previous || self.graph_selected.as_deref() != Some(previous.as_str()) {
+        let Some(head) = self.working.head_sha().map(str::to_owned) else {
+            return;
+        };
+        if self.graph_selected.as_deref() != Some(previous.as_str()) {
             return;
         }
-        let Some(parents) = self.graph.detail(&head).map(|(node, _)| node.parents.clone()) else {
-            return;
-        };
-        self.select_commit(&head, parents, SelectionGesture::Replace, cx);
+        match self.graph.detail(&head).map(|(node, _)| node.parents.clone()) {
+            Some(parents) => {
+                self.select_commit(&head, parents, SelectionGesture::Replace, cx);
+            }
+            None => self.head_follow = Some(previous),
+        }
     }
 
     fn graph_worktrees(&self) -> Vec<WorktreeRowView> {

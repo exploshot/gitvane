@@ -123,3 +123,128 @@ class LeasedEngineName(unittest.TestCase):
         lease.slot = 0
         child = self.run_main(lease, {'DAGGER_CACHE_SLOT': 'a'})
         self.assertEqual(child['DAGGER_CACHE_SLOT'], '0')
+
+
+class RecordingBroker:
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+        self.calls = []
+
+    def call(self, method, path, body=None, timeout=None, headers=None):
+        self.calls.append((method, path, headers))
+        if path == '/lease' and method == 'POST':
+            status = self.statuses.pop(0)
+            payload = {'lease_id': 'l1', 'engine': ENGINE_NAME, 'engine_url': ENGINE_URL, 'ttl': 3600}
+            return status, payload if status == 200 else {}, {'Retry-After': '1'}
+        return 200, {}, {}
+
+
+class LeaseProfileHeader(unittest.TestCase):
+    PROFILE = 'verify-fast'
+
+    def acquire(self, statuses, profile):
+        broker = RecordingBroker(statuses)
+        with mock.patch.object(lease_client.threading.Event, 'wait', return_value=False):
+            lease, _ = lease_client.acquire(broker, 'org/repo', 'job', 'runner', 1, None, (), profile=profile)
+        if lease:
+            lease.release()
+        return broker, lease
+
+    def test_a_valid_profile_is_sent_on_the_first_post_and_the_429_retry(self):
+        broker, lease = self.acquire([429, 200], self.PROFILE)
+        posts = [c for c in broker.calls if c[:2] == ('POST', '/lease')]
+        self.assertIsNotNone(lease)
+        self.assertEqual(len(posts), 2)
+        for _, _, headers in posts:
+            self.assertEqual(headers, {lease_client.PROFILE_HEADER: self.PROFILE})
+        self.assertEqual(lease_client.PROFILE_HEADER, 'X-Lease-Profile')
+
+    def test_no_profile_sends_no_header(self):
+        broker, _ = self.acquire([429, 200], None)
+        posts = [c for c in broker.calls if c[:2] == ('POST', '/lease')]
+        self.assertEqual(len(posts), 2)
+        self.assertEqual([headers for _, _, headers in posts], [None, None])
+
+    def test_other_broker_calls_never_carry_the_profile(self):
+        broker, lease = self.acquire([200], self.PROFILE)
+        lease.ok()
+        others = [c for c in broker.calls if c[:2] != ('POST', '/lease')]
+        self.assertGreaterEqual(len(others), 2)
+        self.assertEqual([headers for _, _, headers in others], [None] * len(others))
+
+    def test_broker_call_merges_extra_headers_into_the_request(self):
+        sent = {}
+
+        class Connection:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def request(self, method, path, body=None, headers=None):
+                sent.update(headers)
+                raise OSError
+
+            def close(self):
+                return None
+
+        broker = lease_client.Broker('http://broker.example:8480', 'a' * 40)
+        with mock.patch.object(lease_client.http.client, 'HTTPConnection', Connection):
+            status, _, _ = broker.call('POST', '/lease', {}, headers={'X-Lease-Profile': self.PROFILE})
+        self.assertEqual(status, 0)
+        self.assertEqual(sent['X-Lease-Profile'], self.PROFILE)
+        self.assertIn('Authorization', sent)
+
+    def run_main(self, argv, extra):
+        picked = {}
+
+        def pick(*args, **kwargs):
+            picked.update(kwargs)
+            picked['positional'] = args
+            return None, None, 'none'
+
+        stderr = io.StringIO()
+        with mock.patch.object(lease_client, 'pick_engine', side_effect=pick), \
+                mock.patch.object(lease_client, 'Broker', return_value=object()), \
+                mock.patch.object(lease_client.subprocess, 'Popen', return_value=FakeProcess()), \
+                contextlib.redirect_stderr(stderr):
+            lease_client.main(argv, env={**ENVIRONMENT, **extra})
+        return picked, stderr.getvalue()
+
+    def test_invalid_profiles_are_ignored_and_never_printed(self):
+        hostile = ['UPPER', 'has space', 'x' * 33, 'a\nb', 'under_score', 'secret-Value']
+        checked = 0
+        for value in hostile:
+            for argv, extra in ((['--profile', value, '--', 'true'], {}), (['--', 'true'], {'DAGGER_LEASE_PROFILE': value})):
+                with self.subTest(value=value, argv=argv):
+                    picked, stderr = self.run_main(argv, extra)
+                    self.assertIn('positional', picked)
+                    self.assertTrue(picked['positional'][-1] is None or picked['positional'][-1] != value)
+                    self.assertNotIn(value, stderr)
+                    self.assertNotIn(value.strip(), stderr)
+                    self.assertIn('ignoring it', stderr)
+                    checked += 1
+        self.assertEqual(checked, len(hostile) * 2)
+
+    def test_a_valid_profile_reaches_pick_engine_from_the_flag_and_the_environment(self):
+        for argv, extra in ((['--profile', self.PROFILE, '--', 'true'], {}),
+                            (['--', 'true'], {'DAGGER_LEASE_PROFILE': self.PROFILE})):
+            picked, stderr = self.run_main(argv, extra)
+            self.assertEqual(picked['positional'][-1], self.PROFILE)
+            self.assertNotIn('ignoring it', stderr)
+
+    def test_the_profile_is_not_exported_to_the_child(self):
+        lease = FakeLease()
+        captured = {}
+
+        def popen(command, env, **kwargs):
+            captured.update(env)
+            return FakeProcess()
+
+        with mock.patch.object(lease_client, 'acquire', return_value=(lease, '')), \
+                mock.patch.object(lease_client, 'reachable', return_value=True), \
+                mock.patch.object(lease_client, 'Broker', return_value=object()), \
+                mock.patch.object(lease_client.subprocess, 'Popen', side_effect=popen), \
+                contextlib.redirect_stderr(io.StringIO()):
+            lease_client.main(['--profile', self.PROFILE, '--', 'true'],
+                              env={**ENVIRONMENT, 'DAGGER_LEASE_PROFILE': self.PROFILE})
+        self.assertTrue(captured)
+        self.assertNotIn('DAGGER_LEASE_PROFILE', captured)

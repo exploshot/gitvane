@@ -122,11 +122,12 @@ impl DependencyCooldown {
         }
     }
 
+    pub fn largest_days(&self) -> u32 {
+        [self.npm_days, self.crates_io_days].into_iter().flatten().fold(self.global_days, u32::max)
+    }
+
     pub fn is_valid(&self) -> bool {
-        [Some(self.global_days), self.npm_days, self.crates_io_days]
-            .into_iter()
-            .flatten()
-            .all(|days| days <= COOLDOWN_MAX_DAYS)
+        self.largest_days() <= COOLDOWN_MAX_DAYS
     }
 }
 

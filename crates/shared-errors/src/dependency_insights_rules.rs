@@ -68,12 +68,18 @@ pub enum DependencyInsightsRejection {
     LockfileFormatUnsupported { lockfile: String },
     #[error("bump path {path} is not an allowed manifest or lockfile")]
     BumpPathNotAllowed { path: String },
-    #[error("usage scan over {files} files exceeds the cap of {limit}")]
-    UsageScanOverCap { files: u64, limit: u64 },
+    #[error("usage scan matched more lines than the cap of {limit}")]
+    UsageScanOverCap { limit: u64 },
     #[error("cooldown of {days} days exceeds the maximum of {maximum}")]
     CooldownOutOfRange { days: u32, maximum: u32 },
     #[error("licence expression of {package} is invalid")]
     LicenseExpressionInvalid { package: String },
-    #[error("dependency action {action} is not available yet")]
-    ActionNotAvailable { action: String },
+    #[error("dependency usage query invalid: {detail}")]
+    UsageQueryInvalid { detail: String },
+    #[error("dependency bump plan invalid: {detail}")]
+    BumpPlanInvalid { detail: String },
+    #[error("manifest {manifest} is not in the dependency inventory")]
+    ManifestNotInInventory { manifest: String },
+    #[error("release data for {package} is not cached; run the online scan first")]
+    ReleaseDataUnavailable { package: String },
 }

@@ -1,18 +1,24 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use dependency_insights::bump::{plan_bump, transitive_refusal};
 use dependency_insights::inventory::{LockInventory, inventory_with_direct};
+use dependency_insights::locate::{lockfile_location, span_location};
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
 };
+use dependency_insights::usage::UsageMatcher;
 use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::dependency_actions::MAX_USAGES;
+use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
 use shared_types::{
-    BumpTarget, DependencyBumpPlan, DependencyIdentity, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyLocations, DependencyOrigin, DependencyOriginOutcome,
-    DependencyPath, DependencyReadLimit, DependencyRelation, DependencyRevision,
-    DependencyTreeView, DependencyUnavailable, DependencyUsageQuery, DependencyUsageReport,
-    Ecosystem,
+    BumpTarget, DEPENDENCY_ECOSYSTEMS, DependencyBumpPlan, DependencyIdentity, DependencyInsight,
+    DependencyInventoryOutcome, DependencyInventoryRead, DependencyLocations, DependencyOrigin,
+    DependencyOriginOutcome, DependencyPath, DependencyReadLimit, DependencyRelation,
+    DependencyRevision, DependencyTreeView, DependencyUnavailable, DependencyUsage,
+    DependencyUsageQuery, DependencyUsageReport, Ecosystem,
 };
 use store::engine::Engine;
 
@@ -21,12 +27,11 @@ use crate::reads::{ReadOperation, ReadResult};
 type Documents = BTreeMap<String, Vec<u8>>;
 
 pub const ORIGIN_WALK_COMMIT_CAP: usize = 2_000;
-const TREE_ACTION: &str = "dependency_tree";
-const PATHS_ACTION: &str = "dependency_paths";
-const LOCATIONS_ACTION: &str = "dependency_locations";
-const USAGES_ACTION: &str = "dependency_usages";
-const BUMP_PLAN_ACTION: &str = "dependency_bump_plan";
-const BUMP_WRITE_ACTION: &str = "write_dependency_bump";
+const DOCUMENT_UNREADABLE: &str = "dependency document is truncated or not utf-8";
+const USAGE_LINE_INVALID: &str = "usage line number does not fit";
+const BUMP_PLAN_DIVERGES: &str = "the plan differs from the one derived from the current manifest";
+const LOCKFILE_NAME_COUNT: usize = 4;
+const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 
 pub fn read_inventory(
@@ -53,56 +58,297 @@ pub fn read_origin(
     })
 }
 
-fn unavailable_action(action: &str) -> Error {
+fn read_view(
+    path: &str,
+    revision: &DependencyRevision,
+    cache: Option<&Engine>,
+) -> Result<DependencyInventoryRead> {
+    inventory_at(path, revision, &DEPENDENCY_ECOSYSTEMS, cache)
+}
+
+fn revision_documents(
+    path: &str,
+    revision: &DependencyRevision,
+    wanted: impl IntoIterator<Item = String>,
+) -> Result<Documents> {
+    let oid = resolve(path, revision)?;
+    let source = RevisionBlobSource::open(path)?;
+    let reader = source.revision(&oid)?;
+    let (documents, truncated) = read_documents(&reader, wanted)?;
+    if truncated {
+        return Err(Error::Validation { reason: DOCUMENT_UNREADABLE.to_owned() });
+    }
+    Ok(documents)
+}
+
+fn manifest_unknown(manifest: &str) -> Error {
     Error::DependencyInsights {
-        reason: DependencyInsightsRejection::ActionNotAvailable { action: action.to_owned() },
+        reason: DependencyInsightsRejection::ManifestNotInInventory {
+            manifest: manifest.to_owned(),
+        },
     }
 }
 
+fn same_declaration(row: &DependencyIdentity, wanted: &DependencyIdentity) -> bool {
+    row.ecosystem == wanted.ecosystem
+        && row.name == wanted.name
+        && row.alias_of == wanted.alias_of
+        && row.source == wanted.source
+        && row.manifest_path == wanted.manifest_path
+}
+
 pub fn read_tree(
-    _path: &str,
-    _revision: &DependencyRevision,
-    _manifest: &str,
+    path: &str,
+    revision: &DependencyRevision,
+    manifest: &str,
+    cache: Option<&Engine>,
 ) -> Result<DependencyTreeView> {
-    Err(unavailable_action(TREE_ACTION))
+    let read = read_view(path, revision, cache)?;
+    let lockfiles = revision_documents(
+        path,
+        revision,
+        read.inventory
+            .nodes
+            .iter()
+            .filter(|node| node.manifest == manifest)
+            .filter_map(|node| node.lockfile.clone())
+            .collect::<BTreeSet<_>>(),
+    )?;
+    dependency_insights::tree::dependency_tree(&read.inventory, manifest, &lockfiles)
 }
 
 pub fn read_paths(
-    _path: &str,
-    _revision: &DependencyRevision,
-    _identity: &DependencyIdentity,
+    path: &str,
+    revision: &DependencyRevision,
+    identity: &DependencyIdentity,
+    cache: Option<&Engine>,
 ) -> Result<Vec<DependencyPath>> {
-    Err(unavailable_action(PATHS_ACTION))
+    let read = read_view(path, revision, cache)?;
+    dependency_insights::tree::dependency_paths(&read.inventory, identity)
 }
 
 pub fn read_locations(
-    _path: &str,
-    _revision: &DependencyRevision,
-    _identity: &DependencyIdentity,
+    path: &str,
+    revision: &DependencyRevision,
+    identity: &DependencyIdentity,
+    cache: Option<&Engine>,
 ) -> Result<DependencyLocations> {
-    Err(unavailable_action(LOCATIONS_ACTION))
+    let read = read_view(path, revision, cache)?;
+    let direct = read.direct.iter().find(|row| same_declaration(&row.identity, identity));
+    let (lockfile, name, version, manifest, resolved_span) = match direct {
+        Some(row) => {
+            let resolved = row.resolved.as_ref();
+            (
+                resolved.map(|resolved| resolved.lockfile_path.clone()),
+                row.identity.name.clone(),
+                resolved.map(|resolved| resolved.version.clone()),
+                row.declared.span.map(|span| span_location(&row.identity.manifest_path, &span)),
+                resolved.and_then(|resolved| resolved.span),
+            )
+        }
+        None => {
+            let node = read
+                .inventory
+                .nodes
+                .iter()
+                .find(|node| {
+                    node.manifest == identity.manifest_path
+                        && node.identity.name == identity.name
+                        && node.identity.source == identity.source
+                        && identity
+                            .version
+                            .as_deref()
+                            .is_none_or(|wanted| node.resolved_version == wanted)
+                })
+                .ok_or_else(|| manifest_unknown(&identity.manifest_path))?;
+            (
+                node.lockfile.clone(),
+                node.identity.name.clone(),
+                Some(node.resolved_version.clone()),
+                None,
+                node.span,
+            )
+        }
+    };
+    let located = match (lockfile, version) {
+        (Some(lockfile), Some(version)) => match resolved_span {
+            Some(span) => Some(span_location(&lockfile, &span)),
+            None => {
+                let documents = revision_documents(path, revision, [lockfile.clone()])?;
+                documents
+                    .get(&lockfile)
+                    .and_then(|bytes| lockfile_location(&lockfile, bytes, &name, &version))
+            }
+        },
+        _ => None,
+    };
+    Ok(DependencyLocations { manifest, lockfile: located })
 }
 
 pub fn read_usages(
-    _path: &str,
-    _query: &DependencyUsageQuery,
-    _checkpoint: &dyn Fn() -> Result<()>,
+    path: &str,
+    query: &DependencyUsageQuery,
+    checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyUsageReport> {
-    Err(unavailable_action(USAGES_ACTION))
+    query.validated()?;
+    let matcher = UsageMatcher::new(&query.identity)?;
+    let pathspecs = UsageMatcher::pathspecs(&query.roots, &query.identity);
+    let report = git_engine::grep_tree(
+        path,
+        matcher.pattern(),
+        query.revision.as_deref(),
+        &pathspecs,
+        checkpoint,
+    )?;
+    let mut usages = Vec::new();
+    for found in &report.matches {
+        let Some((column, kind, text)) = matcher.classify(&found.path, &found.text) else {
+            continue;
+        };
+        let line = u32::try_from(found.line)
+            .map_err(|_| Error::Validation { reason: USAGE_LINE_INVALID.to_owned() })?;
+        usages.push(DependencyUsage { path: found.path.clone(), line, column, text, kind });
+    }
+    let over_cap = usages.len() > MAX_USAGES;
+    usages.truncate(MAX_USAGES);
+    if report.truncated && usages.is_empty() {
+        return Err(Error::DependencyInsights {
+            reason: DependencyInsightsRejection::UsageScanOverCap {
+                limit: u64::try_from(git_engine::MAX_GREP_MATCHES)
+                    .map_err(|_| Error::Validation { reason: USAGE_LINE_INVALID.to_owned() })?,
+            },
+        });
+    }
+    Ok(DependencyUsageReport { usages, truncated: report.truncated || over_cap })
+}
+
+fn now_unix() -> Result<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .map_err(|_| Error::Validation { reason: CLOCK_BEFORE_EPOCH.to_owned() })
+}
+
+fn cached_target(
+    row: &DependencyInsight,
+    target: &BumpTarget,
+    database: Option<&store::StoreHandle>,
+) -> Result<String> {
+    let unavailable = || Error::DependencyInsights {
+        reason: DependencyInsightsRejection::ReleaseDataUnavailable {
+            package: row.identity.name.clone(),
+        },
+    };
+    if let BumpTarget::Fixed(version) = target {
+        return Ok(version.clone());
+    }
+    let (Some(database), Some(resolved)) = (database, row.resolved.as_ref()) else {
+        return Err(unavailable());
+    };
+    let parts = [
+        row.identity.ecosystem.name(),
+        row.identity.name.as_str(),
+        row.declared.raw.as_str(),
+        resolved.version.as_str(),
+    ];
+    let releases = store::get_registry_release_cache(
+        database,
+        &parts,
+        now_unix()?,
+        RELEASE_CACHE_MAX_AGE_SECONDS,
+    )?
+    .ok_or_else(unavailable)?;
+    let chosen = match target {
+        BumpTarget::Latest => releases.latest_stable_overall,
+        BumpTarget::Wanted => releases.latest_within_constraint,
+        BumpTarget::Fixed(_) => None,
+    };
+    chosen.ok_or_else(unavailable)
 }
 
 pub fn read_bump_plan(
-    _path: &str,
-    _revision: &DependencyRevision,
-    _identity: &DependencyIdentity,
-    _target: &BumpTarget,
+    path: &str,
+    revision: &DependencyRevision,
+    identity: &DependencyIdentity,
+    target: &BumpTarget,
+    cache: Option<&Engine>,
+    database: Option<&store::StoreHandle>,
 ) -> Result<DependencyBumpPlan> {
-    Err(unavailable_action(BUMP_PLAN_ACTION))
+    let read = read_view(path, revision, cache)?;
+    let Some(row) = read.direct.iter().find(|row| same_declaration(&row.identity, identity)) else {
+        let transitive = read.inventory.nodes.iter().find(|node| {
+            node.manifest == identity.manifest_path
+                && node.identity.name == identity.name
+                && matches!(node.relation, DependencyRelation::Transitive { .. })
+        });
+        let lockfile = transitive.and_then(|node| node.lockfile.as_deref());
+        return Err(match lockfile {
+            Some(lockfile) => transitive_refusal(lockfile, &identity.name),
+            None => manifest_unknown(&identity.manifest_path),
+        });
+    };
+    let to = cached_target(row, target, database)?;
+    let documents = revision_documents(path, revision, [identity.manifest_path.clone()])?;
+    let bytes = documents
+        .get(&identity.manifest_path)
+        .ok_or_else(|| manifest_unknown(&identity.manifest_path))?;
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| Error::Validation { reason: DOCUMENT_UNREADABLE.to_owned() })?;
+    plan_bump(row, text, &to)
 }
 
-pub fn apply_bump(_path: &str, plan: &DependencyBumpPlan) -> Result<usize> {
-    plan.validated()?;
-    Err(unavailable_action(BUMP_WRITE_ACTION))
+fn working_documents(path: &str, manifest: &str) -> Result<Documents> {
+    let limit = u64::try_from(MAX_REVISION_BYTES)
+        .map_err(|_| Error::Validation { reason: DOCUMENT_UNREADABLE.to_owned() })?;
+    let root = std::path::Path::new(path);
+    let mut directories = vec![String::new()];
+    let mut walked = String::new();
+    if let Some((parents, _)) = manifest.rsplit_once('/') {
+        for part in parents.split('/') {
+            walked = if walked.is_empty() { part.to_owned() } else { format!("{walked}/{part}") };
+            directories.push(walked.clone());
+        }
+    }
+    let mut documents = Documents::new();
+    for directory in directories {
+        for name in MANIFEST_NAMES.iter().chain(RELATED_NAMES[..LOCKFILE_NAME_COUNT].iter()) {
+            let relative = if directory.is_empty() {
+                (*name).to_owned()
+            } else {
+                format!("{directory}/{name}")
+            };
+            if let Some(text) = git_engine::read_project_file(root, &relative, limit)? {
+                documents.insert(relative, text.into_bytes());
+            }
+        }
+    }
+    Ok(documents)
+}
+
+pub fn apply_bump(path: &str, plan: &DependencyBumpPlan) -> Result<usize> {
+    let plan = plan.validated()?;
+    let manifest = plan.identity.manifest_path.as_str();
+    let documents = working_documents(path, manifest)?;
+    let current = documents
+        .get(manifest)
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .ok_or_else(|| manifest_unknown(manifest))?;
+    if plan.files.iter().any(|file| file.preimage.as_deref() != Some(current)) {
+        return Err(Error::WorkingFileStale { path: manifest.to_owned() });
+    }
+    let (rows, _) = analyze(&documents, &[plan.identity.ecosystem])?;
+    let row = rows
+        .iter()
+        .find(|row| same_declaration(&row.identity, &plan.identity))
+        .ok_or_else(|| manifest_unknown(manifest))?;
+    if plan_bump(row, current, &plan.to)? != *plan {
+        return Err(Error::DependencyInsights {
+            reason: DependencyInsightsRejection::BumpPlanInvalid {
+                detail: BUMP_PLAN_DIVERGES.to_owned(),
+            },
+        });
+    }
+    git_engine::write_project_files(path, &plan.files, &[manifest])
 }
 
 pub async fn fetch_dependency_inventory<R, F>(

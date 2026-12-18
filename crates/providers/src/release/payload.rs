@@ -6,6 +6,7 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
     Ecosystem, MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState,
 };
+use shared_types::license_within_cap;
 
 use super::{ReleaseRequest, rejected};
 use crate::json_bounds::{Budgets, Violation, check_depth, check_value};
@@ -41,6 +42,8 @@ struct CrateVersion {
     num: String,
     yanked: bool,
     created_at: Option<String>,
+    #[serde(default)]
+    license: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +58,8 @@ struct NpmPayload {
 struct NpmVersion {
     version: String,
     name: String,
+    #[serde(default)]
+    license: Option<serde_json::Value>,
 }
 
 struct UniqueVersions(BTreeMap<String, NpmVersion>);
@@ -97,6 +102,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
     check_value(&value, RELEASE_JSON_BUDGETS)
         .map_err(|violation| bounds_error(ecosystem, violation))?;
     let mut versions = Vec::new();
+    let mut licenses = BTreeMap::new();
     match ecosystem {
         Ecosystem::CratesIo => {
             let payload: CratePayload = serde_json::from_slice(bytes)
@@ -112,6 +118,9 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                 let version = parse_version(ecosystem, &record.num)?;
                 if !seen.insert(record.num) {
                     return Err(invalid(ecosystem, "duplicate release"));
+                }
+                if let Some(license) = record.license {
+                    licenses.insert(version.clone(), license);
                 }
                 if !record.yanked && version.pre.is_empty() {
                     versions.push((version, record.created_at));
@@ -129,6 +138,9 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                     return Err(invalid(ecosystem, "release identity mismatch"));
                 }
                 let version = parse_version(ecosystem, &record.version)?;
+                if let Some(serde_json::Value::String(license)) = record.license {
+                    licenses.insert(version.clone(), license);
+                }
                 if version.pre.is_empty() {
                     versions.push((version, payload.time.remove(&key)));
                 }
@@ -138,6 +150,18 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
     let Some(installed) = &request.installed else {
         return Ok(ReleaseAvailability::default());
     };
+    let license = licenses
+        .get(installed)
+        .map(|license| {
+            if license_within_cap(license) {
+                Ok(license.clone())
+            } else {
+                Err(rejected(DependencyInsightsRejection::LicenseExpressionInvalid {
+                    package: request.package().as_str().to_owned(),
+                }))
+            }
+        })
+        .transpose()?;
     let mut within = None;
     for (version, _) in &versions {
         if request.constraint.matches(version)? && within.is_none_or(|current| version > current) {
@@ -170,7 +194,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                 state: ReleaseState::Known,
                 latest_release_day,
                 release_days,
-                license: None,
+                license,
             })
         }
         None => Ok(ReleaseAvailability { state: ReleaseState::Known, ..Default::default() }),

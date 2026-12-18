@@ -12,6 +12,7 @@ use dependency_insights::policy::{
 use dependency_insights::revision;
 use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
 use shared_types::{
     AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
     DeclaredConstraint, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
@@ -36,7 +37,6 @@ const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
 const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
-const RELEASE_CACHE_MAX_AGE_SECONDS: u64 = 24 * 60 * 60;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
     "package.json",

@@ -1916,6 +1916,7 @@ dependencies = [
  "chrono",
  "glob",
  "node-semver",
+ "regex",
  "semver",
  "serde",
  "serde_json",

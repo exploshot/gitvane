@@ -1,7 +1,7 @@
 use super::{ReadOperation, ReadResult};
 use shared_errors::{Error, Result};
 use shared_types::dependency_actions::{
-    MAX_PATHS_PER_PACKAGE, MAX_TREE_NODES, MAX_USAGE_TEXT_BYTES, MAX_USAGES,
+    MAX_PATHS_PER_PACKAGE, MAX_TREE_NODES, MAX_USAGE_TEXT_BYTES, MAX_USAGES, license_within_cap,
 };
 use shared_types::repository_insights::RepositoryActivity;
 use shared_types::{
@@ -775,6 +775,7 @@ impl ReadResult {
                     && view.roots.iter().all(|root| (*root as usize) < view.nodes.len())
                     && view.nodes.iter().all(|node| {
                         node.children.iter().all(|child| (*child as usize) < view.nodes.len())
+                            && node.license.as_deref().is_none_or(license_within_cap)
                     })
             }
             (Self::DependencyPaths(paths), ReadOperation::DependencyPaths { .. }) => {

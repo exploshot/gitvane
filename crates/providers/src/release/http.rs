@@ -12,8 +12,11 @@ use tokio::time::Instant;
 use super::{ReleaseFuture, ReleaseRequest, ReleaseTransport, rejected};
 use crate::retry_after::{ParsedRetryAfter, parse_retry_after};
 
+const CRATES_API_ORIGIN: &str = "https://crates.io";
+const NPM_REGISTRY_ORIGIN: &str = "https://registry.npmjs.org";
+const CRATES_INDEX_ORIGIN: &str = "https://index.crates.io";
 pub const RELEASE_ORIGIN_ALLOWLIST: [&str; 3] =
-    ["https://crates.io", "https://registry.npmjs.org", "https://index.crates.io"];
+    [CRATES_API_ORIGIN, NPM_REGISTRY_ORIGIN, CRATES_INDEX_ORIGIN];
 pub const RELEASE_USER_AGENT: &str =
     "GitVane/0.1 (desktop dependency release metadata; opt-in scan)";
 pub const MAX_RELEASE_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -225,14 +228,14 @@ fn request_url(request: &ReleaseRequest) -> Result<Url> {
 
 fn origin(ecosystem: Ecosystem) -> &'static str {
     match ecosystem {
-        Ecosystem::CratesIo => RELEASE_ORIGIN_ALLOWLIST[0],
-        Ecosystem::Npm => RELEASE_ORIGIN_ALLOWLIST[1],
+        Ecosystem::CratesIo => CRATES_API_ORIGIN,
+        Ecosystem::Npm => NPM_REGISTRY_ORIGIN,
     }
 }
 
 fn origin_allowed(ecosystem: Ecosystem, serialized: &str) -> bool {
     serialized == origin(ecosystem)
-        || (ecosystem == Ecosystem::CratesIo && serialized == RELEASE_ORIGIN_ALLOWLIST[2])
+        || (ecosystem == Ecosystem::CratesIo && serialized == CRATES_INDEX_ORIGIN)
 }
 
 fn validate_origin(ecosystem: Ecosystem, url: &Url) -> Result<()> {

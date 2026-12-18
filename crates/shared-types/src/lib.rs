@@ -228,9 +228,9 @@ pub mod dependency_insights;
 pub mod dependency_policy;
 pub use dependency_actions::{
     BumpTarget, DependencyBumpPlan, DependencyLocation, DependencyLocations, DependencyPath,
-    DependencyRiskSummary, DependencyTreeNode, DependencyTreeView, DependencyUsage,
-    DependencyUsageQuery, DependencyUsageReport, LockRewrite, LockRewriteBlocker,
-    MAX_DEPENDENCY_LICENSE_BYTES, RiskSeverity, UsageKind,
+    DependencyTreeNode, DependencyTreeView, DependencyUsage, DependencyUsageQuery,
+    DependencyUsageReport, LockRewriteBlocker, MAX_DEPENDENCY_LICENSE_BYTES, UsageKind,
+    license_within_cap,
 };
 pub use dependency_policy::{
     COOLDOWN_DEFAULT_DAYS, COOLDOWN_MAX_DAYS, DependencyCooldown, DependencyPolicy,

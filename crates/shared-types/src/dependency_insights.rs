@@ -26,6 +26,7 @@ const INVALID_SELECTOR: &str = "invalid dependency lookup selector";
 pub const MAX_DEPENDENCY_NAME_BYTES: usize = 512;
 pub const MAX_DEPENDENCY_VERSION_BYTES: usize = 256;
 pub const MAX_DEPENDENCY_PATH_BYTES: usize = 4_096;
+pub const RELEASE_CACHE_MAX_AGE_SECONDS: u64 = 24 * 60 * 60;
 pub const MAX_ADVISORY_ALIASES: usize = 64;
 pub const MAX_ADVISORY_LINKS: usize = 32;
 pub const MAX_ADVISORY_SUMMARY_BYTES: usize = 4_096;

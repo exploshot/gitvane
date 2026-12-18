@@ -1,30 +1,26 @@
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
 use crate::ProjectFileWrite;
 use crate::dependency_insights::{
     DependencyIdentity, DependencyInsightStatus, DependencyRevision, MAX_DEPENDENCY_PATH_BYTES,
+    MAX_DEPENDENCY_VERSION_BYTES,
 };
 
 pub const MAX_DEPENDENCY_LICENSE_BYTES: usize = 256;
 pub const MAX_USAGE_ROOTS: usize = 64;
 pub const MAX_USAGES: usize = 2_000;
 pub const MAX_USAGE_TEXT_BYTES: usize = 512;
-pub const MAX_BUMP_FILES: usize = 4;
 pub const MAX_TREE_NODES: usize = 20_000;
 pub const MAX_PATHS_PER_PACKAGE: usize = 64;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RiskSeverity {
-    Unrated,
-    Low,
-    Medium,
-    High,
-    Critical,
-}
+pub const MAX_BUMP_CONTENT_BYTES: usize = 4 * 1024 * 1024;
+const BUMP_EXCLUDED_DIRECTORIES: [&str; 3] = ["node_modules", "vendor", "target"];
+const BUMP_MANIFEST_NAMES: [&str; 2] = ["Cargo.toml", "package.json"];
+const USAGE_ROOTS_INVALID: &str = "usage roots are not bounded repository-relative paths";
+const BUMP_SINGLE_FILE: &str = "a bump rewrites exactly one manifest file";
+const BUMP_CONTENT_OVER_CAP: &str = "bumped manifest exceeds the content cap";
+const BUMP_PREIMAGE_MISSING: &str = "bumped manifest carries no preimage";
+const BUMP_VERSION_INVALID: &str = "bump versions are empty, oversized or unchanged";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -51,18 +47,6 @@ pub struct DependencyTreeView {
     pub nodes: Vec<DependencyTreeNode>,
     pub roots: Vec<u32>,
     pub truncated: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DependencyRiskSummary {
-    pub vulnerable_direct: u32,
-    pub vulnerable_transitive: u32,
-    pub by_severity: BTreeMap<RiskSeverity, u32>,
-    pub outdated_major: u32,
-    pub licences: BTreeMap<String, u32>,
-    pub unknown_licence: u32,
-    pub stale_latest: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,19 +112,6 @@ pub enum LockRewriteBlocker {
     LockfileAbsent,
     FormatUnsupported,
     ResolutionChanges,
-    TransitiveTarget,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    tag = "kind",
-    deny_unknown_fields
-)]
-pub enum LockRewrite {
-    Rewritten,
-    ManifestOnly { reason: LockRewriteBlocker },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,15 +121,24 @@ pub struct DependencyBumpPlan {
     pub from: String,
     pub to: String,
     pub files: Vec<ProjectFileWrite>,
-    pub lockfile: LockRewrite,
+    pub lockfile: LockRewriteBlocker,
 }
 
-fn invalid(detail: &str) -> Error {
+fn usage_invalid(detail: &str) -> Error {
     Error::DependencyInsights {
-        reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
-            identifier: detail.to_owned(),
-            detail: detail.to_owned(),
-        },
+        reason: DependencyInsightsRejection::UsageQueryInvalid { detail: detail.to_owned() },
+    }
+}
+
+fn bump_invalid(detail: &str) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::BumpPlanInvalid { detail: detail.to_owned() },
+    }
+}
+
+fn path_refused(path: &str) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::BumpPathNotAllowed { path: path.to_owned() },
     }
 }
 
@@ -177,7 +157,7 @@ impl DependencyUsageQuery {
         }
         if self.roots.len() > MAX_USAGE_ROOTS || !self.roots.iter().all(|root| relative_path(root))
         {
-            return Err(invalid("invalid dependency usage roots"));
+            return Err(usage_invalid(USAGE_ROOTS_INVALID));
         }
         Ok(self)
     }
@@ -185,16 +165,40 @@ impl DependencyUsageQuery {
 
 impl DependencyBumpPlan {
     pub fn validated(&self) -> Result<&Self> {
-        if self.files.is_empty()
-            || self.files.len() > MAX_BUMP_FILES
-            || !self.files.iter().all(|file| relative_path(&file.path))
-            || self.to.is_empty()
-            || self.to.len() > crate::dependency_insights::MAX_DEPENDENCY_VERSION_BYTES
+        let [file] = self.files.as_slice() else {
+            return Err(bump_invalid(BUMP_SINGLE_FILE));
+        };
+        if !relative_path(&file.path)
+            || file.path.split('/').any(|part| BUMP_EXCLUDED_DIRECTORIES.contains(&part))
+            || file.path != self.identity.manifest_path
+            || !BUMP_MANIFEST_NAMES.iter().any(|name| basename(&file.path) == *name)
         {
-            return Err(invalid("invalid dependency bump plan"));
+            return Err(path_refused(&file.path));
+        }
+        if file.content.len() > MAX_BUMP_CONTENT_BYTES
+            || file.preimage.as_ref().is_some_and(|text| text.len() > MAX_BUMP_CONTENT_BYTES)
+        {
+            return Err(bump_invalid(BUMP_CONTENT_OVER_CAP));
+        }
+        if file.preimage.is_none() {
+            return Err(bump_invalid(BUMP_PREIMAGE_MISSING));
+        }
+        if !version_within_cap(&self.from) || !version_within_cap(&self.to) || self.from == self.to
+        {
+            return Err(bump_invalid(BUMP_VERSION_INVALID));
         }
         Ok(self)
     }
+}
+
+fn basename(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
+fn version_within_cap(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_DEPENDENCY_VERSION_BYTES
+        && !value.chars().any(char::is_control)
 }
 
 pub fn license_within_cap(license: &str) -> bool {

@@ -544,7 +544,10 @@ pub enum IpcDependencyInsightsRefusal {
     UsageScanOverCap,
     CooldownOutOfRange,
     LicenseExpressionInvalid,
-    ActionNotAvailable,
+    UsageQueryInvalid,
+    BumpPlanInvalid,
+    ManifestNotInInventory,
+    ReleaseDataUnavailable,
 }
 
 impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsightsRefusal {
@@ -659,8 +662,17 @@ impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsights
             shared_errors::DependencyInsightsRejection::LicenseExpressionInvalid { .. } => {
                 Self::LicenseExpressionInvalid
             }
-            shared_errors::DependencyInsightsRejection::ActionNotAvailable { .. } => {
-                Self::ActionNotAvailable
+            shared_errors::DependencyInsightsRejection::UsageQueryInvalid { .. } => {
+                Self::UsageQueryInvalid
+            }
+            shared_errors::DependencyInsightsRejection::BumpPlanInvalid { .. } => {
+                Self::BumpPlanInvalid
+            }
+            shared_errors::DependencyInsightsRejection::ManifestNotInInventory { .. } => {
+                Self::ManifestNotInInventory
+            }
+            shared_errors::DependencyInsightsRejection::ReleaseDataUnavailable { .. } => {
+                Self::ReleaseDataUnavailable
             }
         }
     }

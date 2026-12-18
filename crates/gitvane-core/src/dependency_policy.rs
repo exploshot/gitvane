@@ -116,14 +116,10 @@ pub fn set_cooldown(
     common_directory: &Path,
     cooldown: DependencyCooldown,
 ) -> Result<()> {
-    if let Some(days) = [Some(cooldown.global_days), cooldown.npm_days, cooldown.crates_io_days]
-        .into_iter()
-        .flatten()
-        .find(|days| *days > COOLDOWN_MAX_DAYS)
-    {
+    if !cooldown.is_valid() {
         return Err(Error::DependencyInsights {
             reason: DependencyInsightsRejection::CooldownOutOfRange {
-                days,
+                days: cooldown.largest_days(),
                 maximum: COOLDOWN_MAX_DAYS,
             },
         });

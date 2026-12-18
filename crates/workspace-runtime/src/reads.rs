@@ -1832,21 +1832,36 @@ fn dispatch_read(
             )
         }
         ReadOperation::DependencyTree { revision, manifest } => {
-            let view = crate::dependency_reads::read_tree(path, &revision, &manifest)?;
+            let view = crate::dependency_reads::read_tree(
+                path,
+                &revision,
+                &manifest,
+                services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+            )?;
             validated(
                 ReadResult::DependencyTree(view),
                 &ReadOperation::DependencyTree { revision, manifest },
             )
         }
         ReadOperation::DependencyPaths { revision, identity } => {
-            let paths = crate::dependency_reads::read_paths(path, &revision, &identity)?;
+            let paths = crate::dependency_reads::read_paths(
+                path,
+                &revision,
+                &identity,
+                services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+            )?;
             validated(
                 ReadResult::DependencyPaths(paths),
                 &ReadOperation::DependencyPaths { revision, identity },
             )
         }
         ReadOperation::DependencyLocations { revision, identity } => {
-            let locations = crate::dependency_reads::read_locations(path, &revision, &identity)?;
+            let locations = crate::dependency_reads::read_locations(
+                path,
+                &revision,
+                &identity,
+                services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+            )?;
             validated(
                 ReadResult::DependencyLocations(locations),
                 &ReadOperation::DependencyLocations { revision, identity },
@@ -1860,8 +1875,14 @@ fn dispatch_read(
             )
         }
         ReadOperation::DependencyBumpPlan { revision, identity, target } => {
-            let plan =
-                crate::dependency_reads::read_bump_plan(path, &revision, &identity, &target)?;
+            let plan = crate::dependency_reads::read_bump_plan(
+                path,
+                &revision,
+                &identity,
+                &target,
+                services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+                services.graph_cache.as_deref().map(GraphCacheService::database),
+            )?;
             validated(
                 ReadResult::DependencyBumpPlan(plan),
                 &ReadOperation::DependencyBumpPlan { revision, identity, target },

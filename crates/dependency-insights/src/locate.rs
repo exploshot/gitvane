@@ -1,0 +1,122 @@
+use std::collections::BTreeMap;
+
+use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::dependency_actions::{DependencyLocation, license_within_cap};
+use shared_types::dependency_insights::SourceSpan;
+
+const CARGO_LOCKFILE: &str = "Cargo.lock";
+const NPM_LOCKFILE: &str = "package-lock.json";
+const PNPM_LOCKFILE: &str = "pnpm-lock.yaml";
+const NODE_MODULES: &str = "node_modules/";
+const NPM_PACKAGES: &str = "packages";
+const NPM_VERSION_LOOKAHEAD: usize = 6;
+const FIRST_POSITION: u32 = 1;
+
+pub type LicenseKey = (String, String, String);
+
+fn basename(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
+fn parse_failed(manifest: &str, detail: String) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::ManifestParseFailed {
+            manifest: manifest.to_owned(),
+            detail,
+        },
+    }
+}
+
+pub fn lockfile_licenses(
+    documents: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<LicenseKey, String>> {
+    let mut licences = BTreeMap::new();
+    for (path, bytes) in documents.iter().filter(|(path, _)| basename(path) == NPM_LOCKFILE) {
+        let document: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|error| parse_failed(path, error.to_string()))?;
+        let Some(packages) = document.get(NPM_PACKAGES).and_then(serde_json::Value::as_object)
+        else {
+            continue;
+        };
+        for (key, entry) in packages {
+            let Some((_, name)) = key.rsplit_once(NODE_MODULES) else { continue };
+            let (Some(version), Some(license)) = (
+                entry.get("version").and_then(serde_json::Value::as_str),
+                entry.get("license").and_then(serde_json::Value::as_str),
+            ) else {
+                continue;
+            };
+            if !license_within_cap(license) {
+                return Err(Error::DependencyInsights {
+                    reason: DependencyInsightsRejection::LicenseExpressionInvalid {
+                        package: name.to_owned(),
+                    },
+                });
+            }
+            licences
+                .insert((path.clone(), name.to_owned(), version.to_owned()), license.to_owned());
+        }
+    }
+    Ok(licences)
+}
+
+pub fn span_location(path: &str, span: &SourceSpan) -> DependencyLocation {
+    DependencyLocation { path: path.to_owned(), line: span.line, column: span.column }
+}
+
+fn position(line_index: usize, column: usize) -> Option<(u32, u32)> {
+    let line = u32::try_from(line_index).ok()?.checked_add(FIRST_POSITION)?;
+    let column = u32::try_from(column).ok()?.checked_add(FIRST_POSITION)?;
+    Some((line, column))
+}
+
+fn cargo_position(text: &str, name: &str, version: &str) -> Option<(u32, u32)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let names = [format!("name = \"{name}\""), format!("name = '{name}'")];
+    let versions = [format!("version = \"{version}\""), format!("version = '{version}'")];
+    lines.iter().enumerate().find_map(|(index, line)| {
+        let declared = names.iter().any(|expected| line.trim() == expected);
+        let next = lines.get(index + 1)?.trim();
+        (declared && versions.iter().any(|expected| next == expected))
+            .then(|| position(index, line.len() - line.trim_start().len()))
+            .flatten()
+    })
+}
+
+fn npm_position(text: &str, name: &str, version: &str) -> Option<(u32, u32)> {
+    let key = format!("{NODE_MODULES}{name}\"");
+    let declared = format!("\"version\": \"{version}\"");
+    let lines: Vec<&str> = text.lines().collect();
+    lines.iter().enumerate().find_map(|(index, line)| {
+        let column = line.find(&key)?.checked_sub(1)?;
+        let window = lines.get(index + 1..)?.iter().take(NPM_VERSION_LOOKAHEAD);
+        let versioned = window.into_iter().any(|next| next.contains(&declared));
+        versioned.then(|| position(index, column)).flatten()
+    })
+}
+
+fn pnpm_position(text: &str, name: &str, version: &str) -> Option<(u32, u32)> {
+    let needle = format!("{name}@{version}");
+    text.lines().enumerate().find_map(|(index, line)| {
+        let trimmed = line.trim_end();
+        let column = line.find(&needle)?;
+        let closes = trimmed.ends_with(':') || trimmed.ends_with("':") || trimmed.ends_with("\":");
+        closes.then(|| position(index, column)).flatten()
+    })
+}
+
+pub fn lockfile_location(
+    path: &str,
+    bytes: &[u8],
+    name: &str,
+    version: &str,
+) -> Option<DependencyLocation> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let found = match basename(path) {
+        CARGO_LOCKFILE => cargo_position(text, name, version),
+        NPM_LOCKFILE => npm_position(text, name, version),
+        PNPM_LOCKFILE => pnpm_position(text, name, version),
+        _ => None,
+    }?;
+    Some(DependencyLocation { path: path.to_owned(), line: found.0, column: found.1 })
+}

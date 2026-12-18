@@ -26,12 +26,18 @@ function concurrentCargoLanes(laneNames: readonly string[], cargoLaneNames: Read
     .map(name => name === SHARED_TARGET_CARGO_LANE ? DEFAULT_LANE_NAME : name)).size
 }
 
+function cargoProcesses(laneNames: readonly string[], cargoLaneNames: ReadonlySet<string>, extraCargoProcesses: ReadonlyMap<string, number>): number {
+  return concurrentCargoLanes(laneNames, cargoLaneNames)
+    + laneNames.reduce((total, name) => total + (extraCargoProcesses.get(name) ?? 0), 0)
+}
+
 export function sizeGate(
   capacity: EngineCapacity,
   cargoJobsOverride: number = AUTO_SIZING,
   lanesOverride: number = AUTO_SIZING,
   laneNames: readonly string[] = [DEFAULT_LANE_NAME],
   cargoLaneNames: ReadonlySet<string> = new Set([DEFAULT_LANE_NAME]),
+  extraCargoProcesses: ReadonlyMap<string, number> = new Map(),
 ): GateSizing {
   const cpus = positiveSafeInteger(capacity.cpu_count, 'Engine CPU count')
   const memory = positiveSafeInteger(capacity.memory_bytes, 'Engine memory bytes')
@@ -49,20 +55,21 @@ export function sizeGate(
   const requestedJobs = cargoJobsOverride === AUTO_SIZING ? availableCpus : cargoJobsOverride
   let best: GateSizing | undefined
   for (let activeLanes = 1; activeLanes <= requestedLanes; activeLanes += 1) {
-    const activeRustLanes = concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)
+    const activeRustLanes = cargoProcesses(laneNames.slice(0, activeLanes), cargoLaneNames, extraCargoProcesses)
     if (activeRustLanes === 0) continue
-    const memoryJobs = Math.floor((availableMemory - activeLanes * VERIFY_LANE_PROCESS_RESERVE_BYTES)
-      / (activeLanes * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES))
+    const memoryProcesses = activeLanes + activeRustLanes - concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)
+    const memoryJobs = Math.floor((availableMemory - memoryProcesses * VERIFY_LANE_PROCESS_RESERVE_BYTES)
+      / (memoryProcesses * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES))
     const cpuJobs = Math.floor(availableCpus / activeRustLanes)
     const jobs = Math.min(requestedJobs, memoryJobs, cpuJobs)
     if (jobs < 1) continue
     if (cargoJobsOverride !== AUTO_SIZING && jobs < cargoJobsOverride) continue
     if (lanesOverride !== AUTO_SIZING && activeLanes < requestedLanes) continue
-    if (jobs * activeLanes * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES
-      + activeLanes * VERIFY_LANE_PROCESS_RESERVE_BYTES > availableMemory) continue
+    if (jobs * memoryProcesses * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES
+      + memoryProcesses * VERIFY_LANE_PROCESS_RESERVE_BYTES > availableMemory) continue
     const throughput = jobs * activeRustLanes
     const bestThroughput = best === undefined ? 0 : best.cargoJobs
-      * concurrentCargoLanes(laneNames.slice(0, best.laneConcurrency), cargoLaneNames)
+      * cargoProcesses(laneNames.slice(0, best.laneConcurrency), cargoLaneNames, extraCargoProcesses)
     const meetsJobFloor = jobs >= MIN_CARGO_JOBS_PER_LANE
     const bestMeetsJobFloor = best !== undefined && best.cargoJobs >= MIN_CARGO_JOBS_PER_LANE
     const preferred = meetsJobFloor !== bestMeetsJobFloor

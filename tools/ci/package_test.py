@@ -17,6 +17,8 @@ PASSED_NAME = re.compile(r'^test (\S+) \.\.\. ok$', re.MULTILINE)
 PASSED_RESULT = re.compile(r'^test result: ok\. (\d+) passed', re.MULTILINE)
 MINIMUM_PASSED_TESTS = 1
 SERIAL_THREADS = '--test-threads=1'
+NO_RUN = '--no-run'
+BUILD_MODE = '--build'
 SERIAL_TARGETS = frozenset({('providers-remote', 'ssh_bootstrap')})
 LIB_HEADER_PREFIX = 'unittests '
 FINISHED_MESSAGE = 'package tests: {label} finished in {seconds:.0f}s (exit {code})'
@@ -26,11 +28,11 @@ INNER_CFG = '#![cfg('
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 
 
-def test_command(package, targets):
+def test_command(package, targets, flags=()):
     selectors = [argument for target in targets
                  for argument in (['--lib'] if target == lane_targets.LIB_TARGET
                                   else ['--test', target])]
-    return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, *selectors]
+    return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, *flags, *selectors]
 
 
 def pinned_names(package, target):
@@ -55,6 +57,10 @@ def target_source(package, target):
 
 def gated_by_inner_cfg(package, target):
     return target_source(package, target).read_text().lstrip().startswith(INNER_CFG)
+
+
+def build(package, targets):
+    return subprocess.call(test_command(package, targets, [NO_RUN]))
 
 
 def run(package, targets, root_skips=()):
@@ -138,7 +144,9 @@ def passed_counts(output, sections, modules):
 
 if __name__ == '__main__':
     if len(sys.argv) < 3:
-        raise SystemExit('usage: package_test.py PACKAGE TARGET [TARGET ...] [-- ROOT_SKIP ...]')
+        raise SystemExit('usage: package_test.py [--build] PACKAGE TARGET [TARGET ...] [-- ROOT_SKIP ...]')
+    if sys.argv[1] == BUILD_MODE:
+        raise SystemExit(build(sys.argv[2], sys.argv[3:]))
     arguments = sys.argv[2:]
     split = arguments.index('--') if '--' in arguments else len(arguments)
     try:

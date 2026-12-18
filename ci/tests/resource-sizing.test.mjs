@@ -187,3 +187,14 @@ test('small engines and a one-job override keep the musl test lane serial', () =
   assert.deepEqual(jobs, [1, 1, 1])
   assert.throws(() => sizeOptimizedTestJobs(1, { cpu_count: 8, memory_bytes: 3 * GIB }), /budget/)
 })
+
+test('a concurrent package test build halves the Rust lane compile share', () => {
+  const capacity = { cpu_count: 16, memory_bytes: 64 * GIB }
+  const lanes = FAST_VERIFY_LANE_NAMES.slice(0, 1)
+  const alone = sizeGate(capacity, 0, 0, lanes, CARGO_LANE_NAMES)
+  const shared = sizeGate(capacity, 0, 0, lanes, CARGO_LANE_NAMES, new Map([['rust', 1]]))
+  assert.ok(alone.cargoJobs > 0)
+  assert.ok(shared.cargoJobs > 0)
+  assert.equal(shared.cargoJobs, alone.cargoJobs / 2)
+  assert.ok(shared.cargoJobs * 2 <= capacity.cpu_count - 2)
+})

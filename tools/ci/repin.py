@@ -38,10 +38,6 @@ REQUIRED_ADDITIONAL_TARGETS = (
     ('review-analysis', 'ordering'),
     ('agents', 'conflict_delivery'),
     ('store', 'owned_remote_data'),
-    ('gitvane-gpui', 'pull_request_card'),
-    ('gitvane-gpui', 'window_placement'),
-    ('gitvane-gpui', 'no_inline_banners'),
-    ('gitvane-gpui', 'splitter_paint'),
 )
 
 

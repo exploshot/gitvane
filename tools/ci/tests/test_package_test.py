@@ -32,6 +32,13 @@ class PackageTestLaneTests(unittest.TestCase):
         self.addCleanup(self.sources.cleanup)
         self.set_source('use std::fmt;\n')
 
+    def test_build_compiles_every_selected_target_without_running_tests(self):
+        with mock.patch.object(package_test.subprocess, 'call', return_value=3) as call:
+            code = package_test.build('store', ['lib', 'a'])
+        self.assertEqual(code, 3)
+        command = call.call_args.args[0]
+        self.assertEqual(command[2:], ['test', '--locked', '-p', 'store', '--no-run', '--lib', '--test', 'a'])
+
     def set_source(self, text):
         path = Path(self.sources.name) / 'target.rs'
         path.write_text(text)

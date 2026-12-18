@@ -68,8 +68,8 @@ const STORAGE_TITLES: [&str; 5] = [
     copy::STORAGE_SESSION_ROWS,
 ];
 const HOME_VARIABLE: &str = "HOME";
-const CHILD_TEST: &str = "every_managed_page_loads_child";
-const SIGNING_CHILD_TEST: &str = "signing_edits_child";
+const CHILD_TEST: &str = "managed_settings::every_managed_page_loads_child";
+const SIGNING_CHILD_TEST: &str = "managed_settings::signing_edits_child";
 const LOCAL_KEY: &str = "local-signing-key";
 const LOCAL_LEVEL: &str = "local";
 const INVALID_PROGRAM: &str = "../escape";

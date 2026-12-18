@@ -5,7 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const SOURCE = readFileSync(new URL('../../../ci/src/index.ts', import.meta.url), 'utf8')
-const MIN_CARGO_TARGET_NAMES = 11
+const MIN_CARGO_TARGET_NAMES = 12
 const METHOD_START = '  private cargoTargetVolume(name: string): string {'
 const METHOD_END = '\n  }\n'
 const CARGO_TARGET_MOUNT = '.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)'

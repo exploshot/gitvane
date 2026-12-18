@@ -4,7 +4,7 @@ import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -106,6 +106,7 @@ const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
+const CARGO_CLIPPY_VOLUME = `${CARGO_CACHE_PREFIX}-fast-clippy`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
@@ -115,6 +116,7 @@ const CLIPPY_ALL_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspac
 const EXECUTED_DIRECTORY = '/tmp/executed'
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
+const PACKAGE_TEST_BUILD = '--build'
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const RUST_TEST_SHARDS = 4
@@ -157,7 +159,7 @@ const emptyChangedPaths = (): File => dag.directory().withNewFile('changed-paths
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', '.github/workflows/desktop-bundles.yml', 'ci/src/**', 'ci/dagger-lease/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'vendor/gpui-pre-platform/Cargo.toml', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', 'docs/install-testers.md', 'docs/tests/**', 'Makefile']
+const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', '.github/workflows/desktop-bundles.yml', 'ci/src/**', 'ci/dagger-lease/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/gitvane-gpui/Cargo.toml', 'crates/gitvane-gpui/tests/*.rs', 'crates/gitvane-gpui/tests/gitvane-gpui/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'vendor/gpui-pre-platform/Cargo.toml', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', 'docs/install-testers.md', 'docs/tests/**', 'Makefile']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/probe/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*', 'crates/providers/graphql/octokit/**', '!crates/providers/graphql/octokit/schema.graphql']
@@ -231,6 +233,7 @@ const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const LANE_TEST_TARGET_PATTERN = /^[A-Za-z0-9_]+$/
 const FAST_GATE_BUDGET_MINUTES = 15
 const FAST_GATE_BUDGET_MS = FAST_GATE_BUDGET_MINUTES * 60_000
+const FAST_GATE_BUDGET_EXIT_CODE = 124
 const FAST_GATE_BUDGET_EXCEEDED = `fast gate exceeded the ${FAST_GATE_BUDGET_MINUTES} minute wall clock budget`
 
 interface LaneGate {
@@ -1399,8 +1402,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async withinFastBudget(gate: Promise<string>): Promise<string> {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(FAST_GATE_BUDGET_EXCEEDED)), FAST_GATE_BUDGET_MS)
+    const expired = new Promise<never>(() => {
+      timer = setTimeout(() => {
+        console.error(FAST_GATE_BUDGET_EXCEEDED)
+        process.exit(FAST_GATE_BUDGET_EXIT_CODE)
+      }, FAST_GATE_BUDGET_MS)
     })
     try {
       return await Promise.race([gate, expired])
@@ -1409,10 +1415,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
   }
 
-  private laneGateSteps(base: Container, gates: LaneGate[]): Container {
-    if (gates.length === 0) return base
+  private laneGateBuild(base: Container, gates: LaneGate[]): Container {
     const validated = gates.reduce((container, gate) => container.withExec([...LANE_TARGETS, gate.packageName, ...gate.testTargets]), base)
-    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]), this.withStructuralHelper(this.rustTestContainer(validated)))
+    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, gate.packageName, ...gate.testTargets]), this.withStructuralHelper(this.rustTestContainer(validated)))
+  }
+
+  private laneGateRun(built: Container, gates: LaneGate[]): Container {
+    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]), built)
   }
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = ''): Promise<string> {
@@ -1422,13 +1431,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ? baseLaneNames
       : [...baseLaneNames, 'macosClippy']
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
-    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES)
+    const concurrentPackageTestBuild = new Map(laneGates.length === 0 ? [] : [[RUST_LANE, 1]])
+    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES, concurrentPackageTestBuild)
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
-    let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
+    let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-    if (!tests) rust = this.laneGateSteps(rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS), laneGates)
     let acceptanceBase: Container | undefined
     let rustTestShards: Container | undefined
 
@@ -1451,6 +1460,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       : rust
+    const clippyWithPackageTests = async (): Promise<string> => {
+      if (laneGates.length === 0) return clippyLane()
+      const built = this.laneGateBuild(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId), laneGates)
+      const compiled = await verifyLanes([
+        { name: 'clippy', run: clippyLane },
+        { name: 'packageTestBuild', run: async () => (await built.sync(), '') },
+      ], { maxConcurrent: 2, reportAll: true, timeoutMs })
+      return `${compiled}\n${await this.laneGateRun(built, laneGates).stdout()}`
+    }
     const runRust = async (): Promise<string> => {
       const preparedShards = rustTestShards
       const acceptance = acceptanceBase
@@ -1476,7 +1494,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         { name: 'guestPinsRelease', run: guestPinsRelease },
       ], { maxConcurrent: 1, reportAll: true, timeoutMs })
       const volumeChain = (): Promise<string> => verifyLanes(volumeLanes, { maxConcurrent: 1, reportAll: true, timeoutMs })
-      if (preparedShards === undefined) return volumeChain()
+      if (preparedShards === undefined) return clippyWithPackageTests()
       return verifyLanes([
         { name: 'shards', run: () => shardsThenRelease(preparedShards) },
         { name: 'volume', run: volumeChain },

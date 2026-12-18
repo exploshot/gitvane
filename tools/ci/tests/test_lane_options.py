@@ -113,13 +113,32 @@ class LaneOptionTests(unittest.TestCase):
         self.assertRegex(body, r'LANE_TEST_TARGET_PATTERN\.test\(target\)')
         self.assertRegex(body, r'ROOT_ONLY_TESTS\.some\(')
 
-    def test_the_package_tests_run_after_clippy_in_the_one_fast_gate(self):
+    def test_the_package_test_build_overlaps_clippy_and_the_run_follows_both(self):
         source = INDEX_PATH.read_text()
         verify_body = source[source.index('private async verifyBody('):]
-        clippy = verify_body.index('CLIPPY_PRODUCTION_TARGETS), laneGates)')
-        self.assertLess(clippy, verify_body.index('verifyLanes('))
+        body = verify_body[verify_body.index('const clippyWithPackageTests'):]
+        body = body[:body.index('const runRust')]
+        self.assertIn("{ name: 'clippy', run: clippyLane }", body)
+        self.assertIn("{ name: 'packageTestBuild'", body)
+        self.assertIn('maxConcurrent: 2', body)
+        self.assertLess(body.index('await verifyLanes('), body.index('this.laneGateRun(built, laneGates)'))
+        self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
+        self.assertIn('tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME', verify_body)
+        self.assertIn("concurrentPackageTestBuild = new Map(laneGates.length === 0 ? [] : [[RUST_LANE, 1]])", verify_body)
+        self.assertNotIn('laneGateSteps', source)
         self.assertNotIn('laneOnlyBody', source)
         self.assertIn('withinFastBudget(gate())', source)
+        self.assertIn("FAST_GATE_BUDGET_MINUTES = 15", source)
+
+    def test_budget_expiry_exits_the_module_instead_of_leaving_engine_work_running(self):
+        source = INDEX_PATH.read_text()
+        body = source[source.index('private async withinFastBudget'):]
+        body = body[:body.index('\n  }\n')]
+        self.assertIn('console.error(FAST_GATE_BUDGET_EXCEEDED)', body)
+        self.assertIn('process.exit(FAST_GATE_BUDGET_EXIT_CODE)', body)
+        self.assertLess(body.index('console.error'), body.index('process.exit'))
+        self.assertNotIn('reject(', body)
+        self.assertRegex(source, r'const FAST_GATE_BUDGET_EXIT_CODE = [1-9]\d*\n')
 
     def test_makefile_computes_the_targets_and_passes_one_option(self):
         makefile = (ROOT / 'Makefile').read_text()

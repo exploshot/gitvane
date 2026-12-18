@@ -779,7 +779,7 @@ class LaneWiring(unittest.TestCase):
         self.assertGreater(len(runners), 0)
         self.assertEqual(set(runners), set(names))
         self.assertIn(
-            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME)), runId)',
             body,
         )
         self.assertIn('const workspaceRust = (): Container => tests', body)
@@ -809,7 +809,7 @@ class LaneWiring(unittest.TestCase):
         runners = ts_source.lane_runners(body)
         self.assertEqual(set(runners), set(names))
         self.assertIn(
-            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME)), runId)',
             body,
         )
         checked = 1

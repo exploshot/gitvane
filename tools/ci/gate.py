@@ -92,6 +92,9 @@ LEASE_ENGINE_ID_VARIABLE = 'DAGGER_ENGINE_ID'
 LEASE_CONFIG_DIRECTORY = Path('.config/dagger-broker')
 LEASE_URL_FILE_NAME = 'url'
 LEASE_TOKEN_FILE_NAME = 'token'
+CACHE_STATE_FILE_VARIABLE = 'DAGGER_LEASE_CACHE_STATE_FILE'
+CACHE_CONTENT_LINE = re.compile(rb'cargo content: checked=(\d+) changed=(\d+)')
+CACHE_WARM_CHANGED_DIVISOR = 10
 LEASE_UNSAFE_JOB_CHARACTERS = re.compile(r'[^a-z0-9]+')
 LEASE_FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 FLAKE = ROOT / 'flake.nix'
@@ -1698,6 +1701,27 @@ def verify(args):
         SILENCE_DEADLINE.reset(token)
 
 
+def cache_state(output):
+    lines = [(int(checked), int(changed)) for checked, changed in CACHE_CONTENT_LINE.findall(output)]
+    if not lines:
+        return None
+    checked = sum(line[0] for line in lines)
+    changed = sum(line[1] for line in lines)
+    return 'warm' if changed * CACHE_WARM_CHANGED_DIVISOR < checked else 'cold'
+
+
+def record_cache_state(raw):
+    target = os.environ.get(CACHE_STATE_FILE_VARIABLE)
+    if not target:
+        return
+    try:
+        state = cache_state(raw.read_bytes())
+        if state:
+            Path(target).write_text(state)
+    except OSError:
+        return
+
+
 def verify_revision(args, finish_preparation):
     stamp = Path(args.stamp)
     log = Path(args.log)
@@ -1743,6 +1767,7 @@ def verify_revision(args, finish_preparation):
             raw_cleared = True
             finish_preparation()
             status = run(gated)
+            record_cache_state(raw)
     except KeyboardInterrupt:
         if raw_cleared and raw.exists():
             summarize_failure(log, raw, retain_raw=True)

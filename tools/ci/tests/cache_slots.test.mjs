@@ -24,6 +24,7 @@ const target = 'fixture-target'
 const arch = 'fixture-arch'
 const EXPECTED_DEFAULT_NAMES = [
   'ngg-cargo-target-rust-1.98.0-default',
+  'ngg-cargo-target-rust-1.98.0-fast-clippy',
   'ngg-cargo-target-rust-1.98.0-sharded-tests-snapshot-v1',
   'ngg-cargo-target-rust-1.98.0-cli-build',
   'ngg-cargo-target-rust-1.98.0-gpui-release-default',

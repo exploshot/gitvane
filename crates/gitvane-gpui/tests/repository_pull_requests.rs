@@ -30,8 +30,8 @@ use shared_types::{
     CiSlowJob, StaleRemoteUrl,
 };
 
-mod pull_request_support;
-mod support;
+use crate::pull_request_support;
+use crate::support;
 
 const NUMBER_FIRST: i32 = 7;
 const NUMBER_SECOND: i32 = 9;

@@ -21,7 +21,7 @@ use gpui::{
 };
 use shared_types::{CommitNode, DiffFileStats, DiffFileStatus, DiffFileSummary, Signature};
 
-mod support;
+use crate::support;
 
 const ROW_WIDTH_PX: f32 = 400.0;
 const ROW_HEIGHT_PX: f32 = 24.0;

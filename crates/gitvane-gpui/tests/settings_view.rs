@@ -1,5 +1,5 @@
-mod click_support;
-mod support;
+use crate::click_support;
+use crate::support;
 
 use providers::transport::SpendCaller;
 use std::ffi::OsString;

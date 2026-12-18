@@ -26,7 +26,7 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
-mod support;
+use crate::support;
 
 const NULL_DEVICE: &str = "/dev/null";
 const WAIT_DEADLINE: Duration = Duration::from_secs(20);

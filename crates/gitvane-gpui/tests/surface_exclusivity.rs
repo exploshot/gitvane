@@ -21,12 +21,12 @@ use gpui::{
 use subview_population::{declared_variants, subviews};
 use tokio::runtime::Runtime;
 
-mod click_support;
-mod git_fixture;
-mod repository_mount;
-mod subview_population;
-mod support;
-mod wait_support;
+use crate::click_support;
+use crate::git_fixture;
+use crate::repository_mount;
+use crate::subview_population;
+use crate::support;
+use crate::wait_support;
 
 const TRACKED_FILE: &str = "a.txt";
 const ISLANDS: [&str; 3] =

@@ -8,9 +8,9 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 use workspace_runtime::graph_rows::RailLevel;
 
-mod git_fixture;
-mod repository_mount;
-mod support;
+use crate::git_fixture;
+use crate::repository_mount;
+use crate::support;
 
 use git_fixture::git;
 

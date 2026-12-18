@@ -26,9 +26,9 @@ use store::SqlStore;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
-mod click_support;
-mod git_fixture;
-mod support;
+use crate::click_support;
+use crate::git_fixture;
+use crate::support;
 
 const FIRST_TAB_INDEX: usize = 0;
 const READY_POLLS: usize = 200;

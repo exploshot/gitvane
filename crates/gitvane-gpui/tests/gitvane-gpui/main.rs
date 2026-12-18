@@ -12,6 +12,8 @@ mod changed_files;
 mod ci_insights;
 #[path = "../ci_status_icon.rs"]
 mod ci_status_icon;
+#[path = "../click_support/mod.rs"]
+mod click_support;
 #[path = "../command_palette.rs"]
 mod command_palette;
 #[path = "../commit_detail.rs"]
@@ -52,6 +54,8 @@ mod file_inspection;
 mod flow_runs;
 #[path = "../footer_parity.rs"]
 mod footer_parity;
+#[path = "../git_fixture/mod.rs"]
+mod git_fixture;
 #[path = "../graph_insights.rs"]
 mod graph_insights;
 #[path = "../graph_seed_filter.rs"]
@@ -64,6 +68,8 @@ mod history_load_work;
 mod history_scroll_scope;
 #[path = "../icons.rs"]
 mod icons;
+#[path = "../idle_support/mod.rs"]
+mod idle_support;
 #[path = "../insights_view.rs"]
 mod insights_view;
 #[path = "../issue_intake.rs"]
@@ -100,6 +106,8 @@ mod pull_request_comment_composer;
 mod pull_request_labels;
 #[path = "../pull_request_poll_backoff.rs"]
 mod pull_request_poll_backoff;
+#[path = "../pull_request_support/mod.rs"]
+mod pull_request_support;
 #[path = "../queue_check_items.rs"]
 mod queue_check_items;
 #[path = "../quit_drain.rs"]
@@ -122,6 +130,8 @@ mod repository_commands;
 mod repository_insights;
 #[path = "../repository_model.rs"]
 mod repository_model;
+#[path = "../repository_mount/mod.rs"]
+mod repository_mount;
 #[path = "../repository_offline_ready.rs"]
 mod repository_offline_ready;
 #[path = "../repository_pull_requests.rs"]
@@ -156,6 +166,8 @@ mod settings_editors;
 mod settings_numbers;
 #[path = "../settings_view.rs"]
 mod settings_view;
+#[path = "../shell_support/mod.rs"]
+mod shell_support;
 #[path = "../shortcuts.rs"]
 mod shortcuts;
 #[path = "../source_open_split.rs"]
@@ -170,6 +182,10 @@ mod stack_panel;
 mod stash_preview;
 #[path = "../status_footer.rs"]
 mod status_footer;
+#[path = "../subview_population/mod.rs"]
+mod subview_population;
+#[path = "../support/mod.rs"]
+mod support;
 #[path = "../surface_exclusivity.rs"]
 mod surface_exclusivity;
 #[path = "../tab_drag.rs"]
@@ -178,6 +194,8 @@ mod tab_drag;
 mod tab_model;
 #[path = "../times.rs"]
 mod times;
+#[path = "../wait_support/mod.rs"]
+mod wait_support;
 #[path = "../watch_refresh.rs"]
 mod watch_refresh;
 #[path = "../window_placement.rs"]

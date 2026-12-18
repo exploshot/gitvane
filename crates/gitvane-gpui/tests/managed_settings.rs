@@ -54,8 +54,8 @@ use workspace_runtime::settings_document::{
 };
 use workspace_runtime::signing_rows::SigningKey;
 
-mod click_support;
-mod support;
+use crate::click_support;
+use crate::support;
 
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);

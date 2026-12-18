@@ -56,10 +56,10 @@ use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteRe
 use workspace_runtime::operational_settings::app_settings;
 use workspace_runtime::settings_watch::SettingsEvent;
 
-mod idle_support;
-mod pull_request_support;
-mod shell_support;
-mod support;
+use crate::idle_support;
+use crate::pull_request_support;
+use crate::shell_support;
+use crate::support;
 
 const EMPTY_TEXT: &str = "";
 const BACKSPACE_KEYSTROKE: &str = "backspace";

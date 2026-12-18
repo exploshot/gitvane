@@ -17,7 +17,7 @@ use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrPageResponse, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 
-mod pull_request_support;
+use crate::pull_request_support;
 
 const NUMBER: i32 = 7;
 const FAILED_CHECKS: i64 = 2;

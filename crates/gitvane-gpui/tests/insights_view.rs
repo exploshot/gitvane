@@ -26,10 +26,10 @@ use shared_types::repository_insights::ActivityGrouping;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
-mod click_support;
-mod git_fixture;
+use crate::click_support;
+use crate::git_fixture;
+use crate::support;
 use git_fixture::git;
-mod support;
 
 const POLLS: usize = 200;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);

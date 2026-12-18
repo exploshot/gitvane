@@ -19,8 +19,8 @@ use shared_types::{
     DiffContext, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
 };
 
-mod click_support;
-mod support;
+use crate::click_support;
+use crate::support;
 
 const FILE_LINES: u32 = 40;
 const HUNK_START: u32 = 11;

@@ -35,8 +35,8 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::{Builder, Runtime};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
-mod click_support;
-mod support;
+use crate::click_support;
+use crate::support;
 
 const NULL_DEVICE: &str = "/dev/null";
 const READY_POLLS: usize = 200;

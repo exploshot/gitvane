@@ -27,8 +27,8 @@ use shared_types::{
     RepositoryUnavailableReason, Signature,
 };
 
-mod click_support;
-mod support;
+use crate::click_support;
+use crate::support;
 
 const HUGE_FILES: usize = 100_000;
 const VIEWPORT_PX: f32 = 220.0;

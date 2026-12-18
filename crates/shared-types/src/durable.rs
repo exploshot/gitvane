@@ -29,6 +29,15 @@ pub enum AppearanceAccent {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum SyntaxScheme {
+    #[default]
+    Classic,
+    Vivid,
+    Muted,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ContentWidth {
     #[default]
     Fluid,
@@ -98,6 +107,8 @@ pub struct AppearanceSettings {
     pub density: SurfaceDensity,
     pub theme: AppearanceTheme,
     pub accent: AppearanceAccent,
+    pub syntax_scheme: SyntaxScheme,
+    pub syntax_colors: std::collections::BTreeMap<String, String>,
     #[serde(default = "default_ui_font_size_px")]
     pub font_size_px: u8,
     #[serde(default = "default_interface_scale_percent")]
@@ -112,6 +123,8 @@ impl Default for AppearanceSettings {
             density: SurfaceDensity::default(),
             theme: AppearanceTheme::default(),
             accent: AppearanceAccent::default(),
+            syntax_scheme: SyntaxScheme::default(),
+            syntax_colors: std::collections::BTreeMap::new(),
             font_size_px: DEFAULT_UI_FONT_SIZE_PX,
             scale_percent: DEFAULT_INTERFACE_SCALE_PERCENT,
             content_width: ContentWidth::default(),
@@ -219,6 +232,27 @@ pub fn shortcuts_exclusive(first: &str, second: &str) -> bool {
     EXCLUSIVE_SHORTCUT_PAIRS
         .iter()
         .any(|(a, b)| (*a == first && *b == second) || (*a == second && *b == first))
+}
+
+pub const SYNTAX_COLOR_PREFIX: char = '#';
+const SYNTAX_COLOR_DIGITS: usize = 6;
+const HEX_RADIX: u32 = 16;
+
+pub fn parse_syntax_color(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix(SYNTAX_COLOR_PREFIX)?;
+    (digits.len() == SYNTAX_COLOR_DIGITS && digits.chars().all(|digit| digit.is_ascii_hexdigit()))
+        .then(|| u32::from_str_radix(digits, HEX_RADIX).ok())
+        .flatten()
+}
+
+pub fn check_syntax_colors(
+    colors: &std::collections::BTreeMap<String, String>,
+) -> std::result::Result<(), shared_errors::SettingsEditRejection> {
+    colors
+        .values()
+        .all(|color| parse_syntax_color(color).is_some())
+        .then_some(())
+        .ok_or(shared_errors::SettingsEditRejection::ValueKindMismatch)
 }
 
 pub fn check_keyboard_bindings(

@@ -22,6 +22,7 @@ use gitvane_gpui::model::{
     SettingsDestination, SettingsModel, SettingsState, ShellNavigation, ShellPage,
     appearance_draft, live_effect,
 };
+use gitvane_gpui::molecules::{SyntaxEditorHandlers, SyntaxEditorState};
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowHost, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{self, AppearanceDraft};
@@ -235,6 +236,11 @@ impl Render for RowHost {
             hover: Rc::new(|_, _, _, _| {}),
             commit: Rc::new(|_, _| {}),
             shortcut: Rc::new(|_, _| {}),
+            syntax: SyntaxEditorHandlers {
+                language: Rc::new(|_, _| {}),
+                hex_typed: Rc::new(|_, _, _| {}),
+                hex_commit: Rc::new(|_, _| {}),
+            },
         };
         let shortcuts = ShortcutRegistry::defaults(Platform::Other);
         let mut rows = Vec::new();
@@ -247,6 +253,7 @@ impl Render for RowHost {
                     recording: None,
                     shortcuts: &shortcuts,
                     agent_status: None,
+                    syntax: SyntaxEditorState { language: "typescript", hex: None },
                 },
                 &handlers,
                 SettingRowHost { window: &mut *window, cx: &mut *cx },

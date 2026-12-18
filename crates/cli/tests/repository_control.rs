@@ -717,6 +717,10 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.appearance.density" => ("compact", json!("compact")),
         "app.appearance.theme" => ("dark", json!("dark")),
         "app.appearance.accent" => ("blue", json!("blue")),
+        "app.appearance.syntaxScheme" => ("vivid", json!("vivid")),
+        "app.appearance.syntaxColors" => {
+            ("{\"rust.keyword\":\"#ff0000\"}", json!({"rust.keyword": "#ff0000"}))
+        }
         "app.appearance.fontSizePx" => ("14", json!(14)),
         "app.appearance.scalePercent" => ("110", json!(110)),
         "app.appearance.contentWidth" => ("readable", json!("readable")),

@@ -66,6 +66,7 @@ pub enum SettingKind {
     Number { min: u64, max: u64, step: u64, unit: NumberUnit },
     Text,
     Bindings,
+    SyntaxColors,
     Ecosystems,
     ReviewOrder,
 }
@@ -297,6 +298,8 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::Density, Appearance, choice(&[Compact, Comfortable, Spacious])),
     SettingDescriptor::global(SettingId::Theme, Appearance, choice(&[System, Light, Dark])),
     SettingDescriptor::global(SettingId::Accent, Appearance, choice(&[Violet, Blue, Teal, Rose, Amber])),
+    SettingDescriptor::global(SettingId::SyntaxScheme, Appearance, choice(&[Classic, Vivid, Muted])),
+    SettingDescriptor::global(SettingId::SyntaxColors, Appearance, SettingKind::SyntaxColors),
     SettingDescriptor::global(SettingId::FontSizePx, Appearance, number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, count(CountUnit::Pixels))),
     SettingDescriptor::global(SettingId::ScalePercent, Appearance, number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count(CountUnit::Percent))),
     SettingDescriptor::global(SettingId::ContentWidth, Appearance, choice(&[Fluid, Readable])),

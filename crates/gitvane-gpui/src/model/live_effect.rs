@@ -91,6 +91,7 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
         SettingDisplay::Number { value, bounds } => Ok(copy::number_value(bounds.unit, *value)),
         SettingDisplay::Text(text) => Ok(text.clone()),
         SettingDisplay::UnsetText => Ok(copy::VALUE_UNSET.to_owned()),
+        SettingDisplay::SyntaxColors(colors) => Ok(colors.len().to_string()),
         _ => Err(mismatch(key)),
     }
 }

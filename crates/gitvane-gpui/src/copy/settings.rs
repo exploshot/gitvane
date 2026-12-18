@@ -111,6 +111,8 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::Density => setting("Row density", "Compact shows more rows, spacious is easier to hit.", "Layout", ""),
         SettingId::Theme => setting("Theme", "Light, dark or follow the system.", "Colour", "dark light mode colour scheme"),
         SettingId::Accent => setting("Accent", "Accent colour of the interface.", "Colour", "color highlight"),
+        SettingId::SyntaxScheme => setting("Syntax colour scheme", "Colours used for code in diffs, files and the built-in editor.", "Syntax highlighting", "code highlight tokens theme"),
+        SettingId::SyntaxColors => setting("Token colours", "Override the colour of a token kind for one language.", "Syntax highlighting", "code highlight override language token"),
         SettingId::FontSizePx => setting("Font size", "Base interface font size.", "Text", "text size type"),
         SettingId::ScalePercent => setting("Interface scale", "Zoom of the whole interface.", "Text", "zoom dpi"),
         SettingId::ContentWidth => setting("Content width", "Fluid or readable page width.", "Layout", ""),
@@ -163,6 +165,9 @@ pub const fn choice_label(choice: SettingChoice) -> &'static str {
         SettingChoice::System => "System",
         SettingChoice::Light => "Light",
         SettingChoice::Dark => "Dark",
+        SettingChoice::Classic => "Classic",
+        SettingChoice::Vivid => "Vivid",
+        SettingChoice::Muted => "Muted",
         SettingChoice::Violet => "Violet",
         SettingChoice::Blue => "Blue",
         SettingChoice::Teal => "Teal",
@@ -513,5 +518,59 @@ pub const fn reset_label(scope: SettingScope) -> &'static str {
     match scope {
         SettingScope::Global => SETTINGS_RESET_DEFAULT,
         SettingScope::Repository => SETTINGS_RESET_INHERITED,
+    }
+}
+
+pub const SYNTAX_RESET: &str = "Reset";
+pub const SYNTAX_HEX_PLACEHOLDER: &str = "#rrggbb";
+
+pub const SYNTAX_LANGUAGE_COPY: [(&str, &str, &str); 17] = [
+    (
+        "typescript",
+        "TypeScript",
+        "export async function load(id: string): Promise<User> { return fetch(`/u/${id}`); } // 42",
+    ),
+    ("tsx", "TSX", "const Row = ({ n }: Props) => <li className=\"row\">{n + 1}</li>; // 42"),
+    ("javascript", "JavaScript", "const total = items.map((item) => item.price * 2).length; // 42"),
+    (
+        "rust",
+        "Rust",
+        "pub fn load(id: u32) -> Result<User, Error> { users.get(&id).cloned().ok_or(Error::Missing) } // 42",
+    ),
+    ("json", "JSON", "{ \"name\": \"gitvane\", \"version\": 42, \"private\": true }"),
+    ("toml", "TOML", "[package] name = \"gitvane\" version = \"0.42.0\" # 42"),
+    ("yaml", "YAML", "name: gitvane # 42 version: \"0.42\" enabled: true"),
+    (
+        "csharp",
+        "C#",
+        "public async Task<User> LoadAsync(int id) { return await repo.FindAsync(id); } // 42",
+    ),
+    ("markdown", "Markdown", "# Title with `code` and a [link](https://example.com)"),
+    ("python", "Python", "def load(id: int) -> User: return users.get(id)  # 42"),
+    ("bash", "Shell", "for f in *.rs; do echo \"$f\" | wc -l; done # 42"),
+    ("css", "CSS", ".row > a:hover { color: #1f6feb; margin: 4px 8px; } /* 42 */"),
+    ("html", "HTML", "<a class=\"row\" href=\"/u/42\">Profile</a> <!-- 42 -->"),
+    ("go", "Go", "func Load(id int) (*User, error) { return users[id], nil } // 42"),
+    ("c", "C", "static int load(const char *path) { return open(path, O_RDONLY); } /* 42 */"),
+    ("cpp", "C++", "std::vector<User> load(int id) { return repo.find(id); } // 42"),
+    ("make", "Makefile", "build: main.o util.o ; $(CC) -o app $^ # 42"),
+];
+
+pub const fn syntax_kind_label(kind: crate::model::SyntaxKind) -> &'static str {
+    use crate::model::SyntaxKind;
+    match kind {
+        SyntaxKind::Keyword => "Keyword",
+        SyntaxKind::String => "String",
+        SyntaxKind::Number => "Number",
+        SyntaxKind::Comment => "Comment",
+        SyntaxKind::Type => "Type",
+        SyntaxKind::Interface => "Interface",
+        SyntaxKind::Function => "Function",
+        SyntaxKind::Macro => "Macro",
+        SyntaxKind::Property => "Property",
+        SyntaxKind::Attribute => "Attribute",
+        SyntaxKind::Tag => "Tag",
+        SyntaxKind::Constant => "Constant",
+        SyntaxKind::Label => "Label",
     }
 }

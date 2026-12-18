@@ -22,7 +22,7 @@ fn hsla(color: u32) -> Hsla {
     rgb(color).into()
 }
 
-type ThemeKey = (bool, Option<SyntaxLanguage>);
+type ThemeKey = (bool, Option<SyntaxLanguage>, u64);
 
 thread_local! {
     static THEMES: RefCell<HashMap<ThemeKey, Arc<HighlightTheme>>> = RefCell::new(HashMap::new());
@@ -40,7 +40,8 @@ fn build_theme(dark: bool, language: Option<SyntaxLanguage>) -> Option<Arc<Highl
 }
 
 fn language_theme(dark: bool, language: Option<SyntaxLanguage>) -> Option<Arc<HighlightTheme>> {
-    let key = (dark, language);
+    let key = (dark, language, theme::syntax_revision());
+    THEMES.with(|themes| themes.borrow_mut().retain(|(_, _, revision), _| *revision == key.2));
     if let Some(cached) = THEMES.with(|themes| themes.borrow().get(&key).cloned()) {
         return Some(cached);
     }

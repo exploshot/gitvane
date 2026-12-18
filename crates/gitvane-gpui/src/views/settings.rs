@@ -17,7 +17,7 @@ use gpui::{
     Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
-use shared_types::settings_id::SettingChoice;
+use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use shared_types::{AgentSettingsStatus, TrackerConnection};
 use store::{SqlStore, get_workspace_session};
@@ -45,12 +45,12 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
     ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, agent_status_rows, appearance_draft, category_group, live_effect, page_group,
-    snapshot_usage_rows,
+    SettingsState, SyntaxLanguage, agent_status_rows, appearance_draft, category_group,
+    live_effect, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
-    ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
-    settings_group, settings_groups, value_row,
+    ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState, appearance_preview,
+    empty_state, managed_row, muted_row, settings_group, settings_groups, value_row,
 };
 use crate::organisms::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
@@ -60,7 +60,7 @@ use crate::organisms::{
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::theme;
-use shared_types::durable::KeyboardSettings;
+use shared_types::durable::{KeyboardSettings, parse_syntax_color};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 const SETTINGS_EVENTS_CLOSED: &str = "the settings event receiver closed";
@@ -156,6 +156,8 @@ pub struct SettingsView {
     hover_owner: Option<&'static str>,
     danger_confirming: bool,
     recording: Option<&'static str>,
+    syntax_language: SyntaxLanguage,
+    syntax_hex: Option<(SyntaxKind, String)>,
     focus_out: Option<Subscription>,
     search: Option<SearchInput>,
     shortcuts: ShortcutRegistry,
@@ -202,6 +204,8 @@ impl SettingsView {
             hover_owner: None,
             danger_confirming: false,
             recording: None,
+            syntax_language: theme::DEFAULT_SYNTAX_LANGUAGE,
+            syntax_hex: None,
             focus_out: None,
             search: None,
             shortcuts: ShortcutRegistry::defaults(Platform::current()),
@@ -1101,6 +1105,35 @@ impl SettingsView {
         }
     }
 
+    fn commit_syntax_hex(&mut self, kind: SyntaxKind, cx: &mut Context<Self>) {
+        let key = SettingId::SyntaxColors.key();
+        let Some((_, text)) = self.syntax_hex.take().filter(|(editing, _)| *editing == kind) else {
+            return;
+        };
+        let Some(SettingDisplay::SyntaxColors(colors)) = self.model.display(key) else {
+            self.reject(key, SettingsEditRejection::StoredValueMissing, cx);
+            return;
+        };
+        match parse_syntax_color(&text) {
+            Some(color) => {
+                let mut next = colors.clone();
+                next.insert(
+                    theme::syntax_color_key(self.syntax_language, kind),
+                    theme::syntax_color_hex(color),
+                );
+                self.apply_edit(
+                    SettingEdit {
+                        key,
+                        change: SettingChange::Set(SettingValue::SyntaxColors(next)),
+                    },
+                    cx,
+                );
+            }
+            None => self.reject(key, SettingsEditRejection::ValueKindMismatch, cx),
+        }
+        cx.notify();
+    }
+
     fn type_edit(&mut self, key: &'static str, text: String, cx: &mut Context<Self>) {
         if self.editing.as_ref().is_some_and(|(pending, _)| *pending != key) {
             self.commit_editing(cx);
@@ -1348,10 +1381,31 @@ impl SettingsView {
         let committer = view.clone();
         let commit: ActionHandler<()> =
             Rc::new(move |_, cx| committer.update(cx, |view, cx| view.commit_editing(cx)));
+        let languager = view.clone();
         let shortcut: ShortcutHandler = Rc::new(move |command, cx| {
             view.update(cx, |view, cx| view.shortcut_action(command, cx))
         });
-        SettingRowHandlers { edit, begin, typed, hover, commit, shortcut }
+        let hex_typer = view.clone();
+        let hex_committer = view.clone();
+        let syntax = SyntaxEditorHandlers {
+            language: Rc::new(move |language, cx| {
+                languager.update(cx, |view, cx| {
+                    view.syntax_language = language;
+                    view.syntax_hex = None;
+                    cx.notify();
+                })
+            }),
+            hex_typed: Rc::new(move |kind, text, cx| {
+                hex_typer.update(cx, |view, cx| {
+                    view.syntax_hex = Some((kind, text));
+                    cx.notify();
+                })
+            }),
+            hex_commit: Rc::new(move |kind, cx| {
+                hex_committer.update(cx, |view, cx| view.commit_syntax_hex(kind, cx))
+            }),
+        };
+        SettingRowHandlers { edit, begin, typed, hover, commit, shortcut, syntax }
     }
 
     fn command_handler(cx: &mut Context<Self>) -> ActionHandler<ManagedCommand> {
@@ -1571,6 +1625,10 @@ impl SettingsView {
                     recording: self.recording,
                     shortcuts: &self.shortcuts,
                     agent_status: self.agent_status.as_ref(),
+                    syntax: SyntaxEditorState {
+                        language: self.syntax_language,
+                        hex: self.syntax_hex.as_ref().map(|(kind, text)| (*kind, text.as_str())),
+                    },
                 };
                 let searching = !page.hits.is_empty();
                 let shown = if searching { &page.hits } else { &page.rows };

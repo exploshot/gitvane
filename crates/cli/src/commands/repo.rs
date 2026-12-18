@@ -419,6 +419,8 @@ enum SettingsKey {
     AppearanceDensity,
     AppearanceTheme,
     AppearanceAccent,
+    AppearanceSyntaxScheme,
+    AppearanceSyntaxColors,
     AppearanceFontSizePx,
     AppearanceScalePercent,
     AppearanceContentWidth,
@@ -470,6 +472,8 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.appearance.density", SettingsKey::AppearanceDensity),
     ("app.appearance.theme", SettingsKey::AppearanceTheme),
     ("app.appearance.accent", SettingsKey::AppearanceAccent),
+    ("app.appearance.syntaxScheme", SettingsKey::AppearanceSyntaxScheme),
+    ("app.appearance.syntaxColors", SettingsKey::AppearanceSyntaxColors),
     ("app.appearance.fontSizePx", SettingsKey::AppearanceFontSizePx),
     ("app.appearance.scalePercent", SettingsKey::AppearanceScalePercent),
     ("app.appearance.contentWidth", SettingsKey::AppearanceContentWidth),
@@ -569,6 +573,8 @@ impl SettingsKey {
             Self::AppearanceDensity => setting_value(&settings.app.appearance.density),
             Self::AppearanceTheme => setting_value(&settings.app.appearance.theme),
             Self::AppearanceAccent => setting_value(&settings.app.appearance.accent),
+            Self::AppearanceSyntaxScheme => setting_value(&settings.app.appearance.syntax_scheme),
+            Self::AppearanceSyntaxColors => setting_value(&settings.app.appearance.syntax_colors),
             Self::AppearanceFontSizePx => setting_value(&settings.app.appearance.font_size_px),
             Self::AppearanceScalePercent => setting_value(&settings.app.appearance.scale_percent),
             Self::AppearanceContentWidth => setting_value(&settings.app.appearance.content_width),
@@ -770,6 +776,15 @@ impl SettingsKey {
             Self::AppearanceAccent => {
                 settings.app.appearance.accent =
                     serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::AppearanceSyntaxScheme => {
+                settings.app.appearance.syntax_scheme =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::AppearanceSyntaxColors => {
+                let colors = serde_json::from_str(value).map_err(|_| invalid())?;
+                shared_types::durable::check_syntax_colors(&colors).map_err(|_| invalid())?;
+                settings.app.appearance.syntax_colors = colors
             }
             Self::AppearanceFontSizePx => {
                 settings.app.appearance.font_size_px = value.parse().map_err(|_| invalid())?

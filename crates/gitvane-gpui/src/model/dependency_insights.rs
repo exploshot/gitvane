@@ -112,7 +112,7 @@ pub enum DependencyAction {
     SavePolicy,
     ExtendPolicy(usize),
     RemovePolicy(usize),
-    ToggleTreeNode(u32),
+    ToggleTreeNode(usize),
     OpenLocation(LocationKind),
     OpenUsage(usize),
     PlanBump,
@@ -1059,6 +1059,10 @@ const POLICY_FAILED_STATUS: DependencyStatus = status_badge(
 );
 
 impl NodeFacts {
+    fn status_unreported(&self) -> bool {
+        self.unreported && matches!(self.risk, RiskGroup::Unassessed | RiskGroup::UpToDate)
+    }
+
     fn latest(&self) -> Option<&str> {
         self.release.as_ref().map(|release| release.latest.as_str())
     }
@@ -1194,33 +1198,19 @@ struct InventoryData {
 }
 
 impl InventoryData {
-    fn lookup(&self, identity: &DependencyIdentity) -> Option<(&DependencyNode, &NodeFacts)> {
+    fn profile(&self, identity: &DependencyIdentity) -> Option<DeltaProfile> {
         let key = *self
             .by_name
             .get(&identity.name)?
             .iter()
             .find(|&&key| self.nodes.get(key).is_some_and(|node| node.identity == *identity))?;
-        Some((self.nodes.get(key)?, self.facts.get(key)?))
-    }
-
-    fn profile(&self, identity: &DependencyIdentity) -> Option<DeltaProfile> {
-        let (node, facts) = self.lookup(identity)?;
+        let (node, facts) = (self.nodes.get(key)?, self.facts.get(key)?);
         Some(DeltaProfile {
             risk: facts.risk,
             status: facts.facet,
             relation: RelationFacet::of(&node.relation),
-            cell: DeltaStatus {
-                status: facts.status,
-                note: facts.note.clone(),
-                unreported: facts.unreported
-                    && matches!(facts.risk, RiskGroup::Unassessed | RiskGroup::UpToDate),
-            },
+            cell: DeltaStatus { status: facts.status, unreported: facts.status_unreported() },
         })
-    }
-
-    fn overlay(&self, identity: &DependencyIdentity) -> Option<(DependencyStatus, usize)> {
-        let (_, facts) = self.lookup(identity)?;
-        Some((facts.status, facts.findings.len()))
     }
 
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
@@ -1585,8 +1575,7 @@ fn inventory_row_view(
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
         status: facts.status,
         advisories_unchecked: facts.unchecked,
-        status_unreported: facts.unreported
-            && matches!(facts.risk, RiskGroup::Unassessed | RiskGroup::UpToDate),
+        status_unreported: facts.status_unreported(),
         status_note: facts.note.clone(),
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
         menu_open: state.menu == Some(key),
@@ -2317,11 +2306,7 @@ impl DependencyInsightsModel {
         if dependents > 0 {
             why.push(copy::dependency_used_by(dependents));
         }
-        let explore =
-            state.explore.view(matches!(node.relation, DependencyRelation::Direct), &|identity| {
-                self.inventory.data()?.overlay(identity)
-            });
-        why.extend(explore.paths.iter().cloned());
+        why.extend(state.explore.path_lines());
         let cards = state
             .policies
             .iter()
@@ -2349,7 +2334,7 @@ impl DependencyInsightsModel {
                 .form
                 .as_ref()
                 .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
-            explore,
+            explore: state.explore.view(matches!(node.relation, DependencyRelation::Direct)),
         })
     }
 

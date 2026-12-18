@@ -246,11 +246,19 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let generation = selection.explore_generation;
-        for (kind, failure) in [
-            (ExploreKind::Tree, copy::DEPENDENCY_TREE_FAILED),
-            (ExploreKind::Paths, copy::DEPENDENCY_PATHS_FAILED),
-            (ExploreKind::Locations, copy::DEPENDENCY_LOCATIONS_FAILED),
-            (ExploreKind::Usages, copy::DEPENDENCY_USAGES_FAILED),
+        for (kind, job, failure) in [
+            (ExploreKind::Tree, copy::JOB_READING_DEPENDENCY_TREE, copy::DEPENDENCY_TREE_FAILED),
+            (ExploreKind::Paths, copy::JOB_READING_DEPENDENCY_PATHS, copy::DEPENDENCY_PATHS_FAILED),
+            (
+                ExploreKind::Locations,
+                copy::JOB_LOCATING_DEPENDENCY,
+                copy::DEPENDENCY_LOCATIONS_FAILED,
+            ),
+            (
+                ExploreKind::Usages,
+                copy::JOB_SCANNING_DEPENDENCY_USAGES,
+                copy::DEPENDENCY_USAGES_FAILED,
+            ),
         ] {
             let reading = self.runtime.dependency_explore(
                 self.path.clone(),
@@ -258,31 +266,33 @@ impl RepositoryView {
                 selection.identity.clone(),
                 kind,
             );
-            self.spawn_tracked(
-                copy::JOB_EXPLORING_DEPENDENCY,
-                reading,
-                cx,
-                move |view, outcome, cx| {
-                    view.settle_dependency_load(
-                        outcome,
-                        failure,
-                        move |model, data| {
-                            model.explore_mut().apply(generation, data);
-                            None
-                        },
-                        move |model| model.explore_mut().fail(generation, kind),
-                        cx,
-                    )
-                },
-            );
+            self.spawn_tracked(job, reading, cx, move |view, outcome, cx| {
+                view.settle_dependency_load(
+                    outcome,
+                    failure,
+                    move |model, data| model.explore_mut().apply(generation, data),
+                    move |model| model.explore_mut().fail(generation),
+                    cx,
+                )
+            });
         }
     }
 
     fn open_dependency_file(&mut self, target: Option<(String, usize)>, cx: &mut Context<Self>) {
+        let Some((path, line)) = target else {
+            return;
+        };
         let revision = self.history_deps().loaded_head().to_owned();
-        if let Some((path, line)) = target {
-            self.open_revision_file_at_line(revision, path, line, cx);
-        }
+        let resolving = self.runtime.revision_oid(self.path.clone(), revision);
+        self.spawn_tracked(
+            copy::JOB_OPENING_DEPENDENCY_FILE,
+            resolving,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(oid) => view.open_revision_file_at_line(oid, path, line, cx),
+                Err(error) => view.report_read_error(copy::DEPENDENCY_OPEN_FAILED, &error, cx),
+            },
+        );
     }
 
     fn plan_dependency_bump(&mut self, cx: &mut Context<Self>) {
@@ -513,8 +523,9 @@ impl RepositoryView {
             DependencyAction::ToggleCooldownOverrides => {
                 self.history_deps_mut().toggle_cooldown_overrides()
             }
-            DependencyAction::ToggleTreeNode(index) => {
-                self.history_deps_mut().explore_mut().toggle(index)
+            DependencyAction::ToggleTreeNode(position) => {
+                let reasons = self.history_deps_mut().explore_mut().toggle(position);
+                self.report_dependency_failure(reasons, cx);
             }
             DependencyAction::OpenLocation(kind) => {
                 let target = self.history_deps().explore().location(kind);

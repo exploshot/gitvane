@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, div, px};
 
 use super::dependency_package_facts::{listed_section, section};
 use crate::atoms::{
@@ -20,7 +20,11 @@ use crate::molecules::dependency_status_pills;
 use crate::theme;
 use gpui_base::v_flex;
 
-fn tree_row(row: &TreeRowView, on_action: &ActionHandler<DependencyAction>) -> AnyElement {
+fn tree_row(
+    position: usize,
+    row: &TreeRowView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> AnyElement {
     let palette = theme::palette();
     let chevron = if row.expandable {
         let name = if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
@@ -28,32 +32,31 @@ fn tree_row(row: &TreeRowView, on_action: &ActionHandler<DependencyAction>) -> A
     } else {
         div().size(px(IconSize::Chip.px())).into_any_element()
     };
-    let content = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * row.depth as f32))
-        .child(chevron)
-        .child(mono_text(SharedString::from(row.name.clone()), palette.text))
-        .child(meta_text(SharedString::from(row.version.clone())))
-        .children(row.status.map(|status| dependency_status_pills(status, &StatusNote::None, None)))
-        .children((row.advisories > 0).then(|| {
-            outline_chip(
-                SharedString::from(copy::dependency_tree_advisories(row.advisories)),
-                BadgeTone::Danger,
-                ChipSize::Compact,
-            )
-        }))
-        .children(
-            row.license
-                .clone()
-                .map(|license| outline_chip(license.into(), BadgeTone::Neutral, ChipSize::Compact)),
-        );
-    let id = dependencies_part_id(DEPENDENCIES_PART_TREE, row.index);
-    let click = press_if(
-        row.expandable,
-        action_click(on_action, DependencyAction::ToggleTreeNode(row.index)),
-    );
+    let content =
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * row.depth as f32))
+            .child(chevron)
+            .child(mono_text(SharedString::from(row.name.clone()), palette.text))
+            .child(meta_text(SharedString::from(row.version.clone())))
+            .child(dependency_status_pills(row.status, &StatusNote::None, None))
+            .children((row.advisories > 0).then(|| {
+                outline_chip(
+                    SharedString::from(copy::dependency_tree_advisories(row.advisories)),
+                    BadgeTone::Danger,
+                    ChipSize::Compact,
+                )
+            }))
+            .children(row.license.clone().map(|license| {
+                outline_chip(license.into(), BadgeTone::Neutral, ChipSize::Compact)
+            }));
+    if !row.expandable {
+        return content.into_any_element();
+    }
+    let id = dependencies_part_id(DEPENDENCIES_PART_TREE, position);
+    let click = press(action_click(on_action, DependencyAction::ToggleTreeNode(position)));
     pressable(content, id, click).into_any_element()
 }
 
@@ -100,7 +103,7 @@ fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<Dependen
                 .child(button(
                     ButtonKind::Ghost,
                     dependencies_part_id(DEPENDENCIES_PART_FIX, "cancel"),
-                    copy::DEPENDENCY_FIX_CANCEL,
+                    copy::CANCEL,
                     press_if(!busy, action_click(on_action, DependencyAction::DismissBump)),
                 )),
         )
@@ -133,11 +136,16 @@ pub fn dependency_explore_sections(
         )
         .into_any_element()
     });
-    let tree = explore.tree.iter().map(|row| tree_row(row, on_action)).chain(
-        explore
-            .tree_truncated
-            .then(|| meta_text(copy::DEPENDENCY_TREE_TRUNCATED).into_any_element()),
-    );
+    let tree = explore
+        .tree
+        .iter()
+        .enumerate()
+        .map(|(position, row)| tree_row(position, row, on_action))
+        .chain(
+            explore
+                .tree_truncated
+                .then(|| meta_text(copy::DEPENDENCY_TREE_TRUNCATED).into_any_element()),
+        );
     let usages = explore.usages.iter().map(|group| usage_group(group, on_action)).chain(
         explore
             .usages_truncated

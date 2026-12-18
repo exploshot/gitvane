@@ -13,7 +13,7 @@ use super::dependency_facets::{
     RelationFacet, StatusFacet,
 };
 use super::dependency_insights::{
-    DependencyInventoryBody, DependencyStatus, StatusNote, ecosystem_tag, ecosystem_tone,
+    DependencyInventoryBody, DependencyStatus, ecosystem_tag, ecosystem_tone,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -70,14 +70,13 @@ impl DeltaKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeltaStatus {
     pub status: DependencyStatus,
-    pub note: StatusNote,
     pub unreported: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct DeltaProfile {
     pub risk: RiskGroup,
     pub status: StatusFacet,
@@ -206,9 +205,9 @@ impl DeltaFilter<'_> {
         FacetSubject {
             ecosystem: identity.ecosystem,
             manifest: &identity.manifest_path,
-            status: profile.as_ref().map_or(StatusFacet::Unassessed, |profile| profile.status),
+            status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
             update: entry.update,
-            relation: profile.as_ref().map(|profile| profile.relation),
+            relation: profile.map(|profile| profile.relation),
             change: Some(entry.kind),
             in_query: self.query.is_empty() || identity.name.to_lowercase().contains(self.query),
         }

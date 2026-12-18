@@ -18,7 +18,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort, POLICY_KINDS,
+    DependencyInventoryRowView, DependencySort, POLICY_KINDS, StatusNote,
 };
 use crate::molecules::{
     DropdownAlign, dependency_status_pills, dropdown_host, fixed_column, graph_row_states,
@@ -382,17 +382,16 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
         DependencyColumn::Update => {
             frame.child(div().child(badge(row.kind.label(), row.kind.tone())))
         }
-        DependencyColumn::Status => match &row.status {
-            Some(cell) if !cell.unreported => {
-                frame.child(dependency_status_pills(cell.status, &cell.note, None))
+        DependencyColumn::Status => {
+            match row.status {
+                Some(cell) if !cell.unreported => {
+                    frame.child(dependency_status_pills(cell.status, &StatusNote::None, None))
+                }
+                other => frame.child(div().text_color(rgb(palette.text_faint)).child(
+                    other.map_or(copy::DEPENDENCY_FACET_UNASSESSED, |cell| cell.status.label),
+                )),
             }
-            Some(cell) => {
-                frame.child(div().text_color(rgb(palette.text_faint)).child(cell.status.label))
-            }
-            None => frame.child(
-                div().text_color(rgb(palette.text_faint)).child(copy::DEPENDENCY_FACET_UNASSESSED),
-            ),
-        },
+        }
         _ => frame.child(advisory_chips(row.introduced.clone(), row.fixed.clone())),
     }
 }

@@ -2295,10 +2295,12 @@ impl RepositoryRuntime {
     }
 
     pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {
+        self.revision_oid(path, HEAD_REVISION.to_owned())
+    }
+
+    pub fn revision_oid(&self, path: PathBuf, revision: String) -> RuntimeFuture<String> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            resolve_revision(&session, &path, HEAD_REVISION.to_owned()).await
-        })
+        run_on(&self.handle, async move { resolve_revision(&session, &path, revision).await })
     }
 
     pub fn submodule_history(

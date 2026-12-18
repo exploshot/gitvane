@@ -311,7 +311,13 @@ pub const DEPENDENCY_COOLDOWN_INHERIT: &str = "default";
 pub const DEPENDENCY_COOLDOWN_DECREASE: &str = "Fewer days";
 pub const DEPENDENCY_COOLDOWN_INCREASE: &str = "More days";
 
-pub const JOB_EXPLORING_DEPENDENCY: &str = "Reading dependency tree and usages";
+pub const JOB_READING_DEPENDENCY_TREE: &str = "Reading dependency tree";
+pub const JOB_READING_DEPENDENCY_PATHS: &str = "Reading dependency paths";
+pub const JOB_LOCATING_DEPENDENCY: &str = "Locating dependency declaration";
+pub const JOB_SCANNING_DEPENDENCY_USAGES: &str = "Scanning dependency usages";
+pub const JOB_OPENING_DEPENDENCY_FILE: &str = "Opening dependency file";
+pub const DEPENDENCY_TREE_INVALID: &str = "The dependency tree is inconsistent";
+pub const DEPENDENCY_OPEN_FAILED: &str = "The file could not be opened at this revision";
 pub const JOB_PLANNING_DEPENDENCY_BUMP: &str = "Planning dependency update";
 pub const JOB_APPLYING_DEPENDENCY_BUMP: &str = "Applying dependency update";
 pub const DEPENDENCY_TREE_FAILED: &str = "Dependency tree could not be read";
@@ -325,12 +331,11 @@ pub const DEPENDENCY_TREE_TITLE: &str = "Dependency tree";
 pub const DEPENDENCY_TREE_TRUNCATED: &str = "The tree was cut at its size limit";
 pub const DEPENDENCY_USAGES_TITLE: &str = "Used in";
 pub const DEPENDENCY_USAGES_TRUNCATED: &str = "The scan was cut at its match limit";
-pub const DEPENDENCY_USAGE_IMPORTS: &str = "Imports";
+pub const DEPENDENCY_USAGE_IMPORTS: &str = "Imports and re-exports";
 pub const DEPENDENCY_USAGE_PATHS: &str = "Path references";
 pub const DEPENDENCY_FIX_TITLE: &str = "Fix";
 pub const DEPENDENCY_FIX_PLAN: &str = "Plan update to latest";
 pub const DEPENDENCY_FIX_APPLY: &str = "Apply update";
-pub const DEPENDENCY_FIX_CANCEL: &str = "Cancel";
 pub const DEPENDENCY_PATH_SEPARATOR: &str = " \u{2192} ";
 pub const DEPENDENCY_LOCKFILE_ABSENT: &str =
     "No lockfile was found; run the package manager to refresh resolution after applying";
@@ -355,6 +360,6 @@ pub fn dependency_bump_applied(name: &str, from: &str, to: &str) -> String {
     format!("Updated {name} from {from} to {to} in the manifest")
 }
 
-pub fn dependency_tree_advisories(count: usize) -> String {
+pub fn dependency_tree_advisories(count: u32) -> String {
     format!("{count} advisories")
 }

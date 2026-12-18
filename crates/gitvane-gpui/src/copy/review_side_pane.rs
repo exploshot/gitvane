@@ -182,6 +182,10 @@ pub const REVIEW_CHECK_LOG_PENDING: &str = "The log is not available yet; checki
 pub const REVIEW_CHECK_INVALID: &str = "The selected check is no longer listed";
 pub const REVIEW_SUGGESTION_LABEL: &str = "Suggested change";
 pub const DIAGRAM_SOURCE_LABEL: &str = "mermaid";
+pub const DIAGRAM_UNSUPPORTED_NOTICE: &str =
+    "This diagram type or syntax cannot be drawn yet; showing its source";
+pub const DIAGRAM_STATE_START: &str = "start";
+pub const DIAGRAM_STATE_END: &str = "end";
 pub const REVIEW_SUGGESTION_REMOVES_LINES: &str = "Removes the selected lines";
 
 pub const THREAD_EDITED: &str = "edited";

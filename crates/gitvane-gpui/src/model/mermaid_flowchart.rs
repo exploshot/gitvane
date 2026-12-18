@@ -10,7 +10,7 @@ pub enum MermaidError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Direction {
+pub(super) enum Direction {
     TopDown,
     BottomUp,
     LeftRight,
@@ -18,7 +18,7 @@ enum Direction {
 }
 
 impl Direction {
-    fn parse(token: &str) -> Option<Self> {
+    pub(super) fn parse(token: &str) -> Option<Self> {
         match token {
             "TD" | "TB" => Some(Self::TopDown),
             "BT" => Some(Self::BottomUp),
@@ -143,6 +143,48 @@ impl Flowchart {
         Ok(self.nodes.len() - 1)
     }
 
+    pub(super) fn empty(direction: Direction) -> Self {
+        Self { direction, nodes: Vec::new(), edges: Vec::new() }
+    }
+
+    pub(super) fn state(
+        &mut self,
+        id: &str,
+        label: &str,
+        shape: DiagramShape,
+    ) -> Result<usize, MermaidError> {
+        self.node_index(Node { id: id.to_owned(), label: label.to_owned(), shape, labelled: true })
+    }
+
+    pub(super) fn known_state(&self, id: &str) -> Option<usize> {
+        self.nodes.iter().position(|node| node.id == id)
+    }
+
+    pub(super) fn connect(
+        &mut self,
+        from: usize,
+        to: usize,
+        label: Option<String>,
+        arrow: bool,
+    ) -> Result<(), MermaidError> {
+        if from == to {
+            return Err(MermaidError::Unsupported);
+        }
+        if self.edges.len() >= theme::DIAGRAM_MAX_EDGES {
+            return Err(MermaidError::TooLarge);
+        }
+        self.edges.push(Edge { from, to, label, arrow });
+        Ok(())
+    }
+
+    pub(super) fn set_direction(&mut self, direction: Direction) {
+        self.direction = direction;
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
     fn statement(&mut self, text: &str) -> Result<(), MermaidError> {
         let (node, mut rest) = parse_node(text)?;
         let mut previous = self.node_index(node)?;
@@ -150,13 +192,7 @@ impl Flowchart {
             let (arrow, label, after_edge) = parse_edge(rest)?;
             let (node, after_node) = parse_node(after_edge)?;
             let next = self.node_index(node)?;
-            if next == previous {
-                return Err(MermaidError::Unsupported);
-            }
-            if self.edges.len() >= theme::DIAGRAM_MAX_EDGES {
-                return Err(MermaidError::TooLarge);
-            }
-            self.edges.push(Edge { from: previous, to: next, label, arrow });
+            self.connect(previous, next, label, arrow)?;
             previous = next;
             rest = after_node;
         }

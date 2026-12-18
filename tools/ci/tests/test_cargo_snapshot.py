@@ -262,6 +262,24 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(self.unit_set_states(selection), [(cold[0][0], 'warm')])
         self.assertEqual(self.unit_set_states([*selection, '--', '--skip', 'x']), [(cold[0][0], 'warm')])
 
+    def cache_states(self):
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'], cwd=self.root,
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [json.loads(line.removeprefix('cargo snapshot: ')) for line in result.stderr.splitlines()
+                if '"event": "cache_state"' in line]
+
+    def test_cache_state_counts_the_dependency_artifacts_a_cut_off_build_left_behind(self):
+        cold = self.cache_states()
+        self.assertEqual([state['dependency_artifacts'] for state in cold], [0])
+        deps = self.root / 'target' / 'debug' / 'deps'
+        deps.mkdir(parents=True)
+        left = ['libserde-1.rlib', 'libserde-1.rmeta', 'libsyn-2.rlib']
+        for name in [*left, 'serde-1.d']:
+            (deps / name).write_text('')
+        warm = self.cache_states()
+        self.assertEqual([state['dependency_artifacts'] for state in warm], [len(left)])
+
     def test_another_test_selection_is_cold_and_the_first_stays_warm(self):
         first = self.unit_set_states(['test', '-p', 'ngg', '--lib'])
         other = self.unit_set_states(['test', '-p', 'shared-types', '--lib'])

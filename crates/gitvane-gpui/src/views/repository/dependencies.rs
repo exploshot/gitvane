@@ -88,7 +88,6 @@ impl RepositoryView {
         } else {
             self.slot_diff(slot).new_paths()
         };
-        self.start_dependency_refresh(cx);
         if slot == DiffSlot::History && self.showing_working_diff() {
             self.load_working_dependencies(&changed, cx);
             return;
@@ -96,6 +95,7 @@ impl RepositoryView {
         let Some(load) = self.dependencies_mut(slot).begin(&changed) else {
             return;
         };
+        self.start_dependency_refresh(cx);
         let reading = self.runtime.dependency_summary(self.path.clone(), load.head, load.paths);
         let generation = load.generation;
         self.spawn_tracked(
@@ -112,6 +112,7 @@ impl RepositoryView {
         else {
             return;
         };
+        self.start_dependency_refresh(cx);
         let reading = self.runtime.working_dependency_summary(self.shown_path(), paths);
         self.spawn_tracked(
             copy::JOB_LOADING_DEPENDENCIES,

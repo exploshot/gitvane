@@ -272,18 +272,71 @@ async fn registry_blob_redirect_is_refused_before_target_request() {
     ));
 }
 
-#[test]
-fn fetcher_follows_the_environment_proxy() {
-    let proxy = "http://proxy.example:3128";
-    let found = providers::guest_layers::proxy_origin(|name| {
-        Ok((name == "HTTPS_PROXY").then(|| proxy.to_owned()))
-    })
-    .expect("proxy");
-    assert_eq!(found.as_deref(), Some(proxy));
-    let absent = providers::guest_layers::proxy_origin(|_| Ok(None)).expect("none");
-    assert_eq!(absent, None);
-    let refused = providers::guest_layers::proxy_origin(|name| {
-        Ok((name == "ALL_PROXY").then(|| "ftp://proxy.example".to_owned()))
+fn proxy_environment<'a>(
+    proxy: &'a str,
+    no_proxy: Option<&'a str>,
+) -> impl Fn(&str) -> shared_errors::Result<Option<String>> + 'a {
+    move |name| {
+        Ok(match name {
+            "HTTPS_PROXY" => Some(proxy.to_owned()),
+            "NO_PROXY" => no_proxy.map(str::to_owned),
+            _ => None,
+        })
+    }
+}
+
+async fn download_through_environment(
+    proxy: &str,
+    no_proxy: Option<&str>,
+    target_url: &str,
+) -> shared_errors::Result<Vec<u8>> {
+    let root = tempfile::tempdir().expect("root");
+    let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
+    let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
+    let staging = cache.staging(&digest).expect("staging");
+    let fetcher = GuestLayerFetcher::with_proxy_environment(
+        Client::builder().timeout(SERVER_WAIT),
+        proxy_environment(proxy, no_proxy),
+    )
+    .expect("client");
+    fetcher
+        .download_blob(
+            target_url,
+            "test-token",
+            &digest,
+            TEST_BYTES.len() as u64,
+            "layer.squashfs",
+            &staging,
+        )
+        .await?;
+    Ok(std::fs::read(staging.path().join("layer.squashfs")).expect("blob"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_proxy_bypasses_the_environment_proxy() {
+    let (proxy_url, proxy_server) = serve_single_blob("502 Bad Gateway", b"");
+    let (target_url, target_server) = serve_single_blob("200 OK", TEST_BYTES);
+    let proxy = proxy_url.trim_end_matches("/blob");
+    let blob = download_through_environment(proxy, Some("localhost,127.0.0.1"), &target_url).await;
+    assert_eq!(blob.expect("direct download"), TEST_BYTES);
+    assert_eq!(target_server.join().expect("target server"), None);
+    drop(proxy_server);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn environment_proxy_carries_the_request_without_no_proxy() {
+    let (proxy_url, proxy_server) = serve_single_blob("200 OK", TEST_BYTES);
+    let (target_url, _target_server) = serve_single_blob("502 Bad Gateway", b"");
+    let proxy = proxy_url.trim_end_matches("/blob");
+    let blob = download_through_environment(proxy, Some("unrelated.example"), &target_url).await;
+    assert_eq!(blob.expect("proxied download"), TEST_BYTES);
+    assert_eq!(proxy_server.join().expect("proxy server"), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsupported_proxy_scheme_is_refused() {
+    let refused = GuestLayerFetcher::with_proxy_environment(Client::builder(), |name| {
+        Ok((name == "ALL_PROXY").then(|| "socks5://proxy.example".to_owned()))
     });
     assert!(matches!(
         refused,

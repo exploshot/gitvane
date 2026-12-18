@@ -37,6 +37,7 @@ const LOCAL_BLOB_DIRECTORY: &str = "blobs/sha256";
 const USER_AGENT: &str = "GitVane/0.1";
 const BLOCKING_WORKER_FAILED: &str = "guest layer blocking worker failed";
 const PROXY_VARIABLES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
+const NO_PROXY_VARIABLES: [&str; 2] = ["NO_PROXY", "no_proxy"];
 const PROXY_SCHEMES: [&str; 2] = ["http", "https"];
 
 #[derive(Deserialize)]
@@ -66,27 +67,35 @@ pub struct GuestLayerFetcher {
 
 impl GuestLayerFetcher {
     pub fn new() -> Result<Self> {
-        let proxy = proxy_origin(|name| match std::env::var(name) {
-            Ok(value) => Ok(Some(value)),
-            Err(std::env::VarError::NotPresent) => Ok(None),
-            Err(std::env::VarError::NotUnicode(_)) => {
-                Err(fetch_failed(GuestFetchFailure::ClientUnavailable))
-            }
-        })?;
-        let mut builder = Client::builder()
+        let builder = Client::builder()
             .retry(reqwest::retry::never())
             .https_only(true)
             .no_gzip()
             .no_brotli()
             .no_deflate()
             .no_zstd()
-            .no_proxy()
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
             .user_agent(USER_AGENT);
-        if let Some(origin) = proxy {
+        Self::with_proxy_environment(builder, |name| match std::env::var(name) {
+            Ok(value) => Ok(Some(value)),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => {
+                Err(fetch_failed(GuestFetchFailure::ClientUnavailable))
+            }
+        })
+    }
+
+    pub fn with_proxy_environment(
+        builder: ClientBuilder,
+        lookup: impl Fn(&str) -> Result<Option<String>>,
+    ) -> Result<Self> {
+        let mut builder = builder.no_proxy();
+        if let Some(origin) = proxy_origin(&lookup)? {
+            let bypass = no_proxy_rules(&lookup)?;
             let proxy = reqwest::Proxy::all(origin)
-                .map_err(|_| fetch_failed(GuestFetchFailure::ClientUnavailable))?;
+                .map_err(|_| fetch_failed(GuestFetchFailure::ClientUnavailable))?
+                .no_proxy(bypass);
             builder = builder.proxy(proxy);
         }
         Self::with_client_builder(builder)
@@ -522,7 +531,7 @@ fn unavailable() -> Error {
     }
 }
 
-pub fn proxy_origin(lookup: impl Fn(&str) -> Result<Option<String>>) -> Result<Option<String>> {
+fn proxy_origin(lookup: &impl Fn(&str) -> Result<Option<String>>) -> Result<Option<String>> {
     for name in PROXY_VARIABLES {
         let Some(value) = lookup(name)? else { continue };
         if value.is_empty() {
@@ -534,6 +543,18 @@ pub fn proxy_origin(lookup: impl Fn(&str) -> Result<Option<String>>) -> Result<O
             return Err(fetch_failed(GuestFetchFailure::ClientUnavailable));
         }
         return Ok(Some(value));
+    }
+    Ok(None)
+}
+
+fn no_proxy_rules(
+    lookup: &impl Fn(&str) -> Result<Option<String>>,
+) -> Result<Option<reqwest::NoProxy>> {
+    for name in NO_PROXY_VARIABLES {
+        let Some(value) = lookup(name)? else { continue };
+        if let Some(rules) = reqwest::NoProxy::from_string(&value) {
+            return Ok(Some(rules));
+        }
     }
     Ok(None)
 }

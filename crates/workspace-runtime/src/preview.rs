@@ -203,6 +203,7 @@ pub struct PreviewService {
     repository_scope: Option<Arc<RepositoryScope>>,
     scheduler: Option<GitScheduler>,
     guest_data_dir: Option<PathBuf>,
+    guest_layer_fetcher: Option<crate::preview_guest_layers::PreviewLayerFetcher>,
 }
 
 pub struct PreviewAdapterSource {
@@ -292,6 +293,14 @@ impl PreviewService {
 
     pub fn with_scheduler(mut self, scheduler: GitScheduler) -> Self {
         self.scheduler = Some(scheduler);
+        self
+    }
+
+    pub fn with_guest_layer_fetcher(
+        mut self,
+        fetcher: crate::preview_guest_layers::PreviewLayerFetcher,
+    ) -> Self {
+        self.guest_layer_fetcher = Some(fetcher);
         self
     }
 
@@ -389,9 +398,10 @@ impl PreviewService {
 
     async fn provision_guest_layers(&self, proposal: &PreviewProposal) -> Result<()> {
         let layers = crate::preview_guest_layers::required_layers(proposal)?;
-        match (&self.guest_data_dir, &self.scheduler) {
-            (Some(data_dir), Some(scheduler)) => {
-                crate::preview_guest_layers::ensure_layers(scheduler, data_dir, &layers).await
+        match (&self.guest_data_dir, &self.scheduler, &self.guest_layer_fetcher) {
+            (Some(data_dir), Some(scheduler), Some(fetcher)) => {
+                crate::preview_guest_layers::ensure_layers(scheduler, data_dir, fetcher, &layers)
+                    .await
             }
             _ => Ok(()),
         }
@@ -779,6 +789,7 @@ impl PreviewService {
             repository_scope: None,
             scheduler: None,
             guest_data_dir: None,
+            guest_layer_fetcher: None,
         }
     }
 
@@ -804,6 +815,7 @@ impl PreviewService {
             repository_scope: None,
             scheduler: None,
             guest_data_dir: None,
+            guest_layer_fetcher: None,
         }
     }
 

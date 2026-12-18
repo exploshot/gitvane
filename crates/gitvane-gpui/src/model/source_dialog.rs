@@ -349,7 +349,7 @@ impl SourceForm {
                 ForgeKind::GitLab => copy::clone_hint(copy::CLONE_FORGE_GITLAB, transport),
                 ForgeKind::Unknown => transport.to_owned(),
             },
-            Err(error) => copy::clone_hint_forge_unrecognised(transport, &error),
+            Err(_) => copy::clone_hint_forge_unrecognised(transport),
         }
     }
 

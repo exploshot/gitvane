@@ -82,8 +82,8 @@ pub fn clone_hint(forge: &str, transport: &str) -> String {
     format!("{forge} · {transport}")
 }
 
-pub fn clone_hint_forge_unrecognised(transport: &str, error: &impl std::fmt::Display) -> String {
-    format!("{transport} · forge not recognised: {error}")
+pub fn clone_hint_forge_unrecognised(transport: &str) -> String {
+    format!("{transport} · forge not recognised")
 }
 
 pub fn clone_url_invalid(error: &impl std::fmt::Display) -> String {

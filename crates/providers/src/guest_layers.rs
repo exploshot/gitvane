@@ -36,6 +36,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const LOCAL_BLOB_DIRECTORY: &str = "blobs/sha256";
 const USER_AGENT: &str = "GitVane/0.1";
 const BLOCKING_WORKER_FAILED: &str = "guest layer blocking worker failed";
+const PROXY_VARIABLES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
+const PROXY_SCHEMES: [&str; 2] = ["http", "https"];
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -64,7 +66,14 @@ pub struct GuestLayerFetcher {
 
 impl GuestLayerFetcher {
     pub fn new() -> Result<Self> {
-        let builder = Client::builder()
+        let proxy = proxy_origin(|name| match std::env::var(name) {
+            Ok(value) => Ok(Some(value)),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => {
+                Err(fetch_failed(GuestFetchFailure::ClientUnavailable))
+            }
+        })?;
+        let mut builder = Client::builder()
             .retry(reqwest::retry::never())
             .https_only(true)
             .no_gzip()
@@ -75,6 +84,11 @@ impl GuestLayerFetcher {
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
             .user_agent(USER_AGENT);
+        if let Some(origin) = proxy {
+            let proxy = reqwest::Proxy::all(origin)
+                .map_err(|_| fetch_failed(GuestFetchFailure::ClientUnavailable))?;
+            builder = builder.proxy(proxy);
+        }
         Self::with_client_builder(builder)
     }
 
@@ -506,6 +520,22 @@ fn unavailable() -> Error {
         stage: MicroVmStage::Artifact,
         reason: MicroVmRefusal::GuestLayerUnavailable,
     }
+}
+
+pub fn proxy_origin(lookup: impl Fn(&str) -> Result<Option<String>>) -> Result<Option<String>> {
+    for name in PROXY_VARIABLES {
+        let Some(value) = lookup(name)? else { continue };
+        if value.is_empty() {
+            continue;
+        }
+        let url = reqwest::Url::parse(&value)
+            .map_err(|_| fetch_failed(GuestFetchFailure::ClientUnavailable))?;
+        if !PROXY_SCHEMES.contains(&url.scheme()) || url.host_str().is_none() {
+            return Err(fetch_failed(GuestFetchFailure::ClientUnavailable));
+        }
+        return Ok(Some(value));
+    }
+    Ok(None)
 }
 
 fn fetch_failed(failure: GuestFetchFailure) -> Error {

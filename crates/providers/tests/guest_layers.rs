@@ -271,3 +271,25 @@ async fn registry_blob_redirect_is_refused_before_target_request() {
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
     ));
 }
+
+#[test]
+fn fetcher_follows_the_environment_proxy() {
+    let proxy = "http://proxy.example:3128";
+    let found = providers::guest_layers::proxy_origin(|name| {
+        Ok((name == "HTTPS_PROXY").then(|| proxy.to_owned()))
+    })
+    .expect("proxy");
+    assert_eq!(found.as_deref(), Some(proxy));
+    let absent = providers::guest_layers::proxy_origin(|_| Ok(None)).expect("none");
+    assert_eq!(absent, None);
+    let refused = providers::guest_layers::proxy_origin(|name| {
+        Ok((name == "ALL_PROXY").then(|| "ftp://proxy.example".to_owned()))
+    });
+    assert!(matches!(
+        refused,
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::ClientUnavailable),
+            ..
+        })
+    ));
+}

@@ -32,22 +32,22 @@ class PackageTestLaneTests(unittest.TestCase):
         self.addCleanup(self.sources.cleanup)
         self.set_source('use std::fmt;\n')
 
-    def test_build_compiles_every_package_in_one_invocation_then_the_helper(self):
+    def test_build_compiles_each_package_with_the_features_its_run_uses_then_the_helper(self):
         packages = ['store', 'gitvane-gpui', 'shared-types']
         with mock.patch.object(package_test.subprocess, 'call', return_value=0) as call:
             code = package_test.build(packages)
         self.assertEqual(code, 0)
         commands = [entry.args[0] for entry in call.call_args_list]
-        self.assertEqual(len(commands), 2)
-        tests = commands[0]
-        self.assertEqual(tests[2:3], ['test'])
-        self.assertEqual([tests[index + 1] for index, value in enumerate(tests) if value == '-p'], packages)
-        self.assertIn('--no-run', tests)
-        self.assertIn('--tests', tests)
+        self.assertEqual(len(commands), len(packages) + 1)
+        for package, tests in zip(packages, commands):
+            self.assertEqual(tests[2:3], ['test'])
+            self.assertEqual([tests[index + 1] for index, value in enumerate(tests) if value == '-p'], [package])
+            self.assertIn('--no-run', tests)
+            self.assertIn('--tests', tests)
         self.assertEqual(commands[-1][2:3], ['build'])
         self.assertIn(package_test.cargo_snapshot.STRUCTURAL_HELPER_BINARY, commands[-1])
 
-    def test_build_stops_at_a_failing_compile(self):
+    def test_build_stops_at_the_first_failing_compile(self):
         with mock.patch.object(package_test.subprocess, 'call', return_value=3) as call:
             code = package_test.build(['store', 'agents'])
         self.assertEqual(code, 3)

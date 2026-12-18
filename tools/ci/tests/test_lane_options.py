@@ -159,6 +159,10 @@ class LaneOptionTests(unittest.TestCase):
         self.assertLess(build.index('FEATURE_UNIFICATION_VARIABLE'), build.index('PACKAGE_TEST_BUILD'))
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
         self.assertNotIn('FEATURE_UNIFICATION', run)
+        for rebuilt in ('withMountedCache', 'withEnvVariable', 'rustToolchainContainer', 'CARGO_'):
+            self.assertNotIn(rebuilt, run)
+        self.assertIn('laneGateRun(built, laneGates)', source)
+        self.assertEqual(source.count('this.laneGateBuild('), 1)
 
     def test_budget_expiry_fails_with_a_typed_error_not_a_process_exit(self):
         source = INDEX_PATH.read_text()

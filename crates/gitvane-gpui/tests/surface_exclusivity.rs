@@ -22,7 +22,6 @@ use subview_population::{declared_variants, subviews};
 use tokio::runtime::Runtime;
 
 use crate::click_support;
-use crate::git_fixture;
 use crate::repository_mount;
 use crate::subview_population;
 use crate::support;

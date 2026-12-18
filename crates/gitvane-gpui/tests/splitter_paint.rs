@@ -12,7 +12,6 @@ use gpui::{
 use tokio::runtime::Runtime;
 
 use crate::click_support;
-use crate::git_fixture;
 use crate::repository_mount;
 use crate::support;
 

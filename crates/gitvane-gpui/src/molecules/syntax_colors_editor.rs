@@ -15,6 +15,7 @@ use crate::element_ids::setting_control_id;
 use crate::model::{SyntaxKind, SyntaxLanguage, text_emphases, text_runs};
 use crate::molecules::label_actions_row;
 use crate::theme;
+use crate::theme::ThemeStyle;
 use gpui_base::{h_flex, v_flex};
 
 pub type SyntaxHexTypedHandler = Rc<dyn Fn(SyntaxKind, String, &mut App)>;

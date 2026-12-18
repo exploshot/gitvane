@@ -1382,11 +1382,11 @@ impl SettingsView {
         let commit: ActionHandler<()> =
             Rc::new(move |_, cx| committer.update(cx, |view, cx| view.commit_editing(cx)));
         let languager = view.clone();
+        let hex_typer = view.clone();
+        let hex_committer = view.clone();
         let shortcut: ShortcutHandler = Rc::new(move |command, cx| {
             view.update(cx, |view, cx| view.shortcut_action(command, cx))
         });
-        let hex_typer = view.clone();
-        let hex_committer = view.clone();
         let syntax = SyntaxEditorHandlers {
             language: Rc::new(move |language, cx| {
                 languager.update(cx, |view, cx| {

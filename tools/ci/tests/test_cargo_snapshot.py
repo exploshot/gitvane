@@ -274,7 +274,8 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual([state['dependency_artifacts'] for state in cold], [0])
         deps = self.root / 'target' / 'debug' / 'deps'
         deps.mkdir(parents=True)
-        left = ['libserde-1.rlib', 'libserde-1.rmeta', 'libsyn-2.rlib']
+        left = ['libserde-1.rlib', 'libserde-1.rmeta', 'libsyn-2.rlib', 'libserde_derive-3.so',
+                'libthiserror_impl-4.dylib']
         for name in [*left, 'serde-1.d']:
             (deps / name).write_text('')
         warm = self.cache_states()

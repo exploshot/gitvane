@@ -47,7 +47,7 @@ STRUCTURAL_HELPER_BINARY = 'gitvane-structural-helper'
 NO_RUN_FLAG = '--no-run'
 UNIT_SET_DIGEST_LENGTH = 12
 DEPENDENCY_ARTIFACT_DIRECTORY = ('debug', 'deps')
-DEPENDENCY_ARTIFACT_SUFFIXES = ('.rlib', '.rmeta')
+DEPENDENCY_ARTIFACT_SUFFIXES = ('.rlib', '.rmeta', '.so', '.dylib')
 
 
 def dependency_artifact_count(target):

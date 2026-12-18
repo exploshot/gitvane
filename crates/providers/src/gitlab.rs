@@ -22,9 +22,12 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::github::{
+    INTERNAL_VISIBILITY, PAGE_PARAMETER, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY,
     REVIEW_HEAD_CHANGED, borrow_path, map_page, map_write, page_query, positive_number,
     settle_retarget,
 };
+use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
+
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
     ApiClient,
@@ -52,6 +55,14 @@ const MINIMUM_VERSION_SEPARATOR: &str = ".";
 const GITLAB_QUERY_STATE_KEY: &str = "state";
 const GITLAB_TRANSITION_UNSUPPORTED: &str = "GitLab issues have no not-planned close";
 pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
+const ORDER_BY_PARAMETER: &str = "order_by";
+const ACTIVITY_ORDER: &str = "last_activity_at";
+const SEARCH_PARAMETER: &str = "search";
+const INCLUDE_SUBGROUPS_PARAMETER: &str = "include_subgroups";
+const MEMBERSHIP_PARAMETER: &str = "membership";
+const TRUE_VALUE: &str = "true";
+const GROUPS_SEGMENT: &str = "groups";
+const PROJECTS_SEGMENT: &str = "projects";
 const GITLAB_QUERY_STATE_CLOSED: &str = "closed";
 pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY: &str = "with_merge_status_recheck";
@@ -498,6 +509,40 @@ impl GitlabAdapter {
         map_page(self.client.page(&["projects"], &query, cursor).await?, |value| {
             parse_repository(value, self.scope().instance())
         })
+    }
+    pub async fn forge_repositories(
+        &self,
+        query: &ForgeRepositoryQuery,
+    ) -> Result<ForgeRepositoryListing> {
+        let mut parameters = page_query();
+        parameters.push((PAGE_PARAMETER, query.page().to_string()));
+        parameters.push((ORDER_BY_PARAMETER, ACTIVITY_ORDER.to_owned()));
+        if let Some(search) = query.search() {
+            parameters.push((SEARCH_PARAMETER, search.to_owned()));
+        }
+        let page = match query.owner() {
+            Some(owner) => {
+                parameters.push((INCLUDE_SUBGROUPS_PARAMETER, TRUE_VALUE.to_owned()));
+                self.client
+                    .page(
+                        &[GROUPS_SEGMENT, owner, PROJECTS_SEGMENT],
+                        &parameters,
+                        PageCursor::First,
+                    )
+                    .await?
+            }
+            None => {
+                parameters.push((MEMBERSHIP_PARAMETER, TRUE_VALUE.to_owned()));
+                self.client.page(&[PROJECTS_SEGMENT], &parameters, PageCursor::First).await?
+            }
+        };
+        let has_more = page.next.is_some();
+        let items = page
+            .items
+            .iter()
+            .map(|value| parse_forge_repository(value, self.scope().instance()))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(ForgeRepositoryListing { items, has_more })
     }
     pub async fn repository(&self, locator: &RepositoryLocator) -> Result<RepositorySummary> {
         parse_repository(
@@ -1822,6 +1867,25 @@ fn set_labels_action(path: Vec<String>, labels: &[String]) -> Result<PreparedAct
         assigned.sort_unstable();
         if assigned == names { Ok(()) } else { Err(wire::rejected("labels")) }
     }))
+}
+
+pub fn parse_forge_repository(
+    value: &Value,
+    instance: &ProviderInstance,
+) -> Result<ForgeRepositorySummary> {
+    let visibility = match wire::text(value, "visibility")?.as_str() {
+        PUBLIC_VISIBILITY => ForgeVisibility::Public,
+        PRIVATE_VISIBILITY => ForgeVisibility::Private,
+        INTERNAL_VISIBILITY => ForgeVisibility::Internal,
+        _ => return Err(wire::rejected("visibility")),
+    };
+    Ok(ForgeRepositorySummary {
+        summary: parse_repository(value, instance)?,
+        visibility,
+        stars: wire::count(value, "star_count")?,
+        pushed_at: Timestamp::optional_from_field(value, "last_activity_at")?
+            .map(|timestamp| timestamp.as_str().to_owned()),
+    })
 }
 
 pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<RepositorySummary> {

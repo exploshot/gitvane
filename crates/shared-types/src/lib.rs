@@ -78,6 +78,7 @@ pub use repository_insights::{
     DurationSample, PrInsightsUnavailableReason, PrSizeBand, RepositoryPrInsights,
     RepositoryPrInsightsState, SizeReviewRounds,
 };
+pub mod forge_repository;
 pub mod remote_catalog;
 pub mod remote_clone;
 pub mod remote_codec;

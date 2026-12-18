@@ -74,6 +74,8 @@ mod file_inspection;
 mod file_open_reveal;
 #[path = "../flow.rs"]
 mod flow;
+#[path = "../forge_clone_arguments.rs"]
+mod forge_clone_arguments;
 #[path = "../git_editing.rs"]
 mod git_editing;
 #[path = "../graph.rs"]

@@ -14,6 +14,8 @@ mod credentials;
 mod egress;
 #[path = "../feedback.rs"]
 mod feedback;
+#[path = "../forge_repository_fields.rs"]
+mod forge_repository_fields;
 #[path = "../ghes_graphql_credential_scope.rs"]
 mod ghes_graphql_credential_scope;
 #[path = "../git_config_credentials.rs"]

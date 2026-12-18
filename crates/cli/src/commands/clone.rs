@@ -37,6 +37,21 @@ impl CloneProgressPublisher for LocalProgressPublisher {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum CloneDepthArg {
+    Full,
+    Shallow,
+}
+
+impl From<CloneDepthArg> for CloneDepthMode {
+    fn from(depth: CloneDepthArg) -> Self {
+        match depth {
+            CloneDepthArg::Full => Self::Full,
+            CloneDepthArg::Shallow => Self::Shallow,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum CloneCommand {
     #[command(about = "Start a clone into a local directory")]
@@ -47,6 +62,8 @@ pub enum CloneCommand {
         destination: String,
         #[arg(long, help = "Approve the destination before cloning")]
         yes: bool,
+        #[arg(long, value_enum, default_value_t = CloneDepthArg::Full, help = "History depth to fetch")]
+        depth: CloneDepthArg,
     },
     #[command(about = "Start a clone on an SSH daemon host")]
     Remote {
@@ -56,6 +73,8 @@ pub enum CloneCommand {
         url: String,
         #[arg(value_parser = crate::parse_text, help = "Directory for the cloned repository")]
         destination: String,
+        #[arg(long, value_enum, default_value_t = CloneDepthArg::Full, help = "History depth to fetch")]
+        depth: CloneDepthArg,
     },
     #[command(about = "Read progress from a live clone job")]
     Progress {
@@ -73,14 +92,14 @@ pub enum CloneCommand {
 
 pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match command {
-        CloneCommand::Local { url, destination, yes } => {
+        CloneCommand::Local { url, destination, yes, depth } => {
             if !live_client::controller_configured(global) {
-                return run_foreground_local(url, destination, yes, |_| Ok(())).await;
+                return run_foreground_local(url, destination, yes, depth, |_| Ok(())).await;
             }
             if !yes {
                 return Err(Error::Validation { reason: CONSENT_REQUIRED.to_owned() }.into());
             }
-            let request = clone_request(url, destination)?;
+            let request = clone_request(url, destination, depth)?;
             let (result, warning) = live_client::request(
                 global,
                 LiveOperation::StartLocal { request, data_dir: data_dir::app_data_dir()? },
@@ -94,8 +113,8 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             )?
             .with_warning(warning))
         }
-        CloneCommand::Remote { connection, url, destination } => {
-            let request = clone_request(url, destination)?;
+        CloneCommand::Remote { connection, url, destination, depth } => {
+            let request = clone_request(url, destination, depth)?;
             request.ensure_network_transport()?;
             let (result, warning) = live_client::request(
                 global,
@@ -146,6 +165,7 @@ pub async fn run_foreground_local(
     url: String,
     destination: String,
     yes: bool,
+    depth: CloneDepthArg,
     mut emit: impl FnMut(&Output) -> Result<(), Failure>,
 ) -> Result<Output, Failure> {
     if !yes {
@@ -160,7 +180,7 @@ pub async fn run_foreground_local(
         }
         _ = async {} => {}
     }
-    let request = clone_request(url, destination)?;
+    let request = clone_request(url, destination, depth)?;
     let sql_store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let registry = LocalCloneRegistry::new(Arc::new(RepositoryScope::default()));
     let (sender, mut receiver) = mpsc::unbounded_channel();
@@ -250,11 +270,15 @@ fn completion_output(completion: CloneCompletion) -> Result<Output, Failure> {
     }
 }
 
-fn clone_request(url: String, destination: String) -> Result<RemoteCloneRequest, Failure> {
+fn clone_request(
+    url: String,
+    destination: String,
+    depth: CloneDepthArg,
+) -> Result<RemoteCloneRequest, Failure> {
     Ok(RemoteCloneRequest::new(
         CloneUrl::try_from(url)?,
         CloneDestination::try_from(destination)?,
         CloneCredentialMode::HostCredentials,
-        CloneDepthMode::Full,
+        depth.into(),
     )?)
 }

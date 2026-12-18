@@ -36,6 +36,8 @@ mod diff_target_wire;
 mod enum_field_wire;
 #[path = "../unit/guest_architecture.rs"]
 mod guest_architecture;
+#[path = "../forge_repository.rs"]
+mod forge_repository;
 #[path = "../guest_manifest.rs"]
 mod guest_manifest;
 #[path = "../ipc_refusal.rs"]

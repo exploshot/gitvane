@@ -261,6 +261,20 @@ pub struct RepositorySummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeRepositorySummary {
+    pub summary: RepositorySummary,
+    pub visibility: shared_types::forge_repository::ForgeVisibility,
+    pub stars: u64,
+    pub pushed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeRepositoryListing {
+    pub items: Vec<ForgeRepositorySummary>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteOutcome<T> {
     Confirmed(T),
     ConfirmedWithFault { value: T, fault: String },

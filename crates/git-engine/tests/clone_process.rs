@@ -26,6 +26,7 @@ const FIXTURE_URL: &str = "ssh://fixture.example.test/srv/repo.git";
 const LOCAL_SOURCE_NAME: &str = "local-source";
 const LOCAL_TRACKED_FILE: &str = "tracked.txt";
 const LOCAL_TRACKED_CONTENT: &str = "fixture\n";
+const SHALLOW_SOURCE_COMMITS: u32 = 3;
 const ORIGIN_REMOTE: &str = "origin";
 const SECRET: &str = "s3cr3ttoken";
 const REDACTED_AUTHORITY: &str = "***@example.test";
@@ -646,4 +647,42 @@ fn clone_process_clones_an_absolute_local_path_source_with_real_git() {
         std::fs::read_to_string(destination.join(LOCAL_TRACKED_FILE)).unwrap(),
         LOCAL_TRACKED_CONTENT
     );
+}
+
+#[test]
+fn clone_process_shallow_depth_fetches_one_commit_from_a_file_url_with_real_git() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join(LOCAL_SOURCE_NAME);
+    let repository = git2::Repository::init(&source).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let mut parents = Vec::new();
+    for round in 0..SHALLOW_SOURCE_COMMITS {
+        std::fs::write(source.join(LOCAL_TRACKED_FILE), format!("{round}\n")).unwrap();
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new(LOCAL_TRACKED_FILE)).unwrap();
+        index.write().unwrap();
+        let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+        let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
+        let commit = repository
+            .commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parent_refs)
+            .unwrap();
+        parents = vec![repository.find_commit(commit).unwrap()];
+    }
+    let url = CloneUrl::try_from(format!("file://{}", source.display())).unwrap();
+    let destination = root.path().join(DESTINATION_NAME);
+    let process = CloneProcess::new(
+        url,
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Shallow,
+    );
+
+    let completion = process.run(|_update| {}).unwrap();
+
+    assert!(matches!(completion, CloneCompletion::Succeeded { .. }));
+    let cloned = git2::Repository::open(&destination).unwrap();
+    assert!(cloned.is_shallow());
+    let mut walk = cloned.revwalk().unwrap();
+    walk.push_head().unwrap();
+    assert_eq!(walk.count(), 1);
 }

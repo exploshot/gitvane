@@ -87,7 +87,7 @@ async fn run() -> Result<ExitCode, Error> {
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let json = cli.global.json;
     if let commands::Command::Clone {
-        command: commands::clone::CloneCommand::Local { url, destination, yes },
+        command: commands::clone::CloneCommand::Local { url, destination, yes, depth },
     } = &cli.command
         && !commands::clone::controller_configured(&cli.global)
     {
@@ -95,6 +95,7 @@ async fn run() -> Result<ExitCode, Error> {
             url.clone(),
             destination.clone(),
             *yes,
+            *depth,
             |output| {
                 if json {
                     write_output(

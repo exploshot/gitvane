@@ -388,9 +388,13 @@ fn supported_credential_mode(mode: CloneCredentialMode) -> Result<()> {
     }
 }
 
+const SHALLOW_DEPTH_OPTION: &str = "--depth";
+const SHALLOW_DEPTH_VALUE: &str = "1";
+
 fn depth_arguments(mode: CloneDepthMode) -> Result<Vec<&'static str>> {
     match mode {
         CloneDepthMode::Full => Ok(Vec::new()),
+        CloneDepthMode::Shallow => Ok(vec![SHALLOW_DEPTH_OPTION, SHALLOW_DEPTH_VALUE]),
     }
 }
 

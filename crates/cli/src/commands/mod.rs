@@ -13,6 +13,7 @@ pub mod checkout;
 pub mod checks;
 pub mod cherry_pick;
 pub mod clone;
+pub mod forge;
 pub mod commit;
 pub mod conflicts;
 pub mod dependency;
@@ -156,6 +157,7 @@ const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
 const REMOTE_ABOUT: &str = "Inspect configured remotes";
 const REMOTE_HOST_ABOUT: &str = "Inspect and operate SSH hosts";
 const CLONE_ABOUT: &str = "Clone a repository";
+const FORGE_ABOUT: &str = "Browse provider repositories";
 const BRANCH_ABOUT: &str = "Inspect and manage branches";
 const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
 const TAG_ABOUT: &str = "Inspect and manage tags";
@@ -546,6 +548,11 @@ pub enum Command {
         #[command(subcommand)]
         command: clone::CloneCommand,
     },
+    #[command(about = FORGE_ABOUT)]
+    Forge {
+        #[command(subcommand)]
+        command: forge::ForgeCommand,
+    },
     #[command(about = BRANCH_ABOUT)]
     Branch {
         #[command(subcommand)]
@@ -838,6 +845,7 @@ where
             return Box::pin(remote_worker::run(command, global)).await;
         }
         Command::Clone { command } => return Box::pin(clone::run(command, global)).await,
+        Command::Forge { command } => return Box::pin(forge::run(command)).await,
         Command::Repo { command } if repo::global(&command) => {
             return Box::pin(repo::run_global(command, global)).await;
         }
@@ -1176,6 +1184,7 @@ async fn dispatch(
         Command::Remote { command } => Box::pin(remote::run(command, target)).await,
         Command::RemoteHost { command } => Box::pin(remote_host::run(command)).await,
         Command::Clone { command } => Box::pin(clone::run(command, global)).await,
+        Command::Forge { command } => Box::pin(forge::run(command)).await,
         Command::Branch { command } => Box::pin(branch::run(command, target)).await,
         Command::Checkout { args } => Box::pin(checkout::run(target, args)).await,
         Command::Tag { command } => Box::pin(tag::run(command, target)).await,

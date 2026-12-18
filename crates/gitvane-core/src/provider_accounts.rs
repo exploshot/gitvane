@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use providers::contract::dto::ForgeRepositoryListing;
 use providers::contract::time::{Clock, SystemClock};
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
@@ -19,12 +20,14 @@ use providers::transport::{
     diagnostics::CredentialSource, origin::InstanceOrigin,
 };
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
+use shared_types::forge_repository::ForgeRepositoryQuery;
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderConnectRequest, ProviderIssue,
     ProviderIssuePage, ProviderIssueState, ProviderProfile, ProviderRepository, ProviderTokenKind,
 };
 use shared_types::{MappedProviderRepository, RemoteEntry};
 
+use crate::forge_repositories::ForgeRepositorySource;
 use crate::provider_adapter::{
     Adapter, AdapterCredential, ProviderTransportFactory, SessionDependencies,
     SystemProviderTransportFactory, VerifiedConnection, headless_token, oauth_refresh_limiter,
@@ -663,6 +666,16 @@ impl Session {
     ) -> Result<ProviderIssue> {
         let identity = repository_identity(self.adapter.scope(), &repository)?;
         self.adapter.issue(&identity, number).await
+    }
+}
+
+impl ForgeRepositorySource for Session {
+    fn list_forge_repositories<'a>(
+        &'a self,
+        _connection_id: &'a str,
+        query: &'a ForgeRepositoryQuery,
+    ) -> ProviderFuture<'a, ForgeRepositoryListing> {
+        Box::pin(async move { self.adapter.list_forge_repositories(query).await })
     }
 }
 

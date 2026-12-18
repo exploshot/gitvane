@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 use shared_types::provider::{
     ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
 };
@@ -36,6 +37,15 @@ use crate::transport::{
     pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
 };
 use crate::{transport::is_cloud_github_api, wire};
+
+pub(crate) const PAGE_PARAMETER: &str = "page";
+const SORT_PARAMETER: &str = "sort";
+const PUSHED_SORT: &str = "pushed";
+const SEARCH_QUERY_PARAMETER: &str = "q";
+const OWNER_QUALIFIER: &str = "user:";
+pub(crate) const PUBLIC_VISIBILITY: &str = "public";
+pub(crate) const PRIVATE_VISIBILITY: &str = "private";
+pub(crate) const INTERNAL_VISIBILITY: &str = "internal";
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
@@ -351,6 +361,42 @@ impl GithubAdapter {
     pub async fn repositories(&self, cursor: PageCursor) -> Result<Page<RepositorySummary>> {
         let page = self.client.page(&["user", "repos"], &page_query(), cursor).await?;
         map_page(page, |value| parse_repository(value, self.scope().instance()))
+    }
+
+    pub async fn forge_repositories(
+        &self,
+        query: &ForgeRepositoryQuery,
+    ) -> Result<ForgeRepositoryListing> {
+        let mut parameters = page_query();
+        parameters.push((PAGE_PARAMETER, query.page().to_string()));
+        let page = match (query.search(), query.owner()) {
+            (None, None) => {
+                parameters.push((SORT_PARAMETER, PUSHED_SORT.to_owned()));
+                self.client.page(&["user", "repos"], &parameters, PageCursor::First).await?
+            }
+            (search, owner) => {
+                let owner = match owner {
+                    Some(owner) => owner.to_owned(),
+                    None => wire::text(&self.client.get(&["user"]).await?, "login")?,
+                };
+                let terms = match search {
+                    Some(text) => format!("{text} "),
+                    None => String::new(),
+                };
+                parameters
+                    .push((SEARCH_QUERY_PARAMETER, format!("{terms}{OWNER_QUALIFIER}{owner}")));
+                self.client
+                    .page(&["search", "repositories"], &parameters, PageCursor::First)
+                    .await?
+            }
+        };
+        let has_more = page.next.is_some();
+        let items = page
+            .items
+            .iter()
+            .map(|value| parse_forge_repository(value, self.scope().instance()))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(ForgeRepositoryListing { items, has_more })
     }
 
     pub async fn repository(&self, locator: &RepositoryLocator) -> Result<RepositorySummary> {
@@ -1886,6 +1932,27 @@ pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<Re
             "html_url",
             &[owner, name],
         )?,
+    })
+}
+
+pub fn parse_forge_repository(
+    value: &Value,
+    instance: &ProviderInstance,
+) -> Result<ForgeRepositorySummary> {
+    let visibility = match wire::optional_text(value, "visibility")?.as_deref() {
+        Some(PUBLIC_VISIBILITY) => ForgeVisibility::Public,
+        Some(PRIVATE_VISIBILITY) => ForgeVisibility::Private,
+        Some(INTERNAL_VISIBILITY) => ForgeVisibility::Internal,
+        Some(_) => return Err(wire::rejected("visibility")),
+        None if wire::flag(value, "private")? => ForgeVisibility::Private,
+        None => ForgeVisibility::Public,
+    };
+    Ok(ForgeRepositorySummary {
+        summary: parse_repository(value, instance)?,
+        visibility,
+        stars: wire::count(value, "stargazers_count")?,
+        pushed_at: Timestamp::optional_from_field(value, "pushed_at")?
+            .map(|timestamp| timestamp.as_str().to_owned()),
     })
 }
 

@@ -363,6 +363,7 @@ pub enum CloneCredentialMode {
 #[serde(rename_all = "camelCase")]
 pub enum CloneDepthMode {
     Full,
+    Shallow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

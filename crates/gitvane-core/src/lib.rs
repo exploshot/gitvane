@@ -33,6 +33,7 @@ pub mod oauth;
 pub mod outbox_provider;
 pub mod outbox_replay;
 pub mod pr_fact_refresh;
+pub mod forge_repositories;
 pub mod provider_account_state;
 pub mod provider_accounts;
 pub mod provider_adapter;

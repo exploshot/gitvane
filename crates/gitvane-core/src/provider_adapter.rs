@@ -192,6 +192,16 @@ impl Adapter {
         }
     }
 
+    pub async fn list_forge_repositories(
+        &self,
+        query: &shared_types::forge_repository::ForgeRepositoryQuery,
+    ) -> Result<domain::ForgeRepositoryListing, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.forge_repositories(query).await,
+            Self::GitLab(adapter) => adapter.forge_repositories(query).await,
+        }
+    }
+
     pub async fn list_issues(
         &self,
         repository: &identity::RepositoryIdentity,

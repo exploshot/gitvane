@@ -227,7 +227,7 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 7] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 8] = [
     "remote-host.connect",
     "remote-host.reopen",
     "remote.worker.launch",
@@ -235,6 +235,7 @@ const EXCLUDED_OPERATOR_TOOLS: [&str; 7] = [
     "remote-host.consent.grant",
     "remote-host.consent.revoke",
     "clone",
+    "forge.repos",
 ];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const LOG_TOOL: &str = "log";

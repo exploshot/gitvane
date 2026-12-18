@@ -1231,7 +1231,7 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
     }
 }
 
-async fn provider_session(
+pub(crate) async fn provider_session(
     store: Arc<store::SqlStore>,
     connection_id: &str,
     token_env: Option<String>,

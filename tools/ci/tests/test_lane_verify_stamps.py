@@ -1,6 +1,5 @@
 import argparse
 import importlib.util
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,7 +8,6 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 REVISION = 'a' * 40
 TREE = 'b' * 40
-PACKAGE = 'store'
 
 spec = importlib.util.spec_from_file_location('gate_lane_stamps', ROOT / 'tools/ci/gate.py')
 gate = importlib.util.module_from_spec(spec)
@@ -22,14 +20,14 @@ def fake_git(*arguments):
     return TREE if arguments[-1].endswith('^{tree}') else REVISION
 
 
-class LaneVerifyStamps(unittest.TestCase):
-    def run_verify(self, directory, status, lane):
+class FastVerifyEvidence(unittest.TestCase):
+    def run_verify(self, directory, status, targets):
         command = ['make', 'x']
-        if lane:
-            command += [f'{gate.LANE_PACKAGE_OPTION}{PACKAGE}', f'{gate.LANE_TESTS_OPTION}alpha,beta']
+        if targets:
+            command.append(f'{gate.LANE_TARGETS_OPTION}{targets}')
         args = argparse.Namespace(
             stamp=str(Path(directory) / gate.FAST_GATE_STAMP),
-            log=str(Path(directory) / (gate.LANE_LOG.format(package=PACKAGE) if lane else gate.FAST_GATE_LOG)),
+            log=str(Path(directory) / gate.FAST_GATE_LOG),
             raw=str(Path(directory) / 'raw.log'),
             command=command, fast=True, managed=False)
 
@@ -45,45 +43,41 @@ class LaneVerifyStamps(unittest.TestCase):
                 mock.patch.object(gate, 'run', fake_run), \
                 mock.patch.object(gate, 'print', create=True):
             code = gate.verify_revision(args, lambda: None)
-        return code, Path(args.stamp), Path(directory) / gate.LANE_STAMP.format(package=PACKAGE)
+        return code, Path(args.stamp), Path(directory) / gate.FAST_LANES_RECORD
 
-    def test_a_red_lane_run_writes_no_fast_stamp_and_no_lane_stamp(self):
+    def test_a_red_run_writes_no_stamp_and_no_record(self):
         with tempfile.TemporaryDirectory() as directory:
-            code, fast, lane = self.run_verify(directory, 1, True)
+            code, stamp, record = self.run_verify(directory, 1, 'store:alpha,beta')
             self.assertEqual(code, 1)
-            self.assertFalse(fast.exists())
-            self.assertFalse(lane.exists())
+            self.assertFalse(stamp.exists())
+            self.assertFalse(record.exists())
 
-    def test_a_green_lane_run_writes_only_the_lane_stamp(self):
+    def test_a_green_run_writes_the_stamp_and_the_record_of_covered_targets(self):
         with tempfile.TemporaryDirectory() as directory:
-            code, fast, lane = self.run_verify(directory, 0, True)
+            code, stamp, record = self.run_verify(directory, 0, 'store:alpha,beta agents:lease')
             self.assertEqual(code, 0)
-            self.assertFalse(fast.exists())
-            self.assertEqual(lane.read_text().splitlines(), [REVISION, 'alpha', 'beta'])
+            self.assertEqual(stamp.read_text(), REVISION + '\n')
+            self.assertEqual(record.read_text().splitlines(), [REVISION, 'store alpha beta', 'agents lease'])
 
-    def test_a_green_plain_run_writes_the_fast_stamp_and_no_lane_stamp(self):
+    def test_a_green_run_without_touched_packages_records_only_the_revision(self):
         with tempfile.TemporaryDirectory() as directory:
-            code, fast, lane = self.run_verify(directory, 0, False)
+            code, stamp, record = self.run_verify(directory, 0, '')
             self.assertEqual(code, 0)
-            self.assertEqual(fast.read_text(), REVISION + '\n')
-            self.assertFalse(lane.exists())
+            self.assertEqual(stamp.read_text(), REVISION + '\n')
+            self.assertEqual(record.read_text().splitlines(), [REVISION])
+
+    def test_a_malformed_target_list_is_refused_and_leaves_no_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            code, _, _ = self.run_verify(directory, 0, '../x:a')
+            self.assertEqual(code, 1)
+            self.assertFalse((Path(directory) / gate.FAST_GATE_STAMP).exists())
+            self.assertFalse((Path(directory) / gate.FAST_LANES_RECORD).exists())
 
 
-class LanePackageValidation(unittest.TestCase):
-    def test_hostile_lane_package_names_are_refused_before_any_path_is_built(self):
-        hostile = ['../x', 'a/b', '$(id)', '..', 'a b', 'a;b']
-        refused = 0
-        for name in hostile:
-            with self.subTest(name=name), mock.patch.dict(
-                    os.environ, {gate.LANE_PACKAGE_ENVIRONMENT: name}):
-                with self.assertRaises(ValueError):
-                    gate.goal_log('verify-fast')
-                refused += 1
-        self.assertEqual(refused, len(hostile))
-
-    def test_a_workspace_package_name_is_accepted(self):
-        with mock.patch.dict(os.environ, {gate.LANE_PACKAGE_ENVIRONMENT: 'gitvane-gpui'}):
-            self.assertEqual(gate.goal_log('verify-fast'), '.gate.lane.gitvane-gpui.log')
+class FastLogName(unittest.TestCase):
+    def test_both_goals_keep_their_own_log(self):
+        self.assertEqual(gate.goal_log('verify-fast'), gate.FAST_GATE_LOG)
+        self.assertEqual(gate.goal_log('verify'), '.gate.log')
 
 
 if __name__ == '__main__':

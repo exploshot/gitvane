@@ -281,7 +281,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn("const CARGO_REAL_ACCEPTANCE_JOBS = '1'", source)
         self.assertIn('acceptanceBase = rust', verify)
         self.assertIn("const clippyLane = (): Promise<string> => rust.withExec(CLIPPY_ALL_TARGETS)", verify)
-        self.assertIn("if (!tests) rust = rust.withExec(CLIPPY_ALL_TARGETS)", verify)
+        self.assertIn("if (!tests) rust = this.laneGateSteps(rust.withExec(CLIPPY_ALL_TARGETS)", verify)
         self.assertIn("{ name: 'volume', run: volumeChain }", verify)
         self.assertIn('maxConcurrent: 2, reportAll: true', verify)
         self.assertIn("acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS)", verify)

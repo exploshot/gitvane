@@ -4,7 +4,7 @@ import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LANE_ONLY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -229,9 +229,9 @@ const SOAK_SCRIPT = 'tools/ci/soak.py'
 const MAX_SOAK_RUNS = 2_147_483_647
 const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const LANE_TEST_TARGET_PATTERN = /^[A-Za-z0-9_]+$/
-const LANE_GATE_BUDGET_MINUTES = 15
-const LANE_GATE_BUDGET_MS = LANE_GATE_BUDGET_MINUTES * 60_000
-const LANE_GATE_BUDGET_EXCEEDED = `lane gate exceeded the ${LANE_GATE_BUDGET_MINUTES} minute wall clock budget`
+const FAST_GATE_BUDGET_MINUTES = 15
+const FAST_GATE_BUDGET_MS = FAST_GATE_BUDGET_MINUTES * 60_000
+const FAST_GATE_BUDGET_EXCEEDED = `fast gate exceeded the ${FAST_GATE_BUDGET_MINUTES} minute wall clock budget`
 
 interface LaneGate {
   packageName: string
@@ -1368,33 +1368,39 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lanePackage: string = '', laneTests: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File, lanes: string = ''): Promise<string> {
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneTargets: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File, lanes: string = ''): Promise<string> {
     const timeoutMs = verifyTimeoutMs(verifyMinutes)
-    const lane = this.laneGate(tests, lanePackage, laneTests)
+    const laneGates = this.laneGates(tests, laneTargets)
     const gate = async (): Promise<string> => {
       await this.fetchCargoRegistry(source)
-      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, lane, timeoutMs, changedPaths, lanes)
+      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, laneGates, timeoutMs, changedPaths, lanes)
     }
-    return lane === undefined ? gate() : this.withinLaneBudget(gate())
+    return tests ? gate() : this.withinFastBudget(gate())
   }
 
-  private laneGate(tests: boolean, packageName: string, laneTests: string): LaneGate | undefined {
-    if (packageName.length === 0 && laneTests.length === 0) return undefined
+  private laneGates(tests: boolean, laneTargets: string): LaneGate[] {
+    const entries = laneTargets.split(/\s+/).filter(entry => entry.length > 0)
+    if (entries.length === 0) return []
     if (tests) throw new Error('lane gate runs with --tests=false')
-    const testTargets = laneTests.split(/[\s,]+/).filter(target => target.length > 0)
-    if (testTargets.length === 0) throw new Error('lane gate needs LANE_TESTS')
-    if (!PACKAGE_NAME_PATTERN.test(packageName)) throw new Error('LANE_PACKAGE must be a package name')
-    for (const target of testTargets) {
-      if (!LANE_TEST_TARGET_PATTERN.test(target)) throw new Error(`LANE_TESTS entry is not a test target: ${target}`)
-      if (ROOT_ONLY_TESTS.some(test => test.package === packageName && test.target === target)) throw new Error(`LANE_TESTS entry needs the root-only runner: ${target}`)
-    }
-    return { packageName, testTargets }
+    const gates = entries.map(entry => {
+      const [packageName, targets = ''] = entry.split(':')
+      const testTargets = targets.split(',').filter(target => target.length > 0)
+      if (testTargets.length === 0) throw new Error('lane gate needs LANE_TESTS')
+      if (!PACKAGE_NAME_PATTERN.test(packageName)) throw new Error('LANE_PACKAGE must be a package name')
+      for (const target of testTargets) {
+        if (!LANE_TEST_TARGET_PATTERN.test(target)) throw new Error(`LANE_TESTS entry is not a test target: ${target}`)
+        if (ROOT_ONLY_TESTS.some(test => test.package === packageName && test.target === target)) throw new Error(`LANE_TESTS entry needs the root-only runner: ${target}`)
+      }
+      return { packageName, testTargets }
+    })
+    if (new Set(gates.map(gate => gate.packageName)).size !== gates.length) throw new Error('lane gate names a package twice')
+    return gates
   }
 
-  private async withinLaneBudget(gate: Promise<string>): Promise<string> {
+  private async withinFastBudget(gate: Promise<string>): Promise<string> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(LANE_GATE_BUDGET_EXCEEDED)), LANE_GATE_BUDGET_MS)
+      timer = setTimeout(() => reject(new Error(FAST_GATE_BUDGET_EXCEEDED)), FAST_GATE_BUDGET_MS)
     })
     try {
       return await Promise.race([gate, expired])
@@ -1403,26 +1409,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
   }
 
-  private async laneOnlyBody(source: Directory, capacity: EngineCapacity, runId: string, cargoJobs: number, reportAll: boolean, lane: LaneGate, timeoutMs: number): Promise<string> {
-    const sizing = sizeGate(capacity, cargoJobs, AUTO_SIZING, LANE_ONLY_LANE_NAMES, CARGO_LANE_NAMES)
-    const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
-    await this.rustToolchainContainer(source, sizing.cargoJobs)
-      .withExec([...LANE_TARGETS, lane.packageName, ...lane.testTargets])
-      .sync()
-    const rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
-      .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
-    const lanes = [{ name: RUST_LANE, run: () => this.laneGateSteps(rust, lane).stdout() }]
-    return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: lanes.length, reportAll, timeoutMs })}`
+  private laneGateSteps(base: Container, gates: LaneGate[]): Container {
+    if (gates.length === 0) return base
+    const validated = gates.reduce((container, gate) => container.withExec([...LANE_TARGETS, gate.packageName, ...gate.testTargets]), base)
+    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]), this.withStructuralHelper(this.rustTestContainer(validated)))
   }
 
-  private laneGateSteps(base: Container, lane: LaneGate): Container {
-    return this.withStructuralHelper(this.rustTestContainer(base))
-      .withExec(['python3', PACKAGE_TEST_RUNNER, lane.packageName, ...lane.testTargets, ...laneRootSkips(lane.packageName)])
-  }
-
-  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = ''): Promise<string> {
+  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = ''): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
-    if (lane !== undefined) return this.laneOnlyBody(source, capacity, runId, cargoJobs, reportAll, lane, timeoutMs)
     const baseLaneNames = selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | 'macosClippy'> = macosSdk === undefined
       ? baseLaneNames
@@ -1434,7 +1428,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-    if (!tests) rust = rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS)
+    if (!tests) rust = this.laneGateSteps(rust.withExec(CLIPPY_ALL_TARGETS).withExec(CLIPPY_PRODUCTION_TARGETS), laneGates)
     let acceptanceBase: Container | undefined
     let rustTestShards: Container | undefined
 

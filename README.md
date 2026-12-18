@@ -75,12 +75,12 @@ make verify
 
 `verify-fast` runs the fast verification lanes without the full test suite. `verify` runs the full verification gate, including tests.
 
-`make verify-fast LANE_PACKAGE=<package> LANE_TESTS="<target> ..."` also runs the named test targets of one workspace package. Before any build the lane resolves both from `cargo metadata` and the consolidated `main.rs` module lists, and an unknown package or target fails the Rust lane before fmt, clippy and any build, naming the valid ones. A target is addressed as one of:
+`make verify-fast` also runs the test targets of every workspace package the range since `origin/main` touches, in the same Dagger call and 15-minute budget. `tools/ci/touched_lanes.py` derives them and the run writes `.gate.fast.lanes` naming the covered packages and targets. An unknown package or target fails the Rust lane before fmt, clippy and any build, naming the valid ones. A target is one of:
 
 - a `[[test]]` or `tests/*.rs` target name (`gitvane-core` + `issue_tracker_origin`);
 - a module of a consolidated integration binary, by module name (`ngg` + `agent_leases`);
 - a module pulled in with `#[path] mod`, by the test file that includes it: `gitvane-core` `live_guest_layers` runs under `issue_tracker_origin`;
-- `lib`, the unit tests of the package library: the `gitvane-cli` unit tests in `crates/cli/tests/unit` (`review_local`) run as `LANE_PACKAGE=gitvane-cli LANE_TESTS=lib`.
+- `lib`, the unit tests of the package library: the `gitvane-cli` unit tests in `crates/cli/tests/unit` (`review_local`) run as `gitvane-cli:lib`.
 
 ## Repository layout and guides
 

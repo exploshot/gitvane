@@ -18,19 +18,19 @@ def load_hook():
     return module
 
 
-def commands(hook, remote, local):
+def spec(hook, remote, local):
     update = hook.Update(hook.MAIN_REF, hook.git('rev-parse', local + hook.COMMIT_PEEL),
-                         hook.MAIN_REF, hook.git('rev-parse', remote + hook.COMMIT_PEEL))
-    return [hook.lane_command(package, targets)
-            for package, targets in hook.lane_requirements(update).items()]
+                         hook.MAIN_REF, hook.git('merge-base', remote, local))
+    return ' '.join(f"{package}:{','.join(targets)}"
+                    for package, targets in hook.lane_requirements(update).items())
 
 
 if __name__ == '__main__':
     arguments = sys.argv[1:]
     if len(arguments) > 2:
-        raise SystemExit('usage: touched_lanes.py [REMOTE_SHA [LOCAL_SHA]]')
+        raise SystemExit('usage: touched_lanes.py [REMOTE [LOCAL]]')
     remote, local = (arguments + [DEFAULT_REMOTE, DEFAULT_LOCAL][len(arguments):])
     try:
-        print('\n'.join(commands(load_hook(), remote, local)))
+        print(spec(load_hook(), remote, local))
     except Exception as error:
         raise SystemExit(f'touched lanes: {error}') from error

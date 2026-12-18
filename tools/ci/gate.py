@@ -85,6 +85,7 @@ RAW_LOG_NAME = 'gate.raw.log'
 LEASE_CLIENT = ROOT / 'ci/dagger-lease/dagger-lease'
 LEASE_UNAVAILABLE_STATUS = 75
 LEASE_OFF = '0'
+LEASE_PROFILE_FAST = 'verify-fast'
 LEASE_REPOSITORY = 'exploshot/next-git-gui'
 LEASE_ACTIVE_VARIABLE = 'DAGGER_LEASE_ACTIVE'
 LEASE_ENGINE_ID_VARIABLE = 'DAGGER_ENGINE_ID'
@@ -356,9 +357,10 @@ def lease_exec(args):
     environment['DAGGER_BROKER_URL'] = url
     environment['DAGGER_BROKER_TOKEN_FILE'] = token_file
     environment[LEASE_ACTIVE_VARIABLE] = '1'
+    profile = ['--profile', LEASE_PROFILE_FAST] if args.goal == LEASE_PROFILE_FAST else []
     process = subprocess.Popen(
         [sys.executable, str(LEASE_CLIENT), '--require', '--repo', LEASE_REPOSITORY,
-         '--job-id', lease_job_id(args.goal), '--', 'make', '--no-print-directory',
+         '--job-id', lease_job_id(args.goal), *profile, '--', 'make', '--no-print-directory',
          *args.goal.split()], env=environment)
     previous = {signum: signal.signal(signum, lambda signum, _frame: process.send_signal(signum))
                 for signum in LEASE_FORWARDED_SIGNALS}

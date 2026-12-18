@@ -116,6 +116,24 @@ class DeskLeaseExec(unittest.TestCase):
         self.assertIn('unverified', written)
         self.assertNotIn(gate.GREEN, written)
 
+    def test_profile_is_passed_only_for_verify_fast(self):
+        seen = {}
+        for goal in ('verify-fast', 'verify', 'verify-fast verify', 'lint'):
+            args = gate.argparse.Namespace(goal=goal)
+            with mock.patch.object(gate, 'lease_config', return_value=(URL, TOKEN_FILE)), \
+                    mock.patch.object(gate.subprocess, 'Popen', return_value=FakeProcess(0)) as popen:
+                gate.lease_exec(args)
+            seen[goal] = popen.call_args.args[0]
+        self.assertEqual(len(seen), 4)
+        self.assertEqual(gate.LEASE_PROFILE_FAST, 'verify-fast')
+        for goal, command in seen.items():
+            with self.subTest(goal=goal):
+                if goal == 'verify-fast':
+                    self.assertEqual(command[command.index('--profile') + 1], 'verify-fast')
+                    self.assertLess(command.index('--profile'), command.index('--'))
+                else:
+                    self.assertNotIn('--profile', command)
+
     def test_disabled_by_off_switch(self):
         with mock.patch.dict(gate.os.environ, {'DAGGER_LEASE': '0'}), \
                 mock.patch.object(gate, 'lease_config', return_value=(URL, TOKEN_FILE)):

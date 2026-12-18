@@ -25,11 +25,9 @@ fn layer_for(executable: &str) -> Option<&'static str> {
 pub fn required_layers(proposal: &PreviewProposal) -> Result<Vec<&'static str>> {
     let mut layers = vec![BASE_LAYER_NAME];
     for command in [&proposal.install, &proposal.start] {
-        let layer =
-            layer_for(&command.executable).ok_or_else(|| Error::PreviewGuestBinaryMissing {
-                executable: command.executable.clone(),
-                layer: BASE_LAYER_NAME.to_owned(),
-            })?;
+        let layer = layer_for(&command.executable).ok_or_else(|| {
+            Error::PreviewGuestBinaryMissing { executable: command.executable.clone() }
+        })?;
         if !layers.contains(&layer) {
             layers.push(layer);
         }

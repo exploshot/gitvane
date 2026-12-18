@@ -369,12 +369,14 @@ fn a_reload_keeps_the_loaded_rows_and_a_failed_reload_does_too() {
 #[test]
 fn a_paged_reload_without_the_selected_row_keeps_the_selection_and_its_detail() {
     let mut model = RepositoryPullRequestsModel::default();
-    load(&mut model, &linked(true, false));
+    load(&mut model, &linked(false, false));
     assert!(model.select(FIRST_KEY).is_some());
-    let RepositoryPullRequests::Linked(mut reloaded) = linked(true, false) else {
+    let RepositoryPullRequests::Linked(mut reloaded) = linked(false, false) else {
         unreachable!("linked fixture is linked");
     };
     reloaded.page.items = vec![pull_request(NUMBER_SECOND, false)];
+    reloaded.page.returned = reloaded.page.items.len();
+    reloaded.page.limit = u32::try_from(reloaded.page.returned).expect("one-row page");
     let generation = model.begin_reload();
     model
         .apply_loaded(generation, &RepositoryPullRequests::Linked(reloaded), NOW)

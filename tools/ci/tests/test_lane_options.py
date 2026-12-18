@@ -145,8 +145,8 @@ class LaneOptionTests(unittest.TestCase):
         self.assertNotIn('PRODUCTION_CHECK_LANE', source)
         self.assertNotIn('productionCheckRunner', source)
         verify_body = source[source.index('private async verifyBody('):]
-        clippy = re.search(r'const clippyLane = [^\n]*', verify_body).group(0)
-        self.assertIn('productionChecks(', clippy)
+        clippy = re.search(r'const clippyLinted = [^\n]*', verify_body).group(0)
+        self.assertIn('clippyProduction(', clippy)
         checks = re.search(r'const PRODUCTION_CHECKS = (.*)\n', source).group(1)
         self.assertGreaterEqual(len(re.findall(r"'-p'", checks)), 2)
 

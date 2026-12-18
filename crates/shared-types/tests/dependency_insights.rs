@@ -132,9 +132,10 @@ fn rejection(error: Error) -> DependencyInsightsRejection {
 }
 
 #[test]
-fn settings_default_to_offline_both_ecosystems_and_a_one_gibibyte_budget() {
+fn settings_default_to_online_both_ecosystems_and_a_one_gibibyte_budget() {
     let settings = DependencyInsightSettings::default();
-    assert_eq!(settings.network_mode, DependencyNetworkMode::Offline);
+    assert_eq!(settings.network_mode, DependencyNetworkMode::Online);
+    assert!(settings.network_mode.is_online());
     assert_eq!(settings.enabled_ecosystems, vec![Ecosystem::Npm, Ecosystem::CratesIo]);
     assert_eq!(settings.enabled_ecosystems.len(), source_variant_count("Ecosystem"));
     assert_eq!(settings.corpus_budget_bytes, BYTES_PER_GIBIBYTE);
@@ -150,7 +151,7 @@ fn settings_travel_in_camel_case_and_reject_an_unrecognised_key() {
     assert_eq!(
         encoded,
         json!({
-            "networkMode": "offline",
+            "networkMode": "online",
             "enabledEcosystems": ["npm", "cratesIo"],
             "syncCadenceHours": DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
             "corpusBudgetBytes": DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,

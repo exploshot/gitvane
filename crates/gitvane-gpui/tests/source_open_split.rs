@@ -134,7 +134,8 @@ fn the_clone_form_derives_the_destination_from_the_url_and_a_browsed_parent() {
     assert!(form.clone_request().is_err());
     form.set_text(SourceField::Url, URL.to_owned());
     form.browsed(std::path::Path::new(PARENT));
-    assert_eq!(form.text(SourceField::Destination), "/work/project");
+    assert_eq!(form.text(SourceField::Destination), PARENT);
+    assert_eq!(form.text(SourceField::Name), "project");
     assert!(form.clone_request().is_ok());
 }
 

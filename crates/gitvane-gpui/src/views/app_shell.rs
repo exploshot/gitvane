@@ -34,8 +34,8 @@ use crate::model::{
     ReviewKey, ReviewMode, ReviewPanes, ReviewTarget, ReviewVerdict, RunDraft, SavedAction,
     SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction,
     SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
-    TaskBase, not_linked_line, palette_entries, repository_display, shell_entries,
-    unavailable_line, unavailable_reason,
+    TaskBase, WizardStep, default_clone_folder, not_linked_line, palette_entries,
+    repository_display, shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -64,11 +64,11 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentsView, DashboardEvent, DashboardView, FeedbackView, LocalPullRequestRequested,
-    MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged,
-    PullRequestPanel, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
-    ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
-    StatusFooter,
+    AgentsView, DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
+    ForgeWizardRequested, LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged,
+    PlanStackRequested, ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested,
+    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
+    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
@@ -231,6 +231,8 @@ pub struct AppShell {
     source_menu_open: bool,
     account_menu_open: bool,
     source_dialog: Option<SourceForm>,
+    forge_clone: Option<Entity<ForgeCloneView>>,
+    last_clone_folder: Option<String>,
     return_to_clone: bool,
     sessions_error_reported: bool,
     feedback: Entity<FeedbackView>,
@@ -319,6 +321,8 @@ impl AppShell {
             source_menu_open: false,
             account_menu_open: false,
             source_dialog: None,
+            forge_clone: None,
+            last_clone_folder: None,
             return_to_clone: false,
             sessions_error_reported: false,
             feedback,
@@ -354,6 +358,7 @@ impl AppShell {
                     this.return_to_clone_dialog(endpoint, cx);
                 }
             }
+            DashboardEvent::OpenClone => this.open_source_dialog(SourceKind::Clone, cx),
             DashboardEvent::ShowPullRequests => this.select_page(ShellPage::PullRequests, cx),
             DashboardEvent::ShowProgramme(id) => {
                 this.update_pull_requests(cx, |panel, cx| panel.open_programme(id, cx))
@@ -438,6 +443,7 @@ impl AppShell {
         if let Some(events) = runtime.subscribe_sync_events() {
             self.watch_sync_faults(events, runtime.clone(), cx);
         }
+        self.first_run_wizard(&runtime, cx);
         self.repository_runtime = Some(runtime);
         self
     }
@@ -639,6 +645,10 @@ impl AppShell {
             this.select_page(ShellPage::Agents, cx);
         })
         .detach();
+        cx.subscribe(&settings, |this, _, _: &ForgeWizardRequested, cx| {
+            this.open_forge_clone(Some(WizardStep::Welcome), cx)
+        })
+        .detach();
         cx.subscribe(&settings, |this, _, _: &SettingsClosed, cx| {
             this.navigation.close_overlay();
             this.show_page(cx)
@@ -710,6 +720,9 @@ impl AppShell {
 
     fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
         self.relink_open_repositories(cx);
+        if let Some(forge) = self.forge_clone.clone() {
+            forge.update(cx, |forge, cx| forge.refresh_accounts(cx));
+        }
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             panel.update(cx, |panel, cx| panel.provider_accounts_changed(cx));
         }
@@ -1636,6 +1649,7 @@ impl AppShell {
             ChromeAction::ToggleSourceMenu => self.source_menu_open = !source_was_open,
             ChromeAction::OpenRemoteConnect => self.open_source_dialog(SourceKind::Remote, cx),
             ChromeAction::OpenClone => self.open_source_dialog(SourceKind::Clone, cx),
+            ChromeAction::OpenForgeClone => self.open_forge_clone(None, cx),
             ChromeAction::OpenFeedback => {
                 self.feedback.update(cx, |feedback, cx| feedback.show(cx))
             }
@@ -1666,11 +1680,65 @@ impl AppShell {
         if let Some(recent) = &seed {
             form.preselect(recent);
         }
+        if kind == SourceKind::Clone {
+            form.set_text(
+                SourceField::Destination,
+                default_clone_folder(self.last_clone_folder.as_deref()),
+            );
+        }
         self.source_dialog = Some(form);
         self.focus_source = true;
         if kind == SourceKind::Remote {
             self.load_hosts(cx);
         }
+    }
+
+    fn open_forge_clone(&mut self, wizard: Option<WizardStep>, cx: &mut Context<Self>) {
+        let Some(runtime) = self.repository_runtime.clone() else {
+            return;
+        };
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let folder = default_clone_folder(self.last_clone_folder.as_deref());
+        let messages = self.messages.clone();
+        let view = cx.new(|cx| ForgeCloneView::new(runtime, jobs, messages, wizard, folder, cx));
+        cx.subscribe(&view, |this, _, event: &ForgeCloneEvent, cx| match event {
+            ForgeCloneEvent::Close => this.forge_clone = None,
+            ForgeCloneEvent::ConnectAccount => {
+                this.forge_clone = None;
+                this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
+            }
+            ForgeCloneEvent::Clone { requests, folder } => {
+                this.last_clone_folder = Some(folder.clone());
+                for request in requests {
+                    this.dashboard.update(cx, |dashboard, cx| {
+                        dashboard.clone_repository(request.clone(), cx)
+                    });
+                }
+            }
+        })
+        .detach();
+        self.forge_clone = Some(view);
+        self.focus_source = true;
+        cx.notify();
+    }
+
+    fn first_run_wizard(&mut self, runtime: &RepositoryRuntime, cx: &mut Context<Self>) {
+        let accounts = runtime.provider_accounts();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        spawn_tracked_with(
+            jobs,
+            self.messages.clone(),
+            Some(copy::JOB_LOADING_ACCOUNTS),
+            JobTracking::finished(),
+            accounts,
+            cx,
+            |this, outcome, cx| {
+                let fresh = this.dashboard.read(cx).every_recent().is_empty();
+                if fresh && outcome.is_ok_and(|accounts| accounts.is_empty()) {
+                    this.open_forge_clone(Some(WizardStep::Welcome), cx)
+                }
+            },
+        );
     }
 
     fn refresh_remote_endpoint(&mut self, preferred: Option<&str>, cx: &mut Context<Self>) {
@@ -1880,6 +1948,10 @@ impl AppShell {
                 }
             }
             SourceDialogAction::Browse => self.browse_clone_destination(cx),
+            SourceDialogAction::BrowseForge => {
+                self.close_source_dialog();
+                self.open_forge_clone(None, cx)
+            }
             SourceDialogAction::Submit => self.submit_source(cx),
             SourceDialogAction::Enter => self.source_enter(cx),
             SourceDialogAction::Cancel => self.close_source_dialog(),
@@ -1933,9 +2005,11 @@ impl AppShell {
             SourceKind::Clone => {
                 let target = form.target();
                 let endpoint = form.remote_endpoint().map(str::to_owned);
+                let folder = form.text(SourceField::Destination).to_owned();
                 form.clone_request()
                     .and_then(|request| match (target, endpoint) {
                         (CloneTarget::Local, _) => {
+                            self.last_clone_folder = Some(folder);
                             self.dashboard.update(cx, |dashboard, cx| {
                                 dashboard.clone_repository(request, cx)
                             });
@@ -2775,6 +2849,22 @@ impl Render for AppShell {
                 })),
             )
         });
+        let forge_overlay = self.forge_clone.as_ref().map(|forge| {
+            deferred(
+                dismissable_overlay(
+                    forge.clone(),
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.forge_clone = None;
+                        cx.notify();
+                    }),
+                )
+                .trap_focus(&self.source_focus)
+                .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
+                    this.forge_clone = None;
+                    cx.notify();
+                })),
+            )
+        });
         div()
             .relative()
             .key_context(APP_SHELL_CONTEXT)
@@ -3016,6 +3106,7 @@ impl Render for AppShell {
             .children(self.dashboard.read(cx).consent())
             .children(palette_overlay)
             .children(source_overlay)
+            .children(forge_overlay)
             .child(self.feedback.clone())
             .children(window_resize_edges(window))
     }

@@ -50,6 +50,7 @@ mod graph_insights;
 mod history_purge;
 mod icon_rail;
 mod insights;
+mod forge_repositories;
 mod issues;
 mod layer_build;
 mod local_pull_requests;
@@ -164,6 +165,7 @@ pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insig
 pub use history_purge::{PurgeHandler, history_purge_panel};
 pub use icon_rail::icon_rail;
 pub use insights::{InsightsDashboard, insights_panel};
+pub use forge_repositories::{ForgeHandler, ForgeRowMode, forge_repositories};
 pub use issues::{
     IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issue_sources,
     issues_panel,

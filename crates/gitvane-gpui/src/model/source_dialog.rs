@@ -2,8 +2,10 @@ use std::path::Path;
 
 use shared_errors::{Error, Result};
 use shared_types::endpoint::{RepositoryEndpoint, repository_endpoint_uri};
+use shared_types::forge_repository::{ForgeKind, detect_forge};
 use shared_types::remote_clone::{
-    CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl, RemoteCloneRequest,
+    CloneCredentialMode, CloneDepthMode, CloneDestination, CloneTransport, CloneUrl,
+    RemoteCloneRequest,
 };
 use shared_types::remote_connect::{
     REMOTE_HOME_ALIAS, RemoteDirectoryEntry, RemoteDirectoryListing, RemoteDirectoryRequest,
@@ -27,13 +29,15 @@ const LABEL_PARAMETER: &str = "&label=";
 const LABEL_QUERY: &str = "?label=";
 const PERCENT_PREFIX: char = '%';
 const UNRESERVED: [char; 4] = ['-', '_', '.', '~'];
-const FIELD_COUNT: usize = 8;
+const FIELD_COUNT: usize = 9;
+const HOME_VARIABLE: &str = "HOME";
 const HOST_FIELDS: [SourceField; 1] = [SourceField::Search];
 const DETAIL_FIELDS: [SourceField; 2] = [SourceField::Path, SourceField::Label];
 const ROOT_PATH: &str = "/";
 const HOME_PREFIX: &str = "~/";
 const LABEL_MAX_CHARACTERS: usize = 256;
-const CLONE_FIELDS: [SourceField; 2] = [SourceField::Url, SourceField::Destination];
+const CLONE_FIELDS: [SourceField; 3] =
+    [SourceField::Url, SourceField::Destination, SourceField::Name];
 const REMOTE_FIELDS: [SourceField; 5] = [
     SourceField::Host,
     SourceField::User,
@@ -115,6 +119,7 @@ pub enum SourceField {
     Path,
     Label,
     Search,
+    Name,
 }
 
 impl SourceField {
@@ -128,6 +133,7 @@ impl SourceField {
             Self::Path => copy::REMOTE_PATH,
             Self::Label => copy::REMOTE_LABEL,
             Self::Search => copy::REMOTE_SEARCH,
+            Self::Name => copy::CLONE_NAME,
         }
     }
 
@@ -141,6 +147,7 @@ impl SourceField {
             Self::Path => copy::REMOTE_PATH_PLACEHOLDER,
             Self::Label => copy::REMOTE_LABEL_PLACEHOLDER,
             Self::Search => copy::REMOTE_SEARCH_PLACEHOLDER,
+            Self::Name => copy::CLONE_NAME_PLACEHOLDER,
         }
     }
 
@@ -154,6 +161,7 @@ impl SourceField {
             Self::Path => "path",
             Self::Label => "label",
             Self::Search => "search",
+            Self::Name => "name",
         }
     }
 }
@@ -172,8 +180,10 @@ pub enum SourceDialogAction {
     OpenDirectory(usize),
     ParentDirectory,
     SelectTarget(CloneTarget),
+    BrowseForge,
     ConnectRemote,
     SelectSession(usize),
+    SelectDepth(CloneDepthMode),
 }
 
 #[derive(Debug, Clone)]
@@ -191,6 +201,8 @@ pub struct SourceForm {
     completing: Option<u64>,
     invalid: Option<SourceField>,
     label_touched: bool,
+    name_touched: bool,
+    depth: CloneDepthMode,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -282,6 +294,8 @@ impl SourceForm {
             completing: None,
             invalid: None,
             label_touched: false,
+            name_touched: false,
+            depth: CloneDepthMode::Full,
         }
     }
 
@@ -305,6 +319,30 @@ impl SourceForm {
         self.kind == SourceKind::Clone
             && self.target == CloneTarget::Remote
             && self.remote_endpoint.is_none()
+    }
+
+    pub fn depth(&self) -> CloneDepthMode {
+        self.depth
+    }
+
+    pub fn select_depth(&mut self, depth: CloneDepthMode) {
+        self.depth = depth;
+    }
+
+    pub fn url_hint(&self) -> String {
+        let Ok(url) = CloneUrl::try_from(self.text(SourceField::Url).trim().to_owned()) else {
+            return copy::CLONE_URL_HINT.to_owned();
+        };
+        let transport = match url.transport() {
+            CloneTransport::Ssh => copy::CLONE_HINT_SSH,
+            CloneTransport::Https => copy::CLONE_HINT_HTTPS,
+            CloneTransport::Local => copy::CLONE_HINT_LOCAL,
+        };
+        match detect_forge(&url, &[]).map(|target| target.kind) {
+            Ok(ForgeKind::GitHub) => copy::clone_hint(copy::CLONE_FORGE_GITHUB, transport),
+            Ok(ForgeKind::GitLab) => copy::clone_hint(copy::CLONE_FORGE_GITLAB, transport),
+            _ => transport.to_owned(),
+        }
     }
 
     pub fn select_target(&mut self, target: CloneTarget) {
@@ -542,6 +580,11 @@ impl SourceForm {
             SourceField::Path if !self.label_touched => {
                 self.texts[SourceField::Label as usize] = derived_label(&text);
             }
+            SourceField::Name => self.name_touched = !text.trim().is_empty(),
+            SourceField::Url if !self.name_touched => {
+                self.texts[SourceField::Name as usize] =
+                    clone_directory_name(&text).into_iter().collect();
+            }
             _ => {}
         }
         self.texts[field as usize] = text;
@@ -556,23 +599,20 @@ impl SourceForm {
     }
 
     pub fn browsed(&mut self, parent: &Path) {
-        let name = clone_directory_name(self.text(SourceField::Url));
-        let parent = parent.to_string_lossy();
-        let destination = match name {
-            Some(name) => {
-                format!("{}{PATH_SEPARATOR}{name}", parent.trim_end_matches(PATH_SEPARATOR))
-            }
-            None => parent.into_owned(),
-        };
-        self.set_text(SourceField::Destination, destination);
+        self.set_text(SourceField::Destination, parent.to_string_lossy().into_owned());
     }
 
     pub fn clone_request(&self) -> Result<RemoteCloneRequest> {
+        let name = self.text(SourceField::Name).trim();
+        if name.is_empty() || name.contains(PATH_SEPARATOR) {
+            return Err(super::invalid(copy::CLONE_NAME_INVALID));
+        }
+        let folder = self.text(SourceField::Destination).trim().trim_end_matches(PATH_SEPARATOR);
         RemoteCloneRequest::new(
             CloneUrl::try_from(self.text(SourceField::Url).trim().to_owned())?,
-            CloneDestination::try_from(self.text(SourceField::Destination).trim().to_owned())?,
+            CloneDestination::try_from(format!("{folder}{PATH_SEPARATOR}{name}"))?,
             CloneCredentialMode::HostCredentials,
-            CloneDepthMode::Full,
+            self.depth,
         )
     }
 
@@ -642,4 +682,14 @@ pub fn cloned_remote_uri(
     destination: &CloneDestination,
 ) -> Result<String> {
     remote_open_uri(host, port, destination.as_str(), user, destination.final_segment())
+}
+
+pub fn default_clone_folder(last_used: Option<&str>) -> String {
+    match last_used {
+        Some(folder) => folder.to_owned(),
+        None => std::env::var(HOME_VARIABLE)
+            .into_iter()
+            .map(|home| format!("{home}{PATH_SEPARATOR}{}", copy::CLONE_DEFAULT_FOLDER))
+            .collect(),
+    }
 }

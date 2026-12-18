@@ -3,11 +3,27 @@ use shared_types::remote_clone::CloneFailure;
 pub const SOURCE_MENU: &str = "More ways to add a repository";
 pub const SOURCE_REMOTE: &str = "Remote";
 pub const SOURCE_CLONE: &str = "Clone";
+pub const SOURCE_CLONE_FROM_URL: &str = "Clone from URL…";
+pub const SOURCE_CLONE_FROM_FORGE: &str = "Clone from forge…";
+pub const DASHBOARD_CLONE: &str = "Clone";
 pub const CLONE_TITLE: &str = "Clone a repository";
 pub const CLONE_URL: &str = "Repository URL";
 pub const CLONE_URL_PLACEHOLDER: &str = "https://host/owner/repository.git";
-pub const CLONE_DESTINATION: &str = "Destination path";
-pub const CLONE_DESTINATION_PLACEHOLDER: &str = "/path/to/repo";
+pub const CLONE_DESTINATION: &str = "Destination folder";
+pub const CLONE_DESTINATION_PLACEHOLDER: &str = "/path/to/folder";
+pub const CLONE_DEFAULT_FOLDER: &str = "Development";
+pub const CLONE_NAME: &str = "Repository name";
+pub const CLONE_NAME_PLACEHOLDER: &str = "Derived from the URL";
+pub const CLONE_NAME_INVALID: &str = "Enter a repository name without slashes.";
+pub const CLONE_URL_HINT: &str = "Paste an https or ssh URL.";
+pub const CLONE_HINT_SSH: &str = "ssh URL";
+pub const CLONE_HINT_HTTPS: &str = "https URL";
+pub const CLONE_HINT_LOCAL: &str = "local path";
+pub const CLONE_FORGE_GITHUB: &str = "GitHub";
+pub const CLONE_FORGE_GITLAB: &str = "GitLab";
+pub const CLONE_HISTORY_FULL: &str = "Full history";
+pub const CLONE_HISTORY_SHALLOW: &str = "Shallow (latest commit)";
+pub const CLONE_FROM_FORGE: &str = "From forge…";
 pub const CLONE_BROWSE: &str = "Browse…";
 pub const CLONE_BROWSE_PROMPT: &str = "Choose clone location";
 pub const CLONE_TARGET_LOCAL: &str = "Local";
@@ -60,6 +76,10 @@ pub const REMOTE_REPOSITORY_BADGE: &str = "repository";
 pub const REMOTE_DIRECTORY_FAILED: &str = "Could not list the remote directory.";
 pub const JOB_LISTING_HOSTS: &str = "Reading SSH config hosts";
 pub const JOB_LISTING_DIRECTORY: &str = "Listing remote directory";
+
+pub fn clone_hint(forge: &str, transport: &str) -> String {
+    format!("{forge} · {transport}")
+}
 
 pub fn clone_failure(failure: CloneFailure) -> &'static str {
     match failure {

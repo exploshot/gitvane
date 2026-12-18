@@ -686,6 +686,13 @@ pub const ACCOUNT_AVATAR_PX: f32 = 28.0;
 pub const SEARCH_TRIGGER_WIDTH_PX: f32 = 220.0;
 
 pub const SOURCE_DIALOG_WIDTH_PX: f32 = 392.0;
+pub const FORGE_DIALOG_WIDTH_PX: f32 = 880.0;
+pub const FORGE_LIST_HEIGHT_PX: f32 = 400.0;
+pub const FORGE_ROW_STARS_WIDTH_PX: f32 = 72.0;
+pub const FORGE_ROW_DATE_WIDTH_PX: f32 = 96.0;
+pub const FORGE_ROW_ACTION_WIDTH_PX: f32 = 96.0;
+pub const FORGE_DATE_CHARACTERS: usize = 10;
+pub const FORGE_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const FEEDBACK_DIALOG_WIDTH_PX: f32 = 520.0;
 pub const FEEDBACK_DESCRIPTION_MIN_HEIGHT_PX: f32 = 96.0;
 pub const LOG_ROW_PX: f32 = 16.0;

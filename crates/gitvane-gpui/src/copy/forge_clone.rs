@@ -1,0 +1,44 @@
+pub const FORGE_TITLE: &str = "Clone from forge";
+pub const FORGE_SEARCH_PLACEHOLDER: &str = "Search repositories";
+pub const FORGE_OWNER_ALL: &str = "All owners";
+pub const FORGE_NOT_CONNECTED: &str =
+    "Connect a GitHub or GitLab account to browse its repositories.";
+pub const FORGE_CONNECT: &str = "Connect account";
+pub const FORGE_EMPTY: &str = "No repositories found.";
+pub const FORGE_LOAD_MORE: &str = "Load more";
+pub const FORGE_CLONE: &str = "Clone";
+pub const FORGE_CLONED: &str = "Cloned";
+pub const FORGE_CLOSE: &str = "Close";
+pub const FORGE_BACK: &str = "Back";
+pub const FORGE_NEXT: &str = "Next";
+pub const FORGE_SKIP: &str = "Skip";
+pub const FORGE_FOLDER: &str = "Clone into";
+pub const FORGE_BROWSE_PROMPT: &str = "Choose clone folder";
+pub const FORGE_VISIBILITY_PUBLIC: &str = "Public";
+pub const FORGE_VISIBILITY_PRIVATE: &str = "Private";
+pub const FORGE_VISIBILITY_INTERNAL: &str = "Internal";
+pub const FORGE_LOAD_FAILED: &str = "Could not list the forge repositories.";
+pub const FORGE_ACCOUNTS_FAILED: &str = "Could not read the connected accounts.";
+pub const FORGE_CLONE_INVALID: &str = "Could not prepare the clone.";
+pub const JOB_LISTING_FORGE: &str = "Listing forge repositories";
+pub const JOB_LOADING_ACCOUNTS: &str = "Reading connected accounts";
+pub const WIZARD_WELCOME_TITLE: &str = "Welcome to GitVane";
+pub const WIZARD_WELCOME_BODY: &str =
+    "Bring your repositories over: connect an account, pick what to clone, and start working.";
+pub const WIZARD_CONNECT_TITLE: &str = "Connect an account";
+pub const WIZARD_CONNECT_BODY: &str = "Sign in to GitHub or GitLab in Settings, then come back.";
+pub const WIZARD_CHOOSE_TITLE: &str = "Choose repositories";
+pub const WIZARD_DESTINATION_TITLE: &str = "Choose a destination";
+pub const WIZARD_REOPEN: &str = "Set up repositories";
+
+pub fn wizard_clone_selected(count: usize) -> String {
+    format!("Clone {count} selected")
+}
+
+pub fn forge_stars(stars: u64) -> String {
+    format!("★ {stars}")
+}
+
+pub fn forge_account_label(kind: &str, login: &str) -> String {
+    format!("{kind} · {login}")
+}

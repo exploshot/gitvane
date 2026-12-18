@@ -26,6 +26,7 @@ pub enum ChromeAction {
     ManageAccounts,
     OpenRemoteConnect,
     OpenClone,
+    OpenForgeClone,
     OpenFeedback,
 }
 

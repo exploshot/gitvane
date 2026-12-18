@@ -141,6 +141,10 @@ pub struct AgentSetupRequested;
 
 impl EventEmitter<AgentSetupRequested> for SettingsView {}
 
+pub struct ForgeWizardRequested;
+
+impl EventEmitter<ForgeWizardRequested> for SettingsView {}
+
 pub struct SettingsClosed;
 
 impl EventEmitter<SettingsClosed> for SettingsView {}

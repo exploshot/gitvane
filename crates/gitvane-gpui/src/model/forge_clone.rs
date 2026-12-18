@@ -1,0 +1,214 @@
+use std::collections::BTreeSet;
+
+use shared_errors::Result;
+use shared_types::forge_repository::{
+    FIRST_FORGE_PAGE, ForgeRepository, ForgeRepositoryPage, ForgeRepositoryQuery,
+};
+use shared_types::provider::ProviderAccount;
+use shared_types::remote_clone::{
+    CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl, RemoteCloneRequest,
+};
+
+const PATH_SEPARATOR: char = '/';
+const OWNER_SEPARATOR: char = '/';
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForgeAction {
+    SelectAccount(usize),
+    Search(String),
+    SelectOwner(Option<String>),
+    LoadMore,
+    Toggle(usize),
+    CloneRow(usize),
+    Connect,
+    Browse,
+    Next,
+    Back,
+    Skip,
+    Close,
+    CloneSelected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WizardStep {
+    Welcome,
+    Connect,
+    Choose,
+    Destination,
+}
+
+impl WizardStep {
+    pub fn next(self) -> Option<Self> {
+        match self {
+            Self::Welcome => Some(Self::Connect),
+            Self::Connect => Some(Self::Choose),
+            Self::Choose => Some(Self::Destination),
+            Self::Destination => None,
+        }
+    }
+
+    pub fn previous(self) -> Option<Self> {
+        match self {
+            Self::Welcome => None,
+            Self::Connect => Some(Self::Welcome),
+            Self::Choose => Some(Self::Connect),
+            Self::Destination => Some(Self::Choose),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ForgeBrowser {
+    accounts: Vec<ProviderAccount>,
+    account: usize,
+    search: String,
+    owner: Option<String>,
+    owners: BTreeSet<String>,
+    rows: Vec<ForgeRepository>,
+    has_more: bool,
+    next_page: u32,
+    generation: u64,
+    loaded: bool,
+    selected: BTreeSet<String>,
+}
+
+impl ForgeBrowser {
+    pub fn accounts(&self) -> &[ProviderAccount] {
+        &self.accounts
+    }
+
+    pub fn account(&self) -> usize {
+        self.account
+    }
+
+    pub fn search(&self) -> &str {
+        &self.search
+    }
+
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
+    }
+
+    pub fn owners(&self) -> Vec<String> {
+        self.owners.iter().cloned().collect()
+    }
+
+    pub fn rows(&self) -> &[ForgeRepository] {
+        &self.rows
+    }
+
+    pub fn has_more(&self) -> bool {
+        self.has_more
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn is_selected(&self, index: usize) -> bool {
+        self.rows.get(index).is_some_and(|row| self.selected.contains(&row.clone_url))
+    }
+
+    pub fn selected_count(&self) -> usize {
+        self.selected.len()
+    }
+
+    pub fn connection_id(&self) -> Option<String> {
+        self.accounts.get(self.account).map(|account| account.connection_id.clone())
+    }
+
+    pub fn set_accounts(&mut self, accounts: Vec<ProviderAccount>) {
+        self.account = self.account.min(accounts.len().saturating_sub(1));
+        self.accounts = accounts;
+        self.reset_results();
+    }
+
+    pub fn select_account(&mut self, index: usize) {
+        if index < self.accounts.len() {
+            self.account = index;
+            self.owner = None;
+            self.owners.clear();
+            self.reset_results();
+        }
+    }
+
+    pub fn set_search(&mut self, search: String) {
+        self.search = search;
+    }
+
+    pub fn select_owner(&mut self, owner: Option<String>) {
+        self.owner = owner;
+    }
+
+    pub fn begin_query(&mut self, more: bool) -> Result<Option<(u64, ForgeRepositoryQuery)>> {
+        if self.connection_id().is_none() {
+            return Ok(None);
+        }
+        let page = if more {
+            self.next_page
+        } else {
+            self.generation += 1;
+            FIRST_FORGE_PAGE
+        };
+        let search = Some(self.search.trim().to_owned()).filter(|search| !search.is_empty());
+        let query = ForgeRepositoryQuery::new(search, self.owner.clone(), page)?;
+        Ok(Some((self.generation, query)))
+    }
+
+    pub fn apply(&mut self, generation: u64, page: ForgeRepositoryPage) {
+        if generation != self.generation {
+            return;
+        }
+        if page.page == FIRST_FORGE_PAGE {
+            self.rows.clear();
+        }
+        self.owners.extend(
+            page.items
+                .iter()
+                .filter_map(|row| row.full_path.rsplit_once(OWNER_SEPARATOR))
+                .map(|(owner, _)| owner.to_owned()),
+        );
+        self.rows.extend(page.items);
+        self.has_more = page.has_more;
+        self.next_page = page.page + 1;
+        self.loaded = true;
+    }
+
+    pub fn toggle(&mut self, index: usize) {
+        if let Some(row) = self.rows.get(index)
+            && !self.selected.remove(&row.clone_url)
+        {
+            self.selected.insert(row.clone_url.clone());
+        }
+    }
+
+    pub fn request(&self, index: usize, folder: &str) -> Option<Result<RemoteCloneRequest>> {
+        self.rows.get(index).map(|row| clone_request(row, folder))
+    }
+
+    pub fn selected_requests(&self, folder: &str) -> Result<Vec<RemoteCloneRequest>> {
+        self.rows
+            .iter()
+            .filter(|row| self.selected.contains(&row.clone_url))
+            .map(|row| clone_request(row, folder))
+            .collect()
+    }
+
+    fn reset_results(&mut self) {
+        self.rows.clear();
+        self.selected.clear();
+        self.has_more = false;
+        self.loaded = false;
+        self.generation += 1;
+    }
+}
+
+fn clone_request(row: &ForgeRepository, folder: &str) -> Result<RemoteCloneRequest> {
+    let folder = folder.trim().trim_end_matches(PATH_SEPARATOR);
+    RemoteCloneRequest::new(
+        CloneUrl::try_from(row.clone_url.clone())?,
+        CloneDestination::try_from(format!("{folder}{PATH_SEPARATOR}{}", row.name))?,
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    )
+}

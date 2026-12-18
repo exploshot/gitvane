@@ -2,24 +2,26 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
 use gpui_component::scroll::Scrollable;
 
+use shared_types::remote_clone::CloneDepthMode;
 use shared_types::remote_connect::RemoteDirectoryEntry;
 
 use crate::atoms::{
-    ActionHandler, FocusRing, ScrollRegion, action_click, dialog_panel, edit_action, press,
-    secondary_button, section_title, text_input,
+    ActionHandler, FocusRing, ScrollRegion, action_click, dialog_panel, edit_action, meta_text,
+    press, secondary_button, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     SOURCE_BACK_ID, SOURCE_BROWSE_ID, SOURCE_CONNECT_ID, SOURCE_DIALOG_CANCEL_ID,
-    SOURCE_DIALOG_SELECTOR, SOURCE_EMPTY_SELECTOR, SOURCE_LIST_ID, SOURCE_MANUAL_ID,
-    SOURCE_NO_SESSION_SELECTOR, SOURCE_PARENT_ID, SOURCE_SUBMIT_ID, source_field_id, source_row_id,
-    source_session_id, source_target_id,
+    SOURCE_DIALOG_SELECTOR, SOURCE_EMPTY_SELECTOR, SOURCE_FORGE_ID, SOURCE_LIST_ID,
+    SOURCE_MANUAL_ID, SOURCE_NO_SESSION_SELECTOR, SOURCE_PARENT_ID, SOURCE_SUBMIT_ID,
+    source_depth_id, source_field_id, source_row_id, source_session_id, source_target_id,
 };
 use crate::model::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
 };
 use crate::molecules::{
-    empty_state, field_row, focus_segment, menu_row, searched_empty_state, segmented_control,
+    choice_segments, empty_state, field_row, focus_segment, menu_row, searched_empty_state,
+    segmented_control,
 };
 use crate::theme;
 
@@ -201,11 +203,19 @@ fn cancel(on_action: &Handler) -> Stateful<Div> {
 
 fn submit_row(form: &SourceForm, extra: Option<Stateful<Div>>, on_action: &Handler) -> Div {
     let kind = form.kind();
-    let browse = (kind == SourceKind::Clone && form.target() == CloneTarget::Local).then(|| {
+    let local_clone = kind == SourceKind::Clone && form.target() == CloneTarget::Local;
+    let browse = local_clone.then(|| {
         secondary_button(
             SOURCE_BROWSE_ID,
             copy::CLONE_BROWSE,
             action_click(on_action, SourceDialogAction::Browse),
+        )
+    });
+    let forge = local_clone.then(|| {
+        secondary_button(
+            SOURCE_FORGE_ID,
+            copy::CLONE_FROM_FORGE,
+            action_click(on_action, SourceDialogAction::BrowseForge),
         )
     });
     div()
@@ -217,6 +227,7 @@ fn submit_row(form: &SourceForm, extra: Option<Stateful<Div>>, on_action: &Handl
             action_click(on_action, SourceDialogAction::Submit),
         ))
         .children(browse)
+        .children(forge)
         .children(extra)
         .child(cancel(on_action))
 }
@@ -281,6 +292,20 @@ fn session_picker(
     })
 }
 
+fn history_choice(form: &SourceForm, on_action: &Handler) -> Div {
+    choice_segments(
+        [CloneDepthMode::Full, CloneDepthMode::Shallow],
+        form.depth(),
+        source_depth_id,
+        |depth| match depth {
+            CloneDepthMode::Full => copy::CLONE_HISTORY_FULL,
+            CloneDepthMode::Shallow => copy::CLONE_HISTORY_SHALLOW,
+        },
+        SourceDialogAction::SelectDepth,
+        on_action,
+    )
+}
+
 fn fields_body(
     form: &SourceForm,
     on_action: &Handler,
@@ -303,6 +328,14 @@ fn fields_body(
         .into_iter()
         .chain(form.fields().iter().flat_map(|field| match field {
             SourceField::Path if browsing => path_browser(form, on_action),
+            SourceField::Url => vec![
+                source_field(form, *field, on_action).into_any_element(),
+                meta_text(form.url_hint()).into_any_element(),
+            ],
+            SourceField::Name => vec![
+                source_field(form, *field, on_action).into_any_element(),
+                history_choice(form, on_action).into_any_element(),
+            ],
             field => vec![source_field(form, *field, on_action).into_any_element()],
         }))
         .chain([submit_row(form, back, on_action).into_any_element()])

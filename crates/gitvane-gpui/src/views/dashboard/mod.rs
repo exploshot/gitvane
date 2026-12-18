@@ -1137,6 +1137,7 @@ fn finish_reopen(
 pub enum DashboardEvent {
     Opened(PathBuf),
     OpenedRemote { endpoint: PathBuf, reconnect: String },
+    OpenClone,
     ShowPullRequests,
     ShowProgramme(String),
     ShowReview(Box<ReviewTarget>),

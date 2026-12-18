@@ -3,9 +3,11 @@ use gpui::{ClickEvent, Context, Div, div, px};
 
 use crate::atoms::{ButtonKind, button, heading, input_field, press, press_if};
 use crate::copy;
-use crate::element_ids::{OPEN_REPOSITORY_ID, REFRESH_ACTION_ID, SEARCH_FIELD_SELECTOR};
+use crate::element_ids::{
+    DASHBOARD_CLONE_ID, OPEN_REPOSITORY_ID, REFRESH_ACTION_ID, SEARCH_FIELD_SELECTOR,
+};
 use crate::theme;
-use crate::views::DashboardView;
+use crate::views::{DashboardEvent, DashboardView};
 
 impl DashboardView {
     pub(super) fn render_search(&self) -> Div {
@@ -38,6 +40,14 @@ impl DashboardView {
                             !refreshing,
                             cx.listener(|this, _: &ClickEvent, _, _| this.user_refresh()),
                         ),
+                    ))
+                    .child(button(
+                        ButtonKind::Secondary,
+                        DASHBOARD_CLONE_ID,
+                        copy::DASHBOARD_CLONE,
+                        press(cx.listener(|_, _: &ClickEvent, _, cx| {
+                            cx.emit(DashboardEvent::OpenClone)
+                        })),
                     ))
                     .child(button(
                         ButtonKind::Primary,

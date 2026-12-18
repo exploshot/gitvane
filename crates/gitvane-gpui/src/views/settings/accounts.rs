@@ -1,7 +1,9 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AsyncApp, ClipboardItem, Context, Div, IntoElement, ParentElement, WeakEntity};
+use gpui::{
+    AsyncApp, ClickEvent, ClipboardItem, Context, Div, IntoElement, ParentElement, WeakEntity,
+};
 use shared_errors::Error;
 use shared_types::TrackerConnection;
 use shared_types::gitvane_account::{
@@ -9,9 +11,10 @@ use shared_types::gitvane_account::{
 };
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
-use super::{ProviderAccountsChanged, SettingsView, report_to};
-use crate::atoms::ActionHandler;
+use super::{ForgeWizardRequested, ProviderAccountsChanged, SettingsView, report_to};
+use crate::atoms::{ActionHandler, secondary_button};
 use crate::copy;
+use crate::element_ids::SETTINGS_WIZARD_ID;
 use crate::jobs::{JobOutcome, tracked_view};
 use crate::messages::MessageKind;
 use crate::model::{
@@ -174,6 +177,11 @@ impl SettingsView {
         )
         .child(trackers)
         .children(confirmation)
+        .child(secondary_button(
+            SETTINGS_WIZARD_ID,
+            copy::WIZARD_REOPEN,
+            cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ForgeWizardRequested)),
+        ))
     }
 
     fn confirm_tracker_removal(&mut self, cx: &mut Context<Self>) {

@@ -17,6 +17,7 @@ use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
 use gitvane_core::cli_provider::CreatedPullRequest;
+use gitvane_core::forge_repositories::list_forge_repositories;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_config::{self, ConfigPreview};
@@ -99,6 +100,7 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
+use shared_types::forge_repository::{ForgeRepositoryPage, ForgeRepositoryQuery};
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
     ProviderIssuePage, ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
@@ -1238,6 +1240,24 @@ impl RepositoryRuntime {
         self.providers
             .clone()
             .ok_or_else(|| Error::Validation { reason: PROVIDERS_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn forge_repositories(
+        &self,
+        connection_id: String,
+        query: ForgeRepositoryQuery,
+    ) -> RuntimeFuture<ForgeRepositoryPage> {
+        let providers = self.providers();
+        let local_repositories = self.recent_local_paths();
+        run_on(&self.handle, async move {
+            list_forge_repositories(
+                providers?.environment.provider().as_ref(),
+                &connection_id,
+                query,
+                local_repositories,
+            )
+            .await
+        })
     }
 
     pub fn repository_pull_requests(

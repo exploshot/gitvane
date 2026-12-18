@@ -136,6 +136,7 @@ mod shell_chrome;
 mod shell_entries;
 mod sidebar_focus;
 mod sidebar_layout;
+mod forge_clone;
 mod source_dialog;
 mod source_edit;
 mod stack;
@@ -553,9 +554,10 @@ pub use sidebar_focus::{
     sidebar_stops,
 };
 pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, SidebarLayout};
+pub use forge_clone::{ForgeAction, ForgeBrowser, WizardStep};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
-    clone_directory_name, cloned_remote_uri,
+    clone_directory_name, cloned_remote_uri, default_clone_folder,
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{

@@ -5,6 +5,7 @@ mod ci_insights;
 mod dashboard;
 mod diff_images;
 mod feedback;
+mod forge_clone;
 mod hover_card;
 mod pull_request_commands;
 mod pull_requests;
@@ -21,6 +22,7 @@ pub use blame_host::{BlameCardParts, BlameHost};
 pub use ci_insights::spawn_ci_insights;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 pub use feedback::FeedbackView;
+pub use forge_clone::{ForgeCloneEvent, ForgeCloneView};
 pub(crate) use hover_card::{
     CardOpened, dependency_card_host, dependency_token_hover, drive_hover_card,
     spawn_token_releases,
@@ -37,6 +39,6 @@ pub use pull_requests::{
 pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};
 pub use settings::{
-    AgentSetupRequested, ProviderAccountsChanged, SettingsApplied, SettingsClosed, SettingsView,
+    AgentSetupRequested, ForgeWizardRequested, ProviderAccountsChanged, SettingsApplied, SettingsClosed, SettingsView,
 };
 pub use status_footer::StatusFooter;

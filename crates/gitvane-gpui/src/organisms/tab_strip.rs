@@ -190,7 +190,18 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
 fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<AnyElement> {
     let rows = [
         (SOURCE_REMOTE_ID, IconName::Server, copy::SOURCE_REMOTE, ChromeAction::OpenRemoteConnect),
-        (SOURCE_CLONE_ID, IconName::FolderDown, copy::SOURCE_CLONE, ChromeAction::OpenClone),
+        (
+            SOURCE_CLONE_ID,
+            IconName::FolderDown,
+            copy::SOURCE_CLONE_FROM_URL,
+            ChromeAction::OpenClone,
+        ),
+        (
+            SOURCE_FORGE_ID,
+            IconName::FolderDown,
+            copy::SOURCE_CLONE_FROM_FORGE,
+            ChromeAction::OpenForgeClone,
+        ),
     ];
     open.then(|| {
         v_flex()

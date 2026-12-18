@@ -462,8 +462,9 @@ class LaneWiring(unittest.TestCase):
                 unified += sum(1 for feature in features if feature.startswith('test-'))
         self.assertGreater(unified, 0)
         body = re.search(r'const clippyProduction = [^\n]*', self.text).group(0)
-        self.assertIn('PRODUCTION_CHECKS.reduce(', body)
-        self.assertIn("linted.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...selection, '--lib', '--bins'", body)
+        self.assertIn('...PRODUCTION_CHECKS.flat()', body)
+        self.assertEqual(body.count('withExec('), 1)
+        self.assertIn("container.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_CHECKS.flat(), '--lib', '--bins'", body)
         self.assertNotIn("'check'", body)
         for widening in ('--all-targets', '--tests', '--workspace', '--all-features', '--benches', '--examples'):
             self.assertNotIn(widening, body)

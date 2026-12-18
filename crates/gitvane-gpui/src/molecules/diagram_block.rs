@@ -6,6 +6,7 @@ use gpui::{AnyElement, ElementId, div, px, rgb};
 use crate::atoms::{EdgeTone, ScrollRegion, Stroke, edge_layer};
 use crate::model::{
     DiagramShape, Flowchart, FlowchartLayout, PlacedNode, SequenceDiagram, SequenceLayout, Vertex,
+    parse_state_diagram,
 };
 use crate::molecules::diagram_source_block;
 use crate::theme::{self, ThemeStyle};
@@ -106,7 +107,7 @@ pub fn diagram_block(id: impl Into<ElementId>, source: &str) -> AnyElement {
     if source.len() > theme::DIAGRAM_MAX_SOURCE_BYTES {
         return diagram_source_block(id, source).into_any_element();
     }
-    if let Ok(chart) = Flowchart::parse(source) {
+    if let Ok(chart) = Flowchart::parse(source).or_else(|_| parse_state_diagram(source)) {
         return flowchart_element(id, chart.layout());
     }
     match SequenceDiagram::parse(source).and_then(|diagram| diagram.layout()) {

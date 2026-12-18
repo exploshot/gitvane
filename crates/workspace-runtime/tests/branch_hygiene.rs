@@ -693,7 +693,7 @@ async fn ignored_only_landed_worktree_needs_opt_in_and_previews_secret_path() {
     let report = classify(repository_path_text, "main").unwrap();
     assert!(!report.entries.is_empty());
     let topic = report.entries.iter().find(|entry| entry.branch_name == "topic").unwrap();
-    assert_eq!(topic.worktree_dirty, Some(true));
+    assert_eq!(topic.worktree_dirty, Some(false));
     assert_eq!(topic.worktrees.len(), 1);
     assert_eq!(topic.worktrees[0].cleanliness, BranchWorktreeCleanliness::Ignored);
     let plan = cleanup_plan(&report, false);

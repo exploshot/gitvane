@@ -633,12 +633,10 @@ fn binding_summary(
     worktrees: &[BranchWorktreeBinding],
 ) -> (Option<BranchWorktreeBinding>, Option<String>, Vec<String>, Option<bool>) {
     let paths = worktrees.iter().map(|worktree| worktree.path.clone()).collect::<Vec<_>>();
-    let dirty = if worktrees.iter().any(|worktree| {
-        matches!(
-            worktree.cleanliness,
-            BranchWorktreeCleanliness::Dirty | BranchWorktreeCleanliness::Ignored
-        )
-    }) {
+    let dirty = if worktrees
+        .iter()
+        .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Dirty)
+    {
         Some(true)
     } else if worktrees.is_empty()
         || worktrees

@@ -3529,3 +3529,49 @@ fn merge_cleanup_retries_backup_parent_removal_after_unexpected_child_is_repaire
     assert!(!fixture.record.exists());
     assert!(!fixture.pointer.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_completes_when_checkout_registration_and_branch_are_gone_without_quarantine() {
+    let fixture = linked_replay_fixture_with_interruption(true);
+    if let Some(quarantine) = &fixture.quarantine
+        && quarantine.exists()
+    {
+        std::fs::remove_dir_all(quarantine).expect("remove interrupted quarantine directory");
+    }
+    let mut journal: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+            .expect("valid journal JSON");
+    assert!(journal["snapshot"].is_array(), "snapshot population");
+    assert!(journal["backup"].is_object(), "backup population");
+    journal["quarantine"] = serde_json::Value::Null;
+    std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("journal JSON"))
+        .expect("clear quarantine record");
+    let population = fixture.repo.worktrees().expect("registrations").len();
+    assert_eq!(population, 1);
+    fixture
+        .repo
+        .find_worktree("feature")
+        .expect("registration")
+        .prune(None)
+        .expect("prune registration");
+    fixture
+        .repo
+        .find_branch("feature", git2::BranchType::Local)
+        .expect("branch")
+        .delete()
+        .expect("delete branch");
+    assert!(!fixture.checkout.exists());
+
+    let result = git_engine::prune_worktrees(
+        fixture.repo.workdir().expect("workdir").to_str().expect("path"),
+    )
+    .expect("recovery completes");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert!(!fixture.checkout.exists());
+    assert!(!fixture.backup_staging.exists());
+    assert!(!fixture.staging.exists());
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
+}

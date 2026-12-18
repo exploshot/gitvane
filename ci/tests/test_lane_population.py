@@ -461,16 +461,16 @@ class LaneWiring(unittest.TestCase):
                             if isinstance(dependency, dict) for feature in dependency.get('features', [])]
                 unified += sum(1 for feature in features if feature.startswith('test-'))
         self.assertGreater(unified, 0)
-        body = self.lane('productionCheck')
+        body = re.search(r'const productionChecks = [^\n]*', self.text).group(0)
         self.assertIn('PRODUCTION_CHECKS.reduce(', body)
-        self.assertIn("container.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection])", body)
+        self.assertIn("checked.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection])", body)
         for widening in ('--all-targets', '--tests', '--workspace', '--all-features', '--benches', '--examples'):
             self.assertNotIn(widening, body)
-        self.assertIn('this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs)), runId)', body)
         verify = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
         self.assertIn('selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)', verify)
-        self.assertIn('const productionCheckRunner = () => this.productionCheck(source, runId, sizing.cargoJobs)', verify)
-        self.assertIn('name === PRODUCTION_CHECK_LANE ? productionCheckRunner', verify)
+        self.assertIn('const clippyLane = (): Promise<string> => (tests ? clippyLinted(rust) : productionChecks(clippyLinted(rust))).stdout()', verify)
+        self.assertNotIn('productionCheckRunner', self.text)
+        self.assertNotIn('PRODUCTION_CHECK_LANE', self.text)
 
     def test_musl_clippy_lints_and_proves_the_gated_file_compiled(self):
         body = self.lane('muslClippy')

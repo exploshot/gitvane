@@ -1,10 +1,12 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::model::{SyntaxKind, SyntaxLanguage};
 use gpui::{App, BoxShadow, FontFeatures, Rgba, Styled, WindowAppearance, point, px, rgb, rgba};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX,
-    GraphHoverLineage, SurfaceDensity,
+    GraphHoverLineage, SYNTAX_COLOR_KEY_SEPARATOR, SYNTAX_COLOR_PREFIX, SurfaceDensity,
+    SyntaxScheme, parse_syntax_color,
 };
 
 const BASE_REM_PX: f32 = 16.0;
@@ -428,31 +430,119 @@ const SYNTAX_OVERRIDES: [(SyntaxLanguage, SyntaxKind, SyntaxTone); 5] = [
     ("markdown", SyntaxKind::Keyword, tone(0x4fc1ff, 0x0451a5)),
 ];
 
-fn default_syntax_tone(kind: SyntaxKind) -> SyntaxTone {
-    match kind {
-        SyntaxKind::Keyword => tone(0x569cd6, 0x0000ff),
-        SyntaxKind::String => tone(0xce9178, 0xa31515),
-        SyntaxKind::Number => tone(0xb5cea8, 0x098658),
-        SyntaxKind::Comment => tone(0x7ca668, 0x4d7a2e),
-        SyntaxKind::Type => SYNTAX_TYPE_TONE,
-        SyntaxKind::Interface => tone(0xb8d7a3, 0x007a62),
-        SyntaxKind::Function => tone(0xdcdcaa, 0x795e26),
-        SyntaxKind::Property => tone(0x9cdcfe, 0x001080),
-        SyntaxKind::Attribute => tone(0xd7ba7d, 0x7a3e9d),
-        SyntaxKind::Tag => tone(0x569cd6, 0x800000),
-        SyntaxKind::Constant => tone(0x4fc1ff, 0x0070c1),
-        SyntaxKind::Macro => tone(0xc586c0, 0xaf00db),
-        SyntaxKind::Label => tone(0xd7ba7d, 0x946200),
+fn scheme_tone(scheme: SyntaxScheme, kind: SyntaxKind) -> SyntaxTone {
+    match (scheme, kind) {
+        (SyntaxScheme::Classic, SyntaxKind::Keyword) => tone(0x569cd6, 0x0000ff),
+        (SyntaxScheme::Classic, SyntaxKind::String) => tone(0xce9178, 0xa31515),
+        (SyntaxScheme::Classic, SyntaxKind::Number) => tone(0xb5cea8, 0x098658),
+        (SyntaxScheme::Classic, SyntaxKind::Comment) => tone(0x7ca668, 0x4d7a2e),
+        (SyntaxScheme::Classic, SyntaxKind::Type) => SYNTAX_TYPE_TONE,
+        (SyntaxScheme::Classic, SyntaxKind::Interface) => tone(0xb8d7a3, 0x007a62),
+        (SyntaxScheme::Classic, SyntaxKind::Function) => tone(0xdcdcaa, 0x795e26),
+        (SyntaxScheme::Classic, SyntaxKind::Property) => tone(0x9cdcfe, 0x001080),
+        (SyntaxScheme::Classic, SyntaxKind::Attribute) => tone(0xd7ba7d, 0x7a3e9d),
+        (SyntaxScheme::Classic, SyntaxKind::Tag) => tone(0x569cd6, 0x800000),
+        (SyntaxScheme::Classic, SyntaxKind::Constant) => tone(0x4fc1ff, 0x0070c1),
+        (SyntaxScheme::Classic, SyntaxKind::Macro) => tone(0xc586c0, 0xaf00db),
+        (SyntaxScheme::Classic, SyntaxKind::Label) => tone(0xd7ba7d, 0x946200),
+        (SyntaxScheme::Vivid, SyntaxKind::Keyword) => tone(0xff7b72, 0xcf222e),
+        (SyntaxScheme::Vivid, SyntaxKind::String) => tone(0xa5d6ff, 0x0a3069),
+        (SyntaxScheme::Vivid, SyntaxKind::Number) => tone(0xf2cc60, 0x7d4e00),
+        (SyntaxScheme::Vivid, SyntaxKind::Comment) => tone(0x8b949e, 0x6e7781),
+        (SyntaxScheme::Vivid, SyntaxKind::Type) => tone(0xffa657, 0x953800),
+        (SyntaxScheme::Vivid, SyntaxKind::Interface) => tone(0x3fb950, 0x1a7f37),
+        (SyntaxScheme::Vivid, SyntaxKind::Function) => tone(0xd2a8ff, 0x8250df),
+        (SyntaxScheme::Vivid, SyntaxKind::Property) => tone(0x56d4dd, 0x1b7c83),
+        (SyntaxScheme::Vivid, SyntaxKind::Attribute) => tone(0xe3b341, 0x9a6700),
+        (SyntaxScheme::Vivid, SyntaxKind::Tag) => tone(0x7ee787, 0x116329),
+        (SyntaxScheme::Vivid, SyntaxKind::Constant) => tone(0x58a6ff, 0x0969da),
+        (SyntaxScheme::Vivid, SyntaxKind::Macro) => tone(0xf778ba, 0xbf3989),
+        (SyntaxScheme::Vivid, SyntaxKind::Label) => tone(0xe3b341, 0x9a6700),
+        (SyntaxScheme::Muted, SyntaxKind::Keyword) => tone(0x9aa84a, 0x6c7a00),
+        (SyntaxScheme::Muted, SyntaxKind::String) => tone(0x2aa198, 0x1f7f78),
+        (SyntaxScheme::Muted, SyntaxKind::Number) => tone(0xe0699f, 0xb72a6f),
+        (SyntaxScheme::Muted, SyntaxKind::Comment) => tone(0x7c8b8f, 0x8a9a9a),
+        (SyntaxScheme::Muted, SyntaxKind::Type) => tone(0xd9a520, 0x8f6c00),
+        (SyntaxScheme::Muted, SyntaxKind::Interface) => tone(0xcb8f3c, 0x9a6a1f),
+        (SyntaxScheme::Muted, SyntaxKind::Function) => tone(0x4aa3e8, 0x1f6fb0),
+        (SyntaxScheme::Muted, SyntaxKind::Property) => tone(0x6c9ec8, 0x4a7ba6),
+        (SyntaxScheme::Muted, SyntaxKind::Attribute) => tone(0xe07048, 0xb03a0e),
+        (SyntaxScheme::Muted, SyntaxKind::Tag) => tone(0xdc6b5a, 0xb5473a),
+        (SyntaxScheme::Muted, SyntaxKind::Constant) => tone(0x8a8fe0, 0x5459a8),
+        (SyntaxScheme::Muted, SyntaxKind::Macro) => tone(0xb07ac9, 0x8d4fa8),
+        (SyntaxScheme::Muted, SyntaxKind::Label) => tone(0xd9a520, 0x8f6c00),
     }
 }
 
+pub const SYNTAX_PRESET_COLORS: [u32; 8] =
+    [0xff7b72, 0xf2cc60, 0x7ee787, 0x56d4dd, 0x58a6ff, 0xd2a8ff, 0xf778ba, 0xc9d1d9];
+
+pub const SYNTAX_HEX_FIELD_PX: f32 = 96.0;
+pub const DEFAULT_SYNTAX_LANGUAGE: SyntaxLanguage = "typescript";
+
+pub fn syntax_color_key(language: SyntaxLanguage, kind: SyntaxKind) -> String {
+    format!("{language}{SYNTAX_COLOR_KEY_SEPARATOR}{}", kind.key())
+}
+
+pub fn syntax_color_hex(color: u32) -> String {
+    format!("{SYNTAX_COLOR_PREFIX}{color:06x}")
+}
+
+#[derive(Default)]
+struct SyntaxStyle {
+    scheme: SyntaxScheme,
+    overrides: HashMap<String, HashMap<SyntaxKind, u32>>,
+    revision: u64,
+}
+
+thread_local! {
+    static SYNTAX_STYLE: RefCell<SyntaxStyle> = RefCell::new(SyntaxStyle::default());
+}
+
+fn parsed_overrides(
+    colors: &BTreeMap<String, String>,
+) -> HashMap<String, HashMap<SyntaxKind, u32>> {
+    let mut overrides: HashMap<String, HashMap<SyntaxKind, u32>> = HashMap::new();
+    for (key, color) in colors {
+        let parsed = key.split_once(SYNTAX_COLOR_KEY_SEPARATOR).and_then(|(language, kind)| {
+            let kind = SyntaxKind::ALL.into_iter().find(|candidate| candidate.key() == kind)?;
+            Some((language, kind, parse_syntax_color(color)?))
+        });
+        if let Some((language, kind, color)) = parsed {
+            overrides.entry(language.to_owned()).or_default().insert(kind, color);
+        }
+    }
+    overrides
+}
+
+fn set_syntax_style(appearance: &AppearanceSettings) {
+    let overrides = parsed_overrides(&appearance.syntax_colors);
+    SYNTAX_STYLE.with_borrow_mut(|style| {
+        if style.scheme != appearance.syntax_scheme || style.overrides != overrides {
+            style.scheme = appearance.syntax_scheme;
+            style.overrides = overrides;
+            style.revision += 1;
+        }
+    });
+}
+
+pub fn syntax_revision() -> u64 {
+    SYNTAX_STYLE.with_borrow(|style| style.revision)
+}
+
 pub fn syntax_color(dark: bool, language: Option<SyntaxLanguage>, kind: SyntaxKind) -> u32 {
+    let (scheme, overridden) = SYNTAX_STYLE.with_borrow(|style| {
+        let color = language.and_then(|language| style.overrides.get(language)?.get(&kind));
+        (style.scheme, color.copied())
+    });
+    if let Some(color) = overridden {
+        return color;
+    }
+    let classic = scheme == SyntaxScheme::Classic;
     let tone = SYNTAX_OVERRIDES
         .iter()
-        .find(|(overridden, overridden_kind, _)| {
-            Some(*overridden) == language && *overridden_kind == kind
-        })
-        .map_or_else(|| default_syntax_tone(kind), |(_, _, tone)| *tone);
+        .find(|entry| classic && Some(entry.0) == language && entry.1 == kind)
+        .map_or_else(|| scheme_tone(scheme, kind), |entry| entry.2);
     if dark { tone.dark } else { tone.light }
 }
 
@@ -466,6 +556,7 @@ pub fn apply(appearance: &AppearanceSettings, cx: &mut App) {
     let resolved = resolve(appearance, system_dark);
     CURRENT.with(|current| current.set(resolved));
     COMMITTED.with(|committed| committed.set(resolved));
+    set_syntax_style(appearance);
     crate::theme_bridge::sync(&resolved, cx);
     cx.refresh_windows();
 }

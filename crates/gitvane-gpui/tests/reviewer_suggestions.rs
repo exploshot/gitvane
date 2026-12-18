@@ -13,7 +13,7 @@ use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrPageResponse, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 
-mod pull_request_support;
+use crate::pull_request_support;
 
 const CURRENT: i32 = 7;
 const PAST: i32 = 8;

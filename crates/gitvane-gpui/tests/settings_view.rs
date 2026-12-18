@@ -1,5 +1,5 @@
-mod click_support;
-mod support;
+use crate::click_support;
+use crate::support;
 
 use providers::transport::SpendCaller;
 use std::ffi::OsString;
@@ -22,6 +22,7 @@ use gitvane_gpui::model::{
     SettingsDestination, SettingsModel, SettingsState, ShellNavigation, ShellPage,
     appearance_draft, live_effect,
 };
+use gitvane_gpui::molecules::{SyntaxEditorHandlers, SyntaxEditorState};
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowHost, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{self, AppearanceDraft};
@@ -65,7 +66,7 @@ const TYPE_OUT_OF_RANGE: &str = "9";
 
 const UNKNOWN_ACCENT: &str = "magenta";
 const DESCRIPTOR_FLOOR: usize = 30;
-const DISPLAY_KIND_COUNT: usize = 8;
+const DISPLAY_KIND_COUNT: usize = 9;
 const SANDBOX_QUERY: &str = "SANDBOX";
 const NO_MATCH_QUERY: &str = "zzzz-no-such-setting";
 const NON_UTF8_BYTE: u8 = 0xff;
@@ -235,6 +236,11 @@ impl Render for RowHost {
             hover: Rc::new(|_, _, _, _| {}),
             commit: Rc::new(|_, _| {}),
             shortcut: Rc::new(|_, _| {}),
+            syntax: SyntaxEditorHandlers {
+                language: Rc::new(|_, _| {}),
+                hex_typed: Rc::new(|_, _, _| {}),
+                hex_commit: Rc::new(|_, _| {}),
+            },
         };
         let shortcuts = ShortcutRegistry::defaults(Platform::Other);
         let mut rows = Vec::new();
@@ -247,6 +253,7 @@ impl Render for RowHost {
                     recording: None,
                     shortcuts: &shortcuts,
                     agent_status: None,
+                    syntax: SyntaxEditorState { language: "typescript", hex: None },
                 },
                 &handlers,
                 SettingRowHost { window: &mut *window, cx: &mut *cx },

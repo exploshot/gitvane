@@ -5,9 +5,9 @@ use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector};
 use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use tokio::runtime::Runtime;
 
-mod git_fixture;
-mod repository_mount;
-mod support;
+use crate::git_fixture;
+use crate::repository_mount;
+use crate::support;
 
 const COMMITS: usize = 150;
 const WARMUP_DRAWS: usize = 5;

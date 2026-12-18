@@ -385,7 +385,7 @@ pub use durable::{
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
     FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
     KeyboardSettings, PerformanceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity,
-    WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings,
+    SyntaxScheme, WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings,
 };
 
 pub use signing::{

@@ -50,7 +50,10 @@ fn online_settings() -> DependencyInsightSettings {
 #[tokio::test]
 async fn online_scan_disabled_never_issues_a_request() {
     let transport = FakeTransport::default();
-    let settings = DependencyInsightSettings::default();
+    let settings = DependencyInsightSettings {
+        network_mode: shared_types::DependencyNetworkMode::Offline,
+        ..DependencyInsightSettings::default()
+    };
     for identity in identities() {
         for settings in [settings.clone()] {
             let error =

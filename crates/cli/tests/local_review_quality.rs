@@ -1813,6 +1813,11 @@ fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_repo
         .commit(Some("HEAD"), &signature, &signature, "head manifest", &head_tree, &[&base_commit])
         .expect("head committed");
     install_fixture_corpus(&data);
+    let settings_store = store::open_peer_sql_store(&data).expect("settings store");
+    let mut offline = shared_types::AppSettings::default();
+    offline.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Offline;
+    store::put_app_settings(&settings_store, &offline).expect("store offline mode");
+    drop(settings_store);
     let (head, base) = (head.to_string(), base.to_string());
     let (code, listed) =
         json_command(&fixture.path, &data, &["dependency", "list", "--rev", &head]);

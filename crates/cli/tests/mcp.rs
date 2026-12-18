@@ -1807,6 +1807,12 @@ impl Server {
 fn mcp_dependency_network_requires_the_online_mode() {
     let fixture = common::repository();
     let data = fixture.temp.path().join("mcp-dependency-data");
+    std::fs::create_dir_all(&data).expect("data directory");
+    let offline_sql = store::open_peer_sql_store(&data).expect("offline settings store");
+    let mut offline = shared_types::AppSettings::default();
+    offline.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Offline;
+    store::put_app_settings(&offline_sql, &offline).expect("store offline mode");
+    drop(offline_sql);
     let mut server = Server::start_with_data_dir(&fixture.path, &data);
     let listed = server.send(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
     let tools = listed["result"]["tools"].as_array().expect("MCP tools");

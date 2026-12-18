@@ -776,8 +776,8 @@ pub struct SyncAdvisoryCorpusRequest {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DependencyNetworkMode {
-    #[default]
     Offline,
+    #[default]
     Online,
 }
 
@@ -799,7 +799,7 @@ pub struct DependencyInsightSettings {
 impl Default for DependencyInsightSettings {
     fn default() -> Self {
         Self {
-            network_mode: DependencyNetworkMode::Offline,
+            network_mode: DependencyNetworkMode::default(),
             enabled_ecosystems: default_enabled_ecosystems(),
             sync_cadence_hours: DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
             corpus_budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,

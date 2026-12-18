@@ -109,6 +109,7 @@ mod stat_bar;
 mod stat_tile;
 mod suggestion_block;
 mod switcher;
+mod syntax_colors_editor;
 mod thread_comment;
 mod timeline_row;
 mod titled_section;
@@ -280,6 +281,9 @@ pub use suggestion_block::suggestion_block;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, choice_segments, focus_segment,
     segmented_control, switcher_button, switcher_dropdown, switcher_item_id, switcher_panel,
+};
+pub use syntax_colors_editor::{
+    SyntaxEditorHandlers, SyntaxEditorState, SyntaxHexTypedHandler, syntax_colors_editor,
 };
 pub use thread_comment::{ThreadFace, thread_header};
 pub use timeline_row::timeline_rows;

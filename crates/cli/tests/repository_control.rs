@@ -605,11 +605,11 @@ fn settings_set_preserves_review_dependency_and_store_validation() {
             "settings",
             "set",
             "app.dependencyInsights.networkMode",
-            "online",
+            "offline",
         ],
     );
     assert_eq!(saved_dependency["status"], "success", "{saved_dependency}");
-    assert_eq!(saved_dependency["result"]["app"]["dependencyInsights"]["networkMode"], "online");
+    assert_eq!(saved_dependency["result"]["app"]["dependencyInsights"]["networkMode"], "offline");
     assert_eq!(
         saved_dependency["result"]["app"]["reviewOrder"],
         saved_review["result"]["app"]["reviewOrder"]
@@ -717,6 +717,10 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.appearance.density" => ("compact", json!("compact")),
         "app.appearance.theme" => ("dark", json!("dark")),
         "app.appearance.accent" => ("blue", json!("blue")),
+        "app.appearance.syntaxScheme" => ("vivid", json!("vivid")),
+        "app.appearance.syntaxColors" => {
+            ("{\"rust.keyword\":\"#ff0000\"}", json!({"rust.keyword": "#ff0000"}))
+        }
         "app.appearance.fontSizePx" => ("14", json!(14)),
         "app.appearance.scalePercent" => ("110", json!(110)),
         "app.appearance.contentWidth" => ("readable", json!("readable")),
@@ -726,7 +730,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.reviewOrder" => {
             (review_order, serde_json::from_str(review_order).expect("review order value"))
         }
-        "app.dependencyInsights.networkMode" => ("online", json!("online")),
+        "app.dependencyInsights.networkMode" => ("offline", json!("offline")),
         "app.dependencyInsights.enabledEcosystems" => ("[\"npm\"]", json!(["npm"])),
         "app.dependencyInsights.syncCadenceHours" => ("12", json!(12)),
         "app.dependencyInsights.corpusBudgetBytes" => ("1073741824", json!(1073741824u64)),

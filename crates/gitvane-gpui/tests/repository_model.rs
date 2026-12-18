@@ -889,8 +889,8 @@ fn the_local_section_is_titled_local_and_counts_its_rows() {
     assert_eq!(local.row_count(), LOCAL_BRANCH_COUNT);
 }
 
-mod click_support;
-mod support;
+use crate::click_support;
+use crate::support;
 
 const SIDEBAR_SECTION_COUNT: usize = 7;
 

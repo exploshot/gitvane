@@ -13,6 +13,7 @@ class CargoCacheKeyTests(unittest.TestCase):
         expected = {
             'CARGO_TARGET_VOLUME': 'default',
             'CARGO_SHARDED_TEST_VOLUME': 'sharded-tests-snapshot-v1',
+            'CARGO_CLIPPY_VOLUME': 'fast-clippy',
         }
         actual = dict(re.findall(
             r'^const (CARGO_\w+_VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`$',

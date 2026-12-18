@@ -23,8 +23,8 @@ use crate::element_ids::{
 };
 use crate::model::{cli_gate, setting_enabled};
 use crate::molecules::{
-    SettingRowMeta, ShortcutHandler, derivation_editor, ecosystem_editor, setting_row_frame,
-    settings_group, shortcut_editor,
+    SettingRowMeta, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState, derivation_editor,
+    ecosystem_editor, setting_row_frame, settings_group, shortcut_editor, syntax_colors_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme::{self, ThemeStyle};
@@ -46,6 +46,7 @@ pub struct SettingRowHandlers {
     pub hover: HoverPreviewHandler,
     pub commit: ActionHandler<()>,
     pub shortcut: ShortcutHandler,
+    pub syntax: SyntaxEditorHandlers,
 }
 
 #[derive(Clone, Copy)]
@@ -54,6 +55,7 @@ pub struct SettingRowState<'a> {
     pub recording: Option<&'a str>,
     pub shortcuts: &'a ShortcutRegistry,
     pub agent_status: Option<&'a AgentSettingsStatus>,
+    pub syntax: SyntaxEditorState<'a>,
 }
 
 fn set_click(
@@ -315,6 +317,9 @@ fn control(
         }
         SettingDisplay::Bindings(_) => {
             shortcut_editor(state.shortcuts, state.recording, &handlers.shortcut)
+        }
+        SettingDisplay::SyntaxColors(colors) => {
+            syntax_colors_editor(key, colors, state.syntax, &handlers.syntax, &handlers.edit)
         }
         SettingDisplay::Ecosystems(enabled) => ecosystem_editor(key, enabled, &handlers.edit),
         SettingDisplay::Derivations(rules) => derivation_editor(

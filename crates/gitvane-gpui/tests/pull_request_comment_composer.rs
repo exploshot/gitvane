@@ -10,7 +10,7 @@ use pull_request_support::{NOW, pull_request, repository};
 use shared_types::provider::ProviderIssueCommentRequest;
 use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
 
-mod pull_request_support;
+use crate::pull_request_support;
 
 const NUMBER: i32 = 7;
 const DRAFT: &str = "  looks good  ";

@@ -10,10 +10,10 @@ use gitvane_gpui::model::{SourceField, SourceForm, SourceKind, clone_directory_n
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
-mod click_support;
-mod idle_support;
-mod shell_support;
-mod support;
+use crate::click_support;
+use crate::idle_support;
+use crate::shell_support;
+use crate::support;
 
 struct Mounted<'a> {
     messages: Entity<MessageCentre>,

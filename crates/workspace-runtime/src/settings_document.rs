@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 use shared_errors::{Error, Result, SettingsEditRejection};
-use shared_types::durable::check_keyboard_bindings;
+use shared_types::durable::{check_keyboard_bindings, check_syntax_colors};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{
     NumberUnit, SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
@@ -30,6 +30,7 @@ pub enum SettingValue {
     Number(u64),
     Text(String),
     Bindings(BTreeMap<String, String>),
+    SyntaxColors(BTreeMap<String, String>),
     Ecosystems(Vec<Ecosystem>),
     Derivations(Vec<ReviewDerivationRule>),
 }
@@ -120,6 +121,7 @@ pub enum SettingDisplay {
     Text(String),
     UnsetText,
     Bindings(BTreeMap<String, String>),
+    SyntaxColors(BTreeMap<String, String>),
     Ecosystems(Vec<Ecosystem>),
     Derivations(Vec<ReviewDerivationRule>),
 }
@@ -251,6 +253,9 @@ fn display(
         (SettingKind::Text, Some(Value::String(text))) => Ok(SettingDisplay::Text(text.clone())),
         (SettingKind::Text, Some(Value::Null)) => Ok(SettingDisplay::Text(String::new())),
         (SettingKind::Bindings, Some(value)) => stored(key, value).map(SettingDisplay::Bindings),
+        (SettingKind::SyntaxColors, Some(value)) => {
+            stored(key, value).map(SettingDisplay::SyntaxColors)
+        }
         (SettingKind::Ecosystems, Some(value)) => {
             stored(key, value).map(SettingDisplay::Ecosystems)
         }
@@ -271,6 +276,10 @@ fn written_value(
         (SettingKind::Bindings, SettingValue::Bindings(bindings)) => {
             check_keyboard_bindings(&bindings).map_err(|reason| refusal(key, reason))?;
             json(&bindings)
+        }
+        (SettingKind::SyntaxColors, SettingValue::SyntaxColors(colors)) => {
+            check_syntax_colors(&colors).map_err(|reason| refusal(key, reason))?;
+            json(&colors)
         }
         (SettingKind::Ecosystems, SettingValue::Ecosystems(ecosystems)) => {
             json(&ecosystems.into_iter().collect::<BTreeSet<_>>())

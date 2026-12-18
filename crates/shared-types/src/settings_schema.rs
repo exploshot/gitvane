@@ -66,6 +66,7 @@ pub enum SettingKind {
     Number { min: u64, max: u64, step: u64, unit: NumberUnit },
     Text,
     Bindings,
+    SyntaxColors,
     Ecosystems,
     ReviewOrder,
 }
@@ -301,6 +302,8 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::ScalePercent, Appearance, number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count(CountUnit::Percent))),
     SettingDescriptor::global(SettingId::ContentWidth, Appearance, choice(&[Fluid, Readable])),
     SettingDescriptor::global(SettingId::GraphHoverLineage, Appearance, choice(&[Ancestors, Descendants, Both, Off])),
+    SettingDescriptor::global(SettingId::SyntaxScheme, Appearance, choice(&[Classic, Vivid, Muted])),
+    SettingDescriptor::global(SettingId::SyntaxColors, Appearance, SettingKind::SyntaxColors),
     SettingDescriptor::global(SettingId::DiffLayout, Review, choice(&[Unified, Split])),
     SettingDescriptor::global(SettingId::DiffScope, Review, choice(&[PerFile, Scrolling])),
     SettingDescriptor::global(

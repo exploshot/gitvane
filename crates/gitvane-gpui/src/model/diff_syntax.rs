@@ -113,7 +113,7 @@ fn language_resolves(language: SyntaxLanguage) -> bool {
     LanguageRegistry::singleton().language(language).is_some_and(|config| config.has_grammar())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SyntaxKind {
     Keyword,
     String,
@@ -131,6 +131,40 @@ pub enum SyntaxKind {
 }
 
 impl SyntaxKind {
+    pub const ALL: [Self; 13] = [
+        Self::Keyword,
+        Self::String,
+        Self::Number,
+        Self::Comment,
+        Self::Type,
+        Self::Interface,
+        Self::Function,
+        Self::Macro,
+        Self::Property,
+        Self::Attribute,
+        Self::Tag,
+        Self::Constant,
+        Self::Label,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Keyword => "keyword",
+            Self::String => "string",
+            Self::Number => "number",
+            Self::Comment => "comment",
+            Self::Type => "type",
+            Self::Interface => "interface",
+            Self::Function => "function",
+            Self::Macro => "macro",
+            Self::Property => "property",
+            Self::Attribute => "attribute",
+            Self::Tag => "tag",
+            Self::Constant => "constant",
+            Self::Label => "label",
+        }
+    }
+
     fn of_capture(name: &str) -> Option<Self> {
         CAPTURE_KINDS
             .iter()

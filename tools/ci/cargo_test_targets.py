@@ -16,6 +16,7 @@ PACKAGES = {
     'shared-types': ('crates/shared-types', 'shared-types', 'shared_types_integration'),
     'workspace-runtime': ('crates/workspace-runtime', 'workspace-runtime', 'workspace_runtime_integration'),
     'gitvane-cli': ('crates/cli', 'cli', 'gitvane_cli_integration'),
+    'gitvane-gpui': ('crates/gitvane-gpui', 'gitvane-gpui', 'gitvane_gpui_integration'),
 }
 
 

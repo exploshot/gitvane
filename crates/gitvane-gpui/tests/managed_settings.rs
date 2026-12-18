@@ -54,8 +54,8 @@ use workspace_runtime::settings_document::{
 };
 use workspace_runtime::signing_rows::SigningKey;
 
-mod click_support;
-mod support;
+use crate::click_support;
+use crate::support;
 
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);
@@ -68,8 +68,8 @@ const STORAGE_TITLES: [&str; 5] = [
     copy::STORAGE_SESSION_ROWS,
 ];
 const HOME_VARIABLE: &str = "HOME";
-const CHILD_TEST: &str = "every_managed_page_loads_child";
-const SIGNING_CHILD_TEST: &str = "signing_edits_child";
+const CHILD_TEST: &str = "managed_settings::every_managed_page_loads_child";
+const SIGNING_CHILD_TEST: &str = "managed_settings::signing_edits_child";
 const LOCAL_KEY: &str = "local-signing-key";
 const LOCAL_LEVEL: &str = "local";
 const INVALID_PROGRAM: &str = "../escape";

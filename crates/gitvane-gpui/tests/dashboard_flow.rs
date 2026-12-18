@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-mod click_support;
-mod shell_support;
-mod support;
+use crate::click_support;
+use crate::shell_support;
+use crate::support;
 
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gitvane_core::provider_environment::ProviderEnvironment;

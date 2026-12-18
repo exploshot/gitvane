@@ -125,6 +125,7 @@ pub fn save(key: SigningKey, value: SettingValue) -> Result<()> {
         SettingValue::Text(text) => text,
         SettingValue::Number(_)
         | SettingValue::Bindings(_)
+        | SettingValue::SyntaxColors(_)
         | SettingValue::Ecosystems(_)
         | SettingValue::Derivations(_) => {
             return Err(Error::SettingsEdit {

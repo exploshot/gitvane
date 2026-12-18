@@ -38,7 +38,7 @@ const USER_AGENT: &str = "GitVane/0.1";
 const BLOCKING_WORKER_FAILED: &str = "guest layer blocking worker failed";
 const PROXY_VARIABLES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
 const NO_PROXY_VARIABLES: [&str; 2] = ["NO_PROXY", "no_proxy"];
-const PROXY_SCHEMES: [&str; 2] = ["http", "https"];
+const PROXY_SCHEMES: [&str; 4] = ["http", "https", "socks5", "socks5h"];
 
 #[derive(Deserialize)]
 struct TokenResponse {

@@ -1464,6 +1464,44 @@ fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     }
 }
 
+#[test]
+fn preview_service_rejects_a_command_the_guest_image_does_not_provide() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(Arc::clone(&store));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    let mut missing = proposal();
+    missing.start.executable = "ruby".to_owned();
+    let layers =
+        vec![PreviewProposalLayer { scope: ConfigurationScope::Repository, proposal: missing }];
+    let refused = service.save_proposals(
+        identity,
+        layers,
+        shared_types::repository_configuration::ResolutionContext::default(),
+        None,
+    );
+    assert!(matches!(
+        refused,
+        Err(shared_errors::Error::PreviewGuestBinaryMissing { executable, .. })
+            if executable == "ruby"
+    ));
+}
+
+#[test]
+fn preview_commands_map_to_the_guest_layers_that_provide_them() {
+    let mut rust = proposal();
+    rust.install.executable = "cargo".to_owned();
+    let layers = workspace_runtime::preview_guest_layers::required_layers(&rust).expect("layers");
+    assert_eq!(layers, vec!["base", "rust-toolchain"]);
+    let base = workspace_runtime::preview_guest_layers::required_layers(&proposal()).expect("base");
+    assert_eq!(base, vec!["base"]);
+}
+
 fn proposal() -> PreviewProposal {
     PreviewProposal {
         schema_version: PREVIEW_SCHEMA_VERSION,

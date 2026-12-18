@@ -23,8 +23,9 @@ use gitvane_gpui::model::{
     RefRowKind, RefSection, RefSectionKind, RemoteHostView, RepositoryData, SectionStates,
     ShellEntryKind, ShellHistory, ShellPage, SidebarFocus, SidebarKey, SidebarStep, SidebarTarget,
     SplitDrag, SplitLayout, SplitSide, StashDropStep, StickySection, coupling_notices,
-    message_notices, remote_host_section, repository_display, shell_entries, sidebar_sections,
-    sidebar_stops, sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
+    message_notices, remote_host_section, repository_display, shell_entries, sidebar_rows,
+    sidebar_sections, sidebar_stops, sticky_section, unavailable_line, unavailable_reason,
+    watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -929,6 +930,7 @@ impl Render for SidebarHost {
             },
         };
         let collapsed_folders = HashSet::new();
+        let rows = sidebar_rows(&self.sections, &self.states, &collapsed_folders);
         div().size_full().child(repository_sidebar(
             div(),
             &SidebarFrame {
@@ -936,6 +938,7 @@ impl Render for SidebarHost {
                 path: None,
                 chip: self.chip.as_ref(),
                 sections: &self.sections,
+                rows: &rows,
                 selected: None,
                 layout: &self.layout,
                 scroll: &self.scroll,

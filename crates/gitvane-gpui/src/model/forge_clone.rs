@@ -156,14 +156,12 @@ impl ForgeBrowser {
         if more && self.loading {
             return Ok(None);
         }
-        let page = if more {
-            self.next_page
-        } else {
-            self.generation += 1;
-            FIRST_FORGE_PAGE
-        };
+        let page = if more { self.next_page } else { FIRST_FORGE_PAGE };
         let search = Some(self.search.trim().to_owned()).filter(|search| !search.is_empty());
         let query = ForgeRepositoryQuery::new(search, self.owner.clone(), page)?;
+        if !more {
+            self.generation += 1;
+        }
         self.loading = true;
         Ok(Some((self.generation, query)))
     }

@@ -582,8 +582,10 @@ impl SourceForm {
             }
             SourceField::Name => self.name_touched = !text.trim().is_empty(),
             SourceField::Url if !self.name_touched => {
-                self.texts[SourceField::Name as usize] =
-                    clone_directory_name(&text).into_iter().collect();
+                self.texts[SourceField::Name as usize] = match clone_directory_name(&text) {
+                    Some(name) => name,
+                    None => String::new(),
+                };
             }
             _ => {}
         }

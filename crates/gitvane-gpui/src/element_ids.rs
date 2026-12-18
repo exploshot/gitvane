@@ -34,6 +34,7 @@ pub const ACTIVITY_PANEL_SELECTOR: &str = "activity-panel";
 pub const OPEN_REPOSITORY_ID: &str = "open-repository";
 pub const DASHBOARD_CLONE_ID: &str = "dashboard-clone";
 pub const SOURCE_FORGE_ID: &str = "source-forge";
+pub const SOURCE_MENU_FORGE_ID: &str = "source-menu-forge";
 pub const FORGE_DIALOG_SELECTOR: &str = "forge-dialog";
 pub const FORGE_EMPTY_SELECTOR: &str = "forge-empty";
 pub const FORGE_LIST_ID: &str = "forge-list";

@@ -14,9 +14,9 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SCROLL_FRAME_SUFFIX, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID,
-    SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_ID,
-    TAB_STRIP_SCROLL_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector,
-    tab_repository_id,
+    SOURCE_MENU_FORGE_ID, SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID,
+    TAB_MENU_ID, TAB_STRIP_SCROLL_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id,
+    tab_menu_selected_selector, tab_repository_id,
 };
 use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
@@ -197,7 +197,7 @@ fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<An
             ChromeAction::OpenClone,
         ),
         (
-            SOURCE_FORGE_ID,
+            SOURCE_MENU_FORGE_ID,
             IconName::FolderDown,
             copy::SOURCE_CLONE_FROM_FORGE,
             ChromeAction::OpenForgeClone,

@@ -1742,7 +1742,7 @@ impl AppShell {
             |this, outcome, cx| {
                 this.first_run = match outcome {
                     Ok(accounts) if accounts.is_empty() => FirstRun::AwaitingRecents,
-                    _ => FirstRun::Done,
+                    Ok(_) | Err(_) => FirstRun::Done,
                 };
                 this.settle_first_run(cx);
             },
@@ -1970,6 +1970,11 @@ impl AppShell {
             SourceDialogAction::BrowseForge => {
                 self.close_source_dialog();
                 self.open_forge_clone(None, cx)
+            }
+            SourceDialogAction::SelectDepth(depth) => {
+                if let Some(form) = self.source_dialog.as_mut() {
+                    form.select_depth(depth);
+                }
             }
             SourceDialogAction::Submit => self.submit_source(cx),
             SourceDialogAction::Enter => self.source_enter(cx),

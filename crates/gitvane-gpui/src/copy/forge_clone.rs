@@ -20,7 +20,6 @@ pub const FORGE_VISIBILITY_INTERNAL: &str = "Internal";
 pub const FORGE_RUNTIME_UNAVAILABLE: &str = "The repository runtime is not ready.";
 pub const FORGE_CLONE_INVALID: &str = "Could not prepare the clone.";
 pub const JOB_LISTING_FORGE: &str = "Listing forge repositories";
-pub const JOB_LOADING_ACCOUNTS: &str = "Reading connected accounts";
 pub const WIZARD_WELCOME_TITLE: &str = "Welcome to GitVane";
 pub const WIZARD_WELCOME_BODY: &str =
     "Bring your repositories over: connect an account, pick what to clone, and start working.";

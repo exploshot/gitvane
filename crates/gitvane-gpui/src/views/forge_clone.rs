@@ -70,9 +70,12 @@ impl ForgeCloneView {
     pub fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.provider_accounts();
         self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, loading, cx, |view, outcome, cx| {
-            if let Ok(accounts) = outcome {
-                view.browser.set_accounts(accounts);
-                view.query(false, cx);
+            match outcome {
+                Ok(accounts) => {
+                    view.browser.set_accounts(accounts);
+                    view.query(false, cx);
+                }
+                Err(error) => view.report(copy::FORGE_CLONE_INVALID, &error, cx),
             }
         });
     }
@@ -88,9 +91,12 @@ impl ForgeCloneView {
                     copy::JOB_LISTING_FORGE,
                     listing,
                     cx,
-                    move |view, outcome, _| match outcome {
+                    move |view, outcome, cx| match outcome {
                         Ok(page) => view.browser.apply(generation, page),
-                        Err(_) => view.browser.fail(generation),
+                        Err(error) => {
+                            view.browser.fail(generation);
+                            view.report(copy::FORGE_CLONE_INVALID, &error, cx);
+                        }
                     },
                 );
             }

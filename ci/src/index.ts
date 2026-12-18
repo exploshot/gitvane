@@ -1296,17 +1296,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       runId,
     )
     await crossSerialization.sync()
-    const apparmor = this.withLaneRunId(
-      dag.container()
-        .from('ubuntu:24.04')
-        .withExec(['apt-get', 'update'])
-        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'apparmor'])
-        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
-        .withWorkdir('/src')
-        .withExec(['apparmor_parser', '-Q', '-K', 'packaging/linux/apparmor/gitvane']),
-      runId,
-    )
-    await apparmor.sync()
     let probe = dag.directory()
     for (const path of SOURCE_FILTER_PATHS) {
       probe = probe.withNewFile(path, 'NGG-118 intentionally invalid probe content\n')
@@ -1851,7 +1840,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const output = packaged.directory('/out')
     const smoke = [
       `apt-get update`,
-      `apt-get install -y --no-install-recommends /deb/*.deb`,
+      `apt-get install -y --no-install-recommends apparmor /deb/*.deb`,
+      `apparmor_parser -Q -K /etc/apparmor.d/gitvane`,
       `test -x /usr/bin/${GPUI_PACKAGE}`,
       `test -f /usr/share/applications/gitvane.desktop`,
       `for file in ${Object.keys(LINUX_ICON_SIZES).map((size) => `/usr/share/icons/hicolor/${size}/apps/${APP_ID}.png`).join(' ')}; do test -f $file; done`,

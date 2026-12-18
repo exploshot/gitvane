@@ -710,6 +710,12 @@ class LaneWiring(unittest.TestCase):
         self.assertIn("'npm', 'install', '--prefix', 'ci'", lane)
         self.assertIn(".withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs'])\n        .withExec(['node', '--test', 'ci/tests/cli-cross.test.mjs']),\n      runId,", lane)
 
+    def test_apparmor_profile_parses_in_the_deb_smoke_not_the_fast_gate(self):
+        lane = self.lane('ciTests')
+        self.assertNotIn('apparmor', lane)
+        self.assertNotIn('ubuntu:24.04', self.text.replace("const DEB_IMAGE = 'ubuntu:24.04'", ''))
+        self.assertEqual(self.text.count('apparmor_parser -Q -K /etc/apparmor.d/gitvane'), 1)
+
     def test_review_contracts_builds_then_runs_each_contract_harness_once(self):
         body = self.lane('reviewContracts')
         self.assertIn("...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'", body)

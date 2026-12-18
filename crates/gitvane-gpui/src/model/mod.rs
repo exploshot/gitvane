@@ -248,7 +248,7 @@ pub use dependency_config::{
     DependencyConfigDialog, config_note_copy, config_tool_label, config_tool_version,
 };
 pub use dependency_explore::{
-    BumpPlanView, DiffLineView, ExploreData, ExploreKind, ExploreView, FixView, LocationKind,
+    BumpDiffLine, BumpPlanView, ExploreData, ExploreKind, ExploreView, FixView, LocationKind,
     TreeRowView, UsageGroupView, UsageRowView,
 };
 pub use dependency_facets::{

@@ -196,6 +196,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let generation = selection.generation;
+        self.load_dependency_exploration(&selection, cx);
         let reading = self.runtime.dependency_inventory_detail(DependencyDetailRequest {
             path: self.path.clone(),
             head: selection.head.clone(),
@@ -217,7 +218,6 @@ impl RepositoryView {
                 cx,
             )
         });
-        self.load_dependency_exploration(&selection, cx);
         let origin_generation = selection.origin_generation;
         let finding =
             self.runtime.dependency_origin(self.path.clone(), selection.head, selection.identity);

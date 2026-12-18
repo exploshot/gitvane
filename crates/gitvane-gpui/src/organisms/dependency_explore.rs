@@ -32,26 +32,27 @@ fn tree_row(
     } else {
         div().size(px(IconSize::Chip.px())).into_any_element()
     };
-    let content =
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * row.depth as f32))
-            .child(chevron)
-            .child(mono_text(SharedString::from(row.name.clone()), palette.text))
-            .child(meta_text(SharedString::from(row.version.clone())))
-            .child(dependency_status_pills(row.status, &StatusNote::None, None))
-            .children((row.advisories > 0).then(|| {
-                outline_chip(
-                    SharedString::from(copy::dependency_tree_advisories(row.advisories)),
-                    BadgeTone::Danger,
-                    ChipSize::Compact,
-                )
-            }))
-            .children(row.license.clone().map(|license| {
-                outline_chip(license.into(), BadgeTone::Neutral, ChipSize::Compact)
-            }));
+    let content = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * row.depth as f32))
+        .child(chevron)
+        .child(mono_text(SharedString::from(row.name.clone()), palette.text))
+        .child(meta_text(SharedString::from(row.version.clone())))
+        .child(dependency_status_pills(row.status, &StatusNote::None, None))
+        .children((row.advisories > 0).then(|| {
+            outline_chip(
+                SharedString::from(copy::dependency_tree_advisories(row.advisories)),
+                BadgeTone::Danger,
+                ChipSize::Compact,
+            )
+        }))
+        .children(
+            row.license
+                .clone()
+                .map(|license| outline_chip(license, BadgeTone::Neutral, ChipSize::Compact)),
+        );
     if !row.expandable {
         return content.into_any_element();
     }

@@ -63,7 +63,7 @@ pub struct UsageGroupView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiffLineView {
+pub struct BumpDiffLine {
     pub added: bool,
     pub text: String,
 }
@@ -71,7 +71,7 @@ pub struct DiffLineView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BumpPlanView {
     pub range: String,
-    pub diff: Vec<DiffLineView>,
+    pub diff: Vec<BumpDiffLine>,
     pub lockfile_note: &'static str,
 }
 
@@ -118,7 +118,7 @@ fn hop_label(identity: &DependencyIdentity) -> String {
     }
 }
 
-fn bump_diff(preimage: &str, content: &str) -> Vec<DiffLineView> {
+fn bump_diff(preimage: &str, content: &str) -> Vec<BumpDiffLine> {
     let before: Vec<&str> = preimage.lines().collect();
     let after: Vec<&str> = content.lines().collect();
     let prefix = before.iter().zip(&after).take_while(|(old, new)| old == new).count();
@@ -130,10 +130,10 @@ fn bump_diff(preimage: &str, content: &str) -> Vec<DiffLineView> {
         .count();
     let removed = before[prefix..before.len() - suffix]
         .iter()
-        .map(|text| DiffLineView { added: false, text: (*text).to_owned() });
+        .map(|text| BumpDiffLine { added: false, text: (*text).to_owned() });
     let added = after[prefix..after.len() - suffix]
         .iter()
-        .map(|text| DiffLineView { added: true, text: (*text).to_owned() });
+        .map(|text| BumpDiffLine { added: true, text: (*text).to_owned() });
     removed.chain(added).take(theme::DEPENDENCY_BUMP_DIFF_LINES_MAX).collect()
 }
 

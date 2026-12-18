@@ -295,6 +295,12 @@ impl RepositoryView {
             | DependencyAction::SavePolicy
             | DependencyAction::ExtendPolicy(_)
             | DependencyAction::RemovePolicy(_)
+            | DependencyAction::ToggleTreeNode(_)
+            | DependencyAction::OpenLocation(_)
+            | DependencyAction::OpenUsage(_)
+            | DependencyAction::PlanBump
+            | DependencyAction::ConfirmBump
+            | DependencyAction::DismissBump
             | DependencyAction::OpenOrigin => {}
         }
         cx.notify();

@@ -66,7 +66,7 @@ const TYPE_OUT_OF_RANGE: &str = "9";
 
 const UNKNOWN_ACCENT: &str = "magenta";
 const DESCRIPTOR_FLOOR: usize = 30;
-const DISPLAY_KIND_COUNT: usize = 8;
+const DISPLAY_KIND_COUNT: usize = 9;
 const SANDBOX_QUERY: &str = "SANDBOX";
 const NO_MATCH_QUERY: &str = "zzzz-no-such-setting";
 const NON_UTF8_BYTE: u8 = 0xff;

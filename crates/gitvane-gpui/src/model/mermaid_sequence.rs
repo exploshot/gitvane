@@ -265,7 +265,9 @@ impl SequenceDiagram {
         }
         match word {
             NOTE_KEYWORD if spaced => self.note(rest.trim_start()),
-            BRANCH_KEYWORD => self.push_event(Event::Branch { label: checked_label(rest)? }),
+            BRANCH_KEYWORD if spaced || rest.is_empty() => {
+                self.push_event(Event::Branch { label: checked_label(rest)? })
+            }
             CLOSE_KEYWORD if rest.is_empty() => self.push_event(Event::Close),
             ACTIVATE_KEYWORD if spaced => self.lifeline(rest, Event::Activate),
             DEACTIVATE_KEYWORD if spaced => self.lifeline(rest, Event::Deactivate),

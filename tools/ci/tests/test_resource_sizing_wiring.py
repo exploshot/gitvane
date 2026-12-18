@@ -280,7 +280,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn("const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'", source)
         self.assertIn("const CARGO_REAL_ACCEPTANCE_JOBS = '1'", source)
         self.assertIn('acceptanceBase = rust', verify)
-        self.assertIn("const clippyLane = (): Promise<string> => (tests ? clippyLinted(rust)", verify)
+        self.assertIn("const clippyLane = (): Promise<string> => clippyLinted(rust).stdout()", verify)
         self.assertIn("if (preparedShards === undefined) return clippyWithPackageTests()", verify)
         self.assertIn("{ name: 'volume', run: volumeChain }", verify)
         self.assertIn('maxConcurrent: 2, reportAll: true', verify)

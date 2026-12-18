@@ -150,6 +150,16 @@ class LaneOptionTests(unittest.TestCase):
         checks = re.search(r'const PRODUCTION_CHECKS = (.*)\n', source).group(1)
         self.assertGreaterEqual(len(re.findall(r"'-p'", checks)), 2)
 
+    def test_package_test_build_and_run_share_one_workspace_feature_set(self):
+        source = INDEX_PATH.read_text()
+        self.assertIn("const FEATURE_UNIFICATION_VARIABLE = 'CARGO_RESOLVER_FEATURE_UNIFICATION'", source)
+        self.assertIn("const FEATURE_UNIFICATION_WORKSPACE = 'workspace'", source)
+        build = source[source.index('private laneGateBuild('):source.index('private laneGateRun(')]
+        self.assertEqual(build.count('.withEnvVariable(FEATURE_UNIFICATION_VARIABLE, FEATURE_UNIFICATION_WORKSPACE)'), 1)
+        self.assertLess(build.index('FEATURE_UNIFICATION_VARIABLE'), build.index('PACKAGE_TEST_BUILD'))
+        run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
+        self.assertNotIn('FEATURE_UNIFICATION', run)
+
     def test_budget_expiry_fails_with_a_typed_error_not_a_process_exit(self):
         source = INDEX_PATH.read_text()
         body = source[source.index('private async withinFastBudget'):]

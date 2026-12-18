@@ -20,10 +20,10 @@ use gitvane_gpui::shortcuts::{
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 
-mod click_support;
-mod idle_support;
-mod shell_support;
-mod support;
+use crate::click_support;
+use crate::idle_support;
+use crate::shell_support;
+use crate::support;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use shared_errors::Error;
 use shared_types::profile_writer::{ProfilePeerUnknownCause, ProfileWriterState};

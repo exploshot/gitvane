@@ -20,7 +20,7 @@ def workspace_targets():
 
 def valid_targets(package, workspace):
     if package not in workspace:
-        raise ValueError(f'LANE_PACKAGE {package} is not a workspace package; packages: '
+        raise ValueError(f'lane package {package} is not a workspace package; packages: '
                          f'{", ".join(sorted(workspace))}')
     targets = workspace[package]
     valid = {target['name'] for target in targets if TEST_KIND in target['kind']}
@@ -29,7 +29,7 @@ def valid_targets(package, workspace):
     if package in cargo_test_targets.PACKAGES:
         valid.update(cargo_test_targets.consolidated_modules(package))
     if not valid:
-        raise ValueError(f'LANE_PACKAGE {package} has no test targets')
+        raise ValueError(f'lane package {package} has no test targets')
     return valid
 
 
@@ -37,7 +37,7 @@ def check(package, tests, workspace):
     valid = valid_targets(package, workspace)
     for test in tests:
         if test not in valid:
-            raise ValueError(f'LANE_TESTS entry {test} is not a test target of {package}; '
+            raise ValueError(f'lane target {test} is not a test target of {package}; '
                              f'valid targets: {", ".join(sorted(valid))}')
 
 

@@ -27,7 +27,7 @@ use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection, HunkSelection,
 };
 
-mod support;
+use crate::support;
 
 const VIEWPORT_PX: f32 = 400.0;
 const BODY_LINES: usize = 40;

@@ -37,7 +37,7 @@ class ProductionFeatureSet(unittest.TestCase):
 
     def test_full_mode_lints_and_builds_the_production_feature_set(self):
         verify = verify_body(SOURCE.read_text())
-        clippy = re.search(r'const clippyLane = [^\n]*', verify).group(0)
+        clippy = re.search(r'const clippyLinted = [^\n]*', verify).group(0)
         self.assertEqual(re.findall(r'withExec\(CLIPPY_\w+\)', clippy),
                          ['withExec(CLIPPY_ALL_TARGETS)', 'withExec(CLIPPY_PRODUCTION_TARGETS)'])
         lane = workspace_lane(verify)

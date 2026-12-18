@@ -58,10 +58,10 @@ use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteRe
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
-mod click_support;
-mod git_fixture;
+use crate::click_support;
+use crate::git_fixture;
+use crate::support;
 use git_fixture::git;
-mod support;
 
 const HUGE_HISTORY: usize = 100_000;
 const SNAPSHOT: &str = "snapshot";

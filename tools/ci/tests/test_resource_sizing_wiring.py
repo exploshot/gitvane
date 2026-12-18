@@ -259,13 +259,13 @@ class ResourceSizingWiringTests(unittest.TestCase):
     def test_cargo_feature_lanes_share_only_compatible_target_volumes(self):
         source = SOURCE.read_text()
         volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
-        self.assertEqual(len(volumes), 2)
-        self.assertEqual(len({key for _, key in volumes}), 2)
+        self.assertEqual(len(volumes), 3)
+        self.assertEqual(len({key for _, key in volumes}), 3)
         self.assertIn("CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
         self.assertEqual(source.count("'release-default'"), 1)
         verify = self.method(source, 'verify')
         self.assertIn(
-            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)',
+            'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME)), runId)',
             verify,
         )
         self.assertIn('const workspaceRust = (): Container => tests', verify)
@@ -280,8 +280,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn("const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'", source)
         self.assertIn("const CARGO_REAL_ACCEPTANCE_JOBS = '1'", source)
         self.assertIn('acceptanceBase = rust', verify)
-        self.assertIn("const clippyLane = (): Promise<string> => rust.withExec(CLIPPY_ALL_TARGETS)", verify)
-        self.assertIn("if (!tests) rust = this.laneGateSteps(rust.withExec(CLIPPY_ALL_TARGETS)", verify)
+        self.assertIn("const clippyLane = (): Promise<string> => (tests ? clippyLinted(rust)", verify)
+        self.assertIn("if (preparedShards === undefined) return clippyWithPackageTests()", verify)
         self.assertIn("{ name: 'volume', run: volumeChain }", verify)
         self.assertIn('maxConcurrent: 2, reportAll: true', verify)
         self.assertIn("acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS)", verify)
@@ -332,7 +332,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
             set(cargo_lanes),
             {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'gitCredentialAttributes', 'licenseAudit'},
         )
-        self.assertIn('  PRODUCTION_CHECK_LANE,\n', names.group(1))
+        self.assertNotIn('productionCheck', names.group(1))
         self.assertIn('laneNames, CARGO_LANE_NAMES', self.method(source, 'verify'))
         sizing = (ROOT / 'ci/src/resource-sizing.ts').read_text()
         self.assertIn('concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)', sizing)

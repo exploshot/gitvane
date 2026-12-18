@@ -11,10 +11,9 @@ use gpui::{
 };
 use tokio::runtime::Runtime;
 
-mod click_support;
-mod git_fixture;
-mod repository_mount;
-mod support;
+use crate::click_support;
+use crate::repository_mount;
+use crate::support;
 
 const DRAG_DISTANCE_PX: f32 = 40.0;
 const QUAD_TOLERANCE: f32 = 1.5;

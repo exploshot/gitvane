@@ -6,7 +6,7 @@ use gitvane_gpui::theme;
 use gpui::prelude::*;
 use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, px};
 
-mod support;
+use crate::support;
 
 const HOST_WIDTH_PX: f32 = 300.0;
 const AHEAD: u32 = 3;

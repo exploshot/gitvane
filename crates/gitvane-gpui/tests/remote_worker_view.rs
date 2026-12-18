@@ -71,9 +71,9 @@ use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
-mod click_support;
-mod support;
-mod wait_support;
+use crate::click_support;
+use crate::support;
+use crate::wait_support;
 
 const RECENT: &str = "remote://consent.example.test:2222/srv/repo.git?user=operator";
 const ENDPOINT: &str =

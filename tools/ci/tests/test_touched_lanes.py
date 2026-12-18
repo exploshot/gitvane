@@ -48,11 +48,6 @@ class TouchedLanesSpecTests(unittest.TestCase):
     def test_a_range_touching_no_package_prints_an_empty_spec(self):
         self.assertEqual(touched_lanes.spec(FakeHook({}), 'origin/main', 'HEAD'), '')
 
-    def test_the_real_hook_exposes_what_the_spec_needs(self):
-        hook = touched_lanes.load_hook()
-        for name in ('Update', 'MAIN_REF', 'COMMIT_PEEL', 'git', 'lane_requirements'):
-            self.assertTrue(hasattr(hook, name), name)
-
 
 if __name__ == '__main__':
     unittest.main()

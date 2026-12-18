@@ -177,12 +177,11 @@ fn commit_item(
         .map(|(_, draft)| branch_name_field(draft));
     let card_hover = Rc::clone(handlers.on_card);
     let card_move = Rc::clone(handlers.on_card);
-    let move_sha = view.sha.clone();
-    let (select_sha, overflow_sha, context_sha, focus_sha) =
-        (view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone());
+    let sha: Rc<str> = Rc::from(view.sha.as_str());
+    let (move_sha, select_sha, overflow_sha, context_sha, focus_sha, target_sha) =
+        (Rc::clone(&sha), Rc::clone(&sha), Rc::clone(&sha), Rc::clone(&sha), Rc::clone(&sha), sha);
     let select_parents = view.parents.clone();
     let reorder = Rc::clone(handlers.on_reorder);
-    let target_sha = view.sha.clone();
     commit_row(
         &view,
         rail,

@@ -61,20 +61,20 @@ impl SidebarKey {
 }
 
 #[derive(Debug, Clone)]
-pub enum SidebarRow<'a> {
-    Header { index: usize, section: &'a RefSection },
+pub enum SidebarRow {
+    Header { index: usize },
     Heading { kind: RefSectionKind, label: String },
     Entry { entry: RefEntry, indented: bool },
 }
 
-pub fn sidebar_rows<'a>(
-    sections: &'a [RefSection],
+pub fn sidebar_rows(
+    sections: &[RefSection],
     states: &SectionStates,
     collapsed_folders: &HashSet<String>,
-) -> Vec<SidebarRow<'a>> {
+) -> Vec<SidebarRow> {
     let mut rows = Vec::new();
     for (index, entry) in sections.iter().enumerate() {
-        rows.push(SidebarRow::Header { index, section: entry });
+        rows.push(SidebarRow::Header { index });
         if !entry.expanded(states) {
             continue;
         }
@@ -102,7 +102,7 @@ pub fn sidebar_stops(
         .into_iter()
         .enumerate()
         .filter_map(|(row, item)| match item {
-            SidebarRow::Header { section, .. } => Some(SidebarStop {
+            SidebarRow::Header { index } => sections.get(index).map(|section| SidebarStop {
                 target: SidebarTarget::Section(section.kind),
                 row,
                 level: 0,

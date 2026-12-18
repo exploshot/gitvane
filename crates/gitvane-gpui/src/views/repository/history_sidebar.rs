@@ -11,8 +11,8 @@ use gpui_component::input::InputState;
 use crate::atoms::input_field;
 use crate::element_ids::{KEY_ESCAPE, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR};
 use crate::model::{
-    HeadChip, ManagementAction, RefSection, RefSectionKind, SectionStates, SidebarTarget,
-    SplitLayout, StashDropStep,
+    HeadChip, ManagementAction, RefSection, RefSectionKind, SectionStates, SidebarRow,
+    SidebarTarget, SplitLayout, StashDropStep, sidebar_rows,
 };
 use crate::molecules::{BranchDropValidator, BranchDropWiring};
 use crate::organisms::{SidebarActions, SidebarFrame, SidebarNavigation, repository_sidebar};
@@ -55,16 +55,25 @@ pub(super) struct SidebarProps {
     pub can_drop: BranchDropValidator,
 }
 
+impl SidebarProps {
+    fn rows(&self) -> Vec<SidebarRow> {
+        sidebar_rows(&self.sections, &self.section_states, &self.collapsed_folders)
+    }
+}
+
 pub(super) struct HistorySidebar {
     props: SidebarProps,
+    rows: Vec<SidebarRow>,
 }
 
 impl HistorySidebar {
     pub(super) fn new(props: SidebarProps) -> Self {
-        Self { props }
+        let rows = props.rows();
+        Self { props, rows }
     }
 
     pub(super) fn show(&mut self, props: SidebarProps, cx: &mut Context<Self>) {
+        self.rows = props.rows();
         self.props = props;
         cx.notify();
     }
@@ -126,6 +135,7 @@ impl Render for HistorySidebar {
             path: props.location.as_deref(),
             chip: props.chip.as_ref(),
             sections: &props.sections,
+            rows: &self.rows,
             selected: props.selected.as_deref(),
             layout: &props.layout,
             scroll: &props.scroll,

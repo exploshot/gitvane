@@ -197,6 +197,12 @@ use self::write_queue::WriteQueue;
 use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer};
 use gpui_component::scroll::Scrollable;
 
+struct BaseSections {
+    revision: u64,
+    query: String,
+    sections: Vec<RefSection>,
+}
+
 enum RepositoryState {
     Loading,
     Remote,
@@ -264,6 +270,8 @@ pub struct RepositoryView {
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     state: RepositoryState,
+    data_revision: u64,
+    base_sections: RefCell<Option<BaseSections>>,
     loads: LoadGate,
     lease_loads: LoadGate,
     insight_loads: LoadGate,
@@ -471,6 +479,8 @@ impl RepositoryView {
             messages,
             jobs,
             state: if remote { RepositoryState::Remote } else { RepositoryState::Loading },
+            data_revision: 0,
+            base_sections: RefCell::new(None),
             loads: LoadGate::default(),
             lease_loads: LoadGate::default(),
             insight_loads: LoadGate::default(),
@@ -728,6 +738,7 @@ impl RepositoryView {
                 }
                 match outcome {
                     Ok(counted) => {
+                        view.data_revision += 1;
                         if let RepositoryState::Ready(data) = &mut view.state {
                             data.adopt_divergence(&counted, &HashSet::new());
                             view.graph.set_refs(&data.branches, &data.uncounted);
@@ -752,6 +763,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.open_probe.mark(REPOSITORY_APPLY_LOAD_EVENT);
+        self.data_revision += 1;
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(mut data) => {
@@ -876,6 +888,7 @@ impl RepositoryView {
                     )
                 });
                 view.management.set_subtrees(listing.clone());
+                view.data_revision += 1;
                 if let RepositoryState::Ready(data) = &mut view.state {
                     data.subtrees = listing;
                 }
@@ -933,6 +946,7 @@ impl RepositoryView {
             }
         });
         let superseded = tags.superseded() || worktrees.superseded() || submodules.superseded();
+        self.data_revision += 1;
         let RepositoryState::Ready(data) = &mut self.state else {
             return;
         };
@@ -1444,6 +1458,7 @@ impl RepositoryView {
         self.repository_pull_requests.close();
         self.subview = RepositorySubview::History;
         self.working.mark_unavailable(reason);
+        self.data_revision += 1;
         self.state = RepositoryState::Unavailable(reason);
         self.refresh_coupling(cx);
     }
@@ -2028,7 +2043,7 @@ impl RepositoryView {
         let text_query = if contains_revision(&self.filter).is_some() { "" } else { &self.filter };
         self.sidebar_layout.arrange(with_saved_views(
             with_worktree_readouts(
-                self.branch_contains.restrict(sidebar_sections(data, text_query)),
+                self.branch_contains.restrict(self.base_sections(data, text_query)),
                 &self.worktree_counts,
                 current,
             ),
@@ -2037,6 +2052,24 @@ impl RepositoryView {
             self.repository_pull_requests.open_count(),
             &self.filter,
         ))
+    }
+
+    fn base_sections(&self, data: &RepositoryData, query: &str) -> Vec<RefSection> {
+        let mut cache = self.base_sections.borrow_mut();
+        match cache.as_ref() {
+            Some(cached) if cached.revision == self.data_revision && cached.query == query => {
+                cached.sections.clone()
+            }
+            _ => {
+                let sections = sidebar_sections(data, query);
+                *cache = Some(BaseSections {
+                    revision: self.data_revision,
+                    query: query.to_owned(),
+                    sections: sections.clone(),
+                });
+                sections
+            }
+        }
     }
 
     pub(super) fn toggle_section(&mut self, kind: RefSectionKind, cx: &mut Context<Self>) {

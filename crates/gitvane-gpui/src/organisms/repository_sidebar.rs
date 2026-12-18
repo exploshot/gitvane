@@ -150,10 +150,14 @@ fn entry_row(
     }
 }
 
-fn sidebar_row(row: &SidebarRow, frame: &SidebarFrame, actions: &SidebarActions) -> AnyElement {
-    match row {
+fn sidebar_row(
+    row: &SidebarRow,
+    frame: &SidebarFrame,
+    actions: &SidebarActions,
+) -> Option<AnyElement> {
+    Some(match row {
         SidebarRow::Header { index } => {
-            let section = &frame.sections[*index];
+            let section = frame.sections.get(*index)?;
             header(
                 SIDEBAR_SECTION_PREFIX,
                 *index,
@@ -170,7 +174,7 @@ fn sidebar_row(row: &SidebarRow, frame: &SidebarFrame, actions: &SidebarActions)
         SidebarRow::Entry { entry, indented } => {
             entry_row(entry, *indented, frame, actions).into_any_element()
         }
-    }
+    })
 }
 
 fn focus_marked(element: impl IntoElement, target: SidebarTarget, frame: &SidebarFrame) -> Div {
@@ -262,7 +266,7 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
         .iter()
         .enumerate()
         .filter_map(|(position, row)| match row {
-            SidebarRow::Header { index } => Some((position, *index, &frame.sections[*index])),
+            SidebarRow::Header { index } => Some((position, *index, frame.sections.get(*index)?)),
             SidebarRow::Heading { .. } | SidebarRow::Entry { .. } => None,
         })
         .collect::<Vec<_>>();
@@ -385,7 +389,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
                     rows.get(window)
                         .into_iter()
                         .flatten()
-                        .map(|row| sidebar_row(row, frame, actions))
+                        .filter_map(|row| sidebar_row(row, frame, actions))
                         .collect(),
                 )
                 .pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)),

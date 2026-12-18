@@ -402,6 +402,7 @@ pub struct IssuesModel {
     hide_reviewed: bool,
     order: RefCell<Vec<Slot>>,
     order_fresh: Cell<bool>,
+    entries: RefCell<Option<Vec<IssueEntry>>>,
     pub cached_tracker: bool,
     pub cached_provider: bool,
     provider_refresh: bool,
@@ -625,6 +626,7 @@ impl IssuesModel {
 
     fn stale(&self) {
         self.order_fresh.set(false);
+        self.entries.take();
     }
 
     pub fn hide_reviewed(&self) -> bool {
@@ -1186,17 +1188,25 @@ impl IssuesModel {
             return if self.unsettled() { self.withheld() } else { self.empty() };
         }
         IssuesBody::Rows(
-            visible
-                .iter()
-                .copied()
-                .map(|(issue, source)| IssueEntry {
-                    source,
-                    id: issue.issue_id.clone(),
-                    hover_key: hover_key(&issue.connection_id, &issue.issue_id),
-                    reviewed: self.reviewed(issue),
-                    cursor: self.cursor.as_ref().is_some_and(|target| is_target(issue, target)),
+            self.entries
+                .borrow_mut()
+                .get_or_insert_with(|| {
+                    visible
+                        .iter()
+                        .copied()
+                        .map(|(issue, source)| IssueEntry {
+                            source,
+                            id: issue.issue_id.clone(),
+                            hover_key: hover_key(&issue.connection_id, &issue.issue_id),
+                            reviewed: self.reviewed(issue),
+                            cursor: self
+                                .cursor
+                                .as_ref()
+                                .is_some_and(|target| is_target(issue, target)),
+                        })
+                        .collect()
                 })
-                .collect(),
+                .clone(),
         )
     }
 
@@ -1285,6 +1295,7 @@ impl IssuesModel {
     pub fn select(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
         let target = self.target(index);
         self.cursor.clone_from(&target);
+        self.entries.take();
         if target == self.selected {
             return if matches!(self.description, Description::Idle) {
                 self.describe()
@@ -1354,6 +1365,7 @@ impl IssuesModel {
             .and_then(|index| self.target(index));
         if next.is_some() {
             self.cursor = next;
+            self.entries.take();
         }
     }
 

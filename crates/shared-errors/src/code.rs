@@ -483,6 +483,7 @@ define_error_codes! {
     Error::JiraCommentUnconfirmed => "jira_comment_unconfirmed", Conflict,
     Error::JiraResultsTooLarge => "jira_results_too_large", InvalidInput,
     Error::PreviewProposalStale => "preview_proposal_stale", Conflict,
+    Error::PreviewGuestBinaryMissing { .. } => "preview_guest_binary_missing", Unavailable,
     Error::MultiplanRevisionStale { .. } => "multiplan_revision_stale", Conflict,
     Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged } => "history_index_references_changed", Busy,
     Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,

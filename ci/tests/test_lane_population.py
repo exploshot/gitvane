@@ -712,6 +712,7 @@ class LaneWiring(unittest.TestCase):
 
     def test_apparmor_profile_parses_in_the_deb_smoke_not_the_fast_gate(self):
         lane = self.lane('ciTests')
+        self.assertIn('ci/tests/daemon-cross.test.mjs', lane)
         self.assertNotIn('apparmor', lane)
         self.assertNotIn('ubuntu:24.04', self.text.replace("const DEB_IMAGE = 'ubuntu:24.04'", ''))
         self.assertEqual(self.text.count('apparmor_parser -Q -K /etc/apparmor.d/gitvane'), 1)

@@ -67,6 +67,16 @@ impl GitOperationKind {
     }
 }
 
+pub type ReadStarted = Arc<dyn Fn() + Send + Sync>;
+
+tokio::task_local! {
+    static READ_STARTED: ReadStarted;
+}
+
+pub async fn announcing_start<F: Future>(started: ReadStarted, task: F) -> F::Output {
+    READ_STARTED.scope(started, task).await
+}
+
 const INTERACTIVE_SLOT_FLOOR: usize = 4;
 const INTERACTIVE_SLOT_CAP: usize = 32;
 const BACKGROUND_SLOT_FLOOR: usize = 2;
@@ -246,6 +256,15 @@ struct Record {
     submitted_at: Instant,
     epoch: usize,
     result_bound: AtomicUsize,
+    started: Option<ReadStarted>,
+}
+
+impl Record {
+    fn announce_start(&self) {
+        if let Some(started) = &self.started {
+            started();
+        }
+    }
 }
 
 struct AdmissionLease {
@@ -1010,6 +1029,7 @@ impl GitScheduler {
                 return Err(cancelled_error(&state.progress.job, reason));
             }
             state.progress.phase = JobPhase::Running;
+            record.announce_start();
             (
                 state.admission.take().ok_or_else(|| invalid("read admission is missing"))?,
                 std::mem::take(&mut state.acquired_slots),
@@ -1185,6 +1205,7 @@ impl GitScheduler {
                     }
                     state.progress.phase = JobPhase::Running;
                 }
+                record.announce_start();
                 let queued = record.submitted_at.elapsed();
                 if kind.is_mutation() {
                     inner.active_mutations.fetch_add(1, Ordering::AcqRel);
@@ -1510,6 +1531,7 @@ impl GitScheduler {
             submitted_at,
             epoch,
             result_bound: AtomicUsize::new(0),
+            started: READ_STARTED.try_with(Arc::clone).ok(),
             state: Mutex::new(RecordState {
                 admission: None,
                 admission_queued: false,

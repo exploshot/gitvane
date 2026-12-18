@@ -123,7 +123,9 @@ use crate::organisms::{
     source_editor, stash_page, step_hunk, working_tree,
 };
 use crate::pull_requests::now_seconds;
-use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture, StatusRequest};
+use crate::runtime::{
+    DeferredListings, ReadFuture, RepositoryRuntime, RuntimeFuture, StatusRequest,
+};
 use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
 };
@@ -1012,6 +1014,7 @@ impl RepositoryView {
             self.load_divergence(cx);
             self.load_subtrees(cx);
             self.load_recoverable(cx);
+            self.load_attached_tracker_bindings(false, cx);
         }
     }
 
@@ -2764,11 +2767,15 @@ impl RepositoryView {
         let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead, Vec::new());
         let unstaged =
             self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, Vec::new());
-        let loading = async move {
-            match (staged.await, unstaged.await) {
-                (Err(error), Err(_)) => Err(error),
-                (staged, unstaged) => Ok((staged, unstaged)),
-            }
+        let started = staged.started.clone();
+        let loading = ReadFuture {
+            started,
+            work: Box::pin(async move {
+                match (staged.await, unstaged.await) {
+                    (Err(error), Err(_)) => Err(error),
+                    (staged, unstaged) => Ok((staged, unstaged)),
+                }
+            }),
         };
         self.spawn_single_flight(
             LoadKind::Stats,
@@ -3376,7 +3383,7 @@ impl RepositoryView {
             ToolbarAction::Refresh => {
                 self.status_request = StatusRequest::Explicit;
                 self.refresh(cx);
-                self.reload_tracker_bindings(cx);
+                self.load_attached_tracker_bindings(true, cx);
             }
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),

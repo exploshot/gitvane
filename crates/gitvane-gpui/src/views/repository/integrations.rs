@@ -68,13 +68,15 @@ impl RepositoryView {
     }
 
     pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
-        self.load_tracker_bindings(&backend, false, cx);
         self.integrations.backend = Some(backend);
+        if !self.open_deferred {
+            self.load_attached_tracker_bindings(false, cx);
+        }
     }
 
-    pub(super) fn reload_tracker_bindings(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_attached_tracker_bindings(&mut self, refresh: bool, cx: &mut Context<Self>) {
         if let Some(backend) = self.integrations.backend.clone() {
-            self.load_tracker_bindings(&backend, true, cx);
+            self.load_tracker_bindings(&backend, refresh, cx);
         }
     }
 

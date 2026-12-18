@@ -23,6 +23,10 @@ pub(crate) fn background_lane_active() -> bool {
     BACKGROUND_LANE.try_with(|_| true).is_ok()
 }
 
+pub async fn in_background_lane<F: Future>(work: F) -> F::Output {
+    BACKGROUND_LANE.scope((), work).await
+}
+
 type ReviewJobFuture = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
 
 struct ReviewJob {

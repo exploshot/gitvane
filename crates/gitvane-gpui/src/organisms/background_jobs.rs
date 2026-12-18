@@ -98,7 +98,7 @@ fn job_row(
     label: SharedString,
     bar: Option<Div>,
     status: Option<SharedString>,
-    elapsed: Duration,
+    elapsed: Option<Duration>,
     actions: Vec<Stateful<Div>>,
 ) -> Div {
     let selector = job_row_selector(id);
@@ -114,13 +114,13 @@ fn job_row(
         .children(
             status.map(|status| div().text_color(rgb(theme::palette().text_muted)).child(status)),
         )
-        .child(
+        .children(elapsed.map(|elapsed| {
             div()
                 .flex_shrink_0()
                 .font_family(theme::MONO_FONT_FAMILY)
                 .text_color(rgb(theme::palette().text_muted))
-                .child(copy::elapsed_label(elapsed)),
-        )
+                .child(copy::elapsed_label(elapsed))
+        }))
         .children(actions)
 }
 
@@ -164,7 +164,7 @@ fn active_row(job: &ActiveJob, jobs: &BackgroundJobs, on_cancel: &JobCanceller) 
         job.label.clone(),
         Some(job_bar(job)),
         status,
-        job.elapsed(Instant::now()),
+        (job.stage == JobStage::Running).then(|| job.elapsed(Instant::now())),
         cancel_control(job, jobs, on_cancel)
             .into_iter()
             .chain(action_controls(job, jobs))
@@ -194,7 +194,7 @@ fn finished_row(job: &FinishedJob, on_open: &JobOpener) -> Div {
         job.label.clone(),
         None,
         Some(SharedString::from(text)),
-        job.elapsed,
+        Some(job.elapsed),
         open_control(job, on_open).into_iter().collect(),
     )
 }

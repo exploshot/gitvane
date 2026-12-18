@@ -4,7 +4,8 @@ use shared_errors::Result;
 use super::RepositoryView;
 use super::operations::push_note;
 use crate::copy;
-use crate::jobs::{JobOutcome, discard, is_cancelled, settle, tracked_view};
+use crate::jobs::{JobOutcome, discard, is_cancelled, mark_started, settle, tracked_view};
+use crate::runtime::ReadStart;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum LoadKind {
@@ -35,16 +36,28 @@ impl RepositoryView {
         &mut self,
         kind: LoadKind,
         label: &'static str,
-        work: impl Future<Output = Result<T>> + 'static,
+        work: impl Future<Output = Result<T>> + ReadStart + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
     ) {
         self.cancel_flight(kind, cx);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        let id = jobs.update(cx, |jobs, cx| jobs.start(label, cx));
+        let started = work.read_start();
+        let id = jobs.update(cx, |jobs, cx| match started {
+            Some(_) => jobs.enqueue(label, cx),
+            None => jobs.start(label, cx),
+        });
         let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let marker = started.map(|started| {
+                let (jobs, messages) = (jobs.clone(), messages.clone());
+                cx.spawn(async move |cx| {
+                    started.notified().await;
+                    mark_started(&jobs, &messages, id, cx);
+                })
+            });
             let outcome = work.await;
+            drop(marker);
             match &outcome {
                 Err(error) if is_cancelled(error) => discard(&jobs, &messages, id, cx),
                 Err(_) => settle(&jobs, &messages, id, JobOutcome::Failed, cx),

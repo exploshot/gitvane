@@ -73,7 +73,12 @@ impl HistorySidebar {
     }
 
     pub(super) fn show(&mut self, props: SidebarProps, cx: &mut Context<Self>) {
-        self.rows = props.rows();
+        let unchanged = self.props.sections == props.sections
+            && self.props.section_states == props.section_states
+            && self.props.collapsed_folders == props.collapsed_folders;
+        if !unchanged {
+            self.rows = props.rows();
+        }
         self.props = props;
         cx.notify();
     }

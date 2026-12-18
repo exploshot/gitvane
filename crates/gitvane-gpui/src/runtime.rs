@@ -17,7 +17,6 @@ use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
 use gitvane_core::cli_provider::CreatedPullRequest;
-use gitvane_core::forge_repositories::list_forge_repositories;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_config::{self, ConfigPreview};
@@ -31,6 +30,7 @@ use gitvane_core::dependency_local::{
 };
 use gitvane_core::dependency_policy::{self, PolicyChange, PolicyOutcome, read as read_policies};
 use gitvane_core::flow_start;
+use gitvane_core::forge_repositories::list_forge_repositories;
 use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueMarks, IssueScope, cached_provider_issue_page,
     read_tracker_bindings, refresh_provider_issue_page,
@@ -95,12 +95,12 @@ use shared_types::WorktreeStateRead;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowExecution, FlowPackage};
+use shared_types::forge_repository::{ForgeRepositoryPage, ForgeRepositoryQuery};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
-use shared_types::forge_repository::{ForgeRepositoryPage, ForgeRepositoryQuery};
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
     ProviderIssuePage, ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,

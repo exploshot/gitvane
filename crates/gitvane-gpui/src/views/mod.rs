@@ -39,6 +39,7 @@ pub use pull_requests::{
 pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};
 pub use settings::{
-    AgentSetupRequested, ForgeWizardRequested, ProviderAccountsChanged, SettingsApplied, SettingsClosed, SettingsView,
+    AgentSetupRequested, ForgeWizardRequested, ProviderAccountsChanged, SettingsApplied,
+    SettingsClosed, SettingsView,
 };
 pub use status_footer::StatusFooter;

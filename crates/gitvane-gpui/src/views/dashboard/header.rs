@@ -44,7 +44,7 @@ impl DashboardView {
                     .child(button(
                         ButtonKind::Secondary,
                         DASHBOARD_CLONE_ID,
-                        copy::DASHBOARD_CLONE,
+                        copy::SOURCE_CLONE,
                         press(cx.listener(|_, _: &ClickEvent, _, cx| {
                             cx.emit(DashboardEvent::OpenClone)
                         })),

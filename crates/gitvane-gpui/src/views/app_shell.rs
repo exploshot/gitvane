@@ -27,15 +27,15 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, deliver_from_task,
 };
 use crate::model::{
-    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
-    LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction, PaletteEntry,
-    PaletteSources, PaletteStep, PaletteTarget, RemoteHealth, RemoteHealthBoard, RemoteStep,
-    RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut, RepositoryTarget,
-    ReviewKey, ReviewMode, ReviewPanes, ReviewTarget, ReviewVerdict, RunDraft, SavedAction,
-    SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction,
-    SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
-    TaskBase, WizardStep, default_clone_folder, not_linked_line, palette_entries,
-    repository_display, shell_entries, unavailable_line, unavailable_reason,
+    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun,
+    HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction,
+    PaletteEntry, PaletteSources, PaletteStep, PaletteTarget, RemoteHealth, RemoteHealthBoard,
+    RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut,
+    RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes, ReviewTarget, ReviewVerdict, RunDraft,
+    SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
+    SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel,
+    TabRect, TabStatus, TaskBase, WizardStep, default_clone_folder, not_linked_line,
+    palette_entries, repository_display, shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -232,6 +232,7 @@ pub struct AppShell {
     account_menu_open: bool,
     source_dialog: Option<SourceForm>,
     forge_clone: Option<Entity<ForgeCloneView>>,
+    first_run: FirstRun,
     last_clone_folder: Option<String>,
     return_to_clone: bool,
     sessions_error_reported: bool,
@@ -322,6 +323,7 @@ impl AppShell {
             account_menu_open: false,
             source_dialog: None,
             forge_clone: None,
+            first_run: FirstRun::AwaitingAccounts,
             last_clone_folder: None,
             return_to_clone: false,
             sessions_error_reported: false,
@@ -435,6 +437,7 @@ impl AppShell {
             for view in this.tabs.tabs().iter().filter_map(OpenRepository::view) {
                 view.update(cx, |view, cx| view.set_recents(recents.clone(), cx));
             }
+            this.settle_first_run(cx);
         })
         .detach();
         if let Some(remote) = runtime.remote() {
@@ -1681,10 +1684,10 @@ impl AppShell {
             form.preselect(recent);
         }
         if kind == SourceKind::Clone {
-            form.set_text(
-                SourceField::Destination,
-                default_clone_folder(self.last_clone_folder.as_deref()),
-            );
+            match default_clone_folder(self.last_clone_folder.as_deref()) {
+                Ok(folder) => form.set_text(SourceField::Destination, folder),
+                Err(error) => self.report(copy::CLONE_TITLE, error, cx),
+            }
         }
         self.source_dialog = Some(form);
         self.focus_source = true;
@@ -1695,10 +1698,14 @@ impl AppShell {
 
     fn open_forge_clone(&mut self, wizard: Option<WizardStep>, cx: &mut Context<Self>) {
         let Some(runtime) = self.repository_runtime.clone() else {
-            return;
+            let error = Error::Validation { reason: copy::FORGE_RUNTIME_UNAVAILABLE.to_owned() };
+            return self.report(copy::FORGE_TITLE, error, cx);
+        };
+        let folder = match default_clone_folder(self.last_clone_folder.as_deref()) {
+            Ok(folder) => folder,
+            Err(error) => return self.report(copy::FORGE_TITLE, error, cx),
         };
         let jobs = self.dashboard.read(cx).jobs().clone();
-        let folder = default_clone_folder(self.last_clone_folder.as_deref());
         let messages = self.messages.clone();
         let view = cx.new(|cx| ForgeCloneView::new(runtime, jobs, messages, wizard, folder, cx));
         cx.subscribe(&view, |this, _, event: &ForgeCloneEvent, cx| match event {
@@ -1733,12 +1740,24 @@ impl AppShell {
             accounts,
             cx,
             |this, outcome, cx| {
-                let fresh = this.dashboard.read(cx).every_recent().is_empty();
-                if fresh && outcome.is_ok_and(|accounts| accounts.is_empty()) {
-                    this.open_forge_clone(Some(WizardStep::Welcome), cx)
-                }
+                this.first_run = match outcome {
+                    Ok(accounts) if accounts.is_empty() => FirstRun::AwaitingRecents,
+                    _ => FirstRun::Done,
+                };
+                this.settle_first_run(cx);
             },
         );
+    }
+
+    fn settle_first_run(&mut self, cx: &mut Context<Self>) {
+        let dashboard = self.dashboard.read(cx);
+        if self.first_run != FirstRun::AwaitingRecents || !dashboard.recents_settled() {
+            return;
+        }
+        self.first_run = FirstRun::Done;
+        if dashboard.every_recent().is_empty() {
+            self.open_forge_clone(Some(WizardStep::Welcome), cx)
+        }
     }
 
     fn refresh_remote_endpoint(&mut self, preferred: Option<&str>, cx: &mut Context<Self>) {
@@ -2688,7 +2707,7 @@ impl Render for AppShell {
                 },
                 _ => self.dashboard.clone().into_any_element(),
             };
-        if self.focus_source && self.source_dialog.is_some() {
+        if self.focus_source && (self.source_dialog.is_some() || self.forge_clone.is_some()) {
             window.focus(&self.source_focus, cx);
         }
         self.focus_source = false;

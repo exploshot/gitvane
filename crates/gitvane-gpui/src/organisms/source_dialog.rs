@@ -214,7 +214,7 @@ fn submit_row(form: &SourceForm, extra: Option<Stateful<Div>>, on_action: &Handl
     let forge = local_clone.then(|| {
         secondary_button(
             SOURCE_FORGE_ID,
-            copy::CLONE_FROM_FORGE,
+            copy::SOURCE_CLONE_FROM_FORGE,
             action_click(on_action, SourceDialogAction::BrowseForge),
         )
     });

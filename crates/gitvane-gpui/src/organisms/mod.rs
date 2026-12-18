@@ -45,12 +45,12 @@ mod flow_run_dialog;
 mod flow_runs;
 mod flow_side_panel;
 mod flow_workspace;
+mod forge_repositories;
 mod gitvane_account;
 mod graph_insights;
 mod history_purge;
 mod icon_rail;
 mod insights;
-mod forge_repositories;
 mod issues;
 mod layer_build;
 mod local_pull_requests;
@@ -160,12 +160,12 @@ pub use flow_rail::flow_rail;
 pub use flow_run_dialog::flow_run_dialog;
 pub use flow_side_panel::flow_side_panel;
 pub use flow_workspace::flow_workspace;
+pub use forge_repositories::{ForgeHandler, ForgeRowMode, forge_repositories};
 pub use gitvane_account::gitvane_account_row;
 pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
 pub use history_purge::{PurgeHandler, history_purge_panel};
 pub use icon_rail::icon_rail;
 pub use insights::{InsightsDashboard, insights_panel};
-pub use forge_repositories::{ForgeHandler, ForgeRowMode, forge_repositories};
 pub use issues::{
     IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issue_sources,
     issues_panel,

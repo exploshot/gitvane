@@ -201,6 +201,10 @@ impl DashboardView {
         &self.model
     }
 
+    pub fn recents_settled(&self) -> bool {
+        self.snapshot.generation != 0 && !self.snapshot.refreshing
+    }
+
     pub fn every_recent(&self) -> Vec<RowView> {
         DashboardModel::every_row(&self.snapshot, &Local)
     }

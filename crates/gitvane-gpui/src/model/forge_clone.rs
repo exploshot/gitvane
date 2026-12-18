@@ -6,10 +6,11 @@ use shared_types::forge_repository::{
 };
 use shared_types::provider::ProviderAccount;
 use shared_types::remote_clone::{
-    CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl, RemoteCloneRequest,
+    CloneCredentialMode, CloneDepthMode, CloneUrl, RemoteCloneRequest,
 };
 
-const PATH_SEPARATOR: char = '/';
+use super::source_dialog::clone_destination;
+
 const OWNER_SEPARATOR: char = '/';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +28,13 @@ pub enum ForgeAction {
     Skip,
     Close,
     CloneSelected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstRun {
+    AwaitingAccounts,
+    AwaitingRecents,
+    Done,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +77,7 @@ pub struct ForgeBrowser {
     next_page: u32,
     generation: u64,
     loaded: bool,
+    loading: bool,
     selected: BTreeSet<String>,
 }
 
@@ -144,6 +153,9 @@ impl ForgeBrowser {
         if self.connection_id().is_none() {
             return Ok(None);
         }
+        if more && self.loading {
+            return Ok(None);
+        }
         let page = if more {
             self.next_page
         } else {
@@ -152,13 +164,21 @@ impl ForgeBrowser {
         };
         let search = Some(self.search.trim().to_owned()).filter(|search| !search.is_empty());
         let query = ForgeRepositoryQuery::new(search, self.owner.clone(), page)?;
+        self.loading = true;
         Ok(Some((self.generation, query)))
+    }
+
+    pub fn fail(&mut self, generation: u64) {
+        if generation == self.generation {
+            self.loading = false;
+        }
     }
 
     pub fn apply(&mut self, generation: u64, page: ForgeRepositoryPage) {
         if generation != self.generation {
             return;
         }
+        self.loading = false;
         if page.page == FIRST_FORGE_PAGE {
             self.rows.clear();
         }
@@ -199,15 +219,15 @@ impl ForgeBrowser {
         self.selected.clear();
         self.has_more = false;
         self.loaded = false;
+        self.loading = false;
         self.generation += 1;
     }
 }
 
 fn clone_request(row: &ForgeRepository, folder: &str) -> Result<RemoteCloneRequest> {
-    let folder = folder.trim().trim_end_matches(PATH_SEPARATOR);
     RemoteCloneRequest::new(
         CloneUrl::try_from(row.clone_url.clone())?,
-        CloneDestination::try_from(format!("{folder}{PATH_SEPARATOR}{}", row.name))?,
+        clone_destination(folder, &row.name)?,
         CloneCredentialMode::HostCredentials,
         CloneDepthMode::Full,
     )

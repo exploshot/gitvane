@@ -27,7 +27,6 @@ fn detection_table_maps_clone_urls_to_forge_and_repository_name() {
         ("git@git.corp.example:team/inner/repo", ForgeKind::GitLab, "team/inner", "repo"),
         ("https://forge.example.org/o/r.git", ForgeKind::Unknown, "o", "r"),
     ];
-    assert!(!cases.is_empty());
     for (url, kind, owner, name) in cases {
         let target = detect(url).unwrap();
         assert_eq!(target.kind, kind, "{url}");
@@ -49,7 +48,6 @@ fn detection_rejects_malformed_clone_urls_with_a_typed_error() {
         "not a url",
         "",
     ];
-    assert!(!cases.is_empty());
     for url in cases {
         assert!(
             matches!(
@@ -97,7 +95,6 @@ fn query_validation_trims_and_bounds_every_field() {
         (Some("x".repeat(257)), None, 1),
         (None, None, 0),
     ];
-    assert!(!refused.is_empty());
     for (search, owner, page) in refused {
         assert!(ForgeRepositoryQuery::new(search, owner, page).is_err());
     }

@@ -53,6 +53,7 @@ mod flow_panes;
 mod flow_runs;
 mod flow_workspace;
 mod footer;
+mod forge_clone;
 mod form_focus;
 mod graph;
 mod graph_columns;
@@ -136,7 +137,6 @@ mod shell_chrome;
 mod shell_entries;
 mod sidebar_focus;
 mod sidebar_layout;
-mod forge_clone;
 mod source_dialog;
 mod source_edit;
 mod stack;
@@ -315,6 +315,7 @@ pub use flow_workspace::{
     step_cards,
 };
 pub use footer::{FooterBranch, FooterHead};
+pub use forge_clone::{FirstRun, ForgeAction, ForgeBrowser, WizardStep};
 pub use graph::{
     CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, PageEffect, PageRequest,
     row_scroll_offset_px,
@@ -554,7 +555,6 @@ pub use sidebar_focus::{
     sidebar_stops,
 };
 pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, SidebarLayout};
-pub use forge_clone::{ForgeAction, ForgeBrowser, WizardStep};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
     clone_directory_name, cloned_remote_uri, default_clone_folder,

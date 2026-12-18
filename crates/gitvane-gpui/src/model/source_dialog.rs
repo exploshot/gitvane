@@ -607,10 +607,9 @@ impl SourceForm {
         if name.is_empty() || name.contains(PATH_SEPARATOR) {
             return Err(super::invalid(copy::CLONE_NAME_INVALID));
         }
-        let folder = self.text(SourceField::Destination).trim().trim_end_matches(PATH_SEPARATOR);
         RemoteCloneRequest::new(
             CloneUrl::try_from(self.text(SourceField::Url).trim().to_owned())?,
-            CloneDestination::try_from(format!("{folder}{PATH_SEPARATOR}{name}"))?,
+            clone_destination(self.text(SourceField::Destination), name)?,
             CloneCredentialMode::HostCredentials,
             self.depth,
         )
@@ -684,12 +683,22 @@ pub fn cloned_remote_uri(
     remote_open_uri(host, port, destination.as_str(), user, destination.final_segment())
 }
 
-pub fn default_clone_folder(last_used: Option<&str>) -> String {
-    match last_used {
-        Some(folder) => folder.to_owned(),
-        None => std::env::var(HOME_VARIABLE)
-            .into_iter()
-            .map(|home| format!("{home}{PATH_SEPARATOR}{}", copy::CLONE_DEFAULT_FOLDER))
-            .collect(),
+pub fn default_clone_folder(last_used: Option<&str>) -> Result<String> {
+    if let Some(folder) = last_used {
+        return Ok(folder.to_owned());
     }
+    match std::env::var(HOME_VARIABLE) {
+        Ok(home) if !home.trim().is_empty() => {
+            Ok(format!("{home}{PATH_SEPARATOR}{}", copy::CLONE_DEFAULT_FOLDER))
+        }
+        _ => Err(super::invalid(copy::CLONE_HOME_UNAVAILABLE)),
+    }
+}
+
+pub fn clone_destination(folder: &str, name: &str) -> Result<CloneDestination> {
+    let folder = folder.trim().trim_end_matches(PATH_SEPARATOR);
+    if folder.is_empty() {
+        return Err(super::invalid(copy::CLONE_FOLDER_INVALID));
+    }
+    CloneDestination::try_from(format!("{folder}{PATH_SEPARATOR}{name}"))
 }

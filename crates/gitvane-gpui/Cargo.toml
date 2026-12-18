@@ -302,6 +302,10 @@ name = "mermaid_segments"
 path = "tests/mermaid_segments.rs"
 
 [[test]]
+name = "mermaid_state"
+path = "tests/mermaid_state.rs"
+
+[[test]]
 name = "diff_pane_expansion"
 path = "tests/diff_pane_expansion.rs"
 

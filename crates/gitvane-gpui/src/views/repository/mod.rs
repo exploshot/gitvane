@@ -63,6 +63,7 @@ use crate::instrumentation::{
 };
 use crate::jobs::{
     BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
+    track_read,
 };
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
@@ -124,7 +125,7 @@ use crate::organisms::{
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
-    DeferredListings, ReadFuture, RepositoryRuntime, RuntimeFuture, StatusRequest,
+    DeferredListings, RepositoryRuntime, RuntimeFuture, StatusRequest, both_started,
 };
 use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
@@ -281,6 +282,7 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
+    head_follow: Option<String>,
     history_worktrees: Listing<Vec<Worktree>>,
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
@@ -490,6 +492,7 @@ impl RepositoryView {
             reorder_loads: LoadGate::default(),
             reorder_due: false,
             open_deferred: true,
+            head_follow: None,
             history_worktrees: Listing::Pending,
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
@@ -901,10 +904,18 @@ impl RepositoryView {
     }
 
     fn load_listings(&mut self, cx: &mut Context<Self>) {
+        self.load_listings_known(None, cx);
+    }
+
+    fn load_listings_known(
+        &mut self,
+        known_worktrees: Option<Listing<Vec<Worktree>>>,
+        cx: &mut Context<Self>,
+    ) {
         if self.coalesced(LoadKind::Listings) {
             return;
         }
-        let loading = self.runtime.load_listings(self.path.clone());
+        let loading = self.runtime.load_listings(self.path.clone(), known_worktrees);
         self.spawn_single_flight(
             LoadKind::Listings,
             copy::JOB_LOADING_LISTINGS,
@@ -1010,7 +1021,9 @@ impl RepositoryView {
             self.open_probe.first_page_applied();
             self.reorder_due = true;
             self.load_deferred_open(cx);
-            self.load_listings(cx);
+            let baseline =
+                self.history_worktrees.listed().is_some().then(|| self.history_worktrees.clone());
+            self.load_listings_known(baseline, cx);
             self.load_divergence(cx);
             self.load_subtrees(cx);
             self.load_recoverable(cx);
@@ -1173,12 +1186,14 @@ impl RepositoryView {
                 self.finish_first_page(cx);
             }
             PageEffect::Prepended => {
+                self.follow_head(cx);
                 let added = self.graph.display_len().saturating_sub(shown_before);
                 let shifted = self.graph_scroll.offset().y - px(row_scroll_offset_px(added));
                 self.graph_scroll.set_offset(gpui::point(px(0.0), shifted));
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
             PageEffect::Applied => {
+                self.follow_head(cx);
                 self.finish_first_page(cx);
                 self.restore_scroll();
             }
@@ -2354,7 +2369,8 @@ impl RepositoryView {
                 });
             }
             if let Some(loading) = stats {
-                let outcome = track(&jobs, &messages, copy::JOB_LOADING_STATS, loading, cx).await;
+                let outcome =
+                    track_read(&jobs, &messages, copy::JOB_LOADING_STATS, loading, cx).await;
                 if let Some(view) = this.upgrade() {
                     view.update(cx, |view, cx| view.apply_stats(generation, outcome, cx));
                 }
@@ -2767,16 +2783,7 @@ impl RepositoryView {
         let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead, Vec::new());
         let unstaged =
             self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, Vec::new());
-        let started = staged.started.clone();
-        let loading = ReadFuture {
-            started,
-            work: Box::pin(async move {
-                match (staged.await, unstaged.await) {
-                    (Err(error), Err(_)) => Err(error),
-                    (staged, unstaged) => Ok((staged, unstaged)),
-                }
-            }),
-        };
+        let loading = both_started(staged, unstaged);
         self.spawn_single_flight(
             LoadKind::Stats,
             copy::JOB_LOADING_STATS,
@@ -2784,8 +2791,8 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| {
                 let outcomes = match outcome {
+                    Ok((Err(error), Err(_))) | Err(error) => [Err(error.clone()), Err(error)],
                     Ok((staged, unstaged)) => [staged, unstaged],
-                    Err(error) => [Err(error.clone()), Err(error)],
                 };
                 view.apply_working_stats(generation, target, &path, outcomes, cx);
                 cx.notify();
@@ -2846,6 +2853,9 @@ impl RepositoryView {
             WorkingTarget::Inspected => self.shown_path(),
         };
         let path_text = path.display().to_string();
+        let previous_head = (target == WorkingTarget::Current)
+            .then(|| self.working.head_sha().map(str::to_owned))
+            .flatten();
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
                 let failure = WorktreeFailure::classify(&error);
@@ -2861,6 +2871,7 @@ impl RepositoryView {
                 self.dismiss_worktree_messages(&[path_text], cx);
                 self.load_working_stats(generation, target, cx);
                 if target == WorkingTarget::Current {
+                    self.expect_head_move(previous_head, cx);
                     self.refresh_coupling(cx);
                     self.load_ownership_gaps(cx);
                 }
@@ -2870,6 +2881,33 @@ impl RepositoryView {
             WorkingEffect::Stale => {}
         }
         cx.notify();
+    }
+
+    fn expect_head_move(&mut self, previous: Option<String>, cx: &mut Context<Self>) {
+        let moved = previous.filter(|previous| {
+            self.working.head_sha() != Some(previous.as_str())
+                && self.graph_selected.as_deref() == Some(previous.as_str())
+        });
+        self.head_follow = moved.or(self.head_follow.take());
+        self.follow_head(cx);
+    }
+
+    fn follow_head(&mut self, cx: &mut Context<Self>) {
+        let Some(previous) = self.head_follow.take() else {
+            return;
+        };
+        let Some(head) = self.working.head_sha().map(str::to_owned) else {
+            return;
+        };
+        if self.graph_selected.as_deref() != Some(previous.as_str()) {
+            return;
+        }
+        match self.graph.detail(&head).map(|(node, _)| node.parents.clone()) {
+            Some(parents) => {
+                self.select_commit(&head, parents, SelectionGesture::Replace, cx);
+            }
+            None => self.head_follow = Some(previous),
+        }
     }
 
     fn graph_worktrees(&self) -> Vec<WorktreeRowView> {

@@ -9,7 +9,7 @@ use shared_errors::{Error, JobCancellationCause, Result};
 
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
-use crate::runtime::RuntimeFuture;
+use crate::runtime::{ReadStart, RuntimeFuture};
 use crate::theme;
 
 pub const SUPERSEDED_RETRY_LIMIT: u32 = 4;
@@ -388,6 +388,43 @@ macro_rules! tracked_view {
 }
 
 pub(crate) use tracked_view;
+
+pub async fn run_started<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    id: u64,
+    work: impl Future<Output = Result<T>> + ReadStart,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    let started = work.read_start();
+    let marker = started.clone().map(|started| {
+        let (jobs, messages) = (jobs.clone(), messages.clone());
+        cx.spawn(async move |cx| {
+            started.notified().await;
+            mark_started(&jobs, &messages, id, cx);
+        })
+    });
+    let outcome = work.await;
+    drop(marker);
+    if started.is_some() && !outcome.as_ref().is_err_and(is_cancelled) {
+        mark_started(jobs, messages, id, cx);
+    }
+    outcome
+}
+
+pub async fn track_read<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    work: impl Future<Output = Result<T>> + ReadStart,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    let id = jobs.update(cx, |jobs, cx| jobs.enqueue(label, cx));
+    let result = run_started(jobs, messages, id, work, cx).await;
+    let outcome = result.as_ref().map_or_else(failure_outcome, |_| JobOutcome::Finished);
+    settle(jobs, messages, id, outcome, cx);
+    result
+}
 
 pub async fn track_classified<T>(
     jobs: &Entity<BackgroundJobs>,

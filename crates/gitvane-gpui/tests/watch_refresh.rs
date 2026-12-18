@@ -527,3 +527,20 @@ fn a_commit_in_a_detached_linked_worktree_reloads_the_graph() {
         "linked worktree commit never appeared",
     );
 }
+
+#[test]
+fn a_new_commit_moves_a_head_selection_to_the_new_head() {
+    let (root, tokio) = fixture(HISTORY_COMMITS);
+    let repository = root.path().join("repository");
+    let head = revision(&repository, "HEAD");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.first_page();
+    mounted.select(&head);
+    git(&repository, &["commit", "--allow-empty", "--quiet", "-m", "next"]);
+    let new_head = revision(&repository, "HEAD");
+    mounted.wait_until(
+        |mounted| mounted.observe(|view| view.selected_commit() == Some(new_head.as_str())),
+        "selection never followed the new head",
+    );
+}

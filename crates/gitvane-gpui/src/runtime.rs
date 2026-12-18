@@ -559,6 +559,31 @@ pub fn run_read_on<T: Send + 'static>(
     spawned(handle, task, true).work
 }
 
+pub fn both_started<A: Send + 'static, B: Send + 'static>(
+    first: ReadFuture<A>,
+    second: ReadFuture<B>,
+) -> ReadFuture<(Result<A>, Result<B>)> {
+    let started = Arc::new(Notify::new());
+    let announce = Arc::clone(&started);
+    let (first_started, second_started) = (Arc::clone(&first.started), Arc::clone(&second.started));
+    let work = Box::pin(async move {
+        let results = async { (first.await, second.await) };
+        let both = async {
+            tokio::join!(first_started.notified(), second_started.notified());
+            announce.notify_one();
+        };
+        tokio::pin!(results, both);
+        let mut announced = false;
+        loop {
+            tokio::select! {
+                () = &mut both, if !announced => announced = true,
+                pair = &mut results => return Ok(pair),
+            }
+        }
+    });
+    ReadFuture { started, work }
+}
+
 pub fn run_started_on<T: Send + 'static>(
     handle: &Handle,
     task: impl Future<Output = Result<T>> + Send + 'static,
@@ -2520,9 +2545,19 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn load_listings(&self, path: PathBuf) -> ReadFuture<DeferredListings> {
+    pub fn load_listings(
+        &self,
+        path: PathBuf,
+        known_worktrees: Option<Listing<Vec<Worktree>>>,
+    ) -> ReadFuture<DeferredListings> {
         let session = Arc::clone(&self.session);
         run_started_on(&self.handle, async move {
+            let worktrees = async {
+                match known_worktrees {
+                    Some(known) => known,
+                    None => read_worktree_listing(&session, &path).await,
+                }
+            };
             let (tags, worktrees, submodules) = tokio::join!(
                 in_background_lane(read_listing(
                     &session,
@@ -2530,7 +2565,7 @@ impl RepositoryRuntime {
                     ReadOperation::Tags {},
                     ReadResult::into_tags
                 )),
-                read_worktree_listing(&session, &path),
+                worktrees,
                 in_background_lane(read_listing(
                     &session,
                     &path,
@@ -3340,8 +3375,8 @@ impl RepositoryRuntime {
         path: PathBuf,
         sha: String,
         parents: Vec<String>,
-    ) -> RuntimeFuture<Vec<DiffFileStats>> {
-        Box::pin(self.diff_stats(path, commit_diff_target(&sha, &parents), Vec::new()))
+    ) -> ReadFuture<Vec<DiffFileStats>> {
+        self.diff_stats(path, commit_diff_target(&sha, &parents), Vec::new())
     }
 
     pub fn diff_stats(

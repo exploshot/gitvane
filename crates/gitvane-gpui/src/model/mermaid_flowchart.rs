@@ -79,6 +79,13 @@ const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 6] = [
 ];
 const EDGE_CHARS: [char; 4] = ['-', '=', '.', '>'];
 const LABEL_BAR: char = '|';
+const GROUP_SEPARATOR: char = '&';
+const TEXT_EDGE_OPEN: &str = "--";
+const TEXT_EDGE_CLOSERS: [&str; 2] = ["-->", "---"];
+const IGNORED_KEYWORDS: [&str; 6] =
+    ["style", "classDef", "class", "linkStyle", "click", "direction"];
+const SUBGRAPH_KEYWORD: &str = "subgraph";
+const SUBGRAPH_END: &str = "end";
 const OPEN_LINK_MIN: usize = 3;
 pub(super) const QUOTE: char = '"';
 
@@ -117,6 +124,17 @@ fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
 fn parse_edge(text: &str) -> Result<(bool, Option<String>, &str), MermaidError> {
     let text = text.trim_start();
     let (token, rest) = split_while(text, |character| EDGE_CHARS.contains(&character));
+    if token == TEXT_EDGE_OPEN {
+        let (caption, closer) = TEXT_EDGE_CLOSERS
+            .iter()
+            .filter_map(|closer| rest.find(closer).map(|at| (at, closer)))
+            .min_by_key(|(at, _)| *at)
+            .map(|(at, _)| rest.split_at(at))
+            .ok_or(MermaidError::Unsupported)?;
+        let label = caption.trim().trim_matches(QUOTE).trim();
+        let (arrow, _, after) = parse_edge(closer)?;
+        return Ok((arrow, Some(label.to_owned()).filter(|label| !label.is_empty()), after));
+    }
     let arrow = token.ends_with('>');
     if token.len() < 2 || !(arrow || token.len() >= OPEN_LINK_MIN) {
         return Err(MermaidError::Unsupported);
@@ -185,18 +203,44 @@ impl Flowchart {
         self.nodes.is_empty()
     }
 
+    fn node_group<'a>(&mut self, text: &'a str) -> Result<(Vec<usize>, &'a str), MermaidError> {
+        let mut members = Vec::new();
+        let mut rest = text;
+        loop {
+            let (node, after) = parse_node(rest)?;
+            members.push(self.node_index(node)?);
+            match after.trim_start().strip_prefix(GROUP_SEPARATOR) {
+                Some(next) => rest = next,
+                None => return Ok((members, after)),
+            }
+        }
+    }
+
     fn statement(&mut self, text: &str) -> Result<(), MermaidError> {
-        let (node, mut rest) = parse_node(text)?;
-        let mut previous = self.node_index(node)?;
+        let (mut previous, mut rest) = self.node_group(text)?;
         while !rest.trim().is_empty() {
             let (arrow, label, after_edge) = parse_edge(rest)?;
-            let (node, after_node) = parse_node(after_edge)?;
-            let next = self.node_index(node)?;
-            self.connect(previous, next, label, arrow)?;
+            let (next, after_group) = self.node_group(after_edge)?;
+            for from in &previous {
+                for to in &next {
+                    self.connect(*from, *to, label.clone(), arrow)?;
+                }
+            }
             previous = next;
-            rest = after_node;
+            rest = after_group;
         }
         Ok(())
+    }
+
+    fn is_structural(statement: &str) -> bool {
+        let (word, rest) = split_while(statement, is_id_char);
+        let spaced = rest.starts_with(char::is_whitespace);
+        let continues_edge = rest.trim_start().starts_with(|character| {
+            EDGE_CHARS.contains(&character) || character == GROUP_SEPARATOR
+        });
+        statement == SUBGRAPH_END
+            || (word == SUBGRAPH_KEYWORD && spaced)
+            || (IGNORED_KEYWORDS.contains(&word) && spaced && !continues_edge)
     }
 
     pub fn parse(source: &str) -> Result<Self, MermaidError> {
@@ -218,7 +262,7 @@ impl Flowchart {
         }
         let mut chart = Self { direction, nodes: Vec::new(), edges: Vec::new() };
         for statement in lines.flat_map(|line| line.split(';')).map(str::trim) {
-            if !statement.is_empty() {
+            if !statement.is_empty() && !Self::is_structural(statement) {
                 chart.statement(statement)?;
             }
         }

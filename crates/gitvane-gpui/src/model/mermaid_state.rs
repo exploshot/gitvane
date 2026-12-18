@@ -10,6 +10,10 @@ const STATE_KEYWORD: &str = "state";
 const ALIAS_KEYWORD: &str = "as";
 const TRANSITION: &str = "-->";
 const LABEL_SEPARATOR: char = ':';
+const NOTE_KEYWORD: &str = "note";
+const NOTE_END: &str = "end note";
+const COMPOSITE_OPEN: char = '{';
+const COMPOSITE_CLOSE: &str = "}";
 const TERMINAL: &str = "[*]";
 const START_ID: &str = "[*]start";
 const END_ID: &str = "[*]end";
@@ -57,12 +61,20 @@ fn alias_declaration(chart: &mut Flowchart, rest: &str) -> Result<(), MermaidErr
     describe(chart, id.trim(), text)
 }
 
+fn is_endpoint(token: &str) -> bool {
+    let token = token.trim();
+    token == TERMINAL || (!token.is_empty() && token.chars().all(is_id_char))
+}
+
 fn transition(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
     let (source, rest) = line.split_once(TRANSITION).ok_or(MermaidError::Unsupported)?;
     let (target, label) = match rest.split_once(LABEL_SEPARATOR) {
         Some((target, text)) => (target, Some(text.trim().to_owned()).filter(|t| !t.is_empty())),
         None => (rest, None),
     };
+    if !is_endpoint(source) || !is_endpoint(target) {
+        return Err(MermaidError::Malformed);
+    }
     let from = endpoint(chart, source, Side::Source)?;
     let to = endpoint(chart, target, Side::Target)?;
     chart.connect(from, to, label, true)
@@ -77,6 +89,9 @@ fn statement(
     let spaced = rest.starts_with(char::is_whitespace);
     if word == DIRECTION_KEYWORD && spaced {
         *direction = Direction::parse(rest.trim()).ok_or(MermaidError::Unsupported)?;
+        return Ok(());
+    }
+    if word == STATE_KEYWORD && spaced && line.ends_with(COMPOSITE_OPEN) {
         return Ok(());
     }
     if word == STATE_KEYWORD && spaced {
@@ -101,7 +116,20 @@ pub fn parse_state_diagram(source: &str) -> Result<Flowchart, MermaidError> {
     }
     let mut direction = Direction::TopDown;
     let mut chart = Flowchart::empty(direction);
+    let mut in_note = false;
     for line in lines {
+        if in_note {
+            in_note = line != NOTE_END;
+            continue;
+        }
+        let (word, rest) = split_while(line, is_id_char);
+        if word == NOTE_KEYWORD && rest.starts_with(char::is_whitespace) {
+            in_note = !line.contains(LABEL_SEPARATOR);
+            continue;
+        }
+        if line == COMPOSITE_CLOSE {
+            continue;
+        }
         statement(&mut chart, &mut direction, line)?;
     }
     if chart.is_empty() {

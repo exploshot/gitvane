@@ -4009,13 +4009,26 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn dependency_sync_corpus(&self) -> RuntimeFuture<AdvisoryCorpusSyncOutcome> {
+    pub fn dependency_sync_corpus(
+        &self,
+        enable_lookups: bool,
+    ) -> RuntimeFuture<AdvisoryCorpusSyncOutcome> {
         let source = self.dependencies.clone();
         run_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let store = Arc::clone(&source.store);
             let settings = run_blocking(DEPENDENCY_SYNC_OPERATION, move || {
+                if enable_lookups {
+                    workspace_runtime::operational_settings::update_app_settings(
+                        &store,
+                        |settings| {
+                            settings.dependency_insights.network_mode =
+                                shared_types::DependencyNetworkMode::Online;
+                            Ok(())
+                        },
+                    )?;
+                }
                 let settings = configured_settings(&store)?;
                 require_online(&settings)?;
                 Ok(settings)

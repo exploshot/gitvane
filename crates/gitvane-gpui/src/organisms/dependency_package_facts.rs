@@ -14,7 +14,7 @@ use crate::molecules::{dependency_policy_card, segmented_control, severity_badge
 use crate::theme;
 use gpui_base::v_flex;
 
-fn section(title: &'static str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
+fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
     let palette = theme::palette();
     let fallback =
         empty.filter(|_| body.is_empty()).map(|text| muted_text(text).into_any_element());
@@ -28,7 +28,7 @@ fn section(title: &'static str, body: Vec<AnyElement>, empty: Option<&'static st
         .child(v_flex().gap_1().children(body).children(fallback))
 }
 
-fn listed_section(title: &'static str, body: Vec<AnyElement>) -> Option<Div> {
+fn listed_section(title: &str, body: Vec<AnyElement>) -> Option<Div> {
     (!body.is_empty()).then(|| section(title, body, None))
 }
 
@@ -164,7 +164,7 @@ pub fn dependency_package_facts(
             facts.timeline.iter().map(timeline_entry).collect(),
         ))
         .children(listed_section(
-            copy::DEPENDENCY_ADVISORIES_TITLE,
+            &copy::dependency_advisories_heading(facts.advisories.len()),
             facts.advisories.iter().map(advisory_card).collect(),
         ))
         .children(listed_section(

@@ -10,15 +10,20 @@ use crate::atoms::{
     action_click, button, chevron_action, icon_button, icon_sized, input_field, muted_text, press,
     press_if, section_title, toggle,
 };
+use shared_types::COOLDOWN_MAX_DAYS;
+
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_COMPARE_SWITCH_ID, DEPENDENCIES_CONFIG_OPEN_ID, DEPENDENCIES_GROUP_SWITCH_ID,
+    DEPENDENCIES_COMPARE_SWITCH_ID, DEPENDENCIES_CONFIG_OPEN_ID, DEPENDENCIES_COOLDOWN_BYPASS_ID,
+    DEPENDENCIES_COOLDOWN_CARGO_ID, DEPENDENCIES_COOLDOWN_HOLD_ID, DEPENDENCIES_COOLDOWN_NPM_ID,
+    DEPENDENCIES_COOLDOWN_OVERRIDES_ID, DEPENDENCIES_GROUP_SWITCH_ID,
     DEPENDENCIES_REF_BASE_SELECTOR, DEPENDENCIES_REF_HEAD_SELECTOR, DEPENDENCIES_REF_SWAP_ID,
     DEPENDENCIES_REFRESH_ADVISORIES_ID, DEPENDENCIES_SCAN_MANIFESTS_ID,
-    DEPENDENCIES_SIDEBAR_SELECTOR, choice_id,
+    DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID, choice_id,
 };
 use crate::model::{
-    DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyRefsView, RefSide,
+    CooldownField, DependencyAction, DependencyInventoryBody, DependencyInventoryView,
+    DependencyRefsView, RefSide,
 };
 use crate::molecules::{
     DropdownAlign, SwitcherPanel, dependency_facet_row, dependency_policy_row, labelled_row,
@@ -81,6 +86,29 @@ fn manifests_status(view: &DependencyInventoryView) -> AnyElement {
     } else {
         muted_text(copy::dependency_data_manifests(view.manifests)).into_any_element()
     }
+}
+
+fn advisories_status(
+    view: &DependencyInventoryView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Option<AnyElement> {
+    if view.syncing || view.online {
+        return view.advisories_status.clone().map(|status| muted_text(status).into_any_element());
+    }
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(muted_text(copy::DEPENDENCY_DATA_LOOKUPS_OFF))
+            .child(button(
+                ButtonKind::Ghost,
+                DEPENDENCIES_TURN_ON_LOOKUPS_ID,
+                copy::DEPENDENCY_DATA_TURN_ON,
+                press(action_click(on_action, DependencyAction::EnableLookups)),
+            ))
+            .into_any_element(),
+    )
 }
 
 fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -244,12 +272,8 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                 copy::DEPENDENCY_DATA_ADVISORIES,
                 DEPENDENCIES_REFRESH_ADVISORIES_ID,
                 copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
-                props
-                    .view
-                    .advisories_status
-                    .clone()
-                    .map(|status| muted_text(status).into_any_element()),
-                props.view.online,
+                advisories_status(props.view, on_action),
+                props.view.online && !props.view.syncing,
                 DependencyAction::SyncCorpus,
                 on_action,
             ),
@@ -257,43 +281,124 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
     )
 }
 
-fn cooldown_section(view: &DependencyInventoryView) -> Div {
-    let cooldown = &view.cooldown;
-    let overrides = [
-        (copy::DEPENDENCY_COOLDOWN_CARGO, cooldown.crates_io_days),
-        (copy::DEPENDENCY_COOLDOWN_NPM, cooldown.npm_days),
-    ]
-    .into_iter()
-    .filter_map(|(label, days)| Some(labelled_row(label, cooldown_value(days?))));
-    let bypass = if cooldown.security_bypass {
-        copy::DEPENDENCY_COOLDOWN_YES
-    } else {
-        copy::DEPENDENCY_COOLDOWN_NO
+fn cooldown_stepper(
+    base: &'static str,
+    label: &'static str,
+    days: Option<u32>,
+    inherited: u32,
+    field: CooldownField,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    let effective = match days {
+        Some(days) => days,
+        None => inherited,
     };
-    section(
-        copy::DEPENDENCY_SECTION_COOLDOWN,
-        std::iter::once(labelled_row(
-            copy::DEPENDENCY_COOLDOWN_HOLD,
-            cooldown_value(cooldown.global_days),
-        ))
-        .chain(overrides)
-        .chain(std::iter::once(labelled_row(copy::DEPENDENCY_COOLDOWN_BYPASS, muted_text(bypass)))),
+    let step = |index: usize, glyph: IconName, tooltip: &'static str, delta: i32, enabled: bool| {
+        icon_button(
+            choice_id(base, index),
+            glyph,
+            tooltip,
+            IconButtonKind::Compact,
+            press_if(
+                enabled,
+                action_click(on_action, DependencyAction::StepCooldown(field, delta)),
+            ),
+        )
+    };
+    let value = days.map_or_else(
+        || copy::DEPENDENCY_COOLDOWN_INHERIT.to_owned(),
+        copy::dependency_cooldown_days,
+    );
+    labelled_row(
+        label,
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(step(0, IconName::Minus, copy::DEPENDENCY_COOLDOWN_DECREASE, -1, effective > 0))
+            .child(muted_text(value))
+            .child(step(
+                1,
+                IconName::Plus,
+                copy::DEPENDENCY_COOLDOWN_INCREASE,
+                1,
+                effective < COOLDOWN_MAX_DAYS,
+            )),
     )
 }
 
-fn cooldown_value(days: u32) -> Div {
-    div().child(muted_text(copy::dependency_cooldown_days(days)))
+fn overrides_rows(
+    view: &DependencyInventoryView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Vec<AnyElement> {
+    let cooldown = &view.cooldown;
+    let glyph = if view.overrides_open { IconName::ChevronDown } else { IconName::ChevronRight };
+    let disclosure = chevron_action(
+        DEPENDENCIES_COOLDOWN_OVERRIDES_ID,
+        copy::DEPENDENCY_COOLDOWN_OVERRIDES,
+        (glyph, IconSize::Chip, true),
+        press(action_click(on_action, DependencyAction::ToggleCooldownOverrides)),
+    );
+    let open = [
+        cooldown_stepper(
+            DEPENDENCIES_COOLDOWN_CARGO_ID,
+            copy::DEPENDENCY_COOLDOWN_CARGO,
+            cooldown.crates_io_days,
+            cooldown.global_days,
+            CooldownField::Cargo,
+            on_action,
+        ),
+        cooldown_stepper(
+            DEPENDENCIES_COOLDOWN_NPM_ID,
+            copy::DEPENDENCY_COOLDOWN_NPM,
+            cooldown.npm_days,
+            cooldown.global_days,
+            CooldownField::Npm,
+            on_action,
+        ),
+        switch(
+            DEPENDENCIES_COOLDOWN_BYPASS_ID,
+            copy::DEPENDENCY_COOLDOWN_BYPASS,
+            cooldown.security_bypass,
+            DependencyAction::ToggleSecurityBypass,
+            on_action,
+        ),
+    ];
+    std::iter::once(disclosure.into_any_element())
+        .chain(
+            view.overrides_open
+                .then_some(open)
+                .into_iter()
+                .flatten()
+                .map(IntoElement::into_any_element),
+        )
+        .collect()
 }
 
-fn config_section(available: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
+fn cooldown_section(
+    view: &DependencyInventoryView,
+    config_available: bool,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    let hold = cooldown_stepper(
+        DEPENDENCIES_COOLDOWN_HOLD_ID,
+        copy::DEPENDENCY_COOLDOWN_HOLD,
+        Some(view.cooldown.global_days),
+        view.cooldown.global_days,
+        CooldownField::Hold,
+        on_action,
+    );
+    let config = button(
+        ButtonKind::Ghost,
+        DEPENDENCIES_CONFIG_OPEN_ID,
+        copy::DEPENDENCY_CONFIG_OPEN,
+        press_if(config_available, action_click(on_action, DependencyAction::OpenConfig)),
+    );
     section(
-        copy::DEPENDENCY_SECTION_CONFIG,
-        [div().child(button(
-            ButtonKind::Secondary,
-            DEPENDENCIES_CONFIG_OPEN_ID,
-            copy::DEPENDENCY_CONFIG_OPEN,
-            press_if(available, action_click(on_action, DependencyAction::OpenConfig)),
-        ))],
+        copy::DEPENDENCY_SECTION_COOLDOWN,
+        std::iter::once(hold.into_any_element())
+            .chain(overrides_rows(view, on_action))
+            .chain(std::iter::once(div().child(config).into_any_element())),
     )
 }
 
@@ -320,7 +425,6 @@ pub fn dependency_sidebar(
         )
         .children(facets_sections(props.view, on_action))
         .child(policies_section(props.view, on_action))
-        .child(cooldown_section(props.view))
+        .child(cooldown_section(props.view, props.config_available, on_action))
         .child(data_section(&props, on_action))
-        .child(config_section(props.config_available, on_action))
 }

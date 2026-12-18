@@ -12,7 +12,7 @@ use super::dependency_facets::{
     DELTA_FACET_GROUPS, FacetGroupView, FacetSelection, FacetSubject, FacetValue, PackageId,
     RelationFacet, StatusFacet,
 };
-use super::dependency_insights::{DependencyInventoryBody, ecosystem_tag};
+use super::dependency_insights::{DependencyInventoryBody, ecosystem_tag, ecosystem_tone};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -140,6 +140,7 @@ pub struct DependencyDeltaRowView {
     pub key: PackageId,
     pub name: String,
     pub ecosystem: &'static str,
+    pub ecosystem_tone: BadgeTone,
     pub manifest: String,
     pub kind: DeltaKind,
     pub from: Option<String>,
@@ -292,6 +293,7 @@ pub fn delta_body(
             key: PackageId::of(&entry.delta.identity),
             name: entry.delta.identity.name.clone(),
             ecosystem: ecosystem_tag(entry.delta.identity.ecosystem),
+            ecosystem_tone: ecosystem_tone(entry.delta.identity.ecosystem),
             manifest: entry.delta.identity.manifest_path.clone(),
             kind: entry.kind,
             from: entry.delta.from.clone(),

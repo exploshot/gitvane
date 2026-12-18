@@ -50,8 +50,6 @@ pub const DEPENDENCY_COOLDOWN_HOLD: &str = "Hold new releases";
 pub const DEPENDENCY_COOLDOWN_CARGO: &str = "Cargo";
 pub const DEPENDENCY_COOLDOWN_NPM: &str = "npm";
 pub const DEPENDENCY_COOLDOWN_BYPASS: &str = "Security fixes bypass";
-pub const DEPENDENCY_COOLDOWN_YES: &str = "yes";
-pub const DEPENDENCY_COOLDOWN_NO: &str = "no";
 pub fn dependency_cooldown_days(days: u32) -> String {
     format!("{days} d")
 }
@@ -160,7 +158,6 @@ pub const JOB_PREVIEWING_DEPENDENCY_CONFIG: &str = "Preparing project config pre
 pub const JOB_WRITING_DEPENDENCY_CONFIG: &str = "Writing project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_FAILED: &str = "Project config preview could not be built";
 pub const DEPENDENCY_CONFIG_WRITE_FAILED: &str = "Project config could not be written";
-pub const DEPENDENCY_SECTION_CONFIG: &str = "Project config";
 pub const DEPENDENCY_CONFIG_OPEN: &str = "Write to project config…";
 pub const DEPENDENCY_CONFIG_TITLE: &str = "Write to project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_PILL: &str = "preview - nothing is written until you confirm";
@@ -236,7 +233,7 @@ pub const DEPENDENCY_CELL_EMPTY: &str = "\u{2013}";
 pub const DEPENDENCY_ROW_MENU_LABEL: &str = "Package actions";
 pub const DEPENDENCY_ROW_MENU_OPEN: &str = "Open in sidebar";
 pub const DEPENDENCY_ROW_MENU_COPY_URL: &str = "Copy package URL";
-pub const DEPENDENCY_KEYBOARD_HINT: &str = "Up and Down move the selection, Enter opens details";
+pub const DEPENDENCY_KEYBOARD_HINT: &str = "\u{2191} \u{2193} move selection";
 
 pub const DEPENDENCY_SEVERITY_LOW: &str = "Low";
 pub const DEPENDENCY_SEVERITY_MEDIUM: &str = "Medium";
@@ -303,3 +300,13 @@ pub fn dependency_notice_line(notice: &shared_types::DependencyNotice) -> String
         }
     }
 }
+pub const DEPENDENCY_SUMMARY_INTRODUCED: &str = "advisories introduced";
+pub const DEPENDENCY_SUMMARY_FIXED: &str = "advisories fixed";
+pub const DEPENDENCY_DATA_SYNCING: &str = "Syncing";
+pub const DEPENDENCY_FACET_SYNCING: &str = "Syncing";
+pub const DEPENDENCY_DATA_LOOKUPS_OFF: &str = "Lookups off";
+pub const DEPENDENCY_DATA_TURN_ON: &str = "Turn on";
+pub const DEPENDENCY_COOLDOWN_OVERRIDES: &str = "Overrides and security";
+pub const DEPENDENCY_COOLDOWN_INHERIT: &str = "default";
+pub const DEPENDENCY_COOLDOWN_DECREASE: &str = "Fewer days";
+pub const DEPENDENCY_COOLDOWN_INCREASE: &str = "More days";

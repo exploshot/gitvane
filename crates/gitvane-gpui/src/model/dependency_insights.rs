@@ -17,8 +17,8 @@ use shared_errors::{Error, Result};
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
-    AdvisoryVersionRange, DependencyComparison, DependencyCooldown, DependencyIdentity,
-    DependencyInsight, DependencyInsightFailureReason, DependencyInsightStatus,
+    AdvisoryVersionRange, COOLDOWN_MAX_DAYS, DependencyComparison, DependencyCooldown,
+    DependencyIdentity, DependencyInsight, DependencyInsightFailureReason, DependencyInsightStatus,
     DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyNotice,
     DependencyOrigin, DependencyOriginOutcome, DependencyPolicy, DependencyPolicyDraft,
     DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyUnavailable,
@@ -85,6 +85,10 @@ pub enum DependencyAction {
     ToggleSidebar,
     ToggleGroupByRisk,
     ScanManifests,
+    EnableLookups,
+    StepCooldown(CooldownField, i32),
+    ToggleSecurityBypass,
+    ToggleCooldownOverrides,
     SelectRow(PackageId),
     OpenOrigin,
     OpenConfig,
@@ -106,6 +110,13 @@ pub enum DependencyAction {
     SavePolicy,
     ExtendPolicy(usize),
     RemovePolicy(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CooldownField {
+    Hold,
+    Cargo,
+    Npm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1192,9 +1203,13 @@ impl InventoryData {
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
         view.cooldown = state.cooldown;
+        view.overrides_open = state.overrides_open;
+        view.syncing = state.syncing;
         view.manifests = self.manifests.len();
         view.online = self.online_scan_available;
-        view.advisories_status = if self.advisories_offline {
+        view.advisories_status = if state.syncing {
+            Some(copy::DEPENDENCY_DATA_SYNCING.to_owned())
+        } else if self.advisories_offline {
             Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
         } else if self.releases_offline {
             Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
@@ -1302,6 +1317,9 @@ struct InventoryState {
     facets: Vec<FacetValue>,
     policies: Vec<DependencyPolicy>,
     cooldown: DependencyCooldown,
+    overrides_open: bool,
+    syncing: bool,
+    cooldown_saving: bool,
     today: i64,
     query: String,
     compare: bool,
@@ -1437,6 +1455,8 @@ pub struct DependencyInventoryView {
     pub facets: Vec<FacetGroupView>,
     pub policies: Vec<DependencyPolicyView>,
     pub cooldown: DependencyCooldown,
+    pub overrides_open: bool,
+    pub syncing: bool,
     pub filtered: bool,
     pub summary: Option<DependencyCompareSummary>,
     pub sort: DependencySort,
@@ -1586,7 +1606,7 @@ fn limit_omission(limit: DependencyReadLimit) -> &'static str {
     }
 }
 
-fn risk_label(group: RiskGroup, offline: bool) -> &'static str {
+fn risk_label(group: RiskGroup, offline: bool, syncing: bool) -> &'static str {
     match group {
         RiskGroup::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
         RiskGroup::MajorBehind => copy::DEPENDENCY_GROUP_MAJOR,
@@ -1595,6 +1615,7 @@ fn risk_label(group: RiskGroup, offline: bool) -> &'static str {
         RiskGroup::DeferredOrSkipped => copy::DEPENDENCY_GROUP_DEFERRED,
         RiskGroup::EvaluationFailed => copy::DEPENDENCY_STATUS_POLICY_FAILED,
         RiskGroup::UpToDate => copy::DEPENDENCY_GROUP_UP_TO_DATE,
+        RiskGroup::Unassessed if syncing => copy::DEPENDENCY_FACET_SYNCING,
         RiskGroup::Unassessed if offline => copy::DEPENDENCY_FACET_UNASSESSED_OFFLINE,
         RiskGroup::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
     }
@@ -1753,6 +1774,52 @@ impl DependencyInsightsModel {
 
     pub fn grouping_by_risk(&self) -> bool {
         !self.inventory.flat
+    }
+
+    pub fn toggle_cooldown_overrides(&mut self) {
+        self.inventory.overrides_open = !self.inventory.overrides_open;
+    }
+
+    pub fn set_syncing(&mut self, syncing: bool) {
+        self.inventory.syncing = syncing;
+    }
+
+    pub fn stepped_cooldown(&self, field: CooldownField, delta: i32) -> DependencyCooldown {
+        let current = self.inventory.cooldown;
+        let step = |days: u32| days.saturating_add_signed(delta).min(COOLDOWN_MAX_DAYS);
+        let inherited = |own: Option<u32>| match own {
+            Some(days) => step(days),
+            None => step(current.global_days),
+        };
+        match field {
+            CooldownField::Hold => {
+                DependencyCooldown { global_days: step(current.global_days), ..current }
+            }
+            CooldownField::Cargo => DependencyCooldown {
+                crates_io_days: Some(inherited(current.crates_io_days)),
+                ..current
+            },
+            CooldownField::Npm => {
+                DependencyCooldown { npm_days: Some(inherited(current.npm_days)), ..current }
+            }
+        }
+    }
+
+    pub fn syncing(&self) -> bool {
+        self.inventory.syncing
+    }
+
+    pub fn cooldown_saving(&self) -> bool {
+        self.inventory.cooldown_saving
+    }
+
+    pub fn set_cooldown_saving(&mut self, saving: bool) {
+        self.inventory.cooldown_saving = saving;
+    }
+
+    pub fn toggled_bypass(&self) -> DependencyCooldown {
+        let current = self.inventory.cooldown;
+        DependencyCooldown { security_bypass: !current.security_bypass, ..current }
     }
 
     pub fn toggle_group_by_risk(&mut self) {
@@ -2179,13 +2246,26 @@ impl DependencyInsightsModel {
             })
         })
         .collect();
-        let why = match &node.relation {
+        let mut why: Vec<String> = match &node.relation {
             DependencyRelation::Direct => vec![copy::dependency_why_direct(&node.manifest)],
             DependencyRelation::Transitive { parents, .. } => parents
                 .iter()
                 .map(|parent| copy::dependency_why_transitive(&parent.name, &node.manifest))
                 .collect(),
         };
+        let dependents = self
+            .inventory
+            .data()?
+            .nodes
+            .iter()
+            .filter(|other| {
+                matches!(&other.relation, DependencyRelation::Transitive { parents, .. }
+                    if parents.contains(&node.identity))
+            })
+            .count();
+        if dependents > 0 {
+            why.push(copy::dependency_used_by(dependents));
+        }
         let cards = state
             .policies
             .iter()
@@ -2403,6 +2483,7 @@ impl DependencyInsightsModel {
                                     label: risk_label(
                                         group,
                                         data.advisories_offline && data.releases_offline,
+                                        state.syncing,
                                     ),
                                     count,
                                     collapsed,

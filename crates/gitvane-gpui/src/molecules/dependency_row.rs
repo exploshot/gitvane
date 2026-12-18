@@ -366,7 +366,11 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
         DependencyColumn::Package => {
             frame.child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
         }
-        DependencyColumn::Ecosystem => frame.child(meta_text(row.ecosystem)),
+        DependencyColumn::Ecosystem => frame.child(div().flex().child(outline_chip(
+            row.ecosystem,
+            row.ecosystem_tone,
+            ChipSize::Compact,
+        ))),
         DependencyColumn::Manifest => {
             frame.child(meta_text(SharedString::from(row.manifest.clone())))
         }

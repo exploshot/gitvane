@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, div};
+use gpui::{Div, FontWeight, div, px, rgb};
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, badge, button, press};
+use crate::atoms::{ActionHandler, ButtonKind, action_click, button, press};
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_CHIPS_SELECTOR, DEPENDENCIES_CLEAR_ID, DEPENDENCIES_DELTA_SUMMARY_SELECTOR,
@@ -9,22 +9,35 @@ use crate::element_ids::{
 use crate::model::{
     CHIP_FACETS, DependencyAction, DependencyCompareSummary, DependencyInventoryView,
 };
-use crate::molecules::{advisory_chips, dependency_facet_chip};
+use crate::molecules::dependency_facet_chip;
+use crate::theme;
 
 fn summary_row(summary: &DependencyCompareSummary) -> Div {
+    let palette = theme::palette();
     div()
         .debug_selector(|| DEPENDENCIES_DELTA_SUMMARY_SELECTOR.to_owned())
+        .ml_auto()
         .flex()
         .items_center()
-        .gap_2()
-        .children(summary.kinds.iter().map(|&(kind, count)| {
-            badge(copy::dependency_delta_count(kind.label(), count), kind.tone())
-        }))
-        .child(advisory_chips(count_label(summary.introduced), count_label(summary.fixed)))
-}
-
-fn count_label(count: usize) -> Vec<String> {
-    (count > 0).then(|| count.to_string()).into_iter().collect()
+        .gap_3()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(theme::TEXT_DETAIL_PX))
+        .text_color(rgb(palette.text_secondary))
+        .children(
+            summary
+                .kinds
+                .iter()
+                .map(|&(kind, count)| copy::dependency_delta_count(kind.label(), count)),
+        )
+        .children(
+            [
+                (summary.introduced, copy::DEPENDENCY_SUMMARY_INTRODUCED),
+                (summary.fixed, copy::DEPENDENCY_SUMMARY_FIXED),
+            ]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, label)| copy::dependency_delta_count(label, count)),
+        )
 }
 
 pub fn dependency_chips(

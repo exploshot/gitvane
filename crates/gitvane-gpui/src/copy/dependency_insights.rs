@@ -162,7 +162,13 @@ pub const DEPENDENCY_VERSION_WANTED: &str = "Wanted";
 pub const DEPENDENCY_VERSION_LATEST: &str = "Latest";
 pub const DEPENDENCY_VERSIONS_TITLE: &str = "Versions";
 pub const DEPENDENCY_TIMELINE_TITLE: &str = "Release timeline";
-pub const DEPENDENCY_ADVISORIES_TITLE: &str = "Advisories";
+pub fn dependency_advisories_heading(count: usize) -> String {
+    format!("Advisories {count} on current")
+}
+
+pub fn dependency_used_by(count: usize) -> String {
+    format!("Used by {count} package(s) in this workspace")
+}
 pub const DEPENDENCY_CHANGELOG_TITLE: &str = "Changelog";
 pub const DEPENDENCY_CHANGELOG_UNAVAILABLE: &str = "No changelog is available for this package";
 pub const DEPENDENCY_WHY_TITLE: &str = "Why it is here";

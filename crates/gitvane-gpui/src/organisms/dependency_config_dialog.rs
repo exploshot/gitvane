@@ -108,7 +108,7 @@ pub fn dependency_config_dialog(
                 .items_center()
                 .gap_2()
                 .child(div().child(copy::DEPENDENCY_CONFIG_TITLE))
-                .child(badge(copy::DEPENDENCY_CONFIG_PREVIEW_PILL, BadgeTone::Info)),
+                .child(badge(copy::DEPENDENCY_CONFIG_PREVIEW_PILL, BadgeTone::Warning)),
         )
         .child(tabs(dialog, on_action))
         .child(body(dialog))

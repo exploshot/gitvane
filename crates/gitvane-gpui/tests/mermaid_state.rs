@@ -56,7 +56,7 @@ fn sequence_frames_and_activations_draw_bars_and_borders() {
     let layout = sequence(source);
     assert_eq!(layout.as_ref().map(|layout| layout.nodes.len()), Ok(5));
     let plain = sequence("sequenceDiagram\n A->>B: hi\n B-->>A: ok");
-    let drawn = |layout: Result<DiagramLayout, MermaidError>| layout.map(|l| l.strokes.len());
+    let drawn = |layout: Result<DiagramLayout, MermaidError>| layout.map(|l| l.strokes.len()).ok();
     assert!(drawn(layout) > drawn(plain));
     let alt = sequence("sequenceDiagram\n alt a\n A->>B: m\n else b\n B->>A: n\n end");
     assert_eq!(alt.map(|layout| layout.labels.len()), Ok(4));

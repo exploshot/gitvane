@@ -50,7 +50,7 @@ fn duration(token: &str) -> Result<Option<i64>, MermaidError> {
     let count = digits.parse::<i64>().map_err(|_| MermaidError::Malformed)?;
     match unit {
         DAY_UNIT => Ok(Some(count)),
-        WEEK_UNIT => Ok(Some(count * DAYS_PER_WEEK)),
+        WEEK_UNIT => count.checked_mul(DAYS_PER_WEEK).map(Some).ok_or(MermaidError::TooLarge),
         _ => Err(MermaidError::Unsupported),
     }
 }
@@ -87,12 +87,13 @@ impl Chart {
         };
         let start = self.start_of(start)?;
         let end = match duration(end)? {
-            Some(days) => start + days,
+            Some(days) => start.checked_add(days).ok_or(MermaidError::TooLarge)?,
             None => date(end)?,
         };
         if end < start {
             return Err(MermaidError::Malformed);
         }
+        end.checked_sub(start).ok_or(MermaidError::TooLarge)?;
         if let Some(id) = id {
             if id.is_empty() || self.ids.iter().any(|(known, _)| known == id) {
                 return Err(MermaidError::Malformed);
@@ -133,7 +134,8 @@ pub fn gantt_layout(source: &str) -> Result<DiagramLayout, MermaidError> {
     });
     let first = spans.clone().map(|(start, _)| start).min().ok_or(MermaidError::Malformed)?;
     let last = spans.map(|(_, end)| end).max().ok_or(MermaidError::Malformed)?;
-    let scale = theme::GANTT_DAY_PX.min(theme::GANTT_MAX_WIDTH_PX / (last - first).max(1) as f32);
+    let span = last.checked_sub(first).ok_or(MermaidError::TooLarge)?;
+    let scale = theme::GANTT_DAY_PX.min(theme::GANTT_MAX_WIDTH_PX / span.max(1) as f32);
     let margin = theme::DIAGRAM_MARGIN_PX;
     let height = theme::DIAGRAM_NODE_HEIGHT_PX;
     let pitch = height + theme::DIAGRAM_NODE_GAP_PX / 2.0;

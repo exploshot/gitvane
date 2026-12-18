@@ -20,6 +20,7 @@ const RELATION_CHARS: [char; 7] = ['<', '|', '*', 'o', '-', '.', '>'];
 const TAIL_HEADS: [char; 3] = ['<', '*', 'o'];
 const TIP_HEADS: [char; 3] = ['>', '*', 'o'];
 const DASH: char = '.';
+const CIRCLE_HEAD: char = 'o';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Class {
@@ -93,7 +94,11 @@ impl Chart {
 
     fn relation(&mut self, from_name: &str, rest: &str) -> Result<(), MermaidError> {
         let (from_cardinality, rest) = cardinality(rest)?;
-        let (token, rest) = split_while(rest, |character| RELATION_CHARS.contains(&character));
+        let (token, after) = split_while(rest, |character| RELATION_CHARS.contains(&character));
+        let (token, rest) = match token.strip_suffix(CIRCLE_HEAD) {
+            Some(shorter) if after.starts_with(is_id_char) => rest.split_at(shorter.len()),
+            _ => (token, after),
+        };
         if !RELATIONS.contains(&token) {
             return Err(MermaidError::Unsupported);
         }

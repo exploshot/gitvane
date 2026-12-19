@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -22,49 +23,147 @@ def consolidated(modules):
             f'{lines}test result: ok. {sum(modules.values())} passed; 0 failed\n')
 
 
+def binary(name, source='tests/{name}.rs', directory='/work/crates/store'):
+    return {'executable': f'/work/target/debug/deps/{name}-0123abcd',
+            'source': source.format(name=name), 'directory': directory}
+
+
+def artifact(package_id, name, kind, features_test=True, executable='/t/deps/x-1'):
+    return json.dumps({'reason': 'compiler-artifact', 'package_id': package_id,
+                       'manifest_path': '/work/crates/store/Cargo.toml',
+                       'target': {'name': name, 'kind': kind, 'src_path': f'/work/{name}.rs'},
+                       'profile': {'test': features_test}, 'executable': executable}) + '\n'
+
+
+class BuildTests(unittest.TestCase):
+    def build(self, lines, packages=('store', 'providers'), status=0):
+        child = mock.Mock(stdout=iter(lines))
+        child.wait.return_value = status
+        child.returncode = status
+        with tempfile.TemporaryDirectory() as target, \
+                mock.patch.dict(package_test.os.environ,
+                                {package_test.TARGET_DIRECTORY_VARIABLE: target}), \
+                mock.patch.object(package_test.subprocess, 'Popen', return_value=child) as popen, \
+                mock.patch.object(package_test.subprocess, 'call', return_value=0) as call, \
+                mock.patch.object(package_test.sys.stdout, 'write'):
+            code = package_test.build(list(packages))
+            recorded = package_test.recorded_binaries() if not status else None
+        return code, popen.call_args.args[0], call, recorded
+
+    def test_one_cargo_build_covers_every_package_then_the_helper(self):
+        code, command, call, _ = self.build([], ['store', 'providers', 'store'])
+        self.assertEqual(code, 0)
+        selected = [command[index + 1] for index, value in enumerate(command) if value == '-p']
+        self.assertEqual(selected, ['store', 'providers'])
+        for flag in ('--no-run', '--tests', package_test.MESSAGE_FORMAT):
+            self.assertIn(flag, command)
+        self.assertEqual(call.call_count, 1)
+        self.assertIn(package_test.cargo_snapshot.STRUCTURAL_HELPER_BINARY, call.call_args.args[0])
+
+    def test_an_empty_package_set_is_refused(self):
+        with self.assertRaises(ValueError):
+            package_test.build([])
+
+    def test_required_features_are_built_once_with_the_set(self):
+        declared = {'a': ['soak'], 'b': []}
+        with mock.patch.object(package_test.cargo_test_targets, 'PACKAGES', {'store': ()}), \
+                mock.patch.object(package_test.cargo_test_targets, 'declared_test_targets',
+                                  return_value=declared):
+            _, command, _, _ = self.build([])
+        self.assertEqual(command[command.index('--features') + 1], 'store/soak')
+
+    def test_binaries_are_recorded_per_package_and_target(self):
+        lines = [artifact('path+file:///w/crates/store#0.1.0', 'store', ['lib']),
+                 artifact('path+file:///w/crates/providers#0.1.0', 'providers', ['lib']),
+                 artifact('path+file:///w/crates/store#0.1.0', 'a', ['test']),
+                 artifact('path+file:///w/crates/store#0.1.0', 'tool', ['bin']),
+                 artifact('path+file:///w/crates/store#0.1.0', 'a', ['test'], features_test=False),
+                 'not json\n']
+        _, _, _, recorded = self.build(lines)
+        self.assertEqual(sorted(recorded), ['providers/lib', 'store/a', 'store/lib'])
+
+    def test_package_ids_resolve_in_every_cargo_format(self):
+        for package_id in ('path+file:///w/crates/store#0.1.0', 'store 0.1.0 (path+file:///w)',
+                           'path+file:///w/crates/dir#store@0.1.0'):
+            self.assertEqual(package_test.package_name(package_id), 'store')
+
+    def test_two_binaries_for_one_target_are_refused(self):
+        line = artifact('path+file:///w/crates/store#0.1.0', 'a', ['test'])
+        with self.assertRaises(ValueError):
+            self.build([line, line])
+
+    def test_a_failing_compile_records_nothing_and_skips_the_helper(self):
+        code, _, call, _ = self.build([], status=3)
+        self.assertEqual(code, 3)
+        self.assertEqual(call.call_count, 0)
+
+
+class RecordFileTests(unittest.TestCase):
+    def test_a_missing_record_file_fails(self):
+        with tempfile.TemporaryDirectory() as target, \
+                mock.patch.dict(package_test.os.environ,
+                                {package_test.TARGET_DIRECTORY_VARIABLE: target}):
+            with self.assertRaises(ValueError):
+                package_test.run('store', ['a'])
+
+
 class PackageTestLaneTests(unittest.TestCase):
     def setUp(self):
-        patched = mock.patch.object(package_test, 'declared_targets',
-                                    return_value={'a': [], 'b': []})
+        self.binaries = {f'store/{name}': binary(name) for name in ('a', 'b', 'c')}
+        self.binaries['store/lib'] = binary('store', 'src/lib.rs')
+        self.binaries['store/store_integration'] = binary('store_integration')
+        self.binaries['providers/a'] = binary('a', directory='/work/crates/providers')
+        patched = mock.patch.object(package_test, 'recorded_binaries',
+                                    return_value=self.binaries)
         patched.start()
         self.addCleanup(patched.stop)
         self.sources = tempfile.TemporaryDirectory()
         self.addCleanup(self.sources.cleanup)
         self.set_source('use std::fmt;\n')
+        for name, value in (('PACKAGES', {'store': ('crates/store', 'crates/store', 'store_integration')}),):
+            patched = mock.patch.object(package_test.cargo_test_targets, name, value)
+            patched.start()
+            self.addCleanup(patched.stop)
+        patched = mock.patch.object(package_test.cargo_test_targets, 'module_exists')
+        patched.start()
+        self.addCleanup(patched.stop)
 
-    def test_build_compiles_every_package_in_one_invocation_then_the_helper(self):
-        packages = ['store', 'gitvane-gpui', 'shared-types']
-        with mock.patch.object(package_test.subprocess, 'call', return_value=0) as call:
-            code = package_test.build(packages)
-        self.assertEqual(code, 0)
-        commands = [entry.args[0] for entry in call.call_args_list]
-        self.assertEqual(len(commands), 2)
-        tests = commands[0]
-        self.assertEqual(tests[2:3], ['test'])
-        self.assertEqual([tests[index + 1] for index, value in enumerate(tests) if value == '-p'], packages)
-        self.assertIn('--no-run', tests)
-        self.assertIn('--tests', tests)
-        self.assertEqual(commands[-1][2:3], ['build'])
-        self.assertIn(package_test.cargo_snapshot.STRUCTURAL_HELPER_BINARY, commands[-1])
+    def test_a_target_without_a_recorded_binary_fails_without_calling_cargo(self):
+        with mock.patch.object(package_test.subprocess, 'Popen') as run:
+            with self.assertRaises(ValueError):
+                package_test.run('providers', ['missing'])
+        run.assert_not_called()
 
-    def test_run_selects_the_built_package_set_with_its_own_package_first(self):
-        configured = {package_test.PACKAGE_SET_VARIABLE: 'gitvane-gpui,store,providers'}
-        with mock.patch.dict(package_test.os.environ, configured):
-            command = package_test.test_command('store', ['lib', 'a'])
-        selected = [command[index + 1] for index, value in enumerate(command) if value == '-p']
-        self.assertEqual(selected, ['store', 'gitvane-gpui', 'providers'])
-        self.assertEqual(command[-3:], ['--lib', '--test', 'a'])
+    def test_each_target_runs_its_own_binary_from_its_package_directory(self):
+        status, run = self.run_package(['a', 'b'], section('a', 2))
+        self.assertEqual(run.call_args_list[0].args[0][0], self.binaries['store/a']['executable'])
+        self.assertEqual(run.call_args_list[0].kwargs['cwd'], '/work/crates/store')
+        environment = run.call_args_list[0].kwargs['env']
+        self.assertEqual(environment['CARGO_MANIFEST_DIR'], '/work/crates/store')
+        self.assertEqual(environment['CARGO_PKG_NAME'], 'store')
 
-    def test_run_selects_only_its_package_without_a_built_set(self):
-        with mock.patch.dict(package_test.os.environ, clear=True):
-            command = package_test.test_command('store', ['a'])
-        self.assertEqual([value for value in command if value == '-p'], ['-p'])
+    def test_another_package_binary_is_never_run(self):
+        _, run = self.run_package(['a'], section('a', 1))
+        executables = {call.args[0][0] for call in run.call_args_list}
+        self.assertEqual(executables, {self.binaries['store/a']['executable']})
 
-    def test_build_stops_at_the_first_failing_compile(self):
-        with mock.patch.object(package_test.subprocess, 'call', return_value=3) as call:
-            code = package_test.build(['store', 'agents'])
-        self.assertEqual(code, 3)
-        self.assertEqual(call.call_count, 1)
+    def test_lib_counts_do_not_cross_packages(self):
+        self.binaries['providers/lib'] = binary('providers', 'src/lib.rs')
+        empty_lib = ('     Running unittests src/lib.rs (target/debug/deps/store-0123abcd)\n'
+                     'test result: ok. 0 passed; 0 failed\n')
+        outputs = iter([empty_lib, section('a', 1)])
+        with mock.patch.object(package_test.subprocess, 'Popen',
+                               side_effect=lambda *a, **k: FakeChild(next(outputs))) as popen, \
+                mock.patch.object(package_test.sys.stdout, 'write'):
+            self.assertEqual(package_test.run('store', ['lib', 'a']), 0)
+            self.assertEqual(popen.call_args_list[0].args[0][0],
+                             self.binaries['store/lib']['executable'])
+
+    def test_a_module_target_runs_the_consolidated_binary_with_its_filters(self):
+        status, run = self.run_package(['m', 'n'], consolidated({'m': 2, 'n': 1}))
+        self.assertEqual(status, 0)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0][1:], ['m::', 'n::'])
 
     def set_source(self, text):
         path = Path(self.sources.name) / 'target.rs'
@@ -82,9 +181,10 @@ class PackageTestLaneTests(unittest.TestCase):
     def test_two_targets_run_in_one_invocation_and_pass(self):
         status, run = self.run_package(['a', 'b'], section('a', 2) + section('b', 1))
         self.assertEqual(status, 0)
-        self.assertEqual(run.call_count, 1)
-        command = run.call_args.args[0]
-        self.assertEqual(command[command.index('-p') + 1:], ['store', '--test', 'a', '--test', 'b'])
+        self.assertEqual(run.call_count, 2)
+        executables = [call.args[0][0] for call in run.call_args_list]
+        self.assertEqual(executables, [self.binaries['store/a']['executable'],
+                                       self.binaries['store/b']['executable']])
 
     def test_a_target_missing_from_the_output_fails(self):
         self.assertEqual(self.run_package(['a', 'b'], section('a', 2))[0], 1)
@@ -101,7 +201,7 @@ class PackageTestLaneTests(unittest.TestCase):
                'test result: ok. 0 passed; 0 failed\n')
         status, run = self.run_package(['lib', 'a'], lib + section('a', 1))
         self.assertEqual(status, 0)
-        self.assertEqual(run.call_args.args[0][-3:], ['--lib', '--test', 'a'])
+        self.assertEqual(run.call_args_list[0].args[0][0], self.binaries['store/lib']['executable'])
 
     def test_modules_of_one_binary_are_counted_per_prefix(self):
         status, run = self.run_package(['m', 'n'], consolidated({'m': 2, 'n': 1}))
@@ -129,10 +229,10 @@ class PackageTestLaneTests(unittest.TestCase):
 
     def test_the_bootstrap_target_runs_on_one_thread_and_others_do_not(self):
         output = section('ssh_bootstrap', 1) + section('a', 1)
-        declared = {'ssh_bootstrap': [], 'a': []}
+        self.binaries.update({'providers-remote/ssh_bootstrap': binary('ssh_bootstrap'),
+                              'providers-remote/a': binary('a')})
         with mock.patch.object(package_test.subprocess, 'Popen',
                                side_effect=lambda *a, **k: FakeChild(output)) as run, \
-                mock.patch.object(package_test, 'declared_targets', return_value=declared), \
                 mock.patch.object(package_test.sys.stdout, 'write'):
             status = package_test.run('providers-remote', ['ssh_bootstrap', 'a'])
         commands = [call.args[0] for call in run.call_args_list]
@@ -142,17 +242,16 @@ class PackageTestLaneTests(unittest.TestCase):
     def test_pinned_targets_share_one_serial_invocation_without_discovery(self):
         output = section('a', 1) + section('b', 1) + 'test x_one ... ok\ntest y_one ... ok\n'
         pins = {'providers-remote/a': ('x_one',), 'providers-remote/b': ('y_one',)}
-        declared = {'a': [], 'b': []}
+        self.binaries.update({'providers-remote/a': binary('a'), 'providers-remote/b': binary('b')})
         with mock.patch.object(package_test.subprocess, 'Popen',
                                side_effect=lambda *a, **k: FakeChild(output)) as run, \
                 mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', pins), \
-                mock.patch.object(package_test, 'declared_targets', return_value=declared), \
                 mock.patch.object(package_test.sys.stdout, 'write'):
             status = package_test.run('providers-remote', ['a', 'b'])
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(status, 0)
-        self.assertEqual(len(commands), 3)
-        self.assertIn('--exact', commands[-1])
+        self.assertEqual(len(commands), 4)
+        self.assertTrue(all('--exact' in command for command in commands[2:]))
         self.assertEqual([command[command.index('--skip') + 1] for command in commands[:2]],
                          ['x_one', 'y_one'])
         self.assertTrue(all(command.count('--skip') == 1 for command in commands[:2]))

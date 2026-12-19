@@ -937,7 +937,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
     const prepared = this.withStructuralHelper(this.rustTestContainer(container))
     const recorded = invocation.command[1] === PACKAGE_TEST_RUNNER
-    return (recorded ? prepared.withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, packageName]) : prepared)
+    return (recorded
+      ? prepared
+        .withEnvVariable(PACKAGE_TEST_COPY_ROOT_VARIABLE, PACKAGE_TEST_COPY_ROOT)
+        .withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, packageName])
+      : prepared)
       .withExec(invocation.command)
       .stdout()
   }

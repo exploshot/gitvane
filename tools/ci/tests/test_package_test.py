@@ -184,6 +184,8 @@ class CopiedBinaryTests(unittest.TestCase):
         self.assertLess(body.index('withoutMount'), body.index('PACKAGE_TEST_RUNNER'))
         build = source[source.index('private laneGateBuild('):start]
         self.assertIn('PACKAGE_TEST_COPY_ROOT_VARIABLE, PACKAGE_TEST_COPY_ROOT', build)
+        single = source[source.index('private async packageTestsBody('):source.index('private packageTestInvocation(')]
+        self.assertLess(single.index('PACKAGE_TEST_COPY_ROOT_VARIABLE, PACKAGE_TEST_COPY_ROOT'), single.index('PACKAGE_TEST_BUILD, packageName'))
 
     def test_the_package_test_volume_is_one_per_engine(self):
         source = INDEX_SOURCE.read_text()

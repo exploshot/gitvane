@@ -26,6 +26,17 @@ fn state_notes_are_not_transitions() {
 }
 
 #[test]
+fn state_description_containing_an_arrow_is_not_a_transition() {
+    let source = "stateDiagram-v2\n A --> B\n B : waits --> done\n B --> A : back --> again";
+    let layout = parse_state_diagram(source).map(|chart| chart.layout());
+    let population = layout.as_ref().map(|layout| layout.edges.len());
+    assert_eq!(population, Ok(2));
+    let labels =
+        layout.map(|layout| layout.nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>());
+    assert_eq!(labels, Ok(vec!["A".to_owned(), "waits --> done".to_owned()]));
+}
+
+#[test]
 fn state_composites_flatten_into_the_diagram() {
     let source = "stateDiagram-v2\n [*] --> Busy\n state Busy {\n  A --> B\n }\n Busy --> [*]";
     assert_eq!(counts(parse_state_diagram(source)), Some((5, 3)));
@@ -38,6 +49,15 @@ fn flowchart_supports_text_edges_and_chains() {
     let layout = Flowchart::parse("graph TD\n A -- yes --> B").map(|chart| chart.layout());
     let label = layout.ok().and_then(|layout| layout.edges[0].label.clone());
     assert_eq!(label.as_deref(), Some("yes"));
+}
+
+#[test]
+fn flowchart_hexagon_node_keeps_its_label() {
+    let layout = Flowchart::parse("graph TD\n A{{x}} --> B").map(|chart| chart.layout());
+    let labels =
+        layout.map(|layout| layout.nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>());
+    assert!(labels.as_ref().is_ok_and(|labels| !labels.is_empty()));
+    assert_eq!(labels.map(|labels| labels.first().cloned()), Ok(Some("x".to_owned())));
 }
 
 #[test]
@@ -68,7 +88,7 @@ fn sequence_rejects_unbalanced_blocks_and_stray_branches() {
         "sequenceDiagram\n loop x\n A->>B: m",
         "sequenceDiagram\n loop x\n A->>B: m\n else y\n end",
         "sequenceDiagram\n A->>B: m\n deactivate A",
-        "sequenceDiagram\n par x\n A->>B: m\n end",
+        "sequenceDiagram\n par x\n A->>B: m\n else y\n end",
     ] {
         assert!(sequence(source).is_err(), "{source}");
     }

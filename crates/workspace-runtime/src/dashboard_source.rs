@@ -22,6 +22,7 @@ use crate::reads::{
 };
 use crate::recent_repositories::{self, LiveLocations, RemoteSessions};
 use crate::repository_scope::RepositoryScope;
+use crate::status_coalescer::StatusCoalescer;
 
 const DASHBOARD_OPERATION: &str = "dashboard";
 const UNEXPECTED_READ_RESULT: &str = "dashboard read returned an unexpected result";
@@ -121,6 +122,7 @@ pub struct RuntimeDashboardSource {
     pub sessions: RemoteSessionsProvider,
     pub restoration: watch::Receiver<GrantRestoration>,
     pub statuses: StatusMemo,
+    pub flights: Arc<StatusCoalescer>,
 }
 
 fn dashboard_error(path: Option<PathBuf>, detail: &str) -> Error {
@@ -214,15 +216,34 @@ impl DashboardSource for RuntimeDashboardSource {
                 return Ok(status);
             }
             let token = self.statuses.token(&path)?;
-            match self.read_background(&path, ReadOperation::Status {}).await? {
-                ReadResult::Status(status) => {
-                    #[cfg(feature = "test-support")]
-                    STATUS_READS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                    self.statuses.remember(token, &path, &status)?;
-                    Ok(status)
-                }
-                _ => Err(dashboard_error(Some(PathBuf::from(path)), UNEXPECTED_READ_RESULT)),
-            }
+            let scope = Arc::clone(&self.scope);
+            let scheduler = Arc::clone(&self.scheduler);
+            let services = self.services.clone();
+            let environment = self.environment;
+            let location = PathBuf::from(&path);
+            let status = self
+                .flights
+                .join_in_flight(location.clone(), move || async move {
+                    execute_read_in_lane(
+                        scope,
+                        &scheduler,
+                        services,
+                        location,
+                        LaneReadRequest {
+                            operation: ReadOperation::Status {},
+                            job: None,
+                            environment,
+                            lane: JobLane::Background,
+                        },
+                    )
+                    .await?
+                    .into_status()
+                })
+                .await?;
+            #[cfg(feature = "test-support")]
+            STATUS_READS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            self.statuses.remember(token, &path, &status)?;
+            Ok(status)
         })
     }
 

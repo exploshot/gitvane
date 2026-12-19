@@ -780,7 +780,7 @@ fn complete_log_continues_past_the_graph_node_budget() {
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut input = importer.stdin.take().unwrap();
+    let mut input = std::io::BufWriter::new(importer.stdin.take().unwrap());
     for index in 0..cap {
         writeln!(input, "commit {reference}").unwrap();
         writeln!(input, "committer {AUTHOR} <{EMAIL}> 1700000000 +0000").unwrap();
@@ -790,6 +790,7 @@ fn complete_log_continues_past_the_graph_node_budget() {
         }
         writeln!(input).unwrap();
     }
+    input.flush().unwrap();
     drop(input);
     assert!(importer.wait().unwrap().success());
     let mut output = tempfile::tempfile().unwrap();

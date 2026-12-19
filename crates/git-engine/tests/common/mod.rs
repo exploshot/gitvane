@@ -1,4 +1,5 @@
 pub mod bare_remote;
+pub mod commit_chain;
 #[cfg(unix)]
 pub mod script_fixture;
 #[cfg(unix)]

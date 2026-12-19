@@ -484,6 +484,7 @@ async fn walk(
     let complete_history = limit.is_none() && cursor.is_none();
     let limit = match limit {
         Some(limit) => limit,
+        None if complete_history => git_engine::GraphPageLimits::default().max_page_nodes,
         None => DEFAULT_LIMIT,
     };
     let (mut selection, cursor) = if let Some(cursor) = cursor {

@@ -49,7 +49,7 @@ const TRUNK_TIMESTAMP: u64 = 1_500_000_000;
 const REFRESH_TIP_BRANCH: &str = "refresh-tip";
 const TIP_COMMITTER_DATE: &str = "1000000010 +0000";
 const COMMITTER_DATE_VARIABLE: &str = "GIT_COMMITTER_DATE";
-const LATENCY_COMMITS: usize = 100_001;
+const LATENCY_COMMITS: usize = FIRST_PAGES * DEFAULT_GRAPH_PAGE_SIZE as usize + 100;
 const STALE_SNAPSHOT: &str = "stale-snapshot";
 const LATENCY_TIMEOUT: Duration = Duration::from_secs(30);
 const LATENCY_MID_BRANCH: &str = "latency-mid";
@@ -616,6 +616,7 @@ fn revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_on_
     let population: usize =
         git(&repository, &["rev-list", "--count", "main"]).parse().expect("commit count");
     assert_eq!(population, LATENCY_COMMITS);
+    assert!(population / 2 > DEFAULT_GRAPH_PAGE_SIZE as usize);
     let data = tempfile::tempdir().expect("data");
     let session = open_session(&tokio, data.path());
     let canonical = tokio.block_on(session.open_repository(repository.clone())).expect("canonical");

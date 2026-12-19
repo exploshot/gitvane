@@ -270,7 +270,7 @@ fn absorbed_gitdir(path: &Path, recorded: Oid) -> Result<PathBuf, NestedReason> 
     if unignored_nested_repository(&repo, path, &HashSet::new())?.is_some() {
         return Err(NestedReason::NestedRepository);
     }
-    if unpushed_commits(&repo, &HashSet::from([recorded]))? {
+    if unpushed_commits(&repo, &HashSet::new())? {
         return Err(NestedReason::UnpushedCommits);
     }
     Ok(repo.path().canonicalize().map_err(remove_error)?)

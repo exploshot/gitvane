@@ -1030,6 +1030,33 @@ fn remove_worktree_allows_initialised_submodule_at_pinned_commit_and_refuses_ext
     assert!(fixture.repo.find_worktree(SECOND_WORKTREE).is_ok());
 }
 
+#[test]
+fn remove_worktree_refuses_submodule_at_pinned_commit_without_remote_tracking_refs() {
+    let (fixture, _origin) = git2_fixture_with_pinned_submodule("pinned-submodule-no-remote");
+    let worktree =
+        add_worktree_with_absorbed_submodule_git2(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let module = initialise_submodule_in_worktree(&worktree);
+    let module_repo = Repository::open(&module).expect("submodule must open");
+    let remote_refs: Vec<String> = module_repo
+        .references_glob("refs/remotes/*")
+        .expect("remote refs must list")
+        .map(|reference| {
+            reference.expect("reference must read").name().expect("utf8 name").to_owned()
+        })
+        .collect();
+    let population = remote_refs.len();
+    assert!(population >= 1, "submodule clone must carry remote-tracking refs");
+    for name in &remote_refs {
+        module_repo.find_reference(name).expect("reference").delete().expect("reference deletes");
+    }
+    let error = git_engine::remove_worktree(repo_path(&fixture), &worktree, 0)
+        .expect_err("a pinned commit without remote proof must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(module.join(README_FILE).is_file());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
 fn add_worktree_with_absorbed_submodule_git2(
     fixture: &Fixture,
     name: &str,

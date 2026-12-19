@@ -45,7 +45,7 @@ use crate::{
     },
     status::{get_repository_status, get_repository_status_with_checkpoint},
     submodule_removal::{
-        NestedBlock, SubmoduleCheckout, classify_submodule, modules_accounted, pinned_gitlinks,
+        NestedBlock, SubmoduleCheckout, classify_submodule, modules_accounted,
         refuse_staged_modules_unless_verified,
     },
     validation::{is_absent, local_branch_name_is_valid, validated_oid, validated_repo_path},
@@ -112,7 +112,7 @@ const OBJECTS_DIRECTORY: &str = "objects";
 const REFS_DIRECTORY: &str = "refs";
 const GITDIR_FILE: &str = "gitdir";
 pub(crate) const GITLINK_FILE: &str = ".git";
-pub(crate) const GITLINK_MODE: u32 = 0o160000;
+const GITLINK_MODE: u32 = 0o160000;
 const GITDIR_PREFIX: &str = "gitdir: ";
 const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
@@ -1653,7 +1653,7 @@ fn worktree_removal_status(
             }
         }
     }
-    if !modules_accounted(repo.path(), &absorbed_gitdirs, &pinned_gitlinks(repo)?)? {
+    if !modules_accounted(repo.path(), &absorbed_gitdirs)? {
         nested.get_or_insert_with(|| NestedBlock {
             path: repo.path().join(MODULES_DIRECTORY),
             reason: NestedReason::UnaccountedModules,
@@ -1787,10 +1787,8 @@ fn remove_worktree_internal(
         return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
     }
 
-    let mut pinned = HashSet::new();
     if status_checked {
         let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
-        pinned = pinned_gitlinks(&linked)?;
         let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
         if let Some(block) = nested {
             return Err(worktree_err(
@@ -1961,7 +1959,7 @@ fn remove_worktree_internal(
     before_staged_deletion(&staged_admin);
     if force < FORCE_OVERRIDE_DIRTY
         && let Err(error) =
-            refuse_staged_modules_unless_verified(&admin, &staged_admin, status_checked, &pinned)
+            refuse_staged_modules_unless_verified(&admin, &staged_admin, status_checked)
     {
         if matches!(&error, Error::WorktreeRollbackFailed { .. }) {
             return Err(error);

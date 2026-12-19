@@ -79,6 +79,13 @@ fn transition(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
     chart.connect(from, to, label, true)
 }
 
+fn describe_line(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
+    match line.split_once(LABEL_SEPARATOR) {
+        Some((id, text)) => describe(chart, id.trim(), text),
+        None => Err(MermaidError::Unsupported),
+    }
+}
+
 fn statement(
     chart: &mut Flowchart,
     direction: &mut Direction,
@@ -96,12 +103,12 @@ fn statement(
     if word == STATE_KEYWORD && spaced {
         return alias_declaration(chart, rest);
     }
-    if line.contains(TRANSITION) {
-        return transition(chart, line);
-    }
-    match line.split_once(LABEL_SEPARATOR) {
-        Some((id, text)) => describe(chart, id.trim(), text),
-        None => Err(MermaidError::Unsupported),
+    let arrow_at = line.find(TRANSITION);
+    let label_at = line.find(LABEL_SEPARATOR);
+    match (arrow_at, label_at) {
+        (Some(arrow), Some(label)) if label < arrow => describe_line(chart, line),
+        (Some(_), _) => transition(chart, line),
+        _ => describe_line(chart, line),
     }
 }
 

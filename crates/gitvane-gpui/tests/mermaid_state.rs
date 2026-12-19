@@ -26,6 +26,17 @@ fn state_notes_are_not_transitions() {
 }
 
 #[test]
+fn state_description_containing_an_arrow_is_not_a_transition() {
+    let source = "stateDiagram-v2\n A --> B\n B : waits --> done\n B --> A : back --> again";
+    let layout = parse_state_diagram(source).map(|chart| chart.layout());
+    let population = layout.as_ref().map(|layout| layout.edges.len());
+    assert_eq!(population, Ok(2));
+    let labels =
+        layout.map(|layout| layout.nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>());
+    assert_eq!(labels, Ok(vec!["A".to_owned(), "waits --> done".to_owned()]));
+}
+
+#[test]
 fn state_composites_flatten_into_the_diagram() {
     let source = "stateDiagram-v2\n [*] --> Busy\n state Busy {\n  A --> B\n }\n Busy --> [*]";
     assert_eq!(counts(parse_state_diagram(source)), Some((5, 3)));
@@ -38,6 +49,25 @@ fn flowchart_supports_text_edges_and_chains() {
     let layout = Flowchart::parse("graph TD\n A -- yes --> B").map(|chart| chart.layout());
     let label = layout.ok().and_then(|layout| layout.edges[0].label.clone());
     assert_eq!(label.as_deref(), Some("yes"));
+}
+
+#[test]
+fn flowchart_hexagon_node_keeps_its_label() {
+    let layout = Flowchart::parse("graph TD\n A{{x}} --> B").map(|chart| chart.layout());
+    let labels =
+        layout.map(|layout| layout.nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>());
+    assert!(labels.as_ref().is_ok_and(|labels| !labels.is_empty()));
+    assert_eq!(labels.map(|labels| labels.first().cloned()), Ok(Some("x".to_owned())));
+}
+
+#[test]
+fn flowchart_trapezoid_closers_pair_by_first_position() {
+    let chart = Flowchart::parse("graph TD\n A[/a\\] --> B[/c/]");
+    assert_eq!(counts(chart), Some((2, 1)));
+    let layout = Flowchart::parse("graph TD\n A[/a\\] --> B[/c/]").map(|chart| chart.layout());
+    let labels =
+        layout.map(|layout| layout.nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>());
+    assert_eq!(labels, Ok(vec!["a".to_owned(), "c".to_owned()]));
 }
 
 #[test]
@@ -63,12 +93,42 @@ fn sequence_frames_and_activations_draw_bars_and_borders() {
 }
 
 #[test]
+fn sequence_autonumber_overflow_is_an_error() {
+    let source = format!("sequenceDiagram\n autonumber {} 1\n A->>B: x", usize::MAX);
+    assert!(sequence(&source).is_ok());
+    let overflow = format!("{source}\n B->>A: y");
+    assert_eq!(sequence(&overflow).err(), Some(MermaidError::Unsupported));
+}
+
+#[test]
+fn sequence_self_message_draws_a_loop_back_arrow() {
+    let layout = sequence("sequenceDiagram\n A->>A: x");
+    let strokes = layout.as_ref().map(|layout| layout.strokes.clone()).unwrap_or_default();
+    let lifeline = strokes.iter().map(|stroke| stroke.0.0.min(stroke.1.0)).fold(f32::MAX, f32::min);
+    let loop_back = strokes.iter().filter(|s| s.0.0.max(s.1.0) > lifeline).count();
+    assert!(strokes.len() > loop_back);
+    assert_eq!(loop_back, 3);
+    assert_eq!(layout.as_ref().map(|layout| layout.arrows.len()), Ok(1));
+    assert_eq!(layout.map(|layout| layout.labels.len()), Ok(1));
+}
+
+#[test]
+fn sequence_destroy_allows_one_final_message_only() {
+    let farewell = "sequenceDiagram\n participant Alice\n create participant Bob\n Alice->>Bob: hi\n destroy Bob\n Bob->>Alice: bye";
+    assert!(sequence(farewell).is_ok());
+    let extra = format!("{farewell}\n Alice->>Bob: again");
+    assert_eq!(sequence(&extra).err(), Some(MermaidError::Unsupported));
+    let twice = format!("{farewell}\n Bob->>Alice: more");
+    assert_eq!(sequence(&twice).err(), Some(MermaidError::Unsupported));
+}
+
+#[test]
 fn sequence_rejects_unbalanced_blocks_and_stray_branches() {
     for source in [
         "sequenceDiagram\n loop x\n A->>B: m",
         "sequenceDiagram\n loop x\n A->>B: m\n else y\n end",
         "sequenceDiagram\n A->>B: m\n deactivate A",
-        "sequenceDiagram\n par x\n A->>B: m\n end",
+        "sequenceDiagram\n par x\n A->>B: m\n else y\n end",
     ] {
         assert!(sequence(source).is_err(), "{source}");
     }

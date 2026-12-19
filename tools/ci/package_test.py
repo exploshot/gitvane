@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 import sys
@@ -29,13 +30,28 @@ INNER_CFG = '#![cfg('
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 CARGO_SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 ALL_TESTS = '--tests'
+# NGG-4238
+PACKAGE_SET_VARIABLE = 'NGG_PACKAGE_TEST_SET'
+PACKAGE_SET_SEPARATOR = ','
+
+
+def package_flags(packages):
+    return [argument for package in packages for argument in ('-p', package)]
+
+
+def selected_packages(package):
+    configured = os.environ.get(PACKAGE_SET_VARIABLE, '')
+    others = [name for name in configured.split(PACKAGE_SET_SEPARATOR)
+              if name and name != package]
+    return [package, *others]
 
 
 def test_command(package, targets, flags=()):
     selectors = [argument for target in targets
                  for argument in (['--lib'] if target == lane_targets.LIB_TARGET
                                   else ['--test', target])]
-    return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, *flags, *selectors]
+    return [sys.executable, str(SNAPSHOT), 'test', '--locked',
+            *package_flags(selected_packages(package)), *flags, *selectors]
 
 
 def pinned_names(package, target):
@@ -63,8 +79,8 @@ def gated_by_inner_cfg(package, target):
 
 
 def build(packages):
-    compiled = [[sys.executable, str(CARGO_SNAPSHOT), 'test', '--locked', '-p', package,
-                 NO_RUN, ALL_TESTS] for package in packages]
+    compiled = [[sys.executable, str(CARGO_SNAPSHOT), 'test', '--locked',
+                 *package_flags(packages), NO_RUN, ALL_TESTS]]
     compiled.append([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
                      '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
                      '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])

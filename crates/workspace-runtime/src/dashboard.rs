@@ -24,6 +24,8 @@ pub const DASHBOARD_REFRESH_CONCURRENCY: NonZeroUsize = NonZeroUsize::MIN.satura
 pub const DASHBOARD_RETRY_ATTEMPTS: u32 = 3;
 pub const DASHBOARD_RETRY_INITIAL: Duration = Duration::from_millis(1_000);
 pub const DASHBOARD_RETRY_MULTIPLIER: u32 = 2;
+pub const DASHBOARD_ROW_DEADLINE: Duration = Duration::from_secs(90);
+const DASHBOARD_ROW_OPERATION: &str = "dashboard_row";
 
 pub type DashboardFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
@@ -67,11 +69,15 @@ impl RetryPolicy {
 pub struct DashboardPolicy {
     pub concurrency: NonZeroUsize,
     pub retry: RetryPolicy,
+    pub row_deadline: Duration,
 }
 
 impl DashboardPolicy {
-    pub const STANDARD: Self =
-        Self { concurrency: DASHBOARD_REFRESH_CONCURRENCY, retry: RetryPolicy::STANDARD };
+    pub const STANDARD: Self = Self {
+        concurrency: DASHBOARD_REFRESH_CONCURRENCY,
+        retry: RetryPolicy::STANDARD,
+        row_deadline: DASHBOARD_ROW_DEADLINE,
+    };
 }
 
 pub fn is_transient(error: &Error) -> bool {
@@ -589,6 +595,10 @@ async fn status_failure(
     if vanished(source, policy, path, error).await {
         return RowState::Unavailable(UnavailableReason::Missing);
     }
+    failed_state(error, previous)
+}
+
+fn failed_state(error: &Error, previous: Option<RepositoryReport>) -> RowState {
     let failure = DashboardFailure::from(error);
     match (classify_read_failure(error), previous) {
         (ReadFailureKind::Unavailable, _) | (_, None) => {
@@ -797,11 +807,25 @@ impl ServiceInner {
         let restoration = source.restoration();
         let restoration = &restoration;
         let grants = &grants;
+        let deadline = self.policy.row_deadline;
         let mut evaluated = stream::iter(local)
             .map(move |(entry, report)| async move {
                 let stamp = self.stamp();
-                let state =
-                    evaluate_local(source, retry, &entry, grants, restoration, report).await;
+                let state = match tokio::time::timeout(
+                    deadline,
+                    evaluate_local(source, retry, &entry, grants, restoration, report.clone()),
+                )
+                .await
+                {
+                    Ok(state) => state,
+                    Err(_) => failed_state(
+                        &Error::OperationTimedOut {
+                            operation: DASHBOARD_ROW_OPERATION,
+                            budget: deadline,
+                        },
+                        report,
+                    ),
+                };
                 (entry.path, stamp, state)
             })
             .buffer_unordered(self.policy.concurrency.get());

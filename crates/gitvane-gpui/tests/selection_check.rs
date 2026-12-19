@@ -56,6 +56,18 @@ fn a_current_check_that_loses_its_snapshot_is_retried_then_reported() {
 }
 
 #[test]
+fn a_check_superseded_while_history_settles_is_deferred_never_reported() {
+    let mut checks = SelectionChecks::default();
+    for _ in 0..=SELECTION_RECHECK_LIMIT {
+        let generation = checks.begin();
+        assert_eq!(checks.resolve(generation, true, true, Err(superseded())), CheckEffect::Defer);
+        assert!(checks.take_deferred());
+    }
+    let generation = checks.begin();
+    assert_eq!(checks.resolve(generation, false, true, Ok(unreachable_sha())), CheckEffect::Clear);
+}
+
+#[test]
 fn a_reachable_selection_is_kept_and_resets_the_retry_budget() {
     let mut checks = SelectionChecks::default();
     let lost = checks.begin();

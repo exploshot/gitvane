@@ -118,3 +118,22 @@ fn reads_recompute_once_the_watcher_has_ended() {
     }
     assert_eq!(reads.get(), before + 3);
 }
+
+#[test]
+fn reading_a_removed_directory_reports_the_path_unavailable_while_watching() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = repository_with_tracked_file(directory.path());
+    let service = watched(&repository);
+    let removed = directory.path().join("removed");
+    let removed_path = removed.to_str().expect("utf8 path");
+
+    let outcome = read_status(removed_path, StatusLookup::Use, || {
+        git_engine::get_repository_status(removed_path)
+    });
+
+    service.shutdown().expect("shutdown");
+    match outcome {
+        Err(shared_errors::Error::RepositoryPathUnavailable { path }) => assert_eq!(path, removed),
+        other => panic!("expected RepositoryPathUnavailable, got {other:?}"),
+    }
+}

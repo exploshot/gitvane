@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -85,17 +86,24 @@ fn watched_generation(root: &Path) -> Result<Option<u64>> {
     Ok(roots()?.get(root).filter(|entry| entry.watchers > 0).map(|entry| entry.generation))
 }
 
-enum CacheKey {
-    Keyed(String),
-    Unavailable,
+fn cache_key(path: &str) -> Result<Option<String>> {
+    match git_engine::get_repository_change_token(path) {
+        Ok(token) => Ok(Some(token)),
+        Err(error @ Error::RepositoryPathUnavailable { .. }) => Err(error),
+        Err(error) => {
+            eprintln!("status cache change token unavailable for {path}: {error}");
+            Ok(None)
+        }
+    }
 }
 
-fn cache_key(path: &str) -> Result<CacheKey> {
-    match git_engine::get_repository_change_token(path) {
-        Ok(token) => Ok(CacheKey::Keyed(token)),
-        Err(error @ Error::RepositoryPathUnavailable { .. }) => Err(error),
-        Err(_) => Ok(CacheKey::Unavailable),
-    }
+fn canonical_root(path: &str) -> Result<PathBuf> {
+    Path::new(path).canonicalize().map_err(|error| match error.kind() {
+        ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::NotADirectory => {
+            Error::RepositoryPathUnavailable { path: PathBuf::from(path) }
+        }
+        _ => Error::Git { operation: STATUS_CACHE_OPERATION, detail: error.to_string() },
+    })
 }
 
 pub fn read_status(
@@ -106,16 +114,12 @@ pub fn read_status(
     if roots()?.is_empty() {
         return read();
     }
-    let root = Path::new(path).canonicalize().map_err(|error| Error::Git {
-        operation: STATUS_CACHE_OPERATION,
-        detail: error.to_string(),
-    })?;
+    let root = canonical_root(path)?;
     let Some(generation) = watched_generation(&root)? else {
         return read();
     };
-    let token = match cache_key(path)? {
-        CacheKey::Keyed(token) => token,
-        CacheKey::Unavailable => return read(),
+    let Some(token) = cache_key(path)? else {
+        return read();
     };
     if lookup == StatusLookup::Use
         && let Some(entry) = roots()?.get(&root).and_then(|entry| entry.cached.as_ref())

@@ -70,6 +70,10 @@ impl SelectionChecks {
                 self.rechecks = 0;
                 CheckEffect::Clear
             }
+            Err(error) if load_in_flight && is_superseded(&error) => {
+                self.deferred = true;
+                CheckEffect::Defer
+            }
             Err(error)
                 if self.rechecks < SELECTION_RECHECK_LIMIT
                     && (is_superseded(&error)

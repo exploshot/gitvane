@@ -39,9 +39,14 @@ pub struct ActiveJob {
     pub completed: u32,
     pub total: Option<u32>,
     pub started_at: Instant,
+    pub routine: bool,
 }
 
 impl ActiveJob {
+    fn shown(&self) -> bool {
+        !self.routine || self.elapsed(Instant::now()) >= theme::JOB_ROUTINE_VISIBLE_AFTER
+    }
+
     pub fn elapsed(&self, now: Instant) -> Duration {
         now.saturating_duration_since(self.started_at)
     }
@@ -91,11 +96,11 @@ impl BackgroundJobs {
     }
 
     pub fn running(&self) -> impl Iterator<Item = &ActiveJob> {
-        self.active.iter().filter(|job| job.stage == JobStage::Running)
+        self.active.iter().filter(|job| job.stage == JobStage::Running && job.shown())
     }
 
     pub fn queued(&self) -> impl Iterator<Item = &ActiveJob> {
-        self.active.iter().filter(|job| job.stage == JobStage::Queued)
+        self.active.iter().filter(|job| job.stage == JobStage::Queued && job.shown())
     }
 
     pub fn finished(&self) -> &[FinishedJob] {
@@ -115,15 +120,41 @@ impl BackgroundJobs {
     }
 
     pub fn others(&self) -> usize {
-        self.active.len().saturating_sub(1)
+        self.active.iter().filter(|job| job.shown()).count().saturating_sub(1)
     }
 
     pub fn visible(&self) -> bool {
-        !self.active.is_empty() || !self.finished.is_empty()
+        self.active.iter().any(ActiveJob::shown) || !self.finished.is_empty()
     }
 
     pub fn start(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
-        self.admit(label.into(), JobStage::Running, cx)
+        self.admit(label.into(), JobStage::Running, false, cx)
+    }
+
+    pub fn start_routine(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
+        let id = self.admit(label.into(), JobStage::Running, true, cx);
+        Self::notify_when_shown(cx);
+        id
+    }
+
+    pub fn enqueue_routine(
+        &mut self,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.admit(label.into(), JobStage::Queued, true, cx);
+        Self::notify_when_shown(cx);
+        id
+    }
+
+    fn notify_when_shown(cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::JOB_ROUTINE_VISIBLE_AFTER).await;
+            if let Some(jobs) = this.upgrade() {
+                jobs.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
     }
 
     pub fn start_cancellable(
@@ -176,10 +207,16 @@ impl BackgroundJobs {
     }
 
     pub fn enqueue(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
-        self.admit(label.into(), JobStage::Queued, cx)
+        self.admit(label.into(), JobStage::Queued, false, cx)
     }
 
-    fn admit(&mut self, label: SharedString, stage: JobStage, cx: &mut Context<Self>) -> u64 {
+    fn admit(
+        &mut self,
+        label: SharedString,
+        stage: JobStage,
+        routine: bool,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         self.active.push(ActiveJob {
@@ -189,6 +226,7 @@ impl BackgroundJobs {
             completed: 0,
             total: None,
             started_at: Instant::now(),
+            routine,
         });
         cx.notify();
         id
@@ -247,6 +285,13 @@ impl BackgroundJobs {
     ) -> Result<()> {
         let job = self.retire(id)?;
         let elapsed = job.elapsed(Instant::now());
+        if job.routine
+            && outcome != JobOutcome::Failed
+            && elapsed < theme::JOB_ROUTINE_VISIBLE_AFTER
+        {
+            cx.notify();
+            return Ok(());
+        }
         self.finished.push(FinishedJob {
             id: job.id,
             label: job.label,

@@ -160,6 +160,8 @@ mod review_thread_column;
 mod review_verdict_before_status;
 #[path = "../reviewer_suggestions.rs"]
 mod reviewer_suggestions;
+#[path = "../routine_jobs.rs"]
+mod routine_jobs;
 #[path = "../selection_check.rs"]
 mod selection_check;
 #[path = "../settings_editors.rs"]

@@ -105,6 +105,7 @@ const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
+const ENGINE_SHARED_VOLUMES = new Set([CARGO_SHARDED_TEST_VOLUME])
 const CARGO_CLIPPY_VOLUME = `${CARGO_CACHE_PREFIX}-fast-clippy`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
@@ -118,6 +119,8 @@ const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const PACKAGE_TEST_BUILD = '--build'
 const PACKAGE_TEST_BUILD_JOB_FACTOR = 2
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
+const PACKAGE_TEST_COPY_ROOT = `${SHARDED_TEST_COPY_ROOT}-packages`
+const PACKAGE_TEST_COPY_ROOT_VARIABLE = 'NGG_PACKAGE_TEST_COPY_ROOT'
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const RUST_TEST_SHARDS = 4
 const MAX_CONCURRENT_TEST_SHARDS = 4
@@ -331,7 +334,7 @@ export class Ci {
   }
 
   private cargoTargetVolume(name: string): string {
-    return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name
+    return this.cacheSlot && !ENGINE_SHARED_VOLUMES.has(name) ? `${name}-slot-${this.cacheSlot}` : name
   }
 
   @func()
@@ -1413,12 +1416,17 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private laneGateBuild(base: Container, gates: LaneGate[]): Container {
     const validated = gates.reduce((container, gate) => container.withExec([...LANE_TARGETS, gate.packageName, ...gate.testTargets]), base)
     return this.rustTestContainer(validated)
+      .withEnvVariable(PACKAGE_TEST_COPY_ROOT_VARIABLE, PACKAGE_TEST_COPY_ROOT)
       .withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, ...gates.map(gate => gate.packageName)])
       .withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])
   }
 
   private laneGateRun(built: Container, gates: LaneGate[]): Container {
-    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]), built)
+    const detached = built.withoutMount(CARGO_TARGET_PATH)
+      .withDirectory(CARGO_TARGET_PATH, built.directory(PACKAGE_TEST_COPY_ROOT))
+      .withExec(['mkdir', '-p', CARGO_TARGET_TMP_PATH])
+      .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])
+    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]), detached)
   }
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = ''): Promise<string> {

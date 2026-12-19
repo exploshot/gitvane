@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -50,10 +51,37 @@ RUSTC_FAILED_MESSAGE = 'rustc -vV failed: {error}'
 NO_HOST_MESSAGE = 'rustc -vV printed no host line'
 TRIPLE_TRANSLATION = str.maketrans('-.', '__')
 NO_BINARY_MESSAGE = 'no recorded test binary for {key}'
+COPY_ROOT_VARIABLE = 'NGG_PACKAGE_TEST_COPY_ROOT'
+NO_COPY_ROOT_MESSAGE = f'{COPY_ROOT_VARIABLE} is not set'
+OUTSIDE_TARGET_MESSAGE = '{path} is outside {target}'
+HELPER_DIRECTORY = 'debug'
 
 
 def binaries_path():
-    return Path(os.environ.get(TARGET_DIRECTORY_VARIABLE, DEFAULT_TARGET_DIRECTORY)) / BINARIES_FILE
+    return target_directory() / BINARIES_FILE
+
+
+def target_directory():
+    return Path(os.environ.get(TARGET_DIRECTORY_VARIABLE, DEFAULT_TARGET_DIRECTORY))
+
+
+def copy_for_runs(binaries):
+    root = os.environ.get(COPY_ROOT_VARIABLE)
+    if not root:
+        raise ValueError(NO_COPY_ROOT_MESSAGE)
+    target = target_directory()
+    helpers = target / HELPER_DIRECTORY
+    sources = {Path(record['executable']) for record in binaries.values()}
+    sources |= {path for path in helpers.iterdir() if path.is_file()}
+    sources.add(binaries_path())
+    for source in sorted(sources):
+        try:
+            relative = source.relative_to(target)
+        except ValueError as error:
+            raise ValueError(OUTSIDE_TARGET_MESSAGE.format(path=source, target=target)) from error
+        destination = Path(root) / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
 
 
 def recorded_binaries():
@@ -156,9 +184,13 @@ def build(packages):
     path = binaries_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(binaries))
-    return subprocess.call([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
-                            '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
-                            '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])
+    helper = subprocess.call([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
+                              '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
+                              '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])
+    if helper:
+        return helper
+    copy_for_runs(binaries)
+    return 0
 
 
 def binary_filters(binaries, package, targets):

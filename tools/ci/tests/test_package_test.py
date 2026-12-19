@@ -47,6 +47,7 @@ class BuildTests(unittest.TestCase):
                                 {package_test.TARGET_DIRECTORY_VARIABLE: target}), \
                 mock.patch.object(package_test.subprocess, 'Popen', return_value=child) as popen, \
                 mock.patch.object(package_test.subprocess, 'call', return_value=0) as call, \
+                mock.patch.object(package_test, 'copy_for_runs'), \
                 mock.patch.object(package_test.sys.stdout, 'write'):
             code = package_test.build(list(packages))
             recorded = package_test.recorded_binaries() if not status else None
@@ -98,6 +99,77 @@ class BuildTests(unittest.TestCase):
         code, _, call, _ = self.build([], status=3)
         self.assertEqual(code, 3)
         self.assertEqual(call.call_count, 0)
+
+
+INDEX_SOURCE = ROOT / 'ci/src/index.ts'
+
+
+class CopiedBinaryTests(unittest.TestCase):
+    def setUp(self):
+        directories = tempfile.TemporaryDirectory()
+        self.addCleanup(directories.cleanup)
+        self.target = Path(directories.name) / 'target'
+        self.copy = Path(directories.name) / 'copy'
+        deps = self.target / 'debug' / 'deps'
+        deps.mkdir(parents=True)
+        self.test_binary = deps / 'a-0123abcd'
+        self.other_binary = deps / 'unrecorded-0123abcd'
+        self.helper = self.target / 'debug' / 'gitvane-structural-helper'
+        for path in (self.test_binary, self.other_binary, self.helper):
+            path.write_text(path.name)
+        self.binaries = {'store/a': {'executable': str(self.test_binary), 'source': 'a.rs',
+                                     'directory': '/work/crates/store'}}
+        environment = mock.patch.dict(package_test.os.environ, {
+            package_test.TARGET_DIRECTORY_VARIABLE: str(self.target),
+            package_test.COPY_ROOT_VARIABLE: str(self.copy)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.binaries_file = package_test.binaries_path()
+        self.binaries_file.write_text(json.dumps(self.binaries))
+
+    def test_recorded_binaries_helper_and_record_are_copied_with_their_layout(self):
+        package_test.copy_for_runs(self.binaries)
+        copied = sorted(path.relative_to(self.copy).as_posix()
+                        for path in self.copy.rglob('*') if path.is_file())
+        self.assertEqual(copied, sorted([
+            'debug/deps/a-0123abcd', 'debug/gitvane-structural-helper',
+            package_test.BINARIES_FILE]))
+        self.assertGreaterEqual(len(copied), len(self.binaries) + 2)
+
+    def test_a_missing_copy_root_is_refused(self):
+        with mock.patch.dict(package_test.os.environ, clear=True):
+            with self.assertRaises(ValueError):
+                package_test.copy_for_runs(self.binaries)
+
+    def test_a_binary_outside_the_target_directory_is_refused(self):
+        outside = {'store/a': {**self.binaries['store/a'], 'executable': '/elsewhere/a-1'}}
+        with self.assertRaises(ValueError):
+            package_test.copy_for_runs(outside)
+
+    def test_build_copies_after_the_helper_and_not_when_it_fails(self):
+        child = mock.Mock(stdout=iter([]))
+        child.wait.return_value = 0
+        for status, copies in ((0, 1), (1, 0)):
+            with mock.patch.object(package_test.subprocess, 'Popen', return_value=child), \
+                    mock.patch.object(package_test.subprocess, 'call', return_value=status), \
+                    mock.patch.object(package_test, 'copy_for_runs') as copy:
+                self.assertEqual(package_test.build(['store']), status)
+                self.assertEqual(copy.call_count, copies)
+
+    def test_the_lane_runs_execute_from_the_copy_and_never_mount_the_volume(self):
+        source = INDEX_SOURCE.read_text()
+        start = source.index('private laneGateRun(')
+        body = source[start:source.index('private async verifyBody(', start)]
+        self.assertIn('built.withoutMount(CARGO_TARGET_PATH)', body)
+        self.assertIn('built.directory(PACKAGE_TEST_COPY_ROOT)', body)
+        self.assertLess(body.index('withoutMount'), body.index('PACKAGE_TEST_RUNNER'))
+        build = source[source.index('private laneGateBuild('):start]
+        self.assertIn('PACKAGE_TEST_COPY_ROOT_VARIABLE, PACKAGE_TEST_COPY_ROOT', build)
+
+    def test_the_package_test_volume_is_one_per_engine(self):
+        source = INDEX_SOURCE.read_text()
+        self.assertIn('const ENGINE_SHARED_VOLUMES = new Set([CARGO_SHARDED_TEST_VOLUME])', source)
+        self.assertIn('!ENGINE_SHARED_VOLUMES.has(name)', source)
 
 
 class RecordFileTests(unittest.TestCase):

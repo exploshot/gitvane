@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use git2::{ErrorCode, ObjectType, Oid, Repository, StatusOptions};
+use git2::{ErrorCode, ObjectType, Oid, Repository, Revwalk, StatusOptions};
 use shared_errors::{Error, NestedReason};
 
 use crate::{
@@ -11,12 +11,13 @@ use crate::{
         MODULES_DIRECTORY, admin_modules_present, refuse_staged_admin_modules, restore_staged_admin,
     },
     worktrees::{
-        GITLINK_FILE, REMOVE_OPERATION, nested_repository_at, removal_file_type, remove_error,
-        unignored_nested_repository,
+        GITLINK_FILE, GITLINK_MODE, REMOVE_OPERATION, nested_repository_at, removal_file_type,
+        remove_error, unignored_nested_repository,
     },
 };
 
 const ALL_REFERENCES_GLOB: &str = "refs/*";
+const LOCAL_BRANCHES_GLOB: &str = "refs/heads/*";
 const REMOTE_REFERENCES_GLOB: &str = "refs/remotes/*";
 const LINKED_WORKTREES_DIRECTORY: &str = "worktrees";
 const LINKED_HEAD_FILE: &str = "HEAD";
@@ -37,6 +38,7 @@ pub(crate) fn refuse_staged_modules_unless_verified(
     admin: &Path,
     staged_admin: &Path,
     verified: bool,
+    pinned: &HashSet<Oid>,
 ) -> Result<(), Error> {
     let modules_present = match admin_modules_present(staged_admin) {
         Ok(present) => present,
@@ -53,7 +55,7 @@ pub(crate) fn refuse_staged_modules_unless_verified(
     for gitdir in gitdirs {
         match Repository::open_bare(&gitdir)
             .map_err(|error| git_err(REMOVE_OPERATION, error))
-            .and_then(|repo| unpushed_commits(&repo))
+            .and_then(|repo| unpushed_commits(&repo, pinned))
         {
             Ok(false) => {}
             Ok(true) => return refuse_staged_admin_modules(admin, staged_admin),
@@ -63,23 +65,85 @@ pub(crate) fn refuse_staged_modules_unless_verified(
     Ok(())
 }
 
-fn unpushed_commits(repo: &Repository) -> Result<bool, Error> {
+pub(crate) fn pinned_gitlinks(repo: &Repository) -> Result<HashSet<Oid>, Error> {
+    let git_failure = |error| git_err(REMOVE_OPERATION, error);
+    let own_branch = repo.head().map_err(git_failure)?.name().map(str::to_owned);
+    let mut other_trees = Vec::new();
+    for reference in repo.references_glob(LOCAL_BRANCHES_GLOB).map_err(git_failure)? {
+        let reference = reference.map_err(git_failure)?;
+        if reference.name().map(str::to_owned) != own_branch {
+            other_trees.push(reference.peel_to_tree().map_err(git_failure)?);
+        }
+    }
+    let index = repo.index().map_err(git_failure)?;
+    let mut pinned = HashSet::new();
+    for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE) {
+        let path = std::str::from_utf8(&entry.path).map_err(remove_error)?;
+        for tree in &other_trees {
+            match tree.get_path(Path::new(path)) {
+                Ok(other) if other.id() == entry.id => {
+                    pinned.insert(entry.id);
+                }
+                Ok(_) => {}
+                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) => return Err(git_failure(error)),
+            }
+        }
+    }
+    Ok(pinned)
+}
+
+pub(crate) fn modules_accounted(
+    admin: &Path,
+    absorbed: &BTreeSet<PathBuf>,
+    pinned: &HashSet<Oid>,
+) -> Result<bool, Error> {
+    let Some(found) = module_gitdirs(admin)? else {
+        return Ok(false);
+    };
+    if !absorbed.is_subset(&found) {
+        return Ok(false);
+    }
+    for gitdir in found.difference(absorbed) {
+        let repo =
+            Repository::open_bare(gitdir).map_err(|error| git_err(REMOVE_OPERATION, error))?;
+        if unpushed_commits(&repo, pinned)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn push_unpinned(walk: &mut Revwalk<'_>, id: Oid, pinned: &HashSet<Oid>) -> Result<bool, Error> {
+    if pinned.contains(&id) {
+        return Ok(false);
+    }
+    walk.push(id).map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    Ok(true)
+}
+
+fn unpushed_commits(repo: &Repository, pinned: &HashSet<Oid>) -> Result<bool, Error> {
     let walk_error = |error| git_err(REMOVE_OPERATION, error);
     let mut walk = repo.revwalk().map_err(walk_error)?;
+    let mut pushed = false;
     for reference in repo.references_glob(ALL_REFERENCES_GLOB).map_err(walk_error)? {
         let reference = reference.map_err(walk_error)?;
         if reference.is_remote() {
             continue;
         }
         match reference.peel(ObjectType::Commit) {
-            Ok(commit) => walk.push(commit.id()).map_err(walk_error)?,
+            Ok(commit) => pushed |= push_unpinned(&mut walk, commit.id(), pinned)?,
             Err(error) if error.code() == ErrorCode::Peel => return Ok(true),
             Err(error) => return Err(walk_error(error)),
         }
     }
-    walk.push_head().map_err(walk_error)?;
+    let head = repo.head().map_err(walk_error)?.peel_to_commit().map_err(walk_error)?.id();
+    pushed |= push_unpinned(&mut walk, head, pinned)?;
     for detached in linked_worktree_heads(repo)? {
-        walk.push(detached).map_err(walk_error)?;
+        pushed |= push_unpinned(&mut walk, detached, pinned)?;
+    }
+    if !pushed {
+        return Ok(false);
     }
     walk.hide_glob(REMOTE_REFERENCES_GLOB).map_err(walk_error)?;
     Ok(walk.next().transpose().map_err(walk_error)?.is_some())
@@ -206,7 +270,7 @@ fn absorbed_gitdir(path: &Path, recorded: Oid) -> Result<PathBuf, NestedReason> 
     if unignored_nested_repository(&repo, path, &HashSet::new())?.is_some() {
         return Err(NestedReason::NestedRepository);
     }
-    if unpushed_commits(&repo)? {
+    if unpushed_commits(&repo, &HashSet::from([recorded]))? {
         return Err(NestedReason::UnpushedCommits);
     }
     Ok(repo.path().canonicalize().map_err(remove_error)?)

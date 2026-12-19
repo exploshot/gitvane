@@ -58,6 +58,14 @@ struct Edge {
     to: usize,
     label: Option<String>,
     arrow: bool,
+    visible: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EdgeSpec {
+    label: Option<String>,
+    arrow: bool,
+    visible: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,15 +77,24 @@ pub struct Flowchart {
 
 const KEYWORDS: [&str; 2] = ["graph", "flowchart"];
 const COMMENT_PREFIX: &str = "%%";
-const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 6] = [
+const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 12] = [
     ("((", "))", DiagramShape::Rounded),
     ("([", "])", DiagramShape::Rounded),
     ("[[", "]]", DiagramShape::Box),
+    ("{{", "}}", DiagramShape::Decision),
+    ("[/", "/]", DiagramShape::Box),
+    ("[/", "\\]", DiagramShape::Box),
+    ("[\\", "/]", DiagramShape::Box),
+    ("[\\", "\\]", DiagramShape::Box),
+    (">", "]", DiagramShape::Box),
     ("[", "]", DiagramShape::Box),
     ("(", ")", DiagramShape::Rounded),
     ("{", "}", DiagramShape::Decision),
 ];
-const EDGE_CHARS: [char; 4] = ['-', '=', '.', '>'];
+const EDGE_CHARS: [char; 5] = ['-', '=', '.', '>', '~'];
+const INVISIBLE_LINK: char = '~';
+const END_MARKERS: [char; 2] = ['o', 'x'];
+const DASH: char = '-';
 const LABEL_BAR: char = '|';
 const GROUP_SEPARATOR: char = '&';
 const TEXT_EDGE_OPEN: &str = "--";
@@ -113,25 +130,45 @@ fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
     if id.is_empty() {
         return Err(MermaidError::Malformed);
     }
-    for (open, close, shape) in SHAPE_DELIMITERS {
-        let Some(inner) = rest.strip_prefix(open) else { continue };
-        let Some(length) = inner.find(close) else { return Err(MermaidError::Malformed) };
-        let label = inner[..length].trim().trim_matches(QUOTE).trim();
-        if label.is_empty() {
-            return Err(MermaidError::Malformed);
-        }
-        let node = Node { id: id.to_owned(), label: label.to_owned(), shape, labelled: true };
-        return Ok((node, &inner[length + close.len()..]));
+    let Some(&(open, ..)) = SHAPE_DELIMITERS.iter().find(|(open, ..)| rest.starts_with(open))
+    else {
+        let node = Node {
+            id: id.to_owned(),
+            label: id.to_owned(),
+            shape: DiagramShape::Box,
+            labelled: false,
+        };
+        return Ok((node, rest));
+    };
+    let inner = &rest[open.len()..];
+    let (close, shape, length) = SHAPE_DELIMITERS
+        .iter()
+        .filter(|(candidate, ..)| *candidate == open)
+        .filter_map(|(_, close, shape)| inner.find(close).map(|at| (*close, *shape, at)))
+        .min_by_key(|(.., at)| *at)
+        .ok_or(MermaidError::Malformed)?;
+    let label = inner[..length].trim().trim_matches(QUOTE).trim();
+    if label.is_empty() {
+        return Err(MermaidError::Malformed);
     }
-    let node =
-        Node { id: id.to_owned(), label: id.to_owned(), shape: DiagramShape::Box, labelled: false };
-    Ok((node, rest))
+    let node = Node { id: id.to_owned(), label: label.to_owned(), shape, labelled: true };
+    Ok((node, &inner[length + close.len()..]))
 }
 
-fn parse_edge(text: &str) -> Result<(bool, Option<String>, &str), MermaidError> {
+fn end_marker(token: &str, rest: &str) -> Option<usize> {
+    let dashes = token.len() >= 2 && token.chars().all(|character| character == DASH);
+    let after = rest.strip_prefix(END_MARKERS)?;
+    (dashes && after.starts_with(char::is_whitespace)).then_some(rest.len() - after.len())
+}
+
+fn parse_edge(text: &str) -> Result<(EdgeSpec, &str), MermaidError> {
     let text = text.trim_start();
     let (token, rest) = split_while(text, |character| EDGE_CHARS.contains(&character));
-    if token == TEXT_EDGE_OPEN {
+    let (marked, rest) = match end_marker(token, rest) {
+        Some(skip) => (true, &rest[skip..]),
+        None => (false, rest),
+    };
+    if !marked && token == TEXT_EDGE_OPEN {
         let (caption, closer) = TEXT_EDGE_CLOSERS
             .iter()
             .filter_map(|closer| rest.find(closer).map(|at| (at, closer)))
@@ -139,18 +176,23 @@ fn parse_edge(text: &str) -> Result<(bool, Option<String>, &str), MermaidError> 
             .map(|(at, _)| rest.split_at(at))
             .ok_or(MermaidError::Unsupported)?;
         let label = caption.trim().trim_matches(QUOTE).trim();
-        let (arrow, _, after) = parse_edge(closer)?;
-        return Ok((arrow, Some(label.to_owned()).filter(|label| !label.is_empty()), after));
+        let (closing, after) = parse_edge(closer)?;
+        let label = Some(label.to_owned()).filter(|label| !label.is_empty());
+        return Ok((EdgeSpec { label, ..closing }, after));
     }
-    let arrow = token.ends_with('>');
+    let arrow = marked || token.ends_with('>');
     if token.len() < 2 || !(arrow || token.len() >= OPEN_LINK_MIN) {
         return Err(MermaidError::Unsupported);
     }
+    let visible = !token.starts_with(INVISIBLE_LINK);
     let rest = rest.trim_start();
-    let Some(labelled) = rest.strip_prefix(LABEL_BAR) else { return Ok((arrow, None, rest)) };
+    let Some(labelled) = rest.strip_prefix(LABEL_BAR) else {
+        return Ok((EdgeSpec { label: None, arrow, visible }, rest));
+    };
     let Some(length) = labelled.find(LABEL_BAR) else { return Err(MermaidError::Malformed) };
     let label = labelled[..length].trim().trim_matches(QUOTE).to_owned();
-    Ok((arrow, Some(label).filter(|label| !label.is_empty()), &labelled[length + 1..]))
+    let label = Some(label).filter(|label| !label.is_empty());
+    Ok((EdgeSpec { label, arrow, visible }, &labelled[length + 1..]))
 }
 
 impl Flowchart {
@@ -192,13 +234,15 @@ impl Flowchart {
         label: Option<String>,
         arrow: bool,
     ) -> Result<(), MermaidError> {
-        if from == to {
-            return Err(MermaidError::Unsupported);
-        }
+        self.link(from, to, EdgeSpec { label, arrow, visible: true })
+    }
+
+    fn link(&mut self, from: usize, to: usize, spec: EdgeSpec) -> Result<(), MermaidError> {
         if self.edges.len() >= theme::DIAGRAM_MAX_EDGES {
             return Err(MermaidError::TooLarge);
         }
-        self.edges.push(Edge { from, to, label, arrow });
+        let EdgeSpec { label, arrow, visible } = spec;
+        self.edges.push(Edge { from, to, label, arrow, visible });
         Ok(())
     }
 
@@ -226,11 +270,11 @@ impl Flowchart {
     fn statement(&mut self, text: &str) -> Result<(), MermaidError> {
         let (mut previous, mut rest) = self.node_group(text)?;
         while !rest.trim().is_empty() {
-            let (arrow, label, after_edge) = parse_edge(rest)?;
+            let (spec, after_edge) = parse_edge(rest)?;
             let (next, after_group) = self.node_group(after_edge)?;
             for from in &previous {
                 for to in &next {
-                    self.connect(*from, *to, label.clone(), arrow)?;
+                    self.link(*from, *to, spec.clone())?;
                 }
             }
             previous = next;
@@ -411,25 +455,47 @@ impl Flowchart {
                 size: sizes[index],
             })
             .collect();
-        let edges = self
+        let mut edges = Vec::new();
+        for edge in self.edges.iter().filter(|edge| edge.visible) {
+            let (from, to) = (&placed[edge.from], &placed[edge.to]);
+            if edge.from == edge.to {
+                edges.extend(self_loop(from, edge.label.clone(), edge.arrow));
+                continue;
+            }
+            edges.push(PlacedEdge {
+                tail: border_point(from, to.center),
+                tip: border_point(to, from.center),
+                label: edge.label.clone(),
+                arrow: edge.arrow,
+            });
+        }
+        let loop_pad = self
             .edges
             .iter()
+            .filter(|edge| edge.visible && edge.from == edge.to)
             .map(|edge| {
-                let (from, to) = (&placed[edge.from], &placed[edge.to]);
-                PlacedEdge {
-                    tail: border_point(from, to.center),
-                    tip: border_point(to, from.center),
-                    label: edge.label.clone(),
-                    arrow: edge.arrow,
-                }
+                theme::DIAGRAM_SELF_LOOP_PX
+                    + edge.label.as_deref().map_or(0.0, crate::model::mermaid_sequence::text_width)
             })
-            .collect();
+            .fold(0.0, f32::max);
         FlowchartLayout {
-            size: (width + margin * 2.0, height + margin * 2.0),
+            size: (width + margin * 2.0 + loop_pad, height + margin * 2.0),
             nodes: placed,
             edges,
         }
     }
+}
+
+fn self_loop(node: &PlacedNode, label: Option<String>, arrow: bool) -> [PlacedEdge; 3] {
+    let right = node.center.0 + node.size.0 / 2.0;
+    let out = right + theme::DIAGRAM_SELF_LOOP_PX;
+    let quarter = node.size.1 / 4.0;
+    let (upper, lower) = (node.center.1 - quarter, node.center.1 + quarter);
+    [
+        PlacedEdge { tail: (right, upper), tip: (out, upper), label: None, arrow: false },
+        PlacedEdge { tail: (out, upper), tip: (out, lower), label, arrow: false },
+        PlacedEdge { tail: (out, lower), tip: (right, lower), label: None, arrow },
+    ]
 }
 
 fn border_point(node: &PlacedNode, toward: Vertex) -> Vertex {

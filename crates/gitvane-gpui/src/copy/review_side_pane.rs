@@ -203,6 +203,13 @@ pub fn diagram_pie_slice(label: &str, value: f32, percent: f32, show_data: bool)
 pub fn diagram_branch_label(label: &str) -> String {
     format!("[{label}]")
 }
+pub fn diagram_numbered_label(number: usize, label: &str) -> String {
+    match label.is_empty() {
+        true => format!("{number}."),
+        false => format!("{number}. {label}"),
+    }
+}
+pub const DIAGRAM_DESTROY_MARK: &str = "\u{2715}";
 pub const DIAGRAM_STATE_START: &str = "start";
 pub const DIAGRAM_STATE_END: &str = "end";
 pub const REVIEW_SUGGESTION_REMOVES_LINES: &str = "Removes the selected lines";

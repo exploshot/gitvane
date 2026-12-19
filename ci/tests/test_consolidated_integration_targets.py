@@ -13,11 +13,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
-    'crates/git-engine': ('git-engine', 171),
+    'crates/git-engine': ('git-engine', 172),
     'crates/store': ('store', 120),
     'crates/providers': ('providers', 64),
     'crates/shared-types': ('shared-types', 70),
-    'crates/workspace-runtime': ('workspace-runtime', 134),
+    'crates/workspace-runtime': ('workspace-runtime', 135),
     'crates/cli': ('cli', 102),
     'crates/gitvane-gpui': ('gitvane-gpui', 100),
 }

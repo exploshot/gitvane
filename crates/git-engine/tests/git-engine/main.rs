@@ -46,6 +46,8 @@ mod changelog;
 mod checkout;
 #[path = "../cherry_pick.rs"]
 mod cherry_pick;
+#[path = "../clean_filter_status.rs"]
+mod clean_filter_status;
 #[path = "../cleanup_structure.rs"]
 mod cleanup_structure;
 #[path = "../clone_process.rs"]

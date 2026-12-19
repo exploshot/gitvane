@@ -1204,7 +1204,14 @@ impl RepositoryView {
         }
         self.refresh_insights(cx);
         self.sync_history_job(cx);
+        if !self.graph.in_flight() && self.selection_checks.take_deferred() {
+            self.check_selection(cx);
+        }
         cx.notify();
+    }
+
+    fn history_settling(&self) -> bool {
+        self.loads.in_flight() || self.graph.in_flight()
     }
 
     fn verify_selection(&mut self, cx: &mut Context<Self>) {
@@ -1240,7 +1247,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let unchanged = self.graph_members.members() == checked;
-        match self.selection_checks.resolve(generation, self.loads.in_flight(), unchanged, outcome)
+        match self.selection_checks.resolve(generation, self.history_settling(), unchanged, outcome)
         {
             CheckEffect::Clear => self.clear_selection(),
             CheckEffect::Recheck => self.check_selection(cx),

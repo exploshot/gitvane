@@ -8417,9 +8417,7 @@ async fn worktree_revalidation_refusal_stops_session() {
         }
     })
     .await;
-    if ready.is_err() {
-        ready_empty_frames.store(false, Ordering::Release);
-    }
+    ready_empty_frames.store(false, Ordering::Release);
     ready.expect("ready transport");
     assert!(tokio::time::timeout(SLOW_SCAN_OVERDUE, events.recv()).await.is_err());
     assert!(ready_sequence.load(Ordering::Acquire) < REVALIDATION_OUTPUT_BYTES);

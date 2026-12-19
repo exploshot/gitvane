@@ -5725,10 +5725,10 @@ impl RepositoryView {
             theme::COMMIT_ROW_HEIGHT_PX,
         );
         let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
-        if self.graph.wants_more(window.end, viewport, self.find.query(), self.revealing.is_none())
-        {
+        let settled = self.revealing.is_none();
+        if self.graph.wants_more(window.end, viewport, self.find.query(), settled) {
             self.load_page(cx);
-        } else if self.graph.wants_before(window.start, viewport, self.find.query()) {
+        } else if settled && self.graph.wants_before(window.start, viewport, self.find.query()) {
             self.load_before(cx);
         }
         self.sync_graph_heat(window, cx);

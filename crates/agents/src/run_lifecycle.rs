@@ -3080,8 +3080,13 @@ impl RunLifecycle {
     async fn checkpoint_handle(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {
         let sender = handle.checkpoint.as_ref().ok_or_else(|| fenced(&record.run))?;
         let (reply, result) = oneshot::channel();
-        sender.send(reply).await.map_err(|_| fenced(&record.run))?;
-        result.await.map_err(|_| fenced(&record.run))?
+        if sender.send(reply).await.is_err() {
+            return self.wait_publication(record, handle).await;
+        }
+        match result.await {
+            Ok(checkpoint) => checkpoint,
+            Err(_) => self.wait_publication(record, handle).await,
+        }
     }
 
     async fn wait_publication(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {

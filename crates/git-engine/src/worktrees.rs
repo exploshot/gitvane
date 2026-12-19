@@ -45,8 +45,8 @@ use crate::{
     },
     status::{get_repository_status, get_repository_status_with_checkpoint},
     submodule_removal::{
-        NestedBlock, SubmoduleCheckout, classify_submodule, module_gitdirs,
-        refuse_staged_modules_unless_verified,
+        NestedBlock, SubmoduleCheckout, classify_submodule, refuse_staged_modules_unless_verified,
+        unaccounted_modules,
     },
     validation::{is_absent, local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
@@ -1653,11 +1653,8 @@ fn worktree_removal_status(
             }
         }
     }
-    if module_gitdirs(repo.path())?.is_none_or(|found| found != absorbed_gitdirs) {
-        nested.get_or_insert_with(|| NestedBlock {
-            path: repo.path().join(MODULES_DIRECTORY),
-            reason: NestedReason::UnaccountedModules,
-        });
+    if let Some(reason) = unaccounted_modules(repo.path(), &absorbed_gitdirs)? {
+        nested.get_or_insert(NestedBlock { path: repo.path().join(MODULES_DIRECTORY), reason });
     }
     if nested.is_none()
         && let Some(path) = unignored_nested_repository(repo, checkout, &absorbed_paths)?

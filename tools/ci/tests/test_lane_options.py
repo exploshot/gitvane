@@ -157,8 +157,10 @@ class LaneOptionTests(unittest.TestCase):
         build = source[source.index('private laneGateBuild('):source.index('private laneGateRun(')]
         self.assertEqual(build.count('PACKAGE_TEST_BUILD'), 1)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
-        for rebuilt in ('withMountedCache', 'withEnvVariable', 'rustToolchainContainer', 'CARGO_'):
+        for rebuilt in ('withMountedCache', 'withEnvVariable', 'rustToolchainContainer', 'cacheVolume',
+                        'CARGO_SNAPSHOT', "'cargo'", "'build'", "'test'", "'--no-run'"):
             self.assertNotIn(rebuilt, run)
+        self.assertIn('withoutMount(CARGO_TARGET_PATH)', run)
         self.assertIn('laneGateRun(built, laneGates)', source)
         self.assertEqual(source.count('this.laneGateBuild('), 1)
 

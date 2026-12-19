@@ -105,7 +105,7 @@ impl RepositoryView {
         let pill = self.dismiss_issue_card();
         let branch = self.branch_card.dismiss();
         if self.card.dismiss() || pill || branch {
-            cx.notify();
+            self.history_scopes.rows.update(cx, |_, rows| rows.notify());
         }
     }
 

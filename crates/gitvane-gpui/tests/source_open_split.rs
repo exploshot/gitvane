@@ -70,7 +70,7 @@ fn the_open_chevron_lists_remote_and_clone_and_closes_on_an_outside_click() {
 }
 
 #[test]
-fn the_clone_row_opens_a_two_field_dialog_that_cancel_closes() {
+fn the_clone_row_opens_a_three_field_dialog_that_cancel_closes() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio);
@@ -80,7 +80,7 @@ fn the_clone_row_opens_a_two_field_dialog_that_cancel_closes() {
     assert!(mounted.present(SOURCE_DIALOG_SELECTOR));
     assert!(!mounted.present(SOURCE_CLONE_ID));
     let clone_fields = SourceKind::Clone.fields();
-    assert_eq!(clone_fields.len(), 2);
+    assert_eq!(clone_fields.len(), 3);
     assert_eq!(mounted.fields_present(clone_fields), clone_fields.len());
     mounted.click(SOURCE_DIALOG_CANCEL_ID);
     assert!(!mounted.present(SOURCE_DIALOG_SELECTOR));

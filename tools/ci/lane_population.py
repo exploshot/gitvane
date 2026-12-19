@@ -231,7 +231,7 @@ CONSOLIDATED_TESTS = {
     'shared-types': ('shared_types_integration', 540),
     'workspace-runtime': ('workspace_runtime_integration', 1895),
     'gitvane-cli': ('gitvane_cli_integration', 1578),
-    'gitvane-gpui': ('gitvane_gpui_integration', 1135),
+    'gitvane-gpui': ('gitvane_gpui_integration', 1136),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
@@ -313,7 +313,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-errors': '21e9c049f4d14ba90a95cc3e1b908d0ac9ba95889453c889ba7a9c5070318e2b',
     'shared-types': 'fa6e14b59c8fcb3f2c07526e7ba63da91595b8a7012d48f36d29ee359fef3361',
     'gitvane-cli': '2eca9e932bd90e809d5b47325fdb664d3dc3c253db42066790c340231edf51dc',
-    'gitvane-gpui': '6b57ce685fdfa0046500891e4422b383a4e8280a50990d2ddd2b9ba8a898285a',
+    'gitvane-gpui': 'e799faca059f9c0d7bbf5b40d6a520de8c1270964ae0f7b08037ac419926484f',
     'workspace-runtime': 'e2eef33324dc998a168c0a78c731d0b6863f65ff4250b2eb2e8ab5859a5394c2',
     'workspace-runtime+lease-test-support': 'aaf47c8e1e6c29c58bd947e8c1f83ff2e1d6f290c3a3cccd9e0b795975d63e1b',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',

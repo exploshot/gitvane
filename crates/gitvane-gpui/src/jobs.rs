@@ -133,14 +133,28 @@ impl BackgroundJobs {
 
     pub fn start_routine(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
         let id = self.admit(label.into(), JobStage::Running, true, cx);
-        cx.spawn(async move |this, cx| {
+        Self::notify_when_shown(cx);
+        id
+    }
+
+    pub fn enqueue_routine(
+        &mut self,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.admit(label.into(), JobStage::Queued, true, cx);
+        Self::notify_when_shown(cx);
+        id
+    }
+
+    fn notify_when_shown(cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(theme::JOB_ROUTINE_VISIBLE_AFTER).await;
             if let Some(jobs) = this.upgrade() {
                 jobs.update(cx, |_, cx| cx.notify());
             }
         })
         .detach();
-        id
     }
 
     pub fn start_cancellable(
@@ -340,6 +354,16 @@ pub async fn track<T>(
     work: impl Future<Output = Result<T>>,
     cx: &mut AsyncApp,
 ) -> Result<T> {
+    track_classified(jobs, messages, label, work, |_| JobOutcome::Finished, cx).await
+}
+
+async fn track_routine<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    work: impl Future<Output = Result<T>>,
+    cx: &mut AsyncApp,
+) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| jobs.start_routine(label, cx));
     settle_work(jobs, messages, id, work, |_| JobOutcome::Finished, cx).await
 }
@@ -372,7 +396,7 @@ pub fn spawn_tracked_with<V: 'static, T: 'static>(
                 track_cancellable_classified(&jobs, &messages, label, canceller, classify, work, cx)
                     .await
             }
-            (Some(label), None) => track(&jobs, &messages, label, work, cx).await,
+            (Some(label), None) => track_routine(&jobs, &messages, label, work, cx).await,
             (None, _) => work.await,
         };
         if let Ok(value) = &outcome

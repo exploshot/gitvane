@@ -896,6 +896,21 @@ fn add_worktree_with_absorbed_submodule(fixture: &Fixture, name: &str, branch: &
 }
 
 #[test]
+fn remove_worktree_submodule_check_never_runs_the_fsmonitor_command() {
+    let (fixture, origin) = fixture_with_submodule("submodule-fsmonitor-removal");
+    let path =
+        add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let module = Path::new(&path).join(SUBMODULE_PATH);
+    let marker = origin.path.join("fsmonitor-ran");
+    git(&module, &["config", "core.fsmonitor", &format!("touch {}", marker.display())]);
+    assert!(module.join(README_FILE).is_file());
+    git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+        .expect("clean submodule must not block removal");
+    assert!(!Path::new(&path).exists());
+    assert!(!marker.exists());
+}
+
+#[test]
 fn remove_worktree_allows_clean_pushed_absorbed_submodule_and_refuses_unpushed_one() {
     let (fixture, _origin) = fixture_with_submodule("absorbed-submodule-removal");
 

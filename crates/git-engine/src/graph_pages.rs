@@ -832,7 +832,7 @@ fn git_log_command(
         repo,
         environment,
     )?;
-    command.arg("log").arg("--no-color").args(options);
+    command.args(crate::status::FSMONITOR_DISABLED_ARGS).arg("log").arg("--no-color").args(options);
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
     }
@@ -886,7 +886,7 @@ fn git_rev_list_command(
         repo,
         environment,
     )?;
-    command.arg(REV_LIST_COMMAND).args(options);
+    command.args(crate::status::FSMONITOR_DISABLED_ARGS).arg(REV_LIST_COMMAND).args(options);
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
     }

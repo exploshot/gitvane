@@ -1046,6 +1046,7 @@ fn submodule_output(
         command.arg(WORK_TREE_FLAG).arg(work_tree);
     }
     let output = command
+        .args(crate::status::FSMONITOR_DISABLED_ARGS)
         .args(arguments)
         .stdin(std::process::Stdio::null())
         .output()

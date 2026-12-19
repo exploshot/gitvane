@@ -20,8 +20,8 @@ use crate::repository::{git_err, open_repository, with_read_repository};
 
 const REFRESH_MARKER_FILE: &str = "gitvane-status-refresh";
 const GIT_PROGRAM: &str = "git";
-const STATUS_CLI_ARGS: [&str; 6] =
-    ["-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--renames"];
+pub(crate) const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
+const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames"];
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
 const STATUS_STAT_REFRESH_THRESHOLD: Duration = Duration::from_millis(100);
 const MAX_STATUS_CLI_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
@@ -545,7 +545,7 @@ fn cli_status_entries(
     if refresh != StatusRefresh::Forced {
         command.arg(NO_OPTIONAL_LOCKS);
     }
-    command.args(STATUS_CLI_ARGS).arg(match untracked_mode {
+    command.args(FSMONITOR_DISABLED_ARGS).args(STATUS_CLI_ARGS).arg(match untracked_mode {
         UntrackedFilesMode::No => "--untracked-files=no",
         UntrackedFilesMode::Normal => "--untracked-files=normal",
         UntrackedFilesMode::All => "--untracked-files=all",

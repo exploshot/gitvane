@@ -1,36 +1,17 @@
-use std::collections::HashMap;
-use std::process::Command;
 
 use git2::{Branch, BranchType, Direction, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
 
-use crate::git_environment::{
-    GitEnvironmentPolicy, capture_capped_output, select_repository_location_with_optional_worktree,
-};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 
-const GIT_PROGRAM: &str = "git";
-const FOR_EACH_REF: &str = "for-each-ref";
-const FORMAT_ARGUMENT: &str = "--format=%(refname)%09%(upstream:track,nobracket)";
-const LOCAL_BRANCH_NAMESPACE: &str = "refs/heads";
 const LOCAL_REMOTE_MARKER: &str = ".";
 const GLOB_SUFFIX: char = '*';
 const BRANCH_CONFIG_SECTION: &str = "branch";
 const BRANCH_REMOTE_KEY: &str = "remote";
 const BRANCH_MERGE_KEY: &str = "merge";
-const LOCALE_OVERRIDE: &str = "LC_ALL";
-const LANGUAGE_OVERRIDE: &str = "LANGUAGE";
-const C_LOCALE: &str = "C";
-const FIELD_SEPARATOR: char = '\t';
-const TRACK_SEPARATOR: &str = ", ";
-const AHEAD_LABEL: &str = "ahead";
-const BEHIND_LABEL: &str = "behind";
-const GONE_LABEL: &str = "gone";
 const DIVERGENCE_OPERATION: &str = "branches_divergence";
-const MAX_DIVERGENCE_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
-const MAX_DIVERGENCE_ERROR_BYTES: usize = 16 * 1024;
 
 struct FetchMapping {
     source: String,
@@ -201,12 +182,14 @@ fn collect_local_branches(
             continue;
         };
 
-        let (upstream, upstream_resolves) = match listing {
+        let (upstream, upstream_target) = match listing {
             Listing::Complete { .. } => local_branch_upstream_info(repo, tracking, &name)?,
-            Listing::Bounded(_) => (None, false),
+            Listing::Bounded(_) => (None, None),
         };
-        if upstream_resolves && matches!(listing, Listing::Complete { counting: Some(_) }) {
-            tracked.push(out.len());
+        if let Some(upstream_target) =
+            upstream_target.filter(|_| matches!(listing, Listing::Complete { counting: Some(_) }))
+        {
+            tracked.push((out.len(), target, upstream_target));
         }
 
         out.push(BranchRef {
@@ -226,21 +209,25 @@ fn collect_local_branches(
         return Ok(());
     };
     checkpoint()?;
-    let divergence = upstream_divergence(repo)?;
-    checkpoint()?;
-    for index in tracked {
+    for (index, local, upstream) in tracked {
+        checkpoint()?;
         let branch = out.get_mut(index).ok_or_else(|| Error::Git {
             operation: "branches_assign_counts",
             detail: format!("missing listed branch at index {index}"),
         })?;
-        let (ahead, behind) =
-            divergence.get(&branch.full_name).copied().flatten().ok_or_else(|| Error::Git {
-                operation: DIVERGENCE_OPERATION,
-                detail: format!("no divergence for tracked branch {}", branch.full_name),
-            })?;
-        branch.ahead = ahead;
-        branch.behind = behind;
+        let (ahead, behind) = repo
+            .graph_ahead_behind(local, upstream)
+            .map_err(|err| git_err(DIVERGENCE_OPERATION, err))?;
+        branch.ahead = u32::try_from(ahead).map_err(|err| Error::Git {
+            operation: DIVERGENCE_OPERATION,
+            detail: err.to_string(),
+        })?;
+        branch.behind = u32::try_from(behind).map_err(|err| Error::Git {
+            operation: DIVERGENCE_OPERATION,
+            detail: err.to_string(),
+        })?;
     }
+    checkpoint()?;
     Ok(())
 }
 
@@ -331,79 +318,18 @@ fn local_branch_upstream_info(
     repo: &Repository,
     tracking: &TrackingIndex,
     name: &str,
-) -> Result<(Option<String>, bool), Error> {
+) -> Result<(Option<String>, Option<Oid>), Error> {
     let Some(reference) = tracking.upstream_reference(name)? else {
-        return Ok((None, false));
+        return Ok((None, None));
     };
     let resolved = match repo.find_reference(&reference) {
         Ok(found) => found,
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok((None, false)),
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok((None, None)),
         Err(err) => return Err(git_err("branch_upstream", err)),
     };
     let shown = reference
         .strip_prefix(REMOTE_BRANCH_REF_PREFIX)
         .or_else(|| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
         .map(str::to_owned);
-    Ok((shown, resolved.target().is_some()))
-}
-
-fn upstream_divergence(repo: &Repository) -> Result<HashMap<String, Option<(u32, u32)>>, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
-    command.args([FOR_EACH_REF, FORMAT_ARGUMENT, LOCAL_BRANCH_NAMESPACE]);
-    command.env(LOCALE_OVERRIDE, C_LOCALE).env_remove(LANGUAGE_OVERRIDE);
-    select_repository_location_with_optional_worktree(
-        &mut command,
-        repo,
-        GitEnvironmentPolicy::ScrubInherited,
-    )?;
-    let output = capture_capped_output(
-        &mut command,
-        DIVERGENCE_OPERATION,
-        Some(MAX_DIVERGENCE_OUTPUT_BYTES),
-        MAX_DIVERGENCE_ERROR_BYTES,
-    )?;
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation: DIVERGENCE_OPERATION,
-            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-    let text = String::from_utf8(output.stdout)
-        .map_err(|err| Error::Git { operation: DIVERGENCE_OPERATION, detail: err.to_string() })?;
-    text.lines()
-        .map(|line| {
-            let (name, track) = line.split_once(FIELD_SEPARATOR).ok_or_else(|| Error::Git {
-                operation: DIVERGENCE_OPERATION,
-                detail: format!("malformed divergence line {line}"),
-            })?;
-            Ok((name.to_owned(), parse_track(track)?))
-        })
-        .collect()
-}
-
-fn parse_track(track: &str) -> Result<Option<(u32, u32)>, Error> {
-    let mut counts = (0, 0);
-    if track.is_empty() {
-        return Ok(Some(counts));
-    }
-    if track == GONE_LABEL {
-        return Ok(None);
-    }
-    for part in track.split(TRACK_SEPARATOR) {
-        let (label, number) = part.split_once(' ').ok_or_else(|| malformed_track(track))?;
-        let number = number.parse().map_err(|_| malformed_track(track))?;
-        match label {
-            AHEAD_LABEL => counts.0 = number,
-            BEHIND_LABEL => counts.1 = number,
-            _ => return Err(malformed_track(track)),
-        }
-    }
-    Ok(Some(counts))
-}
-
-fn malformed_track(track: &str) -> Error {
-    Error::Git {
-        operation: DIVERGENCE_OPERATION,
-        detail: format!("unexpected tracking state {track}"),
-    }
+    Ok((shown, resolved.target()))
 }

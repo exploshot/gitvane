@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -135,6 +136,24 @@ class CopiedBinaryTests(unittest.TestCase):
             'debug/deps/a-0123abcd', 'debug/gitvane-structural-helper',
             package_test.BINARIES_FILE]))
         self.assertGreaterEqual(len(copied), len(self.binaries) + 2)
+
+    def test_a_relative_target_directory_matches_absolute_executables(self):
+        previous = Path.cwd()
+        self.addCleanup(os.chdir, previous)
+        os.chdir(self.target.parent)
+        with mock.patch.dict(package_test.os.environ,
+                             {package_test.TARGET_DIRECTORY_VARIABLE: self.target.name}):
+            package_test.copy_for_runs(self.binaries)
+        self.assertTrue((self.copy / 'debug/deps/a-0123abcd').is_file())
+        self.assertTrue((self.copy / package_test.BINARIES_FILE).is_file())
+
+    def test_a_symlinked_target_directory_matches_real_executables(self):
+        link = self.target.parent / 'link'
+        link.symlink_to(self.target)
+        with mock.patch.dict(package_test.os.environ,
+                             {package_test.TARGET_DIRECTORY_VARIABLE: str(link)}):
+            package_test.copy_for_runs(self.binaries)
+        self.assertTrue((self.copy / 'debug/deps/a-0123abcd').is_file())
 
     def test_a_missing_copy_root_is_refused(self):
         with mock.patch.dict(package_test.os.environ, clear=True):

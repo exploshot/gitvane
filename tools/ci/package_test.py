@@ -69,12 +69,12 @@ def copy_for_runs(binaries):
     root = os.environ.get(COPY_ROOT_VARIABLE)
     if not root:
         raise ValueError(NO_COPY_ROOT_MESSAGE)
-    target = target_directory()
+    target = target_directory().resolve()
     helpers = target / HELPER_DIRECTORY
     sources = {Path(record['executable']) for record in binaries.values()}
     sources |= {path for path in helpers.iterdir() if path.is_file()}
     sources.add(binaries_path())
-    for source in sorted(sources):
+    for source in sorted(path.resolve() for path in sources):
         try:
             relative = source.relative_to(target)
         except ValueError as error:

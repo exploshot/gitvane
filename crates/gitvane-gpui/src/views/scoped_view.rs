@@ -5,7 +5,7 @@ use shared_errors::Error;
 use crate::copy::HISTORY_SCOPE_DETACHED;
 use crate::messages::MessageCentre;
 
-pub type ScopedBuild<P> = fn(&P, &Window, &mut Context<P>) -> Option<AnyElement>;
+pub type ScopedBuild<P> = fn(&mut P, &Window, &mut Context<P>) -> Option<AnyElement>;
 
 pub struct ScopedView<P: 'static> {
     parent: WeakEntity<P>,

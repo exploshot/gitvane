@@ -248,6 +248,9 @@ struct HistoryScopes {
     sidebar: Option<Entity<HistorySidebar>>,
     detail: Option<Entity<HistoryDetail>>,
     working: Entity<ScopedView<RepositoryView>>,
+    issues: Entity<ScopedView<RepositoryView>>,
+    pull_requests: Entity<ScopedView<RepositoryView>>,
+    dependencies: Entity<ScopedView<RepositoryView>>,
 }
 
 impl HistoryScopes {
@@ -261,6 +264,14 @@ impl HistoryScopes {
             sidebar: None,
             detail: None,
             working: ScopedView::new(parent, messages, RepositoryView::working_pane, cx),
+            issues: ScopedView::new(parent, messages, RepositoryView::issues_scope, cx),
+            pull_requests: ScopedView::new(
+                parent,
+                messages,
+                RepositoryView::pull_requests_scope,
+                cx,
+            ),
+            dependencies: ScopedView::new(parent, messages, RepositoryView::dependencies_scope, cx),
         }
     }
 }
@@ -5552,7 +5563,8 @@ impl RepositoryView {
         StyleRefinement::default().flex_none().w(px(width)).h_full()
     }
 
-    fn history_rows(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn history_rows(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.page_history(cx);
         let entity = cx.entity();
         let found = self.graph.find_hits(self.find.query());
         let on_commit: CommitSelect = {
@@ -5710,6 +5722,53 @@ impl RepositoryView {
         Some(rows.into_any_element())
     }
 
+    fn page_history(&mut self, cx: &mut Context<Self>) {
+        let window = scrolled_rows(
+            &self.graph_scroll,
+            self.graph.display_len(),
+            theme::COMMIT_ROW_HEIGHT_PX,
+        );
+        let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let settled = self.revealing.is_none();
+        if self.graph.wants_more(window.end, viewport, self.find.query(), settled) {
+            self.load_page(cx);
+        } else if settled && self.graph.wants_before(window.start, viewport, self.find.query()) {
+            self.load_before(cx);
+        }
+        self.sync_graph_heat(window, cx);
+    }
+
+    fn issues_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.load_more_issues_when_scrolled(cx);
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let panel = self.issues_panel(&data.branches, cx).flex_1().min_h_0();
+        Some(Self::fixed_subview_body(self.subview, panel).into_any_element())
+    }
+
+    fn pull_requests_scope(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.load_more_pull_requests_when_scrolled(cx);
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let width = f32::from(window.viewport_size().width) - self.sidebar.rendered_width();
+        Some(self.pull_requests_surface(&data.branches, width, cx).into_any_element())
+    }
+
+    fn dependencies_scope(
+        &mut self,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let panel = self.dependencies_panel(cx);
+        Some(Self::fixed_subview_body(self.subview, panel).into_any_element())
+    }
+
     fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {
         div()
             .debug_selector(|| REPOSITORY_SUBVIEW_ID.to_owned())
@@ -5732,33 +5791,24 @@ impl RepositoryView {
             .child(panel)
     }
 
-    fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn ready(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let content = match self.overlay_stack(cx) {
             Some(overlay) => overlay.into_any_element(),
             None => match self.subview {
                 RepositorySubview::History => self.history_columns(cx).into_any_element(),
-                RepositorySubview::PullRequests => self
-                    .pull_requests_surface(
-                        &data.branches,
-                        f32::from(window.viewport_size().width) - self.sidebar.rendered_width(),
-                        cx,
-                    )
-                    .into_any_element(),
+                RepositorySubview::PullRequests => {
+                    self.history_scopes.pull_requests.clone().into_any_element()
+                }
                 RepositorySubview::Stacks => {
                     Self::subview_body(self.subview, self.stack_panel(cx)).into_any_element()
                 }
-                RepositorySubview::Issues => Self::fixed_subview_body(
-                    self.subview,
-                    self.issues_panel(&data.branches, cx).flex_1().min_h_0(),
-                )
-                .into_any_element(),
+                RepositorySubview::Issues => self.history_scopes.issues.clone().into_any_element(),
                 RepositorySubview::Insights => {
                     Self::fixed_subview_body(self.subview, self.insights_panel(window, cx))
                         .into_any_element()
                 }
                 RepositorySubview::Dependencies => {
-                    Self::fixed_subview_body(self.subview, self.dependencies_panel(cx))
-                        .into_any_element()
+                    self.history_scopes.dependencies.clone().into_any_element()
                 }
             },
         };
@@ -5887,41 +5937,19 @@ impl Render for RepositoryView {
                     - self.sidebar.rendered_width()
                     - self.inspector.rendered_width(),
             );
-            let window = scrolled_rows(
-                &self.graph_scroll,
-                self.graph.display_len(),
-                theme::COMMIT_ROW_HEIGHT_PX,
-            );
-            let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
             self.open_probe.mark(REPOSITORY_FIRST_RENDER_EVENT);
             if !self.graph.is_empty() {
                 self.open_probe.rows_rendered();
             }
-            if self.graph.wants_more(
-                window.end,
-                viewport,
-                self.find.query(),
-                self.revealing.is_none(),
-            ) {
-                self.load_page(cx);
-            } else if self.graph.wants_before(window.start, viewport, self.find.query()) {
-                self.load_before(cx);
-            }
-            self.sync_graph_heat(window.clone(), cx);
+            self.page_history(cx);
             if !self.graph.in_flight() && self.revealing.is_none() {
                 self.sync_history_job(cx);
-            }
-            if self.subview == RepositorySubview::Issues {
-                self.load_more_issues_when_scrolled(cx);
-            }
-            if self.subview == RepositorySubview::PullRequests {
-                self.load_more_pull_requests_when_scrolled(cx);
             }
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
         self.views_menu_open &= compact;
         let body = match &self.state {
-            RepositoryState::Ready(data) => self.ready(data, window, cx),
+            RepositoryState::Ready(_) => self.ready(window, cx),
             RepositoryState::Loading => repository_loading_body(),
             RepositoryState::Failed(detail) => self.recovery_body(
                 Some(RecoveryNotice {

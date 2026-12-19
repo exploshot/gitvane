@@ -132,7 +132,7 @@ impl RepositoryView {
     }
 
     pub(super) fn working_pane(
-        &self,
+        &mut self,
         _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {

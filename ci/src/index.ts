@@ -117,8 +117,6 @@ const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const PACKAGE_TEST_BUILD = '--build'
 const PACKAGE_TEST_BUILD_JOB_FACTOR = 2
-const PACKAGE_TEST_SET_VARIABLE = 'NGG_PACKAGE_TEST_SET'
-const PACKAGE_TEST_SET_SEPARATOR = ','
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const RUST_TEST_SHARDS = 4
@@ -932,7 +930,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(invocation.rootTests)])
         .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
     }
-    return this.withStructuralHelper(this.rustTestContainer(container))
+    const prepared = this.withStructuralHelper(this.rustTestContainer(container))
+    const recorded = invocation.command[1] === PACKAGE_TEST_RUNNER
+    return (recorded ? prepared.withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, packageName]) : prepared)
       .withExec(invocation.command)
       .stdout()
   }
@@ -1413,7 +1413,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private laneGateBuild(base: Container, gates: LaneGate[]): Container {
     const validated = gates.reduce((container, gate) => container.withExec([...LANE_TARGETS, gate.packageName, ...gate.testTargets]), base)
     return this.rustTestContainer(validated)
-      .withEnvVariable(PACKAGE_TEST_SET_VARIABLE, gates.map(gate => gate.packageName).join(PACKAGE_TEST_SET_SEPARATOR))
       .withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, ...gates.map(gate => gate.packageName)])
       .withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])
   }

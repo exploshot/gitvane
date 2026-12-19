@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -27,31 +28,77 @@ FINISHED_MESSAGE = 'package tests: {label} finished in {seconds:.0f}s (exit {cod
 MISSING_MESSAGE = 'package tests: {package} serial budget tests did not pass: {missing}'
 RAN_MESSAGE = 'package tests: {package}/{target} ran {count} tests'
 INNER_CFG = '#![cfg('
-SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 CARGO_SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 ALL_TESTS = '--tests'
 # NGG-4238
-PACKAGE_SET_VARIABLE = 'NGG_PACKAGE_TEST_SET'
-PACKAGE_SET_SEPARATOR = ','
+MESSAGE_FORMAT = '--message-format=json-render-diagnostics'
+TARGET_DIRECTORY_VARIABLE = 'CARGO_TARGET_DIR'
+DEFAULT_TARGET_DIRECTORY = 'target'
+BINARIES_FILE = '.gitvane-test-binaries.json'
+MANIFEST_DIRECTORY_VARIABLE = 'CARGO_MANIFEST_DIR'
+PACKAGE_NAME_VARIABLE = 'CARGO_PKG_NAME'
+ARTIFACT_REASON = 'compiler-artifact'
+MODULE_FILTER = '{module}::'
+BINARY_HEADER_LINE = '     Running {prefix}{source} ({executable})\n'
+NO_DUPLICATE_MESSAGE = 'package tests: two test binaries recorded for {key}'
+NO_PACKAGES_MESSAGE = 'package tests: no packages to build'
+NO_BINARY_MESSAGE = 'package tests: no recorded test binary for {key}'
+
+
+def binaries_path():
+    return Path(os.environ.get(TARGET_DIRECTORY_VARIABLE, DEFAULT_TARGET_DIRECTORY)) / BINARIES_FILE
+
+
+def recorded_binaries():
+    path = binaries_path()
+    if not path.is_file():
+        raise ValueError(f'package tests: {path} is missing, build the packages first')
+    return json.loads(path.read_text())
 
 
 def package_flags(packages):
     return [argument for package in packages for argument in ('-p', package)]
 
 
-def selected_packages(package):
-    configured = os.environ.get(PACKAGE_SET_VARIABLE, '')
-    others = [name for name in configured.split(PACKAGE_SET_SEPARATOR)
-              if name and name != package]
-    return [package, *others]
+def required_features(packages):
+    return sorted({f'{package}/{feature}' for package in packages
+                   if package in cargo_test_targets.PACKAGES
+                   for features in cargo_test_targets.declared_test_targets(package).values()
+                   for feature in features})
 
 
-def test_command(package, targets, flags=()):
-    selectors = [argument for target in targets
-                 for argument in (['--lib'] if target == lane_targets.LIB_TARGET
-                                  else ['--test', target])]
-    return [sys.executable, str(SNAPSHOT), 'test', '--locked',
-            *package_flags(selected_packages(package)), *flags, *selectors]
+def package_name(package_id):
+    location, separator, fragment = package_id.partition('#')
+    if not separator:
+        return package_id.split(' ', 1)[0]
+    name, versioned, _ = fragment.partition('@')
+    return name if versioned else location.rstrip('/').rsplit('/', 1)[-1]
+
+
+def record_binary(binaries, line):
+    try:
+        message = json.loads(line)
+    except ValueError:
+        message = None
+    if not isinstance(message, dict):
+        sys.stdout.write(line)
+        return
+    artifact = message.get('target', {})
+    if message.get('reason') != ARTIFACT_REASON or not message['profile']['test'] \
+            or not message.get('executable'):
+        return
+    kinds = set(artifact['kind'])
+    if lane_targets.TEST_KIND in kinds:
+        name = artifact['name']
+    elif kinds & lane_targets.LIB_KINDS:
+        name = lane_targets.LIB_TARGET
+    else:
+        return
+    key = f'{package_name(message["package_id"])}/{name}'
+    if key in binaries:
+        raise ValueError(NO_DUPLICATE_MESSAGE.format(key=key))
+    binaries[key] = {'executable': message['executable'], 'source': artifact['src_path'],
+                     'directory': str(Path(message['manifest_path']).parent)}
 
 
 def pinned_names(package, target):
@@ -59,12 +106,6 @@ def pinned_names(package, target):
     if len(pinned) != len(set(pinned)):
         raise ValueError('duplicate serial budget test names')
     return pinned
-
-
-def declared_targets(package):
-    if package not in cargo_test_targets.PACKAGES:
-        return None
-    return cargo_test_targets.declared_test_targets(package)
 
 
 def target_source(package, target):
@@ -79,16 +120,40 @@ def gated_by_inner_cfg(package, target):
 
 
 def build(packages):
-    compiled = [[sys.executable, str(CARGO_SNAPSHOT), 'test', '--locked',
-                 *package_flags(packages), NO_RUN, ALL_TESTS]]
-    compiled.append([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
-                     '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
-                     '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])
-    for command in compiled:
-        status = subprocess.call(command)
-        if status:
-            return status
-    return 0
+    packages = list(dict.fromkeys(packages))
+    if not packages:
+        raise ValueError(NO_PACKAGES_MESSAGE)
+    features = required_features(packages)
+    command = [sys.executable, str(CARGO_SNAPSHOT), 'test', '--locked', *package_flags(packages),
+               *(['--features', ','.join(features)] if features else []), NO_RUN, ALL_TESTS,
+               MESSAGE_FORMAT]
+    binaries = {}
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    for line in child.stdout:
+        record_binary(binaries, line)
+    if child.wait():
+        return child.returncode
+    path = binaries_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(binaries))
+    return subprocess.call([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
+                            '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
+                            '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])
+
+
+def binary_filters(binaries, package, targets):
+    invocations = {}
+    for target in targets:
+        key = f'{package}/{target}'
+        if key in binaries:
+            invocations.setdefault(key, [])
+            continue
+        consolidated = f'{package}/{cargo_test_targets.PACKAGES[package][2]}' \
+            if package in cargo_test_targets.PACKAGES else None
+        if consolidated not in binaries or not cargo_test_targets.module_exists(package, target):
+            raise ValueError(NO_BINARY_MESSAGE.format(key=key))
+        invocations.setdefault(consolidated, []).append(MODULE_FILTER.format(module=target))
+    return invocations
 
 
 def run(package, targets, root_skips=()):
@@ -96,7 +161,7 @@ def run(package, targets, root_skips=()):
     budget = [name for names in pinned.values() for name in names]
     if set(budget) & set(root_skips):
         raise ValueError('serial budget tests overlap root-only tests')
-    declared = declared_targets(package)
+    binaries = recorded_binaries()
     bounded = [target for target in targets if pinned[target]]
     serial = [target for target in targets
               if not pinned[target] and (package, target) in SERIAL_TARGETS]
@@ -107,19 +172,19 @@ def run(package, targets, root_skips=()):
     for group, threads, names, covered in groups:
         arguments = [*threads, *(argument for name in names for argument in ('--skip', name))]
         if group:
-            failed |= not run_group(package, group, [*test_command(package, group),
-                                                      *(['--', *arguments] if arguments else [])],
-                                    declared=declared, covered=covered)
+            failed |= not run_group(package, group, arguments, binaries, covered=covered)
     if bounded:
-        exact = [*test_command(package, bounded), '--', SERIAL_THREADS, '--exact', *budget]
-        failed |= not run_group(package, bounded, exact, declared=declared, expected=budget)
+        failed |= not run_group(package, bounded, [SERIAL_THREADS, '--exact', *budget], binaries,
+                                expected=budget, covered=True)
     return int(failed)
 
 
-def stream(invocation, label):
+def stream(invocation, label, record, package):
     started = time.monotonic()
+    environment = {**os.environ, MANIFEST_DIRECTORY_VARIABLE: record['directory'],
+                   PACKAGE_NAME_VARIABLE: package}
     child = subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True)
+                             text=True, cwd=record['directory'], env=environment)
     lines = []
     for line in child.stdout:
         sys.stdout.write(line)
@@ -131,22 +196,29 @@ def stream(invocation, label):
     return child.returncode, ''.join(lines)
 
 
-def run_group(package, targets, command, declared=None, expected=(), covered=False):
+def run_group(package, targets, arguments, binaries, expected=(), covered=False):
     sections = Counter()
     modules = Counter()
-    label = f'{package}/{",".join(targets)}'
-    code, output = stream(command, label)
+    output = ''
+    for key, filters in binary_filters(binaries, package, targets).items():
+        record = binaries[key]
+        prefix = LIB_HEADER_PREFIX if key == f'{package}/{lane_targets.LIB_TARGET}' else ''
+        header = BINARY_HEADER_LINE.format(prefix=prefix, source=record['source'],
+                                           executable=record['executable'])
+        sys.stdout.write(header)
+        code, text = stream([record['executable'], *filters, *arguments], key, record, package)
+        output += header + text
+        if code:
+            passed_counts(output, sections, modules)
+            return False
     passed_counts(output, sections, modules)
-    if code:
-        return False
     passed = set(PASSED_NAME.findall(output))
     missing = sorted(set(expected) - passed)
     if missing:
         print(MISSING_MESSAGE.format(package=package, missing=missing), file=sys.stderr)
         return False
     for target in targets:
-        is_module = declared is not None and target != lane_targets.LIB_TARGET \
-            and target not in declared
+        is_module = f'{package}/{target}' not in binaries
         count = modules[target] if is_module else sections[target]
         if target == lane_targets.LIB_TARGET and target in sections:
             continue

@@ -118,7 +118,7 @@ fn stale_generation_cannot_clear_or_cache_over_the_new_gate() {
     std::thread::sleep(STALE_SETTLE);
     let old_calls = Arc::new(AtomicUsize::new(0));
     let old_calls_for_read = Arc::clone(&old_calls);
-    slow(read_with(SERVICE, STALE_ACCOUNT, move || {
+    slow(read_timed(STALE_ACCOUNT, move || {
         old_calls_for_read.fetch_add(1, Ordering::Relaxed);
         Ok(Some(vec![9]))
     }));

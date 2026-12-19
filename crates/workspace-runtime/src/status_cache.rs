@@ -71,6 +71,11 @@ impl WatchPresence {
     }
 }
 
+// see NGG-4248
+pub fn event_invalidates(result: &notify::Result<notify::Event>) -> bool {
+    !matches!(result, Ok(event) if matches!(event.kind, notify::EventKind::Access(_)))
+}
+
 pub fn invalidate(watched: &[PathBuf]) -> Result<()> {
     let mut guard = roots()?;
     for path in watched {

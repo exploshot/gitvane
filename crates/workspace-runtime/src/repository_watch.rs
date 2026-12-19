@@ -545,7 +545,9 @@ impl RepositoryWatchService {
         let callback_new_directories = Arc::clone(&new_directories);
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-                if let Err(error) = crate::status_cache::invalidate(&callback_roots) {
+                if crate::status_cache::event_invalidates(&result)
+                    && let Err(error) = crate::status_cache::invalidate(&callback_roots)
+                {
                     record_callback_error(&callback_error, &error.to_string());
                     callback_stop.store(true, Ordering::Release);
                     return;

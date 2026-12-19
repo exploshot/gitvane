@@ -137,3 +137,29 @@ fn reading_a_removed_directory_reports_the_path_unavailable_while_watching() {
         other => panic!("expected RepositoryPathUnavailable, got {other:?}"),
     }
 }
+
+#[test]
+fn access_events_do_not_invalidate_but_changes_and_errors_do() {
+    use notify::event::{AccessKind, AccessMode, DataChange, ModifyKind};
+    use notify::{Event, EventKind};
+    use workspace_runtime::status_cache::event_invalidates;
+
+    let access = [
+        EventKind::Access(AccessKind::Open(AccessMode::Any)),
+        EventKind::Access(AccessKind::Close(AccessMode::Read)),
+    ];
+    let changes = [
+        EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+        EventKind::Create(notify::event::CreateKind::File),
+        EventKind::Remove(notify::event::RemoveKind::File),
+    ];
+    assert_eq!(access.len(), 2);
+    for kind in access {
+        assert!(!event_invalidates(&Ok(Event::new(kind))));
+    }
+    assert_eq!(changes.len(), 3);
+    for kind in changes {
+        assert!(event_invalidates(&Ok(Event::new(kind))));
+    }
+    assert!(event_invalidates(&Err(notify::Error::generic("watch failed"))));
+}

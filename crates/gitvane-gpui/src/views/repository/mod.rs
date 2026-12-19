@@ -1225,6 +1225,10 @@ impl RepositoryView {
         self.loads.in_flight() || self.graph.in_flight()
     }
 
+    pub fn history_settled(&self) -> bool {
+        !self.history_settling() && !self.graph.reload_pending()
+    }
+
     fn verify_selection(&mut self, cx: &mut Context<Self>) {
         self.selection_checks.reset();
         self.check_selection(cx);

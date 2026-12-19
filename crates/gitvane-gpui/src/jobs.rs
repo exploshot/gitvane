@@ -285,7 +285,10 @@ impl BackgroundJobs {
     ) -> Result<()> {
         let job = self.retire(id)?;
         let elapsed = job.elapsed(Instant::now());
-        if job.routine && elapsed < theme::JOB_ROUTINE_VISIBLE_AFTER {
+        if job.routine
+            && outcome != JobOutcome::Failed
+            && elapsed < theme::JOB_ROUTINE_VISIBLE_AFTER
+        {
             cx.notify();
             return Ok(());
         }
@@ -357,17 +360,6 @@ pub async fn track<T>(
     track_classified(jobs, messages, label, work, |_| JobOutcome::Finished, cx).await
 }
 
-async fn track_routine<T>(
-    jobs: &Entity<BackgroundJobs>,
-    messages: &Entity<MessageCentre>,
-    label: &'static str,
-    work: impl Future<Output = Result<T>>,
-    cx: &mut AsyncApp,
-) -> Result<T> {
-    let id = jobs.update(cx, |jobs, cx| jobs.start_routine(label, cx));
-    settle_work(jobs, messages, id, work, |_| JobOutcome::Finished, cx).await
-}
-
 pub struct JobTracking<T> {
     pub canceller: Option<JobCanceller>,
     pub classify: fn(&T) -> JobOutcome,
@@ -396,7 +388,7 @@ pub fn spawn_tracked_with<V: 'static, T: 'static>(
                 track_cancellable_classified(&jobs, &messages, label, canceller, classify, work, cx)
                     .await
             }
-            (Some(label), None) => track_routine(&jobs, &messages, label, work, cx).await,
+            (Some(label), None) => track(&jobs, &messages, label, work, cx).await,
             (None, _) => work.await,
         };
         if let Ok(value) = &outcome

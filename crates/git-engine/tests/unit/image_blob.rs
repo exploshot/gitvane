@@ -7,8 +7,8 @@ use shared_types::ImageBlobRead;
 
 use super::{
     MAX_IMAGE_SNAPSHOT_BYTES, MAX_IMAGE_SNAPSHOT_ENTRIES, MAX_IMAGE_SNAPSHOT_LOCATORS,
-    SNAPSHOT_FILE_PREFIX, SnapshotBatch, SnapshotDirectory, SnapshotRead, SnapshotStore,
-    read_image_blob_in, repository_key,
+    SNAPSHOT_DIR_PREFIX, SNAPSHOT_FILE_PREFIX, SNAPSHOT_OWNER_LOCK_FILE, SnapshotBatch,
+    SnapshotDirectory, SnapshotRead, SnapshotStore, read_image_blob_in, repository_key,
 };
 
 const SNAPSHOT_POPULATION_FLOOR: usize = 2;
@@ -35,13 +35,16 @@ fn next_process_recovers_abandoned_snapshot_files_and_preserves_live_snapshots()
     std::fs::set_permissions(root.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .expect("private root");
     let live = SnapshotDirectory::new_in(root.path()).expect("live snapshot directory");
-    let abandoned = SnapshotDirectory::new_in(root.path()).expect("abandoned snapshot directory");
-    let stale_file = abandoned.directory.path().join(format!("{SNAPSHOT_FILE_PREFIX}stale"));
+    let abandoned = tempfile::Builder::new()
+        .prefix(SNAPSHOT_DIR_PREFIX)
+        .tempdir_in(root.path())
+        .expect("abandoned snapshot directory");
+    std::fs::write(abandoned.path().join(SNAPSHOT_OWNER_LOCK_FILE), b"")
+        .expect("unheld owner lock");
+    let stale_file = abandoned.path().join(format!("{SNAPSHOT_FILE_PREFIX}stale"));
     std::fs::write(&stale_file, PNG_SIGNATURE).expect("abandoned snapshot file");
     assert!(stale_file.is_file());
-    let SnapshotDirectory { directory, _lock } = abandoned;
-    std::mem::forget(directory);
-    drop(_lock);
+    std::mem::forget(abandoned);
     let recovered = SnapshotDirectory::new_in(root.path()).expect("recovered snapshot directory");
     assert!(!stale_file.exists());
     assert!(live.directory.path().is_dir());

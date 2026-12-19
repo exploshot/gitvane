@@ -231,6 +231,16 @@ pub struct RepositoryWatchService {
     profile: WatchProfile,
 }
 
+struct WatchSpawn<'a> {
+    repo_path: &'a str,
+    generation: u32,
+    subscription: u32,
+    paths: &'a [PathBuf],
+    watched_paths: HashSet<PathBuf>,
+    coverage: WatchCoverage,
+    presence: Arc<crate::status_cache::WatchPresence>,
+}
+
 struct WatchCoverage {
     content_roots: Vec<PathBuf>,
     expected_creation: Vec<PathBuf>,
@@ -457,19 +467,21 @@ impl RepositoryWatchService {
         };
         let coverage = build_recovery_coverage(common, recovery_ancestors, recovery_watch_roots)?;
         let presence = Arc::new(crate::status_cache::WatchPresence::register(&paths)?);
-        let spawned = self.spawn_watch_worker(
+        let spawned = self.spawn_watch_worker(WatchSpawn {
             repo_path,
             generation,
             subscription,
-            &paths,
+            paths: &paths,
             watched_paths,
             coverage,
-            Arc::clone(&presence),
-        );
+            presence: Arc::clone(&presence),
+        });
         let (stop, worker, ref_changes, watched_directories, exited) = match spawned {
             Ok(spawned) => spawned,
             Err(error) => {
-                presence.release()?;
+                if let Err(release_error) = presence.release() {
+                    eprintln!("repository watcher status presence not released: {release_error}");
+                }
                 return Err(error);
             }
         };
@@ -502,16 +514,16 @@ impl RepositoryWatchService {
         })
     }
 
-    fn spawn_watch_worker(
-        &self,
-        repo_path: &str,
-        generation: u32,
-        subscription: u32,
-        paths: &[PathBuf],
-        watched_paths: HashSet<PathBuf>,
-        coverage: WatchCoverage,
-        presence: Arc<crate::status_cache::WatchPresence>,
-    ) -> Result<SpawnedWatchWorker, Error> {
+    fn spawn_watch_worker(&self, request: WatchSpawn<'_>) -> Result<SpawnedWatchWorker, Error> {
+        let WatchSpawn {
+            repo_path,
+            generation,
+            subscription,
+            paths,
+            watched_paths,
+            coverage,
+            presence,
+        } = request;
         let remote = matches!(self.profile, WatchProfile::Remote);
         let WatchCoverage { content_roots, expected_creation, recovery_ancestor_paths, recovery } =
             coverage;

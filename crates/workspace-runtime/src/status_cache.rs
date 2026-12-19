@@ -85,6 +85,19 @@ fn watched_generation(root: &Path) -> Result<Option<u64>> {
     Ok(roots()?.get(root).filter(|entry| entry.watchers > 0).map(|entry| entry.generation))
 }
 
+enum CacheKey {
+    Keyed(String),
+    Unavailable,
+}
+
+fn cache_key(path: &str) -> Result<CacheKey> {
+    match git_engine::get_repository_change_token(path) {
+        Ok(token) => Ok(CacheKey::Keyed(token)),
+        Err(error @ Error::RepositoryPathUnavailable { .. }) => Err(error),
+        Err(_) => Ok(CacheKey::Unavailable),
+    }
+}
+
 pub fn read_status(
     path: &str,
     lookup: StatusLookup,
@@ -93,13 +106,16 @@ pub fn read_status(
     if roots()?.is_empty() {
         return read();
     }
-    let token = git_engine::get_repository_change_token(path)?;
     let root = Path::new(path).canonicalize().map_err(|error| Error::Git {
         operation: STATUS_CACHE_OPERATION,
         detail: error.to_string(),
     })?;
     let Some(generation) = watched_generation(&root)? else {
         return read();
+    };
+    let token = match cache_key(path)? {
+        CacheKey::Keyed(token) => token,
+        CacheKey::Unavailable => return read(),
     };
     if lookup == StatusLookup::Use
         && let Some(entry) = roots()?.get(&root).and_then(|entry| entry.cached.as_ref())

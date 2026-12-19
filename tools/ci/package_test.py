@@ -44,9 +44,12 @@ HOST_PREFIX = 'host: '
 RUNNER_VARIABLE = 'CARGO_TARGET_{triple}_RUNNER'
 MODULE_FILTER = '{module}::'
 BINARY_HEADER_LINE = '     Running {prefix}{source} ({executable})\n'
-NO_DUPLICATE_MESSAGE = 'package tests: two test binaries recorded for {key}'
-NO_PACKAGES_MESSAGE = 'package tests: no packages to build'
-NO_BINARY_MESSAGE = 'package tests: no recorded test binary for {key}'
+NO_DUPLICATE_MESSAGE = 'two test binaries recorded for {key}'
+NO_PACKAGES_MESSAGE = 'no packages to build'
+RUSTC_FAILED_MESSAGE = 'rustc -vV failed: {error}'
+NO_HOST_MESSAGE = 'rustc -vV printed no host line'
+TRIPLE_TRANSLATION = str.maketrans('-.', '__')
+NO_BINARY_MESSAGE = 'no recorded test binary for {key}'
 
 
 def binaries_path():
@@ -56,15 +59,20 @@ def binaries_path():
 def recorded_binaries():
     path = binaries_path()
     if not path.is_file():
-        raise ValueError(f'package tests: {path} is missing, build the packages first')
+        raise ValueError(f'{path} is missing, build the packages first')
     return json.loads(path.read_text())
 
 
 def host_runner():
-    report = subprocess.run(RUSTC_VERSION_COMMAND, capture_output=True, text=True, check=True)
-    host = next(line[len(HOST_PREFIX):] for line in report.stdout.splitlines()
-                if line.startswith(HOST_PREFIX))
-    triple = host.upper().replace('-', '_')
+    try:
+        report = subprocess.run(RUSTC_VERSION_COMMAND, capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError(RUSTC_FAILED_MESSAGE.format(error=error)) from error
+    host = next((line[len(HOST_PREFIX):] for line in report.stdout.splitlines()
+                 if line.startswith(HOST_PREFIX)), None)
+    if host is None:
+        raise ValueError(NO_HOST_MESSAGE)
+    triple = host.upper().translate(TRIPLE_TRANSLATION)
     return shlex.split(os.environ.get(RUNNER_VARIABLE.format(triple=triple), ''))
 
 
@@ -162,8 +170,9 @@ def binary_filters(binaries, package, targets):
             continue
         consolidated = f'{package}/{cargo_test_targets.PACKAGES[package][2]}' \
             if package in cargo_test_targets.PACKAGES else None
-        if consolidated not in binaries or not cargo_test_targets.module_exists(package, target):
+        if consolidated not in binaries:
             raise ValueError(NO_BINARY_MESSAGE.format(key=key))
+        cargo_test_targets.module_exists(package, target)
         invocations.setdefault(consolidated, []).append(MODULE_FILTER.format(module=target))
     return invocations
 
@@ -174,6 +183,7 @@ def run(package, targets, root_skips=()):
     if set(budget) & set(root_skips):
         raise ValueError('serial budget tests overlap root-only tests')
     binaries = recorded_binaries()
+    runner = host_runner()
     bounded = [target for target in targets if pinned[target]]
     serial = [target for target in targets
               if not pinned[target] and (package, target) in SERIAL_TARGETS]
@@ -184,16 +194,15 @@ def run(package, targets, root_skips=()):
     for group, threads, names, covered in groups:
         arguments = [*threads, *(argument for name in names for argument in ('--skip', name))]
         if group:
-            failed |= not run_group(package, group, arguments, binaries, covered=covered)
+            failed |= not run_group(package, group, arguments, binaries, runner, covered=covered)
     if bounded:
         failed |= not run_group(package, bounded, [SERIAL_THREADS, '--exact', *budget], binaries,
-                                expected=budget, covered=True)
+                                runner, expected=budget, covered=True)
     return int(failed)
 
 
 def stream(invocation, label, record, package):
     started = time.monotonic()
-    invocation = [*host_runner(), *invocation]
     environment = {**os.environ, MANIFEST_DIRECTORY_VARIABLE: record['directory'],
                    PACKAGE_NAME_VARIABLE: package}
     child = subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -209,7 +218,7 @@ def stream(invocation, label, record, package):
     return child.returncode, ''.join(lines)
 
 
-def run_group(package, targets, arguments, binaries, expected=(), covered=False):
+def run_group(package, targets, arguments, binaries, runner, expected=(), covered=False):
     sections = Counter()
     modules = Counter()
     output = ''
@@ -219,7 +228,7 @@ def run_group(package, targets, arguments, binaries, expected=(), covered=False)
         header = BINARY_HEADER_LINE.format(prefix=prefix, source=record['source'],
                                            executable=record['executable'])
         sys.stdout.write(header)
-        code, text = stream([record['executable'], *filters, *arguments], key, record, package)
+        code, text = stream([*runner, record['executable'], *filters, *arguments], key, record, package)
         output += header + text
         if code:
             passed_counts(output, sections, modules)
@@ -258,11 +267,11 @@ def passed_counts(output, sections, modules):
 if __name__ == '__main__':
     if len(sys.argv) < 3:
         raise SystemExit('usage: package_test.py --build PACKAGE [PACKAGE ...] | PACKAGE TARGET [TARGET ...] [-- ROOT_SKIP ...]')
-    if sys.argv[1] == BUILD_MODE:
-        raise SystemExit(build(sys.argv[2:]))
     arguments = sys.argv[2:]
     split = arguments.index('--') if '--' in arguments else len(arguments)
     try:
+        if sys.argv[1] == BUILD_MODE:
+            raise SystemExit(build(arguments))
         raise SystemExit(run(sys.argv[1], arguments[:split], arguments[split + 1:]))
     except ValueError as error:
         raise SystemExit(f'package tests: {error}') from error

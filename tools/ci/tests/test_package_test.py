@@ -10,6 +10,8 @@ sys.path.insert(0, str(ROOT / 'tools/ci'))
 import package_test
 from fake_child import FakeChild
 
+HOST_RUNNER = package_test.host_runner
+
 
 def section(name, passed):
     return (f'     Running tests/{name}.rs (target/debug/deps/{name}-0123abcd)\n'
@@ -117,6 +119,7 @@ class PackageTestLaneTests(unittest.TestCase):
                                     return_value=self.binaries)
         patched.start()
         self.addCleanup(patched.stop)
+        self.start_host_runner([])
         self.sources = tempfile.TemporaryDirectory()
         self.addCleanup(self.sources.cleanup)
         self.set_source('use std::fmt;\n')
@@ -141,6 +144,29 @@ class PackageTestLaneTests(unittest.TestCase):
         environment = run.call_args_list[0].kwargs['env']
         self.assertEqual(environment['CARGO_MANIFEST_DIR'], '/work/crates/store')
         self.assertEqual(environment['CARGO_PKG_NAME'], 'store')
+
+    def start_host_runner(self, runner):
+        patched = mock.patch.object(package_test, 'host_runner', return_value=runner)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_the_exec_goes_through_the_host_cargo_runner_when_one_is_set(self):
+        report = mock.Mock(stdout='rustc 1\nhost: x86_64-unknown-linux-gnu\n')
+        configured = {'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER': 'python3 /src/runner.py'}
+        with mock.patch.dict(package_test.os.environ, configured), \
+                mock.patch.object(package_test, 'host_runner', HOST_RUNNER), \
+                mock.patch.object(package_test.subprocess, 'run', return_value=report):
+            _, run = self.run_package(['a'], section('a', 1))
+        self.assertEqual(run.call_args.args[0],
+                         ['python3', '/src/runner.py', self.binaries['store/a']['executable']])
+
+    def test_the_exec_is_direct_without_a_cargo_runner(self):
+        report = mock.Mock(stdout='host: x86_64-unknown-linux-gnu\n')
+        with mock.patch.dict(package_test.os.environ, clear=True), \
+                mock.patch.object(package_test, 'host_runner', HOST_RUNNER), \
+                mock.patch.object(package_test.subprocess, 'run', return_value=report):
+            _, run = self.run_package(['a'], section('a', 1))
+        self.assertEqual(run.call_args.args[0], [self.binaries['store/a']['executable']])
 
     def test_another_package_binary_is_never_run(self):
         _, run = self.run_package(['a'], section('a', 1))

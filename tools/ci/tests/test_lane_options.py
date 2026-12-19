@@ -234,6 +234,7 @@ class ZeroTestRefusalTests(unittest.TestCase):
         binaries = {'store/cache_roles': {'executable': '/t/deps/cache_roles-0123abcd',
                                           'source': 'tests/cache_roles.rs', 'directory': '/w'}}
         with mock.patch.object(package_test.subprocess, 'Popen', side_effect=children), \
+                mock.patch.object(package_test, 'host_runner', return_value=[]), \
                 mock.patch.object(package_test, 'recorded_binaries', return_value=binaries), \
                 mock.patch.object(package_test, 'gated_by_inner_cfg', return_value=False):
             return package_test.run('store', ['cache_roles'])

@@ -37,6 +37,11 @@ fn scrolling_the_history_list_does_not_notify_the_repository_view() {
     let view = shell
         .read_with(&*window, |shell, _| shell.repository_view().cloned())
         .expect("repository view");
+    repository_mount::wait_until(window, "history never settled", |window| {
+        shell.read_with(&*window, |shell, cx| {
+            shell.repository_view().is_some_and(|view| view.read(cx).history_settled())
+        })
+    });
     for _ in 0..WARMUP_DRAWS {
         support::redraw(window);
     }
@@ -46,9 +51,11 @@ fn scrolling_the_history_list_does_not_notify_the_repository_view() {
     );
     let list = support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
     window.simulate_mouse_move(list.center(), None, Modifiers::none());
-    for _ in 0..WARMUP_DRAWS {
-        support::redraw(window);
-    }
+    repository_mount::wait_until(window, "history never settled", |window| {
+        shell.read_with(&*window, |shell, cx| {
+            shell.repository_view().is_some_and(|view| view.read(cx).history_settled())
+        })
+    });
     let notifications = Rc::new(Cell::new(0usize));
     let counter = Rc::clone(&notifications);
     window.update(|_, cx| {

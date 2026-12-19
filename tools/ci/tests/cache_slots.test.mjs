@@ -12,6 +12,7 @@ const CARGO_TARGET_MOUNT = '.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume
 const STRUCTURE = fileURLToPath(new URL('./cargo_cache_structure.py', import.meta.url))
 const SHARED_VOLUMES = ['CARGO_REGISTRY_VOLUME', 'CARGO_GIT_VOLUME', 'CARGO_DENY_HOME_VOLUME']
 const SLOTS = ['a', 'b']
+const ENGINE_SHARED_NAMES = ['ngg-cargo-target-rust-1.98.0-sharded-tests-snapshot-v1']
 const CARGO_CACHE_PREFIX = 'ngg-cargo-target-rust-1.98.0'
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
@@ -56,7 +57,9 @@ test('all cargo target names retain their default and isolate each slot', () => 
   const bodyStart = start + METHOD_START.length
   const end = SOURCE.indexOf(METHOD_END, bodyStart)
   assert.ok(end > bodyStart)
-  const volumeName = new Function('name', SOURCE.slice(bodyStart, end))
+  const volumeName = new Function('ENGINE_SHARED_VOLUMES', 'name', SOURCE.slice(bodyStart, end))
+  const slotted = (cacheSlot, name) => volumeName.call({ cacheSlot }, new Set(ENGINE_SHARED_NAMES), name)
+  assert.ok(SOURCE.includes('const ENGINE_SHARED_VOLUMES = new Set([CARGO_SHARDED_TEST_VOLUME])'))
   assert.match(SOURCE, /@func\(\)\s+cacheSlot: string\s+constructor\(cacheSlot: string = ''\) \{\s+this\.cacheSlot = cacheSlot\s+\}/)
   assert.equal(mountedTargets, EXPECTED_TARGET_MOUNTS)
   assert.ok(SOURCE.includes(CARGO_TARGET_MOUNT))
@@ -66,9 +69,9 @@ test('all cargo target names retain their default and isolate each slot', () => 
     new Function(...Object.keys(templateValues), `return ${template}`)(...Object.values(templateValues)))
   assert.deepEqual([...names].sort(), [...EXPECTED_DEFAULT_NAMES].sort())
   for (const name of names) {
-    assert.equal(volumeName.call({ cacheSlot: '' }, name), name)
+    assert.equal(slotted('', name), name)
     for (const slot of SLOTS) {
-      assert.equal(volumeName.call({ cacheSlot: slot }, name), `${name}-slot-${slot}`)
+      assert.equal(slotted(slot, name), ENGINE_SHARED_NAMES.includes(name) ? name : `${name}-slot-${slot}`)
     }
   }
   for (const shared of SHARED_VOLUMES) {

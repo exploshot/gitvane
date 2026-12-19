@@ -267,8 +267,11 @@ class GateCompletionTests(unittest.TestCase):
             token = gate.SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
             try:
                 self.assertEqual(self.run_gate(args), 0)
-                with self.assertRaises(gate.GateSilenceTimeout):
-                    gate.bounded_seconds()
+                deadline = gate.SILENCE_DEADLINE.get()
+                self.assertLessEqual(deadline, time.monotonic() + args.silence_seconds)
+                with mock.patch.object(gate.time, 'monotonic', return_value=deadline):
+                    with self.assertRaises(gate.GateSilenceTimeout):
+                        gate.bounded_seconds()
                 self.assert_output(args)
                 self.assertFalse(args.log.exists())
             finally:

@@ -117,8 +117,8 @@ const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const PACKAGE_TEST_BUILD = '--build'
 const PACKAGE_TEST_BUILD_JOB_FACTOR = 2
-const FEATURE_UNIFICATION_VARIABLE = 'CARGO_RESOLVER_FEATURE_UNIFICATION'
-const FEATURE_UNIFICATION_WORKSPACE = 'workspace'
+const PACKAGE_TEST_SET_VARIABLE = 'NGG_PACKAGE_TEST_SET'
+const PACKAGE_TEST_SET_SEPARATOR = ','
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const RUST_TEST_SHARDS = 4
@@ -196,7 +196,6 @@ const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
 const clippyProduction = (container: Container): Container => container.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_CHECKS.flat(), '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS])
-const workspaceFeatureUnification = (container: Container): Container => container.withEnvVariable(FEATURE_UNIFICATION_VARIABLE, FEATURE_UNIFICATION_WORKSPACE)
 const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
@@ -884,7 +883,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async clippyBody(source: Directory): Promise<string> {
-    return clippyProduction(workspaceFeatureUnification(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source))))
+    return clippyProduction(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec(CLIPPY_ALL_TARGETS))
       .stdout()
   }
@@ -1414,7 +1413,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private laneGateBuild(base: Container, gates: LaneGate[]): Container {
     const validated = gates.reduce((container, gate) => container.withExec([...LANE_TARGETS, gate.packageName, ...gate.testTargets]), base)
     return this.rustTestContainer(validated)
-      .withEnvVariable(FEATURE_UNIFICATION_VARIABLE, FEATURE_UNIFICATION_WORKSPACE)
+      .withEnvVariable(PACKAGE_TEST_SET_VARIABLE, gates.map(gate => gate.packageName).join(PACKAGE_TEST_SET_SEPARATOR))
       .withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, ...gates.map(gate => gate.packageName)])
       .withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])
   }
@@ -1448,7 +1447,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
       rustTestShards = rust
     }
-    const clippyLinted = (container: Container): Container => clippyProduction(workspaceFeatureUnification(container).withExec(CLIPPY_ALL_TARGETS))
+    const clippyLinted = (container: Container): Container => clippyProduction(container.withExec(CLIPPY_ALL_TARGETS))
     const clippyLane = (): Promise<string> => clippyLinted(rust).stdout()
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])

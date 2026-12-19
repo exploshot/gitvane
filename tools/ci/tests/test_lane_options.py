@@ -150,15 +150,19 @@ class LaneOptionTests(unittest.TestCase):
         checks = re.search(r'const PRODUCTION_CHECKS = (.*)\n', source).group(1)
         self.assertGreaterEqual(len(re.findall(r"'-p'", checks)), 2)
 
-    def test_package_test_build_and_run_share_one_workspace_feature_set(self):
+    def test_package_test_build_and_run_select_one_package_set(self):
         source = INDEX_PATH.read_text()
-        self.assertIn("const FEATURE_UNIFICATION_VARIABLE = 'CARGO_RESOLVER_FEATURE_UNIFICATION'", source)
-        self.assertIn("const FEATURE_UNIFICATION_WORKSPACE = 'workspace'", source)
+        self.assertNotIn('FEATURE_UNIFICATION', source)
+        self.assertNotIn('CARGO_RESOLVER_FEATURE_UNIFICATION', source)
+        self.assertIn("const PACKAGE_TEST_SET_VARIABLE = 'NGG_PACKAGE_TEST_SET'", source)
+        self.assertEqual(package_test.PACKAGE_SET_VARIABLE, 'NGG_PACKAGE_TEST_SET')
+        self.assertIn("const PACKAGE_TEST_SET_SEPARATOR = ','", source)
+        self.assertEqual(package_test.PACKAGE_SET_SEPARATOR, ',')
         build = source[source.index('private laneGateBuild('):source.index('private laneGateRun(')]
-        self.assertEqual(build.count('.withEnvVariable(FEATURE_UNIFICATION_VARIABLE, FEATURE_UNIFICATION_WORKSPACE)'), 1)
-        self.assertLess(build.index('FEATURE_UNIFICATION_VARIABLE'), build.index('PACKAGE_TEST_BUILD'))
+        self.assertEqual(build.count('.withEnvVariable(PACKAGE_TEST_SET_VARIABLE, '), 1)
+        self.assertLess(build.index('PACKAGE_TEST_SET_VARIABLE'), build.index('PACKAGE_TEST_BUILD'))
+        self.assertEqual(build.count('PACKAGE_TEST_BUILD'), 1)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
-        self.assertNotIn('FEATURE_UNIFICATION', run)
         for rebuilt in ('withMountedCache', 'withEnvVariable', 'rustToolchainContainer', 'CARGO_'):
             self.assertNotIn(rebuilt, run)
         self.assertIn('laneGateRun(built, laneGates)', source)

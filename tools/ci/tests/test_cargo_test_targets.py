@@ -19,6 +19,16 @@ class GroupingTests(unittest.TestCase):
             with mock.patch.object(cargo_test_targets, 'module_exists'):
                 return cargo_test_targets.commands(arguments)
 
+    def test_the_first_package_selects_targets_and_the_rest_stay_in_the_command(self):
+        arguments = ['test', '-p', 'store', '-p', 'providers', '--test', 'm', '--test', 'a']
+        with mock.patch.object(cargo_test_targets, 'declared_test_targets',
+                               return_value=DECLARED):
+            with mock.patch.object(cargo_test_targets, 'module_exists'):
+                commands = cargo_test_targets.commands(arguments)
+        self.assertEqual(commands, [['test', '-p', 'store', '-p', 'providers', '--test',
+                                     CONSOLIDATED, '--', 'm::'],
+                                    ['test', '-p', 'store', '-p', 'providers', '--test', 'a']])
+
     def test_modules_share_one_command_with_one_filter_each(self):
         self.assertEqual(self.commands('--test', 'm', '--test', 'n'),
                          [['test', '-p', 'store', '--test', CONSOLIDATED, '--', 'm::', 'n::']])

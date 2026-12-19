@@ -41,9 +41,7 @@ def selected_targets(arguments):
             if argument == '--test':
                 selected.append(value)
             else:
-                if package is not None and package != value:
-                    return None
-                package = value
+                package = package or value
                 before.extend((argument, value))
         elif argument == '--lib':
             selected.append('--lib')

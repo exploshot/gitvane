@@ -1997,11 +1997,17 @@ fn dispatch_read(
             git_engine::resolve_merge_base(path, &base_sha, &head_sha)
                 .map(ReadResult::ResolveMergeBase)
         }
-        ReadOperation::Status {} => Ok(ReadResult::Status(
-            git_engine::get_repository_status_with_checkpoint(path, checkpoint)?,
-        )),
+        ReadOperation::Status {} => Ok(ReadResult::Status(crate::status_cache::read_status(
+            path,
+            crate::status_cache::StatusLookup::Use,
+            || git_engine::get_repository_status_with_checkpoint(path, checkpoint),
+        )?)),
         ReadOperation::RefreshedStatus {} => {
-            Ok(ReadResult::Status(git_engine::get_refreshing_repository_status(path)?))
+            Ok(ReadResult::Status(crate::status_cache::read_status(
+                path,
+                crate::status_cache::StatusLookup::Bypass,
+                || git_engine::get_refreshing_repository_status(path),
+            )?))
         }
         ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(
             git_engine::get_status_snapshot_with_checkpoint(path, &paths, checkpoint)?,

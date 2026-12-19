@@ -131,6 +131,7 @@ struct Subscription {
     worker: Option<WatchWorker>,
     _ref_changes: Option<RefChanges>,
     exited: Arc<AtomicBool>,
+    _presence: crate::status_cache::WatchPresence,
 }
 
 // see NGG-302
@@ -469,6 +470,7 @@ impl RepositoryWatchService {
             worker: Some(worker),
             _ref_changes: ref_changes,
             exited: Arc::clone(&exited),
+            _presence: crate::status_cache::WatchPresence::register(&paths)?,
         };
         let mut state = lock(&self.state)?;
         if exited.load(Ordering::Acquire) {
@@ -510,6 +512,7 @@ impl RepositoryWatchService {
         let last_error = Arc::new(Mutex::new(None::<String>));
         let callback_error = Arc::clone(&last_error);
         let callback_stop = Arc::clone(&stop);
+        let callback_roots = paths.to_vec();
         let topology_changed = Arc::new(AtomicBool::new(false));
         let callback_topology = Arc::clone(&topology_changed);
         let ref_changes: Option<RefChanges> =
@@ -525,6 +528,7 @@ impl RepositoryWatchService {
                 if callback_stop.load(Ordering::Acquire)
                     || callback_topology.load(Ordering::Acquire)
                 {
+                    crate::status_cache::invalidate(&callback_roots);
                     return;
                 }
                 match result {
@@ -612,6 +616,7 @@ impl RepositoryWatchService {
                         }
                     }
                 }
+                crate::status_cache::invalidate(&callback_roots);
                 match sender.try_send(()) {
                     Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
                     Err(mpsc::TrySendError::Disconnected(())) => {

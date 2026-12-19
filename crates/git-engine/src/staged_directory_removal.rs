@@ -146,6 +146,10 @@ struct SnapshotMetadata {
     size: i128,
     modified_seconds: i128,
     modified_nanoseconds: i128,
+    #[cfg(unix)]
+    changed_seconds: i128,
+    #[cfg(unix)]
+    changed_nanoseconds: i128,
 }
 
 #[cfg(unix)]
@@ -160,6 +164,8 @@ impl TryFrom<&Stat> for SnapshotMetadata {
             size: metadata.st_size as i128,
             modified_seconds: metadata.st_mtime as i128,
             modified_nanoseconds: metadata.st_mtime_nsec as i128,
+            changed_seconds: metadata.st_ctime as i128,
+            changed_nanoseconds: metadata.st_ctime_nsec as i128,
         })
     }
 }

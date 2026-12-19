@@ -1315,7 +1315,7 @@ fn link_checkout(
                 })?;
             } else if metadata.file_type().is_symlink() {
                 entries.push(SnapshotEntry::new(relative.to_path_buf(), SnapshotKind::Symlink));
-                copy_checkout_symlink(&input, &output)?;
+                recreate_checkout_symlink(&input, &output)?;
             } else {
                 return Err(Error::Git {
                     operation: OPERATION,
@@ -1483,7 +1483,10 @@ fn verify_snapshot_checkout(
 }
 
 #[cfg(unix)]
-fn copy_checkout_symlink(source: &std::path::Path, target: &std::path::Path) -> Result<(), Error> {
+fn recreate_checkout_symlink(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<(), Error> {
     use std::os::unix::fs::symlink;
     let destination = std::fs::read_link(source)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
@@ -1492,7 +1495,10 @@ fn copy_checkout_symlink(source: &std::path::Path, target: &std::path::Path) -> 
 }
 
 #[cfg(windows)]
-fn copy_checkout_symlink(source: &std::path::Path, target: &std::path::Path) -> Result<(), Error> {
+fn recreate_checkout_symlink(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<(), Error> {
     use std::os::windows::fs::{symlink_dir, symlink_file};
     let destination = std::fs::read_link(source)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;

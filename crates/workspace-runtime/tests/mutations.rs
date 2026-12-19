@@ -279,6 +279,8 @@ fn merge_cleanup_verifies_recovery_contents_after_rename_before_deletion() {
     let other_platform_delete =
         body.find("remove_snapshot_directory(&recovery,&deletion_entries)").unwrap();
     assert!(!source.contains("files_equal"));
+    assert!(source.contains("unchanged_under"));
+    assert!(source.contains("backing_files_match"));
     assert_eq!(verifications.len(), EXPECTED_VERIFICATIONS);
     for verify in verifications {
         assert!(body[verify..].starts_with(concat!(

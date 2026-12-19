@@ -965,3 +965,191 @@ fn preview_reports_blocker_for_unpushed_detached_submodule_head() {
         if detail.contains("nested repository") && detail.contains(&path)));
     assert!(module.join(README_FILE).is_file());
 }
+
+fn commit_all(repo: &Repository, message: &str) -> git2::Oid {
+    let mut index = repo.index().expect("index must be readable");
+    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("files must stage");
+    index.write().expect("index must write");
+    let tree = repo.find_tree(index.write_tree().expect("tree must write")).expect("tree");
+    let signature = test_signature();
+    let parents: Vec<git2::Commit<'_>> =
+        repo.head().ok().and_then(|head| head.peel_to_commit().ok()).into_iter().collect();
+    let parent_refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
+    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parent_refs)
+        .expect("commit must succeed")
+}
+
+fn git2_fixture_with_pinned_submodule(name: &str) -> (Fixture, ScratchDirectory) {
+    let fixture = build_fixture(name);
+    let origin = build_scratch_directory(&format!("{name}-{SUBMODULE_ORIGIN}"));
+    let origin_repo = Repository::init(&origin.path).expect("origin must init");
+    std::fs::write(origin.path.join(README_FILE), "module\n").expect("origin file must write");
+    commit_all(&origin_repo, "module");
+    let mut submodule = fixture
+        .repo
+        .submodule(&path_string(&origin.path), Path::new(SUBMODULE_PATH), true)
+        .expect("submodule must register");
+    submodule.clone(None).expect("submodule must clone");
+    submodule.add_finalize().expect("submodule must finalize");
+    drop(submodule);
+    commit_all(&fixture.repo, "add module");
+    (fixture, origin)
+}
+
+fn initialise_submodule_in_worktree(path: &str) -> PathBuf {
+    let linked = Repository::open(path).expect("linked worktree must open");
+    let mut submodule = linked.find_submodule(SUBMODULE_PATH).expect("submodule must be listed");
+    submodule.init(false).expect("submodule must init");
+    submodule.update(true, None).expect("submodule must update");
+    Path::new(path).join(SUBMODULE_PATH)
+}
+
+#[test]
+fn remove_worktree_allows_initialised_submodule_at_pinned_commit_and_refuses_extra_commit() {
+    let (fixture, _origin) = git2_fixture_with_pinned_submodule("pinned-submodule-removal");
+
+    let pinned =
+        add_worktree_with_absorbed_submodule_git2(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let pinned_module = initialise_submodule_in_worktree(&pinned);
+    assert!(pinned_module.join(README_FILE).is_file(), "submodule must be populated");
+    git_engine::remove_worktree(repo_path(&fixture), &pinned, 0)
+        .expect("a submodule at the pinned commit must not block removal");
+    assert!(!Path::new(&pinned).exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+
+    let diverged =
+        add_worktree_with_absorbed_submodule_git2(&fixture, SECOND_WORKTREE, SECOND_BRANCH);
+    let diverged_module = initialise_submodule_in_worktree(&diverged);
+    let module_repo = Repository::open(&diverged_module).expect("submodule must open");
+    commit_all(&module_repo, "local only");
+    let error = git_engine::remove_worktree(repo_path(&fixture), &diverged, 0)
+        .expect_err("a submodule with a local commit must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(diverged_module.join(README_FILE).is_file());
+    assert!(fixture.repo.find_worktree(SECOND_WORKTREE).is_ok());
+}
+
+#[test]
+fn remove_worktree_refuses_submodule_at_pinned_commit_without_remote_tracking_refs() {
+    let (fixture, _origin) = git2_fixture_with_pinned_submodule("pinned-submodule-no-remote");
+    let worktree =
+        add_worktree_with_absorbed_submodule_git2(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let module = initialise_submodule_in_worktree(&worktree);
+    let module_repo = Repository::open(&module).expect("submodule must open");
+    let remote_refs: Vec<String> = module_repo
+        .references_glob("refs/remotes/*")
+        .expect("remote refs must list")
+        .map(|reference| {
+            reference.expect("reference must read").name().expect("utf8 name").to_owned()
+        })
+        .collect();
+    let population = remote_refs.len();
+    assert!(population >= 1, "submodule clone must carry remote-tracking refs");
+    for name in &remote_refs {
+        module_repo.find_reference(name).expect("reference").delete().expect("reference deletes");
+    }
+    let error = git_engine::remove_worktree(repo_path(&fixture), &worktree, 0)
+        .expect_err("a pinned commit without remote proof must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(module.join(README_FILE).is_file());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+fn add_worktree_with_absorbed_submodule_git2(
+    fixture: &Fixture,
+    name: &str,
+    branch: &str,
+) -> String {
+    git_engine::add_worktree(
+        repo_path(fixture),
+        name,
+        name,
+        branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created")
+    .worktree
+    .path
+}
+
+const STAGED_FILE: &str = "staged.txt";
+const INNER_MODULE: &str = "modules/inner";
+
+fn worktree_with_deinitialised_submodule(
+    fixture: &Fixture,
+    prepare: fn(&Path),
+) -> (String, PathBuf) {
+    let path = add_worktree_with_absorbed_submodule(fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let module = Path::new(&path).join(SUBMODULE_PATH);
+    prepare(&module);
+    git(Path::new(&path), &["submodule", "deinit", "-f", SUBMODULE_PATH]);
+    let gitdir = fixture
+        .path
+        .join(".git/worktrees")
+        .join(FEATURE_WORKTREE_NAME)
+        .join("modules")
+        .join(SUBMODULE_PATH);
+    assert!(gitdir.join("HEAD").is_file(), "deinit must keep the module gitdir");
+    assert!(
+        std::fs::read_dir(&module).expect("module dir must list").next().is_none(),
+        "deinit must empty the checkout so the gitdir is unaccounted"
+    );
+    (path, gitdir)
+}
+
+fn assert_removal_refused(fixture: &Fixture, path: &str, gitdir: &Path) {
+    let error = git_engine::remove_worktree(repo_path(fixture), path, 0)
+        .expect_err("an unaccounted module gitdir that is not provably clean must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(gitdir.join("HEAD").is_file());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[test]
+fn remove_worktree_allows_clean_pushed_unaccounted_module_gitdir() {
+    let (fixture, _origin) = fixture_with_submodule("unaccounted-clean-removal");
+    let (path, gitdir) = worktree_with_deinitialised_submodule(&fixture, |_| {});
+    git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+        .expect("a clean pushed unaccounted module gitdir must not block removal");
+    assert!(!Path::new(&path).exists());
+    assert!(!gitdir.exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+}
+
+#[test]
+fn remove_worktree_refuses_unaccounted_module_gitdir_with_unpushed_commit() {
+    let (fixture, _origin) = fixture_with_submodule("unaccounted-unpushed-removal");
+    let (path, gitdir) = worktree_with_deinitialised_submodule(&fixture, |module| {
+        git(module, &["commit", "--allow-empty", "-m", "unpushed"]);
+    });
+    assert_removal_refused(&fixture, &path, &gitdir);
+}
+
+#[test]
+fn remove_worktree_refuses_unaccounted_module_gitdir_with_staged_change() {
+    let (fixture, _origin) = fixture_with_submodule("unaccounted-staged-removal");
+    let (path, gitdir) = worktree_with_deinitialised_submodule(&fixture, |module| {
+        std::fs::write(module.join(STAGED_FILE), "staged\n").expect("staged file must write");
+        git(module, &["add", STAGED_FILE]);
+    });
+    assert_removal_refused(&fixture, &path, &gitdir);
+}
+
+#[test]
+fn remove_worktree_refuses_nested_modules_dir_with_unpushed_work() {
+    let (fixture, _origin) = fixture_with_submodule("unaccounted-nested-removal");
+    let (path, gitdir) = worktree_with_deinitialised_submodule(&fixture, |_| {});
+    let inner = Repository::init_bare(gitdir.join(INNER_MODULE)).expect("inner module must init");
+    let tree = inner
+        .find_tree(inner.treebuilder(None).expect("tree builder").write().expect("tree writes"))
+        .expect("empty tree must be findable");
+    let signature = test_signature();
+    inner
+        .commit(Some("HEAD"), &signature, &signature, "nested unpushed", &tree, &[])
+        .expect("nested commit must succeed");
+    assert_removal_refused(&fixture, &path, &gitdir);
+    assert!(gitdir.join(INNER_MODULE).join("HEAD").is_file());
+}

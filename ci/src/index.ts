@@ -169,7 +169,8 @@ const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claud
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
-const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git']
+const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git', 'lld']
+const MUSL_NATIVE_RUSTFLAGS = '-C target-feature=+crt-static -C link-arg=-fuse-ld=lld'
 const MUSL_TARGET_AARCH64 = 'aarch64-unknown-linux-musl'
 const MUSL_TARGET_X86_64 = 'x86_64-unknown-linux-musl'
 const ENGINE_PLATFORM_ARM64 = 'linux/arm64' as Platform
@@ -511,7 +512,7 @@ export class Ci {
       .withEnvVariable('OPENSSL_STATIC', '1')
       .withEnvVariable('OPENSSL_NO_VENDOR', '1')
       .withEnvVariable('LIBZ_SYS_STATIC', '1')
-      .withEnvVariable(`CARGO_TARGET_${targetEnvironment}_RUSTFLAGS`, '-C target-feature=+crt-static')
+      .withEnvVariable(`CARGO_TARGET_${targetEnvironment}_RUSTFLAGS`, MUSL_NATIVE_RUSTFLAGS)
       .withEnvVariable(`CARGO_TARGET_${targetEnvironment}_LINKER`, 'gcc')
       .withEnvVariable('CC', 'gcc')
       .withEnvVariable('AR', 'ar')

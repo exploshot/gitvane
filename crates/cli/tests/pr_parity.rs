@@ -67,6 +67,7 @@ const BROWSE_NUMBER: u64 = 17;
 const BROWSE_ACCOUNT_ID: &str = "00000000000000000000000000000042";
 const LAUNCHER_WAIT: Duration = Duration::from_secs(5);
 const LAUNCHER_POLL: Duration = Duration::from_millis(10);
+const LAUNCHER_PROBE_ENV: &str = "GV_LAUNCHER_PROBE";
 const LONG_LAUNCHER_RUN: u64 = 5;
 const MAX_LAUNCH_TIME: Duration = Duration::from_secs(2);
 const FIXTURE_TOKEN_ENV: &str = "GV_PR_FIXTURE_TOKEN";
@@ -435,15 +436,37 @@ fn assert_captured_url(path: &Path, expected: &str) {
     }
 }
 
+fn launcher_script(path: &Path, body: &str) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(path)
+        .expect("launcher");
+    write!(file, "#!/bin/sh\n[ -z \"${LAUNCHER_PROBE_ENV}\" ] || exit 0\n{body}")
+        .expect("launcher");
+    file.sync_all().expect("launcher synced");
+    drop(file);
+    let deadline = Instant::now() + LAUNCHER_WAIT;
+    loop {
+        match std::process::Command::new(path).env(LAUNCHER_PROBE_ENV, "1").status() {
+            Ok(_) => return,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(LAUNCHER_POLL);
+            }
+            Err(error) => panic!("launcher not executable: {error}"),
+        }
+    }
+}
+
 fn browser_launcher(directory: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let launcher = directory.join("browser");
     let capture = directory.join("url");
-    std::fs::write(&launcher, format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", capture.display()))
-        .expect("launcher");
-    use std::os::unix::fs::PermissionsExt;
-    let mut permissions = std::fs::metadata(&launcher).expect("launcher metadata").permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&launcher, permissions).expect("launcher executable");
+    launcher_script(&launcher, &format!("printf '%s' \"$1\" > '{}'\n", capture.display()));
     (launcher, capture)
 }
 
@@ -1057,11 +1080,7 @@ fn gv_pr_start_rejects_token_flags_for_oauth_profiles() {
 fn browser_launcher_reports_immediate_nonzero_exit() {
     let directory = tempfile::tempdir().expect("directory");
     let launcher = directory.path().join("browser");
-    std::fs::write(&launcher, "#!/bin/sh\nexit 37\n").expect("launcher");
-    use std::os::unix::fs::PermissionsExt;
-    let mut permissions = std::fs::metadata(&launcher).expect("launcher metadata").permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&launcher, permissions).expect("launcher executable");
+    launcher_script(&launcher, "exit 37\n");
     let failure =
         open_browser_url_with_launcher(START_URL, launcher.to_str().expect("launcher path"))
             .expect_err("failed browser handler");
@@ -1073,18 +1092,10 @@ fn browser_launcher_returns_before_a_long_running_handler_exits() {
     let directory = tempfile::tempdir().expect("directory");
     let launcher = directory.path().join("browser");
     let capture = directory.path().join("url");
-    std::fs::write(
+    launcher_script(
         &launcher,
-        format!(
-            "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nsleep {LONG_LAUNCHER_RUN}\n",
-            capture.display()
-        ),
-    )
-    .expect("launcher");
-    use std::os::unix::fs::PermissionsExt;
-    let mut permissions = std::fs::metadata(&launcher).expect("launcher metadata").permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&launcher, permissions).expect("launcher executable");
+        &format!("printf '%s' \"$1\" > '{}'\nsleep {LONG_LAUNCHER_RUN}\n", capture.display()),
+    );
     let start = Instant::now();
     open_browser_url_with_launcher(START_URL, launcher.to_str().expect("launcher path"))
         .expect("browser launched");

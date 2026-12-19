@@ -25,7 +25,9 @@ use shared_types::remote_clone::{
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 use tokio::runtime::Handle;
-use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource, UnavailableReason};
+use workspace_runtime::dashboard::{
+    DashboardFailure, DashboardSnapshot, RowFailureSource, RowState, StaleCause, UnavailableReason,
+};
 use workspace_runtime::dashboard_actions::{RecentAction, recent_actions};
 use workspace_runtime::dashboard_filter::RecentFilter;
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
@@ -310,21 +312,24 @@ impl DashboardView {
                     Some(UnavailableReason::RestoreTimedOut) => {
                         Some((copy::RESTORE_REPORTED, copy::RESTORE_TIMED_OUT.to_owned()))
                     }
-                    Some(UnavailableReason::StatusUnavailable(failure)) => Some((
-                        copy::STATUS_READ_FAILED,
-                        format!("{}: {}", failure.code, failure.detail),
-                    )),
+                    Some(UnavailableReason::StatusUnavailable(failure)) => {
+                        Some((copy::STATUS_READ_FAILED, failure_detail(failure)))
+                    }
+                    _ => None,
+                };
+                let refresh = match &row.state {
+                    RowState::Stale { cause: StaleCause::Failed(failure), .. } => {
+                        Some((copy::STATUS_READ_FAILED, failure_detail(failure)))
+                    }
                     _ => None,
                 };
                 let operations = row.state.report().and_then(|report| {
                     let failure = report.operations_failure.as_ref()?;
-                    Some((
-                        copy::OPERATION_READ_FAILED,
-                        format!("{}: {}", failure.code, failure.detail),
-                    ))
+                    Some((copy::OPERATION_READ_FAILED, failure_detail(failure)))
                 });
                 restore
                     .into_iter()
+                    .chain(refresh)
                     .chain(operations)
                     .map(|(summary, detail)| (summary, format!("{}: {detail}", row.path())))
             })
@@ -1231,4 +1236,8 @@ impl Render for DashboardView {
                     ),
             )
     }
+}
+
+fn failure_detail(failure: &DashboardFailure) -> String {
+    format!("{}: {}", failure.code, failure.detail)
 }

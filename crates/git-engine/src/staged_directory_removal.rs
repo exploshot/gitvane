@@ -199,6 +199,12 @@ impl SnapshotEntry {
         }
     }
 
+    pub fn unchanged_under(&self, root: &Path) -> io::Result<bool> {
+        let mut current = self.clone();
+        current.record(root)?;
+        Ok(current.metadata == self.metadata)
+    }
+
     pub fn record(&mut self, root: &Path) -> io::Result<()> {
         validate_snapshot_relative(&self.relative)?;
         #[cfg(unix)]

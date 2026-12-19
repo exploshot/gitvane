@@ -628,6 +628,61 @@ fn cleanup_including_ignored_accepts_snapshot_churn_and_new_ignored_file() {
     assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn cleanup_including_ignored_removes_unreadable_ignored_file_without_reading_contents() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const UNREADABLE_MODE: u32 = 0o000;
+
+    let scratch = init_repo("hygiene-cleanup-unreadable-ignored");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    std::fs::write(scratch.repo.path().join("info/exclude"), IGNORED_EXCLUSIONS).unwrap();
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let unreadable = std::path::Path::new(&linked.worktree.path).join(IGNORED_GATE_FILE);
+    std::fs::write(&unreadable, IGNORED_INITIAL_CONTENT).unwrap();
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(UNREADABLE_MODE))
+        .unwrap();
+    assert!(std::fs::File::open(&unreadable).is_err());
+    let report = classify(&scratch);
+    assert!(!report.entries.is_empty());
+    let classified = entry(&report, LINKED_BRANCH);
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: LINKED_BRANCH.to_owned(),
+        tip_oid: branch_tip.to_string(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: Box::new(classified.verdict.clone()),
+        include_ignored: true,
+    };
+    let result = git_engine::cleanup_branch(
+        scratch.path(),
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(result.branch_deleted);
+    assert_eq!(result.worktree_removed.as_deref(), Some(linked.worktree.path.as_str()));
+    assert!(!std::path::Path::new(&linked.worktree.path).exists());
+}
+
 fn assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(changed_path: &str) {
     let scratch = init_repo("hygiene-cleanup-nonignored-snapshot-churn");
     let root = root_commit(&scratch.repo);

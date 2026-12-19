@@ -123,7 +123,6 @@ const QUARANTINE_RECORD_VERSION: u8 = 2;
 #[cfg(unix)]
 const MAX_QUARANTINE_RECORD_BYTES: u64 = 64 * 1024 * 1024;
 const SNAPSHOT_CHANGED: &str = "linked worktree changed after its clean snapshot";
-const COMPARE_BUFFER_BYTES: usize = 8192;
 const READ_ONLY_CHECKOUT: &str = "linked worktree contains a read-only directory";
 const IMMUTABLE_CHECKOUT: &str = "linked worktree contains an immutable path";
 const UNSUPPORTED_CHECKOUT_ENTRY: &str = "linked worktree contains an unsupported file type";
@@ -1275,7 +1274,7 @@ fn path_is_immutable(_metadata: &std::fs::Metadata) -> bool {
     false
 }
 
-fn copy_checkout(
+fn link_checkout(
     source: &std::path::Path,
     target: &std::path::Path,
 ) -> Result<Vec<SnapshotEntry>, Error> {
@@ -1310,7 +1309,7 @@ fn copy_checkout(
                 directories.push((input, output));
             } else if metadata.is_file() {
                 entries.push(SnapshotEntry::new(relative.to_path_buf(), SnapshotKind::File));
-                std::fs::copy(&input, &output).map_err(|error| Error::Git {
+                std::fs::hard_link(&input, &output).map_err(|error| Error::Git {
                     operation: OPERATION,
                     detail: error.to_string(),
                 })?;
@@ -1337,28 +1336,28 @@ fn copy_checkout(
     Ok(entries)
 }
 
-fn files_equal(left: &std::path::Path, right: &std::path::Path) -> Result<bool, Error> {
-    use std::io::Read;
-    let mut left = std::fs::File::open(left)
+#[cfg(unix)]
+fn backing_files_match(left: &std::path::Path, right: &std::path::Path) -> Result<bool, Error> {
+    use std::os::unix::fs::MetadataExt;
+    let left = std::fs::symlink_metadata(left)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    let mut right = std::fs::File::open(right)
+    let right = std::fs::symlink_metadata(right)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    let mut left_bytes = [0; COMPARE_BUFFER_BYTES];
-    let mut right_bytes = [0; COMPARE_BUFFER_BYTES];
-    loop {
-        let left_count = left
-            .read(&mut left_bytes)
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-        let right_count = right
-            .read(&mut right_bytes)
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-        if left_count != right_count || left_bytes[..left_count] != right_bytes[..right_count] {
-            return Ok(false);
-        }
-        if left_count == 0 {
-            return Ok(true);
-        }
-    }
+    Ok(left.dev() == right.dev() && left.ino() == right.ino())
+}
+
+#[cfg(not(unix))]
+fn backing_files_match(left: &std::path::Path, right: &std::path::Path) -> Result<bool, Error> {
+    let left = std::fs::symlink_metadata(left)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    let right = std::fs::symlink_metadata(right)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    let modified = |metadata: &std::fs::Metadata| {
+        metadata
+            .modified()
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+    };
+    Ok(left.len() == right.len() && modified(&left)? == modified(&right)?)
 }
 
 fn verify_snapshot_checkout(
@@ -1401,14 +1400,15 @@ fn verify_snapshot_checkout(
         }
         linked.status_should_ignore(relative).map_err(|error| git_err(OPERATION, error))
     };
-    let mut expected = std::collections::BTreeMap::new();
+    let mut expected: std::collections::BTreeMap<&std::path::Path, &SnapshotEntry> =
+        std::collections::BTreeMap::new();
     let mut recorded_paths = std::collections::BTreeSet::new();
     for entry in entries {
         if !recorded_paths.insert(entry.relative.as_path()) {
             return Err(refused(branch_name, SNAPSHOT_CHANGED));
         }
         if !ignored(&entry.relative, entry.kind)? {
-            expected.insert(entry.relative.as_path(), entry.kind);
+            expected.insert(entry.relative.as_path(), entry);
         }
     }
     let mut directories = vec![recovery.to_path_buf()];
@@ -1448,12 +1448,17 @@ fn verify_snapshot_checkout(
                 .get(relative.as_path())
                 .ok_or_else(|| refused(branch_name, SNAPSHOT_CHANGED))?;
             let snapshot_path = snapshot.join(&relative);
-            let equal = match *recorded {
+            let equal = match recorded.kind {
                 SnapshotKind::Directory if metadata.is_dir() => {
                     directories.push(path);
                     true
                 }
-                SnapshotKind::File if metadata.is_file() => files_equal(&path, &snapshot_path)?,
+                SnapshotKind::File if metadata.is_file() => {
+                    recorded.unchanged_under(recovery).map_err(|error| Error::Git {
+                        operation: OPERATION,
+                        detail: error.to_string(),
+                    })? && backing_files_match(&path, &snapshot_path)?
+                }
                 SnapshotKind::Symlink if metadata.file_type().is_symlink() => {
                     std::fs::read_link(&path).map_err(|error| Error::Git {
                         operation: OPERATION,
@@ -1606,7 +1611,7 @@ pub fn recovery_checkout_with(
         directory
     };
     let recovery = directory.join(RECOVERY_CHECKOUT);
-    match copy_checkout(staged, &recovery) {
+    match link_checkout(staged, &recovery) {
         Ok(entries) => {
             #[cfg(unix)]
             {
@@ -3142,7 +3147,7 @@ fn prepare_prune_recovery(
         .prefix(STAGING_PREFIX)
         .tempdir_in(repo.commondir())
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    copy_checkout(&admin, &snapshot.path().join(ADMIN_SNAPSHOT))?;
+    link_checkout(&admin, &snapshot.path().join(ADMIN_SNAPSHOT))?;
     Ok(PruneRecovery { registration, admin, snapshot })
 }
 
@@ -3156,7 +3161,7 @@ fn restore_pruned_admin(recovery: &PruneRecovery) -> Result<(), Error> {
             return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
         }
     }
-    copy_checkout(&recovery.snapshot.path().join(ADMIN_SNAPSHOT), &recovery.admin)?;
+    link_checkout(&recovery.snapshot.path().join(ADMIN_SNAPSHOT), &recovery.admin)?;
     Ok(())
 }
 

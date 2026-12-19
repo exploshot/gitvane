@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use crate::common::{self, assert_failure, create_contained_branch, json_in};
-use agents::{LeaseClock, LeaseError, LeaseStatus};
+use agents::{LeaseClock, LeaseStatus};
 use daemon_binding::DaemonReadBinding;
 use gitvane_cli::reply::{EXIT_BUSY, EXIT_PARTIAL_BUSY, EXIT_UNAVAILABLE};
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
@@ -46,8 +46,6 @@ const VERSION: &str = "fixture";
 const OWNER: &str = "daemon-lease-owner";
 const TASK: &str = "daemon-lease-task";
 const LEASE_TTL: Duration = Duration::from_secs(600);
-const LEASE_RELEASE_WAIT: Duration = Duration::from_secs(5);
-const LEASE_RELEASE_POLL: Duration = Duration::from_millis(10);
 const GUI_PROCESS_TEXT: &str = "GitVane GUI process";
 const NOT_PRIVATE_TEXT: &str = "not private";
 const IN_USE_SKIP: &str = "inUse";
@@ -775,18 +773,7 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool, discovered: bool) {
     assert_eq!(leases.snapshot().unwrap().len(), closed_snapshot.len() - 1);
 
     let expiring_session = leases.open_session(OWNER).unwrap();
-    let expired = tokio::time::timeout(LEASE_RELEASE_WAIT, async {
-        loop {
-            match leases.acquire(&expiring_session, &worktree, TASK, LEASE_TTL) {
-                Ok(lease) => break Ok(lease),
-                Err(LeaseError::Occupied) => tokio::time::sleep(LEASE_RELEASE_POLL).await,
-                Err(error) => break Err(error),
-            }
-        }
-    })
-    .await
-    .unwrap()
-    .unwrap();
+    let expired = leases.acquire(&expiring_session, &worktree, TASK, LEASE_TTL).unwrap();
     clock.set(LEASE_TTL.as_secs());
     let expired_snapshot = leases.snapshot().unwrap();
     assert_eq!(expired_snapshot.len(), 1);

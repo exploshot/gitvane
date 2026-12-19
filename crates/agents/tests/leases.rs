@@ -372,3 +372,42 @@ fn a_stale_fence_is_refused_for_a_mutation() {
     assert!(matches!(worker.begin_mutation(), Err(LeaseError::Fenced)));
     assert!(matches!(worker.heartbeat(ttl()), Err(LeaseError::Fenced)));
 }
+
+#[test]
+fn release_unlocks_the_worktree_while_a_forked_child_shares_the_descriptor() {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let service = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    let owner = service.open_session("agent").unwrap();
+    let worktree = service.register_worktree(authority(root.path())).unwrap();
+    let held = service.acquire(&owner, &worktree, "task", ttl()).unwrap();
+    let (mut ready_reader, ready_writer) = std::io::pipe().unwrap();
+    let (gate_reader, mut gate_writer) = std::io::pipe().unwrap();
+    let ready = ready_writer.as_raw_fd();
+    let gate = gate_reader.as_raw_fd();
+    let mut command = std::process::Command::new("true");
+    unsafe {
+        command.pre_exec(move || {
+            let mut byte = [0_u8; 1];
+            if libc::write(ready, byte.as_ptr().cast(), 1) != 1
+                || libc::read(gate, byte.as_mut_ptr().cast(), 1) != 1
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = std::thread::spawn(move || command.status());
+    let mut signal = [0_u8; 1];
+    ready_reader.read_exact(&mut signal).unwrap();
+    drop(held);
+    let reacquired = service.acquire(&owner, &worktree, "task", ttl());
+    gate_writer.write_all(&signal).unwrap();
+    assert!(child.join().unwrap().unwrap().success());
+    drop(ready_writer);
+    drop(gate_reader);
+    assert!(reacquired.is_ok(), "{:?}", reacquired.err());
+}

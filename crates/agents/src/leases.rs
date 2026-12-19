@@ -176,7 +176,7 @@ struct Core {
     process: LedgerProcess,
     ledgers: Mutex<HashMap<PathBuf, Arc<LeaseLedgerStore>>>,
     admitted: Mutex<usize>,
-    retained: Mutex<Vec<File>>,
+    retained: Mutex<Vec<DirectoryLock>>,
 }
 impl Core {
     fn now(&self) -> LeaseResult<u64> {
@@ -519,7 +519,8 @@ impl LeaseService {
             Err(Errno::WOULDBLOCK) => return Err(occupant(&worktree.ledger, &worktree.path)),
             Err(_) => return Err(LeaseError::StateUnavailable),
         }
-        let locked = cleanup_lock.metadata().map_err(|_| LeaseError::AuthorityRefused)?;
+        let cleanup_lock = DirectoryLock(cleanup_lock);
+        let locked = cleanup_lock.0.metadata().map_err(|_| LeaseError::AuthorityRefused)?;
         let current =
             std::fs::metadata(&worktree.path).map_err(|_| LeaseError::AuthorityRefused)?;
         if locked.dev() != current.dev() || locked.ino() != current.ino() {
@@ -701,6 +702,16 @@ fn occupant(ledger: &LeaseLedgerStore, path: &Path) -> LeaseError {
     }
 }
 
+// see NGG-4252
+struct DirectoryLock(File);
+impl Drop for DirectoryLock {
+    fn drop(&mut self) {
+        if let Err(error) = flock(&self.0, FlockOperation::Unlock) {
+            eprintln!("gitvane-agent-lease unlock: {error}");
+        }
+    }
+}
+
 struct Reservation {
     core: Arc<Core>,
     ledger: Arc<LeaseLedgerStore>,
@@ -711,7 +722,7 @@ struct Reservation {
     owner: Arc<Owner>,
     directory: Arc<File>,
     authority: Arc<dyn WorktreeAuthority>,
-    cleanup_lock: Option<File>,
+    cleanup_lock: Option<DirectoryLock>,
     quarantined: AtomicBool,
     shutdown_quarantined: AtomicBool,
 }
@@ -774,7 +785,7 @@ impl Reservation {
         flag.store(true, Ordering::Release);
         Ok(())
     }
-    fn retain(&self, lock: Option<File>) -> LeaseResult<()> {
+    fn retain(&self, lock: Option<DirectoryLock>) -> LeaseResult<()> {
         let mut retained = self.core.retained.lock().map_err(|_| LeaseError::StateUnavailable)?;
         retained.extend(lock);
         Ok(())

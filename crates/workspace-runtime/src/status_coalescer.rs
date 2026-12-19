@@ -129,28 +129,6 @@ impl StatusCoalescer {
         flight.await
     }
 
-    pub async fn join_in_flight<Read, Reading>(
-        &self,
-        path: PathBuf,
-        read: Read,
-    ) -> Result<RepositoryStatus>
-    where
-        Read: FnOnce() -> Reading + Send + 'static,
-        Reading: Future<Output = Result<RepositoryStatus>> + Send + 'static,
-    {
-        let running = {
-            let entries = self.inner.locked()?;
-            entries.get(&path).map(|entry| match &entry.next {
-                Some(follow_up) => follow_up.flight.clone(),
-                None => entry.current.clone(),
-            })
-        };
-        match running {
-            Some(flight) => flight.await,
-            None => self.join(path, read).await,
-        }
-    }
-
     pub fn forget(&self) -> Result<()> {
         self.inner.locked()?.clear();
         Ok(())

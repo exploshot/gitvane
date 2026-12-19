@@ -223,7 +223,7 @@ impl DashboardSource for RuntimeDashboardSource {
             let location = PathBuf::from(&path);
             let status = self
                 .flights
-                .join_in_flight(location.clone(), move || async move {
+                .join(location.clone(), move || async move {
                     execute_read_in_lane(
                         scope,
                         &scheduler,

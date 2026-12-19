@@ -263,7 +263,7 @@ pub fn get_repository_status_with_checkpoint(
     repo_path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, StatusRefresh::WhenSlow, checkpoint)
+    repository_status(repo_path, StatusRefresh::LockFree, checkpoint)
 }
 
 pub fn get_refreshing_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {

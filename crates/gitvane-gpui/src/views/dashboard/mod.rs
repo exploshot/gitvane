@@ -310,6 +310,10 @@ impl DashboardView {
                     Some(UnavailableReason::RestoreTimedOut) => {
                         Some((copy::RESTORE_REPORTED, copy::RESTORE_TIMED_OUT.to_owned()))
                     }
+                    Some(UnavailableReason::StatusUnavailable(failure)) => Some((
+                        copy::STATUS_READ_FAILED,
+                        format!("{}: {}", failure.code, failure.detail),
+                    )),
                     _ => None,
                 };
                 let operations = row.state.report().and_then(|report| {

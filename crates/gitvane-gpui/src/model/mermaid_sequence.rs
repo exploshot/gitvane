@@ -211,10 +211,44 @@ impl SequenceDiagram {
         Ok(())
     }
 
-    fn numbered(&mut self, label: String) -> String {
-        let Some((next, step)) = self.numbering else { return label };
-        self.numbering = Some((next + step, step));
-        copy::diagram_numbered_label(next, &label)
+    fn numbered(&mut self, label: String) -> Result<String, MermaidError> {
+        let Some((next, step)) = self.numbering else { return Ok(label) };
+        let following = next.checked_add(step).ok_or(MermaidError::Unsupported)?;
+        self.numbering = Some((following, step));
+        Ok(copy::diagram_numbered_label(next, &label))
+    }
+
+    fn validate_lifecycles(&self) -> Result<(), MermaidError> {
+        let mut seen = vec![false; self.participants.len()];
+        let mut destroyed = seen.clone();
+        for event in &self.events {
+            let touched = match event {
+                Event::Message { from, to, .. } => vec![*from, *to],
+                Event::Note { placement: NotePlacement::Over(first, last), .. } => {
+                    vec![*first, *last]
+                }
+                Event::Note {
+                    placement: NotePlacement::LeftOf(target) | NotePlacement::RightOf(target),
+                    ..
+                } => vec![*target],
+                Event::Activate(target)
+                | Event::Deactivate(target)
+                | Event::Create(target)
+                | Event::Destroy(target) => vec![*target],
+                _ => Vec::new(),
+            };
+            for participant in touched {
+                let created_late = matches!(event, Event::Create(_)) && seen[participant];
+                if destroyed[participant] || created_late {
+                    return Err(MermaidError::Unsupported);
+                }
+                seen[participant] = true;
+            }
+            if let Event::Destroy(participant) = event {
+                destroyed[*participant] = true;
+            }
+        }
+        Ok(())
     }
 
     fn heading(&mut self, rest: &str) -> Result<(), MermaidError> {
@@ -292,10 +326,7 @@ impl SequenceDiagram {
         };
         let from = self.participant_index(from_id, None)?;
         let to = self.participant_index(to_id, None)?;
-        if from == to {
-            return Err(MermaidError::Unsupported);
-        }
-        let label = self.numbered(label);
+        let label = self.numbered(label)?;
         self.push_event(Event::Message { from, to, label, dashed, arrow })?;
         if activate {
             self.push_event(Event::Activate(to))?;
@@ -360,6 +391,7 @@ impl SequenceDiagram {
         if diagram.participants.is_empty() {
             return Err(MermaidError::Malformed);
         }
+        diagram.validate_lifecycles()?;
         Ok(diagram)
     }
 
@@ -369,7 +401,7 @@ impl SequenceDiagram {
             .events
             .iter()
             .filter_map(|event| match event {
-                Event::Message { from, to, label, .. } => {
+                Event::Message { from, to, label, .. } if from != to => {
                     Some(box_width(label) / from.abs_diff(*to) as f32)
                 }
                 _ => None,
@@ -474,20 +506,38 @@ impl SequenceDiagram {
             }
             match event {
                 Event::Message { from, to, label, dashed, arrow } => {
-                    let toward = if column(*to) >= column(*from) { 1.0 } else { -1.0 };
-                    let tail = (column(*from) + toward * inset(*from, y), y);
-                    let tip = (column(*to) - toward * inset(*to, y), y);
-                    if *dashed {
-                        strokes.extend(dashes(tail, tip));
-                        within_budget(&strokes)?;
+                    let legs = if from == to {
+                        let (near, far) =
+                            (column(*from), column(*from) + theme::DIAGRAM_SELF_LOOP_PX);
+                        let drop = y + theme::SEQUENCE_SELF_MESSAGE_DROP_PX;
+                        vec![
+                            ((near, y), (far, y)),
+                            ((far, y), (far, drop)),
+                            ((far, drop), (near, drop)),
+                        ]
                     } else {
-                        strokes.push((tail, tip));
+                        let toward = if column(*to) >= column(*from) { 1.0 } else { -1.0 };
+                        let tail = (column(*from) + toward * inset(*from, y), y);
+                        let tip = (column(*to) - toward * inset(*to, y), y);
+                        vec![(tail, tip)]
+                    };
+                    for leg in &legs {
+                        if *dashed {
+                            strokes.extend(dashes(leg.0, leg.1));
+                            within_budget(&strokes)?;
+                        } else {
+                            strokes.push(*leg);
+                        }
                     }
                     if *arrow {
-                        arrows.push((tail, tip));
+                        arrows.extend(legs.last().copied());
                     }
                     if !label.is_empty() {
-                        let middle = (tail.0 + tip.0) / 2.0 - text_width(label) / 2.0;
+                        let middle = if from == to {
+                            legs[0].0.0
+                        } else {
+                            (legs[0].0.0 + legs[0].1.0) / 2.0 - text_width(label) / 2.0
+                        };
                         labels.push(((middle, y - theme::SEQUENCE_LABEL_RISE_PX), label.clone()));
                     }
                 }
@@ -514,11 +564,11 @@ impl SequenceDiagram {
                 }
                 Event::Open { keyword, label } => {
                     let top = y - half_row;
-                    let text = copy::diagram_frame_label(keyword, label);
-                    labels.push((
-                        (frame_span(frames.len()).0 + theme::SEQUENCE_NOTE_GAP_PX, top),
-                        text,
-                    ));
+                    if *keyword != RECT_FRAME {
+                        let text = copy::diagram_frame_label(keyword, label);
+                        let at = (frame_span(frames.len()).0 + theme::SEQUENCE_NOTE_GAP_PX, top);
+                        labels.push((at, text));
+                    }
                     frames.push((*keyword, top));
                 }
                 Event::Branch { frame, label } => {
@@ -566,8 +616,11 @@ impl SequenceDiagram {
         let margin = theme::DIAGRAM_MARGIN_PX;
         let left =
             nodes.iter().map(|node| node.center.0 - node.size.0 / 2.0).fold(frame_left, f32::min);
-        let right =
-            nodes.iter().map(|node| node.center.0 + node.size.0 / 2.0).fold(frame_right, f32::max);
+        let right = nodes
+            .iter()
+            .map(|node| node.center.0 + node.size.0 / 2.0)
+            .chain(strokes.iter().map(|stroke| stroke.0.0.max(stroke.1.0)))
+            .fold(frame_right, f32::max);
         let shift = |point: Vertex| (point.0 - left + margin, point.1 + margin + lift);
         for node in &mut nodes {
             node.center = shift(node.center);

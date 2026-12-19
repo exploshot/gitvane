@@ -61,6 +61,12 @@ fn flowchart_hexagon_node_keeps_its_label() {
 }
 
 #[test]
+fn flowchart_trapezoid_closers_pair_by_first_position() {
+    let chart = Flowchart::parse("graph TD\n A[/a\\] --> B[/c/]");
+    assert_eq!(counts(chart), Some((2, 1)));
+}
+
+#[test]
 fn flowchart_ignores_styling_and_flattens_subgraphs() {
     let source = "flowchart LR\n subgraph Group\n  A --> B\n end\n style A fill:#f9f\n classDef c fill:#fff\n class A,B c";
     assert_eq!(counts(Flowchart::parse(source)), Some((2, 1)));
@@ -80,6 +86,20 @@ fn sequence_frames_and_activations_draw_bars_and_borders() {
     assert!(drawn(layout) > drawn(plain));
     let alt = sequence("sequenceDiagram\n alt a\n A->>B: m\n else b\n B->>A: n\n end");
     assert_eq!(alt.map(|layout| layout.labels.len()), Ok(4));
+}
+
+#[test]
+fn sequence_autonumber_overflow_is_an_error() {
+    let source = format!("sequenceDiagram\n autonumber {} 1\n A->>B: x", usize::MAX);
+    assert_eq!(sequence(&source).err(), Some(MermaidError::Unsupported));
+}
+
+#[test]
+fn sequence_self_message_draws_a_loop_back_arrow() {
+    let layout = sequence("sequenceDiagram\n A->>A: x");
+    assert_eq!(layout.as_ref().map(|layout| layout.strokes.len()), Ok(3));
+    assert_eq!(layout.as_ref().map(|layout| layout.arrows.len()), Ok(1));
+    assert_eq!(layout.map(|layout| layout.labels.len()), Ok(1));
 }
 
 #[test]

@@ -144,7 +144,8 @@ fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
     let (close, shape, length) = SHAPE_DELIMITERS
         .iter()
         .filter(|(candidate, ..)| *candidate == open)
-        .find_map(|(_, close, shape)| inner.find(close).map(|at| (*close, *shape, at)))
+        .filter_map(|(_, close, shape)| inner.find(close).map(|at| (*close, *shape, at)))
+        .min_by_key(|(.., at)| *at)
         .ok_or(MermaidError::Malformed)?;
     let label = inner[..length].trim().trim_matches(QUOTE).trim();
     if label.is_empty() {
@@ -458,7 +459,7 @@ impl Flowchart {
         for edge in self.edges.iter().filter(|edge| edge.visible) {
             let (from, to) = (&placed[edge.from], &placed[edge.to]);
             if edge.from == edge.to {
-                edges.extend(self_loop(from, edge.label.clone()));
+                edges.extend(self_loop(from, edge.label.clone(), edge.arrow));
                 continue;
             }
             edges.push(PlacedEdge {
@@ -481,7 +482,7 @@ impl Flowchart {
     }
 }
 
-fn self_loop(node: &PlacedNode, label: Option<String>) -> [PlacedEdge; 3] {
+fn self_loop(node: &PlacedNode, label: Option<String>, arrow: bool) -> [PlacedEdge; 3] {
     let right = node.center.0 + node.size.0 / 2.0;
     let out = right + theme::DIAGRAM_SELF_LOOP_PX;
     let quarter = node.size.1 / 4.0;
@@ -489,7 +490,7 @@ fn self_loop(node: &PlacedNode, label: Option<String>) -> [PlacedEdge; 3] {
     [
         PlacedEdge { tail: (right, upper), tip: (out, upper), label: None, arrow: false },
         PlacedEdge { tail: (out, upper), tip: (out, lower), label, arrow: false },
-        PlacedEdge { tail: (out, lower), tip: (right, lower), label: None, arrow: true },
+        PlacedEdge { tail: (out, lower), tip: (right, lower), label: None, arrow },
     ]
 }
 

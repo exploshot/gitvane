@@ -1204,7 +1204,7 @@ impl RepositoryView {
         }
         self.refresh_insights(cx);
         self.sync_history_job(cx);
-        if !self.graph.in_flight() && self.selection_checks.take_deferred() {
+        if !self.history_settling() && self.selection_checks.take_deferred() {
             self.check_selection(cx);
         }
         cx.notify();

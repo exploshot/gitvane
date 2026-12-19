@@ -127,7 +127,8 @@ class PackageTestLaneTests(unittest.TestCase):
             patched = mock.patch.object(package_test.cargo_test_targets, name, value)
             patched.start()
             self.addCleanup(patched.stop)
-        patched = mock.patch.object(package_test.cargo_test_targets, 'module_exists')
+        patched = mock.patch.object(package_test.cargo_test_targets, 'module_exists',
+                                    return_value=None)
         patched.start()
         self.addCleanup(patched.stop)
 
@@ -167,6 +168,38 @@ class PackageTestLaneTests(unittest.TestCase):
                 mock.patch.object(package_test.subprocess, 'run', return_value=report):
             _, run = self.run_package(['a'], section('a', 1))
         self.assertEqual(run.call_args.args[0], [self.binaries['store/a']['executable']])
+
+    def test_a_module_target_runs_the_consolidated_binary_with_its_filter(self):
+        _, run = self.run_package(['mod_x'], consolidated({'mod_x': 2}))
+        self.assertEqual(run.call_args.args[0][:2],
+                         [self.binaries['store/store_integration']['executable'], 'mod_x::'])
+
+    def test_a_module_missing_from_the_consolidated_source_is_refused(self):
+        with mock.patch.object(package_test.cargo_test_targets, 'module_exists',
+                               side_effect=ValueError('absent')), \
+                self.assertRaises(ValueError):
+            package_test.binary_filters(self.binaries, 'store', ['mod_x'])
+
+    def test_the_host_runner_is_resolved_once_per_run(self):
+        self.run_package(['a', 'b'], section('a', 1) + section('b', 1))
+        self.assertEqual(package_test.host_runner.call_count, 1)
+
+    def test_a_dotted_host_triple_maps_to_an_underscored_variable(self):
+        report = mock.Mock(stdout='host: aarch64-apple-darwin.1\n')
+        configured = {'CARGO_TARGET_AARCH64_APPLE_DARWIN_1_RUNNER': 'r'}
+        with mock.patch.dict(package_test.os.environ, configured), \
+                mock.patch.object(package_test.subprocess, 'run', return_value=report):
+            self.assertEqual(HOST_RUNNER(), ['r'])
+
+    def test_rustc_failures_are_typed(self):
+        for effect in (OSError('none'), package_test.subprocess.CalledProcessError(1, 'rustc')):
+            with mock.patch.object(package_test.subprocess, 'run', side_effect=effect), \
+                    self.assertRaises(ValueError):
+                HOST_RUNNER()
+        with mock.patch.object(package_test.subprocess, 'run',
+                               return_value=mock.Mock(stdout='rustc 1\n')), \
+                self.assertRaises(ValueError):
+            HOST_RUNNER()
 
     def test_another_package_binary_is_never_run(self):
         _, run = self.run_package(['a'], section('a', 1))

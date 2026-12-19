@@ -25,6 +25,8 @@ FAKE_CLOCK_STEP_SECONDS = 10
 POLL_SECONDS = 0.01
 DRAIN_AFTER_SELECTS = 3
 CHILD_SECONDS = 30
+LATE_WRITE_SECONDS = 0.3
+LATE_OUTPUT = b'late holder output'
 OUTER_SILENCE_SECONDS = 30
 POST_RUN_PROBE_DELAY_SECONDS = 5
 DONE = '9 : Ci.packageTests DONE'
@@ -57,9 +59,11 @@ class GateCompletionTests(unittest.TestCase):
             if getattr(args, 'process', None) is not None:
                 gate.stop(args.process, deadline=time.monotonic(), red_written=True)
 
-    def pipe_holder(self, detached, busy=False, status=0):
+    def pipe_holder(self, detached, busy=False, status=0, late=False):
         holder = ('import os,signal,time\n'
                   'signal.signal(signal.SIGTERM,signal.SIG_IGN)\n')
+        if late:
+            holder += f'time.sleep({LATE_WRITE_SECONDS}); os.write(1,{LATE_OUTPUT!r})\n'
         if busy:
             holder += 'while True:\n os.write(1,b"holder\\n"); time.sleep(0.01)\n'
         else:
@@ -263,15 +267,21 @@ class GateCompletionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             marker = root / 'holder.pid'
-            args = self.arguments(root, self.pipe_holder(True), marker)
+            args = self.arguments(root, self.pipe_holder(True, late=True), marker)
             token = gate.SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
+            drain_start = []
+            stop = gate.stop
+
+            def recorded_stop(*values, **options):
+                drain_start.append(gate.SILENCE_DEADLINE.get())
+                return stop(*values, **options)
+
             try:
-                self.assertEqual(self.run_gate(args), 0)
-                deadline = gate.SILENCE_DEADLINE.get()
-                self.assertLessEqual(deadline, time.monotonic() + args.silence_seconds)
-                with mock.patch.object(gate.time, 'monotonic', return_value=deadline):
-                    with self.assertRaises(gate.GateSilenceTimeout):
-                        gate.bounded_seconds()
+                with mock.patch.object(gate, 'stop', side_effect=recorded_stop):
+                    self.assertEqual(self.run_gate(args), 0)
+                self.assertGreaterEqual(len(drain_start), 1)
+                self.assertEqual(gate.SILENCE_DEADLINE.get(), drain_start[0])
+                self.assertIn(LATE_OUTPUT, args.raw.read_bytes())
                 self.assert_output(args)
                 self.assertFalse(args.log.exists())
             finally:

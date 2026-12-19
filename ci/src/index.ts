@@ -270,6 +270,8 @@ const CAPACITY_PROBE_PATH = '/probe/resource_observation.py'
 const RESOURCE_OBSERVATION_PATH = 'tools/ci/resource_observation.py'
 const MILLISECONDS_PER_SECOND = 1000
 const LANE_TIMING_DECIMAL_PLACES = 3
+const GPUI_BINARY_STEP = 'gpui-binary'
+const PACKAGE_STEP = 'package'
 
 function withMacosReleaseProfile(container: Container): Container {
   return MACOS_RELEASE_PROFILE_OVERRIDES.reduce((overridden, [name, value]) => overridden.withEnvVariable(name, value), container)
@@ -287,6 +289,17 @@ function withDevGuestPins(devGuestPins?: File): (container: Container) => Contai
   return container => devGuestPins === undefined ? container : DEV_PROFILE_OVERRIDES.reduce(
     (current, [name, value]) => current.withEnvVariable(name, value),
     container.withMountedFile(DEV_GUEST_PINS_PATH, devGuestPins).withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DEV_GUEST_PINS_PATH))
+}
+
+async function timedStep<T>(step: string, work: () => Promise<T>): Promise<T> {
+  const started = Date.now()
+  console.error(`ci_step_start step=${step} at=${new Date(started).toISOString()}`)
+  try {
+    return await work()
+  } finally {
+    const ended = Date.now()
+    console.error(`ci_step_end step=${step} at=${new Date(ended).toISOString()} elapsed_s=${((ended - started) / MILLISECONDS_PER_SECOND).toFixed(LANE_TIMING_DECIMAL_PLACES)}`)
+  }
 }
 
 function laneTiming(name: string, started: number): string {
@@ -579,7 +592,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/probe.json', dag.directory().withNewFile('probe.json', probeOutput).file('probe.json'))
       .withFile(DAEMON_EXPECTED_GUEST_PINS_PATH, devGuestPins === undefined ? source.file(DAEMON_RELEASE_GUEST_PINS_SOURCE) : devGuestPins)
       .withExec(['python3', '/daemon_bundle.py', '/bundle', target, '/Cargo.toml', '/verify_daemon_bundle', '/probe.json', DAEMON_EXPECTED_GUEST_PINS_PATH])
-    await validator.sync()
+    await timedStep(`daemon-${target}`, () => validator.sync())
     return validator.directory('/bundle')
   }
 
@@ -1664,7 +1677,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['cargo', 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
       .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
       .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', `target/${output}/verify_daemon_bundle`, `target/${output}/${DAEMON_BINARY}`])
-    return builder.directory(DAEMON_MACOS_OUTPUT)
+    const bundle = builder.directory(DAEMON_MACOS_OUTPUT)
+    await timedStep(`daemon-${DAEMON_MACOS_TARGET}`, () => bundle.sync())
+    return bundle
   }
 
 
@@ -1785,11 +1800,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
     ]
     let packaged = this.gpuiReleaseOutput(builder, binaryPath, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
-    const bundles = await Promise.all(MACOS_PACKAGE_DAEMON_TARGETS.map(daemonTarget => daemonTarget === DAEMON_MACOS_TARGET ? this.daemonMacosBuildBody(source, macosSdk) : this.daemonBuildBody(source, daemonTarget)))
+    const [bundles] = await Promise.all([
+      Promise.all(MACOS_PACKAGE_DAEMON_TARGETS.map(daemonTarget => daemonTarget === DAEMON_MACOS_TARGET ? this.daemonMacosBuildBody(source, macosSdk) : this.daemonBuildBody(source, daemonTarget))),
+      timedStep(GPUI_BINARY_STEP, () => builder.sync()),
+    ])
     MACOS_PACKAGE_DAEMON_TARGETS.forEach((daemonTarget, index) => {
       packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${MACOS_DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundles[index])
     })
-    return packaged
+    const bundled = packaged
+    await timedStep(PACKAGE_STEP, () => bundled.sync())
+    return bundled
   }
 
   @func()
@@ -1811,7 +1831,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
     const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]
-    return this.gpuiReleaseOutput(builder, `target/${GPUI_PROFILE}/${GPUI_PACKAGE}`, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
+    await timedStep(GPUI_BINARY_STEP, () => builder.sync())
+    const bundled = this.gpuiReleaseOutput(builder, `target/${GPUI_PROFILE}/${GPUI_PACKAGE}`, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
+    await timedStep(PACKAGE_STEP, () => bundled.sync())
+    return bundled
   }
 
   @func()

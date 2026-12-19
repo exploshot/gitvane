@@ -950,6 +950,16 @@ impl DashboardService {
         });
     }
 
+    pub fn remove_row(&self, path: &str) {
+        self.inner.snapshot.send_modify(|snapshot| {
+            snapshot.rows.retain(|row| row.entry.path != path);
+            snapshot.row_failures.remove(path);
+        });
+        self.inner.stamps.send_modify(|stamps| {
+            stamps.remove(path);
+        });
+    }
+
     pub fn clear_row_failure(&self, path: &str) -> bool {
         self.inner
             .snapshot

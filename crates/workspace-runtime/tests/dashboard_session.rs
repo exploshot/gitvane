@@ -519,3 +519,22 @@ async fn mutate_refuses_a_repository_that_was_never_opened() {
     assert!(refused.is_err());
     assert!(!index_holds(&repository, TRACKED_FILE));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removed_recent_leaves_the_snapshot_while_the_service_is_inactive() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let session = session_over(root.path());
+    let canonical = session.open_repository(repository.clone()).await.expect("open");
+    let path = canonical.to_str().expect("utf8").to_owned();
+    let before = settled(&session).await;
+    assert_eq!(before.rows.len(), OPENED_ROWS);
+    session.service().deactivate().await;
+    std::fs::remove_dir_all(&repository).expect("remove repository");
+
+    session.remove_recent(&path).await.expect("remove");
+
+    assert!(session.service().snapshot().row(&path).is_none());
+    assert!(session.service().snapshot().rows.is_empty());
+}

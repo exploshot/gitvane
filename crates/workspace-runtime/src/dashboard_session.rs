@@ -670,7 +670,7 @@ impl DashboardSession {
             recent_repositories::replace(&self.store, self.profile, entries).await?;
             removed
         };
-        self.service.clear_row_failure(path);
+        self.service.remove_row(path);
         self.service.refresh().await;
         Ok(removed)
     }

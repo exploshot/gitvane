@@ -985,12 +985,13 @@ fn git2_fixture_with_pinned_submodule(name: &str) -> (Fixture, ScratchDirectory)
     let origin_repo = Repository::init(&origin.path).expect("origin must init");
     std::fs::write(origin.path.join(README_FILE), "module\n").expect("origin file must write");
     commit_all(&origin_repo, "module");
-    let submodule = fixture
+    let mut submodule = fixture
         .repo
         .submodule(&path_string(&origin.path), Path::new(SUBMODULE_PATH), true)
         .expect("submodule must register");
     submodule.clone(None).expect("submodule must clone");
     submodule.add_finalize().expect("submodule must finalize");
+    drop(submodule);
     commit_all(&fixture.repo, "add module");
     (fixture, origin)
 }

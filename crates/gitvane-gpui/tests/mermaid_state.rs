@@ -64,6 +64,10 @@ fn flowchart_hexagon_node_keeps_its_label() {
 fn flowchart_trapezoid_closers_pair_by_first_position() {
     let chart = Flowchart::parse("graph TD\n A[/a\\] --> B[/c/]");
     assert_eq!(counts(chart), Some((2, 1)));
+    let layout = Flowchart::parse("graph TD\n A[/a\\] --> B[/c/]").map(|chart| chart.layout());
+    let labels =
+        layout.map(|layout| layout.nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>());
+    assert_eq!(labels, Ok(vec!["a".to_owned(), "c".to_owned()]));
 }
 
 #[test]
@@ -91,15 +95,31 @@ fn sequence_frames_and_activations_draw_bars_and_borders() {
 #[test]
 fn sequence_autonumber_overflow_is_an_error() {
     let source = format!("sequenceDiagram\n autonumber {} 1\n A->>B: x", usize::MAX);
-    assert_eq!(sequence(&source).err(), Some(MermaidError::Unsupported));
+    assert!(sequence(&source).is_ok());
+    let overflow = format!("{source}\n B->>A: y");
+    assert_eq!(sequence(&overflow).err(), Some(MermaidError::Unsupported));
 }
 
 #[test]
 fn sequence_self_message_draws_a_loop_back_arrow() {
     let layout = sequence("sequenceDiagram\n A->>A: x");
-    assert_eq!(layout.as_ref().map(|layout| layout.strokes.len()), Ok(3));
+    let strokes = layout.as_ref().map(|layout| layout.strokes.clone()).unwrap_or_default();
+    let lifeline = strokes.iter().map(|stroke| stroke.0.0.min(stroke.1.0)).fold(f32::MAX, f32::min);
+    let loop_back = strokes.iter().filter(|s| s.0.0.max(s.1.0) > lifeline).count();
+    assert!(strokes.len() > loop_back);
+    assert_eq!(loop_back, 3);
     assert_eq!(layout.as_ref().map(|layout| layout.arrows.len()), Ok(1));
     assert_eq!(layout.map(|layout| layout.labels.len()), Ok(1));
+}
+
+#[test]
+fn sequence_destroy_allows_one_final_message_only() {
+    let farewell = "sequenceDiagram\n participant Alice\n create participant Bob\n Alice->>Bob: hi\n destroy Bob\n Bob->>Alice: bye";
+    assert!(sequence(farewell).is_ok());
+    let extra = format!("{farewell}\n Alice->>Bob: again");
+    assert_eq!(sequence(&extra).err(), Some(MermaidError::Unsupported));
+    let twice = format!("{farewell}\n Bob->>Alice: more");
+    assert_eq!(sequence(&twice).err(), Some(MermaidError::Unsupported));
 }
 
 #[test]

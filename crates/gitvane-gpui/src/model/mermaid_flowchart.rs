@@ -469,11 +469,15 @@ impl Flowchart {
                 arrow: edge.arrow,
             });
         }
-        let loop_pad = if self.edges.iter().any(|edge| edge.visible && edge.from == edge.to) {
-            theme::DIAGRAM_SELF_LOOP_PX
-        } else {
-            0.0
-        };
+        let loop_pad = self
+            .edges
+            .iter()
+            .filter(|edge| edge.visible && edge.from == edge.to)
+            .map(|edge| {
+                theme::DIAGRAM_SELF_LOOP_PX
+                    + edge.label.as_deref().map_or(0.0, crate::model::mermaid_sequence::text_width)
+            })
+            .fold(0.0, f32::max);
         FlowchartLayout {
             size: (width + margin * 2.0 + loop_pad, height + margin * 2.0),
             nodes: placed,

@@ -79,7 +79,7 @@ impl Event {
 pub struct SequenceDiagram {
     participants: Vec<Participant>,
     events: Vec<Event>,
-    numbering: Option<(usize, usize)>,
+    numbering: Option<(Option<usize>, usize)>,
     title: Option<String>,
 }
 
@@ -207,22 +207,24 @@ impl SequenceDiagram {
             Some(text) => text.parse::<usize>().map_err(|_| MermaidError::Malformed),
             None => Ok(default),
         };
-        self.numbering = Some((number(0, DEFAULT_NUMBER)?, number(1, DEFAULT_STEP)?));
+        self.numbering = Some((Some(number(0, DEFAULT_NUMBER)?), number(1, DEFAULT_STEP)?));
         Ok(())
     }
 
     fn numbered(&mut self, label: String) -> Result<String, MermaidError> {
-        let Some((next, step)) = self.numbering else { return Ok(label) };
-        let following = next.checked_add(step).ok_or(MermaidError::Unsupported)?;
-        self.numbering = Some((following, step));
+        let Some((pending, step)) = self.numbering else { return Ok(label) };
+        let next = pending.ok_or(MermaidError::Unsupported)?;
+        self.numbering = Some((next.checked_add(step), step));
         Ok(copy::diagram_numbered_label(next, &label))
     }
 
     fn validate_lifecycles(&self) -> Result<(), MermaidError> {
         let mut seen = vec![false; self.participants.len()];
         let mut destroyed = seen.clone();
+        let mut farewell_sent = seen.clone();
         for event in &self.events {
             let touched = match event {
+                Event::Message { from, to, .. } if from == to => vec![*from],
                 Event::Message { from, to, .. } => vec![*from, *to],
                 Event::Note { placement: NotePlacement::Over(first, last), .. } => {
                     vec![*first, *last]
@@ -239,7 +241,12 @@ impl SequenceDiagram {
             };
             for participant in touched {
                 let created_late = matches!(event, Event::Create(_)) && seen[participant];
-                if destroyed[participant] || created_late {
+                let last_message = matches!(event, Event::Message { .. })
+                    && destroyed[participant]
+                    && !farewell_sent[participant];
+                if last_message {
+                    farewell_sent[participant] = true;
+                } else if destroyed[participant] || created_late {
                     return Err(MermaidError::Unsupported);
                 }
                 seen[participant] = true;
@@ -403,6 +410,9 @@ impl SequenceDiagram {
             .filter_map(|event| match event {
                 Event::Message { from, to, label, .. } if from != to => {
                     Some(box_width(label) / from.abs_diff(*to) as f32)
+                }
+                Event::Message { from, label, .. } if from + 1 < self.participants.len() => {
+                    Some(text_width(label) + widest_box / 2.0)
                 }
                 _ => None,
             })
@@ -620,6 +630,7 @@ impl SequenceDiagram {
             .iter()
             .map(|node| node.center.0 + node.size.0 / 2.0)
             .chain(strokes.iter().map(|stroke| stroke.0.0.max(stroke.1.0)))
+            .chain(labels.iter().map(|(point, text)| point.0 + text_width(text)))
             .fold(frame_right, f32::max);
         let shift = |point: Vertex| (point.0 - left + margin, point.1 + margin + lift);
         for node in &mut nodes {

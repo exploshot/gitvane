@@ -1,4 +1,8 @@
+import json
+import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -26,16 +30,123 @@ FINISHED_MESSAGE = 'package tests: {label} finished in {seconds:.0f}s (exit {cod
 MISSING_MESSAGE = 'package tests: {package} serial budget tests did not pass: {missing}'
 RAN_MESSAGE = 'package tests: {package}/{target} ran {count} tests'
 INNER_CFG = '#![cfg('
-SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 CARGO_SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 ALL_TESTS = '--tests'
+# NGG-4238
+MESSAGE_FORMAT = '--message-format=json-render-diagnostics'
+TARGET_DIRECTORY_VARIABLE = 'CARGO_TARGET_DIR'
+DEFAULT_TARGET_DIRECTORY = 'target'
+BINARIES_FILE = '.gitvane-test-binaries.json'
+MANIFEST_DIRECTORY_VARIABLE = 'CARGO_MANIFEST_DIR'
+PACKAGE_NAME_VARIABLE = 'CARGO_PKG_NAME'
+ARTIFACT_REASON = 'compiler-artifact'
+RUSTC_VERSION_COMMAND = ['rustc', '-vV']
+HOST_PREFIX = 'host: '
+RUNNER_VARIABLE = 'CARGO_TARGET_{triple}_RUNNER'
+MODULE_FILTER = '{module}::'
+BINARY_HEADER_LINE = '     Running {prefix}{source} ({executable})\n'
+NO_DUPLICATE_MESSAGE = 'two test binaries recorded for {key}'
+NO_PACKAGES_MESSAGE = 'no packages to build'
+RUSTC_FAILED_MESSAGE = 'rustc -vV failed: {error}'
+NO_HOST_MESSAGE = 'rustc -vV printed no host line'
+TRIPLE_TRANSLATION = str.maketrans('-.', '__')
+NO_BINARY_MESSAGE = 'no recorded test binary for {key}'
+COPY_ROOT_VARIABLE = 'NGG_PACKAGE_TEST_COPY_ROOT'
+NO_COPY_ROOT_MESSAGE = f'{COPY_ROOT_VARIABLE} is not set'
+OUTSIDE_TARGET_MESSAGE = '{path} is outside {target}'
+HELPER_DIRECTORY = 'debug'
 
 
-def test_command(package, targets, flags=()):
-    selectors = [argument for target in targets
-                 for argument in (['--lib'] if target == lane_targets.LIB_TARGET
-                                  else ['--test', target])]
-    return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, *flags, *selectors]
+def binaries_path():
+    return target_directory() / BINARIES_FILE
+
+
+def target_directory():
+    return Path(os.environ.get(TARGET_DIRECTORY_VARIABLE, DEFAULT_TARGET_DIRECTORY))
+
+
+def copy_for_runs(binaries):
+    root = os.environ.get(COPY_ROOT_VARIABLE)
+    if not root:
+        raise ValueError(NO_COPY_ROOT_MESSAGE)
+    target = target_directory().resolve()
+    helpers = target / HELPER_DIRECTORY
+    sources = {Path(record['executable']) for record in binaries.values()}
+    sources |= {path for path in helpers.iterdir() if path.is_file()}
+    sources.add(binaries_path())
+    for source in sorted(path.resolve() for path in sources):
+        try:
+            relative = source.relative_to(target)
+        except ValueError as error:
+            raise ValueError(OUTSIDE_TARGET_MESSAGE.format(path=source, target=target)) from error
+        destination = Path(root) / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+
+
+def recorded_binaries():
+    path = binaries_path()
+    if not path.is_file():
+        raise ValueError(f'{path} is missing, build the packages first')
+    return json.loads(path.read_text())
+
+
+def host_runner():
+    try:
+        report = subprocess.run(RUSTC_VERSION_COMMAND, capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError(RUSTC_FAILED_MESSAGE.format(error=error)) from error
+    host = next((line[len(HOST_PREFIX):] for line in report.stdout.splitlines()
+                 if line.startswith(HOST_PREFIX)), None)
+    if host is None:
+        raise ValueError(NO_HOST_MESSAGE)
+    triple = host.upper().translate(TRIPLE_TRANSLATION)
+    return shlex.split(os.environ.get(RUNNER_VARIABLE.format(triple=triple), ''))
+
+
+def package_flags(packages):
+    return [argument for package in packages for argument in ('-p', package)]
+
+
+def required_features(packages):
+    return sorted({f'{package}/{feature}' for package in packages
+                   if package in cargo_test_targets.PACKAGES
+                   for features in cargo_test_targets.declared_test_targets(package).values()
+                   for feature in features})
+
+
+def package_name(package_id):
+    location, separator, fragment = package_id.partition('#')
+    if not separator:
+        return package_id.split(' ', 1)[0]
+    name, versioned, _ = fragment.partition('@')
+    return name if versioned else location.rstrip('/').rsplit('/', 1)[-1]
+
+
+def record_binary(binaries, line):
+    try:
+        message = json.loads(line)
+    except ValueError:
+        message = None
+    if not isinstance(message, dict):
+        sys.stdout.write(line)
+        return
+    artifact = message.get('target', {})
+    if message.get('reason') != ARTIFACT_REASON or not message['profile']['test'] \
+            or not message.get('executable'):
+        return
+    kinds = set(artifact['kind'])
+    if lane_targets.TEST_KIND in kinds:
+        name = artifact['name']
+    elif kinds & lane_targets.LIB_KINDS:
+        name = lane_targets.LIB_TARGET
+    else:
+        return
+    key = f'{package_name(message["package_id"])}/{name}'
+    if key in binaries:
+        raise ValueError(NO_DUPLICATE_MESSAGE.format(key=key))
+    binaries[key] = {'executable': message['executable'], 'source': artifact['src_path'],
+                     'directory': str(Path(message['manifest_path']).parent)}
 
 
 def pinned_names(package, target):
@@ -43,12 +154,6 @@ def pinned_names(package, target):
     if len(pinned) != len(set(pinned)):
         raise ValueError('duplicate serial budget test names')
     return pinned
-
-
-def declared_targets(package):
-    if package not in cargo_test_targets.PACKAGES:
-        return None
-    return cargo_test_targets.declared_test_targets(package)
 
 
 def target_source(package, target):
@@ -63,16 +168,45 @@ def gated_by_inner_cfg(package, target):
 
 
 def build(packages):
-    compiled = [[sys.executable, str(CARGO_SNAPSHOT), 'test', '--locked', '-p', package,
-                 NO_RUN, ALL_TESTS] for package in packages]
-    compiled.append([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
-                     '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
-                     '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])
-    for command in compiled:
-        status = subprocess.call(command)
-        if status:
-            return status
+    packages = list(dict.fromkeys(packages))
+    if not packages:
+        raise ValueError(NO_PACKAGES_MESSAGE)
+    features = required_features(packages)
+    command = [sys.executable, str(CARGO_SNAPSHOT), 'test', '--locked', *package_flags(packages),
+               *(['--features', ','.join(features)] if features else []), NO_RUN, ALL_TESTS,
+               MESSAGE_FORMAT]
+    binaries = {}
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    for line in child.stdout:
+        record_binary(binaries, line)
+    if child.wait():
+        return child.returncode
+    path = binaries_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(binaries))
+    helper = subprocess.call([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
+                              '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
+                              '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])
+    if helper:
+        return helper
+    copy_for_runs(binaries)
     return 0
+
+
+def binary_filters(binaries, package, targets):
+    invocations = {}
+    for target in targets:
+        key = f'{package}/{target}'
+        if key in binaries:
+            invocations.setdefault(key, [])
+            continue
+        consolidated = f'{package}/{cargo_test_targets.PACKAGES[package][2]}' \
+            if package in cargo_test_targets.PACKAGES else None
+        if consolidated not in binaries:
+            raise ValueError(NO_BINARY_MESSAGE.format(key=key))
+        cargo_test_targets.module_exists(package, target)
+        invocations.setdefault(consolidated, []).append(MODULE_FILTER.format(module=target))
+    return invocations
 
 
 def run(package, targets, root_skips=()):
@@ -80,7 +214,8 @@ def run(package, targets, root_skips=()):
     budget = [name for names in pinned.values() for name in names]
     if set(budget) & set(root_skips):
         raise ValueError('serial budget tests overlap root-only tests')
-    declared = declared_targets(package)
+    binaries = recorded_binaries()
+    runner = host_runner()
     bounded = [target for target in targets if pinned[target]]
     serial = [target for target in targets
               if not pinned[target] and (package, target) in SERIAL_TARGETS]
@@ -91,19 +226,19 @@ def run(package, targets, root_skips=()):
     for group, threads, names, covered in groups:
         arguments = [*threads, *(argument for name in names for argument in ('--skip', name))]
         if group:
-            failed |= not run_group(package, group, [*test_command(package, group),
-                                                      *(['--', *arguments] if arguments else [])],
-                                    declared=declared, covered=covered)
+            failed |= not run_group(package, group, arguments, binaries, runner, covered=covered)
     if bounded:
-        exact = [*test_command(package, bounded), '--', SERIAL_THREADS, '--exact', *budget]
-        failed |= not run_group(package, bounded, exact, declared=declared, expected=budget)
+        failed |= not run_group(package, bounded, [SERIAL_THREADS, '--exact', *budget], binaries,
+                                runner, expected=budget, covered=True)
     return int(failed)
 
 
-def stream(invocation, label):
+def stream(invocation, label, record, package):
     started = time.monotonic()
+    environment = {**os.environ, MANIFEST_DIRECTORY_VARIABLE: record['directory'],
+                   PACKAGE_NAME_VARIABLE: package}
     child = subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True)
+                             text=True, cwd=record['directory'], env=environment)
     lines = []
     for line in child.stdout:
         sys.stdout.write(line)
@@ -115,22 +250,29 @@ def stream(invocation, label):
     return child.returncode, ''.join(lines)
 
 
-def run_group(package, targets, command, declared=None, expected=(), covered=False):
+def run_group(package, targets, arguments, binaries, runner, expected=(), covered=False):
     sections = Counter()
     modules = Counter()
-    label = f'{package}/{",".join(targets)}'
-    code, output = stream(command, label)
+    output = ''
+    for key, filters in binary_filters(binaries, package, targets).items():
+        record = binaries[key]
+        prefix = LIB_HEADER_PREFIX if key == f'{package}/{lane_targets.LIB_TARGET}' else ''
+        header = BINARY_HEADER_LINE.format(prefix=prefix, source=record['source'],
+                                           executable=record['executable'])
+        sys.stdout.write(header)
+        code, text = stream([*runner, record['executable'], *filters, *arguments], key, record, package)
+        output += header + text
+        if code:
+            passed_counts(output, sections, modules)
+            return False
     passed_counts(output, sections, modules)
-    if code:
-        return False
     passed = set(PASSED_NAME.findall(output))
     missing = sorted(set(expected) - passed)
     if missing:
         print(MISSING_MESSAGE.format(package=package, missing=missing), file=sys.stderr)
         return False
     for target in targets:
-        is_module = declared is not None and target != lane_targets.LIB_TARGET \
-            and target not in declared
+        is_module = f'{package}/{target}' not in binaries
         count = modules[target] if is_module else sections[target]
         if target == lane_targets.LIB_TARGET and target in sections:
             continue
@@ -157,11 +299,11 @@ def passed_counts(output, sections, modules):
 if __name__ == '__main__':
     if len(sys.argv) < 3:
         raise SystemExit('usage: package_test.py --build PACKAGE [PACKAGE ...] | PACKAGE TARGET [TARGET ...] [-- ROOT_SKIP ...]')
-    if sys.argv[1] == BUILD_MODE:
-        raise SystemExit(build(sys.argv[2:]))
     arguments = sys.argv[2:]
     split = arguments.index('--') if '--' in arguments else len(arguments)
     try:
+        if sys.argv[1] == BUILD_MODE:
+            raise SystemExit(build(arguments))
         raise SystemExit(run(sys.argv[1], arguments[:split], arguments[split + 1:]))
     except ValueError as error:
         raise SystemExit(f'package tests: {error}') from error

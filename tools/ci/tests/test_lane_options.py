@@ -150,17 +150,17 @@ class LaneOptionTests(unittest.TestCase):
         checks = re.search(r'const PRODUCTION_CHECKS = (.*)\n', source).group(1)
         self.assertGreaterEqual(len(re.findall(r"'-p'", checks)), 2)
 
-    def test_package_test_build_and_run_share_one_workspace_feature_set(self):
+    def test_package_test_build_is_one_invocation_and_runs_reuse_its_binaries(self):
         source = INDEX_PATH.read_text()
-        self.assertIn("const FEATURE_UNIFICATION_VARIABLE = 'CARGO_RESOLVER_FEATURE_UNIFICATION'", source)
-        self.assertIn("const FEATURE_UNIFICATION_WORKSPACE = 'workspace'", source)
+        self.assertNotIn('FEATURE_UNIFICATION', source)
+        self.assertNotIn('PACKAGE_TEST_SET', source)
         build = source[source.index('private laneGateBuild('):source.index('private laneGateRun(')]
-        self.assertEqual(build.count('.withEnvVariable(FEATURE_UNIFICATION_VARIABLE, FEATURE_UNIFICATION_WORKSPACE)'), 1)
-        self.assertLess(build.index('FEATURE_UNIFICATION_VARIABLE'), build.index('PACKAGE_TEST_BUILD'))
+        self.assertEqual(build.count('PACKAGE_TEST_BUILD'), 1)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
-        self.assertNotIn('FEATURE_UNIFICATION', run)
-        for rebuilt in ('withMountedCache', 'withEnvVariable', 'rustToolchainContainer', 'CARGO_'):
+        for rebuilt in ('withMountedCache', 'withEnvVariable', 'rustToolchainContainer', 'cacheVolume',
+                        'CARGO_SNAPSHOT', "'cargo'", "'build'", "'test'", "'--no-run'"):
             self.assertNotIn(rebuilt, run)
+        self.assertIn('withoutMount(CARGO_TARGET_PATH)', run)
         self.assertIn('laneGateRun(built, laneGates)', source)
         self.assertEqual(source.count('this.laneGateBuild('), 1)
 
@@ -233,9 +233,11 @@ class LaneTargetTests(unittest.TestCase):
 class ZeroTestRefusalTests(unittest.TestCase):
     def run_package(self, outputs):
         children = [FakeChild(output) for output in outputs]
-        declared = {'cache_roles': []}
+        binaries = {'store/cache_roles': {'executable': '/t/deps/cache_roles-0123abcd',
+                                          'source': 'tests/cache_roles.rs', 'directory': '/w'}}
         with mock.patch.object(package_test.subprocess, 'Popen', side_effect=children), \
-                mock.patch.object(package_test, 'declared_targets', return_value=declared), \
+                mock.patch.object(package_test, 'host_runner', return_value=[]), \
+                mock.patch.object(package_test, 'recorded_binaries', return_value=binaries), \
                 mock.patch.object(package_test, 'gated_by_inner_cfg', return_value=False):
             return package_test.run('store', ['cache_roles'])
 

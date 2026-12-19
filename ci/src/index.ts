@@ -106,6 +106,7 @@ const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
+const ENGINE_SHARED_VOLUMES = new Set([CARGO_SHARDED_TEST_VOLUME])
 const CARGO_CLIPPY_VOLUME = `${CARGO_CACHE_PREFIX}-fast-clippy`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
@@ -118,9 +119,9 @@ const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const PACKAGE_TEST_BUILD = '--build'
 const PACKAGE_TEST_BUILD_JOB_FACTOR = 2
-const FEATURE_UNIFICATION_VARIABLE = 'CARGO_RESOLVER_FEATURE_UNIFICATION'
-const FEATURE_UNIFICATION_WORKSPACE = 'workspace'
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
+const PACKAGE_TEST_COPY_ROOT = `${SHARDED_TEST_COPY_ROOT}-packages`
+const PACKAGE_TEST_COPY_ROOT_VARIABLE = 'NGG_PACKAGE_TEST_COPY_ROOT'
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const RUST_TEST_SHARDS = 4
 const MAX_CONCURRENT_TEST_SHARDS = 4
@@ -198,7 +199,6 @@ const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
 const clippyProduction = (container: Container): Container => container.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_CHECKS.flat(), '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS])
-const workspaceFeatureUnification = (container: Container): Container => container.withEnvVariable(FEATURE_UNIFICATION_VARIABLE, FEATURE_UNIFICATION_WORKSPACE)
 const PRODUCTION_BINARIES_BUILD = [...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', DAEMON_PACKAGE, '--bin', DAEMON_PACKAGE]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
@@ -336,7 +336,7 @@ export class Ci {
   }
 
   private cargoTargetVolume(name: string): string {
-    return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name
+    return this.cacheSlot && !ENGINE_SHARED_VOLUMES.has(name) ? `${name}-slot-${this.cacheSlot}` : name
   }
 
   @func()
@@ -887,7 +887,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async clippyBody(source: Directory): Promise<string> {
-    return clippyProduction(workspaceFeatureUnification(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source))))
+    return clippyProduction(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec(CLIPPY_ALL_TARGETS))
       .stdout()
   }
@@ -936,7 +936,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(invocation.rootTests)])
         .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
     }
-    return this.withStructuralHelper(this.rustTestContainer(container))
+    const prepared = this.withStructuralHelper(this.rustTestContainer(container))
+    const recorded = invocation.command[1] === PACKAGE_TEST_RUNNER
+    return (recorded
+      ? prepared
+        .withEnvVariable(PACKAGE_TEST_COPY_ROOT_VARIABLE, PACKAGE_TEST_COPY_ROOT)
+        .withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, packageName])
+      : prepared)
       .withExec(invocation.command)
       .stdout()
   }
@@ -1417,13 +1423,17 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private laneGateBuild(base: Container, gates: LaneGate[]): Container {
     const validated = gates.reduce((container, gate) => container.withExec([...LANE_TARGETS, gate.packageName, ...gate.testTargets]), base)
     return this.rustTestContainer(validated)
-      .withEnvVariable(FEATURE_UNIFICATION_VARIABLE, FEATURE_UNIFICATION_WORKSPACE)
+      .withEnvVariable(PACKAGE_TEST_COPY_ROOT_VARIABLE, PACKAGE_TEST_COPY_ROOT)
       .withExec(['python3', PACKAGE_TEST_RUNNER, PACKAGE_TEST_BUILD, ...gates.map(gate => gate.packageName)])
       .withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])
   }
 
   private laneGateRun(built: Container, gates: LaneGate[]): Container {
-    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]), built)
+    const detached = built.withoutMount(CARGO_TARGET_PATH)
+      .withDirectory(CARGO_TARGET_PATH, built.directory(PACKAGE_TEST_COPY_ROOT))
+      .withExec(['mkdir', '-p', CARGO_TARGET_TMP_PATH])
+      .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])
+    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]), detached)
   }
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = ''): Promise<string> {
@@ -1451,7 +1461,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])
       rustTestShards = rust
     }
-    const clippyLinted = (container: Container): Container => clippyProduction(workspaceFeatureUnification(container).withExec(CLIPPY_ALL_TARGETS))
+    const clippyLinted = (container: Container): Container => clippyProduction(container.withExec(CLIPPY_ALL_TARGETS))
     const clippyLane = (): Promise<string> => clippyLinted(rust).stdout()
     const workspaceRust = (): Container => tests
       ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])

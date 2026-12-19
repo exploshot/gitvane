@@ -218,14 +218,28 @@ fn read_kind(
     let account = account.to_owned();
     let service_for_call = service.clone();
     let account_for_call = account.clone();
-    access(&service, &account, kind, move || keychain.read(&service_for_call, &account_for_call))
+    access(&service, &account, kind, CREDENTIAL_STORE_DEADLINE, move || {
+        keychain.read(&service_for_call, &account_for_call)
+    })
 }
 
 pub fn read_with<F>(service: &str, account: &str, call: F) -> Result<Option<Vec<u8>>>
 where
     F: FnOnce() -> std::result::Result<Option<Vec<u8>>, keyring::Error> + Send + 'static,
 {
-    access(service, account, AccessKind::Read, call)
+    read_with_deadline(service, account, CREDENTIAL_STORE_DEADLINE, call)
+}
+
+pub fn read_with_deadline<F>(
+    service: &str,
+    account: &str,
+    deadline: Duration,
+    call: F,
+) -> Result<Option<Vec<u8>>>
+where
+    F: FnOnce() -> std::result::Result<Option<Vec<u8>>, keyring::Error> + Send + 'static,
+{
+    access(service, account, AccessKind::Read, deadline, call)
 }
 
 pub fn write(service: &str, account: &str, bytes: &[u8]) -> Result<()> {
@@ -238,7 +252,7 @@ pub fn write_with(
     bytes: &[u8],
     keychain: Arc<dyn Keychain>,
 ) -> Result<()> {
-    write_kind(service, account, bytes, keychain, None)
+    write_kind(service, account, bytes, keychain, None, CREDENTIAL_STORE_DEADLINE)
 }
 
 pub fn write_guarded(
@@ -257,7 +271,18 @@ pub fn write_guarded_with(
     keychain: Arc<dyn Keychain>,
     guard: CredentialMutationGuard,
 ) -> Result<()> {
-    write_kind(service, account, bytes, keychain, Some(guard))
+    write_guarded_with_deadline(service, account, bytes, keychain, guard, CREDENTIAL_STORE_DEADLINE)
+}
+
+pub fn write_guarded_with_deadline(
+    service: &str,
+    account: &str,
+    bytes: &[u8],
+    keychain: Arc<dyn Keychain>,
+    guard: CredentialMutationGuard,
+    deadline: Duration,
+) -> Result<()> {
+    write_kind(service, account, bytes, keychain, Some(guard), deadline)
 }
 
 fn write_kind(
@@ -266,11 +291,12 @@ fn write_kind(
     bytes: &[u8],
     keychain: Arc<dyn Keychain>,
     guard: Option<CredentialMutationGuard>,
+    deadline: Duration,
 ) -> Result<()> {
     let service_for_call = service.to_owned();
     let account_for_call = account.to_owned();
     let bytes = bytes.to_vec();
-    access(service, account, AccessKind::Mutation, move || {
+    access(service, account, AccessKind::Mutation, deadline, move || {
         let _guard = guard;
         keychain.write(&service_for_call, &account_for_call, &bytes)?;
         Ok(None)
@@ -307,7 +333,7 @@ fn delete_kind(
 ) -> Result<()> {
     let service_for_call = service.to_owned();
     let account_for_call = account.to_owned();
-    access(service, account, AccessKind::Mutation, move || {
+    access(service, account, AccessKind::Mutation, CREDENTIAL_STORE_DEADLINE, move || {
         let _guard = guard;
         keychain.delete(&service_for_call, &account_for_call)?;
         Ok(None)
@@ -315,7 +341,13 @@ fn delete_kind(
     Ok(())
 }
 
-fn access<F>(service: &str, account: &str, kind: AccessKind, call: F) -> Result<Option<Vec<u8>>>
+fn access<F>(
+    service: &str,
+    account: &str,
+    kind: AccessKind,
+    deadline: Duration,
+    call: F,
+) -> Result<Option<Vec<u8>>>
 where
     F: FnOnce() -> std::result::Result<Option<Vec<u8>>, keyring::Error> + Send + 'static,
 {
@@ -362,7 +394,7 @@ where
                 mutation_pending: kind == AccessKind::Mutation,
                 workers: workers + 1,
                 pending: true,
-                deadline_at: Instant::now() + CREDENTIAL_STORE_DEADLINE,
+                deadline_at: Instant::now() + deadline,
                 reason: CredentialStoreUnavailableReason::Slow,
                 retry_at: Instant::now(),
                 cached: None,
@@ -416,7 +448,7 @@ where
         }
         return Err(unavailable(CredentialStoreUnavailableReason::Unrecognised));
     }
-    let reason = match receiver.recv_timeout(CREDENTIAL_STORE_DEADLINE) {
+    let reason = match receiver.recv_timeout(deadline) {
         Ok(Ok(bytes)) => {
             let mut state = gates()
                 .lock()

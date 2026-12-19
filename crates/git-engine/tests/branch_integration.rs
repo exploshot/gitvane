@@ -1209,14 +1209,13 @@ fn rebase_replay_counts_only_source_side_merges_after_large_shared_history() {
         .expect("signature");
     let base = fixture.repository.find_commit(fixture.base).expect("base commit");
     let tree = base.tree().expect("shared tree");
-    let mut shared = fixture.base;
-    for _ in 0..SHARED_HISTORY_COMMITS {
-        let parent = fixture.repository.find_commit(shared).expect("shared parent");
-        shared = fixture
-            .repository
-            .commit(None, &signature, &signature, "shared", &tree, &[&parent])
-            .expect("shared commit");
-    }
+    let shared = crate::common::commit_chain::write_linear_commits(
+        &fixture.repository,
+        tree.id(),
+        Some(fixture.base),
+        SHARED_HISTORY_COMMITS,
+        "shared",
+    );
     let shared_parent = fixture.repository.find_commit(shared).expect("shared parent");
     let old_feature = fixture.repository.find_commit(fixture.feature).expect("old feature");
     let shared_merge = fixture

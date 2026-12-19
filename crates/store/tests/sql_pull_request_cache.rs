@@ -1,6 +1,8 @@
 // see NGG-226
 
 use std::collections::HashSet;
+use std::future::Future;
+use std::task::Poll;
 
 use shared_errors::Error;
 use shared_types::outbox::{OutboxEnqueue, OutboxOperation};
@@ -25,6 +27,7 @@ use crate::sql_support::{
 const ACCOUNT_LOGIN: &str = "octocat";
 const OTHER_LOGIN: &str = "hubot";
 const FLOW_OBSERVATION_STEP_SECONDS: i64 = 10;
+const CONCURRENT_UPSERTS: usize = 256;
 
 fn scope() -> PullRequestSyncScope {
     PullRequestSyncScope {
@@ -59,8 +62,25 @@ fn bulk_pull_request(
 
 async fn insert_pull_requests(store: &SqlStore, records: &[PullRequestRecord]) {
     assert!(!records.is_empty());
-    for record in records {
-        store.upsert_pull_request(record.clone()).await.expect("pull request written");
+    for chunk in records.chunks(CONCURRENT_UPSERTS) {
+        let mut pending: Vec<_> = chunk
+            .iter()
+            .map(|record| Box::pin(store.upsert_pull_request(record.clone())))
+            .collect();
+        let mut written = 0;
+        std::future::poll_fn(|context| {
+            pending.retain_mut(|upsert| match upsert.as_mut().poll(context) {
+                Poll::Ready(outcome) => {
+                    outcome.expect("pull request written");
+                    written += 1;
+                    false
+                }
+                Poll::Pending => true,
+            });
+            if pending.is_empty() { Poll::Ready(()) } else { Poll::Pending }
+        })
+        .await;
+        assert_eq!(written, chunk.len());
     }
 }
 

@@ -129,7 +129,7 @@ class CacheSlotTests(unittest.TestCase):
         self.assertEqual(len(templates), len(set(templates)))
         self.assertEqual(target_mounts, EXPECTED_CARGO_TARGET_MOUNTS)
         self.assertIn('dag.cacheVolume(this.cargoTargetVolume(cacheVolume))', source)
-        self.assertIn('return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name', source)
+        self.assertIn('return this.cacheSlot && !ENGINE_SHARED_VOLUMES.has(name) ? `${name}-slot-${this.cacheSlot}` : name', source)
         self.assertIn(".withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])",
                       source)
 

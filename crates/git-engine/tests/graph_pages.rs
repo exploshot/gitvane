@@ -3279,12 +3279,13 @@ fn deep_merge_chain_keeps_one_commit_pages_resumable() {
 fn root_walk_over_the_commit_budget_uses_replay() {
     const PAGE_LENGTH: u32 = 1;
     let fixture = Fixture::new();
-    let mut parent = None;
-    for index in 0..OVER_BUDGET_CHAIN {
-        let parents: Vec<Oid> = parent.into_iter().collect();
-        parent = Some(fixture.commit(index as i64, &parents, "chain"));
-    }
-    let tip = parent.unwrap();
+    let tip = crate::common::commit_chain::write_linear_commits(
+        &fixture.repo,
+        fixture.tree,
+        None,
+        OVER_BUDGET_CHAIN,
+        "chain",
+    );
     let unrelated = fixture.commit(OVER_BUDGET_CHAIN as i64, &[], "unrelated");
     let positive = vec![tip.to_string(), unrelated.to_string()];
     let store = GraphPageStore::new_portable(test_limits()).unwrap();

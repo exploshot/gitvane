@@ -4687,6 +4687,10 @@ impl RepositoryView {
                 self.reveal_retries += 1;
                 self.reveal_window(revision, None, cx);
             }
+            Err(error) if is_superseded(&error) => {
+                self.load_page(cx);
+                self.verify_selection(cx);
+            }
             Err(error) => {
                 self.report_history_failure(error.to_string(), cx);
                 self.load_page(cx);

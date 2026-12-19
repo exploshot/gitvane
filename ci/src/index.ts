@@ -73,6 +73,7 @@ const GPUI_CHECKSUM_FILE = `${GPUI_PACKAGE}.sha256`
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
 const DAEMON_BINARY = 'gitvane-daemon'
 const DAEMON_PROBE_TIMEOUT_SECONDS = '15'
+const MUSL_DAEMON_TEST_OPT_LEVEL = '1'
 const MUSL_DAEMON_TEST_DEBUG = '0'
 const MUSL_DAEMON_TEST_STRIP = 'symbols'
 const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
@@ -632,6 +633,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const capacity = await this.engineCapacity(source)
     const jobs = sizeGate(capacity, cargoJobs).cargoJobs
     return this.withLaneRunId(this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs), runId)
+      .withEnvVariable('CARGO_PROFILE_TEST_OPT_LEVEL', MUSL_DAEMON_TEST_OPT_LEVEL)
       .withEnvVariable('CARGO_PROFILE_TEST_DEBUG', MUSL_DAEMON_TEST_DEBUG)
       .withEnvVariable('CARGO_PROFILE_TEST_STRIP', MUSL_DAEMON_TEST_STRIP)
       .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', '-p', DAEMON_PACKAGE, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])

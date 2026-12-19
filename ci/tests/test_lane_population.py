@@ -549,7 +549,7 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn("'--profile'", body)
         self.assertIn('const capacity = await this.engineCapacity(source)', body)
         self.assertIn('const jobs = sizeGate(capacity, cargoJobs).cargoJobs', body)
-        self.assertNotIn('CARGO_PROFILE_TEST_OPT_LEVEL', body)
+        self.assertIn(".withEnvVariable('CARGO_PROFILE_TEST_OPT_LEVEL', MUSL_DAEMON_TEST_OPT_LEVEL)", body)
         artifact = re.search(r'private daemonArtifactTestArguments\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(artifact)
         self.assertIn("'--locked', '-p', name", artifact.group(1))

@@ -93,7 +93,7 @@ pub struct DashboardSession {
     restorer: GrantRestorer,
     restoration: watch::Sender<GrantRestoration>,
     restore_timeout: Duration,
-    statuses: StatusCoalescer,
+    statuses: Arc<StatusCoalescer>,
     watches: RepositoryWatchHub,
 }
 
@@ -204,6 +204,7 @@ impl DashboardSession {
             review_store: Some(crate::reads::ReviewStoreSource::ready(Arc::clone(&store))),
         };
         let watches = RepositoryWatchHub::new(runtime);
+        let statuses = Arc::new(StatusCoalescer::default());
         let source = RuntimeDashboardSource {
             store: Arc::clone(&store),
             scope: Arc::clone(&scope),
@@ -215,6 +216,7 @@ impl DashboardSession {
             sessions,
             restoration: watcher,
             statuses: StatusMemo::default(),
+            flights: Arc::clone(&statuses),
         };
         let service = DashboardService::new(Arc::new(source), DashboardPolicy::STANDARD);
         let reopen = Arc::new(RemoteReopen::new(reopener, DashboardPolicy::STANDARD.retry));
@@ -231,7 +233,7 @@ impl DashboardSession {
             restorer,
             restoration,
             restore_timeout,
-            statuses: StatusCoalescer::default(),
+            statuses,
             watches,
         })
     }

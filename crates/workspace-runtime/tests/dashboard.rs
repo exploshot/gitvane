@@ -431,6 +431,23 @@ async fn branch_failure_keeps_status_with_unknown_tracking() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn status_that_never_returns_stops_the_checking_state_within_the_row_deadline() {
+    let fake = Fake::new(vec![entry(ALPHA), entry(BETA)]);
+    fake.edit(|script| script.held = Some(ALPHA.to_owned()));
+    let deadline = Duration::from_millis(50);
+    let service = DashboardService::new(
+        Arc::clone(&fake) as Arc<dyn DashboardSource>,
+        DashboardPolicy { row_deadline: deadline, ..DashboardPolicy::STANDARD },
+    );
+    assert_eq!(service.activate().await, RefreshRequest::Started);
+    let snapshot = tokio::time::timeout(deadline * 4, settled(&service)).await.unwrap();
+    assert!(!snapshot.checking());
+    assert_eq!(snapshot.rows.len(), 2);
+    assert_eq!(snapshot.row(BETA).unwrap().state.phase(), RowPhase::Ready);
+    assert_ne!(snapshot.row(ALPHA).unwrap().state.phase(), RowPhase::Ready);
+}
+
+#[tokio::test(start_paused = true)]
 async fn removed_repository_is_not_restored_by_an_interrupted_refresh() {
     let fake = Fake::new(vec![entry(ALPHA), entry(BETA)]);
     fake.edit(|script| script.held = Some(ALPHA.to_owned()));

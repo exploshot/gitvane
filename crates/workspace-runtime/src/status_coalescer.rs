@@ -3,6 +3,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
@@ -11,6 +12,7 @@ use shared_types::RepositoryStatus;
 
 const COALESCER_OPERATION: &str = "status_coalescer";
 const COALESCER_POISONED: &str = "status coalescer lock poisoned";
+const CHAIN_WAIT_DEADLINE: Duration = Duration::from_secs(60);
 const STATUS_TASK_FAILED: &str = "status read task failed";
 
 type Flight = Shared<BoxFuture<'static, Result<RepositoryStatus>>>;
@@ -84,7 +86,7 @@ where
     let inner = Arc::clone(inner);
     let task = tokio::spawn(async move {
         if let Some(previous) = after {
-            previous.await.ok();
+            tokio::time::timeout(CHAIN_WAIT_DEADLINE, previous).await.ok();
         }
         let result = read().await;
         inner.finish(&path, id)?;

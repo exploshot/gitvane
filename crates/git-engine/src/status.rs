@@ -17,12 +17,14 @@ use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output_cancellable, select_repository_location,
 };
 use crate::repository::{git_err, open_repository, with_read_repository};
+use crate::scan_checkpoint::with_deadline;
 
 const REFRESH_MARKER_FILE: &str = "gitvane-status-refresh";
 const GIT_PROGRAM: &str = "git";
 pub(crate) const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames"];
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
+const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
 const STATUS_STAT_REFRESH_THRESHOLD: Duration = Duration::from_millis(100);
 const MAX_STATUS_CLI_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_STATUS_CLI_ERROR_BYTES: usize = 64 * 1024;
@@ -273,7 +275,8 @@ fn repository_status(
     refresh: StatusRefresh,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
-    with_read_repository(repo_path, |repo| repository_status_in(repo, refresh, checkpoint))
+    let bounded = with_deadline(checkpoint, STATUS_RUN_DEADLINE, STATUSES_OPERATION);
+    with_read_repository(repo_path, |repo| repository_status_in(repo, refresh, &bounded))
 }
 
 fn repository_status_in(

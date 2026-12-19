@@ -1,4 +1,3 @@
-
 use git2::{Branch, BranchType, Direction, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};

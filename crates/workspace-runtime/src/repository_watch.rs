@@ -131,7 +131,6 @@ struct Subscription {
     worker: Option<WatchWorker>,
     _ref_changes: Option<RefChanges>,
     exited: Arc<AtomicBool>,
-    _presence: crate::status_cache::WatchPresence,
 }
 
 // see NGG-302
@@ -457,20 +456,28 @@ impl RepositoryWatchService {
             Vec::new()
         };
         let coverage = build_recovery_coverage(common, recovery_ancestors, recovery_watch_roots)?;
-        let (stop, worker, ref_changes, watched_directories, exited) = self.spawn_watch_worker(
+        let presence = Arc::new(crate::status_cache::WatchPresence::register(&paths)?);
+        let spawned = self.spawn_watch_worker(
             repo_path,
             generation,
             subscription,
             &paths,
             watched_paths,
             coverage,
-        )?;
+            Arc::clone(&presence),
+        );
+        let (stop, worker, ref_changes, watched_directories, exited) = match spawned {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                presence.release()?;
+                return Err(error);
+            }
+        };
         let started = Subscription {
             stop,
             worker: Some(worker),
             _ref_changes: ref_changes,
             exited: Arc::clone(&exited),
-            _presence: crate::status_cache::WatchPresence::register(&paths)?,
         };
         let mut state = lock(&self.state)?;
         if exited.load(Ordering::Acquire) {
@@ -503,6 +510,7 @@ impl RepositoryWatchService {
         paths: &[PathBuf],
         watched_paths: HashSet<PathBuf>,
         coverage: WatchCoverage,
+        presence: Arc<crate::status_cache::WatchPresence>,
     ) -> Result<SpawnedWatchWorker, Error> {
         let remote = matches!(self.profile, WatchProfile::Remote);
         let WatchCoverage { content_roots, expected_creation, recovery_ancestor_paths, recovery } =
@@ -525,10 +533,14 @@ impl RepositoryWatchService {
         let callback_new_directories = Arc::clone(&new_directories);
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+                if let Err(error) = crate::status_cache::invalidate(&callback_roots) {
+                    record_callback_error(&callback_error, &error.to_string());
+                    callback_stop.store(true, Ordering::Release);
+                    return;
+                }
                 if callback_stop.load(Ordering::Acquire)
                     || callback_topology.load(Ordering::Acquire)
                 {
-                    crate::status_cache::invalidate(&callback_roots);
                     return;
                 }
                 match result {
@@ -616,7 +628,6 @@ impl RepositoryWatchService {
                         }
                     }
                 }
-                crate::status_cache::invalidate(&callback_roots);
                 match sender.try_send(()) {
                     Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
                     Err(mpsc::TrySendError::Disconnected(())) => {
@@ -682,6 +693,9 @@ impl RepositoryWatchService {
                 });
                 if let Err(error) = &result {
                     eprintln!("repository watcher stopped with an error: {error}");
+                }
+                if let Err(error) = presence.release() {
+                    eprintln!("repository watcher status presence not released: {error}");
                 }
                 if let Some(state) = state.upgrade() {
                     match state.lock() {

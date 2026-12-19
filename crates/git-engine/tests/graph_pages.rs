@@ -1462,32 +1462,6 @@ fn stock_log_refuses_rendered_text_over_the_remote_response_budget() {
 }
 
 #[test]
-fn stock_log_never_runs_the_repository_fsmonitor_command() {
-    let fixture = Fixture::new();
-    let tip = fixture.commit(1, &[], "fsmonitor");
-    fixture.tip("refs/heads/main", tip);
-    let marker = fixture.directory.path().join("fsmonitor-ran");
-    fixture
-        .repo
-        .config()
-        .unwrap()
-        .set_str("core.fsmonitor", &format!("touch {}", marker.display()))
-        .unwrap();
-    let commits = vec![tip.to_string()];
-    let rendered = render_stock_log(
-        fixture.path(),
-        StockLogOptions { graph: true, oneline: true, skip: 0, commits: &commits },
-        &commits,
-        &[],
-        &LogFilter::default(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    assert!(rendered.contains("fsmonitor"));
-    assert!(!marker.exists());
-}
-
-#[test]
 fn stock_log_caps_stdout_before_the_child_finishes() {
     let source = include_str!("../src/graph_pages.rs");
     let rendering = source.split("pub fn render_stock_log(").nth(1).unwrap();

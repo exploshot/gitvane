@@ -4,11 +4,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use workspace_runtime::repository_watch::RepositoryWatchService;
-use workspace_runtime::status_cache::{StatusLookup, read_status, status_cache_misses_for_test};
+use workspace_runtime::status_cache::{StatusLookup, read_status};
 
 const INVALIDATION_DEADLINE: Duration = Duration::from_secs(20);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const UNTRACKED_FILE: &str = "untracked.txt";
+const TRACKED_FILE: &str = "tracked.txt";
 
 fn read(path: &Path, lookup: StatusLookup, reads: &Cell<usize>) -> shared_types::RepositoryStatus {
     let path = path.to_str().expect("utf8 path");
@@ -36,7 +37,6 @@ fn quiet_reads_are_served_from_cache_and_untracked_files_invalidate() {
     let repository = directory.path().join("repository");
     git2::Repository::init(&repository).expect("init");
     let reads = Cell::new(0);
-    let misses_before = status_cache_misses_for_test();
 
     read(&repository, StatusLookup::Use, &reads);
     read(&repository, StatusLookup::Use, &reads);
@@ -49,7 +49,6 @@ fn quiet_reads_are_served_from_cache_and_untracked_files_invalidate() {
     read(&repository, StatusLookup::Use, &reads);
     assert_eq!(reads.get(), baseline + 1);
     assert!(clean.entries.is_empty());
-    assert!(status_cache_misses_for_test() > misses_before);
 
     read(&repository, StatusLookup::Bypass, &reads);
     assert_eq!(reads.get(), baseline + 2);
@@ -64,4 +63,58 @@ fn quiet_reads_are_served_from_cache_and_untracked_files_invalidate() {
     assert_eq!(dirty.entries.len(), 1);
     assert!(reads.get() >= baseline + 3);
     service.shutdown().expect("shutdown");
+}
+
+fn repository_with_tracked_file(directory: &Path) -> std::path::PathBuf {
+    let repository = directory.join("repository");
+    let git = git2::Repository::init(&repository).expect("init");
+    std::fs::write(repository.join(TRACKED_FILE), "one").expect("write");
+    let mut index = git.index().expect("index");
+    index.add_path(Path::new(TRACKED_FILE)).expect("add");
+    index.write().expect("index write");
+    let tree = git.find_tree(index.write_tree().expect("tree")).expect("find tree");
+    let signature = git2::Signature::now("test", "test@example.invalid").expect("signature");
+    git.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).expect("commit");
+    repository
+}
+
+#[test]
+fn editing_a_tracked_file_without_touching_the_index_invalidates() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = repository_with_tracked_file(directory.path());
+    let reads = Cell::new(0);
+    let service = watched(&repository);
+    let clean = read(&repository, StatusLookup::Use, &reads);
+    read(&repository, StatusLookup::Use, &reads);
+    assert_eq!(reads.get(), 1);
+    assert!(clean.entries.is_empty());
+
+    std::fs::write(repository.join(TRACKED_FILE), "two plus more").expect("edit");
+    let deadline = Instant::now() + INVALIDATION_DEADLINE;
+    let mut dirty = clean;
+    while dirty.entries.is_empty() && Instant::now() < deadline {
+        std::thread::sleep(POLL_INTERVAL);
+        dirty = read(&repository, StatusLookup::Use, &reads);
+    }
+    assert_eq!(dirty.entries.len(), 1);
+    assert!(reads.get() >= 2);
+    service.shutdown().expect("shutdown");
+}
+
+#[test]
+fn reads_recompute_once_the_watcher_has_ended() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = repository_with_tracked_file(directory.path());
+    let reads = Cell::new(0);
+    let service = watched(&repository);
+    read(&repository, StatusLookup::Use, &reads);
+    read(&repository, StatusLookup::Use, &reads);
+    assert_eq!(reads.get(), 1);
+
+    service.shutdown().expect("shutdown");
+    let before = reads.get();
+    for _ in 0..3 {
+        read(&repository, StatusLookup::Use, &reads);
+    }
+    assert_eq!(reads.get(), before + 3);
 }

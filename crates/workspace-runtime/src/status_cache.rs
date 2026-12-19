@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use shared_errors::{Error, Result};
@@ -29,14 +30,6 @@ struct Root {
 
 static ROOTS: LazyLock<Mutex<HashMap<PathBuf, Root>>> = LazyLock::new(Mutex::default);
 
-#[cfg(feature = "test-support")]
-static MISSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-#[cfg(feature = "test-support")]
-pub fn status_cache_misses_for_test() -> usize {
-    MISSES.load(std::sync::atomic::Ordering::Acquire)
-}
-
 fn roots() -> Result<MutexGuard<'static, HashMap<PathBuf, Root>>> {
     ROOTS.lock().map_err(|_| Error::Git {
         operation: STATUS_CACHE_OPERATION,
@@ -46,6 +39,7 @@ fn roots() -> Result<MutexGuard<'static, HashMap<PathBuf, Root>>> {
 
 pub struct WatchPresence {
     roots: Vec<PathBuf>,
+    released: AtomicBool,
 }
 
 impl WatchPresence {
@@ -54,15 +48,14 @@ impl WatchPresence {
         for path in watched {
             guard.entry(path.clone()).or_default().watchers += 1;
         }
-        Ok(Self { roots: watched.to_vec() })
+        Ok(Self { roots: watched.to_vec(), released: AtomicBool::new(false) })
     }
-}
 
-impl Drop for WatchPresence {
-    fn drop(&mut self) {
-        let Ok(mut guard) = roots() else {
-            return;
-        };
+    pub fn release(&self) -> Result<()> {
+        if self.released.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let mut guard = roots()?;
         for path in &self.roots {
             if let Some(root) = guard.get_mut(path) {
                 root.watchers = root.watchers.saturating_sub(1);
@@ -73,19 +66,19 @@ impl Drop for WatchPresence {
                 }
             }
         }
+        Ok(())
     }
 }
 
-pub fn invalidate(watched: &[PathBuf]) {
-    let Ok(mut guard) = roots() else {
-        return;
-    };
+pub fn invalidate(watched: &[PathBuf]) -> Result<()> {
+    let mut guard = roots()?;
     for path in watched {
         if let Some(root) = guard.get_mut(path) {
             root.generation = root.generation.wrapping_add(1);
             root.cached = None;
         }
     }
+    Ok(())
 }
 
 fn watched_generation(root: &Path) -> Result<Option<u64>> {
@@ -97,13 +90,15 @@ pub fn read_status(
     lookup: StatusLookup,
     read: impl FnOnce() -> Result<RepositoryStatus>,
 ) -> Result<RepositoryStatus> {
-    let Ok(root) = Path::new(path).canonicalize() else {
+    if roots()?.is_empty() {
         return read();
-    };
+    }
+    let token = git_engine::get_repository_change_token(path)?;
+    let root = Path::new(path).canonicalize().map_err(|error| Error::Git {
+        operation: STATUS_CACHE_OPERATION,
+        detail: error.to_string(),
+    })?;
     let Some(generation) = watched_generation(&root)? else {
-        return read();
-    };
-    let Ok(token) = git_engine::get_repository_change_token(path) else {
         return read();
     };
     if lookup == StatusLookup::Use
@@ -113,8 +108,6 @@ pub fn read_status(
     {
         return Ok(entry.status.clone());
     }
-    #[cfg(feature = "test-support")]
-    MISSES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let status = read()?;
     if let Some(entry) = roots()?.get_mut(&root)
         && entry.generation == generation

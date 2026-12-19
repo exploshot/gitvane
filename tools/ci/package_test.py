@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -38,6 +39,9 @@ BINARIES_FILE = '.gitvane-test-binaries.json'
 MANIFEST_DIRECTORY_VARIABLE = 'CARGO_MANIFEST_DIR'
 PACKAGE_NAME_VARIABLE = 'CARGO_PKG_NAME'
 ARTIFACT_REASON = 'compiler-artifact'
+RUSTC_VERSION_COMMAND = ['rustc', '-vV']
+HOST_PREFIX = 'host: '
+RUNNER_VARIABLE = 'CARGO_TARGET_{triple}_RUNNER'
 MODULE_FILTER = '{module}::'
 BINARY_HEADER_LINE = '     Running {prefix}{source} ({executable})\n'
 NO_DUPLICATE_MESSAGE = 'package tests: two test binaries recorded for {key}'
@@ -54,6 +58,14 @@ def recorded_binaries():
     if not path.is_file():
         raise ValueError(f'package tests: {path} is missing, build the packages first')
     return json.loads(path.read_text())
+
+
+def host_runner():
+    report = subprocess.run(RUSTC_VERSION_COMMAND, capture_output=True, text=True, check=True)
+    host = next(line[len(HOST_PREFIX):] for line in report.stdout.splitlines()
+                if line.startswith(HOST_PREFIX))
+    triple = host.upper().replace('-', '_')
+    return shlex.split(os.environ.get(RUNNER_VARIABLE.format(triple=triple), ''))
 
 
 def package_flags(packages):
@@ -181,6 +193,7 @@ def run(package, targets, root_skips=()):
 
 def stream(invocation, label, record, package):
     started = time.monotonic()
+    invocation = [*host_runner(), *invocation]
     environment = {**os.environ, MANIFEST_DIRECTORY_VARIABLE: record['directory'],
                    PACKAGE_NAME_VARIABLE: package}
     child = subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

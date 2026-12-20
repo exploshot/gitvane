@@ -242,6 +242,7 @@ impl RepositoryView {
         let shared = matches!(
             action,
             DependencyAction::SyncCorpus
+                | DependencyAction::EnableLookups
                 | DependencyAction::OpenSettings
                 | DependencyAction::OpenConfig
                 | DependencyAction::CloseConfig
@@ -553,7 +554,10 @@ impl RepositoryView {
                 }
                 self.reload_after_corpus_sync(cx);
             }
-            Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),
+            Err(error) => {
+                self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
+                self.reload_after_corpus_sync(cx);
+            }
         }
         cx.notify();
     }

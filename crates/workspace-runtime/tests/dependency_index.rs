@@ -49,13 +49,13 @@ fn select(
 fn selecting_a_second_package_reuses_the_revision_index() {
     let (_root, path) = repository();
     let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
+    let index = DependencyIndex::default();
     let DependencyInventoryOutcome::Ready(read) =
-        read_inventory(&path, &revision, &DEPENDENCY_ECOSYSTEMS, None).expect("inventory")
+        read_inventory(&path, &revision, &DEPENDENCY_ECOSYSTEMS, None, &index).expect("inventory")
     else {
         panic!("inventory unavailable");
     };
     assert_eq!(read.direct.len(), 2);
-    let index = DependencyIndex::default();
     select(&path, &revision, &read.direct[0].identity, &index);
     let first = index.computations();
     assert!(first > 0);

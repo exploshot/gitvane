@@ -705,7 +705,9 @@ impl ReadOperation {
             | Self::RepositoryActivity { .. }
             | Self::GraphDateMap { .. }
             | Self::GraphDateSelection { .. }
-            | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
+            | Self::GraphHeatRange { .. }
+            | Self::DependencyPaths { .. }
+            | Self::DependencyLocations { .. } => GitOperationKind::IndexedRead,
             Self::FirstWindowPreview { .. } => GitOperationKind::Read,
             Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
                 GitOperationKind::Read
@@ -742,8 +744,6 @@ impl ReadOperation {
             | Self::DependencyInventory { .. }
             | Self::DependencyOrigin { .. }
             | Self::DependencyTree { .. }
-            | Self::DependencyPaths { .. }
-            | Self::DependencyLocations { .. }
             | Self::DependencyUsages { .. }
             | Self::DependencyBumpPlan { .. } => GitOperationKind::HeavyRead,
             Self::StashShowConfig { .. } => GitOperationKind::Read,
@@ -1818,6 +1818,7 @@ fn dispatch_read(
                 &revision,
                 &ecosystems,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+                &DEPENDENCY_INDEX,
             )?;
             validated(
                 ReadResult::DependencyInventory(outcome),

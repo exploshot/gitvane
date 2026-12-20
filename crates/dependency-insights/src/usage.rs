@@ -20,7 +20,6 @@ const QUOTES: [char; 2] = ['\'', '"'];
 const BINARY_PROBE_BYTES: usize = 8000;
 
 pub struct UsageMatcher {
-    pattern: String,
     ecosystem: Ecosystem,
     compiled: Regex,
 }
@@ -45,6 +44,7 @@ pub struct UsageIndex {
     matchers: Vec<UsageMatcher>,
     hits: Vec<Vec<UsageHit>>,
     over_cap: Vec<bool>,
+    stored: usize,
     cap: usize,
 }
 
@@ -89,10 +89,11 @@ impl UsageIndex {
                 let Some((column, kind, text)) = self.matchers[slot].classify(path, line) else {
                     continue;
                 };
-                if self.hits[slot].len() >= self.cap {
+                if self.stored >= self.cap {
                     self.over_cap[slot] = true;
                     continue;
                 }
+                self.stored += 1;
                 self.hits[slot].push(UsageHit {
                     path: path.to_owned(),
                     line: number + 1,
@@ -168,11 +169,7 @@ impl UsageMatcher {
             }
         };
         let compiled = Regex::new(&pattern).map_err(|_| invalid(PATTERN_INVALID))?;
-        Ok(Self { pattern, ecosystem: identity.ecosystem, compiled })
-    }
-
-    pub fn pattern(&self) -> &str {
-        &self.pattern
+        Ok(Self { ecosystem: identity.ecosystem, compiled })
     }
 
     pub fn pathspecs(roots: &[String], identity: &DependencyIdentity) -> Vec<String> {

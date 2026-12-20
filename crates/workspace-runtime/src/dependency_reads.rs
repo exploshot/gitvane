@@ -39,13 +39,20 @@ const LOCKFILE_NAME_COUNT: usize = 4;
 const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 const DEPENDENCY_INDEX_CAPACITY: usize = 4;
+const INVENTORY_SCOPE_CAPACITY: usize = 2;
+const TREE_CAPACITY: usize = 8;
+const ORIGIN_WALK_CAPACITY: usize = 8;
+const USAGE_SCAN_CAPACITY: usize = 1;
+const USAGE_HIT_CAPACITY: usize = 4 * git_engine::MAX_GREP_MATCHES;
 const DEPENDENCY_INDEX_POISONED: &str = "dependency index lock is poisoned";
 const PATH_SEPARATOR: char = '/';
 const USAGE_SLOT_MISSING: &str = "usage index has no slot for the package";
 
+type Bounded<K, T> = Mutex<VecDeque<(K, Arc<T>)>>;
+
 #[derive(Default)]
 pub struct DependencyIndex {
-    revisions: Mutex<VecDeque<Arc<RevisionIndex>>>,
+    revisions: Bounded<(String, String), RevisionIndex>,
     computations: AtomicUsize,
 }
 
@@ -53,11 +60,11 @@ pub struct DependencyIndex {
 struct RevisionIndex {
     repository: String,
     oid: String,
-    read: Mutex<BTreeMap<(), Arc<DependencyInventoryRead>>>,
+    reads: Bounded<Vec<Ecosystem>, DependencyInventoryRead>,
     documents: Mutex<Documents>,
-    trees: Mutex<BTreeMap<String, Arc<DependencyTreeView>>>,
-    usages: Mutex<BTreeMap<(), Arc<UsageScan>>>,
-    origins: Mutex<BTreeMap<(String, Ecosystem), Arc<Mutex<OriginWalk>>>>,
+    trees: Bounded<String, DependencyTreeView>,
+    usages: Bounded<(), UsageScan>,
+    origins: Bounded<(String, Ecosystem), Mutex<OriginWalk>>,
 }
 
 struct UsageScan {
@@ -77,28 +84,38 @@ impl DependencyIndex {
     fn revision(&self, path: &str, revision: &str) -> Result<Arc<RevisionIndex>> {
         let repository = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
         let oid = resolve(path, revision)?;
-        let mut revisions = locked(&self.revisions)?;
-        if let Some(found) =
-            revisions.iter().find(|entry| entry.repository == repository && entry.oid == oid)
-        {
-            return Ok(Arc::clone(found));
-        }
-        let entry = Arc::new(RevisionIndex { repository, oid, ..RevisionIndex::default() });
-        revisions.push_front(Arc::clone(&entry));
-        revisions.truncate(DEPENDENCY_INDEX_CAPACITY);
-        Ok(entry)
+        let key = (repository.clone(), oid.clone());
+        memo(&self.revisions, key, DEPENDENCY_INDEX_CAPACITY, || {
+            Ok(RevisionIndex { repository, oid, ..RevisionIndex::default() })
+        })
     }
 
     fn inventory(
         &self,
         path: &str,
         entry: &RevisionIndex,
+        ecosystems: &[Ecosystem],
         cache: Option<&Engine>,
     ) -> Result<Arc<DependencyInventoryRead>> {
-        memo(&entry.read, (), || {
+        let scope: Vec<Ecosystem> =
+            ecosystems.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+        memo(&entry.reads, scope.clone(), INVENTORY_SCOPE_CAPACITY, || {
             self.computed();
-            inventory_of(path, &entry.repository, &entry.oid, &DEPENDENCY_ECOSYSTEMS, cache)
+            inventory_of(path, &entry.repository, &entry.oid, &scope, cache)
         })
+    }
+
+    fn current(
+        &self,
+        path: &str,
+        entry: &RevisionIndex,
+        cache: Option<&Engine>,
+    ) -> Result<Arc<DependencyInventoryRead>> {
+        let latest = locked(&entry.reads)?.front().map(|(_, read)| Arc::clone(read));
+        if let Some(read) = latest {
+            return Ok(read);
+        }
+        self.inventory(path, entry, &DEPENDENCY_ECOSYSTEMS, cache)
     }
 
     fn documents(
@@ -120,29 +137,31 @@ impl DependencyIndex {
             }
             documents.extend(read);
         }
-        Ok(documents.iter().filter(|(name, _)| wanted.contains(*name)).map(clone_pair).collect())
+        Ok(wanted
+            .into_iter()
+            .filter_map(|name| documents.get_key_value(&name))
+            .map(|(name, bytes)| (name.clone(), bytes.clone()))
+            .collect())
     }
-}
-
-fn clone_pair((name, bytes): (&String, &Vec<u8>)) -> (String, Vec<u8>) {
-    (name.clone(), bytes.clone())
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     mutex.lock().map_err(|_| Error::Ipc { detail: DEPENDENCY_INDEX_POISONED.to_owned() })
 }
 
-fn memo<K: Ord, T>(
-    slot: &Mutex<BTreeMap<K, Arc<T>>>,
+fn memo<K: PartialEq, T>(
+    slot: &Bounded<K, T>,
     key: K,
+    capacity: usize,
     build: impl FnOnce() -> Result<T>,
 ) -> Result<Arc<T>> {
     let mut entries = locked(slot)?;
-    if let Some(found) = entries.get(&key) {
+    if let Some((_, found)) = entries.iter().find(|(known, _)| *known == key) {
         return Ok(Arc::clone(found));
     }
     let built = Arc::new(build()?);
-    entries.insert(key, Arc::clone(&built));
+    entries.push_front((key, Arc::clone(&built)));
+    entries.truncate(capacity);
     Ok(built)
 }
 
@@ -151,9 +170,13 @@ pub fn read_inventory(
     revision: &DependencyRevision,
     ecosystems: &[Ecosystem],
     cache: Option<&Engine>,
+    index: &DependencyIndex,
 ) -> Result<DependencyInventoryOutcome> {
+    let read = index
+        .revision(path, revision.as_str())
+        .and_then(|entry| index.inventory(path, &entry, ecosystems, cache));
     settle(
-        inventory_at(path, revision, ecosystems, cache).map(DependencyInventoryOutcome::Ready),
+        read.map(|read| DependencyInventoryOutcome::Ready(DependencyInventoryRead::clone(&read))),
         |reason| DependencyInventoryOutcome::Unavailable { reason },
     )
 }
@@ -195,8 +218,8 @@ pub fn read_tree(
     index: &DependencyIndex,
 ) -> Result<DependencyTreeView> {
     let entry = index.revision(path, revision.as_str())?;
-    let tree = memo(&entry.trees, manifest.to_owned(), || {
-        let read = index.inventory(path, &entry, cache)?;
+    let tree = memo(&entry.trees, manifest.to_owned(), TREE_CAPACITY, || {
+        let read = index.current(path, &entry, cache)?;
         let lockfiles = index.documents(
             path,
             &entry,
@@ -220,7 +243,7 @@ pub fn read_paths(
     index: &DependencyIndex,
 ) -> Result<Vec<DependencyPath>> {
     let entry = index.revision(path, revision.as_str())?;
-    let read = index.inventory(path, &entry, cache)?;
+    let read = index.current(path, &entry, cache)?;
     dependency_insights::tree::dependency_paths(&read.inventory, identity)
 }
 
@@ -232,7 +255,7 @@ pub fn read_locations(
     index: &DependencyIndex,
 ) -> Result<DependencyLocations> {
     let entry = index.revision(path, revision.as_str())?;
-    let read = index.inventory(path, &entry, cache)?;
+    let read = index.current(path, &entry, cache)?;
     let direct = read.direct.iter().find(|row| same_declaration(&row.identity, identity));
     let (lockfile, name, version, manifest, resolved_span) = match direct {
         Some(row) => {
@@ -289,9 +312,10 @@ fn scan_usages<'a>(
     revision: Option<&str>,
     pathspecs: &[String],
     identities: impl IntoIterator<Item = &'a DependencyIdentity>,
+    cap: usize,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<UsageScan> {
-    let mut index = UsageIndex::new(identities, git_engine::MAX_GREP_MATCHES)?;
+    let mut index = UsageIndex::new(identities, cap)?;
     let scan = git_engine::scan_tree(path, revision, pathspecs, checkpoint, &mut |file, bytes| {
         index.visit(file, bytes);
         true
@@ -319,8 +343,8 @@ pub fn read_usages(
     let shared = match query.revision.as_deref() {
         Some(revision) => {
             let entry = index.revision(path, revision)?;
-            Some(memo(&entry.usages, (), || {
-                let read = index.inventory(path, &entry, cache)?;
+            Some(memo(&entry.usages, (), USAGE_SCAN_CAPACITY, || {
+                let read = index.current(path, &entry, cache)?;
                 index.computed();
                 scan_usages(
                     path,
@@ -330,6 +354,7 @@ pub fn read_usages(
                         .iter()
                         .map(|row| &row.identity)
                         .chain(read.inventory.nodes.iter().map(|node| &node.identity)),
+                    USAGE_HIT_CAPACITY,
                     checkpoint,
                 )
             })?)
@@ -337,12 +362,13 @@ pub fn read_usages(
         None => None,
     };
     let scan = match shared {
-        Some(scan) if scan.index.usages(&query.identity).is_some() => scan,
+        Some(scan) if scan.index.usages(&query.identity).is_some_and(|(_, over)| !over) => scan,
         _ => Arc::new(scan_usages(
             path,
             query.revision.as_deref(),
             &pathspecs,
             [&query.identity],
+            git_engine::MAX_GREP_MATCHES,
             checkpoint,
         )?),
     };
@@ -430,7 +456,7 @@ pub fn read_bump_plan(
     index: &DependencyIndex,
 ) -> Result<DependencyBumpPlan> {
     let entry = index.revision(path, revision.as_str())?;
-    let read = index.inventory(path, &entry, cache)?;
+    let read = index.current(path, &entry, cache)?;
     let Some(row) = read.direct.iter().find(|row| same_declaration(&row.identity, identity)) else {
         let transitive = read.inventory.nodes.iter().find(|node| {
             node.manifest == identity.manifest_path
@@ -457,25 +483,11 @@ fn working_documents(path: &str, manifest: &str) -> Result<Documents> {
     let limit = u64::try_from(MAX_REVISION_BYTES)
         .map_err(|_| Error::Validation { reason: DOCUMENT_UNREADABLE.to_owned() })?;
     let root = std::path::Path::new(path);
-    let mut directories = vec![String::new()];
-    let mut walked = String::new();
-    if let Some((parents, _)) = manifest.rsplit_once('/') {
-        for part in parents.split('/') {
-            walked = if walked.is_empty() { part.to_owned() } else { format!("{walked}/{part}") };
-            directories.push(walked.clone());
-        }
-    }
+    let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES[..LOCKFILE_NAME_COUNT].iter());
     let mut documents = Documents::new();
-    for directory in directories {
-        for name in MANIFEST_NAMES.iter().chain(RELATED_NAMES[..LOCKFILE_NAME_COUNT].iter()) {
-            let relative = if directory.is_empty() {
-                (*name).to_owned()
-            } else {
-                format!("{directory}/{name}")
-            };
-            if let Some(text) = git_engine::read_project_file(root, &relative, limit)? {
-                documents.insert(relative, text.into_bytes());
-            }
+    for relative in ancestor_paths(manifest, names) {
+        if let Some(text) = git_engine::read_project_file(root, &relative, limit)? {
+            documents.insert(relative, text.into_bytes());
         }
     }
     Ok(documents)
@@ -626,17 +638,6 @@ fn resolve(path: &str, revision: &str) -> Result<String> {
     })
 }
 
-fn inventory_at(
-    path: &str,
-    revision: &DependencyRevision,
-    ecosystems: &[Ecosystem],
-    cache: Option<&Engine>,
-) -> Result<DependencyInventoryRead> {
-    let oid = resolve(path, revision.as_str())?;
-    let repository_id = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
-    inventory_of(path, &repository_id, &oid, ecosystems, cache)
-}
-
 fn inventory_of(
     path: &str,
     repository_id: &str,
@@ -699,6 +700,13 @@ fn read_documents(
 }
 
 pub fn origin_documents(manifest: &str) -> Vec<String> {
+    ancestor_paths(manifest, MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()))
+}
+
+fn ancestor_paths<'a>(
+    manifest: &str,
+    names: impl Iterator<Item = &'a &'static str> + Clone,
+) -> Vec<String> {
     let mut directories = vec![String::new()];
     if let Some((directory, _)) = manifest.rsplit_once('/') {
         let mut prefix = String::new();
@@ -713,7 +721,7 @@ pub fn origin_documents(manifest: &str) -> Vec<String> {
     directories
         .iter()
         .flat_map(|directory| {
-            MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(move |name| {
+            names.clone().map(move |name| {
                 if directory.is_empty() {
                     (*name).to_owned()
                 } else {
@@ -859,15 +867,20 @@ fn origin_at(
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyOriginOutcome> {
     let entry = index.revision(path, revision.as_str())?;
-    let walk = memo(&entry.origins, (manifest.to_owned(), identity.ecosystem), || {
-        Ok(Mutex::new(OriginWalk {
-            window: git_engine::first_parent_window(path, &entry.oid, ORIGIN_WALK_COMMIT_CAP)?,
-            paths: origin_documents(manifest),
-            members: HashMap::new(),
-            steps: Vec::new(),
-            previous: None,
-        }))
-    })?;
+    let walk = memo(
+        &entry.origins,
+        (manifest.to_owned(), identity.ecosystem),
+        ORIGIN_WALK_CAPACITY,
+        || {
+            Ok(Mutex::new(OriginWalk {
+                window: git_engine::first_parent_window(path, &entry.oid, ORIGIN_WALK_COMMIT_CAP)?,
+                paths: origin_documents(manifest),
+                members: HashMap::new(),
+                steps: Vec::new(),
+                previous: None,
+            }))
+        },
+    )?;
     let mut walk = locked(&*walk)?;
     let source = RevisionBlobSource::open(path)?;
     let mut introduced = None;

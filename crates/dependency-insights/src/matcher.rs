@@ -15,6 +15,8 @@ const INVALID_RANGE: &str = "unsupported or invalid advisory version range";
 const REVISION_CHANGED: &str = "advisory corpus changed during comparison";
 const MATCH_OPERATION: &str = "dependency matcher";
 const LICENCE_CONJUNCTION: &str = " AND ";
+const LICENCE_GROUP_OPEN: char = '(';
+const LICENCE_GROUP_CLOSE: char = ')';
 
 pub fn bundle_provenance(rows: &[DependencyInsight]) -> Result<Vec<AdvisoryBundleProvenance>> {
     validate_population(rows)?;
@@ -77,7 +79,7 @@ pub fn match_pair(
                     matched_row.status = DependencyInsightStatus::Failed;
                     matched_row.failure_reason =
                         Some(DependencyInsightFailureReason::RejectedAdvisoryRecords {
-                            identifiers: merged.into_iter().collect(),
+                            identifiers: merged.into_iter().take(MAX_ADVISORY_FINDINGS).collect(),
                         });
                 }
             }
@@ -410,6 +412,21 @@ pub(crate) fn identifier_groups(findings: &[AdvisoryFinding]) -> Result<Vec<Advi
     Ok(identifiers)
 }
 
+fn conjoin_licences(licences: BTreeSet<String>) -> String {
+    let compound = licences.len() > 1;
+    licences
+        .into_iter()
+        .map(|licence| {
+            if compound && licence.contains(char::is_whitespace) {
+                format!("{LICENCE_GROUP_OPEN}{licence}{LICENCE_GROUP_CLOSE}")
+            } else {
+                licence
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(LICENCE_CONJUNCTION)
+}
+
 fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFinding>> {
     let mut result = Vec::new();
     for identifier in identifier_groups(findings)? {
@@ -448,7 +465,7 @@ fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFind
             }
             licences.insert(member.source_licence.clone());
         }
-        merged.source_licence = licences.into_iter().collect::<Vec<_>>().join(LICENCE_CONJUNCTION);
+        merged.source_licence = conjoin_licences(licences);
         merged.affected_versions.sort();
         merged.fixed_versions.sort();
         merged.links.sort();

@@ -783,7 +783,7 @@ fn rejected_range_shape_fails_only_its_record_and_keeps_the_valid_match() {
 fn ngg_4159_aliased_records_with_different_licences_match_one_row() {
     let mut ghsa = finding("GHSA-q7v9-x93c-xqv3", "1.3.0", Some("9.0.0"));
     ghsa.identifier.aliases = vec!["CVE-2026-115909".into(), "RUSTSEC-2026-0429".into()];
-    ghsa.source_licence = "CC-BY-4.0".into();
+    ghsa.source_licence = "CC-BY-4.0 OR MIT".into();
     let mut rustsec = finding("RUSTSEC-2026-0429", "0.0.0-0", Some("9.0.0"));
     rustsec.identifier.aliases = vec!["CVE-2026-115909".into(), "GHSA-q7v9-x93c-xqv3".into()];
     let row = dependency("zip", "6.0.0");
@@ -791,7 +791,7 @@ fn ngg_4159_aliased_records_with_different_licences_match_one_row() {
     assert_eq!(matched.status, DependencyInsightStatus::Vulnerable);
     assert!(!matched.findings.is_empty());
     assert_eq!(matched.findings.len(), 1);
-    assert_eq!(matched.findings[0].source_licence, "CC-BY-4.0 AND CC0-1.0");
+    assert_eq!(matched.findings[0].source_licence, "(CC-BY-4.0 OR MIT) AND CC0-1.0");
     let report = dependency_insights::matcher::bundle_provenance(std::slice::from_ref(&matched))
         .expect("report provenance");
     assert!(!report.is_empty());

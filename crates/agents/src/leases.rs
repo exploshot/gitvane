@@ -809,7 +809,8 @@ impl Drop for Reservation {
             let lock = self.cleanup_lock.take();
             self.retain(lock)
         } else {
-            self.release(self.cleanup_lock.take())
+            let lock = self.cleanup_lock.take();
+            self.release(lock)
         };
         if let Err(error) = outcome {
             eprintln!("gitvane-agent-lease cleanup: {error}");

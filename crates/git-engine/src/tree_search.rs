@@ -145,22 +145,24 @@ fn working_content(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
     }
 }
 
-pub fn grep_tree(
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TreeScan {
+    pub skipped_files: u32,
+    pub truncated: bool,
+}
+
+pub fn scan_tree(
     repo_path: &str,
-    pattern: &str,
     revision: Option<&str>,
     pathspecs: &[String],
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<GrepReport, Error> {
-    let compiled = RegexBuilder::new(pattern)
-        .size_limit(REGEX_SIZE_LIMIT)
-        .build()
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_PATTERN}: {error}") })?;
+    visit: &mut dyn FnMut(&str, &[u8]) -> bool,
+) -> Result<TreeScan, Error> {
     let repo = open_repository(repo_path)?;
     let spec = Pathspec::new(pathspecs).map_err(|error| git_err(OPERATION, error))?;
     let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
     let root = if revision.is_some() { None } else { Some(working_root(&repo)?) };
-    let mut report = GrepReport::default();
+    let mut scan = TreeScan::default();
     let mut scanned = 0;
     for file in tracked_files(&repo, revision)? {
         checkpoint()?;
@@ -171,12 +173,12 @@ pub fn grep_tree(
         if !selected || !BLOB_MODES.contains(&file.mode) {
             continue;
         }
-        if report.matches.len() >= MAX_GREP_MATCHES || scanned >= MAX_GREP_SCAN_BYTES {
-            report.truncated = true;
+        if scanned >= MAX_GREP_SCAN_BYTES {
+            scan.truncated = true;
             break;
         }
         let Ok(path) = utf8_path(&file.path) else {
-            report.skipped_files += 1;
+            scan.skipped_files += 1;
             continue;
         };
         let content = match &root {
@@ -196,10 +198,37 @@ pub fn grep_tree(
         match content {
             Some(bytes) => {
                 scanned += bytes.len();
-                search_lines(&path, &bytes, &compiled, &mut report);
+                if !visit(&path, &bytes) {
+                    scan.truncated = true;
+                    break;
+                }
             }
-            None => report.skipped_files += 1,
+            None => scan.skipped_files += 1,
         }
     }
+    Ok(scan)
+}
+
+pub fn grep_tree(
+    repo_path: &str,
+    pattern: &str,
+    revision: Option<&str>,
+    pathspecs: &[String],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<GrepReport, Error> {
+    let compiled = RegexBuilder::new(pattern)
+        .size_limit(REGEX_SIZE_LIMIT)
+        .build()
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_PATTERN}: {error}") })?;
+    let mut report = GrepReport::default();
+    let scan = scan_tree(repo_path, revision, pathspecs, checkpoint, &mut |path, bytes| {
+        if report.matches.len() >= MAX_GREP_MATCHES {
+            return false;
+        }
+        search_lines(path, bytes, &compiled, &mut report);
+        true
+    })?;
+    report.skipped_files += scan.skipped_files;
+    report.truncated |= scan.truncated;
     Ok(report)
 }

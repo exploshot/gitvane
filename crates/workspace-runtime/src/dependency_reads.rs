@@ -1,5 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dependency_insights::bump::{plan_bump, transitive_refusal};
@@ -8,8 +10,11 @@ use dependency_insights::locate::{lockfile_location, span_location};
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
 };
-use dependency_insights::usage::UsageMatcher;
-use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
+use dependency_insights::usage::{UsageIndex, UsageMatcher};
+use git_engine::{
+    FirstParentWindow, RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation,
+    TreeScan,
+};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::MAX_USAGES;
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
@@ -33,6 +38,113 @@ const BUMP_PLAN_DIVERGES: &str = "the plan differs from the one derived from the
 const LOCKFILE_NAME_COUNT: usize = 4;
 const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
+const DEPENDENCY_INDEX_CAPACITY: usize = 4;
+const DEPENDENCY_INDEX_POISONED: &str = "dependency index lock is poisoned";
+const PATH_SEPARATOR: char = '/';
+const USAGE_SLOT_MISSING: &str = "usage index has no slot for the package";
+
+#[derive(Default)]
+pub struct DependencyIndex {
+    revisions: Mutex<VecDeque<Arc<RevisionIndex>>>,
+    computations: AtomicUsize,
+}
+
+#[derive(Default)]
+struct RevisionIndex {
+    repository: String,
+    oid: String,
+    read: Mutex<BTreeMap<(), Arc<DependencyInventoryRead>>>,
+    documents: Mutex<Documents>,
+    trees: Mutex<BTreeMap<String, Arc<DependencyTreeView>>>,
+    usages: Mutex<BTreeMap<(), Arc<UsageScan>>>,
+    origins: Mutex<BTreeMap<(String, Ecosystem), Arc<Mutex<OriginWalk>>>>,
+}
+
+struct UsageScan {
+    index: UsageIndex,
+    scan: TreeScan,
+}
+
+impl DependencyIndex {
+    pub fn computations(&self) -> usize {
+        self.computations.load(Ordering::Relaxed)
+    }
+
+    fn computed(&self) {
+        self.computations.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn revision(&self, path: &str, revision: &str) -> Result<Arc<RevisionIndex>> {
+        let repository = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
+        let oid = resolve(path, revision)?;
+        let mut revisions = locked(&self.revisions)?;
+        if let Some(found) =
+            revisions.iter().find(|entry| entry.repository == repository && entry.oid == oid)
+        {
+            return Ok(Arc::clone(found));
+        }
+        let entry = Arc::new(RevisionIndex { repository, oid, ..RevisionIndex::default() });
+        revisions.push_front(Arc::clone(&entry));
+        revisions.truncate(DEPENDENCY_INDEX_CAPACITY);
+        Ok(entry)
+    }
+
+    fn inventory(
+        &self,
+        path: &str,
+        entry: &RevisionIndex,
+        cache: Option<&Engine>,
+    ) -> Result<Arc<DependencyInventoryRead>> {
+        memo(&entry.read, (), || {
+            self.computed();
+            inventory_of(path, &entry.repository, &entry.oid, &DEPENDENCY_ECOSYSTEMS, cache)
+        })
+    }
+
+    fn documents(
+        &self,
+        path: &str,
+        entry: &RevisionIndex,
+        wanted: impl IntoIterator<Item = String>,
+    ) -> Result<Documents> {
+        let wanted: BTreeSet<String> = wanted.into_iter().collect();
+        let mut documents = locked(&entry.documents)?;
+        let missing: Vec<String> =
+            wanted.iter().filter(|name| !documents.contains_key(*name)).cloned().collect();
+        if !missing.is_empty() {
+            self.computed();
+            let source = RevisionBlobSource::open(path)?;
+            let (read, truncated) = read_documents(&source.revision(&entry.oid)?, missing)?;
+            if truncated {
+                return Err(Error::Validation { reason: DOCUMENT_UNREADABLE.to_owned() });
+            }
+            documents.extend(read);
+        }
+        Ok(documents.iter().filter(|(name, _)| wanted.contains(*name)).map(clone_pair).collect())
+    }
+}
+
+fn clone_pair((name, bytes): (&String, &Vec<u8>)) -> (String, Vec<u8>) {
+    (name.clone(), bytes.clone())
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
+    mutex.lock().map_err(|_| Error::Ipc { detail: DEPENDENCY_INDEX_POISONED.to_owned() })
+}
+
+fn memo<K: Ord, T>(
+    slot: &Mutex<BTreeMap<K, Arc<T>>>,
+    key: K,
+    build: impl FnOnce() -> Result<T>,
+) -> Result<Arc<T>> {
+    let mut entries = locked(slot)?;
+    if let Some(found) = entries.get(&key) {
+        return Ok(Arc::clone(found));
+    }
+    let built = Arc::new(build()?);
+    entries.insert(key, Arc::clone(&built));
+    Ok(built)
+}
 
 pub fn read_inventory(
     path: &str,
@@ -51,34 +163,12 @@ pub fn read_origin(
     revision: &DependencyRevision,
     manifest: &str,
     identity: &DependencyIdentity,
+    index: &DependencyIndex,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyOriginOutcome> {
-    settle(origin_at(path, revision, manifest, identity, checkpoint), |reason| {
+    settle(origin_at(path, revision, manifest, identity, index, checkpoint), |reason| {
         DependencyOriginOutcome::Unavailable { reason }
     })
-}
-
-fn read_view(
-    path: &str,
-    revision: &DependencyRevision,
-    cache: Option<&Engine>,
-) -> Result<DependencyInventoryRead> {
-    inventory_at(path, revision, &DEPENDENCY_ECOSYSTEMS, cache)
-}
-
-fn revision_documents(
-    path: &str,
-    revision: &DependencyRevision,
-    wanted: impl IntoIterator<Item = String>,
-) -> Result<Documents> {
-    let oid = resolve(path, revision)?;
-    let source = RevisionBlobSource::open(path)?;
-    let reader = source.revision(&oid)?;
-    let (documents, truncated) = read_documents(&reader, wanted)?;
-    if truncated {
-        return Err(Error::Validation { reason: DOCUMENT_UNREADABLE.to_owned() });
-    }
-    Ok(documents)
 }
 
 fn manifest_unknown(manifest: &str) -> Error {
@@ -102,19 +192,24 @@ pub fn read_tree(
     revision: &DependencyRevision,
     manifest: &str,
     cache: Option<&Engine>,
+    index: &DependencyIndex,
 ) -> Result<DependencyTreeView> {
-    let read = read_view(path, revision, cache)?;
-    let lockfiles = revision_documents(
-        path,
-        revision,
-        read.inventory
-            .nodes
-            .iter()
-            .filter(|node| node.manifest == manifest)
-            .filter_map(|node| node.lockfile.clone())
-            .collect::<BTreeSet<_>>(),
-    )?;
-    dependency_insights::tree::dependency_tree(&read.inventory, manifest, &lockfiles)
+    let entry = index.revision(path, revision.as_str())?;
+    let tree = memo(&entry.trees, manifest.to_owned(), || {
+        let read = index.inventory(path, &entry, cache)?;
+        let lockfiles = index.documents(
+            path,
+            &entry,
+            read.inventory
+                .nodes
+                .iter()
+                .filter(|node| node.manifest == manifest)
+                .filter_map(|node| node.lockfile.clone()),
+        )?;
+        index.computed();
+        dependency_insights::tree::dependency_tree(&read.inventory, manifest, &lockfiles)
+    })?;
+    Ok(DependencyTreeView::clone(&tree))
 }
 
 pub fn read_paths(
@@ -122,8 +217,10 @@ pub fn read_paths(
     revision: &DependencyRevision,
     identity: &DependencyIdentity,
     cache: Option<&Engine>,
+    index: &DependencyIndex,
 ) -> Result<Vec<DependencyPath>> {
-    let read = read_view(path, revision, cache)?;
+    let entry = index.revision(path, revision.as_str())?;
+    let read = index.inventory(path, &entry, cache)?;
     dependency_insights::tree::dependency_paths(&read.inventory, identity)
 }
 
@@ -132,8 +229,10 @@ pub fn read_locations(
     revision: &DependencyRevision,
     identity: &DependencyIdentity,
     cache: Option<&Engine>,
+    index: &DependencyIndex,
 ) -> Result<DependencyLocations> {
-    let read = read_view(path, revision, cache)?;
+    let entry = index.revision(path, revision.as_str())?;
+    let read = index.inventory(path, &entry, cache)?;
     let direct = read.direct.iter().find(|row| same_declaration(&row.identity, identity));
     let (lockfile, name, version, manifest, resolved_span) = match direct {
         Some(row) => {
@@ -174,7 +273,7 @@ pub fn read_locations(
         (Some(lockfile), Some(version)) => match resolved_span {
             Some(span) => Some(span_location(&lockfile, &span)),
             None => {
-                let documents = revision_documents(path, revision, [lockfile.clone()])?;
+                let documents = index.documents(path, &entry, [lockfile.clone()])?;
                 documents
                     .get(&lockfile)
                     .and_then(|bytes| lockfile_location(&lockfile, bytes, &name, &version))
@@ -185,33 +284,88 @@ pub fn read_locations(
     Ok(DependencyLocations { manifest, lockfile: located })
 }
 
+fn scan_usages<'a>(
+    path: &str,
+    revision: Option<&str>,
+    pathspecs: &[String],
+    identities: impl IntoIterator<Item = &'a DependencyIdentity>,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<UsageScan> {
+    let mut index = UsageIndex::new(identities, git_engine::MAX_GREP_MATCHES)?;
+    let scan = git_engine::scan_tree(path, revision, pathspecs, checkpoint, &mut |file, bytes| {
+        index.visit(file, bytes);
+        true
+    })?;
+    Ok(UsageScan { index, scan })
+}
+
+fn within(path: &str, pathspecs: &[String]) -> bool {
+    pathspecs.is_empty()
+        || pathspecs.iter().any(|spec| {
+            path.strip_prefix(spec.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(PATH_SEPARATOR))
+        })
+}
+
 pub fn read_usages(
     path: &str,
     query: &DependencyUsageQuery,
+    cache: Option<&Engine>,
+    index: &DependencyIndex,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyUsageReport> {
     query.validated()?;
-    let matcher = UsageMatcher::new(&query.identity)?;
     let pathspecs = UsageMatcher::pathspecs(&query.roots, &query.identity);
-    let report = git_engine::grep_tree(
-        path,
-        matcher.pattern(),
-        query.revision.as_deref(),
-        &pathspecs,
-        checkpoint,
-    )?;
+    let shared = match query.revision.as_deref() {
+        Some(revision) => {
+            let entry = index.revision(path, revision)?;
+            Some(memo(&entry.usages, (), || {
+                let read = index.inventory(path, &entry, cache)?;
+                index.computed();
+                scan_usages(
+                    path,
+                    Some(entry.oid.as_str()),
+                    &[],
+                    read.direct
+                        .iter()
+                        .map(|row| &row.identity)
+                        .chain(read.inventory.nodes.iter().map(|node| &node.identity)),
+                    checkpoint,
+                )
+            })?)
+        }
+        None => None,
+    };
+    let scan = match shared {
+        Some(scan) if scan.index.usages(&query.identity).is_some() => scan,
+        _ => Arc::new(scan_usages(
+            path,
+            query.revision.as_deref(),
+            &pathspecs,
+            [&query.identity],
+            checkpoint,
+        )?),
+    };
+    let (hits, slot_over_cap) = scan
+        .index
+        .usages(&query.identity)
+        .ok_or_else(|| Error::Validation { reason: USAGE_SLOT_MISSING.to_owned() })?;
     let mut usages = Vec::new();
-    for found in &report.matches {
-        let Some((column, kind, text)) = matcher.classify(&found.path, &found.text) else {
-            continue;
-        };
-        let line = u32::try_from(found.line)
+    for hit in hits.iter().filter(|hit| within(&hit.path, &pathspecs)) {
+        let line = u32::try_from(hit.line)
             .map_err(|_| Error::Validation { reason: USAGE_LINE_INVALID.to_owned() })?;
-        usages.push(DependencyUsage { path: found.path.clone(), line, column, text, kind });
+        usages.push(DependencyUsage {
+            path: hit.path.clone(),
+            line,
+            column: hit.column,
+            text: hit.text.clone(),
+            kind: hit.kind,
+        });
     }
+    let scan_over_cap = scan.scan.truncated || slot_over_cap;
     let over_cap = usages.len() > MAX_USAGES;
     usages.truncate(MAX_USAGES);
-    if report.truncated && usages.is_empty() {
+    if scan_over_cap && usages.is_empty() {
         return Err(Error::DependencyInsights {
             reason: DependencyInsightsRejection::UsageScanOverCap {
                 limit: u64::try_from(git_engine::MAX_GREP_MATCHES)
@@ -219,7 +373,7 @@ pub fn read_usages(
             },
         });
     }
-    Ok(DependencyUsageReport { usages, truncated: report.truncated || over_cap })
+    Ok(DependencyUsageReport { usages, truncated: scan_over_cap || over_cap })
 }
 
 fn now_unix() -> Result<u64> {
@@ -273,8 +427,10 @@ pub fn read_bump_plan(
     target: &BumpTarget,
     cache: Option<&Engine>,
     database: Option<&store::StoreHandle>,
+    index: &DependencyIndex,
 ) -> Result<DependencyBumpPlan> {
-    let read = read_view(path, revision, cache)?;
+    let entry = index.revision(path, revision.as_str())?;
+    let read = index.inventory(path, &entry, cache)?;
     let Some(row) = read.direct.iter().find(|row| same_declaration(&row.identity, identity)) else {
         let transitive = read.inventory.nodes.iter().find(|node| {
             node.manifest == identity.manifest_path
@@ -288,7 +444,7 @@ pub fn read_bump_plan(
         });
     };
     let to = cached_target(row, target, database)?;
-    let documents = revision_documents(path, revision, [identity.manifest_path.clone()])?;
+    let documents = index.documents(path, &entry, [identity.manifest_path.clone()])?;
     let bytes = documents
         .get(&identity.manifest_path)
         .ok_or_else(|| manifest_unknown(&identity.manifest_path))?;
@@ -463,11 +619,9 @@ fn classify(error: &Error) -> Option<DependencyUnavailable> {
     }
 }
 
-fn resolve(path: &str, revision: &DependencyRevision) -> Result<String> {
-    git_engine::resolve_revision(path, revision.as_str()).map_err(|error| match error {
-        Error::Validation { .. } => {
-            Error::RevisionInvalid { revision: revision.as_str().to_owned() }
-        }
+fn resolve(path: &str, revision: &str) -> Result<String> {
+    git_engine::resolve_revision(path, revision).map_err(|error| match error {
+        Error::Validation { .. } => Error::RevisionInvalid { revision: revision.to_owned() },
         error => error,
     })
 }
@@ -478,16 +632,26 @@ fn inventory_at(
     ecosystems: &[Ecosystem],
     cache: Option<&Engine>,
 ) -> Result<DependencyInventoryRead> {
-    let oid = resolve(path, revision)?;
+    let oid = resolve(path, revision.as_str())?;
     let repository_id = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
+    inventory_of(path, &repository_id, &oid, ecosystems, cache)
+}
+
+fn inventory_of(
+    path: &str,
+    repository_id: &str,
+    oid: &str,
+    ecosystems: &[Ecosystem],
+    cache: Option<&Engine>,
+) -> Result<DependencyInventoryRead> {
     if let Some(engine) = cache
         && let Some(cached) =
-            store::get_dependency_inventory(engine, &repository_id, &oid, ecosystems)?
+            store::get_dependency_inventory(engine, repository_id, oid, ecosystems)?
     {
         return Ok(cached);
     }
     let source = RevisionBlobSource::open(path)?;
-    let reader = source.revision(&oid)?;
+    let reader = source.revision(oid)?;
     let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(|name| (*name).to_owned());
     let listing = reader.list_blob_paths_by_name(&names.collect())?;
     let (documents, read_truncated) = read_documents(&reader, listing.paths)?;
@@ -499,11 +663,11 @@ fn inventory_at(
         None
     };
     let LockInventory { inventory: mut computed, direct, notices, .. } =
-        inventory_with_direct(documents, ecosystems, &oid)?;
+        inventory_with_direct(documents, ecosystems, oid)?;
     computed.truncated |= incomplete.is_some();
     let read = DependencyInventoryRead { inventory: computed, direct, incomplete, notices };
     if let Some(engine) = cache {
-        store::put_dependency_inventory(engine, &repository_id, &oid, ecosystems, &read)?;
+        store::put_dependency_inventory(engine, repository_id, oid, ecosystems, &read)?;
     }
     Ok(read)
 }
@@ -566,50 +730,123 @@ enum Kind {
     Transitive,
 }
 
-fn present_direct(documents: &Documents, identity: &DependencyIdentity) -> Result<Option<bool>> {
-    let (rows, notices) = analyze(documents, &[identity.ecosystem])?;
-    let found = rows.iter().any(|row| row.identity == *identity);
-    Ok((found || notices.is_empty()).then_some(found))
+type Sighting = Option<(Vec<DependencyIdentity>, bool)>;
+
+struct Presence {
+    found: Vec<bool>,
+    conclusive: bool,
 }
 
-fn present_transitive(
-    documents: &Documents,
-    sha: &str,
-    identity: &DependencyIdentity,
-) -> Result<Option<bool>> {
-    let LockInventory { inventory: graph, omitted, notices, .. } =
-        inventory_with_direct(documents.clone(), &[identity.ecosystem], sha)?;
-    let found = graph.nodes.iter().any(|node| {
-        node.identity == *identity && matches!(node.relation, DependencyRelation::Transitive { .. })
-    });
-    Ok((found || !(omitted || !notices.is_empty())).then_some(found))
+struct Analysis {
+    direct: Option<Presence>,
+    transitive: Option<Presence>,
 }
 
-fn presence(
-    documents: &Documents,
-    sha: &str,
-    identity: &DependencyIdentity,
-    kind: &mut Option<Kind>,
-) -> Result<Option<bool>> {
-    let present = match *kind {
-        Some(Kind::Direct) => present_direct(documents, identity),
-        Some(Kind::Transitive) => present_transitive(documents, sha, identity),
-        None => present_direct(documents, identity).and_then(|direct| {
-            if direct == Some(true) {
-                *kind = Some(Kind::Direct);
-                return Ok(direct);
+struct OriginWalk {
+    window: FirstParentWindow,
+    paths: Vec<String>,
+    members: HashMap<DependencyIdentity, usize>,
+    steps: Vec<Option<Arc<Analysis>>>,
+    previous: Option<Documents>,
+}
+
+impl Presence {
+    fn of(sighting: Sighting, members: &HashMap<DependencyIdentity, usize>) -> Option<Self> {
+        let (identities, conclusive) = sighting?;
+        let mut found = vec![false; members.len()];
+        for member in identities.iter().filter_map(|identity| members.get(identity)) {
+            found[*member] = true;
+        }
+        Some(Self { found, conclusive })
+    }
+
+    fn verdict(&self, member: Option<usize>) -> Option<bool> {
+        let found = member.is_some_and(|member| self.found.get(member) == Some(&true));
+        (found || self.conclusive).then_some(found)
+    }
+}
+
+impl Analysis {
+    fn verdict(&self, member: Option<usize>, kind: &mut Option<Kind>) -> Option<bool> {
+        match *kind {
+            Some(Kind::Direct) => self.direct.as_ref()?.verdict(member),
+            Some(Kind::Transitive) => self.transitive.as_ref()?.verdict(member),
+            None => {
+                let direct = self.direct.as_ref()?.verdict(member);
+                if direct == Some(true) {
+                    *kind = Some(Kind::Direct);
+                    return direct;
+                }
+                let found = self.transitive.as_ref()?.verdict(member);
+                if found == Some(true) {
+                    *kind = Some(Kind::Transitive);
+                    return found;
+                }
+                direct.and(found)
             }
-            let found = present_transitive(documents, sha, identity)?;
-            if found == Some(true) {
-                *kind = Some(Kind::Transitive);
-                return Ok(found);
-            }
-            Ok(direct.and(found))
-        }),
-    };
-    match present {
+        }
+    }
+}
+
+fn sighting(found: Result<(Vec<DependencyIdentity>, bool)>) -> Result<Sighting> {
+    match found {
         Err(Error::DependencyInsights { .. }) => Ok(None),
-        other => other,
+        found => found.map(Some),
+    }
+}
+
+impl OriginWalk {
+    fn extend(&mut self, source: &RevisionBlobSource, ecosystem: Ecosystem) -> Result<bool> {
+        let sha = self.window.commits[self.steps.len()].sha.clone();
+        let (documents, truncated) = read_documents(&source.revision(&sha)?, self.paths.clone())?;
+        let unchanged = self.previous.as_ref() == Some(&documents);
+        let (step, computed) = if unchanged && let Some(last) = self.steps.last() {
+            (last.clone(), false)
+        } else if truncated {
+            (None, false)
+        } else {
+            (Some(Arc::new(self.analysis(&documents, &sha, ecosystem)?)), true)
+        };
+        self.previous = Some(documents);
+        self.steps.push(step);
+        Ok(computed)
+    }
+
+    fn analysis(
+        &mut self,
+        documents: &Documents,
+        sha: &str,
+        ecosystem: Ecosystem,
+    ) -> Result<Analysis> {
+        let direct = sighting(analyze(documents, &[ecosystem]).map(|(rows, notices)| {
+            (rows.into_iter().map(|row| row.identity).collect(), notices.is_empty())
+        }))?;
+        let transitive =
+            sighting(inventory_with_direct(documents.clone(), &[ecosystem], sha).map(
+                |LockInventory { inventory, omitted, notices, .. }| {
+                    let identities = inventory
+                        .nodes
+                        .into_iter()
+                        .filter(|node| {
+                            matches!(node.relation, DependencyRelation::Transitive { .. })
+                        })
+                        .map(|node| node.identity)
+                        .collect();
+                    (identities, !omitted && notices.is_empty())
+                },
+            ))?;
+        if self.steps.is_empty() {
+            for (identities, _) in direct.iter().chain(transitive.iter()) {
+                for identity in identities {
+                    let next = self.members.len();
+                    self.members.entry(identity.clone()).or_insert(next);
+                }
+            }
+        }
+        Ok(Analysis {
+            direct: Presence::of(direct, &self.members),
+            transitive: Presence::of(transitive, &self.members),
+        })
     }
 }
 
@@ -618,28 +855,32 @@ fn origin_at(
     revision: &DependencyRevision,
     manifest: &str,
     identity: &DependencyIdentity,
+    index: &DependencyIndex,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyOriginOutcome> {
-    let head = resolve(path, revision)?;
-    let window = git_engine::first_parent_window(path, &head, ORIGIN_WALK_COMMIT_CAP)?;
+    let entry = index.revision(path, revision.as_str())?;
+    let walk = memo(&entry.origins, (manifest.to_owned(), identity.ecosystem), || {
+        Ok(Mutex::new(OriginWalk {
+            window: git_engine::first_parent_window(path, &entry.oid, ORIGIN_WALK_COMMIT_CAP)?,
+            paths: origin_documents(manifest),
+            members: HashMap::new(),
+            steps: Vec::new(),
+            previous: None,
+        }))
+    })?;
+    let mut walk = locked(&*walk)?;
     let source = RevisionBlobSource::open(path)?;
-    let paths = origin_documents(manifest);
     let mut introduced = None;
-    let mut window_truncated = window.truncated;
+    let mut window_truncated = walk.window.truncated;
     let mut kind = None;
-    let mut previous: Option<(Documents, Option<bool>)> = None;
-    for commit in &window.commits {
+    for position in 0..walk.window.commits.len() {
         checkpoint()?;
-        let reader = source.revision(&commit.sha)?;
-        let (documents, read_truncated) = read_documents(&reader, paths.iter().cloned())?;
-        let verdict = match &previous {
-            Some((known, verdict)) if *known == documents => *verdict,
-            _ if read_truncated => None,
-            _ => presence(&documents, &commit.sha, identity, &mut kind)?,
-        };
-        previous = Some((documents, verdict));
-        match verdict {
-            Some(true) => introduced = Some(commit),
+        if position == walk.steps.len() && walk.extend(&source, identity.ecosystem)? {
+            index.computed();
+        }
+        let member = walk.members.get(identity).copied();
+        match walk.steps[position].as_ref().and_then(|step| step.verdict(member, &mut kind)) {
+            Some(true) => introduced = Some(position),
             Some(false) => {
                 window_truncated = false;
                 break;
@@ -647,7 +888,7 @@ fn origin_at(
             None => return Ok(DependencyOriginOutcome::Unknown),
         }
     }
-    let Some(commit) = introduced else {
+    let Some(commit) = introduced.map(|position| &walk.window.commits[position]) else {
         return Ok(if window_truncated {
             DependencyOriginOutcome::Unknown
         } else {

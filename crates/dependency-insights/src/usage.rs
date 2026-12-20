@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, HashMap};
+
 use regex::Regex;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::{MAX_USAGE_TEXT_BYTES, UsageKind};
@@ -12,6 +14,10 @@ const REEXPORT_PREFIX: &str = "pub use";
 const EXPORT_PREFIX: &str = "export";
 const REQUIRE_CALL: &str = "require(";
 const PATTERN_INVALID: &str = "usage pattern does not compile";
+const SCOPE_MARKER: char = '@';
+const PATH_SEPARATOR: char = '/';
+const QUOTES: [char; 2] = ['\'', '"'];
+const BINARY_PROBE_BYTES: usize = 8000;
 
 pub struct UsageMatcher {
     pattern: String,
@@ -25,11 +31,131 @@ fn invalid(detail: &str) -> Error {
     }
 }
 
+pub struct UsageHit {
+    pub path: String,
+    pub line: usize,
+    pub column: u32,
+    pub kind: UsageKind,
+    pub text: String,
+}
+
+#[derive(Default)]
+pub struct UsageIndex {
+    slots: BTreeMap<Ecosystem, HashMap<String, usize>>,
+    matchers: Vec<UsageMatcher>,
+    hits: Vec<Vec<UsageHit>>,
+    over_cap: Vec<bool>,
+    cap: usize,
+}
+
+impl UsageIndex {
+    pub fn new<'a>(
+        identities: impl IntoIterator<Item = &'a DependencyIdentity>,
+        cap: usize,
+    ) -> Result<Self> {
+        let mut index = Self { cap, ..Self::default() };
+        for identity in identities {
+            let next = index.matchers.len();
+            let slots = index.slots.entry(identity.ecosystem).or_default();
+            let token = usage_token(identity);
+            if slots.contains_key(&token) {
+                continue;
+            }
+            slots.insert(token, next);
+            index.matchers.push(UsageMatcher::new(identity)?);
+            index.hits.push(Vec::new());
+            index.over_cap.push(false);
+        }
+        Ok(index)
+    }
+
+    pub fn visit(&mut self, path: &str, content: &[u8]) {
+        let Some((ecosystem, slots)) =
+            self.slots.iter().find(|(ecosystem, _)| wanted_path(**ecosystem, path))
+        else {
+            return;
+        };
+        if content.iter().take(BINARY_PROBE_BYTES).any(|byte| *byte == 0) {
+            return;
+        }
+        let text = String::from_utf8_lossy(content);
+        for (number, line) in text.split('\n').enumerate() {
+            let mut candidates: Vec<usize> = line_tokens(*ecosystem, line)
+                .filter_map(|token| slots.get(token).copied())
+                .collect();
+            candidates.sort_unstable();
+            candidates.dedup();
+            for slot in candidates {
+                let Some((column, kind, text)) = self.matchers[slot].classify(path, line) else {
+                    continue;
+                };
+                if self.hits[slot].len() >= self.cap {
+                    self.over_cap[slot] = true;
+                    continue;
+                }
+                self.hits[slot].push(UsageHit {
+                    path: path.to_owned(),
+                    line: number + 1,
+                    column,
+                    kind,
+                    text,
+                });
+            }
+        }
+    }
+
+    pub fn usages(&self, identity: &DependencyIdentity) -> Option<(&[UsageHit], bool)> {
+        let slot = *self.slots.get(&identity.ecosystem)?.get(&usage_token(identity))?;
+        Some((&self.hits[slot], self.over_cap[slot]))
+    }
+}
+
+fn usage_token(identity: &DependencyIdentity) -> String {
+    match identity.ecosystem {
+        Ecosystem::CratesIo => identity.name.replace('-', "_"),
+        Ecosystem::Npm => identity.name.clone(),
+    }
+}
+
+fn line_tokens(ecosystem: Ecosystem, line: &str) -> Box<dyn Iterator<Item = &str> + '_> {
+    match ecosystem {
+        Ecosystem::CratesIo => Box::new(
+            line.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+                .filter(|token| !token.is_empty()),
+        ),
+        Ecosystem::Npm => {
+            let quotes: Vec<usize> = line.match_indices(QUOTES).map(|(at, _)| at).collect();
+            Box::new(
+                (1..quotes.len())
+                    .map(move |pair| package_root(&line[quotes[pair - 1] + 1..quotes[pair]])),
+            )
+        }
+    }
+}
+
+fn package_root(specifier: &str) -> &str {
+    let segments = if specifier.starts_with(SCOPE_MARKER) { 2 } else { 1 };
+    match specifier.match_indices(PATH_SEPARATOR).nth(segments - 1) {
+        Some((at, _)) => &specifier[..at],
+        None => specifier,
+    }
+}
+
+fn wanted_path(ecosystem: Ecosystem, path: &str) -> bool {
+    let extensions: &[&str] = match ecosystem {
+        Ecosystem::CratesIo => &RUST_EXTENSIONS,
+        Ecosystem::Npm => &SCRIPT_EXTENSIONS,
+    };
+    let extension = path.rsplit_once('.').map(|(_, extension)| extension);
+    extension.is_some_and(|extension| extensions.contains(&extension))
+        && !path.split('/').any(|part| EXCLUDED_DIRECTORIES.contains(&part))
+}
+
 impl UsageMatcher {
     pub fn new(identity: &DependencyIdentity) -> Result<Self> {
         let pattern = match identity.ecosystem {
             Ecosystem::CratesIo => {
-                let library = regex::escape(&identity.name.replace('-', "_"));
+                let library = regex::escape(&usage_token(identity));
                 format!(
                     r"(?:(?-u:\b)(?:use|extern[ \t]+crate)[ \t]+{library}(?-u:\b)|(?:^|[^A-Za-z0-9_:]){library}::)"
                 )
@@ -59,21 +185,8 @@ impl UsageMatcher {
         }
     }
 
-    fn extensions(&self) -> &'static [&'static str] {
-        match self.ecosystem {
-            Ecosystem::CratesIo => &RUST_EXTENSIONS,
-            Ecosystem::Npm => &SCRIPT_EXTENSIONS,
-        }
-    }
-
-    fn wanted_path(&self, path: &str) -> bool {
-        let extension = path.rsplit_once('.').map(|(_, extension)| extension);
-        extension.is_some_and(|extension| self.extensions().contains(&extension))
-            && !path.split('/').any(|part| EXCLUDED_DIRECTORIES.contains(&part))
-    }
-
     pub fn classify(&self, path: &str, line_text: &str) -> Option<(u32, UsageKind, String)> {
-        if !self.wanted_path(path) {
+        if !wanted_path(self.ecosystem, path) {
             return None;
         }
         let found = self.compiled.find(line_text)?;

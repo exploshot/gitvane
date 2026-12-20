@@ -197,27 +197,29 @@ impl RepositoryView {
     ) {
         let generation = selection.generation;
         self.load_dependency_exploration(&selection, cx);
-        let reading = self.runtime.dependency_inventory_detail(DependencyDetailRequest {
-            path: self.path.clone(),
-            head: selection.head.clone(),
-            base: selection.base,
-            manifest: selection.manifest,
-            scan,
-        });
-        let label = if scan {
-            copy::JOB_SCANNING_DEPENDENCIES
-        } else {
-            copy::JOB_LOADING_DEPENDENCY_DETAIL
-        };
-        self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
-            view.settle_dependency_load(
-                outcome,
-                copy::DEPENDENCY_DETAIL_FAILED,
-                move |model, detail| model.apply_selection_detail(generation, scan, detail),
-                move |model| model.fail_selection_detail(generation),
-                cx,
-            )
-        });
+        if scan || !selection.detail_ready {
+            let reading = self.runtime.dependency_inventory_detail(DependencyDetailRequest {
+                path: self.path.clone(),
+                head: selection.head.clone(),
+                base: selection.base,
+                manifest: selection.manifest,
+                scan,
+            });
+            let label = if scan {
+                copy::JOB_SCANNING_DEPENDENCIES
+            } else {
+                copy::JOB_LOADING_DEPENDENCY_DETAIL
+            };
+            self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
+                view.settle_dependency_load(
+                    outcome,
+                    copy::DEPENDENCY_DETAIL_FAILED,
+                    move |model, detail| model.apply_selection_detail(generation, scan, detail),
+                    move |model| model.fail_selection_detail(generation),
+                    cx,
+                )
+            });
+        }
         let origin_generation = selection.origin_generation;
         let finding =
             self.runtime.dependency_origin(self.path.clone(), selection.head, selection.identity);

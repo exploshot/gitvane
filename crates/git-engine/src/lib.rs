@@ -380,7 +380,8 @@ pub use team_document_refs::{
     read_team_document_updates, seed_team_document_ref, validated_team_document_identifier,
 };
 pub use tree_search::{
-    GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, grep_tree, list_tree,
+    GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, TreeScan, grep_tree,
+    list_tree, scan_tree,
 };
 pub use validation::{
     PATHSPEC_MAGIC_MARKER, STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid, split_pathspec_magic,

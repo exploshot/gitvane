@@ -1313,6 +1313,8 @@ struct TabDetail {
     key: usize,
     identity: DependencyIdentity,
     generation: u64,
+    head: String,
+    base: Option<String>,
     detail: Option<DependencyDetail>,
 }
 
@@ -1402,6 +1404,7 @@ pub struct DependencySelection {
     pub identity: DependencyIdentity,
     pub head: String,
     pub base: Option<String>,
+    pub detail_ready: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2215,12 +2218,25 @@ impl DependencyInsightsModel {
         if state.selected.as_ref().is_none_or(|selected| selected.key != key) {
             state.form = None;
         }
+        let detail = state
+            .selected
+            .take()
+            .filter(|selected| selected.head == head && selected.base == base)
+            .and_then(|selected| selected.detail)
+            .filter(|detail| detail.path == manifest);
+        let detail_ready = detail.is_some();
         let generation = state.details.begin();
         let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
         let explore_generation = state.explore.begin(identity.clone());
-        state.selected =
-            Some(TabDetail { key, identity: identity.clone(), generation, detail: None });
+        state.selected = Some(TabDetail {
+            key,
+            identity: identity.clone(),
+            generation,
+            head: head.clone(),
+            base: base.clone(),
+            detail,
+        });
         Some(DependencySelection {
             generation,
             origin_generation,
@@ -2229,6 +2245,7 @@ impl DependencyInsightsModel {
             identity,
             head,
             base,
+            detail_ready,
         })
     }
 

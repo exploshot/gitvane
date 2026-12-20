@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use gitvane_gpui::model::{
-    ChangeCounts, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
-    DiffModel, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
-    WorkingTreeModel,
+    CardMove, ChangeCounts, CommitDrafts, CommitMoment, ComposerField, ComposerModel,
+    ComposerRefusal, DiffModel, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -611,7 +611,7 @@ fn change_counts_are_absent_until_the_status_is_ready() {
 }
 
 #[test]
-fn arrow_and_vim_keys_step_the_working_file_selection() {
+fn card_moves_step_the_working_file_selection() {
     let mut model = mixed();
     let visible = model
         .sections()
@@ -620,13 +620,20 @@ fn arrow_and_vim_keys_step_the_working_file_selection() {
         .collect::<Vec<_>>();
     assert_eq!(visible.len(), 3);
     model.select(visible[0]).expect("first row");
-    for (key, expected) in [("down", 1), ("j", 2), ("j", 2), ("up", 1), ("k", 0), ("k", 0)] {
-        let keystroke = gpui::Keystroke::parse(key).expect("keystroke");
-        let target = model.key_target(&keystroke).expect("navigation key");
-        assert_eq!(target, visible[expected], "{key}");
+    let moves = [
+        (CardMove::Next, 1),
+        (CardMove::Next, 2),
+        (CardMove::Next, 2),
+        (CardMove::Previous, 1),
+        (CardMove::Last, 2),
+        (CardMove::First, 0),
+    ];
+    for (movement, expected) in moves {
+        let target = model.move_target(movement).expect("target");
+        assert_eq!(target, visible[expected], "{movement:?}");
         model.select(target).expect("row");
         assert!(model.is_selected(visible[expected]));
     }
-    let typed = gpui::Keystroke::parse("x").expect("keystroke");
-    assert_eq!(model.key_target(&typed), None);
+    let (slot, position) = model.section_position(visible[2]).expect("position");
+    assert_eq!(model.sections()[slot].files[position].0, visible[2]);
 }

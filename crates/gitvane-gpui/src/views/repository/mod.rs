@@ -83,9 +83,9 @@ use crate::model::{
     Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
     ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
     OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
-    PageRequest, PaletteStep, PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowView,
-    RefSection, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    PageRequest, PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary,
+    RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState,
+    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SavedRow, SectionStates,
     SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
@@ -3263,8 +3263,14 @@ impl RepositoryView {
     }
 
     fn working_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if let Some(index) = self.shown().key_target(&event.keystroke) {
+        let Some(PullRequestKey::Move(movement)) = self.list_keys.resolve(&event.keystroke) else {
+            return;
+        };
+        if let Some(index) = self.shown().move_target(movement) {
             self.select_working(index, cx);
+            if let Some((slot, position)) = self.shown().section_position(index) {
+                reveal_row(&self.working_scrolls[slot], position, theme::COMMIT_ROW_HEIGHT_PX);
+            }
             cx.stop_propagation();
         }
     }

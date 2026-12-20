@@ -1,18 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use gpui::{Keystroke, SharedString};
+use gpui::SharedString;
 use shared_types::{
     CommitIdentity, DiffFileStats, DiffTarget, HunkSelection, RepositoryStatus,
     RepositoryUnavailableReason, WorkingTreeStatus,
 };
 use workspace_runtime::mutations::MutationOperation;
 
-use super::commit_card::cursor_target;
+use super::commit_card::{CardMove, cursor_target};
 use super::composer::{CommitMoment, ComposerModel, ComposerRefusal};
 use super::detail::{FileEntry, FileStats, StatusCode, stats_by_path};
 use super::diff::path_title;
-use super::pull_request_keys::{PullRequestKey, PullRequestKeys};
 use super::repository::{LoadGate, matches_query, unavailable_reason};
 use crate::copy;
 use crate::jobs::is_superseded;
@@ -631,9 +630,7 @@ impl WorkingTreeModel {
     }
 
     pub fn index_of(&self, path: &str, group: WorkingGroup) -> Option<usize> {
-        self.sections
-            .iter()
-            .flat_map(|section| &section.files)
+        self.visible_files()
             .find_map(|(index, row)| (row.path == path && row.group == group).then_some(*index))
     }
 
@@ -663,18 +660,21 @@ impl WorkingTreeModel {
         Some(row.as_ref())
     }
 
-    pub fn key_target(&self, keystroke: &Keystroke) -> Option<usize> {
-        let PullRequestKey::Move(movement) = PullRequestKeys::default().resolve(keystroke)? else {
-            return None;
-        };
-        let visible = self
-            .sections
-            .iter()
-            .flat_map(|section| &section.files)
-            .map(|(index, _)| *index)
-            .collect::<Vec<_>>();
+    pub fn move_target(&self, movement: CardMove) -> Option<usize> {
+        let visible = self.visible_files().map(|(index, _)| *index).collect::<Vec<_>>();
         let current = visible.iter().position(|index| self.is_selected(*index));
         visible.get(cursor_target(movement, current, visible.len())?).copied()
+    }
+
+    pub fn section_position(&self, index: usize) -> Option<(usize, usize)> {
+        self.sections.iter().enumerate().find_map(|(slot, section)| {
+            let position = section.files.iter().position(|(file, _)| *file == index)?;
+            Some((slot, position))
+        })
+    }
+
+    fn visible_files(&self) -> impl Iterator<Item = &(usize, Rc<WorkingRow>)> {
+        self.sections.iter().flat_map(|section| &section.files)
     }
 
     pub fn is_selected(&self, index: usize) -> bool {

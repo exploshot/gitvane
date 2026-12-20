@@ -823,8 +823,7 @@ impl RepositoryView {
                     self.graph.set_worktrees(&self.path, worktrees);
                 }
                 if pin.moved || pin.filter_dropped || self.reloads_graph(&data) {
-                    self.scroll_anchor = self.first_visible_anchor();
-                    self.restart_history(cx);
+                    self.reload_history(cx);
                 } else if self.selection_checks.take_deferred() {
                     self.check_selection(cx);
                 }
@@ -1001,8 +1000,7 @@ impl RepositoryView {
             self.load_worktree_counts(worktrees, cx);
         }
         if moved {
-            self.scroll_anchor = self.first_visible_anchor();
-            self.restart_history(cx);
+            self.reload_history(cx);
         }
         if superseded {
             self.load_listings(cx);
@@ -1042,6 +1040,12 @@ impl RepositoryView {
             self.load_recoverable(cx);
             self.load_attached_tracker_bindings(false, cx);
         }
+    }
+
+    fn reload_history(&mut self, cx: &mut Context<Self>) {
+        self.abandoned_reloads = 0;
+        self.scroll_anchor = self.first_visible_anchor();
+        self.restart_history(cx);
     }
 
     fn restart_history(&mut self, cx: &mut Context<Self>) {
@@ -1199,6 +1203,7 @@ impl RepositoryView {
                 self.finish_first_page(cx);
             }
             PageEffect::Prepended => {
+                self.abandoned_reloads = 0;
                 self.follow_head(cx);
                 let added = self.graph.display_len().saturating_sub(shown_before);
                 let shifted = self.graph_scroll.offset().y - px(row_scroll_offset_px(added));
@@ -1215,9 +1220,11 @@ impl RepositoryView {
             PageEffect::Retry { before: true } => self.load_before(cx),
             PageEffect::Abandoned if self.abandoned_reloads < SUPERSEDED_RETRY_LIMIT => {
                 self.abandoned_reloads += 1;
+                self.scroll_anchor =
+                    self.scroll_anchor.take().or_else(|| self.first_visible_anchor());
                 self.restart_history(cx);
             }
-            PageEffect::Abandoned => self.finish_first_page(cx),
+            PageEffect::Abandoned | PageEffect::Stopped => self.finish_first_page(cx),
             PageEffect::Stale => {}
         }
         self.refresh_insights(cx);
@@ -4702,7 +4709,8 @@ impl RepositoryView {
                     | PageEffect::Stale
                     | PageEffect::Prepended
                     | PageEffect::Retry { .. }
-                    | PageEffect::Abandoned => {
+                    | PageEffect::Abandoned
+                    | PageEffect::Stopped => {
                         self.show_revealed(&sha, cx);
                     }
                 }

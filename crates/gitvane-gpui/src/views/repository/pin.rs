@@ -79,8 +79,7 @@ impl RepositoryView {
 
     fn filter_changed(&mut self, cx: &mut Context<Self>) {
         self.persist_seed_filter(cx);
-        self.scroll_anchor = self.first_visible_anchor();
-        self.restart_history(cx);
+        self.reload_history(cx);
         cx.notify();
     }
 
@@ -93,8 +92,7 @@ impl RepositoryView {
             changed = true;
         }
         if changed {
-            self.scroll_anchor = self.first_visible_anchor();
-            self.restart_history(cx);
+            self.reload_history(cx);
         }
         cx.notify();
     }
@@ -112,8 +110,7 @@ impl RepositoryView {
             self.persist_pin(None, cx);
         }
         if moved {
-            self.scroll_anchor = self.first_visible_anchor();
-            self.restart_history(cx);
+            self.reload_history(cx);
         }
         cx.notify();
     }

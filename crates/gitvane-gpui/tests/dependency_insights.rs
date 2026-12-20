@@ -3,6 +3,11 @@ use gitvane_core::dependency_local::{
     ReleaseFetch, ReleaseStatus, summarize_file,
 };
 use gitvane_gpui::copy;
+use gitvane_gpui::model::{DependencyAction, RepositorySubview};
+use gpui::TestAppContext;
+use tokio::runtime::Runtime;
+
+use crate::repository_mount;
 use gitvane_gpui::model::{DependencyInsightsModel, read_notices};
 use shared_types::{
     AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES, DeclaredConstraint,
@@ -245,4 +250,35 @@ fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
     let tokens = model.line_tokens(MANIFEST, Some(3), text);
     let after = &model.token_card(&tokens[0].key).expect("card").row.release;
     assert!(after.contains("1.0.9"));
+}
+
+#[test]
+fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    repository_mount::commit_files(
+        &repository,
+        &[("Cargo.toml".to_owned(), "[package]\nname = \"a\"\n".to_owned())],
+        "manifest",
+    );
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let view = shell
+        .read_with(&*window, |shell, _| shell.repository_view().cloned())
+        .expect("repository view");
+    view.update(window, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));
+    assert!(!view.read_with(&*window, |view, _| view.dependency_corpus_syncing()));
+    view.update(window, |view, cx| view.dependency_action(DependencyAction::EnableLookups, cx));
+    assert!(view.read_with(&*window, |view, _| view.dependency_corpus_syncing()));
+    let queued = dashboard.read_with(&*window, |dashboard, cx| {
+        let jobs = dashboard.jobs().read(cx);
+        jobs.running()
+            .chain(jobs.queued())
+            .map(|job| job.label.to_string())
+            .chain(jobs.finished().iter().map(|job| job.label.to_string()))
+            .filter(|label| label == copy::JOB_SYNCING_ADVISORY_CORPUS)
+            .count()
+    });
+    assert_eq!(queued, 1);
 }

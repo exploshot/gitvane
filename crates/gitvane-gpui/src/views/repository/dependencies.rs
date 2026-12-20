@@ -238,10 +238,11 @@ impl RepositoryView {
         ))
     }
 
-    fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
+    pub fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
         let shared = matches!(
             action,
             DependencyAction::SyncCorpus
+                | DependencyAction::EnableLookups
                 | DependencyAction::OpenSettings
                 | DependencyAction::OpenConfig
                 | DependencyAction::CloseConfig
@@ -524,6 +525,10 @@ impl RepositoryView {
         if self.dependency_tab_active() {
             self.load_dependency_inventory(cx);
         }
+    }
+
+    pub fn dependency_corpus_syncing(&self) -> bool {
+        self.history_deps().syncing()
     }
 
     fn sync_dependency_corpus(&mut self, enable_lookups: bool, cx: &mut Context<Self>) {

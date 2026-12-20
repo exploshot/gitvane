@@ -192,3 +192,15 @@ fn sha256_repository_previews_an_edited_working_image() {
         ImageBlobRead::Ready { bytes, .. } if bytes == changed
     ));
 }
+
+#[test]
+fn sha256_repository_status_identity_matches_index_for_unmodified_file() {
+    let fixture = Sha256Fixture::new();
+
+    let snapshot = git_engine::get_status_snapshot(fixture.path(), &[TRACKED.to_owned()])
+        .expect("sha256 status snapshot");
+    assert_eq!(snapshot.identities.len(), EXPECTED_ENTRIES);
+    let identity = &snapshot.identities[0];
+    assert!(identity.index_oid.is_some());
+    assert_eq!(identity.workdir_oid, identity.index_oid);
+}

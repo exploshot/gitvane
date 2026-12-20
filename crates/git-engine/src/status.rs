@@ -1,5 +1,7 @@
 use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
-use git2::{ErrorCode, ObjectType, Oid, Repository, RepositoryState, Status, StatusOptions};
+use git2::{
+    ErrorCode, ObjectFormat, ObjectType, Oid, Repository, RepositoryState, Status, StatusOptions,
+};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{MergeState, RepositoryStatus, StatusEntry, WorkingTreeStatus};
@@ -12,6 +14,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sha1::{Digest, Sha1};
+use sha2::Sha256;
 
 use crate::agent_snapshot::INDEX_FILE;
 use crate::git_environment::{
@@ -157,6 +160,7 @@ pub fn get_status_snapshot_with_checkpoint(
         let workdir_oid = match std::fs::symlink_metadata(&workdir_path) {
             Ok(metadata) if metadata.is_file() => Some(hash_workdir_file(
                 &workdir_path,
+                repo.object_format(),
                 metadata.len(),
                 &mut hashed_bytes,
                 checkpoint,
@@ -173,9 +177,13 @@ pub fn get_status_snapshot_with_checkpoint(
                 )?;
                 checkpoint()?;
                 Some(
-                    Oid::hash_object(ObjectType::Blob, target.as_os_str().as_encoded_bytes())
-                        .map_err(|error| git_err(STATUS_BLOB_OPERATION, error))?
-                        .to_string(),
+                    Oid::hash_object_ext(
+                        ObjectType::Blob,
+                        target.as_os_str().as_encoded_bytes(),
+                        repo.object_format(),
+                    )
+                    .map_err(|error| git_err(STATUS_BLOB_OPERATION, error))?
+                    .to_string(),
                 )
             }
             Ok(_) => None,
@@ -207,8 +215,37 @@ fn reserve_hash_bytes(used: &mut u64, additional: u64) -> Result<(), Error> {
     Ok(())
 }
 
+enum BlobHasher {
+    Sha1(Sha1),
+    Sha256(Sha256),
+}
+
+impl BlobHasher {
+    fn new(format: ObjectFormat) -> Self {
+        match format {
+            ObjectFormat::Sha1 => Self::Sha1(Sha1::new()),
+            ObjectFormat::Sha256 => Self::Sha256(Sha256::new()),
+        }
+    }
+
+    fn update(&mut self, data: &[u8]) {
+        match self {
+            Self::Sha1(hasher) => hasher.update(data),
+            Self::Sha256(hasher) => hasher.update(data),
+        }
+    }
+
+    fn finalize(self) -> Vec<u8> {
+        match self {
+            Self::Sha1(hasher) => hasher.finalize().to_vec(),
+            Self::Sha256(hasher) => hasher.finalize().to_vec(),
+        }
+    }
+}
+
 fn hash_workdir_file(
     path: &Path,
+    format: ObjectFormat,
     expected_bytes: u64,
     hashed_bytes: &mut u64,
     checkpoint: &impl Fn() -> Result<(), Error>,
@@ -219,7 +256,7 @@ fn hash_workdir_file(
         path: Some(path.to_path_buf()),
         detail: error.to_string(),
     })?;
-    let mut hasher = Sha1::new();
+    let mut hasher = BlobHasher::new(format);
     hasher.update(format!("blob {expected_bytes}\0").as_bytes());
     let mut seen_bytes = 0_u64;
     let mut buffer = [0_u8; STATUS_HASH_CHUNK_BYTES];

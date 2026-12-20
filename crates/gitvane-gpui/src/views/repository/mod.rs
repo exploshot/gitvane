@@ -62,8 +62,8 @@ use crate::instrumentation::{
     RepositoryOpenProbe,
 };
 use crate::jobs::{
-    BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
-    track_read,
+    BackgroundJobs, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled, is_scheduler_shutdown,
+    is_superseded, track, track_read,
 };
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
@@ -307,6 +307,7 @@ pub struct RepositoryView {
     graph_viewport_px: f32,
     reveal_generation: u64,
     reveal_retries: u32,
+    abandoned_reloads: u32,
     revealing: Option<String>,
     history_job: Rc<Cell<Option<u64>>>,
     find: FindState,
@@ -517,6 +518,7 @@ impl RepositoryView {
             graph_viewport_px: 0.0,
             reveal_generation: 0,
             reveal_retries: 0,
+            abandoned_reloads: 0,
             revealing: None,
             history_job: Rc::default(),
             scroll_anchor: None,
@@ -1204,12 +1206,17 @@ impl RepositoryView {
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
             PageEffect::Applied => {
+                self.abandoned_reloads = 0;
                 self.follow_head(cx);
                 self.finish_first_page(cx);
                 self.restore_scroll();
             }
             PageEffect::Retry { before: false } => self.load_page(cx),
             PageEffect::Retry { before: true } => self.load_before(cx),
+            PageEffect::Abandoned if self.abandoned_reloads < SUPERSEDED_RETRY_LIMIT => {
+                self.abandoned_reloads += 1;
+                self.restart_history(cx);
+            }
             PageEffect::Abandoned => self.finish_first_page(cx),
             PageEffect::Stale => {}
         }

@@ -22,6 +22,7 @@ fn repository() -> (tempfile::TempDir, String) {
     std::fs::write(root.path().join("src/main.rs"), SOURCE).expect("source");
     let mut index = repo.index().expect("index");
     index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("add");
+    index.write().expect("write index");
     let tree = repo.find_tree(index.write_tree().expect("tree")).expect("find tree");
     let signature = git2::Signature::now("test", "test@example.com").expect("signature");
     repo.commit(Some("HEAD"), &signature, &signature, "init", &tree, &[]).expect("commit");

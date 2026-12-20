@@ -148,7 +148,7 @@ fn checkout_head_oid(repo: &Repository) -> Result<git2::Oid, Error> {
     match repo.head() {
         Ok(head) => Ok(head.peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?.id()),
         Err(err) if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => {
-            Ok(git2::Oid::ZERO_SHA1)
+            crate::validation::repository_zero_oid(repo).map_err(|err| git_err(CHECKOUT, err))
         }
         Err(err) => Err(git_err(CHECKOUT, err)),
     }

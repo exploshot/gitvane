@@ -880,7 +880,7 @@ fn operation_holds_branch(
                 true
             })
             .map_err(|error| git_err(OPERATION, error))?;
-            let tip = crate::validation::parse_oid(&candidate.tip_oid)
+            let tip = crate::validation::parse_repository_oid(repo, &candidate.tip_oid)
                 .map_err(|error| git_err(OPERATION, error))?;
             Ok(merge_heads.contains(&tip))
         }
@@ -3174,12 +3174,14 @@ fn recreate_branch(
     branch_ref: &str,
     tip: Oid,
 ) -> Result<(), Error> {
+    let zero =
+        crate::validation::repository_zero_oid(repo).map_err(|error| git_err(OPERATION, error))?;
     let output = command(repo, environment)?
         .arg(UPDATE_REF)
         .arg(NO_DEREF)
         .arg(branch_ref)
         .arg(tip.to_string())
-        .arg(Oid::ZERO_SHA1.to_string())
+        .arg(zero.to_string())
         .output()
         .map_err(|error| spawn_error(OPERATION, &error))?;
     if output.status.success() {
@@ -3241,8 +3243,8 @@ pub fn merge_cleanup_candidate(repo_path: &str) -> Result<MergeCleanupCandidate,
         Some(text) => text,
         None => &merge_head_text,
     };
-    let merge_head =
-        crate::validation::parse_oid(merge_head_text).map_err(|error| git_err(OPERATION, error))?;
+    let merge_head = crate::validation::parse_repository_oid(&repo, merge_head_text)
+        .map_err(|error| git_err(OPERATION, error))?;
     let branches =
         repo.branches(Some(BranchType::Local)).map_err(|error| git_err(OPERATION, error))?;
     let mut candidate = None;
@@ -3361,7 +3363,7 @@ fn cleanup_branch_inner(
     if current.tip_oid != candidate.tip_oid {
         return Err(refused(&candidate.branch_name, TIP_MOVED));
     }
-    let tip = crate::validation::parse_oid(&candidate.tip_oid)
+    let tip = crate::validation::parse_repository_oid(&repo, &candidate.tip_oid)
         .map_err(|error| git_err(OPERATION, error))?;
     match condition {
         BranchCleanupCondition::Head => {
@@ -3391,7 +3393,7 @@ fn cleanup_branch_inner(
             }
             let base =
                 base_reference.peel_to_commit().map_err(|error| git_err(OPERATION, error))?;
-            let reported_base = crate::validation::parse_oid(base_tip_oid)
+            let reported_base = crate::validation::parse_repository_oid(&repo, base_tip_oid)
                 .map_err(|error| git_err(OPERATION, error))?;
             let base_unchanged = base.id() == reported_base;
             if !base_unchanged

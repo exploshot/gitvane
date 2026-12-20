@@ -15,6 +15,7 @@ pub const SHA1_OID_HEX_LEN: usize = 40;
 pub const SHA256_OID_HEX_LEN: usize = 64;
 pub const MAX_OID_HEX_LEN: usize = SHA256_OID_HEX_LEN;
 const UNSUPPORTED_OBJECT_FORMAT: &str = "unsupported repository object format";
+const REPOSITORY_OID_MISMATCH: &str = "object ID does not match the repository object format";
 const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
 
 #[derive(Debug)]
@@ -45,6 +46,14 @@ pub fn oid_hex_len(format: ObjectFormat) -> Result<usize, git2::Error> {
     }
 }
 
+pub fn repository_zero_oid(repo: &Repository) -> Result<Oid, git2::Error> {
+    match repo.object_format() {
+        ObjectFormat::Sha1 => Ok(Oid::ZERO_SHA1),
+        ObjectFormat::Sha256 => Ok(Oid::ZERO_SHA256),
+        _ => Err(git2::Error::from_str(UNSUPPORTED_OBJECT_FORMAT)),
+    }
+}
+
 pub fn repository_oid_hex_len(repo: &Repository) -> Result<usize, git2::Error> {
     oid_hex_len(repo.object_format())
 }
@@ -66,6 +75,13 @@ pub fn parse_oid(value: &str) -> Result<Oid, git2::Error> {
     let format =
         if value.len() == SHA256_OID_HEX_LEN { ObjectFormat::Sha256 } else { ObjectFormat::Sha1 };
     Oid::from_str_ext(value, format)
+}
+
+pub fn parse_repository_oid(repo: &Repository, value: &str) -> Result<Oid, git2::Error> {
+    if !is_repository_oid_hex(repo, value)? {
+        return Err(git2::Error::from_str(REPOSITORY_OID_MISMATCH));
+    }
+    Oid::from_str_ext(value, repo.object_format())
 }
 
 pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {

@@ -412,7 +412,7 @@ fn merge_state(repo: &Repository) -> Result<Option<MergeState>, Error> {
     if merge_head_text.len() != oid_hex_len {
         return Ok(Some(MergeState { source_ref: None }));
     }
-    let merge_head = match crate::validation::parse_oid(merge_head_text) {
+    let merge_head = match crate::validation::parse_repository_oid(repo, merge_head_text) {
         Ok(oid) => oid,
         Err(_) => return Ok(Some(MergeState { source_ref: None })),
     };

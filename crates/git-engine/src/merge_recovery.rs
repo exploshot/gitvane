@@ -296,8 +296,10 @@ fn refuse_unrelated_staged(
     session: &MergeRecoveryToken,
     resolution_paths: &[String],
 ) -> Result<(), Error> {
-    let head = crate::validation::parse_oid(&session.head_oid).map_err(git_error)?;
-    let source = crate::validation::parse_oid(&session.merge_head_oid).map_err(git_error)?;
+    let head =
+        crate::validation::parse_repository_oid(repo, &session.head_oid).map_err(git_error)?;
+    let source = crate::validation::parse_repository_oid(repo, &session.merge_head_oid)
+        .map_err(git_error)?;
     let head_commit = repo.find_commit(head).map_err(git_error)?;
     let source_commit = repo.find_commit(source).map_err(git_error)?;
     let head_tree = head_commit.tree().map_err(git_error)?;

@@ -63,7 +63,7 @@ pub fn fast_forward_branch(
         }
     })?;
     if let Some(expected) = &request.expected_tip_oid {
-        let expected = crate::validation::parse_oid(expected)
+        let expected = crate::validation::parse_repository_oid(&repo, expected)
             .map_err(|_| Error::RevisionInvalid { revision: expected.clone() })?;
         if expected != previous {
             return Err(refused(name, STALE_BRANCH));
@@ -72,7 +72,7 @@ pub fn fast_forward_branch(
     let target = match &request.target {
         Some(target) => {
             let oid = crate::revision::resolve_revision(repo_path, target)?;
-            crate::validation::parse_oid(&oid)
+            crate::validation::parse_repository_oid(&repo, &oid)
                 .map_err(|_| Error::RevisionInvalid { revision: oid })?
         }
         None => {

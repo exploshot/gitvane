@@ -293,12 +293,12 @@ pub fn branch_divergences(
     tip_oids: &[String],
 ) -> Result<Vec<Option<(usize, usize)>>, Error> {
     let repository = open_repository(repo_path)?;
-    let base =
-        crate::validation::parse_oid(base_tip_oid).map_err(|error| git_err(OPERATION, error))?;
+    let base = crate::validation::parse_repository_oid(&repository, base_tip_oid)
+        .map_err(|error| git_err(OPERATION, error))?;
     Ok(tip_oids
         .iter()
         .map(|tip_oid| {
-            let tip = crate::validation::parse_oid(tip_oid).ok()?;
+            let tip = crate::validation::parse_repository_oid(&repository, tip_oid).ok()?;
             repository.graph_ahead_behind(tip, base).ok()
         })
         .collect())
@@ -306,7 +306,8 @@ pub fn branch_divergences(
 
 pub fn branch_tip_activity(repo_path: &str, tip_oid: &str) -> Result<i64, Error> {
     let repository = open_repository(repo_path)?;
-    let tip = crate::validation::parse_oid(tip_oid).map_err(|error| git_err(OPERATION, error))?;
+    let tip = crate::validation::parse_repository_oid(&repository, tip_oid)
+        .map_err(|error| git_err(OPERATION, error))?;
     let commit = repository.find_commit(tip).map_err(|error| git_err(OPERATION, error))?;
     Ok(commit.time().seconds())
 }

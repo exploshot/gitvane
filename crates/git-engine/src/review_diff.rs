@@ -361,8 +361,8 @@ pub fn review_commit_pair_present(
     shared_types::validate_oid(head_oid, "review head oid")?;
     let repository = open_repository(repo_path)?;
     for oid in [base_oid, head_oid] {
-        let oid =
-            crate::validation::parse_oid(oid).map_err(|error| git_err("review_oid", error))?;
+        let oid = crate::validation::parse_repository_oid(&repository, oid)
+            .map_err(|error| git_err("review_oid", error))?;
         match repository.find_commit(oid) {
             Ok(_) => {}
             Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(false),

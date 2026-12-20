@@ -156,7 +156,7 @@ fn graph_window(
     let repo = open_captured_repository(snapshot.repository_id(), REPOSITORY_ID_OPERATION)?;
     let mut cached = HashMap::new();
     for node in cached_nodes {
-        crate::validation::parse_oid(&node.sha)
+        crate::validation::parse_repository_oid(&repo, &node.sha)
             .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
         if cached.insert(node.sha.clone(), node).is_some() {
             return Err(Error::Validation {
@@ -201,7 +201,7 @@ impl CommitFrontier {
             shallow: snapshot.shallow.clone(),
         };
         for tip in snapshot.tips() {
-            let oid = crate::validation::parse_oid(tip.target_oid())
+            let oid = crate::validation::parse_repository_oid(repo, tip.target_oid())
                 .map_err(|error| git_err(RESOLVE_REFERENCE_TIP_OPERATION, error))?;
             frontier.offer(repo, oid, cached)?;
         }
@@ -222,7 +222,7 @@ impl CommitFrontier {
             return Ok(());
         }
         for parent_sha in &node.parents {
-            let parent_oid = crate::validation::parse_oid(parent_sha)
+            let parent_oid = crate::validation::parse_repository_oid(repo, parent_sha)
                 .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
             self.offer(repo, parent_oid, cached)?;
         }
@@ -286,7 +286,7 @@ fn shallow_boundaries(repo: &Repository) -> Result<HashSet<String>, Error> {
     }
     text.lines()
         .map(|line| {
-            crate::validation::parse_oid(line)
+            crate::validation::parse_repository_oid(repo, line)
                 .map(|oid| oid.to_string())
                 .map_err(|error| git_err("graph_shallow_boundary", error))
         })
@@ -513,7 +513,7 @@ fn capture_log_refs(
         if !is_full_oid(revision) {
             return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
         }
-        let oid = crate::validation::parse_oid(revision)
+        let oid = crate::validation::parse_repository_oid(&repo, revision)
             .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
         if require_objects {
             repo.find_commit(oid).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
@@ -596,7 +596,7 @@ impl SeedSelection<'_> {
 }
 
 fn solo_oid_seed(repo: &Repository, revision: &str) -> Result<Vec<SeedTip>, Error> {
-    let target_oid = crate::validation::parse_oid(revision)
+    let target_oid = crate::validation::parse_repository_oid(repo, revision)
         .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
     repo.find_commit(target_oid).map_err(|error| match error.code() {
         git2::ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_string() },
@@ -770,7 +770,7 @@ fn worktree_head_seed(
     if contents.len() != oid_hex_len {
         return Ok(false);
     }
-    let Ok(oid) = crate::validation::parse_oid(contents) else {
+    let Ok(oid) = crate::validation::parse_repository_oid(repo, contents) else {
         return Ok(false);
     };
     let database = repo.odb().map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;

@@ -43,13 +43,14 @@ pub fn coupling_commits(
     let Some(head) = head else {
         return Ok(CouplingWalk { head: String::new(), incremental: false, commits: Vec::new() });
     };
-    let head_oid =
-        crate::validation::parse_oid(head).map_err(|error| git_err(HEAD_OPERATION, error))?;
+    let head_oid = crate::validation::parse_repository_oid(&repo, head)
+        .map_err(|error| git_err(HEAD_OPERATION, error))?;
     let head_commit = repo.find_commit(head_oid).map_err(|error| git_err(HEAD_OPERATION, error))?;
     let head_oid = head_commit.id();
     let previous = since
         .map(|value| {
-            crate::validation::parse_oid(value).map_err(|error| git_err(WALK_OPERATION, error))
+            crate::validation::parse_repository_oid(&repo, value)
+                .map_err(|error| git_err(WALK_OPERATION, error))
         })
         .transpose()?;
     let incremental = match previous {

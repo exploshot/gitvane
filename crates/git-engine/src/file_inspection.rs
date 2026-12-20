@@ -278,7 +278,8 @@ pub fn file_history_with_index(
             commits
                 .iter()
                 .map(|sha| {
-                    crate::validation::parse_oid(sha).map_err(|error| git_err(OPERATION, error))
+                    crate::validation::parse_repository_oid(&repo, sha)
+                        .map_err(|error| git_err(OPERATION, error))
                 })
                 .collect::<Result<Vec<_>, _>>()
         })

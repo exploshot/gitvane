@@ -28,8 +28,8 @@ where
     let mut churn = Vec::with_capacity(nodes.len());
     for node in nodes {
         checkpoint()?;
-        let oid =
-            crate::validation::parse_oid(&node.sha).map_err(|error| git_err(OPERATION, error))?;
+        let oid = crate::validation::parse_repository_oid(&repository, &node.sha)
+            .map_err(|error| git_err(OPERATION, error))?;
         let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         if matches!(LINE_STATISTICS_POLICY, LineStatisticsPolicy::NonMergeCommits)
             && commit.parent_count() > 1

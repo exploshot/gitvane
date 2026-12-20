@@ -83,7 +83,8 @@ pub fn materialize_preview_revision_with_record(
     record: impl FnOnce(&Path) -> Result<(), Error>,
 ) -> Result<PreviewSnapshot, Error> {
     let repository = open_repository(repo_path)?;
-    let oid = crate::validation::parse_oid(revision).map_err(|_| invalid(INVALID_REVISION))?;
+    let oid = crate::validation::parse_repository_oid(&repository, revision)
+        .map_err(|_| invalid(INVALID_REVISION))?;
     let commit =
         repository.find_commit(oid).map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;
     let tree = commit.tree().map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;

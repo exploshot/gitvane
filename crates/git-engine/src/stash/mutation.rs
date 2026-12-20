@@ -223,8 +223,8 @@ fn paths_rewritten_by_stash(
     repository: &Repository,
     stash_oid: &str,
 ) -> Result<Vec<PathBuf>, Error> {
-    let stash_oid =
-        crate::validation::parse_oid(stash_oid).map_err(|err| git_err(operation, err))?;
+    let stash_oid = crate::validation::parse_repository_oid(repository, stash_oid)
+        .map_err(|err| git_err(operation, err))?;
     let stash = repository.find_commit(stash_oid).map_err(|err| git_err(operation, err))?;
     let stashed_tree = stash.tree().map_err(|err| git_err(operation, err))?;
     let base_tree = stash
@@ -259,8 +259,8 @@ fn reinstate_index_conflict_paths(
     repository: &Repository,
     stash_oid: &str,
 ) -> Result<BTreeSet<String>, Error> {
-    let stash_oid =
-        crate::validation::parse_oid(stash_oid).map_err(|err| git_err(operation, err))?;
+    let stash_oid = crate::validation::parse_repository_oid(repository, stash_oid)
+        .map_err(|err| git_err(operation, err))?;
     let stash = repository.find_commit(stash_oid).map_err(|err| git_err(operation, err))?;
     let base_tree = stash
         .parent(STASH_BASE_PARENT)

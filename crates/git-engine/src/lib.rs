@@ -386,7 +386,8 @@ pub use tree_search::{
 pub use validation::{
     MAX_OID_HEX_LEN, PATHSPEC_MAGIC_MARKER, SHA1_OID_HEX_LEN, SHA256_OID_HEX_LEN,
     STACK_RESTACK_WORKTREE_DIR_NAME, is_canonical_oid, is_full_oid_hex, is_oid_hex_len,
-    is_repository_oid_hex, oid_hex_len, parse_oid, repository_oid_hex_len, split_pathspec_magic,
+    is_repository_oid_hex, oid_hex_len, parse_oid, parse_repository_oid, repository_oid_hex_len,
+    repository_zero_oid, split_pathspec_magic,
 };
 pub use watch_paths::{
     RepositoryWatchRelevance, repository_recovery_ref_watch_root, repository_recovery_watch_roots,

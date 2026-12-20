@@ -582,7 +582,9 @@ fn add_worktree_with_placement_internal(
     }
     if run_hook {
         drop(reservation);
-        run_post_checkout_hook(&target_path, &git_dir, Oid::ZERO_SHA1, new_oid, environment)?;
+        let zero = crate::validation::repository_zero_oid(&repo)
+            .map_err(|err| git_err(ADD_OPERATION, err))?;
+        run_post_checkout_hook(&target_path, &git_dir, zero, new_oid, environment)?;
     }
     match worktree_state(&repo, &worktree) {
         Ok(state) => Ok(state),
@@ -954,10 +956,12 @@ fn add_worktree_detached_at_revision(
         ));
     }
     if post_checkout == PostCheckoutHook::Run {
+        let zero = crate::validation::repository_zero_oid(repo)
+            .map_err(|err| git_err(ADD_OPERATION, err))?;
         run_post_checkout_hook(
             Path::new(&state.worktree.path),
             &git_dir,
-            Oid::ZERO_SHA1,
+            zero,
             commit_oid,
             environment,
         )?;
@@ -4938,7 +4942,7 @@ fn admin_head_details(
     };
     let head = head.trim();
     let Some(reference) = head.strip_prefix(SYMBOLIC_REF_PREFIX) else {
-        return match crate::validation::parse_oid(head) {
+        return match crate::validation::parse_repository_oid(repo, head) {
             Ok(oid) => Ok((None, Some(oid.to_string()))),
             Err(_) => Err(invalid_worktree(STATE_OPERATION, MALFORMED_WORKTREE_HEAD)),
         };

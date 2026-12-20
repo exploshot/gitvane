@@ -814,7 +814,9 @@ fn log_commit_order_window_at(
         return Err(git_log_rejected(&output.stderr));
     }
     let text = String::from_utf8(output.stdout).map_err(git_log_failure)?;
-    text.lines().map(|line| crate::validation::parse_oid(line).map_err(git_log_failure)).collect()
+    text.lines()
+        .map(|line| crate::validation::parse_repository_oid(repo, line).map_err(git_log_failure))
+        .collect()
 }
 
 fn git_log_command(
@@ -2910,7 +2912,7 @@ impl GraphPageStore {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
             if let Some(pinned_sha) = request.pinned_sha.as_deref() {
-                crate::validation::parse_oid(pinned_sha)
+                crate::validation::parse_repository_oid(&repo, pinned_sha)
                     .map_err(|_| invalid("pinned commit is not an object id"))?;
             }
             let session = DesktopGraphSession {
@@ -3325,7 +3327,7 @@ impl GraphPageStore {
         }
         let mut opening_lanes = position.lanes.clone();
         if let Some(pinned_sha) = pinned_sha.filter(|_| position.index == 0) {
-            let pinned_oid = crate::validation::parse_oid(pinned_sha)
+            let pinned_oid = crate::validation::parse_repository_oid(walk.repo, pinned_sha)
                 .map_err(|_| invalid("pinned commit is not an object id"))?;
             let odb = walk.repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
             if odb.exists(pinned_oid) {
@@ -3334,7 +3336,7 @@ impl GraphPageStore {
                     .tips()
                     .iter()
                     .map(|tip| {
-                        crate::validation::parse_oid(tip.target_oid())
+                        crate::validation::parse_repository_oid(walk.repo, tip.target_oid())
                             .map_err(|_| invalid("graph reference is not an object id"))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -4226,7 +4228,10 @@ fn decode_streamed_position(
     if state.index != index
         || index == 0
         || state.positive_refs.len() > MAX_SEED_TIPS
-        || state.positive_refs.iter().any(|oid| crate::validation::parse_oid(oid).is_err())
+        || state
+            .positive_refs
+            .iter()
+            .any(|oid| crate::validation::parse_repository_oid(repo, oid).is_err())
         || state.seed_filter.as_ref().is_some_and(|filter| {
             filter.solo_ref.is_some() || validate_log_hidden_refs(Some(filter)).is_err()
         })
@@ -4234,7 +4239,11 @@ fn decode_streamed_position(
         || !state.text_graph.is_well_formed(MAX_SEED_TIPS)
         || !state.medium_text_graph.is_well_formed(MAX_SEED_TIPS)
         || state.next_graph_commit.as_ref().is_some_and(|next| !next.is_well_formed())
-        || state.lanes.iter().flatten().any(|oid| crate::validation::parse_oid(oid).is_err())
+        || state
+            .lanes
+            .iter()
+            .flatten()
+            .any(|oid| crate::validation::parse_repository_oid(repo, oid).is_err())
         || state.walk.as_ref().is_some_and(|walk| !walk.is_well_formed())
     {
         return Err(rejected(cursor, "graph position is invalid for this snapshot"));

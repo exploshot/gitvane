@@ -76,7 +76,8 @@ fn update_local_pull_request_ref(
     select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
     let old_oid = match expected {
         Some(oid) => oid,
-        None => Oid::ZERO_SHA1,
+        None => crate::validation::repository_zero_oid(repository)
+            .map_err(|error| git_err(operation, error))?,
     };
     let output = command
         .args([GIT_UPDATE_REF, GIT_NO_DEREF, GIT_REFLOG_FLAG, REFLOG_MESSAGE, name])

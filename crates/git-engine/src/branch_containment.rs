@@ -77,7 +77,8 @@ fn target_reach_mask(
     walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
     let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
     for (index, branch) in branches.iter().enumerate() {
-        let tip = parse_oid(&branch.target_sha)?;
+        let tip = crate::validation::parse_repository_oid(&repo, &branch.target_sha)
+            .map_err(|error| git_err(OPERATION, error))?;
         walk.push(tip).map_err(|error| git_err(OPERATION, error))?;
         pending.entry(tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
             1 << (index % WORD_BITS);
@@ -127,7 +128,8 @@ fn head_reach_masks(
     let words = remotes.len().div_ceil(WORD_BITS);
     let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
     for (index, remote) in remotes.iter().enumerate() {
-        let tip = parse_oid(&remote.target_sha)?;
+        let tip = crate::validation::parse_repository_oid(&repo, &remote.target_sha)
+            .map_err(|error| git_err(OPERATION, error))?;
         walk.push(tip).map_err(|error| git_err(OPERATION, error))?;
         pending.entry(tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
             1 << (index % WORD_BITS);

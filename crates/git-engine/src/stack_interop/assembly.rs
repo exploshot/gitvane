@@ -336,7 +336,8 @@ fn placed_branch(
             if !repository.is_ancestor(recorded, &tip.to_string())? {
                 return Ok(Err(StackUnimportableReason::ForkNotAncestor));
             }
-            crate::validation::parse_oid(recorded).map_err(|err| git_err(OPERATION, err))?
+            crate::validation::parse_repository_oid(git, recorded)
+                .map_err(|err| git_err(OPERATION, err))?
         }
         ForeignFork::MergeBase => match git.merge_base(tip, parent_tip) {
             Ok(fork) => fork,

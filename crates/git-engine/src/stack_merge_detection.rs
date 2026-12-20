@@ -395,8 +395,9 @@ impl StackMergeDetector {
         if !is_canonical_oid_hex(recorded_parent_tip_oid) {
             return Err(unverifiable());
         }
-        let oid = crate::validation::parse_oid(recorded_parent_tip_oid)
-            .map_err(|err| git_err(OPERATION, err))?;
+        let oid =
+            crate::validation::parse_repository_oid(&self.repository, recorded_parent_tip_oid)
+                .map_err(|err| git_err(OPERATION, err))?;
         match self.repository.find_commit(oid) {
             Ok(commit) => Ok(commit.id()),
             Err(err) if err.code() == ErrorCode::NotFound => Err(unverifiable()),

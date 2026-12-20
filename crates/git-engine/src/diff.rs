@@ -815,17 +815,19 @@ fn summary_identity(
     target: &DiffTarget,
     delta: &DiffDelta<'_>,
 ) -> Result<Option<String>, Error> {
+    let zero = crate::validation::repository_zero_oid(repo)
+        .map_err(|err| git_err("summary_identity", err))?;
     let old = delta.old_file();
     let new = delta.new_file();
     let old_id = if !old.exists() {
-        Some(Oid::ZERO_SHA1)
+        Some(zero)
     } else if old.is_valid_id() {
         Some(old.id())
     } else {
         None
     };
     let new_identity = if !new.exists() {
-        Some(Oid::ZERO_SHA1.to_string())
+        Some(zero.to_string())
     } else if new.is_valid_id() {
         Some(new.id().to_string())
     } else if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
@@ -847,7 +849,7 @@ fn summary_identity(
                 metadata.ctime(),
                 metadata.ctime_nsec(),
             )),
-            None => Some(Oid::ZERO_SHA1.to_string()),
+            None => Some(zero.to_string()),
         }
     } else {
         None

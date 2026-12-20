@@ -361,13 +361,16 @@ pub(super) fn fetch(
     remove_staging(repo, &stage)?;
     publication?;
     let after = references(repo)?;
+    let zero = crate::validation::repository_zero_oid(repo)
+        .map_err(|error| Error::Git { operation: FETCH, detail: error.to_string() })?
+        .to_string();
     let mut updates: Vec<RefUpdate> = after
         .iter()
         .filter_map(|(ref_name, new_oid)| {
             let old_oid = match before.get(ref_name) {
                 Some(old_oid) if old_oid == new_oid => return None,
                 Some(old_oid) => old_oid.to_string(),
-                None => Oid::ZERO_SHA1.to_string(),
+                None => zero.clone(),
             };
             Some(RefUpdate { ref_name: ref_name.clone(), old_oid, new_oid: new_oid.to_string() })
         })
@@ -377,7 +380,7 @@ pub(super) fn fetch(
             updates.push(RefUpdate {
                 ref_name,
                 old_oid: old_oid.to_string(),
-                new_oid: Oid::ZERO_SHA1.to_string(),
+                new_oid: zero.clone(),
             });
         }
     }
@@ -1595,7 +1598,7 @@ fn advertised(
             return Err(Error::RemoteTransport { reason: SSH_ADVERTISEMENT_INVALID });
         }
         advertised = Some(
-            crate::validation::parse_oid(oid)
+            crate::validation::parse_repository_oid(repo, oid)
                 .map_err(|_| Error::RemoteTransport { reason: SSH_ADVERTISEMENT_INVALID })?,
         );
     }

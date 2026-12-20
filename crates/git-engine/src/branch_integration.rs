@@ -1187,8 +1187,9 @@ fn rebase(
                 pause: Some(pause),
             });
         }
-        let result = crate::validation::parse_oid(&execution.sequencer_head_oid)
-            .map_err(|error| git_err(OPERATION, error))?;
+        let result =
+            crate::validation::parse_repository_oid(&source_repo, &execution.sequencer_head_oid)
+                .map_err(|error| git_err(OPERATION, error))?;
         Ok(applied(request.operation, &request.source_ref, source, result, moved, moved_ids))
     })();
     if !matches!(&execution, Ok(BranchIntegrationOutcome::Conflicted { .. })) {

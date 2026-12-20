@@ -154,8 +154,8 @@ pub fn create_local_check_worktree(
     }
     let common_repository_path = crate::repository::repository_identity(repo_path)?;
     let repository = open_repository_directory(&common_repository_path, CREATE_OPERATION)?;
-    let oid =
-        crate::validation::parse_oid(head_oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
+    let oid = crate::validation::parse_repository_oid(&repository, head_oid)
+        .map_err(|error| git_err(CREATE_OPERATION, error))?;
     repository.find_commit(oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
     let mut random = [0_u8; RANDOM_BYTES];
     getrandom::fill(&mut random).map_err(|error| Error::Repo {

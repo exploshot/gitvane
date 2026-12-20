@@ -244,7 +244,7 @@ pub(super) fn restack_lines(
         let parent_branch = primary.parent_branch.clone();
         let original_tip =
             original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
-        let recorded_fork = crate::validation::parse_oid(&primary.fork_oid)
+        let recorded_fork = crate::validation::parse_repository_oid(repository, &primary.fork_oid)
             .map_err(|err| git_err(OPERATION, err))?;
         let parent_tip = match original_tips.get(&parent_branch) {
             Some(tip) => *tip,
@@ -254,7 +254,7 @@ pub(super) fn restack_lines(
         let secondary_parent = match secondary_edges.first() {
             Some(edge) => Some(SecondaryParent::StackNode {
                 parent_branch: edge.parent_branch.clone(),
-                fork: crate::validation::parse_oid(&edge.fork_oid)
+                fork: crate::validation::parse_repository_oid(repository, &edge.fork_oid)
                     .map_err(|err| git_err(OPERATION, err))?,
             }),
             None => detect_external_secondary(

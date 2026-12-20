@@ -1870,8 +1870,9 @@ fn settled_tip(
 ) -> Result<Option<Oid>, Error> {
     let live = branch_tip(repository, branch_name)?;
     for step in steps.iter().rev().filter(|step| step.branch_name == branch_name) {
-        let new_tip = crate::validation::parse_oid(ref_update(step)?.new_oid)
-            .map_err(|err| git_err(OPERATION, err))?;
+        let new_tip =
+            crate::validation::parse_repository_oid(repository, ref_update(step)?.new_oid)
+                .map_err(|err| git_err(OPERATION, err))?;
         match step.state {
             StackStepState::Applied | StackStepState::Skipped => return Ok(Some(new_tip)),
             StackStepState::Pending if live == new_tip => return Ok(Some(new_tip)),

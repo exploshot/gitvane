@@ -935,11 +935,14 @@ fn fetch_remote_inner(
         remote.prune(Some(observer)).map_err(|err| session.error(OP_FETCH, err))?;
     }
     let mut recorded = updates.take();
+    let zero = crate::validation::repository_zero_oid(&repo)
+        .map_err(|error| git_err(OP_FETCH, error))?
+        .to_string();
     for (name, oid) in followed_tags {
         repo.reference(&name, oid, false, OP_FETCH).map_err(|error| git_err(OP_FETCH, error))?;
         recorded.push(RefUpdate {
             ref_name: name,
-            old_oid: Oid::ZERO_SHA1.to_string(),
+            old_oid: zero.clone(),
             new_oid: oid.to_string(),
         });
     }
@@ -1665,7 +1668,7 @@ fn resolve_push_source(
         }
     }
     if allow_non_branch_source && crate::validation::is_full_oid_hex(source) {
-        let oid = crate::validation::parse_oid(source)
+        let oid = crate::validation::parse_repository_oid(repo, source)
             .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?;
         let commit = repo
             .find_object(oid, None)

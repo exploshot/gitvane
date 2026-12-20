@@ -111,7 +111,7 @@ pub fn preserved_tip_history(
         .iter()
         .find(|tip| tip.name() == "HEAD")
         .map(|tip| {
-            crate::validation::parse_oid(tip.target_oid())
+            crate::validation::parse_repository_oid(&repository, tip.target_oid())
                 .map_err(|error| git_err(OPERATION, error))
         })
         .transpose()?;
@@ -462,14 +462,14 @@ where
     let shallow = snapshot
         .selected
         .shallow_boundaries()
-        .map(crate::validation::parse_oid)
+        .map(|oid| crate::validation::parse_repository_oid(&repository, oid))
         .collect::<Result<HashSet<_>, _>>()
         .map_err(|error| git_err(OPERATION, error))?;
     let mut pending = snapshot
         .selected
         .tips()
         .iter()
-        .map(|tip| crate::validation::parse_oid(tip.target_oid()))
+        .map(|tip| crate::validation::parse_repository_oid(&repository, tip.target_oid()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(OPERATION, error))?;
     tracing::event!(
@@ -555,15 +555,15 @@ where
     let mut popped = HashSet::with_capacity(prefix.len());
     for node in &prefix {
         checkpoint()?;
-        let oid =
-            crate::validation::parse_oid(&node.sha).map_err(|error| git_err(OPERATION, error))?;
+        let oid = crate::validation::parse_repository_oid(&repository, &node.sha)
+            .map_err(|error| git_err(OPERATION, error))?;
         if metadata.get(&oid).ok_or_else(|| invalid(INVALID_ORDER))?.children != 0 {
             return Err(invalid(INVALID_ORDER));
         }
         popped.insert(oid);
         for parent in &node.parents {
-            let parent =
-                crate::validation::parse_oid(parent).map_err(|error| git_err(OPERATION, error))?;
+            let parent = crate::validation::parse_repository_oid(&repository, parent)
+                .map_err(|error| git_err(OPERATION, error))?;
             let entry = metadata.get_mut(&parent).ok_or_else(|| invalid(INVALID_ORDER))?;
             entry.children = entry.children.checked_sub(1).ok_or_else(|| invalid(INVALID_ORDER))?;
         }
@@ -625,8 +625,8 @@ where
             checkpoint()?;
         }
         for parent in &node.parents {
-            let parent =
-                crate::validation::parse_oid(parent).map_err(|error| git_err(OPERATION, error))?;
+            let parent = crate::validation::parse_repository_oid(&repository, parent)
+                .map_err(|error| git_err(OPERATION, error))?;
             if let Some(entry) = metadata.get_mut(&parent) {
                 entry.children =
                     entry.children.checked_sub(1).ok_or_else(|| invalid(INVALID_ORDER))?;
@@ -666,8 +666,8 @@ where
 {
     let mut cached = HashMap::with_capacity(cached_nodes.len());
     for node in cached_nodes {
-        let oid =
-            crate::validation::parse_oid(&node.sha).map_err(|error| git_err(OPERATION, error))?;
+        let oid = crate::validation::parse_repository_oid(repository, &node.sha)
+            .map_err(|error| git_err(OPERATION, error))?;
         if oid.to_string() != node.sha || cached.insert(oid, node).is_some() {
             return Err(invalid("cached history has duplicate or invalid commit identity"));
         }
@@ -704,8 +704,8 @@ where
             .or_insert(Metadata { timestamp: None, children: 0, expected_parents: None })
             .timestamp = Some(timestamp);
         for parent in &node.parents {
-            let parent =
-                crate::validation::parse_oid(parent).map_err(|error| git_err(OPERATION, error))?;
+            let parent = crate::validation::parse_repository_oid(repository, parent)
+                .map_err(|error| git_err(OPERATION, error))?;
             if shallow.contains(&oid) {
                 boundary_parents.push(parent);
                 continue;
@@ -742,7 +742,7 @@ pub fn capture_first_window_preview(
     let tips = snapshot
         .tips()
         .iter()
-        .map(|tip| crate::validation::parse_oid(tip.target_oid()))
+        .map(|tip| crate::validation::parse_repository_oid(&repository, tip.target_oid()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(PREVIEW_OPERATION, error))?;
     let shallow = snapshot.shallow_boundaries().next().is_some();

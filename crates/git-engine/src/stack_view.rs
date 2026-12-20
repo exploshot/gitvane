@@ -78,7 +78,7 @@ pub fn read_stack_branch_summaries(
                 row.unavailable = Some(StackBranchUnavailable::MissingParent);
                 return Ok(row);
             };
-            let stored_tip = crate::validation::parse_oid(&node.tip_oid)
+            let stored_tip = crate::validation::parse_repository_oid(&repository, &node.tip_oid)
                 .map_err(|error| git_err(OPERATION, error))?;
             if tip != stored_tip {
                 match repository.find_commit(stored_tip) {

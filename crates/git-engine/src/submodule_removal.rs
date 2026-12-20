@@ -210,7 +210,7 @@ fn linked_worktree_heads(repo: &Repository) -> Result<Vec<Oid>, Error> {
         let content = content.trim();
         if !content.starts_with(SYMBOLIC_HEAD_PREFIX) {
             heads.push(
-                crate::validation::parse_oid(content)
+                crate::validation::parse_repository_oid(repo, content)
                     .map_err(|error| git_err(REMOVE_OPERATION, error))?,
             );
         }

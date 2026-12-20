@@ -27,7 +27,7 @@ use crate::{
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
-    validation::{parse_oid, repository_oid_hex_len},
+    validation::{parse_oid, parse_repository_oid, repository_oid_hex_len},
 };
 
 const OPERATION: &str = "history_purge";
@@ -665,8 +665,10 @@ fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<Hash
     let mut old_blobs = HashSet::new();
     let mut new_blobs = HashSet::new();
     for change in &manifest.refs {
-        let old = parse_oid(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
-        let new = parse_oid(&change.new_oid).map_err(|error| git_err(OPERATION, error))?;
+        let old = parse_repository_oid(repo, &change.old_oid)
+            .map_err(|error| git_err(OPERATION, error))?;
+        let new = parse_repository_oid(repo, &change.new_oid)
+            .map_err(|error| git_err(OPERATION, error))?;
         collect_history_blobs(repo, old, &mut old_blobs)?;
         collect_history_blobs(repo, new, &mut new_blobs)?;
     }
@@ -677,7 +679,8 @@ fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<Hash
     let mut trees = HashSet::new();
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     for change in &manifest.refs {
-        let old = parse_oid(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
+        let old = parse_repository_oid(repo, &change.old_oid)
+            .map_err(|error| git_err(OPERATION, error))?;
         if let Some(commit) = commit_target(repo, old)? {
             walk.push(commit).map_err(|error| git_err(OPERATION, error))?;
         }
@@ -828,7 +831,7 @@ fn reflogs_requiring_expiry(
             let mut affected = manifest.refs.iter().any(|change| change.ref_name == name);
             for entry in reflog.iter() {
                 for oid in [entry.id_old(), entry.id_new()] {
-                    if oid != Oid::ZERO_SHA1
+                    if !oid.is_zero()
                         && history_contains_purge(
                             repo,
                             oid,
@@ -1264,7 +1267,8 @@ impl Rewrite<'_> {
             if key.len() == oid_hex_len && key.iter().all(u8::is_ascii_hexdigit) {
                 let old_key =
                     std::str::from_utf8(&key).map_err(|error| refused(error.to_string()))?;
-                let old_oid = parse_oid(old_key).map_err(|error| git_err(OPERATION, error))?;
+                let old_oid = parse_repository_oid(self.repo, old_key)
+                    .map_err(|error| git_err(OPERATION, error))?;
                 if let Some(mapped) = self.commits.get(&old_oid) {
                     changed |= *mapped != Some(old_oid);
                     let Some(new_oid) = mapped else {

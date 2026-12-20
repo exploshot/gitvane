@@ -1115,8 +1115,8 @@ fn published_commit(repo: &Repository, oid: Oid) -> Result<bool> {
         if parts.len() != PAIR_REF_SEGMENTS {
             return Err(refused(Rejection::CorruptRepository));
         }
-        let base = crate::validation::parse_oid(parts[0]).map_err(corrupt)?;
-        let head = crate::validation::parse_oid(parts[1]).map_err(corrupt)?;
+        let base = crate::validation::parse_repository_oid(repo, parts[0]).map_err(corrupt)?;
+        let head = crate::validation::parse_repository_oid(repo, parts[1]).map_err(corrupt)?;
         let base_name = format!("{PAIR_REF_PREFIX}{base}/{head}/base");
         let head_name = format!("{PAIR_REF_PREFIX}{base}/{head}/head");
         let pair = [(base_name, base), (head_name, head)];

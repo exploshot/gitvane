@@ -179,7 +179,7 @@ pub fn pull_subtree_with_remote(
     let previous_split = previous
         .split_commit
         .ok_or_else(|| refused(PULL_OPERATION, prefix, SubtreeMutationRefusal::NoPriorSubtree))?;
-    let previous_split_oid = crate::validation::parse_oid(&previous_split)
+    let previous_split_oid = crate::validation::parse_repository_oid(&repo, &previous_split)
         .map_err(|err| git_err(PULL_OPERATION, err))?;
 
     let url = validated_remote_url(PULL_OPERATION, prefix, &repo, remote_url, configured_remote)?;
@@ -595,7 +595,8 @@ fn foreign_upstream_history(
             continue;
         };
         let owner: Rc<str> = Rc::from(trailers.prefix);
-        let split = crate::validation::parse_oid(&split).map_err(|err| git_err(operation, err))?;
+        let split = crate::validation::parse_repository_oid(repo, &split)
+            .map_err(|err| git_err(operation, err))?;
         match repo.find_commit(split) {
             Ok(_) => tips.push((owner, split)),
             Err(err) if err.code() == ErrorCode::NotFound => skipped.missing_split_tips += 1,
@@ -1289,7 +1290,7 @@ fn previous_subtree_entry(
     match listing.entries.into_iter().find(|entry| entry.prefix == prefix) {
         Some(entry) if listing.malformed_count == 0 => Ok(entry),
         Some(entry) => {
-            let selected = crate::validation::parse_oid(&entry.last_sync_commit)
+            let selected = crate::validation::parse_repository_oid(repo, &entry.last_sync_commit)
                 .map_err(|err| git_err(operation, err))?;
             let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
             walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(operation, err))?;

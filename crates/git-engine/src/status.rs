@@ -8,7 +8,7 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sha1::{Digest, Sha1};
 
@@ -25,7 +25,6 @@ pub(crate) const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=fal
 const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames"];
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
 pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
-const STATUS_STAT_REFRESH_THRESHOLD: Duration = Duration::from_millis(100);
 const MAX_STATUS_CLI_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_STATUS_CLI_ERROR_BYTES: usize = 64 * 1024;
 const STATUS_RECORD_SEPARATOR: u8 = 0;
@@ -251,7 +250,7 @@ fn hash_workdir_file(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StatusRefresh {
     LockFree,
-    WhenSlow,
+    WhenStale,
     Forced,
 }
 
@@ -267,7 +266,7 @@ pub fn get_repository_status_with_checkpoint(
 }
 
 pub fn get_refreshing_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, StatusRefresh::WhenSlow, &|| Ok(()))
+    repository_status(repo_path, StatusRefresh::WhenStale, &|| Ok(()))
 }
 
 fn repository_status(
@@ -528,6 +527,13 @@ fn marker_writable(repo: &Repository) -> Result<bool, Error> {
     }
 }
 
+fn index_refresh_due(repo: &Repository) -> Result<bool, Error> {
+    match index_identity(repo)? {
+        Some(current) => Ok(index_changed_since_refresh(repo, &current)? && marker_writable(repo)?),
+        None => Ok(false),
+    }
+}
+
 fn record_refreshed_index(repo: &Repository) -> Result<(), Error> {
     let Some(current) = index_identity(repo)? else {
         return Ok(());
@@ -542,7 +548,11 @@ fn cli_status_entries(
     refresh: StatusRefresh,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
-    let started = Instant::now();
+    let refresh = match refresh {
+        StatusRefresh::WhenStale if index_refresh_due(repo)? => StatusRefresh::Forced,
+        StatusRefresh::WhenStale => StatusRefresh::LockFree,
+        other => other,
+    };
     let mut command = Command::new(GIT_PROGRAM);
     select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
     if refresh != StatusRefresh::Forced {
@@ -566,16 +576,8 @@ fn cli_status_entries(
             detail: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
     }
-    if refresh == StatusRefresh::WhenSlow
-        && started.elapsed() > STATUS_STAT_REFRESH_THRESHOLD
-        && let Some(current) = index_identity(repo)?
-        && index_changed_since_refresh(repo, &current)?
-        && marker_writable(repo)?
-    {
-        let refreshed =
-            cli_status_entries(repo, untracked_mode, StatusRefresh::Forced, checkpoint)?;
+    if refresh == StatusRefresh::Forced {
         record_refreshed_index(repo)?;
-        return Ok(refreshed);
     }
     let mut records = output.stdout.split(|byte| *byte == STATUS_RECORD_SEPARATOR);
     let mut entries = Vec::new();

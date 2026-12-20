@@ -305,6 +305,7 @@ fn bulk_worktree_states_propagates_linked_metadata_race_without_row_error() {
                 std::os::unix::fs::symlink(&parked, &linked).expect("alias linked checkout");
                 Ok(())
             },
+            &crate::get_repository_status_with_checkpoint,
             &|| Ok(()),
         );
         assert!(matches!(raced, Err(Error::RepositoryMetadataChanged { .. })));
@@ -314,6 +315,7 @@ fn bulk_worktree_states_propagates_linked_metadata_race_without_row_error() {
             checkout.to_str().expect("checkout path"),
             &paths,
             |_| Ok(()),
+            &crate::get_repository_status_with_checkpoint,
             &|| Ok(()),
         )?;
         assert_eq!(restored.len(), registered_population);

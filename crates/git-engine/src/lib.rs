@@ -400,8 +400,9 @@ pub use working_file::{
 pub use worktrees::prune_worktrees_with_root_remove;
 pub use worktrees::{
     BranchStart, MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathReason, StagedPathStatus,
-    WorktreeBranch, WorktreePlacement, WorktreePruneResult, add_detached_worktree, add_worktree,
-    add_worktree_at_revision, add_worktree_at_revision_with_placement, add_worktree_from_start,
+    WorktreeBranch, WorktreePlacement, WorktreePruneResult, WorktreeStatusReader,
+    add_detached_worktree, add_worktree, add_worktree_at_revision,
+    add_worktree_at_revision_with_placement, add_worktree_from_start,
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,
     current_worktree_path, get_worktree_state, get_worktree_states_with_hook, list_worktrees,
     preview_worktree_removal_with_branch, prune_worktrees, prune_worktrees_with, remove_worktree,

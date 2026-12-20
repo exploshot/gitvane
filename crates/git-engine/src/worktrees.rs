@@ -19,7 +19,7 @@ use rustix::{fs::Access, io::Errno};
 use shared_errors::{Error, NestedReason, StagedDeletionCause, WorktreePathState};
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
-    OperationConsequence, WorkingTreeStatus, Worktree, WorktreeLockRequest,
+    OperationConsequence, RepositoryStatus, WorkingTreeStatus, Worktree, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead, WorktreeUnavailableReason,
 };
 
@@ -43,7 +43,7 @@ use crate::{
         MODULES_DIRECTORY, NESTED_REPOSITORY_BLOCKER, admin_modules_present,
         refuse_staged_admin_modules,
     },
-    status::{get_repository_status, get_repository_status_with_checkpoint},
+    status::get_repository_status,
     submodule_removal::{
         NestedBlock, SubmoduleCheckout, classify_submodule, refuse_staged_modules_unless_verified,
         unaccounted_modules,
@@ -147,6 +147,7 @@ const READ_TREE: &str = "read-tree";
 const HEAD_REVISION: &str = "HEAD";
 const CHECKOUT_ALL: &str = "--all";
 const CHECKOUT_FORCE: &str = "--force";
+const CHECKOUT_UPDATE_INDEX: &str = "--index";
 const POST_CHECKOUT_HOOK: &str = "post-checkout";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const GIT_DIR_ENV: &str = "GIT_DIR";
@@ -985,7 +986,7 @@ fn checkout_worktree_with_git(
     run_worktree_git_command(
         path,
         git_dir,
-        &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE],
+        &[CHECKOUT_INDEX, CHECKOUT_ALL, CHECKOUT_FORCE, CHECKOUT_UPDATE_INDEX],
         environment,
     )
 }
@@ -4357,10 +4358,14 @@ fn staging_repository_identity_matches(path: &Path, common: &Path) -> Result<boo
     Ok(bytes == expected)
 }
 
+pub type WorktreeStatusReader =
+    dyn Fn(&str, &dyn Fn() -> Result<(), Error>) -> Result<RepositoryStatus, Error> + Sync;
+
 pub fn get_worktree_states_with_hook(
     repo_path: &str,
     paths: &[String],
     before_status: impl Fn(&Path) -> Result<(), Error>,
+    read_status: &WorktreeStatusReader,
     checkpoint: &(dyn Fn() -> Result<(), Error> + Sync),
 ) -> Result<Vec<WorktreeStateRead>, Error> {
     validate_worktree_state_paths(paths)?;
@@ -4402,7 +4407,13 @@ pub fn get_worktree_states_with_hook(
                     let binding = binding.clone();
                     scope.spawn(move || {
                         crate::repository::enter_repository_binding(binding);
-                        let read = read_worktree_state(records, current, resolved, checkpoint);
+                        let read = read_worktree_state(
+                            records,
+                            current,
+                            resolved,
+                            read_status,
+                            checkpoint,
+                        );
                         (read, crate::repository::take_read_open_time())
                     })
                 })
@@ -4469,6 +4480,7 @@ fn read_worktree_state(
     records: &HashMap<String, Worktree>,
     current: Option<&str>,
     resolved: &String,
+    read_status: &WorktreeStatusReader,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<WorktreeStateRead, Error> {
     let result = match records.get(resolved) {
@@ -4481,7 +4493,7 @@ fn read_worktree_state(
                         Err(Error::RepositoryPathUnavailable { path: PathBuf::from(&resolved) })
                     } else {
                         with_admitted_worktree(Path::new(&resolved), STATE_OPERATION, || {
-                            get_repository_status_with_checkpoint(resolved, checkpoint)
+                            read_status(resolved, checkpoint)
                         })
                     }
                 })

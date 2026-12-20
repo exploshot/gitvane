@@ -1747,6 +1747,13 @@ fn dispatch_read(
                     rows_started.set(rows_read.saturating_add(1));
                     progress(rows_read, Some(total))
                 },
+                &|worktree, checkpoint| {
+                    crate::status_cache::read_status(
+                        worktree,
+                        crate::status_cache::StatusLookup::Use,
+                        || git_engine::get_repository_status_with_checkpoint(worktree, checkpoint),
+                    )
+                },
                 checkpoint,
             )?;
             progress(total, Some(total))?;

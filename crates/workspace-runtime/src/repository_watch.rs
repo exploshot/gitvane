@@ -545,8 +545,13 @@ impl RepositoryWatchService {
         let callback_new_directories = Arc::clone(&new_directories);
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-                if crate::status_cache::event_invalidates(&result)
-                    && let Err(error) = crate::status_cache::invalidate(&callback_roots)
+                let relevant = match &result {
+                    Ok(event) if crate::status_cache::is_read_only_access(&event.kind) => Ok(false),
+                    Ok(event) => relevance.affects_repository(&event.paths),
+                    Err(_) => Ok(true),
+                };
+                if let Err(error) =
+                    crate::status_cache::invalidate_event(&callback_roots, &result, &relevant)
                 {
                     record_callback_error(&callback_error, &error.to_string());
                     callback_stop.store(true, Ordering::Release);
@@ -594,7 +599,7 @@ impl RepositoryWatchService {
                             return;
                         }
                         if !callback_topology.load(Ordering::Acquire) {
-                            match relevance.affects_repository(&event.paths) {
+                            match relevant {
                                 Ok(true) => {}
                                 Ok(false) => return,
                                 Err(error) => {

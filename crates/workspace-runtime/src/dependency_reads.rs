@@ -902,7 +902,7 @@ impl OriginSteps {
         };
         let mut paths = origin_documents(manifest);
         paths.sort_by_key(lockfile);
-        let manifests = paths.iter().filter(|path| !lockfile(*path)).count();
+        let manifests = paths.iter().filter(|path| !lockfile(path)).count();
         Self { ecosystem, paths, manifests, steps: Mutex::default(), sightings: Mutex::default() }
     }
 

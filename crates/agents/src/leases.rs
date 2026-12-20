@@ -790,12 +790,13 @@ impl Reservation {
         retained.extend(lock);
         Ok(())
     }
-    fn release(&self) -> LeaseResult<()> {
+    fn release(&self, cleanup_lock: Option<DirectoryLock>) -> LeaseResult<()> {
         let mut admitted = self.core.admitted.lock().map_err(|_| LeaseError::StateUnavailable)?;
         self.core.transact(&self.ledger, |ledger| {
             ledger.leases.retain(|lease| !self.is_current(lease));
             Ok(())
         })?;
+        drop(cleanup_lock);
         *admitted = admitted.checked_sub(1).ok_or(LeaseError::StateUnavailable)?;
         Ok(())
     }
@@ -808,8 +809,7 @@ impl Drop for Reservation {
             let lock = self.cleanup_lock.take();
             self.retain(lock)
         } else {
-            drop(self.cleanup_lock.take());
-            self.release()
+            self.release(self.cleanup_lock.take())
         };
         if let Err(error) = outcome {
             eprintln!("gitvane-agent-lease cleanup: {error}");

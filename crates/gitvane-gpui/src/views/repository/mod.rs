@@ -10,7 +10,7 @@ use shared_types::repository_insights::GraphHeatMetric;
 use git_engine::StagePathspecWarning;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity,
+    AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Empty, Entity,
     EventEmitter, FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
     Stateful, StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
@@ -5741,7 +5741,7 @@ impl RepositoryView {
     fn issues_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.load_more_issues_when_scrolled(cx);
         let RepositoryState::Ready(data) = &self.state else {
-            return None;
+            return Some(Empty.into_any_element());
         };
         let panel = self.issues_panel(&data.branches, cx).flex_1().min_h_0();
         Some(Self::fixed_subview_body(self.subview, panel).into_any_element())
@@ -5754,7 +5754,7 @@ impl RepositoryView {
     ) -> Option<AnyElement> {
         self.load_more_pull_requests_when_scrolled(cx);
         let RepositoryState::Ready(data) = &self.state else {
-            return None;
+            return Some(Empty.into_any_element());
         };
         let width = f32::from(window.viewport_size().width) - self.sidebar.rendered_width();
         Some(self.pull_requests_surface(&data.branches, width, cx).into_any_element())
@@ -5941,7 +5941,6 @@ impl Render for RepositoryView {
             if !self.graph.is_empty() {
                 self.open_probe.rows_rendered();
             }
-            self.page_history(cx);
             if !self.graph.in_flight() && self.revealing.is_none() {
                 self.sync_history_job(cx);
             }

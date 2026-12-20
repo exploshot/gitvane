@@ -993,7 +993,7 @@ pub struct FetchedReleases {
 #[derive(Debug, Clone)]
 pub enum ReleaseFetch {
     Offline,
-    Fetched(FetchedReleases),
+    Fetched(Box<FetchedReleases>),
 }
 
 impl FetchedReleases {
@@ -1182,5 +1182,5 @@ where
             release_days,
         });
     }
-    Ok(ReleaseFetch::Fetched(fetch))
+    Ok(ReleaseFetch::Fetched(Box::new(fetch)))
 }

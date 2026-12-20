@@ -5,7 +5,7 @@ use dependency_insights::inventory::inventory_with_direct;
 use dependency_insights::locate::{lockfile_location, span_location};
 use dependency_insights::revision::analyze;
 use dependency_insights::tree::{Documents, dependency_paths, dependency_tree};
-use dependency_insights::usage::UsageMatcher;
+use dependency_insights::usage::{UsageIndex, UsageMatcher};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_actions::UsageKind;
 use shared_types::{
@@ -125,20 +125,23 @@ fn rust_usage_classifies_imports_paths_and_reexports() {
         ("src/lib.rs", "let value = serde::to_string();", UsageKind::Path),
     ];
     for (path, line, kind) in samples {
-        let (_, found, text) = matcher.classify(path, line).expect(line);
+        let (_, found, text) = matcher.classify(line).expect(line);
         assert_eq!(found, kind);
         assert_eq!(text, line);
     }
-    assert!(matcher.classify("target/debug/x.rs", "use serde::Serialize;").is_none());
-    assert!(matcher.classify("README.md", "use serde::Serialize;").is_none());
-    assert!(matcher.classify("src/lib.rs", "let value = preserde::run();").is_none());
-    let (_, kind, _) =
-        matcher.classify("src/lib.rs", "pub(crate) use serde::Serialize;").expect("path");
+    let mut index = UsageIndex::new([&identity], samples.len());
+    for path in ["target/debug/x.rs", "README.md", "src/lib.rs"] {
+        index.visit(path, b"use serde::Serialize;");
+    }
+    let (hits, _) = index.usages(&identity).expect("slot");
+    assert_eq!(hits.iter().map(|hit| hit.path.as_str()).collect::<Vec<_>>(), ["src/lib.rs"]);
+    assert!(matcher.classify("let value = preserde::run();").is_none());
+    let (_, kind, _) = matcher.classify("pub(crate) use serde::Serialize;").expect("path");
     assert_eq!(kind, UsageKind::Path);
     let users = DependencyIdentity { name: "users".to_owned(), ..identity.clone() };
     let (_, kind, _) = UsageMatcher::new(&users)
         .expect("users")
-        .classify("src/lib.rs", "let a = users::id();")
+        .classify("let a = users::id();")
         .expect("users path");
     assert_eq!(kind, UsageKind::Path);
 }
@@ -151,12 +154,13 @@ fn npm_usage_classifies_require_and_import() {
         ..serde_row(MANIFEST).identity
     };
     let matcher = UsageMatcher::new(&identity).expect("matcher");
-    let (_, kind, _) = matcher.classify("src/a.ts", "import x from 'left-pad';").expect("import");
+    let (_, kind, _) = matcher.classify("import x from 'left-pad';").expect("import");
     assert_eq!(kind, UsageKind::Import);
-    let (_, kind, _) =
-        matcher.classify("src/a.js", "const x = require('left-pad/lib');").expect("require");
+    let (_, kind, _) = matcher.classify("const x = require('left-pad/lib');").expect("require");
     assert_eq!(kind, UsageKind::Require);
-    assert!(matcher.classify("node_modules/a.js", "require('left-pad')").is_none());
+    let mut index = UsageIndex::new([&identity], 1);
+    index.visit("node_modules/a.js", b"require('left-pad')");
+    assert!(index.usages(&identity).expect("slot").0.is_empty());
 }
 
 #[test]

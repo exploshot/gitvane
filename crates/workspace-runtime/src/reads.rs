@@ -705,9 +705,7 @@ impl ReadOperation {
             | Self::RepositoryActivity { .. }
             | Self::GraphDateMap { .. }
             | Self::GraphDateSelection { .. }
-            | Self::GraphHeatRange { .. }
-            | Self::DependencyPaths { .. }
-            | Self::DependencyLocations { .. } => GitOperationKind::IndexedRead,
+            | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
             Self::FirstWindowPreview { .. } => GitOperationKind::Read,
             Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
                 GitOperationKind::Read
@@ -744,6 +742,8 @@ impl ReadOperation {
             | Self::DependencyInventory { .. }
             | Self::DependencyOrigin { .. }
             | Self::DependencyTree { .. }
+            | Self::DependencyPaths { .. }
+            | Self::DependencyLocations { .. }
             | Self::DependencyUsages { .. }
             | Self::DependencyBumpPlan { .. } => GitOperationKind::HeavyRead,
             Self::StashShowConfig { .. } => GitOperationKind::Read,

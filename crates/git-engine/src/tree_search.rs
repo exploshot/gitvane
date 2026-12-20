@@ -107,10 +107,6 @@ fn search_lines(
     pattern: &regex::bytes::Regex,
     report: &mut GrepReport,
 ) {
-    if content.iter().take(BINARY_PROBE_BYTES).any(|byte| *byte == 0) {
-        report.skipped_files += 1;
-        return;
-    }
     for (index, raw) in content.split_inclusive(|byte| *byte == b'\n').enumerate() {
         let line = &raw[..raw.len() - usize::from(raw.ends_with(b"\n"))];
         if !pattern.is_match(line) {
@@ -198,7 +194,9 @@ pub fn scan_tree(
         match content {
             Some(bytes) => {
                 scanned += bytes.len();
-                if !visit(&path, &bytes) {
+                if bytes.iter().take(BINARY_PROBE_BYTES).any(|byte| *byte == 0) {
+                    scan.skipped_files += 1;
+                } else if !visit(&path, &bytes) {
                     scan.truncated = true;
                     break;
                 }

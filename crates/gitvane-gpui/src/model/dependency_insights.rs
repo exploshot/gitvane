@@ -1313,8 +1313,7 @@ struct TabDetail {
     key: usize,
     identity: DependencyIdentity,
     generation: u64,
-    head: String,
-    base: Option<String>,
+    revisions: (u64, u64),
     detail: Option<DependencyDetail>,
 }
 
@@ -2215,13 +2214,14 @@ impl DependencyInsightsModel {
         let head = self.inventory.loaded_head.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;
+        let revisions = (state.loads.current(), state.compares.current());
         if state.selected.as_ref().is_none_or(|selected| selected.key != key) {
             state.form = None;
         }
         let detail = state
             .selected
             .take()
-            .filter(|selected| selected.head == head && selected.base == base)
+            .filter(|selected| selected.revisions == revisions)
             .and_then(|selected| selected.detail)
             .filter(|detail| detail.path == manifest);
         let detail_ready = detail.is_some();
@@ -2229,14 +2229,8 @@ impl DependencyInsightsModel {
         let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
         let explore_generation = state.explore.begin(identity.clone());
-        state.selected = Some(TabDetail {
-            key,
-            identity: identity.clone(),
-            generation,
-            head: head.clone(),
-            base: base.clone(),
-            detail,
-        });
+        state.selected =
+            Some(TabDetail { key, identity: identity.clone(), generation, revisions, detail });
         Some(DependencySelection {
             generation,
             origin_generation,

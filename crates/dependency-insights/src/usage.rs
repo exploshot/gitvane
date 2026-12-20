@@ -17,7 +17,6 @@ const PATTERN_INVALID: &str = "usage pattern does not compile";
 const SCOPE_MARKER: char = '@';
 const PATH_SEPARATOR: char = '/';
 const QUOTES: [char; 2] = ['\'', '"'];
-const BINARY_PROBE_BYTES: usize = 8000;
 
 pub struct UsageMatcher {
     ecosystem: Ecosystem,
@@ -52,21 +51,33 @@ impl UsageIndex {
     pub fn new<'a>(
         identities: impl IntoIterator<Item = &'a DependencyIdentity>,
         cap: usize,
-    ) -> Result<Self> {
+    ) -> Self {
         let mut index = Self { cap, ..Self::default() };
         for identity in identities {
-            let next = index.matchers.len();
-            let slots = index.slots.entry(identity.ecosystem).or_default();
             let token = usage_token(identity);
-            if slots.contains_key(&token) {
+            if index.slots.get(&identity.ecosystem).is_some_and(|slots| slots.contains_key(&token))
+            {
                 continue;
             }
-            slots.insert(token, next);
-            index.matchers.push(UsageMatcher::new(identity)?);
-            index.hits.push(Vec::new());
-            index.over_cap.push(false);
+            // see NGG-4255: a failing package takes the per-package fallback
+            let Ok(matcher) = UsageMatcher::new(identity) else { continue };
+            index.insert(identity.ecosystem, token, matcher);
         }
+        index
+    }
+
+    pub fn single(identity: &DependencyIdentity, cap: usize) -> Result<Self> {
+        let mut index = Self { cap, ..Self::default() };
+        index.insert(identity.ecosystem, usage_token(identity), UsageMatcher::new(identity)?);
         Ok(index)
+    }
+
+    fn insert(&mut self, ecosystem: Ecosystem, token: String, matcher: UsageMatcher) {
+        let next = self.matchers.len();
+        self.slots.entry(ecosystem).or_default().insert(token, next);
+        self.matchers.push(matcher);
+        self.hits.push(Vec::new());
+        self.over_cap.push(false);
     }
 
     pub fn visit(&mut self, path: &str, content: &[u8]) {
@@ -75,9 +86,6 @@ impl UsageIndex {
         else {
             return;
         };
-        if content.iter().take(BINARY_PROBE_BYTES).any(|byte| *byte == 0) {
-            return;
-        }
         let text = String::from_utf8_lossy(content);
         for (number, line) in text.split('\n').enumerate() {
             let mut candidates: Vec<usize> = line_tokens(*ecosystem, line)
@@ -86,7 +94,7 @@ impl UsageIndex {
             candidates.sort_unstable();
             candidates.dedup();
             for slot in candidates {
-                let Some((column, kind, text)) = self.matchers[slot].classify(path, line) else {
+                let Some((column, kind, text)) = self.matchers[slot].classify(line) else {
                     continue;
                 };
                 if self.stored >= self.cap {
@@ -182,10 +190,7 @@ impl UsageMatcher {
         }
     }
 
-    pub fn classify(&self, path: &str, line_text: &str) -> Option<(u32, UsageKind, String)> {
-        if !wanted_path(self.ecosystem, path) {
-            return None;
-        }
+    pub fn classify(&self, line_text: &str) -> Option<(u32, UsageKind, String)> {
         let found = self.compiled.find(line_text)?;
         let column = u32::try_from(found.start()).ok()?.checked_add(1)?;
         let trimmed = line_text.trim_start();

@@ -105,16 +105,12 @@ impl DependencyIndex {
         })
     }
 
-    fn current(
+    fn full(
         &self,
         path: &str,
         entry: &RevisionIndex,
         cache: Option<&Engine>,
     ) -> Result<Arc<DependencyInventoryRead>> {
-        let latest = locked(&entry.reads)?.front().map(|(_, read)| Arc::clone(read));
-        if let Some(read) = latest {
-            return Ok(read);
-        }
         self.inventory(path, entry, &DEPENDENCY_ECOSYSTEMS, cache)
     }
 
@@ -219,7 +215,7 @@ pub fn read_tree(
 ) -> Result<DependencyTreeView> {
     let entry = index.revision(path, revision.as_str())?;
     let tree = memo(&entry.trees, manifest.to_owned(), TREE_CAPACITY, || {
-        let read = index.current(path, &entry, cache)?;
+        let read = index.full(path, &entry, cache)?;
         let lockfiles = index.documents(
             path,
             &entry,
@@ -243,7 +239,7 @@ pub fn read_paths(
     index: &DependencyIndex,
 ) -> Result<Vec<DependencyPath>> {
     let entry = index.revision(path, revision.as_str())?;
-    let read = index.current(path, &entry, cache)?;
+    let read = index.full(path, &entry, cache)?;
     dependency_insights::tree::dependency_paths(&read.inventory, identity)
 }
 
@@ -255,7 +251,7 @@ pub fn read_locations(
     index: &DependencyIndex,
 ) -> Result<DependencyLocations> {
     let entry = index.revision(path, revision.as_str())?;
-    let read = index.current(path, &entry, cache)?;
+    let read = index.full(path, &entry, cache)?;
     let direct = read.direct.iter().find(|row| same_declaration(&row.identity, identity));
     let (lockfile, name, version, manifest, resolved_span) = match direct {
         Some(row) => {
@@ -307,15 +303,13 @@ pub fn read_locations(
     Ok(DependencyLocations { manifest, lockfile: located })
 }
 
-fn scan_usages<'a>(
+fn scan_usages(
     path: &str,
     revision: Option<&str>,
     pathspecs: &[String],
-    identities: impl IntoIterator<Item = &'a DependencyIdentity>,
-    cap: usize,
+    mut index: UsageIndex,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<UsageScan> {
-    let mut index = UsageIndex::new(identities, cap)?;
     let scan = git_engine::scan_tree(path, revision, pathspecs, checkpoint, &mut |file, bytes| {
         index.visit(file, bytes);
         true
@@ -344,17 +338,19 @@ pub fn read_usages(
         Some(revision) => {
             let entry = index.revision(path, revision)?;
             Some(memo(&entry.usages, (), USAGE_SCAN_CAPACITY, || {
-                let read = index.current(path, &entry, cache)?;
+                let read = index.full(path, &entry, cache)?;
                 index.computed();
                 scan_usages(
                     path,
                     Some(entry.oid.as_str()),
                     &[],
-                    read.direct
-                        .iter()
-                        .map(|row| &row.identity)
-                        .chain(read.inventory.nodes.iter().map(|node| &node.identity)),
-                    USAGE_HIT_CAPACITY,
+                    UsageIndex::new(
+                        read.direct
+                            .iter()
+                            .map(|row| &row.identity)
+                            .chain(read.inventory.nodes.iter().map(|node| &node.identity)),
+                        USAGE_HIT_CAPACITY,
+                    ),
                     checkpoint,
                 )
             })?)
@@ -362,13 +358,17 @@ pub fn read_usages(
         None => None,
     };
     let scan = match shared {
-        Some(scan) if scan.index.usages(&query.identity).is_some_and(|(_, over)| !over) => scan,
+        Some(scan)
+            if !scan.scan.truncated
+                && scan.index.usages(&query.identity).is_some_and(|(_, over)| !over) =>
+        {
+            scan
+        }
         _ => Arc::new(scan_usages(
             path,
             query.revision.as_deref(),
             &pathspecs,
-            [&query.identity],
-            git_engine::MAX_GREP_MATCHES,
+            UsageIndex::single(&query.identity, git_engine::MAX_GREP_MATCHES)?,
             checkpoint,
         )?),
     };
@@ -456,7 +456,7 @@ pub fn read_bump_plan(
     index: &DependencyIndex,
 ) -> Result<DependencyBumpPlan> {
     let entry = index.revision(path, revision.as_str())?;
-    let read = index.current(path, &entry, cache)?;
+    let read = index.full(path, &entry, cache)?;
     let Some(row) = read.direct.iter().find(|row| same_declaration(&row.identity, identity)) else {
         let transitive = read.inventory.nodes.iter().find(|node| {
             node.manifest == identity.manifest_path

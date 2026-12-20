@@ -5822,7 +5822,7 @@ impl RepositoryView {
             return Some(Empty.into_any_element());
         };
         let panel = self.issues_panel(&data.branches, cx).flex_1().min_h_0();
-        Some(Self::fixed_subview_body(self.subview, panel).into_any_element())
+        Some(Self::fixed_subview_body(self.subview, panel).size_full().into_any_element())
     }
 
     fn pull_requests_scope(
@@ -5844,7 +5844,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let panel = self.dependencies_panel(cx);
-        Some(Self::fixed_subview_body(self.subview, panel).into_any_element())
+        Some(Self::fixed_subview_body(self.subview, panel).size_full().into_any_element())
     }
 
     fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {

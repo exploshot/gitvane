@@ -7,10 +7,10 @@ use gitvane_gpui::element_ids::DEPENDENCIES_TURN_ON_LOOKUPS_ID;
 use gitvane_gpui::model::{DependencyInsightsModel, RepositorySubview, read_notices};
 use gpui::TestAppContext;
 use shared_types::{
-    AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES, DeclaredConstraint,
-    DependencyIdentity, DependencyInsight, DependencyInsightStatus, DependencyInventory,
-    DependencyInventoryRead, DependencyNotice, Ecosystem, PackageSource, ReleaseAvailability,
-    ResolutionState, ResolvedVersion, SourceSpan,
+    AdvisoryProvenance, AppSettings, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES,
+    DeclaredConstraint, DependencyIdentity, DependencyInsight, DependencyInsightStatus,
+    DependencyInventory, DependencyInventoryRead, DependencyNetworkMode, DependencyNotice,
+    Ecosystem, PackageSource, ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
 };
 use tokio::runtime::Runtime;
 
@@ -261,6 +261,14 @@ fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
         &[("Cargo.toml".to_owned(), "[package]\nname = \"a\"\n".to_owned())],
         "manifest",
     );
+    {
+        let seeding =
+            store::open_app_sql_store(&root.path().join(repository_mount::STATE_DIRECTORY))
+                .expect("store");
+        let mut settings = AppSettings::default();
+        settings.dependency_insights.network_mode = DependencyNetworkMode::Offline;
+        store::put_app_settings(&seeding, &settings).expect("offline settings");
+    }
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());

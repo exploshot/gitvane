@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(target_os = "linux")]
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -102,12 +104,13 @@ fn fork_with_inherited_fds() -> (libc::pid_t, OwnedFd) {
             libc::_exit(if ready_sent == 1 && finished == 1 && signal == b'1' { 0 } else { 1 });
         }
     }
+    let finish_write = unsafe { OwnedFd::from_raw_fd(finish[1]) };
     assert_eq!(unsafe { libc::close(ready[1]) }, 0);
     assert_eq!(unsafe { libc::close(finish[0]) }, 0);
     let mut signal = 0u8;
     assert_eq!(unsafe { libc::read(ready[0], (&mut signal as *mut u8).cast(), 1) }, 1);
     assert_eq!(unsafe { libc::close(ready[0]) }, 0);
-    (child, unsafe { OwnedFd::from_raw_fd(finish[1]) })
+    (child, finish_write)
 }
 #[cfg(target_os = "linux")]
 fn release_forked_fd_holder(child: libc::pid_t, finish: OwnedFd) {
@@ -633,9 +636,6 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
 #[cfg(target_os = "linux")]
 #[test]
 fn launcher_replaced_before_taking_the_install_lock_runs_the_current_release() {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStrExt;
-
     let root = tempfile::tempdir().unwrap();
     let releases = root.path().join(RELEASES_NAME);
     let release = releases.join("build");

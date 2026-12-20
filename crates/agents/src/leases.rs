@@ -808,6 +808,7 @@ impl Drop for Reservation {
             let lock = self.cleanup_lock.take();
             self.retain(lock)
         } else {
+            drop(self.cleanup_lock.take());
             self.release()
         };
         if let Err(error) = outcome {

@@ -14,6 +14,7 @@ const INVALID_INPUT: &str = "invalid or oversized dependency matching input";
 const INVALID_RANGE: &str = "unsupported or invalid advisory version range";
 const REVISION_CHANGED: &str = "advisory corpus changed during comparison";
 const MATCH_OPERATION: &str = "dependency matcher";
+const LICENCE_CONJUNCTION: &str = " AND ";
 
 pub fn bundle_provenance(rows: &[DependencyInsight]) -> Result<Vec<AdvisoryBundleProvenance>> {
     validate_population(rows)?;
@@ -151,7 +152,15 @@ pub fn match_insight(
             Err(error) => return Err(error),
         }
     }
-    output.findings = deduplicate_findings(&output.findings)?;
+    output.findings = match deduplicate_findings(&output.findings) {
+        Ok(findings) => findings,
+        Err(Error::DependencyInsights { .. }) => {
+            rejected
+                .extend(output.findings.iter().map(|finding| finding.identifier.primary.clone()));
+            Vec::new()
+        }
+        Err(error) => return Err(error),
+    };
     output.status = if output.findings.is_empty() {
         DependencyInsightStatus::Clear
     } else {
@@ -412,6 +421,7 @@ fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFind
         let first = members.first().ok_or_else(|| invalid(INVALID_INPUT))?;
         let mut merged = (**first).clone();
         merged.identifier = identifier;
+        let mut licences = BTreeSet::from([first.source_licence.clone()]);
         for member in members.into_iter().skip(1) {
             for range in &member.affected_ranges {
                 if !merged.affected_ranges.contains(range) {
@@ -436,10 +446,9 @@ fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFind
             if merged.severity != member.severity {
                 merged.severity = AdvisorySeverity::Unavailable;
             }
-            if merged.source_licence != member.source_licence {
-                return Err(invalid(INVALID_INPUT));
-            }
+            licences.insert(member.source_licence.clone());
         }
+        merged.source_licence = licences.into_iter().collect::<Vec<_>>().join(LICENCE_CONJUNCTION);
         merged.affected_versions.sort();
         merged.fixed_versions.sort();
         merged.links.sort();

@@ -47,6 +47,7 @@ const USAGE_HIT_CAPACITY: usize = 4 * git_engine::MAX_GREP_MATCHES;
 const DEPENDENCY_INDEX_POISONED: &str = "dependency index lock is poisoned";
 const PATH_SEPARATOR: char = '/';
 const USAGE_SLOT_MISSING: &str = "usage index has no slot for the package";
+const ORIGIN_TRACK_MISSING: &str = "origin walk has no track for the package";
 
 type Bounded<K, T> = Mutex<VecDeque<(K, Arc<T>)>>;
 
@@ -360,6 +361,7 @@ pub fn read_usages(
     let scan = match shared {
         Some(scan)
             if !scan.scan.truncated
+                && !scan.index.unmatchable(&query.identity)
                 && scan.index.usages(&query.identity).is_some_and(|(_, over)| !over) =>
         {
             scan
@@ -754,8 +756,24 @@ struct OriginWalk {
     window: FirstParentWindow,
     paths: Vec<String>,
     members: HashMap<DependencyIdentity, usize>,
-    steps: Vec<Option<Arc<Analysis>>>,
+    tracks: Vec<Track>,
+    outsider: Track,
+    cursor: usize,
+    last: Option<Analysis>,
     previous: Option<Documents>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Track {
+    kind: Option<Kind>,
+    introduced: Option<usize>,
+    settled: Option<Settled>,
+}
+
+#[derive(Clone, Copy)]
+enum Settled {
+    Bounded,
+    Unknown,
 }
 
 impl Presence {
@@ -804,20 +822,82 @@ fn sighting(found: Result<(Vec<DependencyIdentity>, bool)>) -> Result<Sighting> 
 }
 
 impl OriginWalk {
-    fn extend(&mut self, source: &RevisionBlobSource, ecosystem: Ecosystem) -> Result<bool> {
-        let sha = self.window.commits[self.steps.len()].sha.clone();
-        let (documents, truncated) = read_documents(&source.revision(&sha)?, self.paths.clone())?;
-        let unchanged = self.previous.as_ref() == Some(&documents);
-        let (step, computed) = if unchanged && let Some(last) = self.steps.last() {
-            (last.clone(), false)
-        } else if truncated {
-            (None, false)
-        } else {
-            (Some(Arc::new(self.analysis(&documents, &sha, ecosystem)?)), true)
+    fn open(&self) -> bool {
+        self.cursor < self.window.commits.len()
+            && (self.cursor == 0
+                || self.outsider.settled.is_none()
+                || self.tracks.iter().any(|track| track.settled.is_none()))
+    }
+
+    fn advance(
+        &mut self,
+        source: &RevisionBlobSource,
+        ecosystem: Ecosystem,
+        index: &DependencyIndex,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
+        while self.open() {
+            checkpoint()?;
+            let sha = self.window.commits[self.cursor].sha.clone();
+            let (documents, truncated) =
+                read_documents(&source.revision(&sha)?, self.paths.clone())?;
+            if self.previous.as_ref() != Some(&documents) {
+                self.last = if truncated {
+                    None
+                } else {
+                    index.computed();
+                    Some(self.analysis(&documents, &sha, ecosystem)?)
+                };
+            }
+            self.previous = Some(documents);
+            if self.cursor == 0 {
+                self.tracks = vec![Track::default(); self.members.len()];
+            }
+            let members =
+                self.tracks.iter_mut().enumerate().map(|(slot, track)| (Some(slot), track));
+            for (member, track) in members.chain([(None, &mut self.outsider)]) {
+                if track.settled.is_some() {
+                    continue;
+                }
+                match self.last.as_ref().and_then(|step| step.verdict(member, &mut track.kind)) {
+                    Some(true) => track.introduced = Some(self.cursor),
+                    Some(false) => track.settled = Some(Settled::Bounded),
+                    None => track.settled = Some(Settled::Unknown),
+                }
+            }
+            self.cursor += 1;
+        }
+        Ok(())
+    }
+
+    fn outcome(&self, identity: &DependencyIdentity) -> Result<DependencyOriginOutcome> {
+        let track = match self.members.get(identity) {
+            Some(member) => self
+                .tracks
+                .get(*member)
+                .ok_or_else(|| Error::Validation { reason: ORIGIN_TRACK_MISSING.to_owned() })?,
+            None => &self.outsider,
         };
-        self.previous = Some(documents);
-        self.steps.push(step);
-        Ok(computed)
+        let truncated = match track.settled {
+            Some(Settled::Unknown) => return Ok(DependencyOriginOutcome::Unknown),
+            Some(Settled::Bounded) => false,
+            None => self.window.truncated,
+        };
+        let Some(commit) = track.introduced.map(|position| &self.window.commits[position]) else {
+            return Ok(if truncated {
+                DependencyOriginOutcome::Unknown
+            } else {
+                DependencyOriginOutcome::Absent
+            });
+        };
+        Ok(DependencyOriginOutcome::Found(DependencyOrigin {
+            identity: identity.clone(),
+            commit_oid: commit.sha.clone(),
+            summary: commit.summary.clone(),
+            author_time: u64::try_from(commit.author_time)
+                .map_err(|_| Error::Validation { reason: ORIGIN_TIMESTAMP_INVALID.to_owned() })?,
+            truncated,
+        }))
     }
 
     fn analysis(
@@ -843,7 +923,7 @@ impl OriginWalk {
                     (identities, !omitted && notices.is_empty())
                 },
             ))?;
-        if self.steps.is_empty() {
+        if self.cursor == 0 {
             for (identities, _) in direct.iter().chain(transitive.iter()) {
                 for identity in identities {
                     let next = self.members.len();
@@ -876,44 +956,15 @@ fn origin_at(
                 window: git_engine::first_parent_window(path, &entry.oid, ORIGIN_WALK_COMMIT_CAP)?,
                 paths: origin_documents(manifest),
                 members: HashMap::new(),
-                steps: Vec::new(),
+                tracks: Vec::new(),
+                outsider: Track::default(),
+                cursor: 0,
+                last: None,
                 previous: None,
             }))
         },
     )?;
     let mut walk = locked(&*walk)?;
-    let source = RevisionBlobSource::open(path)?;
-    let mut introduced = None;
-    let mut window_truncated = walk.window.truncated;
-    let mut kind = None;
-    for position in 0..walk.window.commits.len() {
-        checkpoint()?;
-        if position == walk.steps.len() && walk.extend(&source, identity.ecosystem)? {
-            index.computed();
-        }
-        let member = walk.members.get(identity).copied();
-        match walk.steps[position].as_ref().and_then(|step| step.verdict(member, &mut kind)) {
-            Some(true) => introduced = Some(position),
-            Some(false) => {
-                window_truncated = false;
-                break;
-            }
-            None => return Ok(DependencyOriginOutcome::Unknown),
-        }
-    }
-    let Some(commit) = introduced.map(|position| &walk.window.commits[position]) else {
-        return Ok(if window_truncated {
-            DependencyOriginOutcome::Unknown
-        } else {
-            DependencyOriginOutcome::Absent
-        });
-    };
-    Ok(DependencyOriginOutcome::Found(DependencyOrigin {
-        identity: identity.clone(),
-        commit_oid: commit.sha.clone(),
-        summary: commit.summary.clone(),
-        author_time: u64::try_from(commit.author_time)
-            .map_err(|_| Error::Validation { reason: ORIGIN_TIMESTAMP_INVALID.to_owned() })?,
-        truncated: window_truncated,
-    }))
+    walk.advance(&RevisionBlobSource::open(path)?, identity.ecosystem, index, checkpoint)?;
+    walk.outcome(identity)
 }

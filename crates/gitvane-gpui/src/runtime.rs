@@ -23,10 +23,10 @@ use gitvane_core::dependency_config::{self, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
-    MatchedInventory, ReleaseFetch, RoutedRead, compare_inventories, configured_settings,
-    detail_from, diff_scope, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
-    online_selectors, require_online, require_readable, routed_read, scan_prepared,
-    working_tree_summary,
+    LoadedRows, MatchedInventory, ReleaseFetch, RoutedRead, compare_inventories,
+    configured_settings, detail_from, diff_scope, diff_summary, fetch_release_rows,
+    inventory_detail, matched_inventory, online_selectors, require_online, require_readable,
+    routed_read, scan_prepared, working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, PolicyChange, PolicyOutcome, read as read_policies};
 use gitvane_core::flow_start;
@@ -1072,6 +1072,7 @@ pub struct DependencyDetailRequest {
     pub base: Option<String>,
     pub manifest: String,
     pub scan: bool,
+    pub loaded: Option<LoadedRows>,
 }
 
 impl RepositoryRuntime {
@@ -3931,6 +3932,7 @@ impl RepositoryRuntime {
                     head: request.head,
                     base: request.base,
                     scan: request.scan,
+                    loaded: request.loaded,
                 },
             )
             .await

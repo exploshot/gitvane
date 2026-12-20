@@ -204,6 +204,7 @@ impl RepositoryView {
                 base: selection.base,
                 manifest: selection.manifest,
                 scan,
+                loaded: selection.loaded,
             });
             let label = if scan {
                 copy::JOB_SCANNING_DEPENDENCIES

@@ -1,9 +1,10 @@
 use shared_types::{
-    DEPENDENCY_ECOSYSTEMS, DependencyIdentity, DependencyInventoryOutcome, DependencyRevision,
-    DependencyUsageQuery,
+    DEPENDENCY_ECOSYSTEMS, DependencyIdentity, DependencyInventoryOutcome, DependencyOriginOutcome,
+    DependencyRevision, DependencyUsageQuery,
 };
 use workspace_runtime::dependency_reads::{
-    DependencyIndex, read_inventory, read_locations, read_paths, read_tree, read_usages,
+    DependencyIndex, read_inventory, read_locations, read_origin, read_paths, read_tree,
+    read_usages,
 };
 
 const MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\nserde = \"1\"\nlog = \"0.4\"\n";
@@ -43,6 +44,12 @@ fn select(
     };
     let report = read_usages(path, &query, None, index, &|| Ok(())).expect("usages");
     assert_eq!(report.usages.len(), 1);
+    let detail =
+        read_inventory(path, revision, &DEPENDENCY_ECOSYSTEMS, None, index).expect("detail");
+    assert!(matches!(detail, DependencyInventoryOutcome::Ready(_)));
+    let origin =
+        read_origin(path, revision, MANIFEST_PATH, identity, index, &|| Ok(())).expect("origin");
+    assert!(matches!(origin, DependencyOriginOutcome::Found(_)));
 }
 
 #[test]

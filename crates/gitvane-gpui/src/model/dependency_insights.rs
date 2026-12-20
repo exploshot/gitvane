@@ -9,7 +9,8 @@ use gitvane_core::dependency_config;
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
-    MatchedInventory, ReleaseFetch, ReleaseStatus, is_dependency_source, summarize_file,
+    LoadedRows, MatchedInventory, ReleaseFetch, ReleaseStatus, is_dependency_source,
+    summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
@@ -1195,6 +1196,7 @@ struct InventoryData {
     releases_checked_millis: Option<i64>,
     releases_unchecked: usize,
     advisory_npm_packages: BTreeSet<String>,
+    loaded: LoadedRows,
 }
 
 impl InventoryData {
@@ -1404,6 +1406,7 @@ pub struct DependencySelection {
     pub head: String,
     pub base: Option<String>,
     pub detail_ready: bool,
+    pub loaded: Option<LoadedRows>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2124,6 +2127,10 @@ impl DependencyInsightsModel {
                     advisories_offline,
                     releases_checked_millis: None,
                     releases_unchecked: 0,
+                    loaded: LoadedRows {
+                        direct: Arc::from(read.direct.as_slice()),
+                        incomplete: read.incomplete,
+                    },
                 };
                 (
                     InventoryLoad::Ready(data),
@@ -2211,6 +2218,7 @@ impl DependencyInsightsModel {
         let data = self.inventory.data()?;
         let node = data.nodes.get(key)?;
         let (manifest, identity) = (node.manifest.clone(), node.identity.clone());
+        let loaded = Some(data.loaded.clone());
         let head = self.inventory.loaded_head.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;
@@ -2240,6 +2248,7 @@ impl DependencyInsightsModel {
             head,
             base,
             detail_ready,
+            loaded,
         })
     }
 

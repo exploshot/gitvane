@@ -509,6 +509,13 @@ pub struct InventoryDetailRequest<'a> {
     pub head: String,
     pub base: Option<String>,
     pub scan: bool,
+    pub loaded: Option<LoadedRows>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedRows {
+    pub direct: Arc<[DependencyInsight]>,
+    pub incomplete: Option<DependencyReadLimit>,
 }
 
 pub async fn matched_inventory<R, F>(
@@ -680,7 +687,8 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let settings = settings_blocking(state).await?;
-    let InventoryDetailRequest { repository, directory, manifest, head, base, scan } = request;
+    let InventoryDetailRequest { repository, directory, manifest, head, base, scan, loaded } =
+        request;
     let scope = diff_scope(&head, base.as_deref(), &settings);
     let settings_ref = &settings;
     let rows = move |revision: String| async move {
@@ -694,7 +702,10 @@ where
             }
         }
     };
-    let (head_rows, head_incomplete) = rows(head).await?;
+    let (head_rows, head_incomplete) = match loaded {
+        Some(LoadedRows { direct, incomplete }) => (direct.to_vec(), incomplete),
+        None => rows(head).await?,
+    };
     let (base_rows, incomplete) = match base {
         Some(base) => {
             let (base_rows, base_incomplete) = rows(base).await?;

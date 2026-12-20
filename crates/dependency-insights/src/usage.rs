@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use regex::Regex;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
@@ -43,6 +43,7 @@ pub struct UsageIndex {
     matchers: Vec<UsageMatcher>,
     hits: Vec<Vec<UsageHit>>,
     over_cap: Vec<bool>,
+    unmatchable: BTreeSet<(Ecosystem, String)>,
     stored: usize,
     cap: usize,
 }
@@ -59,9 +60,12 @@ impl UsageIndex {
             {
                 continue;
             }
-            // see NGG-4255: a failing package takes the per-package fallback
-            let Ok(matcher) = UsageMatcher::new(identity) else { continue };
-            index.insert(identity.ecosystem, token, matcher);
+            match UsageMatcher::new(identity) {
+                Ok(matcher) => index.insert(identity.ecosystem, token, matcher),
+                Err(_) => {
+                    index.unmatchable.insert((identity.ecosystem, token));
+                }
+            }
         }
         index
     }
@@ -111,6 +115,10 @@ impl UsageIndex {
                 });
             }
         }
+    }
+
+    pub fn unmatchable(&self, identity: &DependencyIdentity) -> bool {
+        self.unmatchable.contains(&(identity.ecosystem, usage_token(identity)))
     }
 
     pub fn usages(&self, identity: &DependencyIdentity) -> Option<(&[UsageHit], bool)> {

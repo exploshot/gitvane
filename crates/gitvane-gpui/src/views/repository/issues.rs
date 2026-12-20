@@ -77,7 +77,8 @@ impl RepositoryView {
             IssuesAction::SetSort(sort) => self.issues.set_sort(sort),
             IssuesAction::SavedQueries => self.open_jira(cx),
             IssuesAction::ToggleReviewed => {
-                self.issues.set_hide_reviewed(!self.issues.hide_reviewed())
+                let hide = !self.issues.hide_reviewed();
+                self.issues.set_hide_reviewed(hide)
             }
             IssuesAction::Review(done) => self.review_issue(done, cx),
             IssuesAction::SetSource(source) if self.triage.open => {
@@ -224,7 +225,7 @@ impl RepositoryView {
         let total = self.issues.visible_count();
         let window = scrolled_rows(&self.issues_scroll, total, theme::ROW_H_PX);
         let viewport = viewport_rows(&self.issues_scroll, theme::ROW_H_PX);
-        if !near_end(total, window.end, viewport) {
+        if !near_end(total, window.end, viewport) || !self.issues.can_load_more() {
             return;
         }
         self.load_next_issue_pages(cx);

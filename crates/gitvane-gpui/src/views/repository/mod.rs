@@ -69,7 +69,7 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
 };
-use crate::model::times::epoch_seconds;
+use crate::model::times::{epoch_seconds, relative_bucket};
 use crate::model::{
     BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
     CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts,
@@ -98,7 +98,7 @@ use crate::model::{
     unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
     worktree_status_targets, worktree_unavailable_line,
 };
-use crate::model::{ComposerAction, Unavailable, diff_read};
+use crate::model::{ComposerAction, Revised, Unavailable, diff_read};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
@@ -264,16 +264,46 @@ impl HistoryScopes {
             sidebar: None,
             detail: None,
             working: ScopedView::new(parent, messages, RepositoryView::working_pane, cx),
-            issues: ScopedView::new(parent, messages, RepositoryView::issues_scope, cx),
+            issues: ScopedView::probed(
+                parent,
+                messages,
+                RepositoryView::issues_scope,
+                RepositoryView::issues_inputs,
+                cx,
+            ),
             pull_requests: ScopedView::new(
                 parent,
                 messages,
                 RepositoryView::pull_requests_scope,
                 cx,
             ),
-            dependencies: ScopedView::new(parent, messages, RepositoryView::dependencies_scope, cx),
+            dependencies: ScopedView::probed(
+                parent,
+                messages,
+                RepositoryView::dependencies_scope,
+                RepositoryView::dependencies_inputs,
+                cx,
+            ),
         }
     }
+}
+
+#[derive(PartialEq)]
+struct IssuesInputs {
+    revisions: [u64; 2],
+    card: (Option<String>, Point<Pixels>),
+    data_revision: u64,
+    subview: RepositorySubview,
+    scroll: [u32; 2],
+    clock: i64,
+}
+
+#[derive(PartialEq)]
+struct DependenciesInputs {
+    revision: u64,
+    subview: RepositorySubview,
+    scroll: [u32; 2],
+    clock: i64,
 }
 
 pub struct RepositoryView {
@@ -426,7 +456,7 @@ pub struct RepositoryView {
     operations: OperationsModel,
     management: ManagementModel,
     insights: InsightsModel,
-    dependencies: [DependencyInsightsModel; 2],
+    dependencies: Revised<[DependencyInsightsModel; 2]>,
     dependency_refresh_subscribed: bool,
     dependency_policy_focus: FocusRing,
     dependency_scroll: ScrollHandle,
@@ -440,8 +470,8 @@ pub struct RepositoryView {
     branch_review: BranchReviewModel,
     stack: StackModel,
     stack_plan: StackPlanModel,
-    issues: IssuesModel,
-    triage: triage::Triage,
+    issues: Revised<IssuesModel>,
+    triage: Revised<triage::Triage>,
     issues_list_focus: FocusHandle,
     issues_scroll: ScrollHandle,
     issues_activation: Option<Subscription>,
@@ -652,8 +682,8 @@ impl RepositoryView {
             branch_review: BranchReviewModel::default(),
             stack: StackModel::default(),
             stack_plan: StackPlanModel::default(),
-            issues: IssuesModel::default(),
-            triage: triage::Triage::default(),
+            issues: Revised::default(),
+            triage: Revised::default(),
             issues_list_focus: cx.focus_handle(),
             issues_scroll: ScrollHandle::new(),
             issues_activation: None,
@@ -5591,6 +5621,26 @@ impl RepositoryView {
         StyleRefinement::default().flex_none().w(px(width)).h_full()
     }
 
+    fn issues_inputs(&self) -> IssuesInputs {
+        IssuesInputs {
+            revisions: [self.issues.mutations(), self.triage.mutations()],
+            card: (self.issue_card.open().map(str::to_owned), self.issue_card.anchor()),
+            data_revision: self.data_revision,
+            subview: self.subview,
+            scroll: scroll_bits(&self.issues_scroll),
+            clock: relative_bucket(SystemTime::now()),
+        }
+    }
+
+    fn dependencies_inputs(&self) -> DependenciesInputs {
+        DependenciesInputs {
+            revision: self.dependencies.mutations(),
+            subview: self.subview,
+            scroll: scroll_bits(&self.dependency_scroll),
+            clock: relative_bucket(SystemTime::now()),
+        }
+    }
+
     fn history_rows(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.page_history(cx);
         let entity = cx.entity();
@@ -5772,7 +5822,7 @@ impl RepositoryView {
             return Some(Empty.into_any_element());
         };
         let panel = self.issues_panel(&data.branches, cx).flex_1().min_h_0();
-        Some(Self::fixed_subview_body(self.subview, panel).into_any_element())
+        Some(Self::fixed_subview_body(self.subview, panel).size_full().into_any_element())
     }
 
     fn pull_requests_scope(
@@ -5794,7 +5844,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let panel = self.dependencies_panel(cx);
-        Some(Self::fixed_subview_body(self.subview, panel).into_any_element())
+        Some(Self::fixed_subview_body(self.subview, panel).size_full().into_any_element())
     }
 
     fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {
@@ -5830,13 +5880,15 @@ impl RepositoryView {
                 RepositorySubview::Stacks => {
                     Self::subview_body(self.subview, self.stack_panel(cx)).into_any_element()
                 }
-                RepositorySubview::Issues => self.history_scopes.issues.clone().into_any_element(),
+                RepositorySubview::Issues => {
+                    self.history_scopes.issues.clone().cached(fill_style()).into_any_element()
+                }
                 RepositorySubview::Insights => {
                     Self::fixed_subview_body(self.subview, self.insights_panel(window, cx))
                         .into_any_element()
                 }
                 RepositorySubview::Dependencies => {
-                    self.history_scopes.dependencies.clone().into_any_element()
+                    self.history_scopes.dependencies.clone().cached(fill_style()).into_any_element()
                 }
             },
         };
@@ -5854,6 +5906,15 @@ impl RepositoryView {
         };
         v_flex().flex_1().min_h_0().gap(px(theme::ISLAND_GAP_PX)).child(content)
     }
+}
+
+fn fill_style() -> StyleRefinement {
+    StyleRefinement::default().flex_1().min_h_0()
+}
+
+fn scroll_bits(handle: &ScrollHandle) -> [u32; 2] {
+    let offset = handle.offset();
+    [f32::from(offset.x).to_bits(), f32::from(offset.y).to_bits()]
 }
 
 fn fill_overlay<E: Styled>(panel: E) -> E {

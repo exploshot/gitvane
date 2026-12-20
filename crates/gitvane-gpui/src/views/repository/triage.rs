@@ -190,7 +190,7 @@ impl RepositoryView {
             if generation != view.triage.generation {
                 return;
             }
-            let state = &mut view.triage;
+            let state = &mut *view.triage;
             if syncing {
                 state.syncing = false;
                 if state.view_revision != current_view {
@@ -223,7 +223,7 @@ impl RepositoryView {
                 TriageAction::Load => {
                     inbox.views = snapshots;
                     view.queue_action(JiraQueueAction::Load, cx);
-                    let state = &mut view.triage;
+                    let state = &mut *view.triage;
                     let inbox = &mut state.inbox;
                     inbox.activate(None);
                     state.reveal();
@@ -282,7 +282,7 @@ impl RepositoryView {
     }
 
     fn triage_editor(&mut self, editor: Editor, cx: &mut Context<Self>) {
-        let state = &mut self.triage;
+        let state = &mut *self.triage;
         if state.busy && editor != Editor::Search
             || state.syncing && matches!(editor, Editor::Build | Editor::Jql | Editor::Limit)
         {
@@ -379,7 +379,7 @@ impl RepositoryView {
     }
 
     fn finish_triage_input(&mut self, apply: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let state = &mut self.triage;
+        let state = &mut *self.triage;
         if !apply
             && state.editor == Some(Editor::Limit)
             && let Some((editor, draft)) = state.limit_draft.take()
@@ -465,7 +465,7 @@ impl RepositoryView {
     }
 
     fn triage_command(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let state = &mut self.triage;
+        let state = &mut *self.triage;
         let inbox = &mut state.inbox;
         let cursor = inbox.cursor;
         if state.editor.is_some() && key != KEY_ESCAPE {

@@ -21,8 +21,48 @@ impl<P: 'static> ScopedView<P> {
         build: ScopedBuild<P>,
         cx: &mut Context<P>,
     ) -> Entity<Self> {
+        Self::observing(parent, messages, build, |_, _| true, cx)
+    }
+
+    pub fn probed<Q: PartialEq + 'static>(
+        parent: &Entity<P>,
+        messages: &Entity<MessageCentre>,
+        build: ScopedBuild<P>,
+        changed: fn(&P) -> Q,
+        cx: &mut Context<P>,
+    ) -> Entity<Self> {
+        let mut seen = None;
+        Self::observing(
+            parent,
+            messages,
+            build,
+            move |parent, scope| {
+                let current = changed(parent.read(scope));
+                if seen.as_ref() == Some(&current) {
+                    return false;
+                }
+                seen = Some(current);
+                true
+            },
+            cx,
+        )
+    }
+
+    fn observing(
+        parent: &Entity<P>,
+        messages: &Entity<MessageCentre>,
+        build: ScopedBuild<P>,
+        mut notifies: impl FnMut(&Entity<P>, &mut Context<Self>) -> bool + 'static,
+        cx: &mut Context<P>,
+    ) -> Entity<Self> {
         cx.new(|scope| {
-            scope.observe(parent, |_, _, scope| scope.notify()).detach();
+            scope
+                .observe(parent, move |_, parent, scope| {
+                    if notifies(&parent, scope) {
+                        scope.notify();
+                    }
+                })
+                .detach();
             Self { parent: parent.downgrade(), messages: messages.clone(), build, reported: false }
         })
     }

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::cmp::Ordering as Compare;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -198,6 +199,22 @@ impl Default for DependencySort {
 enum Line {
     Group { group: RiskGroup, count: usize, collapsed: bool },
     Row(usize),
+}
+
+#[derive(Debug, PartialEq)]
+struct ShapeKey {
+    facets: Vec<FacetValue>,
+    query: String,
+    sort: DependencySort,
+    flat: bool,
+    toggles: BTreeSet<RiskGroup>,
+}
+
+#[derive(Debug)]
+struct InventoryShape {
+    key: ShapeKey,
+    facets: Vec<FacetGroupView>,
+    lines: Vec<Line>,
 }
 
 fn compare_optional_versions(left: Option<&str>, right: Option<&str>) -> Compare {
@@ -1196,6 +1213,7 @@ struct InventoryData {
     releases_checked_millis: Option<i64>,
     releases_unchecked: usize,
     advisory_npm_packages: BTreeSet<String>,
+    shape: RefCell<Option<Arc<InventoryShape>>>,
     loaded: LoadedRows,
 }
 
@@ -1241,6 +1259,7 @@ impl InventoryData {
     }
 
     fn apply_releases(&mut self, fetch: ReleaseFetch) {
+        self.shape.take();
         match fetch {
             ReleaseFetch::Offline => self.releases_offline = true,
             ReleaseFetch::Fetched(fetched) => {
@@ -1926,9 +1945,10 @@ impl DependencyInsightsModel {
     }
 
     fn row_lines(&self) -> Option<Vec<(usize, usize)>> {
-        let lines = self.lines(self.inventory.data()?);
+        let shape = self.shape(self.inventory.data()?);
         Some(
-            lines
+            shape
+                .lines
                 .iter()
                 .enumerate()
                 .filter_map(|(line, entry)| match entry {
@@ -1939,12 +1959,25 @@ impl DependencyInsightsModel {
         )
     }
 
-    fn lines(&self, data: &InventoryData) -> Vec<Line> {
+    fn shape(&self, data: &InventoryData) -> Arc<InventoryShape> {
         let state = &self.inventory;
-        let query = state.normalised_query();
+        let key = ShapeKey {
+            facets: state.facets.clone(),
+            query: state.normalised_query(),
+            sort: state.sort,
+            flat: state.flat,
+            toggles: state.group_toggles.clone(),
+        };
+        if let Some(shape) = data.shape.borrow().as_ref().filter(|shape| shape.key == key) {
+            return Arc::clone(shape);
+        }
         let filter =
-            FacetFilter { selected: &state.facets, query: &query, manifests: &data.manifests };
-        self.lines_from(data, &filter)
+            FacetFilter { selected: &state.facets, query: &key.query, manifests: &data.manifests };
+        let (facets, lines) =
+            (filter.groups(&data.nodes, &data.facts), self.lines_from(data, &filter));
+        let shape = Arc::new(InventoryShape { key, facets, lines });
+        data.shape.replace(Some(Arc::clone(&shape)));
+        shape
     }
 
     fn lines_from(&self, data: &InventoryData, filter: &FacetFilter) -> Vec<Line> {
@@ -2132,6 +2165,7 @@ impl DependencyInsightsModel {
                     advisories_offline,
                     releases_checked_millis: None,
                     releases_unchecked: 0,
+                    shape: RefCell::default(),
                     loaded,
                 };
                 (InventoryLoad::Ready(Box::new(data)), Some(direct))
@@ -2508,14 +2542,10 @@ impl DependencyInsightsModel {
                 view.body = DependencyInventoryBody::Unavailable(unavailable_line(*reason))
             }
             InventoryLoad::Ready(data) => {
-                let filter = FacetFilter {
-                    selected: &state.facets,
-                    query: &query,
-                    manifests: &data.manifests,
-                };
-                view.facets = filter.groups(&data.nodes, &data.facts);
+                let shape = self.shape(data);
+                view.facets = shape.facets.clone();
                 data.describe(&mut view, state);
-                let lines = self.lines_from(data, &filter);
+                let lines = &shape.lines;
                 view.packages = data.nodes.len();
                 view.body = if data.nodes.is_empty() {
                     DependencyInventoryBody::NoManifests

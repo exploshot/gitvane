@@ -100,8 +100,9 @@ fn advisories_status(
     Some(
         div()
             .flex()
-            .items_center()
-            .gap_2()
+            .flex_col()
+            .items_end()
+            .gap_1()
             .child(muted_text(copy::DEPENDENCY_DATA_LOOKUPS_OFF))
             .child(button(
                 ButtonKind::Ghost,
@@ -409,7 +410,6 @@ pub fn dependency_sidebar(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Scrollable<Div> {
     div()
-        .debug_selector(|| DEPENDENCIES_SIDEBAR_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .flex_none()

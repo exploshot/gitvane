@@ -3,13 +3,18 @@ use gitvane_core::dependency_local::{
     ReleaseFetch, ReleaseStatus, summarize_file,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{DependencyInsightsModel, read_notices};
+use gitvane_gpui::element_ids::{DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID};
+use gitvane_gpui::model::{DependencyInsightsModel, RepositorySubview, read_notices};
+use gpui::{Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point};
 use shared_types::{
-    AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES, DeclaredConstraint,
-    DependencyIdentity, DependencyInsight, DependencyInsightStatus, DependencyInventory,
-    DependencyInventoryRead, DependencyNotice, Ecosystem, PackageSource, ReleaseAvailability,
-    ResolutionState, ResolvedVersion, SourceSpan,
+    AdvisoryProvenance, AppSettings, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES,
+    DeclaredConstraint, DependencyIdentity, DependencyInsight, DependencyInsightStatus,
+    DependencyInventory, DependencyInventoryRead, DependencyNetworkMode, DependencyNotice,
+    Ecosystem, PackageSource, ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
 };
+use tokio::runtime::Runtime;
+
+use crate::{click_support, repository_mount, support};
 
 const HEAD: &str = "abc";
 const PARENT: &str = "def";
@@ -246,4 +251,66 @@ fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
     let tokens = model.line_tokens(MANIFEST, Some(3), text);
     let after = &model.token_card(&tokens[0].key).expect("card").row.release;
     assert!(after.contains("1.0.9"));
+}
+
+#[test]
+fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    repository_mount::commit_files(
+        &repository,
+        &[("Cargo.toml".to_owned(), "[package]\nname = \"a\"\n".to_owned())],
+        "manifest",
+    );
+    {
+        let seeding =
+            store::open_app_sql_store(&root.path().join(repository_mount::STATE_DIRECTORY))
+                .expect("store");
+        let mut settings = AppSettings::default();
+        settings.dependency_insights.network_mode = DependencyNetworkMode::Offline;
+        store::put_app_settings(&seeding, &settings).expect("offline settings");
+    }
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let view = shell
+        .read_with(&*window, |shell, _| shell.repository_view().cloned())
+        .expect("repository view");
+    view.update(window, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));
+    repository_mount::wait_until(window, "dependency loads never settled", |window| {
+        dashboard.read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).active_count()) == 0
+            && support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned()).is_some()
+    });
+    let sidebar =
+        support::bounds(window, DEPENDENCIES_SIDEBAR_SELECTOR.to_owned()).expect("sidebar bounds");
+    let turn_on =
+        support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned()).expect("button bounds");
+    window.simulate_event(ScrollEvent {
+        position: sidebar.center(),
+        delta: ScrollDelta::Pixels(point(Pixels::ZERO, -turn_on.bottom())),
+        ..ScrollEvent::default()
+    });
+    repository_mount::wait_until(window, "turn on button never scrolled into view", |window| {
+        support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned())
+            .is_some_and(|button| sidebar.contains(&button.center()))
+    });
+    let shown =
+        support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned()).expect("button bounds");
+    assert_eq!(sidebar.intersect(&shown), shown, "turn on button overflows the sidebar");
+    let started = |window: &mut VisualTestContext| {
+        dashboard.read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).started_count())
+    };
+    let before = started(window);
+    click_support::click(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned());
+    assert!(started(window) > before, "the click started no job");
+    let queued = dashboard.read_with(&*window, |dashboard, cx| {
+        let jobs = dashboard.jobs().read(cx);
+        jobs.running()
+            .chain(jobs.queued())
+            .map(|job| job.label.to_string())
+            .chain(jobs.finished().iter().map(|job| job.label.to_string()))
+            .filter(|label| label == copy::JOB_SYNCING_ADVISORY_CORPUS)
+            .count()
+    });
+    assert_eq!(queued, 1, "a job started but not the advisory sync");
 }

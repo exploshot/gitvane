@@ -22,7 +22,7 @@ use crate::support;
 const POLLS: usize = 200;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 pub const REPOSITORY_DIRECTORY: &str = "repository";
-const STATE_DIRECTORY: &str = "state";
+pub const STATE_DIRECTORY: &str = "state";
 
 pub fn init_repository(root: &Path) -> PathBuf {
     git(root, &["init", "--quiet", REPOSITORY_DIRECTORY]);

@@ -8,8 +8,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
-    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_DETAIL_SELECTOR,
-    DEPENDENCY_SURFACE_ROW, dependency_row_selector,
+    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID,
+    DEPENDENCY_DETAIL_SELECTOR, DEPENDENCY_SURFACE_ROW, dependency_row_selector,
 };
 use crate::model::{
     DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyLineView,
@@ -206,7 +206,15 @@ pub fn dependency_inventory_panel(
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .children(sidebar.map(|sidebar| column(sidebar.border_r_1())))
+                .children(sidebar.map(|sidebar| {
+                    column(
+                        div()
+                            .debug_selector(|| DEPENDENCIES_SIDEBAR_SELECTOR.to_owned())
+                            .w(px(theme::DEPENDENCY_SIDEBAR_WIDTH_PX)),
+                    )
+                    .border_r_1()
+                    .child(sidebar)
+                }))
                 .child(div().flex().flex_col().flex_1().min_w_0().child(table))
                 .child(
                     column(div().w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX)).border_l_1())

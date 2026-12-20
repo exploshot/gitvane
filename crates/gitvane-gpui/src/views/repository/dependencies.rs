@@ -238,7 +238,7 @@ impl RepositoryView {
         ))
     }
 
-    pub fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
+    fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
         let shared = matches!(
             action,
             DependencyAction::SyncCorpus
@@ -527,10 +527,6 @@ impl RepositoryView {
         }
     }
 
-    pub fn dependency_corpus_syncing(&self) -> bool {
-        self.history_deps().syncing()
-    }
-
     fn sync_dependency_corpus(&mut self, enable_lookups: bool, cx: &mut Context<Self>) {
         if self.history_deps_mut().syncing() {
             return;
@@ -558,7 +554,10 @@ impl RepositoryView {
                 }
                 self.reload_after_corpus_sync(cx);
             }
-            Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),
+            Err(error) => {
+                self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
+                self.reload_after_corpus_sync(cx);
+            }
         }
         cx.notify();
     }

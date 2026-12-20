@@ -3,18 +3,18 @@ use gitvane_core::dependency_local::{
     ReleaseFetch, ReleaseStatus, summarize_file,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{DependencyAction, RepositorySubview};
+use gitvane_gpui::element_ids::DEPENDENCIES_TURN_ON_LOOKUPS_ID;
+use gitvane_gpui::model::{DependencyInsightsModel, RepositorySubview, read_notices};
 use gpui::TestAppContext;
-use tokio::runtime::Runtime;
-
-use crate::repository_mount;
-use gitvane_gpui::model::{DependencyInsightsModel, read_notices};
 use shared_types::{
     AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES, DeclaredConstraint,
     DependencyIdentity, DependencyInsight, DependencyInsightStatus, DependencyInventory,
     DependencyInventoryRead, DependencyNotice, Ecosystem, PackageSource, ReleaseAvailability,
     ResolutionState, ResolvedVersion, SourceSpan,
 };
+use tokio::runtime::Runtime;
+
+use crate::{click_support, repository_mount, support};
 
 const HEAD: &str = "abc";
 const PARENT: &str = "def";
@@ -268,9 +268,10 @@ fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
         .read_with(&*window, |shell, _| shell.repository_view().cloned())
         .expect("repository view");
     view.update(window, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));
-    assert!(!view.read_with(&*window, |view, _| view.dependency_corpus_syncing()));
-    view.update(window, |view, cx| view.dependency_action(DependencyAction::EnableLookups, cx));
-    assert!(view.read_with(&*window, |view, _| view.dependency_corpus_syncing()));
+    repository_mount::wait_until(window, "turn on button never rendered", |window| {
+        support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned()).is_some()
+    });
+    click_support::click(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned());
     let queued = dashboard.read_with(&*window, |dashboard, cx| {
         let jobs = dashboard.jobs().read(cx);
         jobs.running()

@@ -124,7 +124,7 @@ fn rust_usage_classifies_imports_paths_and_reexports() {
         ("src/lib.rs", "pub use serde::Deserialize;", UsageKind::Reexport),
         ("src/lib.rs", "let value = serde::to_string();", UsageKind::Path),
     ];
-    for (path, line, kind) in samples {
+    for (_, line, kind) in samples {
         let (_, found, text) = matcher.classify(line).expect(line);
         assert_eq!(found, kind);
         assert_eq!(text, line);

@@ -17,7 +17,7 @@ use workspace_runtime::history_reveal::page_from_range;
 
 use crate::atoms::AvatarSource;
 use crate::copy;
-use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
+use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_scheduler_shutdown, is_superseded};
 use crate::model::{
     BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout,
     WorktreeRowView, initials, near_end, pass_through, short_oid, tracker_index,
@@ -147,6 +147,7 @@ pub enum PageEffect {
     Restart,
     Retry { before: bool },
     Abandoned,
+    Stopped,
     Unavailable(String),
     Failed(String),
 }
@@ -244,6 +245,10 @@ fn classify(error: &Error, restarts: &mut u32, before: bool) -> PageEffect {
             PageEffect::Restart
         }
         _ if error.is_repository_unavailable() => PageEffect::Unavailable(error.to_string()),
+        _ if is_scheduler_shutdown(error) => {
+            *restarts = 0;
+            PageEffect::Stopped
+        }
         _ if is_superseded(error) && *restarts < SUPERSEDED_RETRY_LIMIT => {
             *restarts += 1;
             PageEffect::Retry { before }
@@ -629,7 +634,7 @@ impl GraphModel {
             Err(error) => {
                 let effect = classify(&error, &mut self.restarts, prepending.is_some());
                 self.failed = matches!(effect, PageEffect::Failed(_) | PageEffect::Unavailable(_));
-                if effect == PageEffect::Abandoned {
+                if matches!(effect, PageEffect::Abandoned | PageEffect::Stopped) {
                     self.staged = None;
                     self.reload_pending = true;
                 }

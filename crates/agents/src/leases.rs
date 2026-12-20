@@ -791,11 +791,11 @@ impl Reservation {
         Ok(())
     }
     fn release(&self) -> LeaseResult<()> {
+        let mut admitted = self.core.admitted.lock().map_err(|_| LeaseError::StateUnavailable)?;
         self.core.transact(&self.ledger, |ledger| {
             ledger.leases.retain(|lease| !self.is_current(lease));
             Ok(())
         })?;
-        let mut admitted = self.core.admitted.lock().map_err(|_| LeaseError::StateUnavailable)?;
         *admitted = admitted.checked_sub(1).ok_or(LeaseError::StateUnavailable)?;
         Ok(())
     }

@@ -3,11 +3,12 @@ use git2::{ErrorCode, ObjectType, Oid, Repository, RepositoryState, Status, Stat
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{MergeState, RepositoryStatus, StatusEntry, WorkingTreeStatus};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sha1::{Digest, Sha1};
@@ -26,6 +27,7 @@ const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
 pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
 const STATUS_STAT_REFRESH_THRESHOLD: Duration = Duration::from_millis(100);
+const SLOW_STATUS_POISONED: &str = "slow status repository lock poisoned";
 const MAX_STATUS_CLI_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_STATUS_CLI_ERROR_BYTES: usize = 64 * 1024;
 const STATUS_RECORD_SEPARATOR: u8 = 0;
@@ -252,7 +254,15 @@ fn hash_workdir_file(
 enum StatusRefresh {
     LockFree,
     WhenSlow,
-    Forced,
+}
+
+static SLOW_STATUS_REPOSITORIES: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+
+fn slow_status_repositories() -> Result<MutexGuard<'static, HashSet<PathBuf>>, Error> {
+    SLOW_STATUS_REPOSITORIES.lock().map_err(|_| Error::Git {
+        operation: STATUSES_OPERATION,
+        detail: SLOW_STATUS_POISONED.to_owned(),
+    })
 }
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
@@ -528,6 +538,13 @@ fn marker_writable(repo: &Repository) -> Result<bool, Error> {
     }
 }
 
+fn index_refresh_due(repo: &Repository) -> Result<bool, Error> {
+    match index_identity(repo)? {
+        Some(current) => Ok(index_changed_since_refresh(repo, &current)? && marker_writable(repo)?),
+        None => Ok(false),
+    }
+}
+
 fn record_refreshed_index(repo: &Repository) -> Result<(), Error> {
     let Some(current) = index_identity(repo)? else {
         return Ok(());
@@ -543,9 +560,12 @@ fn cli_status_entries(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
     let started = Instant::now();
+    let slow_before =
+        refresh == StatusRefresh::WhenSlow && slow_status_repositories()?.remove(repo.path());
+    let forced = slow_before && index_refresh_due(repo)?;
     let mut command = Command::new(GIT_PROGRAM);
     select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
-    if refresh != StatusRefresh::Forced {
+    if !forced {
         command.arg(NO_OPTIONAL_LOCKS);
     }
     command.args(FSMONITOR_DISABLED_ARGS).args(STATUS_CLI_ARGS).arg(match untracked_mode {
@@ -566,16 +586,13 @@ fn cli_status_entries(
             detail: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
     }
-    if refresh == StatusRefresh::WhenSlow
-        && started.elapsed() > STATUS_STAT_REFRESH_THRESHOLD
-        && let Some(current) = index_identity(repo)?
-        && index_changed_since_refresh(repo, &current)?
-        && marker_writable(repo)?
-    {
-        let refreshed =
-            cli_status_entries(repo, untracked_mode, StatusRefresh::Forced, checkpoint)?;
+    if forced {
         record_refreshed_index(repo)?;
-        return Ok(refreshed);
+    } else if refresh == StatusRefresh::WhenSlow
+        && started.elapsed() > STATUS_STAT_REFRESH_THRESHOLD
+        && index_refresh_due(repo)?
+    {
+        slow_status_repositories()?.insert(repo.path().to_path_buf());
     }
     let mut records = output.stdout.split(|byte| *byte == STATUS_RECORD_SEPARATOR);
     let mut entries = Vec::new();

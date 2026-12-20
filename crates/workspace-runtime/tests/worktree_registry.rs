@@ -467,6 +467,7 @@ fn batch_worktree_grant_keeps_healthy_rows_when_one_checkout_disappears() {
         main.to_str().unwrap(),
         &paths,
         |_| Ok(()),
+        &git_engine::get_repository_status_with_checkpoint,
         &|| Ok(()),
     )
     .unwrap();

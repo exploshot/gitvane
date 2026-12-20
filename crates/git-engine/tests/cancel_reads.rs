@@ -51,6 +51,7 @@ fn superseded_worktree_state_read_kills_the_blocked_status_child_and_reports_can
                 &repo_path,
                 std::slice::from_ref(&repo_path),
                 |_| Ok(()),
+                &git_engine::get_repository_status_with_checkpoint,
                 &|| Err(cancelled()),
             ))
             .expect("reader result");

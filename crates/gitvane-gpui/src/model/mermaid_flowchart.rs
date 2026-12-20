@@ -1,4 +1,5 @@
 use crate::model::Vertex;
+use crate::model::mermaid_sequence::text_width;
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -473,10 +474,7 @@ impl Flowchart {
             .edges
             .iter()
             .filter(|edge| edge.visible && edge.from == edge.to)
-            .map(|edge| {
-                theme::DIAGRAM_SELF_LOOP_PX
-                    + edge.label.as_deref().map_or(0.0, crate::model::mermaid_sequence::text_width)
-            })
+            .map(|edge| theme::DIAGRAM_SELF_LOOP_PX + edge.label.as_deref().map_or(0.0, text_width))
             .fold(0.0, f32::max);
         FlowchartLayout {
             size: (width + margin * 2.0 + loop_pad, height + margin * 2.0),

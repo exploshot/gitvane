@@ -1,7 +1,9 @@
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     DiagramLayout, Flowchart, MermaidError, SequenceDiagram, class_layout, gantt_layout,
     parse_state_diagram, pie_layout,
 };
+use gitvane_gpui::theme;
 
 #[test]
 fn state_diagram_parses_transitions_and_rejects_composites() {
@@ -120,6 +122,41 @@ fn sequence_destroy_allows_one_final_message_only() {
     assert_eq!(sequence(&extra).err(), Some(MermaidError::Unsupported));
     let twice = format!("{farewell}\n Bob->>Alice: more");
     assert_eq!(sequence(&twice).err(), Some(MermaidError::Unsupported));
+    let later = "sequenceDiagram\n participant Alice\n create participant Bob\n Alice->>Bob: hi\n destroy Bob\n Alice->>Alice: x\n Bob->>Alice: bye";
+    let later = sequence(later);
+    let mark_y = |layout: &DiagramLayout| {
+        layout
+            .nodes
+            .iter()
+            .find(|node| node.label == copy::DIAGRAM_DESTROY_MARK)
+            .map(|n| n.center.1)
+    };
+    let farewell_y = |layout: &DiagramLayout| layout.arrows.last().map(|arrow| arrow.1.1);
+    let later_layout = later.as_ref().ok();
+    assert!(later_layout.is_some());
+    assert_eq!(later_layout.and_then(mark_y), later_layout.and_then(farewell_y));
+    let self_loop_y = later_layout.and_then(|layout| layout.arrows.get(1).map(|arrow| arrow.1.1));
+    assert_ne!(later_layout.and_then(mark_y), self_loop_y);
+    let closing = "sequenceDiagram\n participant Alice\n create participant Bob\n Alice->>+Bob: hi\n destroy Bob\n Bob->>-Alice: bye";
+    assert!(sequence(closing).is_ok());
+    let bar_bottom_matches_mark = |tail: &str| {
+        let source = format!(
+            "sequenceDiagram\n participant Alice\n create participant Bob\n Alice->>+Bob: hi\n destroy Bob\n Bob->>Alice: bye{tail}"
+        );
+        let layout = sequence(&source);
+        let layout = layout.as_ref().ok();
+        let bars = layout
+            .map(|layout| {
+                layout.nodes.iter().filter(|node| node.label.is_empty()).collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let bar_bottom = bars
+            .first()
+            .map(|bar| bar.center.1 + bar.size.1 / 2.0 - theme::SEQUENCE_ACTIVATION_PAD_PX);
+        bars.len() == 1 && bar_bottom.is_some() && bar_bottom == layout.and_then(mark_y)
+    };
+    assert!(bar_bottom_matches_mark("\n Alice->>Alice: after"));
+    assert!(bar_bottom_matches_mark("\n Alice->>Alice: after\n deactivate Bob"));
 }
 
 #[test]

@@ -94,13 +94,17 @@ pub fn stash_show_patch(
     String::from_utf8(bytes).map_err(|err| Error::Diff { detail: err.to_string() })
 }
 
+fn stash_created_ats(repository: &Repository) -> Result<Vec<i64>, Error> {
+    match repository.reflog(STASH_REF) {
+        Ok(reflog) => Ok(reflog.iter().map(|entry| entry.committer().when().seconds()).collect()),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(Vec::new()),
+        Err(err) => Err(git_err(STASH_LIST_OPERATION, err)),
+    }
+}
+
 pub fn list_stashes(repo_path: &str) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
-    let reflog = match repository.reflog(STASH_REF) {
-        Ok(reflog) => Some(reflog),
-        Err(err) if err.code() == ErrorCode::NotFound => None,
-        Err(err) => return Err(git_err(STASH_LIST_OPERATION, err)),
-    };
+    let created_ats = stash_created_ats(&repository)?;
 
     let mut raw_entries: Vec<(usize, String, Oid)> = Vec::new();
     repository
@@ -112,10 +116,7 @@ pub fn list_stashes(repo_path: &str) -> Result<StashListing, Error> {
 
     let mut entries = Vec::with_capacity(raw_entries.len());
     for (index, message, oid) in raw_entries {
-        let created_at = reflog
-            .as_ref()
-            .and_then(|log| log.get(index))
-            .map(|entry| entry.committer().when().seconds());
+        let created_at = created_ats.get(index).copied();
         let (parent_oid, untracked_parent_oid) = stash_parent_oids(&repository, oid)?;
         entries.push(StashEntry {
             index,

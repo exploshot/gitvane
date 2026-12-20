@@ -3253,10 +3253,7 @@ pub fn merge_cleanup_candidate(repo_path: &str) -> Result<MergeCleanupCandidate,
         if branch.get().target() != Some(merge_head) {
             continue;
         }
-        let name = branch
-            .name()
-            .map_err(|error| git_err(OPERATION, error))?
-            .ok_or_else(|| refused(MERGE_HEAD, NOT_LOCAL_BRANCH))?;
+        let name = branch.name().map_err(|_| refused(MERGE_HEAD, NOT_LOCAL_BRANCH))?;
         if candidate.is_some() {
             return Err(refused(MERGE_HEAD, MULTIPLE_BRANCHES));
         }

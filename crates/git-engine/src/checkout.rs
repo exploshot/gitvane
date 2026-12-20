@@ -107,8 +107,7 @@ pub fn checkout_branch(
         Some((local_name, _)) => local_name.clone(),
         None => branch
             .name()
-            .map_err(|err| git_err(CHECKOUT, err))?
-            .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH.into() })?
+            .map_err(|_| Error::Validation { reason: INVALID_BRANCH.into() })?
             .to_string(),
     };
     let full_name = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");

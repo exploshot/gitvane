@@ -1,4 +1,4 @@
-use git2::{BranchType, ErrorCode, Oid, Repository, Sort};
+use git2::{BranchType, ErrorCode, Repository, Sort};
 use shared_errors::Error;
 use shared_types::{Stack, StackBranchCommit, StackBranchSummary, StackBranchUnavailable};
 

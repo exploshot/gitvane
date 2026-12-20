@@ -777,8 +777,7 @@ impl StackRepository {
             let (branch, _) = entry.map_err(|err| git_err(OPERATION, err))?;
             let name = branch
                 .name()
-                .map_err(|err| git_err(OPERATION, err))?
-                .ok_or_else(|| Error::Validation { reason: NON_UTF8_BRANCH_REASON.to_string() })?
+                .map_err(|_| Error::Validation { reason: NON_UTF8_BRANCH_REASON.to_string() })?
                 .to_string();
             let tip = branch.get().peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id();
             tips.insert(name, tip);

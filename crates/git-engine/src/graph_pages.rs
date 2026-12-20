@@ -2912,7 +2912,7 @@ impl GraphPageStore {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
             if let Some(pinned_sha) = request.pinned_sha.as_deref() {
-                crate::validation::parse_repository_oid(&repo, pinned_sha)
+                crate::validation::parse_oid(pinned_sha)
                     .map_err(|_| invalid("pinned commit is not an object id"))?;
             }
             let session = DesktopGraphSession {

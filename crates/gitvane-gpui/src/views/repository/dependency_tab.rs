@@ -198,7 +198,7 @@ impl RepositoryView {
         let generation = selection.generation;
         self.load_dependency_exploration(&selection, cx);
         if scan || !selection.detail_ready {
-            let reading = self.runtime.dependency_inventory_detail(DependencyDetailRequest {
+            let reading = self.runtime.dependency_detail(DependencyDetailRequest {
                 path: self.path.clone(),
                 head: selection.head.clone(),
                 base: selection.base,

@@ -145,38 +145,54 @@ fn working_content(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
 pub struct TreeScan {
     pub skipped_files: u32,
     pub truncated: bool,
+    files: usize,
+    bytes: usize,
 }
 
 pub fn scan_tree(
     repo_path: &str,
     revision: Option<&str>,
     pathspecs: &[String],
+    scan: &mut TreeScan,
+    select: &dyn Fn(&str) -> bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
     visit: &mut dyn FnMut(&str, &[u8]) -> bool,
-) -> Result<TreeScan, Error> {
+) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     let spec = Pathspec::new(pathspecs).map_err(|error| git_err(OPERATION, error))?;
     let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
     let root = if revision.is_some() { None } else { Some(working_root(&repo)?) };
-    let mut scan = TreeScan::default();
-    let mut scanned = 0;
+    let mut position = 0;
     for file in tracked_files(&repo, revision)? {
         checkpoint()?;
-        let selected = spec.matches_path(
+        let matched = spec.matches_path(
             Path::new(&*String::from_utf8_lossy(&file.path)),
             PathspecFlags::USE_CASE,
         );
-        if !selected || !BLOB_MODES.contains(&file.mode) {
+        if !matched || !BLOB_MODES.contains(&file.mode) {
             continue;
         }
-        if scanned >= MAX_GREP_SCAN_BYTES {
+        position += 1;
+        if position <= scan.files {
+            continue;
+        }
+        if scan.bytes >= MAX_GREP_SCAN_BYTES {
             scan.truncated = true;
             break;
         }
-        let Ok(path) = utf8_path(&file.path) else {
-            scan.skipped_files += 1;
-            continue;
+        let path = match utf8_path(&file.path) {
+            Ok(path) => path,
+            Err(Error::FileInspectionRefused { .. }) => {
+                scan.skipped_files += 1;
+                scan.files = position;
+                continue;
+            }
+            Err(error) => return Err(error),
         };
+        if !select(&path) {
+            scan.files = position;
+            continue;
+        }
         let content = match &root {
             None => {
                 let (size, _) =
@@ -191,9 +207,10 @@ pub fn scan_tree(
             }
             Some(root) => working_content(root, &path)?,
         };
+        scan.files = position;
         match content {
             Some(bytes) => {
-                scanned += bytes.len();
+                scan.bytes += bytes.len();
                 if bytes.iter().take(BINARY_PROBE_BYTES).any(|byte| *byte == 0) {
                     scan.skipped_files += 1;
                 } else if !visit(&path, &bytes) {
@@ -204,7 +221,7 @@ pub fn scan_tree(
             None => scan.skipped_files += 1,
         }
     }
-    Ok(scan)
+    Ok(())
 }
 
 pub fn grep_tree(
@@ -219,13 +236,23 @@ pub fn grep_tree(
         .build()
         .map_err(|error| Error::Validation { reason: format!("{INVALID_PATTERN}: {error}") })?;
     let mut report = GrepReport::default();
-    let scan = scan_tree(repo_path, revision, pathspecs, checkpoint, &mut |path, bytes| {
-        if report.matches.len() >= MAX_GREP_MATCHES {
-            return false;
-        }
-        search_lines(path, bytes, &compiled, &mut report);
-        true
-    })?;
+    let mut scan = TreeScan::default();
+    let select = |_: &str| true;
+    scan_tree(
+        repo_path,
+        revision,
+        pathspecs,
+        &mut scan,
+        &select,
+        checkpoint,
+        &mut |path, bytes| {
+            if report.matches.len() >= MAX_GREP_MATCHES {
+                return false;
+            }
+            search_lines(path, bytes, &compiled, &mut report);
+            true
+        },
+    )?;
     report.skipped_files += scan.skipped_files;
     report.truncated |= scan.truncated;
     Ok(report)

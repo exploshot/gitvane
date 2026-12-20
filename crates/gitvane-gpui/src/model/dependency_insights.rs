@@ -1315,7 +1315,7 @@ struct TabDetail {
     key: usize,
     identity: DependencyIdentity,
     generation: u64,
-    revisions: (u64, u64),
+    revisions: (u64, u64, String),
     detail: Option<DependencyDetail>,
 }
 
@@ -2128,8 +2128,11 @@ impl DependencyInsightsModel {
                     releases_checked_millis: None,
                     releases_unchecked: 0,
                     loaded: LoadedRows {
+                        revision: read.inventory.revision_oid,
+                        ecosystems: read.inventory.ecosystems,
                         direct: Arc::from(read.direct.as_slice()),
                         incomplete: read.incomplete,
+                        notices: Arc::from(read.notices),
                     },
                 };
                 (
@@ -2219,10 +2222,10 @@ impl DependencyInsightsModel {
         let node = data.nodes.get(key)?;
         let (manifest, identity) = (node.manifest.clone(), node.identity.clone());
         let loaded = Some(data.loaded.clone());
-        let head = self.inventory.loaded_head.clone();
+        let head = data.loaded.revision.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;
-        let revisions = (state.loads.current(), state.compares.current());
+        let revisions = (state.loads.current(), state.compares.current(), head.clone());
         if state.selected.as_ref().is_none_or(|selected| selected.key != key) {
             state.form = None;
         }

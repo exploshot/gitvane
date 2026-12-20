@@ -514,8 +514,11 @@ pub struct InventoryDetailRequest<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedRows {
+    pub revision: String,
+    pub ecosystems: Vec<Ecosystem>,
     pub direct: Arc<[DependencyInsight]>,
     pub incomplete: Option<DependencyReadLimit>,
+    pub notices: Arc<[DependencyNotice]>,
 }
 
 pub async fn matched_inventory<R, F>(
@@ -693,32 +696,48 @@ where
     let settings_ref = &settings;
     let rows = move |revision: String| async move {
         match matched_with(read, directory, settings_ref, revision.clone()).await? {
-            DependencyInventoryOutcome::Ready(inventory) => {
-                require_readable(&inventory.notices)?;
-                Ok((inventory.direct, inventory.incomplete))
-            }
+            DependencyInventoryOutcome::Ready(inventory) => Ok(LoadedRows {
+                revision,
+                ecosystems: inventory.inventory.ecosystems,
+                direct: Arc::from(inventory.direct),
+                incomplete: inventory.incomplete,
+                notices: Arc::from(inventory.notices),
+            }),
             DependencyInventoryOutcome::Unavailable { reason } => {
                 Err(unavailable(reason, repository, &revision))
             }
         }
     };
-    let (head_rows, head_incomplete) = match loaded {
-        Some(LoadedRows { direct, incomplete }) => (direct.to_vec(), incomplete),
-        None => rows(head).await?,
+    let enabled: BTreeSet<Ecosystem> = settings.enabled_ecosystems.iter().copied().collect();
+    let head_rows = match loaded {
+        Some(loaded)
+            if loaded.revision == head
+                && loaded.ecosystems.iter().copied().collect::<BTreeSet<_>>() == enabled =>
+        {
+            loaded
+        }
+        _ => rows(head).await?,
     };
+    require_readable(&head_rows.notices)?;
     let (base_rows, incomplete) = match base {
         Some(base) => {
-            let (base_rows, base_incomplete) = rows(base).await?;
-            (base_rows, base_incomplete.or(head_incomplete))
+            let base_rows = rows(base).await?;
+            require_readable(&base_rows.notices)?;
+            let incomplete = base_rows.incomplete.or(head_rows.incomplete);
+            (base_rows.direct, incomplete)
         }
-        None => (Vec::new(), None),
+        None => (Arc::from([]), head_rows.incomplete),
     };
     let head_rows = if scan {
         require_online(&settings)?;
-        let visible = online_selectors(manifest, &base_rows, &head_rows);
-        scan_prepared(scope, head_rows, &visible, &settings, state).await?.insights
+        let visible = online_selectors(manifest, &base_rows, &head_rows.direct);
+        Arc::from(
+            scan_prepared(scope, head_rows.direct.to_vec(), &visible, &settings, state)
+                .await?
+                .insights,
+        )
     } else {
-        head_rows
+        head_rows.direct
     };
     let manifest = manifest.to_owned();
     let directory = directory.to_path_buf();

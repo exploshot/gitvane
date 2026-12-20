@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use regex::Regex;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
@@ -43,7 +43,7 @@ pub struct UsageIndex {
     matchers: Vec<UsageMatcher>,
     hits: Vec<Vec<UsageHit>>,
     over_cap: Vec<bool>,
-    unmatchable: BTreeSet<(Ecosystem, String)>,
+    unmatchable: BTreeMap<(Ecosystem, String), Error>,
     stored: usize,
     cap: usize,
 }
@@ -62,8 +62,8 @@ impl UsageIndex {
             }
             match UsageMatcher::new(identity) {
                 Ok(matcher) => index.insert(identity.ecosystem, token, matcher),
-                Err(_) => {
-                    index.unmatchable.insert((identity.ecosystem, token));
+                Err(error) => {
+                    index.unmatchable.insert((identity.ecosystem, token), error);
                 }
             }
         }
@@ -82,6 +82,10 @@ impl UsageIndex {
         self.matchers.push(matcher);
         self.hits.push(Vec::new());
         self.over_cap.push(false);
+    }
+
+    pub fn ecosystems(&self) -> Vec<Ecosystem> {
+        self.slots.keys().copied().collect()
     }
 
     pub fn visit(&mut self, path: &str, content: &[u8]) {
@@ -117,8 +121,8 @@ impl UsageIndex {
         }
     }
 
-    pub fn unmatchable(&self, identity: &DependencyIdentity) -> bool {
-        self.unmatchable.contains(&(identity.ecosystem, usage_token(identity)))
+    pub fn unmatchable(&self, identity: &DependencyIdentity) -> Option<&Error> {
+        self.unmatchable.get(&(identity.ecosystem, usage_token(identity)))
     }
 
     pub fn usages(&self, identity: &DependencyIdentity) -> Option<(&[UsageHit], bool)> {
@@ -156,6 +160,10 @@ fn package_root(specifier: &str) -> &str {
         Some((at, _)) => &specifier[..at],
         None => specifier,
     }
+}
+
+pub fn wanted(ecosystems: &[Ecosystem], path: &str) -> bool {
+    ecosystems.iter().any(|ecosystem| wanted_path(*ecosystem, path))
 }
 
 fn wanted_path(ecosystem: Ecosystem, path: &str) -> bool {

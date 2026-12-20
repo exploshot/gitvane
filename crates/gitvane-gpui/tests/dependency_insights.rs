@@ -276,8 +276,9 @@ fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
         .read_with(&*window, |shell, _| shell.repository_view().cloned())
         .expect("repository view");
     view.update(window, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));
-    repository_mount::wait_until(window, "turn on button never rendered", |window| {
-        support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned()).is_some()
+    repository_mount::wait_until(window, "dependency loads never settled", |window| {
+        dashboard.read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).active_count()) == 0
+            && support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned()).is_some()
     });
     let sidebar =
         support::bounds(window, DEPENDENCIES_SIDEBAR_SELECTOR.to_owned()).expect("sidebar bounds");

@@ -32,15 +32,13 @@ fn repository() -> (tempfile::TempDir, String) {
 fn delete_blobs(path: &str) -> usize {
     let repo = git2::Repository::open(path).expect("open");
     let index = repo.index().expect("index");
-    let mut deleted = 0;
     for entry in index.iter() {
         let oid = entry.id.to_string();
         let (directory, file) = oid.split_at(2);
         std::fs::remove_file(repo.path().join("objects").join(directory).join(file))
             .expect("remove blob");
-        deleted += 1;
     }
-    deleted
+    index.len()
 }
 
 fn select(

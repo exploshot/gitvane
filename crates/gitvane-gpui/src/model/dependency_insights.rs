@@ -1285,7 +1285,7 @@ enum InventoryLoad {
     #[default]
     Idle,
     Loading,
-    Ready(InventoryData),
+    Ready(Box<InventoryData>),
     Unavailable(DependencyUnavailable),
     Failed,
 }
@@ -2134,7 +2134,7 @@ impl DependencyInsightsModel {
                     releases_unchecked: 0,
                     loaded,
                 };
-                (InventoryLoad::Ready(data), Some(direct))
+                (InventoryLoad::Ready(Box::new(data)), Some(direct))
             }
             DependencyInventoryOutcome::Unavailable { reason } => {
                 (InventoryLoad::Unavailable(reason), None)

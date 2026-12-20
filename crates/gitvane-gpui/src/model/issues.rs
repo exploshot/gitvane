@@ -851,8 +851,15 @@ impl IssuesModel {
             return None;
         };
         let cursor = linked.next.clone()?;
-        (self.wants_provider() && self.provider_shown() && !self.provider_paging.blocked())
-            .then(|| self.start_provider(Some(cursor)))
+        self.provider_can_page().then(|| self.start_provider(Some(cursor)))
+    }
+
+    fn tracker_can_page(&self) -> bool {
+        self.tracker_shown() && !self.tracker_paging.blocked()
+    }
+
+    fn provider_can_page(&self) -> bool {
+        self.wants_provider() && self.provider_shown() && !self.provider_paging.blocked()
     }
 
     fn start_provider(&mut self, cursor: Option<String>) -> (u64, Option<String>) {
@@ -1023,10 +1030,16 @@ impl IssuesModel {
         self.tracker_paging.reset(true)
     }
 
+    pub fn can_load_more(&self) -> bool {
+        let tracker = self.tracker_can_page() && self.shown_cursor().next().is_some();
+        let provider = self.provider_more() && self.provider_can_page();
+        tracker || provider
+    }
+
     pub fn begin_more(&mut self) -> Option<(u64, IssueCursor)> {
         let cursor: IssueCursor =
             self.shown_cursor().map(|(source, offset)| (source.clone(), *offset)).collect();
-        (self.tracker_shown() && !self.tracker_paging.blocked() && !cursor.is_empty()).then(|| {
+        (self.tracker_can_page() && !cursor.is_empty()).then(|| {
             self.tracker_sent = cursor.keys().cloned().collect();
             (self.tracker_paging.reset(true), cursor)
         })

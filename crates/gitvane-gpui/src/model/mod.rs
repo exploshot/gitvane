@@ -128,6 +128,7 @@ mod review_insight;
 mod review_marks;
 mod review_panes;
 mod reviewer_suggestions;
+mod revised;
 mod revision_browser;
 mod rows;
 mod saved_pull_requests;
@@ -531,6 +532,7 @@ pub use reviewer_suggestions::{
     REVIEWER_QUERY_MIN_CHARS, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
     rank_reviewer_suggestions,
 };
+pub use revised::Revised;
 pub use revision_browser::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{

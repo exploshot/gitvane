@@ -217,7 +217,8 @@ pub(super) const SEARCHES: [SearchSpec; 21] = [
 
 impl RepositoryView {
     pub(super) fn sync_searches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.triage.focus_pending) {
+        if self.triage.focus_pending {
+            self.triage.focus_pending = false;
             window.focus(&self.issues_list_focus, cx);
         }
         if self.searches.is_empty() {

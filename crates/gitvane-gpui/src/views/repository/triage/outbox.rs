@@ -49,7 +49,7 @@ fn display(value: &str) -> &str {
 
 impl RepositoryView {
     pub(super) fn queue_action(&mut self, action: JiraQueueAction, cx: &mut Context<Self>) {
-        let state = &mut self.triage;
+        let state = &mut *self.triage;
         if state.queue_busy {
             if action == JiraQueueAction::Check {
                 state.check_pending = true;
@@ -62,7 +62,7 @@ impl RepositoryView {
         let work = self.runtime.jira_queue(connection, action.clone());
         let label = (action != JiraQueueAction::Load).then_some(copy::JOB_UPDATING_JIRA_OUTBOX);
         self.spawn_tracked(label, work, cx, move |view, result, cx| {
-            let state = &mut view.triage;
+            let state = &mut *view.triage;
             if state.generation != generation {
                 return;
             }

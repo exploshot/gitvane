@@ -17,6 +17,11 @@ const RELATIVE_UNITS: [(i64, i64, &str); 3] = [
     (SECONDS_PER_DAY, SECONDS_PER_HOUR, "h"),
 ];
 const RELATIVE_LONGEST_SUFFIX: &str = "d";
+const RELATIVE_BUCKET_SECONDS: i64 = SECONDS_PER_MINUTE;
+
+pub fn relative_bucket(now: SystemTime) -> i64 {
+    epoch_seconds(now).div_euclid(RELATIVE_BUCKET_SECONDS)
+}
 
 pub fn relative_short(timestamp: i64, now: i64) -> String {
     let elapsed = now.saturating_sub(timestamp).max(0);

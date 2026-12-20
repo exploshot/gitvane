@@ -1653,7 +1653,7 @@ fn worktree_removal_status(
             }
         }
     }
-    if let Some(reason) = unaccounted_modules(repo.path(), &absorbed_gitdirs)? {
+    if let Some(reason) = unaccounted_modules(repo.path(), checkout, &absorbed_gitdirs)? {
         nested.get_or_insert(NestedBlock { path: repo.path().join(MODULES_DIRECTORY), reason });
     }
     if nested.is_none()

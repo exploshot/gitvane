@@ -67,6 +67,7 @@ pub(crate) fn refuse_staged_modules_unless_verified(
 
 pub(crate) fn unaccounted_modules(
     admin: &Path,
+    checkout: &Path,
     absorbed: &BTreeSet<PathBuf>,
 ) -> Result<Option<NestedReason>, Error> {
     let Some(found) = module_gitdirs(admin)? else {
@@ -76,16 +77,16 @@ pub(crate) fn unaccounted_modules(
         return Ok(Some(NestedReason::UnaccountedModules));
     }
     for gitdir in found.difference(absorbed) {
-        if let Err(reason) = unaccounted_gitdir_clean(gitdir) {
+        if let Err(reason) = unaccounted_gitdir_clean(gitdir, checkout) {
             return Ok(Some(reason));
         }
     }
     Ok(None)
 }
 
-fn unaccounted_gitdir_clean(gitdir: &Path) -> Result<(), NestedReason> {
+fn unaccounted_gitdir_clean(gitdir: &Path, contained_in: &Path) -> Result<(), NestedReason> {
     let repo = Repository::open_bare(gitdir).map_err(|error| git_err(REMOVE_OPERATION, error))?;
-    let modified = match recorded_checkout(&repo, gitdir)? {
+    let modified = match recorded_checkout(&repo, gitdir, contained_in)? {
         Some(checkout) => {
             repo.set_workdir(&checkout, false).map_err(|error| git_err(REMOVE_OPERATION, error))?;
             if unignored_nested_repository(&repo, &checkout, &HashSet::new())?.is_some() {
@@ -104,15 +105,27 @@ fn unaccounted_gitdir_clean(gitdir: &Path) -> Result<(), NestedReason> {
     }
 }
 
-fn recorded_checkout(repo: &Repository, gitdir: &Path) -> Result<Option<PathBuf>, Error> {
+fn recorded_checkout(
+    repo: &Repository,
+    gitdir: &Path,
+    contained_in: &Path,
+) -> Result<Option<PathBuf>, NestedReason> {
     let config = repo.config().map_err(|error| git_err(REMOVE_OPERATION, error))?;
     let recorded = match config.get_path(WORKTREE_CONFIG_KEY) {
         Ok(path) => gitdir.join(path),
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
-        Err(error) => return Err(git_err(REMOVE_OPERATION, error)),
+        Err(error) => return Err(git_err(REMOVE_OPERATION, error).into()),
     };
-    if !removal_file_type(&recorded)?.is_some_and(|kind| kind.is_dir()) {
-        return Ok(None);
+    match removal_file_type(&recorded)? {
+        None => return Ok(None),
+        Some(kind) if kind.is_symlink() => return Err(NestedReason::WorkdirMismatch),
+        Some(kind) if !kind.is_dir() => return Ok(None),
+        Some(_) => {}
+    }
+    let recorded = recorded.canonicalize().map_err(remove_error)?;
+    let root = contained_in.canonicalize().map_err(remove_error)?;
+    if recorded == root || !recorded.starts_with(&root) {
+        return Err(NestedReason::WorkdirMismatch);
     }
     let populated = std::fs::read_dir(&recorded)
         .map_err(remove_error)?
@@ -125,9 +138,13 @@ fn recorded_checkout(repo: &Repository, gitdir: &Path) -> Result<Option<PathBuf>
 
 fn index_differs_from_head(repo: &Repository) -> Result<bool, Error> {
     let git_error = |error| git_err(REMOVE_OPERATION, error);
-    let head = repo.head().map_err(git_error)?.peel_to_tree().map_err(git_error)?;
+    let head = match repo.head() {
+        Ok(head) => Some(head.peel_to_tree().map_err(git_error)?),
+        Err(error) if error.code() == ErrorCode::UnbornBranch => None,
+        Err(error) => return Err(git_error(error)),
+    };
     let index = repo.index().map_err(git_error)?;
-    let diff = repo.diff_tree_to_index(Some(&head), Some(&index), None).map_err(git_error)?;
+    let diff = repo.diff_tree_to_index(head.as_ref(), Some(&index), None).map_err(git_error)?;
     Ok(diff.deltas().next().is_some())
 }
 
@@ -142,7 +159,7 @@ fn history_block(repo: &Repository) -> Result<Option<NestedReason>, Error> {
         return Ok(Some(NestedReason::AdminModules));
     }
     match repo.find_reference(STASH_REFERENCE) {
-        Ok(_) => return Ok(Some(NestedReason::Modified)),
+        Ok(_) => return Ok(Some(NestedReason::Stash)),
         Err(error) if error.code() == ErrorCode::NotFound => {}
         Err(error) => return Err(git_err(REMOVE_OPERATION, error)),
     }
@@ -166,7 +183,11 @@ fn unpushed_commits(repo: &Repository) -> Result<bool, Error> {
             Err(error) => return Err(walk_error(error)),
         }
     }
-    walk.push_head().map_err(walk_error)?;
+    match repo.head() {
+        Ok(_) => walk.push_head().map_err(walk_error)?,
+        Err(error) if error.code() == ErrorCode::UnbornBranch => {}
+        Err(error) => return Err(walk_error(error)),
+    }
     for detached in linked_worktree_heads(repo)? {
         walk.push(detached).map_err(walk_error)?;
     }
@@ -282,9 +303,6 @@ fn absorbed_gitdir(path: &Path, recorded: Oid) -> Result<PathBuf, NestedReason> 
     }
     if !checkout_statuses(&repo)?.is_empty() {
         return Err(NestedReason::Modified);
-    }
-    if admin_modules_present(repo.path())? {
-        return Err(NestedReason::AdminModules);
     }
     if unignored_nested_repository(&repo, path, &HashSet::new())?.is_some() {
         return Err(NestedReason::NestedRepository);

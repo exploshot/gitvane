@@ -4,7 +4,7 @@ use std::{
 };
 
 use git2::{BranchType, Repository, RepositoryState, Signature, WorktreeLockStatus};
-use shared_errors::Error;
+use shared_errors::{Error, NestedReason};
 use shared_types::{
     CheckoutRequest, ConsequenceBlocker, DestructiveOperation, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest,
@@ -1152,4 +1152,19 @@ fn remove_worktree_refuses_nested_modules_dir_with_unpushed_work() {
         .expect("nested commit must succeed");
     assert_removal_refused(&fixture, &path, &gitdir);
     assert!(gitdir.join(INNER_MODULE).join("HEAD").is_file());
+}
+
+#[test]
+fn remove_worktree_refuses_unaccounted_module_gitdir_whose_core_worktree_escapes_the_checkout() {
+    let (fixture, _origin) = fixture_with_submodule("unaccounted-escaping-core-worktree");
+    let (path, gitdir) = worktree_with_deinitialised_submodule(&fixture, |_| {});
+    let outside = build_scratch_directory("unaccounted-escaping-core-worktree-outside");
+    Repository::init(outside.path.join(INNER_MODULE)).expect("outside repository must init");
+    git(&gitdir, &["config", "--file", "config", "core.worktree", &path_string(&outside.path)]);
+    let error = git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+        .expect_err("a core.worktree outside the checkout must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains(&NestedReason::WorkdirMismatch.to_string())));
+    assert!(gitdir.join("HEAD").is_file());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
 }

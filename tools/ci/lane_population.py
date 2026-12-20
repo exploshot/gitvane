@@ -222,7 +222,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 94),
-    'git-engine': ('git_engine_integration', 2515),
+    'git-engine': ('git_engine_integration', 2516),
     'agents': ('agents_integration', 609),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1036),
@@ -237,7 +237,7 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 589,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 610, 'git-engine': 2511, 'shared-types': 541, 'workspace-runtime': 1899, 'gitvane-cli': 1578}
+MACOS_CONSOLIDATED_TESTS = {'agents': 610, 'git-engine': 2512, 'shared-types': 541, 'workspace-runtime': 1899, 'gitvane-cli': 1578}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1922}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 20),
@@ -335,7 +335,7 @@ MACOS_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': '1209eb1b1eb76ed6ce6d516f9eddb83ff76b2e12c134a6b6e91f1de0262250a1',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2514),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2515),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1035),
 }
 REQUIRED_TEST_NAMES = {
@@ -397,6 +397,7 @@ ADDED_TEST_NAMES = {
         'graph_pages::streamed_graph_externalizes_state_at_the_negotiated_cursor_budget',
         'graph_pages::streamed_log_terminal_commit_uses_the_full_response_budget',
         'graph_pages::streamed_wide_graph_externalizes_state_and_renders_across_pages',
+        'worktree_lock_and_removal::remove_worktree_refuses_unaccounted_module_gitdir_whose_core_worktree_escapes_the_checkout',
     ),
     'store': (
         'sql_saved_view_filter::unknown_data_never_matches_a_predicate_so_its_negation_includes_it',

@@ -17,6 +17,8 @@ pub enum NestedReason {
     HeadNotRecorded,
     #[error("submodule has uncommitted changes")]
     Modified,
+    #[error("submodule has a stash")]
+    Stash,
     #[error("submodule has nested submodule data")]
     AdminModules,
     #[error("submodule contains a nested repository")]

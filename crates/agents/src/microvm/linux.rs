@@ -493,20 +493,33 @@ impl LinuxHost for RealLinuxHost {
     }
 
     fn check_user_namespace(&self) -> Result<()> {
-        let pid = unsafe { libc::fork() };
+        let denied = || refused(MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied);
+        let flags = libc::CLONE_NEWUSER | libc::CLONE_FILES | libc::SIGCHLD;
+        let unused = std::ptr::null_mut::<libc::c_void>();
+        // see NGG-2650
+        let pid = libc::pid_t::try_from(unsafe {
+            libc::syscall(
+                libc::SYS_clone,
+                libc::c_long::from(flags),
+                unused,
+                unused,
+                unused,
+                unused,
+            )
+        })
+        .map_err(|_| denied())?;
         if pid < 0 {
-            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied));
+            return Err(denied());
         }
         if pid == 0 {
-            let code = if unsafe { libc::unshare(libc::CLONE_NEWUSER) } == 0 { 0 } else { 1 };
-            unsafe { libc::_exit(code) };
+            unsafe { libc::_exit(0) };
         }
         let mut status = 0;
         if unsafe { libc::waitpid(pid, &mut status, 0) } != pid
             || !libc::WIFEXITED(status)
             || libc::WEXITSTATUS(status) != 0
         {
-            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied));
+            return Err(denied());
         }
         Ok(())
     }

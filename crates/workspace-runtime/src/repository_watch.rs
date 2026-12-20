@@ -588,7 +588,7 @@ impl RepositoryWatchService {
                                 }
                             }
                         }
-                        if matches!(event.kind, EventKind::Access(_))
+                        if crate::status_cache::is_read_only_access(&event.kind)
                             && !callback_topology.load(Ordering::Acquire)
                         {
                             return;
@@ -899,7 +899,7 @@ pub fn topology_invalidated(
     if event.need_rescan() {
         return Ok(true);
     }
-    if matches!(event.kind, EventKind::Access(_)) {
+    if crate::status_cache::is_read_only_access(&event.kind) {
         return Ok(false);
     }
     // see NGG-302

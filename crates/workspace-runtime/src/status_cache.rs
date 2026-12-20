@@ -72,8 +72,13 @@ impl WatchPresence {
 }
 
 // see NGG-4248
+pub fn is_read_only_access(kind: &notify::EventKind) -> bool {
+    use notify::event::{AccessKind, AccessMode};
+    matches!(kind, notify::EventKind::Access(access) if *access != AccessKind::Close(AccessMode::Write))
+}
+
 pub fn event_invalidates(result: &notify::Result<notify::Event>) -> bool {
-    !matches!(result, Ok(event) if matches!(event.kind, notify::EventKind::Access(_)))
+    !matches!(result, Ok(event) if is_read_only_access(&event.kind))
 }
 
 pub fn invalidate(watched: &[PathBuf]) -> Result<()> {

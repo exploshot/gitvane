@@ -152,12 +152,11 @@ fn access_events_do_not_invalidate_but_changes_and_errors_do() {
         EventKind::Modify(ModifyKind::Data(DataChange::Any)),
         EventKind::Create(notify::event::CreateKind::File),
         EventKind::Remove(notify::event::RemoveKind::File),
+        EventKind::Access(AccessKind::Close(AccessMode::Write)),
     ];
-    assert_eq!(access.len(), 2);
     for kind in access {
         assert!(!event_invalidates(&Ok(Event::new(kind))));
     }
-    assert_eq!(changes.len(), 3);
     for kind in changes {
         assert!(event_invalidates(&Ok(Event::new(kind))));
     }

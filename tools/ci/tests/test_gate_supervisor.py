@@ -455,7 +455,7 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('Gate silence bound expired', errors.getvalue())
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         invocations = [line for line in make.splitlines() if 'gate.py precommand' in line]
-        self.assertEqual(len(invocations), 11)
+        self.assertEqual(len(invocations), 12)
         for invocation in invocations:
             self.assertTrue('--silence-seconds "$${GATE_SILENCE_SECONDS}"' in invocation
                             or '--silence-seconds $(call shell-quote,$(parse-silence))' in invocation)

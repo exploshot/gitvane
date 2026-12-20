@@ -241,7 +241,8 @@ class ChangedPathsWiringTests(unittest.TestCase):
         self.assertIn('.fast.verdict', trap)
         self.assertIn('"$$list"', trap)
         self.assertIn('exit "$$status"', trap)
-        self.assertLess(fast.index('list=;'), fast.index('list=$$('))
+        self.assertEqual(fast.count('list=$$('), 1)
+        self.assertLess(fast.index('list=$$('), fast.index("trap '"))
 
     def test_both_python_test_lanes_receive_the_changed_paths(self):
         source = INDEX.read_text()

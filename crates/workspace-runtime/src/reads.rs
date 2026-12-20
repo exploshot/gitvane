@@ -1548,20 +1548,33 @@ fn dispatch_read(
                 snapshot: snapshot.clone(),
                 revision: revision.clone(),
             };
-            let sha =
-                git_engine::resolve_revision(path, &revision).map_err(|error| match error {
-                    Error::Validation { .. } => {
-                        Error::RevisionInvalid { revision: revision.clone() }
-                    }
-                    other => other,
-                })?;
             let index = history_index(services)?;
-            let position =
-                index.position(&authority.history_admission(), &snapshot, &sha, checkpoint)?;
+            let history = authority.history_admission();
+            let indexed = if git_engine::is_canonical_oid(&revision) {
+                index.position(&history, &snapshot, &revision, checkpoint)?
+            } else {
+                None
+            };
+            let (sha, position) = match indexed {
+                Some(position) => (revision.clone(), Some(position)),
+                None => {
+                    let sha =
+                        git_engine::resolve_revision(path, &revision).map_err(
+                            |error| match error {
+                                Error::Validation { .. } => {
+                                    Error::RevisionInvalid { revision: revision.clone() }
+                                }
+                                other => other,
+                            },
+                        )?;
+                    let position = index.position(&history, &snapshot, &sha, checkpoint)?;
+                    (sha, position)
+                }
+            };
             let range = position
                 .map(|position| {
                     index.range(
-                        &authority.history_admission(),
+                        &history,
                         &snapshot,
                         crate::history_reveal::window_start(position),
                         crate::history_reveal::REVEAL_WINDOW_ROWS,

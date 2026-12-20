@@ -221,10 +221,11 @@ enum BlobHasher {
 }
 
 impl BlobHasher {
-    fn new(format: ObjectFormat) -> Self {
+    fn new(format: ObjectFormat) -> Result<Self, git2::Error> {
         match format {
-            ObjectFormat::Sha1 => Self::Sha1(Sha1::new()),
-            ObjectFormat::Sha256 => Self::Sha256(Sha256::new()),
+            ObjectFormat::Sha1 => Ok(Self::Sha1(Sha1::new())),
+            ObjectFormat::Sha256 => Ok(Self::Sha256(Sha256::new())),
+            _ => Err(git2::Error::from_str(crate::validation::UNSUPPORTED_OBJECT_FORMAT)),
         }
     }
 
@@ -256,7 +257,8 @@ fn hash_workdir_file(
         path: Some(path.to_path_buf()),
         detail: error.to_string(),
     })?;
-    let mut hasher = BlobHasher::new(format);
+    let mut hasher =
+        BlobHasher::new(format).map_err(|error| git_err(STATUS_BLOB_OPERATION, error))?;
     hasher.update(format!("blob {expected_bytes}\0").as_bytes());
     let mut seen_bytes = 0_u64;
     let mut buffer = [0_u8; STATUS_HASH_CHUNK_BYTES];

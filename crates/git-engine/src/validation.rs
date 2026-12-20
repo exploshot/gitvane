@@ -14,7 +14,7 @@ pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
 pub const SHA1_OID_HEX_LEN: usize = 40;
 pub const SHA256_OID_HEX_LEN: usize = 64;
 pub const MAX_OID_HEX_LEN: usize = SHA256_OID_HEX_LEN;
-const UNSUPPORTED_OBJECT_FORMAT: &str = "unsupported repository object format";
+pub(crate) const UNSUPPORTED_OBJECT_FORMAT: &str = "unsupported repository object format";
 const REPOSITORY_OID_MISMATCH: &str = "object ID does not match the repository object format";
 const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
 

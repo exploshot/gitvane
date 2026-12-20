@@ -5,7 +5,7 @@ use std::{
     thread,
 };
 
-use git2::{Oid, Repository, RepositoryState};
+use git2::{DiffOptions, Oid, Repository, RepositoryState};
 use shared_errors::{Error, RebaseCause};
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
@@ -251,8 +251,11 @@ fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> R
     let staged = repo
         .diff_tree_to_index(Some(&head_tree), None, None)
         .map_err(|error| rebase_error(error.to_string()))?;
-    let unstaged =
-        repo.diff_index_to_workdir(None, None).map_err(|error| rebase_error(error.to_string()))?;
+    let mut options = DiffOptions::new();
+    options.update_index(false);
+    let unstaged = repo
+        .diff_index_to_workdir(None, Some(&mut options))
+        .map_err(|error| rebase_error(error.to_string()))?;
     if staged.deltas().next().is_some() || unstaged.deltas().next().is_some() {
         return Ok(());
     }

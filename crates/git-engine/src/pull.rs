@@ -360,7 +360,7 @@ fn pull_branch_with_conflict_policy(
         }
         if has_local_changes {
             let mut checkout = CheckoutBuilder::new();
-            checkout.dry_run();
+            checkout.dry_run().update_index(false);
             match repo.checkout_tree(target.as_object(), Some(&mut checkout)) {
                 Ok(()) => {}
                 Err(error)
@@ -483,7 +483,7 @@ fn head_matches(repo: &Repository, branch_ref: &str, previous: Oid) -> Result<bo
 
 fn dirty(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true);
+    options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
     Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
 }
 

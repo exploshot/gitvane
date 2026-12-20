@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 #[cfg(not(target_os = "macos"))]
 use git2::build::CheckoutBuilder;
-use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
+use git2::{DiffOptions, ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
@@ -596,7 +596,11 @@ pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<
             continue;
         };
         let mut options = StatusOptions::new();
-        options.include_untracked(true).include_ignored(false).recurse_untracked_dirs(true);
+        options
+            .include_untracked(true)
+            .include_ignored(false)
+            .recurse_untracked_dirs(true)
+            .update_index(false);
         let statuses =
             repository.statuses(Some(&mut options)).map_err(|err| git_err(OPERATION, err))?;
         if statuses.iter().any(|entry| entry.status() != Status::CURRENT) {
@@ -828,8 +832,10 @@ fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
         Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
         Err(err) => return Err(git_err(OPERATION, err)),
     };
+    let mut diff_options = DiffOptions::new();
+    diff_options.update_index(false);
     let diff = repository
-        .diff_tree_to_workdir_with_index(Some(&tree), None)
+        .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut diff_options))
         .map_err(|err| git_err(OPERATION, err))?;
     let workdir_holds_stale = diff.deltas().next().is_none();
     let head_tree = repository
@@ -863,7 +869,11 @@ fn refuse_untracked_target_collisions(
         .and_then(|head| head.peel_to_tree())
         .map_err(|err| git_err(OPERATION, err))?;
     let mut status_options = StatusOptions::new();
-    status_options.include_untracked(true).include_ignored(false).recurse_untracked_dirs(true);
+    status_options
+        .include_untracked(true)
+        .include_ignored(false)
+        .recurse_untracked_dirs(true)
+        .update_index(false);
     let statuses =
         repository.statuses(Some(&mut status_options)).map_err(|err| git_err(OPERATION, err))?;
     for entry in statuses.iter() {

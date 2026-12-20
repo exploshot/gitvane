@@ -2639,7 +2639,7 @@ fn validate_source_tip(repository: &Repository, branch: &str, expected: Oid) -> 
 
 pub(crate) fn source_has_pending_changes(repository: &Repository) -> Result<bool, git2::Error> {
     let mut options = git2::StatusOptions::new();
-    options.include_untracked(false).include_ignored(false);
+    options.include_untracked(false).include_ignored(false).update_index(false);
     let statuses = repository.statuses(Some(&mut options))?;
     Ok(!statuses.is_empty() || repository.state() != git2::RepositoryState::Clean)
 }
@@ -2655,7 +2655,7 @@ fn require_clean_source(repository: &Repository) -> Result<(), Error> {
 
 fn checkout_matches(repository: &Repository, tree: &git2::Tree<'_>) -> Result<bool, Error> {
     let mut options = git2::DiffOptions::new();
-    options.include_untracked(false).include_ignored(false);
+    options.include_untracked(false).include_ignored(false).update_index(false);
     let index_diff = repository
         .diff_tree_to_index(Some(tree), None, None)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
@@ -2879,7 +2879,7 @@ pub(crate) fn checkout_rebase_tree(
         checkout.overwrite_ignored(false);
     }
     if dry_run {
-        checkout.dry_run();
+        checkout.dry_run().update_index(false);
     }
     checkout.notify(|_, path, _, _, _| {
         if let Some(path) = path {

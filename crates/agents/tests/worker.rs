@@ -16,6 +16,7 @@ const POLL: Duration = Duration::from_millis(1);
 const TTL: Duration = Duration::from_secs(20);
 const HEARTBEAT: Duration = Duration::from_millis(5);
 const SHUTDOWN_BOUND: Duration = Duration::from_secs(2);
+const REPLACEMENT_ROUNDS: usize = 200;
 const OPERATION: &str = "finite_worker_fixture";
 const DETAIL: &str = "retained job error";
 
@@ -261,6 +262,30 @@ async fn drop_requests_stop_but_retained_job_keeps_capacity_until_completion() {
     release.send(()).unwrap();
     until(|| fixture.service.snapshot().unwrap().is_empty()).await;
     fixture.reacquire(initial[0].fence);
+}
+
+#[tokio::test]
+async fn empty_snapshot_after_retained_completion_always_admits_a_replacement() {
+    for _ in 0..REPLACEMENT_ROUNDS {
+        let fixture = Fixture::new();
+        let (entered, started, release, released) = held_job();
+        let worker = fixture.spawn(move |_context| {
+            entered.send(()).unwrap();
+            released.recv_timeout(WAIT).unwrap();
+            Ok(())
+        });
+        started.recv_timeout(WAIT).unwrap();
+        let initial = fixture.service.snapshot().unwrap();
+        drop(worker);
+        release.send(()).unwrap();
+        let deadline = Instant::now() + WAIT;
+        while !fixture.service.snapshot().unwrap().is_empty() {
+            assert!(Instant::now() < deadline);
+        }
+        let owner = fixture.service.open_session("replacement").unwrap();
+        let lease = fixture.service.acquire(&owner, &fixture.worktree(), "replacement", TTL);
+        assert!(lease.unwrap().fence() > initial[0].fence);
+    }
 }
 
 #[tokio::test]

@@ -10,9 +10,11 @@ use futures_util::future::{BoxFuture, Shared};
 use shared_errors::{Error, Result};
 use shared_types::RepositoryStatus;
 
+use git_engine::STATUS_RUN_DEADLINE;
+
 const COALESCER_OPERATION: &str = "status_coalescer";
 const COALESCER_POISONED: &str = "status coalescer lock poisoned";
-const CHAIN_WAIT_DEADLINE: Duration = Duration::from_secs(60);
+const CHAIN_WAIT_DEADLINE: Duration = STATUS_RUN_DEADLINE;
 const STATUS_TASK_FAILED: &str = "status read task failed";
 
 type Flight = Shared<BoxFuture<'static, Result<RepositoryStatus>>>;
@@ -65,6 +67,16 @@ impl Inner {
         }
         Ok(())
     }
+
+    fn release_follow_up(&self, path: &Path, id: u64) -> Result<()> {
+        let mut entries = self.locked()?;
+        if let Some(entry) = entries.get_mut(path)
+            && entry.next.as_ref().is_some_and(|follow_up| follow_up.id == id)
+        {
+            entry.next = None;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -86,7 +98,10 @@ where
     let inner = Arc::clone(inner);
     let task = tokio::spawn(async move {
         if let Some(previous) = after {
-            tokio::time::timeout(CHAIN_WAIT_DEADLINE, previous).await.ok();
+            match tokio::time::timeout(CHAIN_WAIT_DEADLINE, previous).await {
+                Ok(_previous_outcome) => {}
+                Err(_elapsed) => inner.release_follow_up(&path, id)?,
+            }
         }
         let result = read().await;
         inner.finish(&path, id)?;

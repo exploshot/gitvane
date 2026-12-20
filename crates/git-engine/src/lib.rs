@@ -358,8 +358,8 @@ pub use stash::{
 };
 pub use status::{
     InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS,
-    StatusIdentity, StatusSnapshot, get_refreshing_repository_status, get_repository_status,
-    get_repository_status_with_checkpoint, get_status_snapshot,
+    STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot, get_refreshing_repository_status,
+    get_repository_status, get_repository_status_with_checkpoint, get_status_snapshot,
     get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths, in_progress_operations,
 };
 pub use submodules::{

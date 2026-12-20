@@ -24,7 +24,7 @@ const GIT_PROGRAM: &str = "git";
 pub(crate) const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames"];
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
-const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
+pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
 const STATUS_STAT_REFRESH_THRESHOLD: Duration = Duration::from_millis(100);
 const MAX_STATUS_CLI_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_STATUS_CLI_ERROR_BYTES: usize = 64 * 1024;

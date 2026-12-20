@@ -139,6 +139,12 @@ pub fn dependency_delta_count(label: &str, count: usize) -> String {
     format!("{count} {label}")
 }
 
+pub fn dependency_releases_failed(failed: usize, unstable: usize) -> String {
+    format!(
+        "{DEPENDENCY_RELEASES_FAILED}: {failed} lookups failed, {unstable} without a stable release"
+    )
+}
+
 pub fn dependency_origin_found(oid: &str, summary: &str, truncated: bool) -> String {
     if truncated {
         format!("{DEPENDENCY_ORIGIN_TRUNCATED}: {oid} {summary}")
@@ -330,7 +336,7 @@ pub const DEPENDENCY_DECLARED_TITLE: &str = "Declared in";
 pub const DEPENDENCY_TREE_TITLE: &str = "Dependency tree";
 pub const DEPENDENCY_TREE_TRUNCATED: &str = "The tree was cut at its size limit";
 pub const DEPENDENCY_USAGES_TITLE: &str = "Used in";
-pub const DEPENDENCY_USAGES_TRUNCATED: &str = "The scan was cut at its match limit";
+pub const DEPENDENCY_USAGES_TRUNCATED: &str = "The scan was cut at its limit";
 pub const DEPENDENCY_USAGE_IMPORTS: &str = "Imports and re-exports";
 pub const DEPENDENCY_USAGE_PATHS: &str = "Path references";
 pub const DEPENDENCY_FIX_TITLE: &str = "Fix";

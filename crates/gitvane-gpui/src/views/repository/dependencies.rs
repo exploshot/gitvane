@@ -439,6 +439,7 @@ impl RepositoryView {
             head: load.head,
             base: load.base,
             manifest: manifest.clone(),
+            loaded: None,
             scan,
         });
         let label = if scan {

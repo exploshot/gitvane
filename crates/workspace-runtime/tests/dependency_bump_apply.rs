@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use dependency_insights::bump::plan_bump;
 use dependency_insights::revision::analyze;
-use dependency_insights::usage::UsageMatcher;
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
     DependencyBumpPlan, DependencyIdentity, Ecosystem, LockRewriteBlocker, PackageSource,
@@ -144,26 +143,4 @@ fn apply_refuses_content_that_the_server_would_not_derive() {
         })
     ));
     assert_eq!(std::fs::read_to_string(root.path().join(MANIFEST_PATH)).expect("read"), MANIFEST);
-}
-
-#[test]
-fn rust_usage_pattern_compiles_under_the_grep_size_limit() {
-    let identity = handmade(MANIFEST_PATH).identity;
-    let matcher = UsageMatcher::new(&identity).expect("matcher");
-    let root = tempfile::tempdir().expect("tempdir");
-    let repository = git2::Repository::init(root.path()).expect("init");
-    std::fs::create_dir_all(root.path().join("src")).expect("src");
-    std::fs::write(root.path().join("src/lib.rs"), "use serde::Serialize;\n").expect("source");
-    let mut index = repository.index().expect("index");
-    index.add_path(std::path::Path::new("src/lib.rs")).expect("add");
-    index.write().expect("write");
-    let report = git_engine::grep_tree(
-        &root.path().to_string_lossy(),
-        matcher.pattern(),
-        None,
-        &[],
-        &|| Ok(()),
-    )
-    .expect("pattern compiles under the grep limit");
-    assert!(!report.matches.is_empty());
 }

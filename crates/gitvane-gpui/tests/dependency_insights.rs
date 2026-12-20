@@ -228,7 +228,7 @@ fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
     assert!(!before.contains("1.0.9"));
 
     let releases = model.begin_token_releases().expect("a resolved row needs releases");
-    let fetch = ReleaseFetch::Fetched(FetchedReleases {
+    let fetch = ReleaseFetch::Fetched(Box::new(FetchedReleases {
         rows: vec![DependencyReleaseRow {
             identity: insight.identity,
             resolved_version: "1.0.1".to_owned(),
@@ -240,12 +240,13 @@ fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
             release_days: Default::default(),
         }],
         failed: Default::default(),
+        first_failure: None,
         no_stable_release: 0,
         unchecked: 0,
         policy_failure: None,
         today: 0,
         fetched_at_millis: 0,
-    });
+    }));
     assert!(model.apply_token_releases(releases.generation, fetch).is_none());
     let tokens = model.line_tokens(MANIFEST, Some(3), text);
     let after = &model.token_card(&tokens[0].key).expect("card").row.release;

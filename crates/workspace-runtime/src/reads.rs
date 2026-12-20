@@ -35,6 +35,7 @@ use shared_types::{
     ImageBlobRead, JobId, RepositoryStatus, WorkingFileRead,
 };
 
+use crate::dependency_reads::DependencyIndex;
 use crate::diff_stats_cache::DiffStatsCache;
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
@@ -51,6 +52,7 @@ const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
 const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for this read";
 static DIFF_STATS_CACHE: LazyLock<DiffStatsCache> = LazyLock::new(DiffStatsCache::default);
+static DEPENDENCY_INDEX: LazyLock<DependencyIndex> = LazyLock::new(DependencyIndex::default);
 const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const READ_PROGRESS_TOO_LARGE: &str = "read progress exceeds supported units";
 const REVIEW_STORE_UNAVAILABLE: &str = "review thread store is unavailable for this read";
@@ -1836,6 +1838,7 @@ fn dispatch_read(
                 &revision,
                 &ecosystems,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+                &DEPENDENCY_INDEX,
             )?;
             validated(
                 ReadResult::DependencyInventory(outcome),
@@ -1844,7 +1847,12 @@ fn dispatch_read(
         }
         ReadOperation::DependencyOrigin { revision, manifest, identity } => {
             let outcome = crate::dependency_reads::read_origin(
-                path, &revision, &manifest, &identity, checkpoint,
+                path,
+                &revision,
+                &manifest,
+                &identity,
+                &DEPENDENCY_INDEX,
+                checkpoint,
             )?;
             validated(
                 ReadResult::DependencyOrigin(outcome),
@@ -1857,6 +1865,7 @@ fn dispatch_read(
                 &revision,
                 &manifest,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+                &DEPENDENCY_INDEX,
             )?;
             validated(
                 ReadResult::DependencyTree(view),
@@ -1869,6 +1878,7 @@ fn dispatch_read(
                 &revision,
                 &identity,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+                &DEPENDENCY_INDEX,
             )?;
             validated(
                 ReadResult::DependencyPaths(paths),
@@ -1881,6 +1891,7 @@ fn dispatch_read(
                 &revision,
                 &identity,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+                &DEPENDENCY_INDEX,
             )?;
             validated(
                 ReadResult::DependencyLocations(locations),
@@ -1888,7 +1899,13 @@ fn dispatch_read(
             )
         }
         ReadOperation::DependencyUsages { query } => {
-            let report = crate::dependency_reads::read_usages(path, &query, checkpoint)?;
+            let report = crate::dependency_reads::read_usages(
+                path,
+                &query,
+                services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
+                &DEPENDENCY_INDEX,
+                checkpoint,
+            )?;
             validated(
                 ReadResult::DependencyUsages(report),
                 &ReadOperation::DependencyUsages { query },
@@ -1902,6 +1919,7 @@ fn dispatch_read(
                 &target,
                 services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
                 services.graph_cache.as_deref().map(GraphCacheService::database),
+                &DEPENDENCY_INDEX,
             )?;
             validated(
                 ReadResult::DependencyBumpPlan(plan),

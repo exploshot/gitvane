@@ -84,8 +84,9 @@ impl UsageIndex {
         self.over_cap.push(false);
     }
 
-    pub fn ecosystems(&self) -> Vec<Ecosystem> {
-        self.slots.keys().copied().collect()
+    pub fn selector(&self) -> impl Fn(&str) -> bool + use<> {
+        let ecosystems: Vec<Ecosystem> = self.slots.keys().copied().collect();
+        move |path| ecosystems.iter().any(|ecosystem| wanted_path(*ecosystem, path))
     }
 
     pub fn visit(&mut self, path: &str, content: &[u8]) {
@@ -160,10 +161,6 @@ fn package_root(specifier: &str) -> &str {
         Some((at, _)) => &specifier[..at],
         None => specifier,
     }
-}
-
-pub fn wanted(ecosystems: &[Ecosystem], path: &str) -> bool {
-    ecosystems.iter().any(|ecosystem| wanted_path(*ecosystem, path))
 }
 
 fn wanted_path(ecosystem: Ecosystem, path: &str) -> bool {

@@ -115,21 +115,6 @@ fn selector_of(row: &DependencyInsight) -> DependencyInsightSelector {
     }
 }
 
-pub fn online_selectors(
-    manifest: &str,
-    base: &[DependencyInsight],
-    head: &[DependencyInsight],
-) -> Vec<DependencyInsightSelector> {
-    head.iter()
-        .filter(|row| belongs_to_file(row, manifest))
-        .filter(|row| row.identity.source == PackageSource::Registry)
-        .filter(|row| !unchanged_in(base, row))
-        .map(selector_of)
-        .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
-        .take(MAX_ONLINE_SCAN_ROWS)
-        .collect()
-}
-
 pub fn is_outdated(row: &DependencyInsight) -> Result<bool> {
     match &row.resolved {
         Some(resolved) => Ok(release_update(&row.releases, &resolved.version)?.is_some()),
@@ -203,24 +188,6 @@ pub struct DependencyDetail {
     pub insights: Vec<DependencyInsight>,
     pub comparison: DependencyComparison,
     pub corpus: shared_types::AdvisoryCorpusStatus,
-}
-
-pub fn detail_from(
-    manifest: &str,
-    settings: &DependencyInsightSettings,
-    directory: &Path,
-    (base, head): (&[DependencyInsight], &[DependencyInsight]),
-    incomplete: Option<DependencyReadLimit>,
-) -> Result<DependencyDetail> {
-    Ok(DependencyDetail {
-        path: manifest.to_owned(),
-        online: online_scan_available(settings),
-        insights: file_insights(manifest, head),
-        comparison: dependency_insights::compare::compare_dependencies_with(
-            base, head, incomplete,
-        )?,
-        corpus: corpus_status(directory, settings)?,
-    })
 }
 
 pub fn online_scan_available(settings: &DependencyInsightSettings) -> bool {
@@ -521,6 +488,18 @@ pub struct LoadedRows {
     pub notices: Arc<[DependencyNotice]>,
 }
 
+impl From<DependencyInventoryRead> for LoadedRows {
+    fn from(read: DependencyInventoryRead) -> Self {
+        Self {
+            revision: read.inventory.revision_oid,
+            ecosystems: read.inventory.ecosystems,
+            direct: Arc::from(read.direct),
+            incomplete: read.incomplete,
+            notices: Arc::from(read.notices),
+        }
+    }
+}
+
 pub async fn matched_inventory<R, F>(
     read: &R,
     state: &Arc<store::SqlStore>,
@@ -696,13 +675,7 @@ where
     let settings_ref = &settings;
     let rows = move |revision: String| async move {
         match matched_with(read, directory, settings_ref, revision.clone()).await? {
-            DependencyInventoryOutcome::Ready(inventory) => Ok(LoadedRows {
-                revision,
-                ecosystems: inventory.inventory.ecosystems,
-                direct: Arc::from(inventory.direct),
-                incomplete: inventory.incomplete,
-                notices: Arc::from(inventory.notices),
-            }),
+            DependencyInventoryOutcome::Ready(inventory) => Ok(LoadedRows::from(inventory)),
             DependencyInventoryOutcome::Unavailable { reason } => {
                 Err(unavailable(reason, repository, &revision))
             }
@@ -730,7 +703,16 @@ where
     };
     let head_rows = if scan {
         require_online(&settings)?;
-        let visible = online_selectors(manifest, &base_rows, &head_rows.direct);
+        let head = &head_rows.direct;
+        let visible: Vec<_> = head
+            .iter()
+            .filter(|row| belongs_to_file(row, manifest))
+            .filter(|row| row.identity.source == PackageSource::Registry)
+            .filter(|row| !unchanged_in(&base_rows, row))
+            .map(selector_of)
+            .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
+            .take(MAX_ONLINE_SCAN_ROWS)
+            .collect();
         Arc::from(
             scan_prepared(scope, head_rows.direct.to_vec(), &visible, &settings, state)
                 .await?
@@ -742,7 +724,15 @@ where
     let manifest = manifest.to_owned();
     let directory = directory.to_path_buf();
     run_blocking(INVENTORY_OPERATION, move || {
-        detail_from(&manifest, &settings, &directory, (&base_rows, &head_rows), incomplete)
+        Ok(DependencyDetail {
+            online: online_scan_available(&settings),
+            insights: file_insights(&manifest, &head_rows),
+            comparison: dependency_insights::compare::compare_dependencies_with(
+                &base_rows, &head_rows, incomplete,
+            )?,
+            corpus: corpus_status(&directory, &settings)?,
+            path: manifest,
+        })
     })
     .await
 }
@@ -990,7 +980,7 @@ pub enum ReleaseStatus {
 #[derive(Debug, Clone)]
 pub struct FetchedReleases {
     pub rows: Vec<DependencyReleaseRow>,
-    pub failed: BTreeMap<Ecosystem, usize>,
+    pub failed: BTreeMap<Ecosystem, Vec<Error>>,
     pub no_stable_release: usize,
     pub unchecked: usize,
     pub policy_failure: Option<Error>,
@@ -1006,7 +996,7 @@ pub enum ReleaseFetch {
 
 impl FetchedReleases {
     pub fn incident(&self) -> Option<Error> {
-        let failed: usize = self.failed.values().sum();
+        let failed: usize = self.failed.values().map(Vec::len).sum();
         if failed == 0 && self.no_stable_release == 0 {
             return None;
         }
@@ -1019,8 +1009,14 @@ impl FetchedReleases {
             reason: DependencyInsightsRejection::ReleaseRequestFailed {
                 ecosystem,
                 detail: format!(
-                    "{failed} lookups failed, {} without a stable release",
+                    "{failed} lookups failed, {} without a stable release{}",
                     self.no_stable_release,
+                    self.failed
+                        .values()
+                        .flatten()
+                        .take(1)
+                        .map(|error| format!(": {error}"))
+                        .collect::<String>(),
                 ),
             },
         })
@@ -1086,7 +1082,7 @@ where
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,
     };
-    let mut failed_lookups = std::collections::BTreeSet::new();
+    let mut failed_lookups = BTreeMap::new();
     for (row, resolved) in candidates {
         checkpoint()?;
         let ecosystem = row.identity.ecosystem;
@@ -1104,8 +1100,8 @@ where
         let availability = match cached {
             Some(availability) => availability,
             None => {
-                if failed_lookups.contains(&parts) {
-                    *fetch.failed.entry(ecosystem).or_insert(0) += 1;
+                if let Some(error) = failed_lookups.get(&parts) {
+                    fetch.failed.entry(ecosystem).or_default().push(error.clone());
                     continue;
                 }
                 let looked_up = providers::release::lookup_release(
@@ -1116,18 +1112,24 @@ where
                     transport,
                 )
                 .await;
-                let Ok(availability) = looked_up else {
-                    failed_lookups.insert(parts);
-                    *fetch.failed.entry(ecosystem).or_insert(0) += 1;
-                    continue;
+                let availability = match looked_up {
+                    Ok(availability) => availability,
+                    Err(error) => {
+                        fetch.failed.entry(ecosystem).or_default().push(error.clone());
+                        failed_lookups.insert(parts, error);
+                        continue;
+                    }
                 };
                 store::put_registry_release_cache(cache, &parts, now, &availability)?;
                 availability
             }
         };
-        let Ok(update) = release_update(&availability, &resolved.version) else {
-            *fetch.failed.entry(ecosystem).or_insert(0) += 1;
-            continue;
+        let update = match release_update(&availability, &resolved.version) {
+            Ok(update) => update,
+            Err(error) => {
+                fetch.failed.entry(ecosystem).or_default().push(error);
+                continue;
+            }
         };
         let Some(latest) = availability.latest_stable_overall.clone() else {
             if availability.state == ReleaseState::Known {

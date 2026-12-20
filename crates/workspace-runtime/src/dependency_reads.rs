@@ -394,8 +394,7 @@ impl UsageScan {
         pathspecs: &[String],
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<()> {
-        let ecosystems = self.index.ecosystems();
-        let select = |file: &str| dependency_insights::usage::wanted(&ecosystems, file);
+        let select = self.index.selector();
         let index = &mut self.index;
         git_engine::scan_tree(
             path,
@@ -589,10 +588,9 @@ pub fn apply_bump(path: &str, plan: &DependencyBumpPlan) -> Result<usize> {
     let plan = plan.validated()?;
     let manifest = plan.identity.manifest_path.as_str();
     let documents = working_documents(path, manifest)?;
-    let current = documents
-        .get(manifest)
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .ok_or_else(|| manifest_unknown(manifest))?;
+    let current = documents.get(manifest).ok_or_else(|| manifest_unknown(manifest))?;
+    let current = std::str::from_utf8(current)
+        .map_err(|_| Error::Validation { reason: DOCUMENT_UNREADABLE.to_owned() })?;
     if plan.files.iter().any(|file| file.preimage.as_deref() != Some(current)) {
         return Err(Error::WorkingFileStale { path: manifest.to_owned() });
     }

@@ -250,6 +250,8 @@ mod settings_watch;
 mod source_registry;
 #[path = "../stack_mutation.rs"]
 mod stack_mutation;
+#[path = "../status_coalescer_chain_wait.rs"]
+mod status_coalescer_chain_wait;
 #[path = "../support/stored_devices.rs"]
 mod stored_devices;
 #[path = "../team_document_replica_iroh.rs"]

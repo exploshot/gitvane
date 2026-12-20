@@ -10,7 +10,7 @@ use super::dependency_insights::{DependencyStatus, status_copy};
 use crate::copy;
 use crate::theme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ExploreKind {
     Tree,
     Paths,

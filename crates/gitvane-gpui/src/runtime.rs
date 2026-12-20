@@ -3878,7 +3878,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<DependencyDetail> {
         let source = self.dependencies.clone();
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let read = |operation| session.load(request.path.clone(), operation);
@@ -4022,7 +4022,7 @@ impl RepositoryRuntime {
         identity: DependencyIdentity,
     ) -> RuntimeFuture<DependencyOriginOutcome> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let read = |operation| session.load(path.clone(), operation);
             fetch_dependency_origin(&read, DependencyRevision::try_new(head)?, identity).await
         })
@@ -4036,7 +4036,7 @@ impl RepositoryRuntime {
         kind: ExploreKind,
     ) -> RuntimeFuture<ExploreData> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let read = |operation| session.load(path.clone(), operation);
             let revision = DependencyRevision::try_new(head)?;
             Ok(match kind {

@@ -38,6 +38,7 @@ const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision
 const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
+const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
     "package.json",
     "Cargo.toml",
@@ -980,7 +981,8 @@ pub enum ReleaseStatus {
 #[derive(Debug, Clone)]
 pub struct FetchedReleases {
     pub rows: Vec<DependencyReleaseRow>,
-    pub failed: BTreeMap<Ecosystem, Vec<Error>>,
+    pub failed: BTreeMap<Ecosystem, usize>,
+    pub first_failure: Option<Error>,
     pub no_stable_release: usize,
     pub unchecked: usize,
     pub policy_failure: Option<Error>,
@@ -995,30 +997,25 @@ pub enum ReleaseFetch {
 }
 
 impl FetchedReleases {
-    pub fn incident(&self) -> Option<Error> {
-        let failed: usize = self.failed.values().map(Vec::len).sum();
-        if failed == 0 && self.no_stable_release == 0 {
-            return None;
+    fn record_failure(&mut self, ecosystem: Ecosystem, error: &Error) {
+        *self.failed.entry(ecosystem).or_default() += 1;
+        if self.first_failure.is_none() {
+            self.first_failure = Some(error.clone());
         }
-        let ecosystem = if self.failed.is_empty() {
-            RELEASE_INCIDENT_SCOPE.to_owned()
-        } else {
-            self.failed.keys().map(|ecosystem| ecosystem.name()).collect::<Vec<_>>().join(", ")
-        };
-        Some(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::ReleaseRequestFailed {
-                ecosystem,
-                detail: format!(
-                    "{failed} lookups failed, {} without a stable release{}",
-                    self.no_stable_release,
-                    self.failed
-                        .values()
-                        .flatten()
-                        .take(1)
-                        .map(|error| format!(": {error}"))
-                        .collect::<String>(),
-                ),
-            },
+    }
+
+    pub fn failures(&self) -> usize {
+        self.failed.values().sum()
+    }
+
+    pub fn incident(&self) -> Option<Error> {
+        self.first_failure.clone().or_else(|| {
+            (self.no_stable_release > 0).then(|| Error::DependencyInsights {
+                reason: DependencyInsightsRejection::ReleaseRequestFailed {
+                    ecosystem: RELEASE_INCIDENT_SCOPE.to_owned(),
+                    detail: NO_STABLE_RELEASE.to_owned(),
+                },
+            })
         })
     }
 }
@@ -1076,6 +1073,7 @@ where
     let mut fetch = FetchedReleases {
         rows: Vec::new(),
         failed: BTreeMap::new(),
+        first_failure: None,
         no_stable_release: 0,
         unchecked,
         policy_failure: None,
@@ -1101,7 +1099,7 @@ where
             Some(availability) => availability,
             None => {
                 if let Some(error) = failed_lookups.get(&parts) {
-                    fetch.failed.entry(ecosystem).or_default().push(error.clone());
+                    fetch.record_failure(ecosystem, error);
                     continue;
                 }
                 let looked_up = providers::release::lookup_release(
@@ -1115,7 +1113,7 @@ where
                 let availability = match looked_up {
                     Ok(availability) => availability,
                     Err(error) => {
-                        fetch.failed.entry(ecosystem).or_default().push(error.clone());
+                        fetch.record_failure(ecosystem, &error);
                         failed_lookups.insert(parts, error);
                         continue;
                     }
@@ -1127,7 +1125,7 @@ where
         let update = match release_update(&availability, &resolved.version) {
             Ok(update) => update,
             Err(error) => {
-                fetch.failed.entry(ecosystem).or_default().push(error);
+                fetch.record_failure(ecosystem, &error);
                 continue;
             }
         };

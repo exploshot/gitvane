@@ -235,6 +235,7 @@ fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
             release_days: Default::default(),
         }],
         failed: Default::default(),
+        first_failure: None,
         no_stable_release: 0,
         unchecked: 0,
         policy_failure: None,

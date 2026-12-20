@@ -70,12 +70,6 @@ impl UsageIndex {
         index
     }
 
-    pub fn single(identity: &DependencyIdentity, cap: usize) -> Result<Self> {
-        let mut index = Self { cap, ..Self::default() };
-        index.insert(identity.ecosystem, usage_token(identity), UsageMatcher::new(identity)?);
-        Ok(index)
-    }
-
     fn insert(&mut self, ecosystem: Ecosystem, token: String, matcher: UsageMatcher) {
         let next = self.matchers.len();
         self.slots.entry(ecosystem).or_default().insert(token, next);

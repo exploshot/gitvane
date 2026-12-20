@@ -2088,7 +2088,7 @@ impl DependencyInsightsModel {
         }
         let MatchedInventory { outcome, transitive, online } = matched;
         let (load, direct) = match outcome {
-            DependencyInventoryOutcome::Ready(read) => {
+            DependencyInventoryOutcome::Ready(mut read) => {
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
                 for insight in read.direct.iter().chain(&transitive) {
                     insights.entry(insight.identity.name.as_str()).or_default().push(insight);
@@ -2116,10 +2116,15 @@ impl DependencyInsightsModel {
                 for (key, node) in read.inventory.nodes.iter().enumerate() {
                     by_name.entry(node.identity.name.clone()).or_default().push(key);
                 }
+                let advisory_npm_packages = dependency_config::advisory_npm_packages(&read.direct);
+                let nodes = std::mem::take(&mut read.inventory.nodes);
+                let loaded = LoadedRows::from(read);
+                let direct: Vec<DependencyInsight> =
+                    loaded.direct.iter().cloned().chain(transitive).collect();
                 let data = InventoryData {
-                    advisory_npm_packages: dependency_config::advisory_npm_packages(&read.direct),
+                    advisory_npm_packages,
                     by_name,
-                    nodes: read.inventory.nodes,
+                    nodes,
                     facts,
                     manifests,
                     online_scan_available: online,
@@ -2127,18 +2132,9 @@ impl DependencyInsightsModel {
                     advisories_offline,
                     releases_checked_millis: None,
                     releases_unchecked: 0,
-                    loaded: LoadedRows {
-                        revision: read.inventory.revision_oid,
-                        ecosystems: read.inventory.ecosystems,
-                        direct: Arc::from(read.direct.as_slice()),
-                        incomplete: read.incomplete,
-                        notices: Arc::from(read.notices),
-                    },
+                    loaded,
                 };
-                (
-                    InventoryLoad::Ready(data),
-                    Some(read.direct.into_iter().chain(transitive).collect()),
-                )
+                (InventoryLoad::Ready(data), Some(direct))
             }
             DependencyInventoryOutcome::Unavailable { reason } => {
                 (InventoryLoad::Unavailable(reason), None)

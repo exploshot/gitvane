@@ -139,6 +139,12 @@ pub fn dependency_delta_count(label: &str, count: usize) -> String {
     format!("{count} {label}")
 }
 
+pub fn dependency_releases_failed(failed: usize, unstable: usize) -> String {
+    format!(
+        "{DEPENDENCY_RELEASES_FAILED}: {failed} lookups failed, {unstable} without a stable release"
+    )
+}
+
 pub fn dependency_origin_found(oid: &str, summary: &str, truncated: bool) -> String {
     if truncated {
         format!("{DEPENDENCY_ORIGIN_TRUNCATED}: {oid} {summary}")

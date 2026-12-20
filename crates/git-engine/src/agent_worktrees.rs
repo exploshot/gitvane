@@ -424,8 +424,9 @@ pub fn position_agent_worktree(
     if inspection.dirty || inspection.locked {
         return Err(invalid_request());
     }
-    let oid = crate::validation::parse_oid(base_oid).map_err(|_| invalid_request())?;
     let repo = open_admitted_linked_worktree(&identity.canonical_path, "position_agent_worktree")?;
+    let oid =
+        crate::validation::parse_repository_oid(&repo, base_oid).map_err(|_| invalid_request())?;
     let commit =
         repo.find_commit(oid).map_err(|error| git_err("position_agent_worktree", error))?;
     let mut checkout = CheckoutBuilder::new();
@@ -445,9 +446,10 @@ pub fn committed_agent_worktree_head(
     if inspection.dirty || inspection.locked {
         return Err(invalid_request());
     }
-    let base = crate::validation::parse_oid(base_oid).map_err(|_| invalid_request())?;
     let repo =
         open_admitted_linked_worktree(&identity.canonical_path, "committed_agent_worktree_head")?;
+    let base =
+        crate::validation::parse_repository_oid(&repo, base_oid).map_err(|_| invalid_request())?;
     let base_commit =
         repo.find_commit(base).map_err(|error| git_err("committed_agent_worktree_head", error))?;
     let head = repo

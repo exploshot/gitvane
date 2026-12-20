@@ -116,8 +116,8 @@ pub fn first_parent_window(
     commit_sha: &str,
     limit: usize,
 ) -> Result<FirstParentWindow, Error> {
-    let oid = parse_oid(commit_sha)?;
     let repo = open_repository(repo_path)?;
+    let oid = parse_oid(&repo, commit_sha)?;
     let walk = first_parent_walk(&repo, oid, FIRST_PARENT_WALK)?;
     let mut commits = Vec::new();
     let mut truncated = false;
@@ -149,9 +149,9 @@ pub fn resolve_merge_base(
     base_sha: &str,
     head_sha: &str,
 ) -> Result<String, Error> {
-    let base_oid = parse_oid(base_sha)?;
-    let head_oid = parse_oid(head_sha)?;
     let repo = open_repository(repo_path)?;
+    let base_oid = parse_oid(&repo, base_sha)?;
+    let head_oid = parse_oid(&repo, head_sha)?;
     let base = repo.find_commit(base_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
     let head = repo.find_commit(head_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
     repo.merge_base(base.id(), head.id())
@@ -164,14 +164,14 @@ pub fn is_ancestor(
     ancestor_sha: &str,
     descendant_sha: &str,
 ) -> Result<bool, Error> {
-    let ancestor = parse_oid(ancestor_sha)?;
-    let descendant = parse_oid(descendant_sha)?;
     let repo = open_repository(repo_path)?;
+    let ancestor = parse_oid(&repo, ancestor_sha)?;
+    let descendant = parse_oid(&repo, descendant_sha)?;
     reachable_from_head(&repo, descendant, ancestor, IS_ANCESTOR)
 }
 
-fn parse_oid(sha: &str) -> Result<Oid, Error> {
-    crate::validation::parse_oid(sha)
+fn parse_oid(repo: &Repository, sha: &str) -> Result<Oid, Error> {
+    crate::validation::parse_repository_oid(repo, sha)
         .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })
 }
 

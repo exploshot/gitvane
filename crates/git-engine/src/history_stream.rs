@@ -279,14 +279,14 @@ where
 {
     checkpoint()?;
     let mut current = snapshot.bound_pin_tip(full_name, expected_tip)?;
+    let repo = open_captured_repository(snapshot.repository_id(), FIRST_PARENT_OPERATION)?;
     let shallow = snapshot
         .all_refs
         .shallow_boundaries()
-        .map(crate::validation::parse_oid)
+        .map(|oid| crate::validation::parse_repository_oid(&repo, oid))
         .collect::<Result<HashSet<_>, _>>()
         .map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
     checkpoint()?;
-    let repo = open_captured_repository(snapshot.repository_id(), FIRST_PARENT_OPERATION)?;
     let odb = repo.odb().map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
     let mut count = 0u64;
     loop {
@@ -301,7 +301,7 @@ where
         if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
             return Err(invalid(OVERSIZED_COMMIT));
         }
-        let parents = parents_from_bytes(object.data())?;
+        let parents = parents_from_bytes(&repo, object.data())?;
         checkpoint()?;
         emit(current)?;
         count = count.checked_add(1).ok_or_else(|| invalid("first-parent population overflow"))?;
@@ -517,7 +517,7 @@ where
                         expected_parents: None,
                     });
                     entry.timestamp = Some(timestamp);
-                    for parent in parents_from_bytes(object.data())? {
+                    for parent in parents_from_bytes(&repository, object.data())? {
                         if shallow.contains(&oid) {
                             boundary_parents.push(parent);
                             continue;
@@ -589,7 +589,7 @@ where
                 if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
                     return Err(invalid(OVERSIZED_COMMIT));
                 }
-                let parents = parents_from_bytes(object.data())?;
+                let parents = parents_from_bytes(&repository, object.data())?;
                 #[cfg(unix)]
                 if let Some(entry) = metadata.get(&oid)
                     && let Some(expected) = entry.expected_parents
@@ -930,7 +930,7 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
 }
 
-fn parents_from_bytes(data: &[u8]) -> Result<Vec<Oid>, Error> {
+fn parents_from_bytes(repository: &Repository, data: &[u8]) -> Result<Vec<Oid>, Error> {
     let mut parents = Vec::new();
     for line in data.split(|byte| *byte == b'\n') {
         if line.is_empty() {
@@ -940,7 +940,8 @@ fn parents_from_bytes(data: &[u8]) -> Result<Vec<Oid>, Error> {
             let parent =
                 std::str::from_utf8(parent).map_err(|error| invalid(&error.to_string()))?;
             parents.push(
-                crate::validation::parse_oid(parent).map_err(|error| git_err(OPERATION, error))?,
+                crate::validation::parse_repository_oid(repository, parent)
+                    .map_err(|error| git_err(OPERATION, error))?,
             );
         }
     }

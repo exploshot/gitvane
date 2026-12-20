@@ -330,7 +330,7 @@ fn compare_symlink(
         scan.note(SubmoduleDirtyUnknown::FileTooLarge);
         return Ok(());
     }
-    match Oid::hash_object(ObjectType::Blob, bytes) {
+    match Oid::hash_object_ext(ObjectType::Blob, bytes, entry.id.object_format()) {
         Ok(oid) if oid != entry.id => scan.modified += 1,
         Ok(_) => {}
         Err(_) => scan.note(SubmoduleDirtyUnknown::ScanFailed),
@@ -420,7 +420,8 @@ fn resolve_candidates(
                     scan.note(SubmoduleDirtyUnknown::ContentFiltersUnsupported);
                     continue;
                 }
-                match Oid::hash_object(ObjectType::Blob, &bytes) {
+                match Oid::hash_object_ext(ObjectType::Blob, &bytes, candidate.oid.object_format())
+                {
                     Ok(oid) if oid != candidate.oid => scan.modified += 1,
                     Ok(_) => {}
                     Err(_) => scan.note(SubmoduleDirtyUnknown::ScanFailed),

@@ -27,7 +27,7 @@ use crate::{
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
-    validation::{parse_oid, parse_repository_oid, repository_oid_hex_len},
+    validation::{parse_repository_oid, repository_oid_hex_len},
 };
 
 const OPERATION: &str = "history_purge";
@@ -1013,7 +1013,8 @@ impl Rewrite<'_> {
     }
 
     fn object(&mut self, kind: ObjectType, bytes: Vec<u8>) -> Result<Oid, Error> {
-        let oid = Oid::hash_object(kind, &bytes).map_err(|error| git_err(OPERATION, error))?;
+        let oid = Oid::hash_object_ext(kind, &bytes, self.repo.object_format())
+            .map_err(|error| git_err(OPERATION, error))?;
         self.objects.insert(oid, (kind, bytes));
         Ok(oid)
     }
@@ -1203,7 +1204,7 @@ impl Rewrite<'_> {
 
     fn commit_tree(&self, oid: Oid) -> Result<Oid, Error> {
         if let Some((_, bytes)) = self.objects.get(&oid) {
-            return parse_tree_oid(bytes);
+            return parse_tree_oid(self.repo, bytes);
         }
         Ok(self.repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?.tree_id())
     }
@@ -1489,12 +1490,12 @@ fn class_matches(class: &[u8], byte: u8) -> bool {
     false
 }
 
-fn parse_tree_oid(bytes: &[u8]) -> Result<Oid, Error> {
+fn parse_tree_oid(repo: &Repository, bytes: &[u8]) -> Result<Oid, Error> {
     let line =
         bytes.split(|byte| *byte == b'\n').next().ok_or_else(|| refused("commit tree missing"))?;
     let value = line.strip_prefix(b"tree ").ok_or_else(|| refused("commit tree missing"))?;
     let value = std::str::from_utf8(value).map_err(|error| refused(error.to_string()))?;
-    parse_oid(value).map_err(|error| git_err(OPERATION, error))
+    parse_repository_oid(repo, value).map_err(|error| git_err(OPERATION, error))
 }
 
 fn rewrite_headers(bytes: &[u8], tree: Oid, parents: &[Oid]) -> Result<(Vec<u8>, bool), Error> {

@@ -37,10 +37,10 @@ const DIFF_ATTRIBUTE: &str = "diff";
 
 fn buffer_diff_options(repo: &Repository, path: &Path) -> Result<DiffOptions, Error> {
     let attribute = repo
-        .get_attr(path, DIFF_ATTRIBUTE, AttrCheckFlags::FILE_THEN_INDEX)
+        .get_attr_bytes(path, DIFF_ATTRIBUTE, AttrCheckFlags::FILE_THEN_INDEX)
         .map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
     let mut options = DiffOptions::new();
-    match AttrValue::from_string(attribute) {
+    match AttrValue::from_bytes(attribute) {
         AttrValue::False => {
             options.force_binary(true);
         }

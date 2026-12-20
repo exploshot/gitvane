@@ -180,8 +180,8 @@ fn recovery_token(repo: &Repository) -> Result<MergeRecoveryToken, Error> {
         .ok_or_else(|| refusal(MergeRecoveryRejection::InvalidMetadata))?
         .to_owned();
     let head_oid = repo.head().map_err(git_error)?.peel_to_commit().map_err(git_error)?.id();
-    let (merge_head_oid, merge_head_fingerprint) = read_head(&repo.path().join(MERGE_HEAD))?;
-    let (orig_head_oid, _) = read_head(&repo.path().join(ORIG_HEAD))?;
+    let (merge_head_oid, merge_head_fingerprint) = read_head(&repo, &repo.path().join(MERGE_HEAD))?;
+    let (orig_head_oid, _) = read_head(&repo, &repo.path().join(ORIG_HEAD))?;
     if orig_head_oid != head_oid {
         return Err(refusal(MergeRecoveryRejection::Stale));
     }
@@ -209,7 +209,7 @@ fn head_ref(repo: &Repository) -> Result<Option<String>, Error> {
     ))
 }
 
-fn read_head(path: &Path) -> Result<(Oid, String), Error> {
+fn read_head(repo: &Repository, path: &Path) -> Result<(Oid, String), Error> {
     let mut file = open_metadata(path)?;
     let before = file.metadata().map_err(io_error)?;
     if !before.is_file() || before.len() > MAX_HEAD_BYTES {
@@ -227,7 +227,7 @@ fn read_head(path: &Path) -> Result<(Oid, String), Error> {
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| refusal(MergeRecoveryRejection::InvalidMetadata))?;
     let value = text.strip_suffix('\n').map_or(text, |value| value);
-    let oid = crate::validation::parse_oid(value)
+    let oid = crate::validation::parse_repository_oid(repo, value)
         .map_err(|_| refusal(MergeRecoveryRejection::InvalidMetadata))?;
     if oid.to_string() != value {
         return Err(refusal(MergeRecoveryRejection::InvalidMetadata));

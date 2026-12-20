@@ -309,7 +309,7 @@ pub(super) fn validate_object(
 ) -> Result<(), Error> {
     if parent_fingerprint(parents)? != expected_parents
         || expected_time != Some(timestamp)
-        || Oid::hash_object(ObjectType::Commit, bytes).map_err(fault)? != id
+        || Oid::hash_object_ext(ObjectType::Commit, bytes, id.object_format()).map_err(fault)? != id
     {
         return Err(invalid("history cached topology does not match commit object"));
     }

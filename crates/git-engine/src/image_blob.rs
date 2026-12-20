@@ -333,7 +333,7 @@ impl<'store> SnapshotBatch<'store> {
         if bytes.len() > MAX_IMAGE_BLOB_BYTES {
             return Err(snapshot_error("image exceeds preview limit"));
         }
-        let oid = Oid::hash_object(ObjectType::Blob, bytes)
+        let oid = Oid::hash_object_ext(ObjectType::Blob, bytes, repo.object_format())
             .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
         let key = (repository_key(repo)?, oid);
         let store = self.store;
@@ -528,8 +528,12 @@ fn read_image_blob_in(
         SnapshotRead::Path(path) => {
             match crate::working_file::inspect_working_image(&repo, &path)? {
                 crate::working_file::WorkingImageInspection::Ready(inspection) => {
-                    let current = Oid::hash_object(ObjectType::Blob, &inspection.bytes)
-                        .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
+                    let current = Oid::hash_object_ext(
+                        ObjectType::Blob,
+                        &inspection.bytes,
+                        repo.object_format(),
+                    )
+                    .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
                     if current == oid {
                         return Ok(image_blob_read(&inspection.bytes));
                     }

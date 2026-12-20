@@ -23,7 +23,7 @@ const DESCRIPTOR_TEST_NAME: &str =
     "image_blob::worktree_wip_diff_holds_no_descriptor_per_snapshot_entry";
 static SNAPSHOT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-fn isolate_snapshots() -> MutexGuard<'static, ()> {
+pub(crate) fn isolate_snapshots() -> MutexGuard<'static, ()> {
     SNAPSHOT_TEST_LOCK.lock().expect("snapshot test lock")
 }
 

@@ -81,11 +81,10 @@ pub fn blob_symbols_with_limits(
     limits: CodeIndexLimits,
 ) -> Result<Vec<BlobSymbol>> {
     let blob_oid = BlobOid::parse(blob_oid)?;
-    let oid = crate::validation::parse_oid(blob_oid.as_str()).map_err(|error| Error::Git {
-        operation: "parse_code_index_oid",
-        detail: error.to_string(),
-    })?;
     let repository = open_repository(repo_path)?;
+    let oid = crate::validation::parse_repository_oid(&repository, blob_oid.as_str()).map_err(
+        |error| Error::Git { operation: "parse_code_index_oid", detail: error.to_string() },
+    )?;
     let odb = repository.odb().map_err(|error| Error::Git {
         operation: "open_code_index_odb",
         detail: error.to_string(),

@@ -461,8 +461,8 @@ fn split_step(
         .and_then(|trailers| trailers.split_commit)
     {
         Some(recorded) => {
-            let recorded =
-                crate::validation::parse_oid(&recorded).map_err(|err| git_err(operation, err))?;
+            let recorded = crate::validation::parse_repository_oid(repo, &recorded)
+                .map_err(|err| git_err(operation, err))?;
             let recorded_tree = verified_split_tree_id(operation, prefix, repo, commit, recorded)?;
             require_split_history_off_mainline(scope, commit, recorded)?;
             if recorded_tree == tree_id {

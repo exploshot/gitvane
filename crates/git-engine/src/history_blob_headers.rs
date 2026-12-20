@@ -83,7 +83,7 @@ pub fn walk_history_blob_headers(
     let head = snapshot
         .head_oid
         .as_deref()
-        .map(crate::validation::parse_oid)
+        .map(|oid| crate::validation::parse_repository_oid(&repository, oid))
         .transpose()
         .map_err(|error| git_err(OPERATION, error))?;
     let mut head_paths = std::collections::HashMap::new();

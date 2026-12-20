@@ -23,7 +23,8 @@ pub fn commit_heat_batch(
     let mut result = Vec::with_capacity(shas.len());
     for sha in shas {
         checkpoint()?;
-        let oid = crate::validation::parse_oid(sha).map_err(|error| git_err(OPERATION, error))?;
+        let oid = crate::validation::parse_repository_oid(&repo, sha)
+            .map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         let tree = commit.tree().map_err(|error| git_err(OPERATION, error))?;
         let parent_tree = first_parent_tree(&commit).map_err(|error| match error {

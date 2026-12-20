@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use git2::{Oid, Sort};
+use git2::{Oid, Repository, Sort};
 use shared_errors::Error;
 use shared_types::{BranchRef, BranchRemoteContainment, RefKind};
 
@@ -20,11 +20,12 @@ pub fn list_branch_remote_containment(
         refs.iter().filter(|branch| matches!(branch.kind, RefKind::RemoteBranch)).collect();
     let locals: Vec<&BranchRef> =
         refs.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch)).collect();
-    let head_masks = head_reach_masks(repo_path, &remotes, &locals)?;
+    let repo = open_repository(repo_path)?;
+    let head_masks = head_reach_masks(&repo, &remotes, &locals)?;
     locals
         .into_iter()
         .map(|branch| {
-            let oid = parse_oid(&branch.target_sha)?;
+            let oid = parse_oid(&repo, &branch.target_sha)?;
             let contained_in_remotes = match head_masks.get(&oid) {
                 Some(mask) => remotes
                     .iter()
@@ -51,12 +52,13 @@ pub fn list_branches_containing(
     revision: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<BranchRef>, Error> {
-    let target = parse_oid(&resolve_revision(repo_path, revision)?)?;
+    let repo = open_repository(repo_path)?;
+    let target = parse_oid(&repo, &resolve_revision(repo_path, revision)?)?;
     let branches: Vec<BranchRef> = list_branches_with_checkpoint(repo_path, checkpoint)?
         .into_iter()
         .filter(|branch| !matches!(branch.kind, RefKind::Tag))
         .collect();
-    let mask = target_reach_mask(repo_path, &branches, target, checkpoint)?;
+    let mask = target_reach_mask(&repo, &branches, target, checkpoint)?;
     Ok(branches
         .into_iter()
         .enumerate()
@@ -66,19 +68,17 @@ pub fn list_branches_containing(
 }
 
 fn target_reach_mask(
-    repo_path: &str,
+    repo: &Repository,
     branches: &[BranchRef],
     target: Oid,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<u64>, Error> {
     let words = branches.len().div_ceil(WORD_BITS);
-    let repo = open_repository(repo_path)?;
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
     let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
     for (index, branch) in branches.iter().enumerate() {
-        let tip = crate::validation::parse_repository_oid(&repo, &branch.target_sha)
-            .map_err(|error| git_err(OPERATION, error))?;
+        let tip = parse_oid(repo, &branch.target_sha)?;
         walk.push(tip).map_err(|error| git_err(OPERATION, error))?;
         pending.entry(tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
             1 << (index % WORD_BITS);
@@ -105,12 +105,12 @@ fn target_reach_mask(
     Ok(vec![0; words])
 }
 
-fn parse_oid(sha: &str) -> Result<Oid, Error> {
-    crate::validation::parse_oid(sha).map_err(|error| git_err(OPERATION, error))
+fn parse_oid(repo: &Repository, sha: &str) -> Result<Oid, Error> {
+    crate::validation::parse_repository_oid(repo, sha).map_err(|error| git_err(OPERATION, error))
 }
 
 fn head_reach_masks(
-    repo_path: &str,
+    repo: &Repository,
     remotes: &[&BranchRef],
     locals: &[&BranchRef],
 ) -> Result<HashMap<Oid, Vec<u64>>, Error> {
@@ -120,16 +120,14 @@ fn head_reach_masks(
     }
     let heads = locals
         .iter()
-        .map(|branch| parse_oid(&branch.target_sha))
+        .map(|branch| parse_oid(repo, &branch.target_sha))
         .collect::<Result<std::collections::HashSet<_>, _>>()?;
-    let repo = open_repository(repo_path)?;
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL).map_err(|error| git_err(OPERATION, error))?;
     let words = remotes.len().div_ceil(WORD_BITS);
     let mut pending: HashMap<Oid, Vec<u64>> = HashMap::new();
     for (index, remote) in remotes.iter().enumerate() {
-        let tip = crate::validation::parse_repository_oid(&repo, &remote.target_sha)
-            .map_err(|error| git_err(OPERATION, error))?;
+        let tip = parse_oid(repo, &remote.target_sha)?;
         walk.push(tip).map_err(|error| git_err(OPERATION, error))?;
         pending.entry(tip).or_insert_with(|| vec![0; words])[index / WORD_BITS] |=
             1 << (index % WORD_BITS);

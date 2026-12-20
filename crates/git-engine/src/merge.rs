@@ -143,10 +143,12 @@ fn run_merge(
 }
 
 fn refuse_diverged(repo_path: &str, revision: &str) -> Result<(), Error> {
-    let target =
-        crate::validation::parse_oid(&crate::revision::resolve_revision(repo_path, revision)?)
-            .map_err(|error| git_err(MERGE, error))?;
     let repo = open_repository(repo_path)?;
+    let target = crate::validation::parse_repository_oid(
+        &repo,
+        &crate::revision::resolve_revision(repo_path, revision)?,
+    )
+    .map_err(|error| git_err(MERGE, error))?;
     let head_ref = repo.head().map_err(|error| git_err(HEAD, error))?;
     let head = head_ref.peel_to_commit().map_err(|error| git_err(HEAD, error))?.id();
     let descends = |ancestor: Oid, descendant: Oid| {

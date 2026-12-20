@@ -1178,7 +1178,9 @@ fn verify_object(
             return Err(budget(Budget::ObjectCount));
         }
         let object = odb.read(oid).map_err(corrupt)?;
-        if Oid::hash_object(actual_kind, object.data()).map_err(corrupt)? != oid {
+        if Oid::hash_object_ext(actual_kind, object.data(), oid.object_format()).map_err(corrupt)?
+            != oid
+        {
             return Err(refused(Rejection::CorruptRepository));
         }
     }

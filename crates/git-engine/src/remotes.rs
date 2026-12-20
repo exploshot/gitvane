@@ -641,7 +641,7 @@ pub fn missing_review_commits(
     commit_oids: &[String],
 ) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    absent_review_commits(&repo, &validated_review_commit_oids(commit_oids)?)
+    absent_review_commits(&repo, &validated_review_commit_oids(&repo, commit_oids)?)
 }
 
 pub fn fetch_missing_review_commits(
@@ -649,11 +649,11 @@ pub fn fetch_missing_review_commits(
     request: &ReviewCommitFetch,
     source: &dyn CredentialSource,
 ) -> Result<Vec<String>, Error> {
-    let oids = validated_review_commit_oids(&request.commit_oids)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
     let source_ref = validated_review_source_ref(&request.source_ref)?;
-    {
+    let oids = {
         let repo = open_repository(repo_path)?;
+        let oids = validated_review_commit_oids(&repo, &request.commit_oids)?;
         if absent_review_commits(&repo, &oids)?.is_empty() {
             return Ok(Vec::new());
         }
@@ -670,11 +670,15 @@ pub fn fetch_missing_review_commits(
             .download(&[source_ref.as_str()], Some(&mut options))
             .map_err(|err| session.error(OP_FETCH, err))?;
         source.authenticated();
-    }
+        oids
+    };
     absent_review_commits(&open_repository(repo_path)?, &oids)
 }
 
-fn validated_review_commit_oids(commit_oids: &[String]) -> Result<Vec<Oid>, Error> {
+fn validated_review_commit_oids(
+    repo: &Repository,
+    commit_oids: &[String],
+) -> Result<Vec<Oid>, Error> {
     if commit_oids.is_empty() {
         return Err(Error::Validation { reason: EMPTY_REVIEW_COMMIT_SET.to_string() });
     }
@@ -683,7 +687,7 @@ fn validated_review_commit_oids(commit_oids: &[String]) -> Result<Vec<Oid>, Erro
         if !crate::validation::is_full_oid_hex(candidate) {
             return Err(Error::Validation { reason: MALFORMED_REVIEW_COMMIT_OID.to_string() });
         }
-        let oid = crate::validation::parse_oid(candidate)
+        let oid = crate::validation::parse_repository_oid(repo, candidate)
             .map_err(|_| Error::Validation { reason: MALFORMED_REVIEW_COMMIT_OID.to_string() })?;
         parsed.push(oid);
     }

@@ -162,3 +162,77 @@ fn access_events_do_not_invalidate_but_changes_and_errors_do() {
     }
     assert!(event_invalidates(&Err(notify::Error::generic("watch failed"))));
 }
+
+async fn linked_head_sha(
+    scope: &std::sync::Arc<workspace_runtime::repository_scope::RepositoryScope>,
+    scheduler: &workspace_runtime::jobs::GitScheduler,
+    checkout: &Path,
+    linked: &Path,
+) -> Option<String> {
+    let paths = vec![linked.to_str().expect("utf8 path").to_owned()];
+    let states = workspace_runtime::reads::execute_read(
+        std::sync::Arc::clone(scope),
+        scheduler,
+        workspace_runtime::reads::ReadServices::default(),
+        checkout.to_path_buf(),
+        workspace_runtime::reads::ReadOperation::WorktreeStates { paths: paths.clone() },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("worktree states")
+    .into_get_worktree_states()
+    .expect("worktree states result");
+    assert_eq!(states.len(), paths.len());
+    states[0].state.as_ref().expect("linked state").status.head_sha.clone()
+}
+
+#[tokio::test]
+async fn nested_ref_update_from_the_main_checkout_refreshes_linked_worktree_status() {
+    let directory = tempfile::tempdir().expect("directory");
+    let checkout = repository_with_tracked_file(directory.path());
+    let linked = directory.path().join("linked");
+    let git = git2::Repository::open(&checkout).expect("open");
+    let initial = git.head().expect("head").peel_to_commit().expect("initial");
+    let branch = git.branch("fix/x", &initial, false).expect("nested branch");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    git.worktree("linked", &linked, Some(&options)).expect("linked worktree");
+
+    let scope =
+        std::sync::Arc::new(workspace_runtime::repository_scope::RepositoryScope::default());
+    let identity =
+        workspace_runtime::repository_scope::repository_identity_from_directory(&checkout)
+            .expect("identity");
+    scope
+        .grant_repository_identity(
+            identity,
+            &checkout,
+            workspace_runtime::repository_scope::GrantSource::UserDialog,
+        )
+        .expect("grant");
+    let scheduler =
+        workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("scheduler");
+    let service = watched(&checkout);
+    let initial_sha = initial.id().to_string();
+    for _ in 0..2 {
+        let head = linked_head_sha(&scope, &scheduler, &checkout, &linked).await;
+        assert_eq!(head.as_deref(), Some(initial_sha.as_str()));
+    }
+
+    let signature = git2::Signature::now("test", "test@example.invalid").expect("signature");
+    let tree = initial.tree().expect("tree");
+    let updated = git
+        .commit(None, &signature, &signature, "nested update", &tree, &[&initial])
+        .expect("commit");
+    git.reference("refs/heads/fix/x", updated, true, "update-ref").expect("update-ref");
+    let updated_sha = updated.to_string();
+    let deadline = Instant::now() + INVALIDATION_DEADLINE;
+    let mut head = linked_head_sha(&scope, &scheduler, &checkout, &linked).await;
+    while head.as_deref() != Some(updated_sha.as_str()) && Instant::now() < deadline {
+        tokio::time::sleep(POLL_INTERVAL).await;
+        head = linked_head_sha(&scope, &scheduler, &checkout, &linked).await;
+    }
+    assert_eq!(head.as_deref(), Some(updated_sha.as_str()));
+    service.shutdown().expect("shutdown");
+}

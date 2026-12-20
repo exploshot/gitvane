@@ -9,7 +9,6 @@ use shared_types::RepositoryStatus;
 
 const STATUS_CACHE_OPERATION: &str = "status_cache";
 const STATUS_CACHE_POISONED: &str = "status cache lock poisoned";
-const GIT_ENTRY: &str = ".git";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StatusLookup {
@@ -91,41 +90,6 @@ pub fn invalidate(watched: &[PathBuf]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub fn invalidate_event(
-    watched: &[PathBuf],
-    result: &notify::Result<notify::Event>,
-    relevant: &Result<bool>,
-) -> Result<()> {
-    if !event_invalidates(result) || matches!(relevant, Ok(false)) {
-        return Ok(());
-    }
-    match (result, relevant) {
-        (Ok(event), Ok(true)) if !event.need_rescan() => {
-            invalidate(&touched_roots(watched, &event.paths))
-        }
-        _ => invalidate(watched),
-    }
-}
-
-fn touched_roots(watched: &[PathBuf], paths: &[PathBuf]) -> Vec<PathBuf> {
-    let content_roots = |path: &PathBuf| {
-        watched
-            .iter()
-            .filter(|root| path.starts_with(root) && !path.starts_with(root.join(GIT_ENTRY)))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let mut touched = Vec::new();
-    for path in paths {
-        let roots = content_roots(path);
-        if roots.is_empty() {
-            return watched.to_vec();
-        }
-        touched.extend(roots);
-    }
-    touched
 }
 
 fn watched_generation(root: &Path) -> Result<Option<u64>> {

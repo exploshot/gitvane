@@ -546,7 +546,11 @@ fn added_worktree_index_records_checked_out_file_stats() {
         let metadata =
             std::fs::symlink_metadata(workdir.join(relative)).expect("file must be checked out");
         assert_eq!(u64::from(entry.file_size), metadata.len(), "{relative} size not recorded");
-        assert_ne!(entry.mtime.seconds(), 0, "{relative} mtime not recorded");
+        assert_eq!(
+            i64::from(entry.mtime.seconds()),
+            metadata.mtime(),
+            "{relative} mtime not recorded"
+        );
     }
 }
 

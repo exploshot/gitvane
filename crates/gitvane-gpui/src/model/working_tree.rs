@@ -1,16 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use gpui::SharedString;
+use gpui::{Keystroke, SharedString};
 use shared_types::{
     CommitIdentity, DiffFileStats, DiffTarget, HunkSelection, RepositoryStatus,
     RepositoryUnavailableReason, WorkingTreeStatus,
 };
 use workspace_runtime::mutations::MutationOperation;
 
+use super::commit_card::cursor_target;
 use super::composer::{CommitMoment, ComposerModel, ComposerRefusal};
 use super::detail::{FileEntry, FileStats, StatusCode, stats_by_path};
 use super::diff::path_title;
+use super::pull_request_keys::{PullRequestKey, PullRequestKeys};
 use super::repository::{LoadGate, matches_query, unavailable_reason};
 use crate::copy;
 use crate::jobs::is_superseded;
@@ -659,6 +661,20 @@ impl WorkingTreeModel {
         let row = self.rows.get(index)?;
         self.selected = Some((row.group, row.path.clone()));
         Some(row.as_ref())
+    }
+
+    pub fn key_target(&self, keystroke: &Keystroke) -> Option<usize> {
+        let PullRequestKey::Move(movement) = PullRequestKeys::default().resolve(keystroke)? else {
+            return None;
+        };
+        let visible = self
+            .sections
+            .iter()
+            .flat_map(|section| &section.files)
+            .map(|(index, _)| *index)
+            .collect::<Vec<_>>();
+        let current = visible.iter().position(|index| self.is_selected(*index));
+        visible.get(cursor_target(movement, current, visible.len())?).copied()
     }
 
     pub fn is_selected(&self, index: usize) -> bool {

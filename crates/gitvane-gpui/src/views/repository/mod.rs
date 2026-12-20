@@ -3262,6 +3262,13 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn working_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if let Some(index) = self.shown().key_target(&event.keystroke) {
+            self.select_working(index, cx);
+            cx.stop_propagation();
+        }
+    }
+
     fn enter_working_side(&mut self, side: WorkingGroup) {
         self.working_side = Some(side);
         self.pending_discard = None;

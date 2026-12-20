@@ -142,7 +142,13 @@ impl RepositoryView {
             self.working_title(),
             &on_intent,
             self.status_column(cx).into_any_element(),
-        );
+        )
+        .track_focus(&self.files_focus)
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            if this.files_focus.is_focused(window) {
+                this.working_key(event, cx)
+            }
+        }));
         Some(panel.into_any_element())
     }
 }

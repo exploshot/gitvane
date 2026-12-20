@@ -609,3 +609,24 @@ fn change_counts_are_absent_until_the_status_is_ready() {
     assert_eq!(WorkingTreeModel::default().change_counts(), None);
     assert_eq!(loaded(Vec::new()).change_counts(), Some(ChangeCounts::default()));
 }
+
+#[test]
+fn arrow_and_vim_keys_step_the_working_file_selection() {
+    let mut model = mixed();
+    let visible = model
+        .sections()
+        .iter()
+        .flat_map(|section| section.files.iter().map(|(index, _)| *index))
+        .collect::<Vec<_>>();
+    assert_eq!(visible.len(), 3);
+    model.select(visible[0]).expect("first row");
+    for (key, expected) in [("down", 1), ("j", 2), ("j", 2), ("up", 1), ("k", 0), ("k", 0)] {
+        let keystroke = gpui::Keystroke::parse(key).expect("keystroke");
+        let target = model.key_target(&keystroke).expect("navigation key");
+        assert_eq!(target, visible[expected], "{key}");
+        model.select(target).expect("row");
+        assert!(model.is_selected(visible[expected]));
+    }
+    let typed = gpui::Keystroke::parse("x").expect("keystroke");
+    assert_eq!(model.key_target(&typed), None);
+}

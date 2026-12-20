@@ -673,7 +673,7 @@ impl RepositoryView {
                 Some((line, clear)) => {
                     view.announce(line, cx);
                     if view.issues.selected() == Some(&target) {
-                        clear(&mut *view.issues);
+                        clear(&mut view.issues);
                     }
                     view.refresh_issues(cx);
                 }

@@ -180,8 +180,8 @@ fn recovery_token(repo: &Repository) -> Result<MergeRecoveryToken, Error> {
         .ok_or_else(|| refusal(MergeRecoveryRejection::InvalidMetadata))?
         .to_owned();
     let head_oid = repo.head().map_err(git_error)?.peel_to_commit().map_err(git_error)?.id();
-    let (merge_head_oid, merge_head_fingerprint) = read_head(&repo, &repo.path().join(MERGE_HEAD))?;
-    let (orig_head_oid, _) = read_head(&repo, &repo.path().join(ORIG_HEAD))?;
+    let (merge_head_oid, merge_head_fingerprint) = read_head(repo, &repo.path().join(MERGE_HEAD))?;
+    let (orig_head_oid, _) = read_head(repo, &repo.path().join(ORIG_HEAD))?;
     if orig_head_oid != head_oid {
         return Err(refusal(MergeRecoveryRejection::Stale));
     }

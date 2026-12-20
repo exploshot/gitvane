@@ -111,7 +111,7 @@ pub fn managed_review_request(
 
 pub enum ReviewFileRepository {
     Linked { admission: Box<RepositoryAdmission>, scope: Arc<RepositoryScope> },
-    Managed { root: git_engine::ManagedReviewRoot, request: git_engine::ManagedReviewRequest },
+    Managed { root: git_engine::ManagedReviewRoot, request: Box<git_engine::ManagedReviewRequest> },
 }
 
 fn unavailable_linked_repository(error: &Error) -> bool {
@@ -230,7 +230,7 @@ pub async fn resolve_review_file_repository(
         u64::try_from(pull_request.number).map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
     let request = managed_review_request(&identity, &scope.base_oid, &scope.head_oid, number)?;
     let root = git_engine::ManagedReviewRoot::open(app_data_dir)?;
-    Ok(Some(ReviewFileRepository::Managed { root, request }))
+    Ok(Some(ReviewFileRepository::Managed { root, request: Box::new(request) }))
 }
 
 pub async fn get_review_file_diff_for_review(

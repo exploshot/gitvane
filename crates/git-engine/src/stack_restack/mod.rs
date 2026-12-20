@@ -1238,24 +1238,24 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             let seed = if line.branch_name == target_line.branch_name {
                 match target {
                     Target::Resolved { tip, tier } => {
-                        Seed::Fixed(Outcome::Rewritten { tip: *tip, tier: *tier })
+                        Seed::Fixed(Box::new(Outcome::Rewritten { tip: *tip, tier: *tier }))
                     }
-                    Target::Repaused { conflicted_paths, .. } => {
-                        Seed::Fixed(self.held_with_paths(&line.branch_name, conflicted_paths)?)
-                    }
-                    Target::Skipped => Seed::Fixed(Outcome::Skipped(line.original_tip)),
+                    Target::Repaused { conflicted_paths, .. } => Seed::Fixed(Box::new(
+                        self.held_with_paths(&line.branch_name, conflicted_paths)?,
+                    )),
+                    Target::Skipped => Seed::Fixed(Box::new(Outcome::Skipped(line.original_tip))),
                     Target::Replay => Seed::Replay,
                 }
             } else if let Some(pause) =
                 previous_pauses.iter().find(|pause| pause.branch_name == line.branch_name)
             {
-                Seed::Fixed(self.held_outcome(pause)?)
+                Seed::Fixed(Box::new(self.held_outcome(pause)?))
             } else if blocked.contains(&line.branch_name) {
                 Seed::Replay
             } else if let Some(tip) = self.settled_tip(line)? {
-                Seed::Fixed(Outcome::Settled(tip))
+                Seed::Fixed(Box::new(Outcome::Settled(tip)))
             } else {
-                Seed::Fixed(Outcome::Unchanged(line.original_tip))
+                Seed::Fixed(Box::new(Outcome::Unchanged(line.original_tip)))
             };
             seeds.insert(line.branch_name.clone(), seed);
         }

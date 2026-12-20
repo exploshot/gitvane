@@ -143,7 +143,8 @@ fn reset_uses_expression_in_head_reflog() {
     .unwrap();
 
     assert_eq!(outcome.commit_oid, middle.to_string());
-    let reflog = reopen(&fixture).reflog("HEAD").unwrap();
+    let repository = reopen(&fixture);
+    let reflog = repository.reflog("HEAD").unwrap();
     assert_eq!(reflog.get(0).unwrap().message().unwrap(), Some("reset: moving to HEAD~1"));
 }
 

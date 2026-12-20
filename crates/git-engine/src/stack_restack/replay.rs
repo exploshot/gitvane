@@ -153,7 +153,7 @@ enum ReplayTip {
 }
 
 pub(super) enum Seed {
-    Fixed(Outcome),
+    Fixed(Box<Outcome>),
     Replay,
 }
 
@@ -1052,7 +1052,7 @@ pub(super) fn drive_seeded<'a>(
     let mut stops = Stops::default();
     for line in lines {
         let (outcome, cause) = match seeds.remove(&line.branch_name) {
-            Some(Seed::Fixed(outcome)) => (outcome, None),
+            Some(Seed::Fixed(outcome)) => (*outcome, None),
             Some(Seed::Replay) | None => {
                 match line_base(&outcomes, trunk_branch, trunk_tip, line)? {
                     LineBase::Blocked { cause } => (Outcome::Blocked, Some(cause)),

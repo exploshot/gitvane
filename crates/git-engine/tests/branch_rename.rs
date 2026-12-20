@@ -52,7 +52,7 @@ impl Fixture {
         self.repository
             .branches(Some(BranchType::Local))
             .unwrap()
-            .map(|entry| entry.unwrap().0.name().unwrap().unwrap().to_string())
+            .map(|entry| entry.unwrap().0.name().unwrap().to_string())
             .collect()
     }
 

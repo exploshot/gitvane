@@ -244,9 +244,12 @@ impl SequenceDiagram {
                 let last_message = matches!(event, Event::Message { .. })
                     && destroyed[participant]
                     && !farewell_sent[participant];
+                let farewell_close = matches!(event, Event::Deactivate(_))
+                    && destroyed[participant]
+                    && farewell_sent[participant];
                 if last_message {
                     farewell_sent[participant] = true;
-                } else if destroyed[participant] || created_late {
+                } else if !farewell_close && (destroyed[participant] || created_late) {
                     return Err(MermaidError::Unsupported);
                 }
                 seen[participant] = true;
@@ -425,14 +428,26 @@ impl SequenceDiagram {
         let bottom = height + theme::SEQUENCE_ROW_PX * (rows + 1) as f32 + top;
         let mut starts = vec![top; self.participants.len()];
         let mut destroyed: Vec<Option<f32>> = vec![None; self.participants.len()];
+        let mut awaiting_farewell = vec![false; self.participants.len()];
+        let mut bar_ends =
+            vec![height + theme::SEQUENCE_ROW_PX * rows as f32; self.participants.len()];
         let mut next_row = height;
         for event in &self.events {
+            let row = next_row + theme::SEQUENCE_ROW_PX;
             match event {
-                Event::Create(participant) => {
-                    starts[*participant] = next_row + theme::SEQUENCE_ROW_PX
-                }
+                Event::Create(participant) => starts[*participant] = row,
                 Event::Destroy(participant) => {
-                    destroyed[*participant] = Some(next_row + theme::SEQUENCE_ROW_PX)
+                    destroyed[*participant] = Some(row);
+                    bar_ends[*participant] = row;
+                    awaiting_farewell[*participant] = true;
+                }
+                Event::Message { from, to, .. } => {
+                    for participant in [*from, *to] {
+                        if std::mem::take(&mut awaiting_farewell[participant]) {
+                            destroyed[participant] = Some(row);
+                            bar_ends[participant] = row;
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -611,7 +626,7 @@ impl SequenceDiagram {
                 Event::Deactivate(participant) => {
                     let start = bars[*participant].pop().ok_or(MermaidError::Malformed)?;
                     let depth = bars[*participant].len();
-                    nodes.push(bar_node(*participant, start, y, depth));
+                    nodes.push(bar_node(*participant, start, y.min(bar_ends[*participant]), depth));
                 }
             }
         }
@@ -620,7 +635,7 @@ impl SequenceDiagram {
         }
         for (participant, open) in bars.iter().enumerate() {
             for (depth, start) in open.iter().enumerate() {
-                nodes.push(bar_node(participant, *start, y, depth));
+                nodes.push(bar_node(participant, *start, bar_ends[participant], depth));
             }
         }
         let margin = theme::DIAGRAM_MARGIN_PX;

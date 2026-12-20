@@ -5,7 +5,7 @@ use gitvane_core::dependency_local::{
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID};
 use gitvane_gpui::model::{DependencyInsightsModel, RepositorySubview, read_notices};
-use gpui::{Pixels, ScrollDelta, ScrollEvent, TestAppContext, point};
+use gpui::{Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point};
 use shared_types::{
     AdvisoryProvenance, AppSettings, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES,
     DeclaredConstraint, DependencyIdentity, DependencyInsight, DependencyInsightStatus,
@@ -293,7 +293,15 @@ fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
         support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned())
             .is_some_and(|button| sidebar.contains(&button.center()))
     });
+    let shown =
+        support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned()).expect("button bounds");
+    assert_eq!(sidebar.intersect(&shown), shown, "turn on button overflows the sidebar");
+    let started = |window: &mut VisualTestContext| {
+        dashboard.read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).started_count())
+    };
+    let before = started(window);
     click_support::click(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned());
+    assert!(started(window) > before, "the click started no job");
     let queued = dashboard.read_with(&*window, |dashboard, cx| {
         let jobs = dashboard.jobs().read(cx);
         jobs.running()
@@ -303,5 +311,5 @@ fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
             .filter(|label| label == copy::JOB_SYNCING_ADVISORY_CORPUS)
             .count()
     });
-    assert_eq!(queued, 1);
+    assert_eq!(queued, 1, "a job started but not the advisory sync");
 }

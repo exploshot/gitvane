@@ -100,8 +100,9 @@ fn advisories_status(
     Some(
         div()
             .flex()
-            .items_center()
-            .gap_2()
+            .flex_col()
+            .items_end()
+            .gap_1()
             .child(muted_text(copy::DEPENDENCY_DATA_LOOKUPS_OFF))
             .child(button(
                 ButtonKind::Ghost,

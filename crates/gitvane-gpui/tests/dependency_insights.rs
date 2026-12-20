@@ -3,9 +3,9 @@ use gitvane_core::dependency_local::{
     ReleaseFetch, ReleaseStatus, summarize_file,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::DEPENDENCIES_TURN_ON_LOOKUPS_ID;
+use gitvane_gpui::element_ids::{DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID};
 use gitvane_gpui::model::{DependencyInsightsModel, RepositorySubview, read_notices};
-use gpui::TestAppContext;
+use gpui::{Pixels, ScrollDelta, ScrollEvent, TestAppContext, point};
 use shared_types::{
     AdvisoryProvenance, AppSettings, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES,
     DeclaredConstraint, DependencyIdentity, DependencyInsight, DependencyInsightStatus,
@@ -278,6 +278,19 @@ fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
     view.update(window, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));
     repository_mount::wait_until(window, "turn on button never rendered", |window| {
         support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned()).is_some()
+    });
+    let sidebar =
+        support::bounds(window, DEPENDENCIES_SIDEBAR_SELECTOR.to_owned()).expect("sidebar bounds");
+    let turn_on =
+        support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned()).expect("button bounds");
+    window.simulate_event(ScrollEvent {
+        position: sidebar.center(),
+        delta: ScrollDelta::Pixels(point(Pixels::ZERO, -turn_on.bottom())),
+        ..ScrollEvent::default()
+    });
+    repository_mount::wait_until(window, "turn on button never scrolled into view", |window| {
+        support::bounds(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned())
+            .is_some_and(|button| sidebar.contains(&button.center()))
     });
     click_support::click(window, DEPENDENCIES_TURN_ON_LOOKUPS_ID.to_owned());
     let queued = dashboard.read_with(&*window, |dashboard, cx| {

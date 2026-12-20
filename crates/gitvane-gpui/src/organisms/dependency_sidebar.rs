@@ -409,7 +409,6 @@ pub fn dependency_sidebar(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Scrollable<Div> {
     div()
-        .debug_selector(|| DEPENDENCIES_SIDEBAR_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .flex_none()

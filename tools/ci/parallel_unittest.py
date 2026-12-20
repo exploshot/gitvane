@@ -108,7 +108,7 @@ def run(start, pattern, jobs, fail_on_skip, changed):
         for names, completed, elapsed, result in pool.map(lambda names: run_unit(start, names), units):
             module_elapsed[names[0].split('.', 1)[0]] += elapsed
             if result is None or completed.returncode != 0:
-                failed.append(names[0])
+                failed.extend(result['failed'] if result and result['failed'] else names)
                 sys.stdout.write(completed.stdout)
                 sys.stderr.write(completed.stderr)
             if result is not None:
@@ -137,6 +137,8 @@ def run_names(start, summary, names):
     Path(summary).write_text(json.dumps({
         'run': result.testsRun, 'failures': len(result.failures), 'errors': len(result.errors),
         'skipped': len(result.skipped), 'unexpected_successes': len(result.unexpectedSuccesses),
+        'failed': [test.id() for test, _ in result.failures + result.errors]
+                  + [test.id() for test in result.unexpectedSuccesses],
     }))
     return 0 if result.wasSuccessful() else 1
 

@@ -59,6 +59,38 @@ class Broken(unittest.TestCase):
     def test_fails(self):
         self.fail('fixture failure')
 '''
+MIXED = '''
+import unittest
+
+class Mixed(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pass
+
+    def test_a_passes(self):
+        pass
+
+    def test_b_fails(self):
+        self.fail('fixture failure')
+
+    def test_c_errors(self):
+        raise RuntimeError('fixture error')
+'''
+UNEXPECTED = '''
+import unittest
+
+class Lucky(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pass
+
+    def test_a_passes(self):
+        pass
+
+    @unittest.expectedFailure
+    def test_b_unexpectedly_passes(self):
+        pass
+'''
 UNIMPORTABLE = 'import module_that_does_not_exist\n'
 SUMMARY = re.compile(r'parallel unittest: units=(\d+) jobs=\d+ discovered=(\d+) run=(\d+) '
                      r'failures=(\d+) errors=(\d+) skipped=(\d+)')
@@ -101,6 +133,20 @@ class ParallelUnittestTests(unittest.TestCase):
         self.assertEqual(self.summary(completed), (4, 4, 4, 1, 0, 1))
         self.assertIn('fixture failure', completed.stdout + completed.stderr)
         self.assertIn('FAILED: test_failing.Broken.test_fails', completed.stdout)
+
+    def test_a_failed_batch_names_only_the_tests_that_failed(self):
+        self.write('test_mixed.py', MIXED)
+        completed = self.run_suite()
+        self.assertNotEqual(completed.returncode, 0)
+        line = next(row for row in completed.stdout.splitlines() if row.startswith('FAILED: '))
+        self.assertEqual(line, 'FAILED: test_mixed.Mixed.test_b_fails, test_mixed.Mixed.test_c_errors')
+
+    def test_a_failed_batch_names_an_unexpected_success(self):
+        self.write('test_unexpected.py', UNEXPECTED)
+        completed = self.run_suite()
+        self.assertNotEqual(completed.returncode, 0)
+        line = next(row for row in completed.stdout.splitlines() if row.startswith('FAILED: '))
+        self.assertEqual(line, 'FAILED: test_unexpected.Lucky.test_b_unexpectedly_passes')
 
     def test_a_skipped_test_fails_the_run_only_with_fail_on_skip(self):
         self.write('test_passing.py', PASSING)

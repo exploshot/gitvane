@@ -4,7 +4,7 @@ import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -1438,7 +1438,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = ''): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
-    const baseLaneNames = selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)
+    const hookTestsTouched = !tests && lanes === '' && (changedPaths === undefined || touchesHookSources(await changedPaths.contents()))
+    const baseLaneNames = [...selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes), ...(hookTestsTouched ? ['hookTests' as const] : [])]
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, 'macosClippy']

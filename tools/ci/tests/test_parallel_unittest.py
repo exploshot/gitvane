@@ -223,6 +223,26 @@ class ChangedPathsWiringTests(unittest.TestCase):
         self.assertIn('--changed-paths=$$list', fast)
         self.assertNotIn('--changed-paths', full)
 
+    def test_changed_paths_are_computed_on_every_tree_and_never_fall_back(self):
+        make = (INDEX.parents[2] / 'Makefile').read_text()
+        fast = make.split('\nverify-fast:', 1)[1].split('\nverify:', 1)[0]
+        before_branch = fast.split('if [ -z "$$status" ]', 1)[0]
+        self.assertIn('--changed-paths=$$list', before_branch)
+        self.assertIn('git ls-files --others --exclude-standard', before_branch)
+        self.assertNotIn(': > "$$list"', fast)
+        self.assertEqual(before_branch.split('label git-status', 1)[1].count('exit 1; }'), 3)
+        self.assertNotIn('2>/dev/null', before_branch)
+
+    def test_one_exit_trap_removes_the_verdict_and_the_path_list(self):
+        make = (INDEX.parents[2] / 'Makefile').read_text()
+        fast = make.split('\nverify-fast:', 1)[1].split('\nverify:', 1)[0]
+        self.assertEqual(fast.count("' EXIT;"), 1)
+        trap = fast.split("trap '", 1)[1].split("' EXIT", 1)[0]
+        self.assertIn('.fast.verdict', trap)
+        self.assertIn('"$$list"', trap)
+        self.assertIn('exit "$$status"', trap)
+        self.assertLess(fast.index('list=;'), fast.index('list=$$('))
+
     def test_both_python_test_lanes_receive_the_changed_paths(self):
         source = INDEX.read_text()
         self.assertEqual(source.count("'--changed-paths', CHANGED_PATHS_FILE"), 2)

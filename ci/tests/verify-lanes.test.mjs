@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
@@ -356,4 +356,11 @@ test('lane filter selects a subset in inventory order and rejects unknown or rep
   assert.throws(() => selectLanes(VERIFY_LANE_NAMES, 'nope'))
   assert.throws(() => selectLanes(VERIFY_LANE_NAMES, 'rust,rust'))
   assert.throws(() => selectLanes(FAST_VERIFY_LANE_NAMES, 'muslClippy'))
+})
+
+test('verify-fast adds the hook lane only when hook sources are touched', () => {
+  assert.ok(touchesHookSources('crates/a/src/lib.rs\n.claude/hooks/git/pre-push\n'))
+  assert.ok(touchesHookSources('tools/shims/cargo'))
+  assert.ok(!touchesHookSources('crates/a/src/lib.rs\nci/src/index.ts\n.claude/hooksx\n'))
+  assert.ok(!touchesHookSources(''))
 })

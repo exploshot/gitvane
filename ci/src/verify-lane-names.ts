@@ -19,6 +19,12 @@ export const RUST_LANE = 'rust' satisfies (typeof VERIFY_LANE_NAMES)[number]
 
 export const FAST_VERIFY_LANE_NAMES = [RUST_LANE, 'ciTests'] as const
 
+export const HOOK_SOURCE_PREFIXES = ['.claude/hooks/', 'tools/shims/'] as const
+
+export function touchesHookSources(changedPaths: string): boolean {
+  return changedPaths.split('\n').some(path => HOOK_SOURCE_PREFIXES.some(prefix => path.startsWith(prefix)))
+}
+
 export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'>([
   'rust',
   'muslClippy',

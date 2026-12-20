@@ -389,7 +389,7 @@ test-e2e-driver-incus:
 	$(DAGGER_RUN) e-2-e-incus-driver --source=. --endpoint="$(INCUS_ENDPOINT)" --public-key="$(E2E_PUBLIC_KEY)" --ca="file:$(INCUS_CA)" --certificate="file:$(INCUS_CERT)" --key="file:$(INCUS_KEY)"
 
 verify-fast:
-	@trap 'status=$$?; trap - EXIT; $(GATE_PRECOMMAND) rm -f "$(GATE_RAW_LOG).fast.verdict" || status=1; exit "$$status"' EXIT; \
+	@list=; trap 'status=$$?; trap - EXIT; $(GATE_PRECOMMAND) rm -f "$(GATE_RAW_LOG).fast.verdict" $${list:+"$$list"} || status=1; exit "$$status"' EXIT; \
 	set --; \
 	lanes=$$(python3 tools/ci/gate.py precommand --label lane-targets --silence-seconds "$${GATE_SILENCE_SECONDS}" -- python3 tools/ci/touched_lanes.py); \
 	if [ -n "$$lanes" ]; then set -- "--lane-targets=$$lanes"; fi; \
@@ -401,12 +401,12 @@ verify-fast:
 	fi; \
 	$(GATE_PRECOMMAND) rm -f "$(GATE_FAST_LOG)" "$(GATE_FAST_SHA)" "$(GATE_FAST_LANES)"; \
 	status=$$(python3 tools/ci/gate.py precommand --label git-status --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git status --porcelain --untracked-files=all); \
+	list=$$($(GATE_PRECOMMAND) mktemp); \
+	base=$$(python3 tools/ci/gate.py precommand --label merge-base --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git merge-base origin/main HEAD) || { echo 'verify-fast: cannot resolve git merge-base origin/main HEAD' >&2; exit 1; }; \
+	python3 tools/ci/gate.py precommand --label changed-paths --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git diff --name-only --no-renames "$$base" > "$$list" || { echo 'verify-fast: cannot list the paths changed since the merge base' >&2; exit 1; }; \
+	python3 tools/ci/gate.py precommand --label untracked-paths --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git ls-files --others --exclude-standard >> "$$list" || { echo 'verify-fast: cannot list the untracked paths' >&2; exit 1; }; \
+	set -- "$$@" "--changed-paths=$$list"; \
 	if [ -z "$$status" ]; then \
-		list=$$($(GATE_PRECOMMAND) mktemp); trap '$(GATE_PRECOMMAND) rm -f "$$list"' EXIT; \
-		base=$$(python3 tools/ci/gate.py precommand --label merge-base --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git merge-base origin/main HEAD 2>/dev/null) \
-			&& python3 tools/ci/gate.py precommand --label changed-paths --silence-seconds "$${GATE_SILENCE_SECONDS}" -- git diff --name-only --no-renames "$$base" > "$$list" \
-			|| : > "$$list"; \
-		set -- "$$@" "--changed-paths=$$list"; \
 		python3 tools/ci/gate.py verify --fast --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_FAST_LOG)" --stamp "$(GATE_FAST_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \
 	else \
 		python3 tools/ci/gate.py run --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) "$$@"; \

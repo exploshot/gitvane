@@ -413,10 +413,7 @@ impl UsageScan {
             &mut self.scan,
             &select,
             checkpoint,
-            &mut |file, bytes| {
-                index.visit(file, bytes);
-                true
-            },
+            &mut |file, bytes| index.visit(file, bytes),
         )
     }
 }
@@ -461,8 +458,12 @@ pub fn read_usages(
             if let Some(error) = shared.index.unmatchable(&query.identity) {
                 return Err(error.clone());
             }
-            let served = shared.index.usages(&query.identity).is_some_and(|(_, over)| !over);
-            if served && (!shared.scan.truncated || pathspecs.is_empty()) {
+            let narrower = !pathspecs.is_empty();
+            let served = shared
+                .index
+                .usages(&query.identity)
+                .is_some_and(|(_, over)| !narrower || !(over || shared.scan.truncated));
+            if served {
                 shared
             } else {
                 let key = (query.identity.clone(), pathspecs.clone());

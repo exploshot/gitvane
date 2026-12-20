@@ -83,12 +83,13 @@ impl UsageIndex {
         move |path| ecosystems.iter().any(|ecosystem| wanted_path(*ecosystem, path))
     }
 
-    pub fn visit(&mut self, path: &str, content: &[u8]) {
+    pub fn visit(&mut self, path: &str, content: &[u8]) -> bool {
         let Some((ecosystem, slots)) =
             self.slots.iter().find(|(ecosystem, _)| wanted_path(**ecosystem, path))
         else {
-            return;
+            return true;
         };
+        let mut within_cap = true;
         let text = String::from_utf8_lossy(content);
         for (number, line) in text.split('\n').enumerate() {
             let mut candidates: Vec<usize> = line_tokens(*ecosystem, line)
@@ -102,6 +103,7 @@ impl UsageIndex {
                 };
                 if self.stored >= self.cap {
                     self.over_cap[slot] = true;
+                    within_cap = false;
                     continue;
                 }
                 self.stored += 1;
@@ -114,6 +116,7 @@ impl UsageIndex {
                 });
             }
         }
+        within_cap
     }
 
     pub fn unmatchable(&self, identity: &DependencyIdentity) -> Option<&Error> {

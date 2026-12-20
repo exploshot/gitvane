@@ -18,6 +18,8 @@ PACKAGES = {
     'gitvane-cli': ('crates/cli', 'cli', 'gitvane_cli_integration'),
     'gitvane-gpui': ('crates/gitvane-gpui', 'gitvane-gpui', 'gitvane_gpui_integration'),
 }
+UNBUILT_FEATURE_GATED_TEST_TARGETS = {('gitvane-gpui', 'qa_bridge_protocol'),
+                                      ('store', 'multiwriter_soak')}
 
 
 def selected_targets(arguments):

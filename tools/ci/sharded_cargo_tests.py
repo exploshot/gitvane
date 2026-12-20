@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 
+import cargo_test_targets
 import lane_population
 import rust_test_runner
 
@@ -40,8 +41,7 @@ MIN_TEST_BINARIES = {
 }
 OUTPUT_TAIL_LINES = 8
 RUNTIME_DIRECTORY_MODE = 0o700
-UNBUILT_FEATURE_GATED_TEST_TARGETS = frozenset({('gitvane-gpui', 'qa_bridge_protocol'),
-                                                ('store', 'multiwriter_soak')})
+UNBUILT_FEATURE_GATED_TEST_TARGETS = frozenset(cargo_test_targets.UNBUILT_FEATURE_GATED_TEST_TARGETS)
 SERIAL_TEST_BINARIES = frozenset({('providers-remote', 'ssh_bootstrap')})
 
 

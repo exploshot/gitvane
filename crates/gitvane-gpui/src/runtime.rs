@@ -23,9 +23,8 @@ use gitvane_core::dependency_config::{self, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
-    MatchedInventory, ReleaseFetch, RoutedRead, compare_inventories, configured_settings,
-    detail_from, diff_scope, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
-    online_selectors, require_online, require_readable, routed_read, scan_prepared,
+    LoadedRows, MatchedInventory, ReleaseFetch, compare_inventories, configured_settings,
+    diff_summary, fetch_release_rows, inventory_detail, matched_inventory, require_online,
     working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, PolicyChange, PolicyOutcome, read as read_policies};
@@ -228,7 +227,6 @@ const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
-const DEPENDENCY_DETAIL_OPERATION: &str = "dependency_detail";
 const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
@@ -1072,6 +1070,7 @@ pub struct DependencyDetailRequest {
     pub base: Option<String>,
     pub manifest: String,
     pub scan: bool,
+    pub loaded: Option<LoadedRows>,
 }
 
 impl RepositoryRuntime {
@@ -3879,45 +3878,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<DependencyDetail> {
         let source = self.dependencies.clone();
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let source = source
-                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
-            let store = Arc::clone(&source.store);
-            let settings =
-                run_blocking(DEPENDENCY_DETAIL_OPERATION, move || configured_settings(&store))
-                    .await?;
-            let scope = diff_scope(&request.head, request.base.as_deref(), &settings);
-            let read = |operation| session.load(request.path.clone(), operation);
-            let RoutedRead { base, head, incomplete, notices, .. } =
-                routed_read(&read, &request.path, &scope, &source.directory, &settings).await?;
-            require_readable(&notices)?;
-            let head = if request.scan {
-                require_online(&settings)?;
-                let visible = online_selectors(&request.manifest, &base, &head);
-                scan_prepared(scope, head, &visible, &settings, &source.store).await?.insights
-            } else {
-                head
-            };
-            run_blocking(DEPENDENCY_DETAIL_OPERATION, move || {
-                detail_from(
-                    &request.manifest,
-                    &settings,
-                    &source.directory,
-                    (&base, &head),
-                    incomplete,
-                )
-            })
-            .await
-        })
-    }
-
-    pub fn dependency_inventory_detail(
-        &self,
-        request: DependencyDetailRequest,
-    ) -> RuntimeFuture<DependencyDetail> {
-        let source = self.dependencies.clone();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let read = |operation| session.load(request.path.clone(), operation);
@@ -3931,6 +3892,7 @@ impl RepositoryRuntime {
                     head: request.head,
                     base: request.base,
                     scan: request.scan,
+                    loaded: request.loaded,
                 },
             )
             .await
@@ -4060,7 +4022,7 @@ impl RepositoryRuntime {
         identity: DependencyIdentity,
     ) -> RuntimeFuture<DependencyOriginOutcome> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let read = |operation| session.load(path.clone(), operation);
             fetch_dependency_origin(&read, DependencyRevision::try_new(head)?, identity).await
         })
@@ -4074,7 +4036,7 @@ impl RepositoryRuntime {
         kind: ExploreKind,
     ) -> RuntimeFuture<ExploreData> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let read = |operation| session.load(path.clone(), operation);
             let revision = DependencyRevision::try_new(head)?;
             Ok(match kind {

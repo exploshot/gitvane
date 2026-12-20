@@ -38,6 +38,7 @@ const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision
 const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
+const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
     "package.json",
     "Cargo.toml",
@@ -115,21 +116,6 @@ fn selector_of(row: &DependencyInsight) -> DependencyInsightSelector {
     }
 }
 
-pub fn online_selectors(
-    manifest: &str,
-    base: &[DependencyInsight],
-    head: &[DependencyInsight],
-) -> Vec<DependencyInsightSelector> {
-    head.iter()
-        .filter(|row| belongs_to_file(row, manifest))
-        .filter(|row| row.identity.source == PackageSource::Registry)
-        .filter(|row| !unchanged_in(base, row))
-        .map(selector_of)
-        .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
-        .take(MAX_ONLINE_SCAN_ROWS)
-        .collect()
-}
-
 pub fn is_outdated(row: &DependencyInsight) -> Result<bool> {
     match &row.resolved {
         Some(resolved) => Ok(release_update(&row.releases, &resolved.version)?.is_some()),
@@ -203,24 +189,6 @@ pub struct DependencyDetail {
     pub insights: Vec<DependencyInsight>,
     pub comparison: DependencyComparison,
     pub corpus: shared_types::AdvisoryCorpusStatus,
-}
-
-pub fn detail_from(
-    manifest: &str,
-    settings: &DependencyInsightSettings,
-    directory: &Path,
-    (base, head): (&[DependencyInsight], &[DependencyInsight]),
-    incomplete: Option<DependencyReadLimit>,
-) -> Result<DependencyDetail> {
-    Ok(DependencyDetail {
-        path: manifest.to_owned(),
-        online: online_scan_available(settings),
-        insights: file_insights(manifest, head),
-        comparison: dependency_insights::compare::compare_dependencies_with(
-            base, head, incomplete,
-        )?,
-        corpus: corpus_status(directory, settings)?,
-    })
 }
 
 pub fn online_scan_available(settings: &DependencyInsightSettings) -> bool {
@@ -509,6 +477,28 @@ pub struct InventoryDetailRequest<'a> {
     pub head: String,
     pub base: Option<String>,
     pub scan: bool,
+    pub loaded: Option<LoadedRows>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedRows {
+    pub revision: String,
+    pub ecosystems: Vec<Ecosystem>,
+    pub direct: Arc<[DependencyInsight]>,
+    pub incomplete: Option<DependencyReadLimit>,
+    pub notices: Arc<[DependencyNotice]>,
+}
+
+impl From<DependencyInventoryRead> for LoadedRows {
+    fn from(read: DependencyInventoryRead) -> Self {
+        Self {
+            revision: read.inventory.revision_oid,
+            ecosystems: read.inventory.ecosystems,
+            direct: Arc::from(read.direct),
+            incomplete: read.incomplete,
+            notices: Arc::from(read.notices),
+        }
+    }
 }
 
 pub async fn matched_inventory<R, F>(
@@ -680,39 +670,70 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let settings = settings_blocking(state).await?;
-    let InventoryDetailRequest { repository, directory, manifest, head, base, scan } = request;
+    let InventoryDetailRequest { repository, directory, manifest, head, base, scan, loaded } =
+        request;
     let scope = diff_scope(&head, base.as_deref(), &settings);
     let settings_ref = &settings;
     let rows = move |revision: String| async move {
         match matched_with(read, directory, settings_ref, revision.clone()).await? {
-            DependencyInventoryOutcome::Ready(inventory) => {
-                require_readable(&inventory.notices)?;
-                Ok((inventory.direct, inventory.incomplete))
-            }
+            DependencyInventoryOutcome::Ready(inventory) => Ok(LoadedRows::from(inventory)),
             DependencyInventoryOutcome::Unavailable { reason } => {
                 Err(unavailable(reason, repository, &revision))
             }
         }
     };
-    let (head_rows, head_incomplete) = rows(head).await?;
+    let enabled: BTreeSet<Ecosystem> = settings.enabled_ecosystems.iter().copied().collect();
+    let head_rows = match loaded {
+        Some(loaded)
+            if loaded.revision == head
+                && loaded.ecosystems.iter().copied().collect::<BTreeSet<_>>() == enabled =>
+        {
+            loaded
+        }
+        _ => rows(head).await?,
+    };
+    require_readable(&head_rows.notices)?;
     let (base_rows, incomplete) = match base {
         Some(base) => {
-            let (base_rows, base_incomplete) = rows(base).await?;
-            (base_rows, base_incomplete.or(head_incomplete))
+            let base_rows = rows(base).await?;
+            require_readable(&base_rows.notices)?;
+            let incomplete = base_rows.incomplete.or(head_rows.incomplete);
+            (base_rows.direct, incomplete)
         }
-        None => (Vec::new(), None),
+        None => (Arc::from([]), head_rows.incomplete),
     };
     let head_rows = if scan {
         require_online(&settings)?;
-        let visible = online_selectors(manifest, &base_rows, &head_rows);
-        scan_prepared(scope, head_rows, &visible, &settings, state).await?.insights
+        let head = &head_rows.direct;
+        let visible: Vec<_> = head
+            .iter()
+            .filter(|row| belongs_to_file(row, manifest))
+            .filter(|row| row.identity.source == PackageSource::Registry)
+            .filter(|row| !unchanged_in(&base_rows, row))
+            .map(selector_of)
+            .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
+            .take(MAX_ONLINE_SCAN_ROWS)
+            .collect();
+        Arc::from(
+            scan_prepared(scope, head_rows.direct.to_vec(), &visible, &settings, state)
+                .await?
+                .insights,
+        )
     } else {
-        head_rows
+        head_rows.direct
     };
     let manifest = manifest.to_owned();
     let directory = directory.to_path_buf();
     run_blocking(INVENTORY_OPERATION, move || {
-        detail_from(&manifest, &settings, &directory, (&base_rows, &head_rows), incomplete)
+        Ok(DependencyDetail {
+            online: online_scan_available(&settings),
+            insights: file_insights(&manifest, &head_rows),
+            comparison: dependency_insights::compare::compare_dependencies_with(
+                &base_rows, &head_rows, incomplete,
+            )?,
+            corpus: corpus_status(&directory, &settings)?,
+            path: manifest,
+        })
     })
     .await
 }
@@ -961,6 +982,7 @@ pub enum ReleaseStatus {
 pub struct FetchedReleases {
     pub rows: Vec<DependencyReleaseRow>,
     pub failed: BTreeMap<Ecosystem, usize>,
+    pub first_failure: Option<Error>,
     pub no_stable_release: usize,
     pub unchecked: usize,
     pub policy_failure: Option<Error>,
@@ -971,28 +993,29 @@ pub struct FetchedReleases {
 #[derive(Debug, Clone)]
 pub enum ReleaseFetch {
     Offline,
-    Fetched(FetchedReleases),
+    Fetched(Box<FetchedReleases>),
 }
 
 impl FetchedReleases {
-    pub fn incident(&self) -> Option<Error> {
-        let failed: usize = self.failed.values().sum();
-        if failed == 0 && self.no_stable_release == 0 {
-            return None;
+    fn record_failure(&mut self, ecosystem: Ecosystem, error: &Error) {
+        *self.failed.entry(ecosystem).or_default() += 1;
+        if self.first_failure.is_none() {
+            self.first_failure = Some(error.clone());
         }
-        let ecosystem = if self.failed.is_empty() {
-            RELEASE_INCIDENT_SCOPE.to_owned()
-        } else {
-            self.failed.keys().map(|ecosystem| ecosystem.name()).collect::<Vec<_>>().join(", ")
-        };
-        Some(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::ReleaseRequestFailed {
-                ecosystem,
-                detail: format!(
-                    "{failed} lookups failed, {} without a stable release",
-                    self.no_stable_release,
-                ),
-            },
+    }
+
+    pub fn failures(&self) -> usize {
+        self.failed.values().sum()
+    }
+
+    pub fn incident(&self) -> Option<Error> {
+        self.first_failure.clone().or_else(|| {
+            (self.no_stable_release > 0).then(|| Error::DependencyInsights {
+                reason: DependencyInsightsRejection::ReleaseRequestFailed {
+                    ecosystem: RELEASE_INCIDENT_SCOPE.to_owned(),
+                    detail: NO_STABLE_RELEASE.to_owned(),
+                },
+            })
         })
     }
 }
@@ -1050,13 +1073,14 @@ where
     let mut fetch = FetchedReleases {
         rows: Vec::new(),
         failed: BTreeMap::new(),
+        first_failure: None,
         no_stable_release: 0,
         unchecked,
         policy_failure: None,
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,
     };
-    let mut failed_lookups = std::collections::BTreeSet::new();
+    let mut failed_lookups = BTreeMap::new();
     for (row, resolved) in candidates {
         checkpoint()?;
         let ecosystem = row.identity.ecosystem;
@@ -1074,8 +1098,8 @@ where
         let availability = match cached {
             Some(availability) => availability,
             None => {
-                if failed_lookups.contains(&parts) {
-                    *fetch.failed.entry(ecosystem).or_insert(0) += 1;
+                if let Some(error) = failed_lookups.get(&parts) {
+                    fetch.record_failure(ecosystem, error);
                     continue;
                 }
                 let looked_up = providers::release::lookup_release(
@@ -1086,18 +1110,24 @@ where
                     transport,
                 )
                 .await;
-                let Ok(availability) = looked_up else {
-                    failed_lookups.insert(parts);
-                    *fetch.failed.entry(ecosystem).or_insert(0) += 1;
-                    continue;
+                let availability = match looked_up {
+                    Ok(availability) => availability,
+                    Err(error) => {
+                        fetch.record_failure(ecosystem, &error);
+                        failed_lookups.insert(parts, error);
+                        continue;
+                    }
                 };
                 store::put_registry_release_cache(cache, &parts, now, &availability)?;
                 availability
             }
         };
-        let Ok(update) = release_update(&availability, &resolved.version) else {
-            *fetch.failed.entry(ecosystem).or_insert(0) += 1;
-            continue;
+        let update = match release_update(&availability, &resolved.version) {
+            Ok(update) => update,
+            Err(error) => {
+                fetch.record_failure(ecosystem, &error);
+                continue;
+            }
         };
         let Some(latest) = availability.latest_stable_overall.clone() else {
             if availability.state == ReleaseState::Known {
@@ -1152,5 +1182,5 @@ where
             release_days,
         });
     }
-    Ok(ReleaseFetch::Fetched(fetch))
+    Ok(ReleaseFetch::Fetched(Box::new(fetch)))
 }

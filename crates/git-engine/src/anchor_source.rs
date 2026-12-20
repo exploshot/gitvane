@@ -493,24 +493,33 @@ impl RevisionBlobReader<'_> {
         Ok(RevisionTreeListing { paths: matched_paths, truncation, entries_walked: visited })
     }
 
-    pub fn read_blob_bytes(&self, repo_relative_path: &str) -> Result<Option<Vec<u8>>, Error> {
+    fn blob_entry(
+        &self,
+        repo_relative_path: &str,
+    ) -> Result<Option<git2::TreeEntry<'static>>, Error> {
         let relative_path = repository_relative_path(repo_relative_path)?;
-        let entry = match self.tree.get_path(relative_path) {
-            Ok(entry) => entry,
+        match self.tree.get_path(relative_path) {
+            Ok(entry) => Ok(is_blob_mode(entry.filemode()).then_some(entry)),
             Err(err)
                 if matches!(
                     err.code(),
                     git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
                 ) =>
             {
-                return Ok(None);
+                Ok(None)
             }
-            Err(err) => return Err(git_err("anchor_source_manifest_blob_path", err)),
-        };
-        let mode = entry.filemode();
-        if !is_blob_mode(mode) {
-            return Ok(None);
+            Err(err) => Err(git_err("anchor_source_manifest_blob_path", err)),
         }
+    }
+
+    pub fn blob_oid(&self, repo_relative_path: &str) -> Result<Option<String>, Error> {
+        Ok(self.blob_entry(repo_relative_path)?.map(|entry| entry.id().to_string()))
+    }
+
+    pub fn read_blob_bytes(&self, repo_relative_path: &str) -> Result<Option<Vec<u8>>, Error> {
+        let Some(entry) = self.blob_entry(repo_relative_path)? else {
+            return Ok(None);
+        };
         let object = entry
             .to_object(self.repository)
             .map_err(|err| git_err("anchor_source_manifest_blob_object", err))?;

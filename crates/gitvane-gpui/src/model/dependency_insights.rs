@@ -9,7 +9,8 @@ use gitvane_core::dependency_config;
 pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
-    MatchedInventory, ReleaseFetch, ReleaseStatus, is_dependency_source, summarize_file,
+    LoadedRows, MatchedInventory, ReleaseFetch, ReleaseStatus, is_dependency_source,
+    summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
@@ -1195,6 +1196,7 @@ struct InventoryData {
     releases_checked_millis: Option<i64>,
     releases_unchecked: usize,
     advisory_npm_packages: BTreeSet<String>,
+    loaded: LoadedRows,
 }
 
 impl InventoryData {
@@ -1283,7 +1285,7 @@ enum InventoryLoad {
     #[default]
     Idle,
     Loading,
-    Ready(InventoryData),
+    Ready(Box<InventoryData>),
     Unavailable(DependencyUnavailable),
     Failed,
 }
@@ -1313,6 +1315,7 @@ struct TabDetail {
     key: usize,
     identity: DependencyIdentity,
     generation: u64,
+    revisions: (u64, u64, String),
     detail: Option<DependencyDetail>,
 }
 
@@ -1402,6 +1405,8 @@ pub struct DependencySelection {
     pub identity: DependencyIdentity,
     pub head: String,
     pub base: Option<String>,
+    pub detail_ready: bool,
+    pub loaded: Option<LoadedRows>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2083,7 +2088,7 @@ impl DependencyInsightsModel {
         }
         let MatchedInventory { outcome, transitive, online } = matched;
         let (load, direct) = match outcome {
-            DependencyInventoryOutcome::Ready(read) => {
+            DependencyInventoryOutcome::Ready(mut read) => {
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
                 for insight in read.direct.iter().chain(&transitive) {
                     insights.entry(insight.identity.name.as_str()).or_default().push(insight);
@@ -2111,10 +2116,15 @@ impl DependencyInsightsModel {
                 for (key, node) in read.inventory.nodes.iter().enumerate() {
                     by_name.entry(node.identity.name.clone()).or_default().push(key);
                 }
+                let advisory_npm_packages = dependency_config::advisory_npm_packages(&read.direct);
+                let nodes = std::mem::take(&mut read.inventory.nodes);
+                let loaded = LoadedRows::from(read);
+                let direct: Vec<DependencyInsight> =
+                    loaded.direct.iter().cloned().chain(transitive).collect();
                 let data = InventoryData {
-                    advisory_npm_packages: dependency_config::advisory_npm_packages(&read.direct),
+                    advisory_npm_packages,
                     by_name,
-                    nodes: read.inventory.nodes,
+                    nodes,
                     facts,
                     manifests,
                     online_scan_available: online,
@@ -2122,11 +2132,9 @@ impl DependencyInsightsModel {
                     advisories_offline,
                     releases_checked_millis: None,
                     releases_unchecked: 0,
+                    loaded,
                 };
-                (
-                    InventoryLoad::Ready(data),
-                    Some(read.direct.into_iter().chain(transitive).collect()),
-                )
+                (InventoryLoad::Ready(Box::new(data)), Some(direct))
             }
             DependencyInventoryOutcome::Unavailable { reason } => {
                 (InventoryLoad::Unavailable(reason), None)
@@ -2209,18 +2217,27 @@ impl DependencyInsightsModel {
         let data = self.inventory.data()?;
         let node = data.nodes.get(key)?;
         let (manifest, identity) = (node.manifest.clone(), node.identity.clone());
-        let head = self.inventory.loaded_head.clone();
+        let loaded = Some(data.loaded.clone());
+        let head = data.loaded.revision.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;
+        let revisions = (state.loads.current(), state.compares.current(), head.clone());
         if state.selected.as_ref().is_none_or(|selected| selected.key != key) {
             state.form = None;
         }
+        let detail = state
+            .selected
+            .take()
+            .filter(|selected| selected.revisions == revisions)
+            .and_then(|selected| selected.detail)
+            .filter(|detail| detail.path == manifest);
+        let detail_ready = detail.is_some();
         let generation = state.details.begin();
         let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
         let explore_generation = state.explore.begin(identity.clone());
         state.selected =
-            Some(TabDetail { key, identity: identity.clone(), generation, detail: None });
+            Some(TabDetail { key, identity: identity.clone(), generation, revisions, detail });
         Some(DependencySelection {
             generation,
             origin_generation,
@@ -2229,6 +2246,8 @@ impl DependencyInsightsModel {
             identity,
             head,
             base,
+            detail_ready,
+            loaded,
         })
     }
 

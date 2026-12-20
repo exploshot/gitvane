@@ -60,6 +60,8 @@ mod database_compatibility;
 mod dependency_boundary;
 #[path = "../dependency_bump_apply.rs"]
 mod dependency_bump_apply;
+#[path = "../dependency_index.rs"]
+mod dependency_index;
 #[path = "../dependency_missing_path.rs"]
 mod dependency_missing_path;
 #[path = "../diff_stats_cache.rs"]

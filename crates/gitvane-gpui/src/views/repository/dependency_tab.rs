@@ -12,7 +12,7 @@ use shared_types::{
     DependencyCooldown, DependencyInsight, DependencyInventoryOutcome, PolicyGroup,
 };
 
-use super::{DiffSlot, RepositoryState, RepositoryView};
+use super::{DiffSlot, LoadKind, RepositoryState, RepositoryView};
 use crate::atoms::{scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
@@ -127,18 +127,19 @@ impl RepositoryView {
                 match outcome {
                     Ok(fetch) => {
                         let (incident, policy_failure) = match &fetch {
-                            ReleaseFetch::Fetched(fetched) => {
-                                (fetched.incident(), fetched.policy_failure.clone())
-                            }
+                            ReleaseFetch::Fetched(fetched) => (
+                                fetched.incident().map(|error| {
+                                    let failed = fetched.failures();
+                                    let unstable = fetched.no_stable_release;
+                                    (copy::dependency_releases_failed(failed, unstable), error)
+                                }),
+                                fetched.policy_failure.clone(),
+                            ),
                             ReleaseFetch::Offline => (None, None),
                         };
                         view.history_deps_mut().apply_releases(generation, fetch);
-                        if let Some(error) = incident {
-                            view.report_operation_error(
-                                copy::DEPENDENCY_RELEASES_FAILED,
-                                &error,
-                                cx,
-                            );
+                        if let Some((summary, error)) = incident {
+                            view.report_operation_error(summary, &error, cx);
                         }
                         if let Some(error) = policy_failure {
                             view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
@@ -197,31 +198,41 @@ impl RepositoryView {
     ) {
         let generation = selection.generation;
         self.load_dependency_exploration(&selection, cx);
-        let reading = self.runtime.dependency_inventory_detail(DependencyDetailRequest {
-            path: self.path.clone(),
-            head: selection.head.clone(),
-            base: selection.base,
-            manifest: selection.manifest,
-            scan,
-        });
-        let label = if scan {
-            copy::JOB_SCANNING_DEPENDENCIES
-        } else {
-            copy::JOB_LOADING_DEPENDENCY_DETAIL
-        };
-        self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
-            view.settle_dependency_load(
-                outcome,
-                copy::DEPENDENCY_DETAIL_FAILED,
-                move |model, detail| model.apply_selection_detail(generation, scan, detail),
-                move |model| model.fail_selection_detail(generation),
+        if scan || !selection.detail_ready {
+            let reading = self.runtime.dependency_detail(DependencyDetailRequest {
+                path: self.path.clone(),
+                head: selection.head.clone(),
+                base: selection.base,
+                manifest: selection.manifest,
+                scan,
+                loaded: selection.loaded,
+            });
+            let label = if scan {
+                copy::JOB_SCANNING_DEPENDENCIES
+            } else {
+                copy::JOB_LOADING_DEPENDENCY_DETAIL
+            };
+            self.spawn_single_flight(
+                LoadKind::DependencyDetail,
+                label,
+                reading,
                 cx,
-            )
-        });
+                move |view, outcome, cx| {
+                    view.settle_dependency_load(
+                        outcome,
+                        copy::DEPENDENCY_DETAIL_FAILED,
+                        move |model, detail| model.apply_selection_detail(generation, scan, detail),
+                        move |model| model.fail_selection_detail(generation),
+                        cx,
+                    )
+                },
+            );
+        }
         let origin_generation = selection.origin_generation;
         let finding =
             self.runtime.dependency_origin(self.path.clone(), selection.head, selection.identity);
-        self.spawn_tracked(
+        self.spawn_single_flight(
+            LoadKind::DependencyOrigin,
             copy::JOB_LOADING_DEPENDENCY_ORIGIN,
             finding,
             cx,
@@ -266,7 +277,8 @@ impl RepositoryView {
                 selection.identity.clone(),
                 kind,
             );
-            self.spawn_tracked(job, reading, cx, move |view, outcome, cx| {
+            let flight = LoadKind::DependencyExplore(kind);
+            self.spawn_single_flight(flight, job, reading, cx, move |view, outcome, cx| {
                 view.settle_dependency_load(
                     outcome,
                     failure,

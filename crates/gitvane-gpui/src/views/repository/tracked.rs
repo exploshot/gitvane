@@ -5,6 +5,7 @@ use super::RepositoryView;
 use super::operations::push_note;
 use crate::copy;
 use crate::jobs::{JobOutcome, discard, is_cancelled, run_started, settle, tracked_view};
+use crate::model::ExploreKind;
 use crate::runtime::ReadStart;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,6 +28,9 @@ pub(super) enum LoadKind {
     Stacks,
     Leases,
     SelectionCheck,
+    DependencyDetail,
+    DependencyOrigin,
+    DependencyExplore(ExploreKind),
 }
 
 tracked_view!(RepositoryView);
@@ -106,7 +110,10 @@ impl RepositoryView {
             | LoadKind::BranchContains
             | LoadKind::Stacks
             | LoadKind::Leases
-            | LoadKind::SelectionCheck => {}
+            | LoadKind::SelectionCheck
+            | LoadKind::DependencyDetail
+            | LoadKind::DependencyOrigin
+            | LoadKind::DependencyExplore(_) => {}
         }
     }
 

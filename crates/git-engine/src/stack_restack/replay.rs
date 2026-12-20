@@ -244,8 +244,8 @@ pub(super) fn restack_lines(
         let parent_branch = primary.parent_branch.clone();
         let original_tip =
             original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
-        let recorded_fork =
-            Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?;
+        let recorded_fork = crate::validation::parse_oid(&primary.fork_oid)
+            .map_err(|err| git_err(OPERATION, err))?;
         let parent_tip = match original_tips.get(&parent_branch) {
             Some(tip) => *tip,
             None => branch_tip(repository, &parent_branch)?,
@@ -254,7 +254,8 @@ pub(super) fn restack_lines(
         let secondary_parent = match secondary_edges.first() {
             Some(edge) => Some(SecondaryParent::StackNode {
                 parent_branch: edge.parent_branch.clone(),
-                fork: Oid::from_str(&edge.fork_oid).map_err(|err| git_err(OPERATION, err))?,
+                fork: crate::validation::parse_oid(&edge.fork_oid)
+                    .map_err(|err| git_err(OPERATION, err))?,
             }),
             None => detect_external_secondary(
                 repository,
@@ -360,7 +361,8 @@ fn resolve_local_branch(repository: &Repository, tip: Oid) -> Result<Option<Stri
         };
         scanned += 1;
         let (branch, _) = next.map_err(|err| git_err(OPERATION, err))?;
-        let Some(name) = branch.name().map_err(|err| git_err(OPERATION, err))? else {
+        let name_bytes = branch.name_bytes().map_err(|err| git_err(OPERATION, err))?;
+        let Some(name) = std::str::from_utf8(name_bytes).ok() else {
             continue;
         };
         let Some(target) = branch.get().target() else {

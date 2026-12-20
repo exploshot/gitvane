@@ -238,7 +238,7 @@ fn worktree_add_bare_start_point_at_a_commit_detaches_head_like_stock_git() {
     assert!(local_branch_population >= 1);
     assert!(repo.branches(Some(git2::BranchType::Local)).unwrap().all(|entry| {
         let (branch, _) = entry.unwrap();
-        !branch.name().unwrap().unwrap().starts_with("gv-worktree-detach/")
+        !branch.name().unwrap().starts_with("gv-worktree-detach/")
     }));
 }
 

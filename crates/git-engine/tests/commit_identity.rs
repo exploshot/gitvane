@@ -58,9 +58,7 @@ fn identity_fixture_child() {
     let config_root = directory.path().join("config");
     fs::create_dir(&config_root).unwrap();
     unsafe {
-        for level in
-            [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG, ConfigLevel::ProgramData]
-        {
+        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
             git2::opts::set_search_path(level, config_root.to_str().unwrap()).unwrap();
         }
     }

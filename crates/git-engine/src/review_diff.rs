@@ -361,7 +361,8 @@ pub fn review_commit_pair_present(
     shared_types::validate_oid(head_oid, "review head oid")?;
     let repository = open_repository(repo_path)?;
     for oid in [base_oid, head_oid] {
-        let oid = git2::Oid::from_str(oid).map_err(|error| git_err("review_oid", error))?;
+        let oid =
+            crate::validation::parse_oid(oid).map_err(|error| git_err("review_oid", error))?;
         match repository.find_commit(oid) {
             Ok(_) => {}
             Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(false),
@@ -425,7 +426,7 @@ fn review_file_tree_to_tree_diff<'repository>(
         if candidate.is_empty() || candidate.as_bytes().contains(&0) {
             return Err(Error::Validation { reason: INVALID_REVIEW_PATH_REASON.to_string() });
         }
-        options.pathspec(candidate);
+        options.pathspec(candidate).map_err(|error| git_err("review_file_diff_pathspec", error))?;
     }
     checkpoint()?;
     let mut diff = repository

@@ -27,7 +27,6 @@ pub const REVIEW_TARGET_INSTRUCTION: &str = "Review the commits in this range:";
 pub const AUTHOR_COMMIT_INSTRUCTION: &str =
     "Commit the completed change in this isolated worktree.";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
-const COMMIT_OID_BYTES: usize = 40;
 const PROJECTION_ATTEMPTS: usize = 3;
 const PROJECTION_OPERATION: &str = "author_projection_compare_and_swap";
 const PROJECTION_TABLE: &str = "local_pull_request_projection";
@@ -813,7 +812,7 @@ async fn project_author_record(store: &SqlStore, record: LocalPullRequestRecord)
 }
 
 fn validate_oid(value: &str) -> Result<()> {
-    if value.len() != COMMIT_OID_BYTES || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !git_engine::is_full_oid_hex(value) {
         return Err(invalid_task_ref());
     }
     Ok(())

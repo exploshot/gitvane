@@ -93,7 +93,7 @@ pub(crate) fn head_reference(common: &Path, name: &str) -> Result<Option<String>
         }
         Ok(Some(reference.to_owned()))
     } else {
-        git2::Oid::from_str(head).map_err(|_| refusal(INVALID_HEAD))?;
+        crate::validation::parse_oid(head).map_err(|_| refusal(INVALID_HEAD))?;
         Ok(None)
     }
 }

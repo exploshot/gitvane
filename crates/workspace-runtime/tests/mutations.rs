@@ -403,9 +403,7 @@ fn merge_cleanup_prunes_a_missing_target_worktree() {
     assert!(result.branch_deleted);
     assert_eq!(result.worktree_removed.as_deref(), Some(linked.worktree.path.as_str()));
     assert!(repo.find_branch("finished", git2::BranchType::Local).is_err());
-    assert!(
-        repo.worktrees().unwrap().iter().all(|name| name.unwrap() != Some("finished-worktree"))
-    );
+    assert!(repo.worktrees().unwrap().iter().all(|name| name.unwrap() != "finished-worktree"));
 }
 
 #[tokio::test]

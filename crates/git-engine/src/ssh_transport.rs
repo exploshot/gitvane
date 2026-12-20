@@ -1595,7 +1595,7 @@ fn advertised(
             return Err(Error::RemoteTransport { reason: SSH_ADVERTISEMENT_INVALID });
         }
         advertised = Some(
-            Oid::from_str(oid)
+            crate::validation::parse_oid(oid)
                 .map_err(|_| Error::RemoteTransport { reason: SSH_ADVERTISEMENT_INVALID })?,
         );
     }

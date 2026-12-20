@@ -71,7 +71,8 @@ fn create_directory(path: &Path) -> Result<()> {
 fn initialize(path: &Path, bare: bool) -> Result<Repository> {
     create_directory(path)?;
     let mut options = RepositoryInitOptions::new();
-    options.bare(bare).initial_head("main").no_reinit(true);
+    options.bare(bare).no_reinit(true);
+    git("initial head", options.initial_head("main"))?;
     git("initialize fixture", Repository::init_opts(path, &options))
 }
 

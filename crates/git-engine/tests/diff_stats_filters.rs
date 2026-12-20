@@ -192,7 +192,7 @@ fn assert_conflicting_attributes_match_libgit2(
     for target in [DiffTarget::WorkdirToIndex, DiffTarget::TreeToWorkdir { sha: head.to_string() }]
     {
         let mut options = DiffOptions::new();
-        options.pathspec(FILE_PATH);
+        options.pathspec(FILE_PATH).unwrap();
         let diff = match &target {
             DiffTarget::WorkdirToIndex => {
                 repo.diff_index_to_workdir(None, Some(&mut options)).expect("workdir diff")

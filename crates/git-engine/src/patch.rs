@@ -118,7 +118,10 @@ pub fn revert_hunk(
     let old_tree = old_sha.map(|sha| resolve_tree(&repo, sha)).transpose()?;
     let new_tree = resolve_tree(&repo, new_sha)?;
     let mut diff_options = DiffOptions::new();
-    diff_options.disable_pathspec_match(true).pathspec(path);
+    diff_options
+        .disable_pathspec_match(true)
+        .pathspec(path)
+        .map_err(|err| git_err(REVERT_DIFF, err))?;
     let diff = repo
         .diff_tree_to_tree(Some(&new_tree), old_tree.as_ref(), Some(&mut diff_options))
         .map_err(|err| git_err(REVERT_DIFF, err))?;

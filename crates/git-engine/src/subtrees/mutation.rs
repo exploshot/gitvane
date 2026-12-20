@@ -52,7 +52,6 @@ const MAINLINE_TRAILER_PREFIX: &str = "git-subtree-mainline:";
 const REMOTE_TRAILER_PREFIX: &str = "git-subtree-remote:";
 const PATH_SEPARATOR: char = '/';
 const PATHSPEC_NEGATION: char = '!';
-const MAX_OBJECT_ID_HEX_LEN: usize = 40;
 const REF_UNSAFE_CHARS: [char; 6] = [':', '*', '?', '^', '~', '['];
 const REFS_PREFIX: &str = "refs/";
 const GITMODULES_FILE: &str = ".gitmodules";
@@ -180,8 +179,8 @@ pub fn pull_subtree_with_remote(
     let previous_split = previous
         .split_commit
         .ok_or_else(|| refused(PULL_OPERATION, prefix, SubtreeMutationRefusal::NoPriorSubtree))?;
-    let previous_split_oid =
-        Oid::from_str(&previous_split).map_err(|err| git_err(PULL_OPERATION, err))?;
+    let previous_split_oid = crate::validation::parse_oid(&previous_split)
+        .map_err(|err| git_err(PULL_OPERATION, err))?;
 
     let url = validated_remote_url(PULL_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let git_ref = validated_git_ref(PULL_OPERATION, prefix, git_ref)?;
@@ -462,7 +461,8 @@ fn split_step(
         .and_then(|trailers| trailers.split_commit)
     {
         Some(recorded) => {
-            let recorded = Oid::from_str(&recorded).map_err(|err| git_err(operation, err))?;
+            let recorded =
+                crate::validation::parse_oid(&recorded).map_err(|err| git_err(operation, err))?;
             let recorded_tree = verified_split_tree_id(operation, prefix, repo, commit, recorded)?;
             require_split_history_off_mainline(scope, commit, recorded)?;
             if recorded_tree == tree_id {
@@ -595,7 +595,7 @@ fn foreign_upstream_history(
             continue;
         };
         let owner: Rc<str> = Rc::from(trailers.prefix);
-        let split = Oid::from_str(&split).map_err(|err| git_err(operation, err))?;
+        let split = crate::validation::parse_oid(&split).map_err(|err| git_err(operation, err))?;
         match repo.find_commit(split) {
             Ok(_) => tips.push((owner, split)),
             Err(err) if err.code() == ErrorCode::NotFound => skipped.missing_split_tips += 1,
@@ -815,9 +815,10 @@ fn require_clean_at_prefix(
 ) -> Result<(), Error> {
     let literal_prefix = literal_pathspec_segment(prefix);
     let mut options = StatusOptions::new();
+    options.pathspec(literal_prefix.clone()).map_err(|err| git_err(operation, err))?;
     options
-        .pathspec(literal_prefix.clone())
         .pathspec(format!("{literal_prefix}{CHILD_GLOB_SUFFIX}"))
+        .map_err(|err| git_err(operation, err))?
         .include_untracked(true)
         .recurse_untracked_dirs(true)
         .include_ignored(false)
@@ -856,7 +857,7 @@ fn resolved_remote_url(
     let names = repo.remotes().map_err(|error| git_err(operation, error))?;
     let mut configured = false;
     for name in names.iter() {
-        if name.map_err(|error| git_err(operation, error))? == Some(remote_url) {
+        if name.map_err(|error| git_err(operation, error))? == remote_url {
             configured = true;
         }
     }
@@ -908,7 +909,7 @@ fn validated_remote_url(
 
 fn is_hex_object_id(value: &str) -> bool {
     !value.is_empty()
-        && value.len() <= MAX_OBJECT_ID_HEX_LEN
+        && value.len() <= crate::validation::MAX_OID_HEX_LEN
         && value.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
@@ -1162,8 +1163,8 @@ fn rollback_prefix(
     let mut checkout = CheckoutBuilder::new();
     checkout.force();
     checkout.remove_untracked(true);
-    checkout.path(literal_prefix.clone());
-    checkout.path(child_glob.clone());
+    checkout.path(literal_prefix.clone()).map_err(|err| git_err(operation, err))?;
+    checkout.path(child_glob.clone()).map_err(|err| git_err(operation, err))?;
     repo.checkout_tree(head_tree.as_object(), Some(&mut checkout))
         .map_err(|err| git_err(operation, err))?;
     repo.reset_default(Some(head.as_object()), [literal_prefix, child_glob])
@@ -1243,7 +1244,9 @@ fn grafted_tree(
     subtree_oid: Oid,
 ) -> Result<Oid, Error> {
     let mut updates = TreeUpdateBuilder::new();
-    updates.upsert(prefix_path, subtree_oid, FileMode::Tree);
+    updates
+        .upsert(prefix_path, subtree_oid, FileMode::Tree)
+        .map_err(|err| git_err(operation, err))?;
     updates.create_updated(repo, head_tree).map_err(|err| git_err(operation, err))
 }
 
@@ -1256,8 +1259,10 @@ fn checkout_scoped(
     let literal_prefix = literal_pathspec_segment(prefix);
     let mut checkout = CheckoutBuilder::new();
     checkout.safe();
-    checkout.path(literal_prefix.clone());
-    checkout.path(format!("{literal_prefix}{CHILD_GLOB_SUFFIX}"));
+    checkout.path(literal_prefix.clone()).map_err(|err| git_err(operation, err))?;
+    checkout
+        .path(format!("{literal_prefix}{CHILD_GLOB_SUFFIX}"))
+        .map_err(|err| git_err(operation, err))?;
     repo.checkout_tree(tree.as_object(), Some(&mut checkout)).map_err(|err| git_err(operation, err))
 }
 
@@ -1284,8 +1289,8 @@ fn previous_subtree_entry(
     match listing.entries.into_iter().find(|entry| entry.prefix == prefix) {
         Some(entry) if listing.malformed_count == 0 => Ok(entry),
         Some(entry) => {
-            let selected =
-                Oid::from_str(&entry.last_sync_commit).map_err(|err| git_err(operation, err))?;
+            let selected = crate::validation::parse_oid(&entry.last_sync_commit)
+                .map_err(|err| git_err(operation, err))?;
             let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
             walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(operation, err))?;
             walk.push_head().map_err(|err| git_err(operation, err))?;

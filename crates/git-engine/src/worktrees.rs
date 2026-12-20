@@ -1287,9 +1287,7 @@ pub(crate) fn cleanup_target_is_live(
     let mut registered_names = HashSet::new();
     let mut matched = false;
     for name in names.iter() {
-        let name = name
-            .map_err(|error| git_err(REMOVE_OPERATION, error))?
-            .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
+        let name = name.map_err(|error| git_err(REMOVE_OPERATION, error))?;
         registered_names.insert(name);
         let registration =
             repo.find_worktree(name).map_err(|error| git_err(FIND_OPERATION, error))?;
@@ -4940,7 +4938,7 @@ fn admin_head_details(
     };
     let head = head.trim();
     let Some(reference) = head.strip_prefix(SYMBOLIC_REF_PREFIX) else {
-        return match Oid::from_str(head) {
+        return match crate::validation::parse_oid(head) {
             Ok(oid) => Ok((None, Some(oid.to_string()))),
             Err(_) => Err(invalid_worktree(STATE_OPERATION, MALFORMED_WORKTREE_HEAD)),
         };
@@ -4976,9 +4974,8 @@ fn head_details(repo: &Repository) -> Result<(Option<String>, Option<String>), E
     }
 }
 
-fn worktree_name(name: Result<Option<&str>, git2::Error>) -> Result<&str, Error> {
-    name.map_err(|err| git_err(LIST_OPERATION, err))?
-        .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))
+fn worktree_name(name: Result<&str, git2::Error>) -> Result<&str, Error> {
+    name.map_err(|err| git_err(LIST_OPERATION, err))
 }
 
 fn add_rollback_result(failures: Vec<String>) -> Result<(), Error> {

@@ -233,13 +233,10 @@ pub struct StackResolutionKey {
     pub theirs_tree: Oid,
 }
 
-const RECORDED_TREE_OID_LENGTH: usize = 40;
 const INVALID_RECORDED_TREE: &str = "recorded stack resolution has invalid tree oid";
 
 fn validate_stack_resolution_oid(value: &str) -> Result<(), Error> {
-    if value.len() != RECORDED_TREE_OID_LENGTH
-        || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    if !crate::validation::is_full_oid_hex(value) {
         return Err(Error::Validation { reason: INVALID_RECORDED_TREE.to_string() });
     }
     Ok(())
@@ -1832,7 +1829,8 @@ fn restacked_tips(operation: &StackOperation) -> Result<BTreeMap<String, Oid>, E
     let mut latest: BTreeMap<String, (u32, Oid)> = BTreeMap::new();
     for step in &operation.steps {
         let update = ref_update(step)?;
-        let new_oid = Oid::from_str(update.new_oid).map_err(|err| git_err(OPERATION, err))?;
+        let new_oid =
+            crate::validation::parse_oid(update.new_oid).map_err(|err| git_err(OPERATION, err))?;
         let slot = latest.entry(step.branch_name.clone()).or_insert((step.ordinal, new_oid));
         if slot.0 <= step.ordinal {
             *slot = (step.ordinal, new_oid);
@@ -1872,8 +1870,8 @@ fn settled_tip(
 ) -> Result<Option<Oid>, Error> {
     let live = branch_tip(repository, branch_name)?;
     for step in steps.iter().rev().filter(|step| step.branch_name == branch_name) {
-        let new_tip =
-            Oid::from_str(ref_update(step)?.new_oid).map_err(|err| git_err(OPERATION, err))?;
+        let new_tip = crate::validation::parse_oid(ref_update(step)?.new_oid)
+            .map_err(|err| git_err(OPERATION, err))?;
         match step.state {
             StackStepState::Applied | StackStepState::Skipped => return Ok(Some(new_tip)),
             StackStepState::Pending if live == new_tip => return Ok(Some(new_tip)),
@@ -1966,7 +1964,8 @@ fn recorded_tips(validated: &ValidatedStack) -> Result<BTreeMap<String, Oid>, Er
         .ordered_nodes()
         .iter()
         .map(|node| {
-            let tip = Oid::from_str(&node.tip_oid).map_err(|err| git_err(OPERATION, err))?;
+            let tip = crate::validation::parse_oid(&node.tip_oid)
+                .map_err(|err| git_err(OPERATION, err))?;
             Ok((node.branch_name.clone(), tip))
         })
         .collect()

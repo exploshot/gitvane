@@ -891,12 +891,8 @@ fn pinned_global_gitdir_conditional_include_child() {
     )
     .expect("global config");
     unsafe {
-        for level in [
-            git2::ConfigLevel::System,
-            git2::ConfigLevel::Global,
-            git2::ConfigLevel::XDG,
-            git2::ConfigLevel::ProgramData,
-        ] {
+        for level in [git2::ConfigLevel::System, git2::ConfigLevel::Global, git2::ConfigLevel::XDG]
+        {
             git2::opts::set_search_path(level, config_root.path()).expect("config search path");
         }
     }

@@ -359,7 +359,7 @@ int git_futils_mv_withpath(const char *from, const char *to, const mode_t dirmod
 
 int git_futils_mmap_ro(git_map *out, git_file fd, off64_t begin, size_t len)
 {
-	return p_mmap(out, len, GIT_PROT_READ, GIT_MAP_SHARED, fd, begin);
+	return p_mmap(out, len, GIT_PROT_READ, GIT_MAP_PRIVATE, fd, begin);
 }
 
 int git_futils_mmap_ro_file(git_map *out, const char *path)
@@ -826,12 +826,38 @@ static int futils__rmdir_recurs_foreach(void *opaque, git_str *path)
 	return error;
 }
 
+static int futils__is_symlink(bool *out, const char *path)
+{
+	git_str nonslash = GIT_STR_INIT;
+	size_t len = strlen(path);
+	struct stat st;
+
+	while (len > 1 && path[len - 1] == '/')
+		len--;
+
+	if (git_str_put(&nonslash, path, len) < 0)
+		return -1;
+
+	*out = (p_lstat(nonslash.ptr, &st) == 0 && S_ISLNK(st.st_mode));
+
+	git_str_dispose(&nonslash);
+	return 0;
+}
+
 static int futils__rmdir_empty_parent(void *opaque, const char *path)
 {
 	futils__rmdir_data *data = opaque;
+	bool is_symlink = false;
 	int error = 0;
 
 	if (strlen(path) <= data->baselen)
+		error = GIT_ITEROVER;
+
+	/* rmdir("link/") may follow the link and remove its target. */
+	else if (futils__is_symlink(&is_symlink, path) < 0)
+		error = -1;
+
+	else if (is_symlink)
 		error = GIT_ITEROVER;
 
 	else if (p_rmdir(path) < 0) {
@@ -1158,7 +1184,7 @@ int git_futils_filestamp_check(
 		return GIT_ENOTFOUND;
 
 	if (stamp->mtime.tv_sec == st.st_mtime &&
-#if defined(GIT_USE_NSEC)
+#if defined(GIT_NSEC)
 		stamp->mtime.tv_nsec == st.st_mtime_nsec &&
 #endif
 		stamp->size  == (uint64_t)st.st_size   &&
@@ -1166,7 +1192,7 @@ int git_futils_filestamp_check(
 		return 0;
 
 	stamp->mtime.tv_sec = st.st_mtime;
-#if defined(GIT_USE_NSEC)
+#if defined(GIT_NSEC)
 	stamp->mtime.tv_nsec = st.st_mtime_nsec;
 #endif
 	stamp->size  = (uint64_t)st.st_size;
@@ -1190,7 +1216,7 @@ void git_futils_filestamp_set_from_stat(
 {
 	if (st) {
 		stamp->mtime.tv_sec = st->st_mtime;
-#if defined(GIT_USE_NSEC)
+#if defined(GIT_NSEC)
 		stamp->mtime.tv_nsec = st->st_mtime_nsec;
 #else
 		stamp->mtime.tv_nsec = 0;

@@ -1,4 +1,3 @@
-use git2::Oid;
 use shared_errors::{Error, Result};
 use shared_types::CommitNode;
 
@@ -29,7 +28,8 @@ where
     let mut churn = Vec::with_capacity(nodes.len());
     for node in nodes {
         checkpoint()?;
-        let oid = Oid::from_str(&node.sha).map_err(|error| git_err(OPERATION, error))?;
+        let oid =
+            crate::validation::parse_oid(&node.sha).map_err(|error| git_err(OPERATION, error))?;
         let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         if matches!(LINE_STATISTICS_POLICY, LineStatisticsPolicy::NonMergeCommits)
             && commit.parent_count() > 1

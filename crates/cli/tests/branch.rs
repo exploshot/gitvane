@@ -1126,7 +1126,7 @@ fn branch_upstream_sets_the_local_branchs_tracking_reference() {
     let repo = git2::Repository::open(&fixture.path).unwrap();
     let branch = repo.find_branch("tracked", BranchType::Local).unwrap();
     let upstream = branch.upstream().unwrap();
-    assert_eq!(upstream.name().unwrap(), Some("origin/main"));
+    assert_eq!(upstream.name().unwrap(), "origin/main");
 }
 
 #[test]

@@ -114,7 +114,7 @@ fn resolve_merge_conflicts_with_checkout(
             .conflict_remove(std::path::Path::new(&path))
             .map_err(|error| git_err(OPERATION, error))?;
         index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
-        checkout.path(path.as_str());
+        checkout.path(path.as_str()).map_err(|error| git_err(OPERATION, error))?;
         paths.push(path);
     }
     if checkout_resolutions && !paths.is_empty() {

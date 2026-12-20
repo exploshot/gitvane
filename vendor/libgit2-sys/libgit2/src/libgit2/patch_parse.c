@@ -178,7 +178,7 @@ static int parse_header_oid(
 	}
 
 	if (len < GIT_OID_MINPREFIXLEN || len > hexsize ||
-		git_oid__fromstrn(oid, ctx->parse_ctx.line, len, ctx->opts.oid_type) < 0)
+		git_oid_from_prefix(oid, ctx->parse_ctx.line, len, ctx->opts.oid_type) < 0)
 		return git_parse_err("invalid hex formatted object id at line %"PRIuZ,
 			ctx->parse_ctx.line_num);
 
@@ -428,6 +428,7 @@ static const parse_header_transition transitions[] = {
 
 	/* Next patch */
 	{ "diff --git "         , STATE_END,        0,                NULL },
+	{ "diff --git "         , STATE_INDEX,      0,                NULL },
 	{ "@@ -"                , STATE_END,        0,                NULL },
 	{ "-- "                 , STATE_INDEX,      0,                NULL },
 	{ "-- "                 , STATE_END,        0,                NULL },
@@ -486,7 +487,7 @@ static int parse_header_git(
 		}
 	}
 
-	if (state != STATE_END) {
+	if (state != STATE_END && state != STATE_INDEX) {
 		error = git_parse_err("unexpected header line %"PRIuZ, ctx->parse_ctx.line_num);
 		goto done;
 	}
@@ -655,7 +656,7 @@ static int parse_hunk_body(
 		memset(line, 0x0, sizeof(git_diff_line));
 
 		line->content_len = ctx->parse_ctx.line_len - prefix;
-		line->content = git__strndup(ctx->parse_ctx.line + prefix, line->content_len);
+		line->content = git__substrdup(ctx->parse_ctx.line + prefix, line->content_len);
 		GIT_ERROR_CHECK_ALLOC(line->content);
 		line->content_offset = ctx->parse_ctx.content_len - ctx->parse_ctx.remain_len;
 		line->origin = origin;
@@ -697,7 +698,7 @@ static int parse_hunk_body(
 		memset(line, 0x0, sizeof(git_diff_line));
 
 		line->content_len = ctx->parse_ctx.line_len;
-		line->content = git__strndup(ctx->parse_ctx.line, line->content_len);
+		line->content = git__substrdup(ctx->parse_ctx.line, line->content_len);
 		GIT_ERROR_CHECK_ALLOC(line->content);
 		line->content_offset = ctx->parse_ctx.content_len - ctx->parse_ctx.remain_len;
 		line->origin = eof_for_origin(last_origin);
@@ -998,7 +999,7 @@ static int check_prefix(
 
 done:
 	*out_len = (path - path_start);
-	*out = git__strndup(path_start, *out_len);
+	*out = git__substrdup(path_start, *out_len);
 
 	return (*out == NULL) ? -1 : 0;
 }

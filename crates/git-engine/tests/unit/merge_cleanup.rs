@@ -396,7 +396,7 @@ fn detached_replay_fixture() -> DetachedReplayFixture {
         repo.worktree("feature", &checkout, Some(&options)).expect("linked worktree");
         tip
     };
-    let linked = git2::Repository::open(&checkout).expect("linked repository");
+    let mut linked = git2::Repository::open(&checkout).expect("linked repository");
     let staged = git_engine::stage_merge_cleanup_worktree_with(
         &repo,
         checkout.to_str().expect("checkout path"),
@@ -3047,7 +3047,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
             .worktrees()
             .expect("libgit2-visible registrations")
             .iter()
-            .map(|name| name.expect("valid registration name").expect("UTF-8 name").to_owned())
+            .map(|name| name.expect("valid registration name").to_owned())
             .collect();
         let omitted = matches!(
             &evidence,

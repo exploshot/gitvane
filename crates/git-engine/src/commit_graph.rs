@@ -17,7 +17,6 @@ use crate::{
 pub const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
 pub const INITIAL_COMMIT_GRAPH_NODES: usize = 256;
 const MAX_GRAPH_SEED_TIPS: usize = 10_000;
-const GRAPH_SHA1_HEX_BYTES: usize = 40;
 const MAX_GRAPH_REFERENCE_BYTES: usize = 4096;
 const FIND_COMMIT_OPERATION: &str = "find_commit";
 const FIND_WORKTREE_OPERATION: &str = "find_worktree";
@@ -157,7 +156,8 @@ fn graph_window(
     let repo = open_captured_repository(snapshot.repository_id(), REPOSITORY_ID_OPERATION)?;
     let mut cached = HashMap::new();
     for node in cached_nodes {
-        Oid::from_str(&node.sha).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        crate::validation::parse_oid(&node.sha)
+            .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
         if cached.insert(node.sha.clone(), node).is_some() {
             return Err(Error::Validation {
                 reason: "commit cache returned a duplicate object".to_string(),
@@ -201,7 +201,7 @@ impl CommitFrontier {
             shallow: snapshot.shallow.clone(),
         };
         for tip in snapshot.tips() {
-            let oid = Oid::from_str(tip.target_oid())
+            let oid = crate::validation::parse_oid(tip.target_oid())
                 .map_err(|error| git_err(RESOLVE_REFERENCE_TIP_OPERATION, error))?;
             frontier.offer(repo, oid, cached)?;
         }
@@ -222,8 +222,8 @@ impl CommitFrontier {
             return Ok(());
         }
         for parent_sha in &node.parents {
-            let parent_oid =
-                Oid::from_str(parent_sha).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+            let parent_oid = crate::validation::parse_oid(parent_sha)
+                .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
             self.offer(repo, parent_oid, cached)?;
         }
         Ok(())
@@ -268,7 +268,9 @@ fn shallow_boundaries(repo: &Repository) -> Result<HashSet<String>, Error> {
         repo.path().to_path_buf()
     };
     let path = common.join("shallow");
-    let limit = MAX_GRAPH_SEED_TIPS * (GRAPH_SHA1_HEX_BYTES + 1);
+    let oid_hex_len = crate::validation::repository_oid_hex_len(repo)
+        .map_err(|error| git_err("graph_shallow_boundary", error))?;
+    let limit = MAX_GRAPH_SEED_TIPS * (oid_hex_len + 1);
     let mut text = String::new();
     std::fs::File::open(&path)
         .and_then(|file| file.take((limit + 1) as u64).read_to_string(&mut text))
@@ -284,7 +286,7 @@ fn shallow_boundaries(repo: &Repository) -> Result<HashSet<String>, Error> {
     }
     text.lines()
         .map(|line| {
-            Oid::from_str(line)
+            crate::validation::parse_oid(line)
                 .map(|oid| oid.to_string())
                 .map_err(|error| git_err("graph_shallow_boundary", error))
         })
@@ -511,7 +513,7 @@ fn capture_log_refs(
         if !is_full_oid(revision) {
             return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
         }
-        let oid = Oid::from_str(revision)
+        let oid = crate::validation::parse_oid(revision)
             .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
         if require_objects {
             repo.find_commit(oid).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
@@ -594,7 +596,7 @@ impl SeedSelection<'_> {
 }
 
 fn solo_oid_seed(repo: &Repository, revision: &str) -> Result<Vec<SeedTip>, Error> {
-    let target_oid = Oid::from_str(revision)
+    let target_oid = crate::validation::parse_oid(revision)
         .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
     repo.find_commit(target_oid).map_err(|error| match error.code() {
         git2::ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_string() },
@@ -706,12 +708,7 @@ fn collect_worktree_head_seeds(
 ) -> Result<(), Error> {
     let worktree_names = repo.worktrees().map_err(|err| git_err(LIST_WORKTREES_OPERATION, err))?;
     for worktree_name in worktree_names.iter() {
-        let worktree_name = worktree_name
-            .map_err(|err| git_err(WORKTREE_NAME_OPERATION, err))?
-            .ok_or_else(|| Error::Git {
-                operation: WORKTREE_NAME_OPERATION,
-                detail: "worktree name is missing".to_string(),
-            })?;
+        let worktree_name = worktree_name.map_err(|err| git_err(WORKTREE_NAME_OPERATION, err))?;
         if crate::worktrees::admin_worktree_access_denied(repo, worktree_name)? {
             continue;
         }
@@ -768,10 +765,12 @@ fn worktree_head_seed(
         sink.collect(repo, &resolved, seed_name, name, name)?;
         return Ok(true);
     }
-    if contents.len() != GRAPH_SHA1_HEX_BYTES {
+    let oid_hex_len = crate::validation::repository_oid_hex_len(repo)
+        .map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
+    if contents.len() != oid_hex_len {
         return Ok(false);
     }
-    let Ok(oid) = Oid::from_str(contents) else {
+    let Ok(oid) = crate::validation::parse_oid(contents) else {
         return Ok(false);
     };
     let database = repo.odb().map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;

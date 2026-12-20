@@ -153,7 +153,7 @@ impl RevisionBlobSource {
 }
 
 fn parse_commit_oid(commit_oid: &str) -> Result<Oid, Error> {
-    Oid::from_str(commit_oid)
+    crate::validation::parse_oid(commit_oid)
         .map_err(|_| Error::RevisionInvalid { revision: commit_oid.to_owned() })
 }
 

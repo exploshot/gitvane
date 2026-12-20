@@ -50,9 +50,9 @@ const STATUS_FILE_OPERATION: &str = "status_file";
 const INDEX_STAGE_NORMAL: i32 = 0;
 const INDEX_LOCK_FILE: &str = "index.lock";
 const MERGE_HEAD_REF: &str = "MERGE_HEAD";
-const MERGE_HEAD_OID_HEX_BYTES: u64 = 40;
 const MERGE_HEAD_LINE_FEED_BYTES: u64 = 1;
-const MAX_MERGE_HEAD_BYTES: u64 = MERGE_HEAD_OID_HEX_BYTES + MERGE_HEAD_LINE_FEED_BYTES;
+const MAX_MERGE_HEAD_BYTES: u64 =
+    crate::validation::MAX_OID_HEX_LEN as u64 + MERGE_HEAD_LINE_FEED_BYTES;
 const STATUS_CONFIG_OPERATION: &str = "status_config";
 const SHOW_UNTRACKED_FILES_KEY: &str = "status.showUntrackedFiles";
 const SHOW_UNTRACKED_FILES_NO: &str = "no";
@@ -407,10 +407,12 @@ fn merge_state(repo: &Repository) -> Result<Option<MergeState>, Error> {
         Some(value) => value,
         None => text.as_str(),
     };
-    if merge_head_text.len() as u64 != MERGE_HEAD_OID_HEX_BYTES {
+    let oid_hex_len = crate::validation::repository_oid_hex_len(repo)
+        .map_err(|error| git_err(STATUSES_OPERATION, error))?;
+    if merge_head_text.len() != oid_hex_len {
         return Ok(Some(MergeState { source_ref: None }));
     }
-    let merge_head = match Oid::from_str(merge_head_text) {
+    let merge_head = match crate::validation::parse_oid(merge_head_text) {
         Ok(oid) => oid,
         Err(_) => return Ok(Some(MergeState { source_ref: None })),
     };

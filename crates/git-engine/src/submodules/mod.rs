@@ -328,7 +328,7 @@ pub fn checkout_submodule_commit(
     };
     let name = configured_name(&repository, &workdir, &exact, SUBMODULE_CHECKOUT_OPERATION)?;
     require_owned_child_gitdir(&repository, &workdir, &exact)?;
-    let oid = Oid::from_str(commit_oid)
+    let oid = crate::validation::parse_oid(commit_oid)
         .map_err(|_| Error::Validation { reason: SUBMODULE_COMMIT_INVALID_REASON.to_owned() })?;
     let child = repository
         .find_submodule(&name)

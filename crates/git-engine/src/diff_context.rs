@@ -16,7 +16,6 @@ use crate::{
 const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CONTEXT_LINES: u32 = 200;
 const MAX_PATH_BYTES: usize = 4096;
-const SNAPSHOT_HEX_LENGTH: usize = 40;
 const JSON_ARRAY_DELIMITERS: usize = 2;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const BINARY_REASON: &str = "Unchanged context is unavailable for binary files.";
@@ -148,7 +147,7 @@ pub fn get_diff_context(
     {
         return Err(context_error(RANGE_REASON));
     }
-    if request.context.id.len() != SNAPSHOT_HEX_LENGTH
+    if request.context.id.len() != crate::validation::SHA1_OID_HEX_LEN
         || !request
             .context
             .id
@@ -169,7 +168,7 @@ pub fn get_diff_context(
         DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => &[],
     };
     for sha in revisions {
-        if sha.len() != SNAPSHOT_HEX_LENGTH || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if !crate::validation::is_full_oid_hex(sha) {
             return Err(context_error(STALE_REASON));
         }
     }

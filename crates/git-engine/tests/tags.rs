@@ -461,12 +461,8 @@ fn missing_tag_identity_child() {
     let missing = std::env::var(MISSING_IDENTITY_CASE).unwrap();
     let config_root = tempfile::tempdir().unwrap();
     unsafe {
-        for level in [
-            git2::ConfigLevel::System,
-            git2::ConfigLevel::Global,
-            git2::ConfigLevel::XDG,
-            git2::ConfigLevel::ProgramData,
-        ] {
+        for level in [git2::ConfigLevel::System, git2::ConfigLevel::Global, git2::ConfigLevel::XDG]
+        {
             git2::opts::set_search_path(level, config_root.path().to_str().unwrap()).unwrap();
         }
     }

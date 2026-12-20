@@ -6,8 +6,8 @@ use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, ErrorCode, Index, Oid, Repository, StashApplyOptions,
-    StashFlags, Status, StatusOptions,
+    CheckoutNotificationType, Delta, ErrorCode, Index, Repository, StashApplyOptions, StashFlags,
+    Status, StatusOptions,
 };
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
@@ -196,7 +196,7 @@ fn refuse_overwritten_local_changes(
         .include_ignored(false)
         .disable_pathspec_match(true);
     for path in &rewritten {
-        status_options.pathspec(path.as_path());
+        status_options.pathspec(path.as_path()).map_err(|err| git_err(operation, err))?;
     }
     let statuses =
         repository.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
@@ -223,7 +223,8 @@ fn paths_rewritten_by_stash(
     repository: &Repository,
     stash_oid: &str,
 ) -> Result<Vec<PathBuf>, Error> {
-    let stash_oid = Oid::from_str(stash_oid).map_err(|err| git_err(operation, err))?;
+    let stash_oid =
+        crate::validation::parse_oid(stash_oid).map_err(|err| git_err(operation, err))?;
     let stash = repository.find_commit(stash_oid).map_err(|err| git_err(operation, err))?;
     let stashed_tree = stash.tree().map_err(|err| git_err(operation, err))?;
     let base_tree = stash
@@ -258,7 +259,8 @@ fn reinstate_index_conflict_paths(
     repository: &Repository,
     stash_oid: &str,
 ) -> Result<BTreeSet<String>, Error> {
-    let stash_oid = Oid::from_str(stash_oid).map_err(|err| git_err(operation, err))?;
+    let stash_oid =
+        crate::validation::parse_oid(stash_oid).map_err(|err| git_err(operation, err))?;
     let stash = repository.find_commit(stash_oid).map_err(|err| git_err(operation, err))?;
     let base_tree = stash
         .parent(STASH_BASE_PARENT)

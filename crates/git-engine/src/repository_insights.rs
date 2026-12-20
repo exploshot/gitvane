@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use git2::{ErrorCode, Oid, Sort};
+use git2::{ErrorCode, Sort};
 use shared_errors::Error;
 use shared_types::repository_insights::CouplingCommit;
 
@@ -43,11 +43,14 @@ pub fn coupling_commits(
     let Some(head) = head else {
         return Ok(CouplingWalk { head: String::new(), incremental: false, commits: Vec::new() });
     };
-    let head_oid = Oid::from_str(head).map_err(|error| git_err(HEAD_OPERATION, error))?;
+    let head_oid =
+        crate::validation::parse_oid(head).map_err(|error| git_err(HEAD_OPERATION, error))?;
     let head_commit = repo.find_commit(head_oid).map_err(|error| git_err(HEAD_OPERATION, error))?;
     let head_oid = head_commit.id();
     let previous = since
-        .map(|value| Oid::from_str(value).map_err(|error| git_err(WALK_OPERATION, error)))
+        .map(|value| {
+            crate::validation::parse_oid(value).map_err(|error| git_err(WALK_OPERATION, error))
+        })
         .transpose()?;
     let incremental = match previous {
         Some(previous) if previous == head_oid => true,

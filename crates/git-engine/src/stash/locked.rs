@@ -8,7 +8,7 @@ use super::STASH_REF;
 pub(super) struct LockedStash<'repo> {
     operation: &'static str,
     transaction: Transaction<'repo>,
-    reflog: Reflog,
+    reflog: Reflog<'repo>,
     index: usize,
 }
 

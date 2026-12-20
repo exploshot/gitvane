@@ -19,21 +19,26 @@ on:
         type: string
         default: main
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   publish:
     name: Publish to crates.io
     runs-on: ubuntu-latest
+    environment: publish
+    permissions:
+      contents: write # Required by `ci/publish.sh` to push the release tag.
+      id-token: write # Required by `rust-lang/crates-io-auth-action` to obtain the crates.io token via OIDC.
     steps:
       - uses: actions/checkout@master
         with:
           submodules: true
           ref: ${{ inputs.publish-ref }}
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
       - name: Publish
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
           PUBLISH_GIT2: ${{ inputs.git2 }}
           PUBLISH_GIT2_CURL: ${{ inputs.git2_curl }}
           PUBLISH_LIBGIT2_SYS: ${{ inputs.libgit2_sys }}

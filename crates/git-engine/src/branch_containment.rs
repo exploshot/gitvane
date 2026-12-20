@@ -105,7 +105,7 @@ fn target_reach_mask(
 }
 
 fn parse_oid(sha: &str) -> Result<Oid, Error> {
-    Oid::from_str(sha).map_err(|error| git_err(OPERATION, error))
+    crate::validation::parse_oid(sha).map_err(|error| git_err(OPERATION, error))
 }
 
 fn head_reach_masks(

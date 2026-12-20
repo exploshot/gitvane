@@ -2,7 +2,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-use git2::{Branch, Oid, Repository, RepositoryState};
+use git2::{Branch, ObjectFormat, Oid, Repository, RepositoryState};
 use shared_errors::Error;
 
 use crate::git_directory_case::{
@@ -11,7 +11,10 @@ use crate::git_directory_case::{
 
 const REF_NAME_PREFIX: &str = "refs/";
 pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
-pub(crate) const CANONICAL_OID_HEX_LEN: usize = 40;
+pub const SHA1_OID_HEX_LEN: usize = 40;
+pub const SHA256_OID_HEX_LEN: usize = 64;
+pub const MAX_OID_HEX_LEN: usize = SHA256_OID_HEX_LEN;
+const UNSUPPORTED_OBJECT_FORMAT: &str = "unsupported repository object format";
 const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
 
 #[derive(Debug)]
@@ -34,8 +37,39 @@ pub(crate) fn is_absent(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
 }
 
+pub fn oid_hex_len(format: ObjectFormat) -> Result<usize, git2::Error> {
+    match format {
+        ObjectFormat::Sha1 => Ok(SHA1_OID_HEX_LEN),
+        ObjectFormat::Sha256 => Ok(SHA256_OID_HEX_LEN),
+        _ => Err(git2::Error::from_str(UNSUPPORTED_OBJECT_FORMAT)),
+    }
+}
+
+pub fn repository_oid_hex_len(repo: &Repository) -> Result<usize, git2::Error> {
+    oid_hex_len(repo.object_format())
+}
+
+pub fn is_oid_hex_len(len: usize) -> bool {
+    len == SHA1_OID_HEX_LEN || len == SHA256_OID_HEX_LEN
+}
+
+pub fn is_full_oid_hex(value: &str) -> bool {
+    is_oid_hex_len(value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub fn is_repository_oid_hex(repo: &Repository, value: &str) -> Result<bool, git2::Error> {
+    Ok(value.len() == repository_oid_hex_len(repo)?
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+pub fn parse_oid(value: &str) -> Result<Oid, git2::Error> {
+    let format =
+        if value.len() == SHA256_OID_HEX_LEN { ObjectFormat::Sha256 } else { ObjectFormat::Sha1 };
+    Oid::from_str_ext(value, format)
+}
+
 pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {
-    value.len() == CANONICAL_OID_HEX_LEN
+    is_oid_hex_len(value.len())
         && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
@@ -461,7 +495,7 @@ pub(crate) fn validated_oid(value: &str) -> Result<Oid, Error> {
             reason: "commit OID must not be empty or contain NUL".to_string(),
         });
     }
-    let oid = Oid::from_str(value).map_err(|err| Error::Validation {
+    let oid = parse_oid(value).map_err(|err| Error::Validation {
         reason: format!("commit OID '{value}' is malformed: {err}"),
     })?;
     if oid.to_string() != value {
@@ -477,10 +511,7 @@ pub fn is_canonical_oid(value: &str) -> bool {
 }
 
 pub(crate) fn canonical_oid(value: &str, reason: &'static str) -> Result<Oid, Error> {
-    if value.len() == CANONICAL_OID_HEX_LEN
-        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && !is_canonical_oid_hex(value)
-    {
+    if is_full_oid_hex(value) && !is_canonical_oid_hex(value) {
         return Err(Error::Validation { reason: reason.to_string() });
     }
     let oid = validated_oid(value)?;

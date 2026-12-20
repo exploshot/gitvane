@@ -4,7 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use git2::{ObjectType, Oid, Repository, Tree};
+use git2::{ObjectType, Repository, Tree};
 use shared_errors::Error;
 use tempfile::{Builder, TempDir};
 
@@ -83,7 +83,7 @@ pub fn materialize_preview_revision_with_record(
     record: impl FnOnce(&Path) -> Result<(), Error>,
 ) -> Result<PreviewSnapshot, Error> {
     let repository = open_repository(repo_path)?;
-    let oid = Oid::from_str(revision).map_err(|_| invalid(INVALID_REVISION))?;
+    let oid = crate::validation::parse_oid(revision).map_err(|_| invalid(INVALID_REVISION))?;
     let commit =
         repository.find_commit(oid).map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;
     let tree = commit.tree().map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;

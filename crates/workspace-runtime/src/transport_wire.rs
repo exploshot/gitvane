@@ -6,7 +6,6 @@ use shared_types::{
     DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest, SubtreePushRequest,
 };
 
-const OID_HEX_BYTES: usize = 40;
 const MAX_NAME_BYTES: usize = 255;
 const MAX_REFSPEC_BYTES: usize = 1024;
 const MAX_REFSPECS: usize = 256;
@@ -46,9 +45,10 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
         TransportOperation::DeleteRemoteBranch { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
                 && text_valid(&request.branch_name, MAX_NAME_BYTES)
-                && request.expected_remote_oid.as_ref().is_none_or(|oid| {
-                    oid.len() == OID_HEX_BYTES && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-                })
+                && request
+                    .expected_remote_oid
+                    .as_ref()
+                    .is_none_or(|oid| git_engine::is_full_oid_hex(oid))
         }
         TransportOperation::RemoteTip { remote_name, branch_name } => {
             text_valid(remote_name, MAX_NAME_BYTES) && text_valid(branch_name, MAX_NAME_BYTES)
@@ -65,9 +65,10 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
                 && text_valid(&request.source_branch, MAX_NAME_BYTES)
                 && text_valid(&request.destination_branch, MAX_NAME_BYTES)
-                && request.expected_remote_oid.as_ref().is_none_or(|oid| {
-                    oid.len() == OID_HEX_BYTES && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-                })
+                && request
+                    .expected_remote_oid
+                    .as_ref()
+                    .is_none_or(|oid| git_engine::is_full_oid_hex(oid))
         }
         TransportOperation::PushSubtree { request } => {
             text_valid(&request.prefix, MAX_REFSPEC_BYTES)

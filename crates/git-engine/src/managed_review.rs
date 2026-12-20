@@ -72,7 +72,6 @@ const PACK_NAME_PREFIX: &str = "pack-";
 const PACK_EXTENSIONS: [&str; 2] = ["pack", "idx"];
 const FILESYSTEM_BLOCK_BYTES: u64 = 512;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
-const OID_HEX_BYTES: usize = 40;
 const LOOSE_PREFIX_BYTES: usize = 2;
 const PROVIDER_GITHUB: &str = "github";
 const PROVIDER_GITLAB: &str = "gitlab";
@@ -1116,8 +1115,8 @@ fn published_commit(repo: &Repository, oid: Oid) -> Result<bool> {
         if parts.len() != PAIR_REF_SEGMENTS {
             return Err(refused(Rejection::CorruptRepository));
         }
-        let base = Oid::from_str(parts[0]).map_err(corrupt)?;
-        let head = Oid::from_str(parts[1]).map_err(corrupt)?;
+        let base = crate::validation::parse_oid(parts[0]).map_err(corrupt)?;
+        let head = crate::validation::parse_oid(parts[1]).map_err(corrupt)?;
         let base_name = format!("{PAIR_REF_PREFIX}{base}/{head}/base");
         let head_name = format!("{PAIR_REF_PREFIX}{base}/{head}/head");
         let pair = [(base_name, base), (head_name, head)];
@@ -1475,7 +1474,7 @@ fn install_verified_pack(
     outcome.map_err(corrupt)?;
     control.check()?;
     let name = indexer.commit().map_err(corrupt)?;
-    if name.len() != OID_HEX_BYTES || !name.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !crate::validation::is_full_oid_hex(&name) {
         return Err(refused(Rejection::CorruptRepository));
     }
     let added = usage(&pack_directory)?.bytes;

@@ -27,7 +27,6 @@ const EMPTY_PATH: &str = "";
 const WINDOWS_DRIVE_AUTHORITY_LENGTH: usize = 1;
 const ATTEMPT_INCREMENT: usize = 1;
 const MAX_REFSPEC_LENGTH: usize = 1024;
-const OBJECT_ID_LENGTH: usize = 40;
 const MAX_REMOTE_MESSAGE_LENGTH: usize = 512;
 const MAX_REJECTED_REF_NAME_LENGTH: usize = 256;
 const MAX_PUSH_REJECTIONS: usize = 64;
@@ -360,7 +359,7 @@ pub fn validated_push_refspec(refspec: &str) -> Result<String, Error> {
                 }
                 return Ok(refspec.to_string());
             }
-            if !is_object_id(source) {
+            if !crate::validation::is_full_oid_hex(source) {
                 validated_refspec_side(source, refspec)?;
             }
             validated_refspec_side(destination, refspec)?;
@@ -368,10 +367,6 @@ pub fn validated_push_refspec(refspec: &str) -> Result<String, Error> {
         None => validated_refspec_side(body, refspec)?,
     }
     Ok(refspec.to_string())
-}
-
-fn is_object_id(value: &str) -> bool {
-    value.len() == OBJECT_ID_LENGTH && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn refspec_body(refspec: &str) -> Result<&str, Error> {

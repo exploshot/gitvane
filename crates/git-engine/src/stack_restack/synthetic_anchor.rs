@@ -162,8 +162,8 @@ impl<'p> Anchors<'p> {
             );
             return Ok(None);
         };
-        let upstream =
-            Oid::from_str(&pairing.upstream_commit_oid).map_err(|err| git_err(OPERATION, err))?;
+        let upstream = crate::validation::parse_oid(&pairing.upstream_commit_oid)
+            .map_err(|err| git_err(OPERATION, err))?;
         if upstream != split {
             self.record_collapse(
                 branch_name,

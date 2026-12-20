@@ -334,7 +334,7 @@ pub(super) fn cached_tree<J: StackOperationJournal + ?Sized>(
         .load_resolution(key)?
         .map(|value| {
             validate_stack_resolution_oid(&value)?;
-            Oid::from_str(&value).map_err(|error| Error::Validation {
+            crate::validation::parse_oid(&value).map_err(|error| Error::Validation {
                 reason: format!("recorded stack resolution has invalid tree oid: {error}"),
             })
         })

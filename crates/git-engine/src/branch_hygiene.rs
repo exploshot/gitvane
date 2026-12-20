@@ -41,7 +41,6 @@ const BRANCH_REMOTE_KEY: &str = "remote";
 const BRANCH_MERGE_KEY: &str = "merge";
 #[cfg(unix)]
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
-const WORKTREE_NAME_NOT_UTF8: &str = "registered worktree name is not UTF-8";
 const WORKTREE_REGISTRATION_MISSING: &str = "dependent worktree registration disappeared";
 const WORKTREE_CONFIG_UNVERIFIED: &str = "dependent worktree metadata could not be verified";
 const LOCAL_REPOSITORY_REMOTE: &str = ".";
@@ -85,9 +84,7 @@ fn dependent_worktree_config(
         let names = repository.worktrees().map_err(|error| git_err(OPERATION, error))?;
         let mut registered = None;
         for name in names.iter() {
-            let name = name.map_err(|error| git_err(OPERATION, error))?.ok_or_else(|| {
-                Error::Git { operation: OPERATION, detail: WORKTREE_NAME_NOT_UTF8.to_owned() }
-            })?;
+            let name = name.map_err(|error| git_err(OPERATION, error))?;
             let candidate =
                 repository.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
             if candidate.path() == Path::new(&worktree.path) {
@@ -296,11 +293,12 @@ pub fn branch_divergences(
     tip_oids: &[String],
 ) -> Result<Vec<Option<(usize, usize)>>, Error> {
     let repository = open_repository(repo_path)?;
-    let base = Oid::from_str(base_tip_oid).map_err(|error| git_err(OPERATION, error))?;
+    let base =
+        crate::validation::parse_oid(base_tip_oid).map_err(|error| git_err(OPERATION, error))?;
     Ok(tip_oids
         .iter()
         .map(|tip_oid| {
-            let tip = Oid::from_str(tip_oid).ok()?;
+            let tip = crate::validation::parse_oid(tip_oid).ok()?;
             repository.graph_ahead_behind(tip, base).ok()
         })
         .collect())
@@ -308,7 +306,7 @@ pub fn branch_divergences(
 
 pub fn branch_tip_activity(repo_path: &str, tip_oid: &str) -> Result<i64, Error> {
     let repository = open_repository(repo_path)?;
-    let tip = Oid::from_str(tip_oid).map_err(|error| git_err(OPERATION, error))?;
+    let tip = crate::validation::parse_oid(tip_oid).map_err(|error| git_err(OPERATION, error))?;
     let commit = repository.find_commit(tip).map_err(|error| git_err(OPERATION, error))?;
     Ok(commit.time().seconds())
 }
@@ -1279,16 +1277,10 @@ fn reference_name(reference: &Reference<'_>) -> Result<String, Error> {
 }
 
 fn branch_short_name(branch: &Branch<'_>) -> Result<String, Error> {
-    let name = branch.name().map_err(|err| git_err(OPERATION, err))?;
-    match name {
-        Some(value) => Ok(value.to_string()),
-        None => {
-            let raw = branch.name_bytes().map_err(|err| git_err(OPERATION, err))?;
-            Err(Error::BranchHygiene {
-                reason: BranchHygieneRejection::RefNameNotUtf8 {
-                    ref_name: String::from_utf8_lossy(raw).into_owned(),
-                },
-            })
-        }
-    }
+    let raw = branch.name_bytes().map_err(|err| git_err(OPERATION, err))?;
+    std::str::from_utf8(raw).map(str::to_string).map_err(|_| Error::BranchHygiene {
+        reason: BranchHygieneRejection::RefNameNotUtf8 {
+            ref_name: String::from_utf8_lossy(raw).into_owned(),
+        },
+    })
 }

@@ -1,4 +1,3 @@
-use git2::Oid;
 use shared_errors::Error;
 
 use super::invalid;
@@ -45,7 +44,7 @@ pub(super) struct TextGraphState {
 impl TextGraphState {
     pub(super) fn is_well_formed(&self, max_columns: usize) -> bool {
         self.columns.len() <= max_columns
-            && self.columns.iter().all(|oid| Oid::from_str(oid).is_ok())
+            && self.columns.iter().all(|oid| crate::validation::parse_oid(oid).is_ok())
             && self.old_mapping.len() <= self.columns.len() * COLUMN_WIDTH
             && self.old_mapping.iter().flatten().all(|target| *target < self.columns.len())
             && self.edges_added >= JOINED_EDGE
@@ -61,7 +60,9 @@ pub(super) struct TextGraphCommit {
 
 impl TextGraphCommit {
     pub(super) fn is_well_formed(&self) -> bool {
-        std::iter::once(&self.sha).chain(&self.parents).all(|oid| Oid::from_str(oid).is_ok())
+        std::iter::once(&self.sha)
+            .chain(&self.parents)
+            .all(|oid| crate::validation::parse_oid(oid).is_ok())
     }
 }
 

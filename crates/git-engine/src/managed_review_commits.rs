@@ -56,7 +56,8 @@ fn fast_forward_origin(
     request: &ManagedReviewRequest,
     raw: &str,
 ) -> Result<Option<Oid>> {
-    let from = Oid::from_str(raw).map_err(|error| git_err(PARSE_SYNCED_COMMIT_OPERATION, error))?;
+    let from = crate::validation::parse_oid(raw)
+        .map_err(|error| git_err(PARSE_SYNCED_COMMIT_OPERATION, error))?;
     match repository.find_commit(from) {
         Ok(_) => {}
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),

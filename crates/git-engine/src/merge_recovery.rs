@@ -227,7 +227,8 @@ fn read_head(path: &Path) -> Result<(Oid, String), Error> {
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| refusal(MergeRecoveryRejection::InvalidMetadata))?;
     let value = text.strip_suffix('\n').map_or(text, |value| value);
-    let oid = Oid::from_str(value).map_err(|_| refusal(MergeRecoveryRejection::InvalidMetadata))?;
+    let oid = crate::validation::parse_oid(value)
+        .map_err(|_| refusal(MergeRecoveryRejection::InvalidMetadata))?;
     if oid.to_string() != value {
         return Err(refusal(MergeRecoveryRejection::InvalidMetadata));
     }
@@ -295,8 +296,8 @@ fn refuse_unrelated_staged(
     session: &MergeRecoveryToken,
     resolution_paths: &[String],
 ) -> Result<(), Error> {
-    let head = Oid::from_str(&session.head_oid).map_err(git_error)?;
-    let source = Oid::from_str(&session.merge_head_oid).map_err(git_error)?;
+    let head = crate::validation::parse_oid(&session.head_oid).map_err(git_error)?;
+    let source = crate::validation::parse_oid(&session.merge_head_oid).map_err(git_error)?;
     let head_commit = repo.find_commit(head).map_err(git_error)?;
     let source_commit = repo.find_commit(source).map_err(git_error)?;
     let head_tree = head_commit.tree().map_err(git_error)?;

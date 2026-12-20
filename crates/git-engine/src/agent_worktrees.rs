@@ -7,9 +7,7 @@ use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use git2::{
-    AttrCheckFlags, AttrValue, ErrorCode, Oid, Repository, Signature, build::CheckoutBuilder,
-};
+use git2::{AttrCheckFlags, AttrValue, ErrorCode, Repository, Signature, build::CheckoutBuilder};
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, InvalidRequestSite, StagedDeletionCause};
 use shared_types::{AgentRunId, WorktreeId};
@@ -426,7 +424,7 @@ pub fn position_agent_worktree(
     if inspection.dirty || inspection.locked {
         return Err(invalid_request());
     }
-    let oid = Oid::from_str(base_oid).map_err(|_| invalid_request())?;
+    let oid = crate::validation::parse_oid(base_oid).map_err(|_| invalid_request())?;
     let repo = open_admitted_linked_worktree(&identity.canonical_path, "position_agent_worktree")?;
     let commit =
         repo.find_commit(oid).map_err(|error| git_err("position_agent_worktree", error))?;
@@ -447,7 +445,7 @@ pub fn committed_agent_worktree_head(
     if inspection.dirty || inspection.locked {
         return Err(invalid_request());
     }
-    let base = Oid::from_str(base_oid).map_err(|_| invalid_request())?;
+    let base = crate::validation::parse_oid(base_oid).map_err(|_| invalid_request())?;
     let repo =
         open_admitted_linked_worktree(&identity.canonical_path, "committed_agent_worktree_head")?;
     let base_commit =
@@ -479,7 +477,7 @@ pub fn identify_agent_worktree(
     let names = repo.worktrees().map_err(|_| changed(run_id))?;
     let mut found = None;
     for name in names.iter() {
-        let name = name.map_err(|_| changed(run_id))?.ok_or_else(|| changed(run_id))?;
+        let name = name.map_err(|_| changed(run_id))?;
         let Some(worktree_hex) = name.strip_prefix(&prefix) else {
             continue;
         };

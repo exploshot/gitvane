@@ -9,7 +9,6 @@ const MAX_REVISION_BYTES: usize = 4096;
 const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
 const IS_ANCESTOR: &str = "is_ancestor";
 const MIN_OID_PREFIX_LENGTH: usize = 4;
-const OID_HEX_LENGTH: usize = 40;
 const MISSING_COMMIT_SUMMARY: &str = "commit has no summary";
 const FIRST_PARENT_ROOT: &str = "first_parent_root";
 const SHALLOW_ROOT: &str = "shallow repository has no stable root commit";
@@ -17,7 +16,7 @@ const FIRST_PARENT_WALK: &str = "first_parent_window";
 const FIRST_PARENT_SUMMARY_CHARS: usize = 1_024;
 
 pub fn resolve_commit_oid_prefix(repo_path: &str, prefix: &str) -> Result<String, Error> {
-    if !(MIN_OID_PREFIX_LENGTH..=OID_HEX_LENGTH).contains(&prefix.len())
+    if !(MIN_OID_PREFIX_LENGTH..=crate::validation::MAX_OID_HEX_LEN).contains(&prefix.len())
         || !prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(Error::RevisionInvalid { revision: prefix.to_owned() });
@@ -172,7 +171,7 @@ pub fn is_ancestor(
 }
 
 fn parse_oid(sha: &str) -> Result<Oid, Error> {
-    Oid::from_str(sha)
+    crate::validation::parse_oid(sha)
         .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })
 }
 

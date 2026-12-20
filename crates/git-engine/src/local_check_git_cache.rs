@@ -23,7 +23,8 @@ pub fn stage_local_check_git_revision(
     max_objects: usize,
     max_bytes: u64,
 ) -> Result<(usize, u64), Error> {
-    let oid = Oid::from_str(revision).map_err(|error| cache_error(cache, error.to_string()))?;
+    let oid = crate::validation::parse_oid(revision)
+        .map_err(|error| cache_error(cache, error.to_string()))?;
     let entries = fs::read_dir(cache).map_err(|error| cache_error(cache, error.to_string()))?;
     for entry in entries {
         let entry = entry.map_err(|error| cache_error(cache, error.to_string()))?;

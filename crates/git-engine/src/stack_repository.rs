@@ -448,8 +448,8 @@ impl StackRepository {
                 }
                 (Err(error), _) | (_, Err(error)) => return Err(error),
             };
-            let recorded_fork =
-                Oid::from_str(&edge.fork_oid).map_err(|err| git_err(OPERATION, err))?;
+            let recorded_fork = crate::validation::parse_oid(&edge.fork_oid)
+                .map_err(|err| git_err(OPERATION, err))?;
             edge.fork_oid =
                 advanced_fork(&self.repository, parent_tip, recorded_fork, child_tip)?.to_string();
         }

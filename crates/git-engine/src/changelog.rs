@@ -1,4 +1,4 @@
-use git2::{Oid, Sort};
+use git2::Sort;
 use shared_errors::Error;
 
 use crate::repository::{git_err, open_repository};
@@ -25,8 +25,9 @@ pub fn read_changelog_commits(
     let from = crate::revision::resolve_revision(repo_path, from_ref)?;
     let to = crate::revision::resolve_revision(repo_path, to_ref)?;
     let repository = open_repository(repo_path)?;
-    let from_oid = Oid::from_str(&from).map_err(|error| git_err(OPERATION, error))?;
-    let to_oid = Oid::from_str(&to).map_err(|error| git_err(OPERATION, error))?;
+    let from_oid =
+        crate::validation::parse_oid(&from).map_err(|error| git_err(OPERATION, error))?;
+    let to_oid = crate::validation::parse_oid(&to).map_err(|error| git_err(OPERATION, error))?;
     if from_oid != to_oid
         && !repository
             .graph_descendant_of(to_oid, from_oid)

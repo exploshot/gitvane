@@ -37,9 +37,9 @@ const RECORD: &str = "gitvane-merge-cleanup.json";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const RECORD_TOO_LARGE: &str = "merge cleanup record exceeds its bound";
 const MERGE_HEAD: &str = "MERGE_HEAD";
-const MERGE_HEAD_OID_HEX_BYTES: u64 = 40;
 const MERGE_HEAD_LINE_FEED_BYTES: u64 = 1;
-const MAX_MERGE_HEAD_BYTES: u64 = MERGE_HEAD_OID_HEX_BYTES + MERGE_HEAD_LINE_FEED_BYTES;
+const MAX_MERGE_HEAD_BYTES: u64 =
+    crate::validation::MAX_OID_HEX_LEN as u64 + MERGE_HEAD_LINE_FEED_BYTES;
 const MERGE_HEAD_TOO_LARGE: &str = "MERGE_HEAD exceeds its bound";
 const CURRENT_BRANCH: &str = "the current branch cannot be cleaned up";
 const NOT_LOCAL_BRANCH: &str = "cleanup requires a local branch";
@@ -880,8 +880,8 @@ fn operation_holds_branch(
                 true
             })
             .map_err(|error| git_err(OPERATION, error))?;
-            let tip =
-                Oid::from_str(&candidate.tip_oid).map_err(|error| git_err(OPERATION, error))?;
+            let tip = crate::validation::parse_oid(&candidate.tip_oid)
+                .map_err(|error| git_err(OPERATION, error))?;
             Ok(merge_heads.contains(&tip))
         }
         RepositoryState::Rebase
@@ -2717,9 +2717,7 @@ fn replay_merge_cleanup_pointer(
 fn checkout_registered(repo: &Repository, checkout: &std::path::Path) -> std::io::Result<bool> {
     let names = repo.worktrees().map_err(std::io::Error::other)?;
     for name in names.iter() {
-        let name = name
-            .map_err(std::io::Error::other)?
-            .ok_or_else(|| invalid_cleanup(checkout, cleanup_check::REGISTRATION))?;
+        let name = name.map_err(std::io::Error::other)?;
         let registration = repo.find_worktree(name).map_err(std::io::Error::other)?;
         if registration.path() == checkout {
             return Ok(true);
@@ -3083,9 +3081,7 @@ fn registered_worktree(
 ) -> Result<git2::Worktree, Error> {
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name
-            .map_err(|error| git_err(OPERATION, error))?
-            .ok_or_else(|| refused(branch_name, MULTIPLE_WORKTREES))?;
+        let name = name.map_err(|error| git_err(OPERATION, error))?;
         let registration = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         if registration.path().to_str() != Some(path) {
             continue;
@@ -3245,7 +3241,8 @@ pub fn merge_cleanup_candidate(repo_path: &str) -> Result<MergeCleanupCandidate,
         Some(text) => text,
         None => &merge_head_text,
     };
-    let merge_head = Oid::from_str(merge_head_text).map_err(|error| git_err(OPERATION, error))?;
+    let merge_head =
+        crate::validation::parse_oid(merge_head_text).map_err(|error| git_err(OPERATION, error))?;
     let branches =
         repo.branches(Some(BranchType::Local)).map_err(|error| git_err(OPERATION, error))?;
     let mut candidate = None;
@@ -3364,7 +3361,8 @@ fn cleanup_branch_inner(
     if current.tip_oid != candidate.tip_oid {
         return Err(refused(&candidate.branch_name, TIP_MOVED));
     }
-    let tip = Oid::from_str(&candidate.tip_oid).map_err(|error| git_err(OPERATION, error))?;
+    let tip = crate::validation::parse_oid(&candidate.tip_oid)
+        .map_err(|error| git_err(OPERATION, error))?;
     match condition {
         BranchCleanupCondition::Head => {
             let head = repo
@@ -3393,8 +3391,8 @@ fn cleanup_branch_inner(
             }
             let base =
                 base_reference.peel_to_commit().map_err(|error| git_err(OPERATION, error))?;
-            let reported_base =
-                Oid::from_str(base_tip_oid).map_err(|error| git_err(OPERATION, error))?;
+            let reported_base = crate::validation::parse_oid(base_tip_oid)
+                .map_err(|error| git_err(OPERATION, error))?;
             let base_unchanged = base.id() == reported_base;
             if !base_unchanged
                 && !repo
@@ -3515,7 +3513,7 @@ fn cleanup_branch_inner(
         None
     };
     let staged = if let Some((path, false)) = &bound {
-        let linked = open_repository(path)?;
+        let mut linked = open_repository(path)?;
         #[cfg(unix)]
         let staging = stage_merge_cleanup_worktree_with(
             &repo,

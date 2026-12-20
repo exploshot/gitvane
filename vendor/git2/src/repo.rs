@@ -49,11 +49,11 @@ struct MergeheadForeachCbData<'a> {
 }
 
 extern "C" fn mergehead_foreach_cb(oid: *const raw::git_oid, payload: *mut c_void) -> c_int {
-    panic::wrap(|| unsafe {
-        let data = &mut *(payload as *mut MergeheadForeachCbData<'_>);
+    panic::wrap(|| {
+        let data = unsafe { &mut *(payload as *mut MergeheadForeachCbData<'_>) };
         let res = {
             let callback = &mut data.callback;
-            callback(&Binding::from_raw(oid))
+            callback(unsafe { &Binding::from_raw(oid) })
         };
 
         if res {
@@ -72,8 +72,8 @@ extern "C" fn fetchhead_foreach_cb(
     is_merge: c_uint,
     payload: *mut c_void,
 ) -> c_int {
-    panic::wrap(|| unsafe {
-        let data = &mut *(payload as *mut FetchheadForeachCbData<'_>);
+    panic::wrap(|| {
+        let data = unsafe { &mut *(payload as *mut FetchheadForeachCbData<'_>) };
         let res = {
             let callback = &mut data.callback;
 
@@ -81,12 +81,12 @@ extern "C" fn fetchhead_foreach_cb(
             assert!(!remote_url.is_null());
             assert!(!oid.is_null());
 
-            let ref_name = str::from_utf8(CStr::from_ptr(ref_name).to_bytes()).unwrap();
-            let remote_url = CStr::from_ptr(remote_url).to_bytes();
-            let oid = Binding::from_raw(oid);
+            let ref_name = str::from_utf8(unsafe { CStr::from_ptr(ref_name) }.to_bytes()).unwrap();
+            let remote_url = unsafe { CStr::from_ptr(remote_url) }.to_bytes();
+            let oid = unsafe { Binding::from_raw(oid) };
             let is_merge = is_merge == 1;
 
-            callback(&ref_name, remote_url, &oid, is_merge)
+            callback(ref_name, remote_url, &oid, is_merge)
         };
 
         if res {
@@ -125,6 +125,7 @@ pub struct RepositoryInitOptions {
     initial_head: Option<CString>,
     origin_url: Option<CString>,
     oid_type: Option<raw::git_oid_t>,
+    refdb_type: Option<raw::git_refdb_t>,
 }
 
 impl Repository {
@@ -136,7 +137,11 @@ impl Repository {
         let head = CString::new(head)?;
         let mut ret = ptr::null_mut();
         unsafe {
-            try_call!(raw::git_repository_new_config_context(&mut ret, gitdir, head.as_ptr()));
+            try_call!(raw::git_repository_new_config_context(
+                &mut ret,
+                gitdir,
+                head.as_ptr()
+            ));
             Ok(Binding::from_raw(ret))
         }
     }
@@ -274,7 +279,7 @@ impl Repository {
                 ptr::null()
             ));
         }
-        Repository::open(util::bytes2path(&*buf))
+        Repository::open(util::bytes2path(&buf))
     }
 
     /// Attempt to find the path to a git repo for a given path
@@ -301,14 +306,14 @@ impl Repository {
             ));
         }
 
-        Ok(util::bytes2path(&*buf).to_path_buf())
+        Ok(util::bytes2path(&buf).to_path_buf())
     }
 
     /// Creates a new repository in the specified folder.
     ///
     /// This by default will create any necessary directories to create the
     /// repository, and it will read any user-specified templates when creating
-    /// the repository. This behavior can be configured through `init_opts`.
+    /// the repository. This behavior can be configured through [`Repository::init_opts`].
     pub fn init<P: AsRef<Path>>(path: P) -> Result<Repository, Error> {
         Repository::init_opts(path, &RepositoryInitOptions::new())
     }
@@ -322,7 +327,7 @@ impl Repository {
 
     /// Creates a new repository in the specified folder with the given options.
     ///
-    /// See `RepositoryInitOptions` struct for more information.
+    /// See [`RepositoryInitOptions`] struct for more information.
     pub fn init_opts<P: AsRef<Path>>(
         path: P,
         opts: &RepositoryInitOptions,
@@ -340,8 +345,8 @@ impl Repository {
 
     /// Clone a remote repository.
     ///
-    /// See the `RepoBuilder` struct for more information. This function will
-    /// delegate to a fresh `RepoBuilder`
+    /// See the [`RepoBuilder`] struct for more information. This function will
+    /// delegate to a fresh [`RepoBuilder`]
     pub fn clone<P: AsRef<Path>>(url: &str, into: P) -> Result<Repository, Error> {
         crate::init();
         RepoBuilder::new().clone(url, into.as_ref())
@@ -398,13 +403,16 @@ impl Repository {
             flags: 0,
         };
         let spec = CString::new(spec)?;
+        let to;
+        let from;
+        let mode;
         unsafe {
             try_call!(raw::git_revparse(&mut raw, self.raw, spec));
-            let to = Binding::from_raw_opt(raw.to);
-            let from = Binding::from_raw_opt(raw.from);
-            let mode = RevparseMode::from_bits_truncate(raw.flags as u32);
-            Ok(Revspec::from_objects(from, to, mode))
+            to = Binding::from_raw_opt(raw.to);
+            from = Binding::from_raw_opt(raw.from);
+            mode = RevparseMode::from_bits_truncate(raw.flags as u32);
         }
+        Ok(Revspec::from_objects(from, to, mode))
     }
 
     /// Find a single object, as specified by a revision string.
@@ -523,13 +531,11 @@ impl Repository {
     ///
     /// If this repository is bare, then `None` is returned.
     pub fn workdir(&self) -> Option<&Path> {
-        unsafe {
-            let ptr = raw::git_repository_workdir(self.raw);
-            if ptr.is_null() {
-                None
-            } else {
-                Some(util::bytes2path(CStr::from_ptr(ptr).to_bytes()))
-            }
+        let ptr = unsafe { raw::git_repository_workdir(self.raw) };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(util::bytes2path(unsafe { CStr::from_ptr(ptr) }.to_bytes()))
         }
     }
 
@@ -538,7 +544,7 @@ impl Repository {
     /// If `update_link` is true, create/update the gitlink file in the workdir
     /// and set config "core.worktree" (if workdir is not the parent of the .git
     /// directory).
-    pub fn set_workdir(&self, path: &Path, update_gitlink: bool) -> Result<(), Error> {
+    pub fn set_workdir(&mut self, path: &Path, update_gitlink: bool) -> Result<(), Error> {
         // Normal file path OK (does not need Windows conversion).
         let path = path.into_c_string()?;
         unsafe {
@@ -556,7 +562,7 @@ impl Repository {
     /// If there is no namespace, Ok(None) is returned.
     pub fn namespace(&self) -> Result<Option<&str>, Error> {
         match self.namespace_bytes() {
-            Some(nb) => str::from_utf8(nb).map(|s| Some(s)).map_err(|e| e.into()),
+            Some(nb) => str::from_utf8(nb).map(Some).map_err(|e| e.into()),
             None => Ok(None),
         }
     }
@@ -569,43 +575,43 @@ impl Repository {
     }
 
     /// Set the active namespace for this repository.
-    pub fn set_namespace(&self, namespace: &str) -> Result<(), Error> {
+    pub fn set_namespace(&mut self, namespace: &str) -> Result<(), Error> {
         self.set_namespace_bytes(namespace.as_bytes())
     }
 
     /// Set the active namespace for this repository as a byte array.
-    pub fn set_namespace_bytes(&self, namespace: &[u8]) -> Result<(), Error> {
+    pub fn set_namespace_bytes(&mut self, namespace: &[u8]) -> Result<(), Error> {
+        let namespace = CString::new(namespace)?;
         unsafe {
-            let namespace = CString::new(namespace)?;
             try_call!(raw::git_repository_set_namespace(self.raw, namespace));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Remove the active namespace for this repository.
-    pub fn remove_namespace(&self) -> Result<(), Error> {
+    pub fn remove_namespace(&mut self) -> Result<(), Error> {
         unsafe {
             try_call!(raw::git_repository_set_namespace(self.raw, ptr::null()));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Retrieves the Git merge message.
     /// Remember to remove the message when finished.
     pub fn message(&self) -> Result<String, Error> {
+        let buf = Buf::new();
         unsafe {
-            let buf = Buf::new();
             try_call!(raw::git_repository_message(buf.raw(), self.raw));
-            Ok(str::from_utf8(&buf).unwrap().to_string())
         }
+        Ok(str::from_utf8(&buf).unwrap().to_string())
     }
 
     /// Remove the Git merge message.
     pub fn remove_message(&self) -> Result<(), Error> {
         unsafe {
             try_call!(raw::git_repository_message_remove(self.raw));
-            Ok(())
         }
+        Ok(())
     }
 
     /// List all remotes for a given repository
@@ -798,9 +804,9 @@ impl Repository {
         kind: ResetType,
         checkout: Option<&mut CheckoutBuilder<'_>>,
     ) -> Result<(), Error> {
+        let mut opts: raw::git_checkout_options = unsafe { mem::zeroed() };
         unsafe {
-            let mut opts: raw::git_checkout_options = mem::zeroed();
-            try_call!(raw::git_checkout_init_options(
+            try_call!(raw::git_checkout_options_init(
                 &mut opts,
                 raw::GIT_CHECKOUT_OPTIONS_VERSION
             ));
@@ -880,13 +886,11 @@ impl Repository {
 
     /// Determines whether the repository HEAD is detached.
     pub fn head_detached(&self) -> Result<bool, Error> {
-        unsafe {
-            let value = raw::git_repository_head_detached(self.raw);
-            match value {
-                0 => Ok(false),
-                1 => Ok(true),
-                _ => Err(Error::last_error(value)),
-            }
+        let value = unsafe { raw::git_repository_head_detached(self.raw) };
+        match value {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Error::last_error(value)),
         }
     }
 
@@ -962,12 +966,12 @@ impl Repository {
         }
         let mut ret = Vec::new();
 
+        let mut data = Data {
+            repo: self,
+            ret: &mut ret,
+        };
+        let cb: raw::git_submodule_cb = Some(append);
         unsafe {
-            let mut data = Data {
-                repo: self,
-                ret: &mut ret,
-            };
-            let cb: raw::git_submodule_cb = Some(append);
             try_call!(raw::git_submodule_foreach(
                 self.raw,
                 cb,
@@ -982,15 +986,13 @@ impl Repository {
             name: *const c_char,
             data: *mut c_void,
         ) -> c_int {
-            unsafe {
-                let data = &mut *(data as *mut Data<'_, '_>);
-                let mut raw = ptr::null_mut();
-                let rc = raw::git_submodule_lookup(&mut raw, data.repo.raw(), name);
-                if rc != 0 {
-                    return rc;
-                }
-                data.ret.push(Binding::from_raw(raw));
+            let data = unsafe { &mut *(data as *mut Data<'_, '_>) };
+            let mut raw = ptr::null_mut();
+            let rc = unsafe { raw::git_submodule_lookup(&mut raw, data.repo.raw(), name) };
+            if rc != 0 {
+                return rc;
             }
+            data.ret.push(unsafe { Binding::from_raw(raw) });
             0
         }
     }
@@ -1004,11 +1006,14 @@ impl Repository {
     pub fn statuses(&self, options: Option<&mut StatusOptions>) -> Result<Statuses<'_>, Error> {
         let mut ret = ptr::null_mut();
         unsafe {
-            try_call!(raw::git_status_list_new(
-                &mut ret,
-                self.raw,
-                options.map(|s| s.raw()).unwrap_or(ptr::null())
-            ));
+            #[expect(deprecated, reason = "remove if libgit2 drops it")]
+            {
+                try_call!(raw::git_status_list_new(
+                    &mut ret,
+                    self.raw,
+                    options.map(|s| s.raw()).unwrap_or(ptr::null())
+                ));
+            }
             Ok(Binding::from_raw(ret))
         }
     }
@@ -1128,9 +1133,10 @@ impl Repository {
         name: &str,
         flags: AttrCheckFlags,
     ) -> Result<Option<&str>, Error> {
-        Ok(self
-            .get_attr_bytes(path, name, flags)?
-            .and_then(|a| str::from_utf8(a).ok()))
+        Ok(match self.get_attr_bytes(path, name, flags)? {
+            Some(b) => Some(str::from_utf8(b)?),
+            None => None,
+        })
     }
 
     /// Get the value of a git attribute for a path as a byte slice.
@@ -1165,14 +1171,14 @@ impl Repository {
 
     /// Write an in-memory buffer to the ODB as a blob.
     ///
-    /// The Oid returned can in turn be passed to `find_blob` to get a handle to
+    /// The Oid returned can in turn be passed to [`Repository::find_blob`] to get a handle to
     /// the blob.
     pub fn blob(&self, data: &[u8]) -> Result<Oid, Error> {
         let mut raw = crate::util::zeroed_raw_oid();
+        let ptr = data.as_ptr() as *const c_void;
+        let len = data.len() as size_t;
         unsafe {
-            let ptr = data.as_ptr() as *const c_void;
-            let len = data.len() as size_t;
-            try_call!(raw::git_blob_create_frombuffer(
+            try_call!(raw::git_blob_create_from_buffer(
                 &mut raw,
                 self.raw(),
                 ptr,
@@ -1185,14 +1191,14 @@ impl Repository {
     /// Read a file from the filesystem and write its content to the Object
     /// Database as a loose blob
     ///
-    /// The Oid returned can in turn be passed to `find_blob` to get a handle to
+    /// The Oid returned can in turn be passed to [`Repository::find_blob`] to get a handle to
     /// the blob.
     pub fn blob_path(&self, path: &Path) -> Result<Oid, Error> {
         // Normal file path OK (does not need Windows conversion).
         let path = path.into_c_string()?;
         let mut raw = crate::util::zeroed_raw_oid();
         unsafe {
-            try_call!(raw::git_blob_create_fromdisk(&mut raw, self.raw(), path));
+            try_call!(raw::git_blob_create_from_disk(&mut raw, self.raw(), path));
             Ok(Binding::from_raw(&raw as *const _))
         }
     }
@@ -1219,7 +1225,7 @@ impl Repository {
         };
         let mut out = ptr::null_mut();
         unsafe {
-            try_call!(raw::git_blob_create_fromstream(&mut out, self.raw(), path));
+            try_call!(raw::git_blob_create_from_stream(&mut out, self.raw(), path));
             Ok(BlobWriter::from_raw(out))
         }
     }
@@ -1414,8 +1420,8 @@ impl Repository {
                 parents.len() as size_t,
                 parent_ptrs.as_mut_ptr()
             ));
-            Ok(buf)
         }
+        Ok(buf)
     }
 
     /// Create a commit object from the given buffer and signature
@@ -1470,8 +1476,8 @@ impl Repository {
                 commit_id.raw() as *mut _,
                 signature_field
             ));
-            Ok((signature, content))
         }
+        Ok((signature, content))
     }
 
     /// Lookup a reference to one of the commits in a repository.
@@ -1500,8 +1506,8 @@ impl Repository {
 
     /// Creates an `AnnotatedCommit` from the given commit id.
     pub fn find_annotated_commit(&self, id: Oid) -> Result<AnnotatedCommit<'_>, Error> {
+        let mut raw = ptr::null_mut();
         unsafe {
-            let mut raw = ptr::null_mut();
             try_call!(raw::git_annotated_commit_lookup(
                 &mut raw,
                 self.raw(),
@@ -1818,12 +1824,11 @@ impl Repository {
     /// cannot be set.
     pub fn author_from_env(&self) -> Result<Signature<'static>, Error> {
         let mut ret = ptr::null_mut();
-        // Marked as mutable for signature support, but isn't going to be used
-        let mut committer = ptr::null_mut();
         unsafe {
+            // NULL: libgit2 then doesn't make the committer signature, which nobody would free
             try_call!(raw::git_signature_default_from_env(
                 &mut ret,
-                &mut committer,
+                ptr::null_mut(),
                 self.raw()
             ));
             Ok(Binding::from_raw(ret))
@@ -1848,11 +1853,10 @@ impl Repository {
     /// cannot be set.
     pub fn committer_from_env(&self) -> Result<Signature<'static>, Error> {
         let mut ret = ptr::null_mut();
-        // Marked as mutable for signature support, but isn't going to be used
-        let mut author = ptr::null_mut();
         unsafe {
+            // NULL: libgit2 then doesn't make the author signature, which nobody would free
             try_call!(raw::git_signature_default_from_env(
-                &mut author,
+                ptr::null_mut(),
                 &mut ret,
                 self.raw()
             ));
@@ -1994,12 +1998,12 @@ impl Repository {
     /// The tree builder can be used to create or modify trees in memory and
     /// write them as tree objects to the database.
     pub fn treebuilder(&self, tree: Option<&Tree<'_>>) -> Result<TreeBuilder<'_>, Error> {
+        let mut ret = ptr::null_mut();
+        let tree = match tree {
+            Some(tree) => tree.raw(),
+            None => ptr::null_mut(),
+        };
         unsafe {
-            let mut ret = ptr::null_mut();
-            let tree = match tree {
-                Some(tree) => tree.raw(),
-                None => ptr::null_mut(),
-            };
             try_call!(raw::git_treebuilder_new(&mut ret, self.raw, tree));
             Ok(Binding::from_raw(ret))
         }
@@ -2128,8 +2132,8 @@ impl Repository {
         let name = CString::new(name)?;
         unsafe {
             try_call!(raw::git_tag_delete(self.raw, name));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Get a list with all the tags in the repository.
@@ -2140,18 +2144,18 @@ impl Repository {
             strings: ptr::null_mut(),
             count: 0,
         };
-        unsafe {
-            match pattern {
-                Some(s) => {
-                    let s = CString::new(s)?;
+        match pattern {
+            Some(s) => {
+                let s = CString::new(s)?;
+                unsafe {
                     try_call!(raw::git_tag_list_match(&mut arr, s, self.raw));
                 }
-                None => {
-                    try_call!(raw::git_tag_list(&mut arr, self.raw));
-                }
             }
-            Ok(Binding::from_raw(arr))
+            None => unsafe {
+                try_call!(raw::git_tag_list(&mut arr, self.raw));
+            },
         }
+        Ok(unsafe { Binding::from_raw(arr) })
     }
 
     /// Iterate over all tags, calling the callback `cb` on each.
@@ -2186,16 +2190,20 @@ impl Repository {
     /// then update `HEAD` using [`Repository::set_head`] to point to the
     /// branch you checked out.
     pub fn checkout_head(&self, opts: Option<&mut CheckoutBuilder<'_>>) -> Result<(), Error> {
+        let mut raw_opts = unsafe { mem::zeroed() };
         unsafe {
-            let mut raw_opts = mem::zeroed();
-            try_call!(raw::git_checkout_init_options(
+            try_call!(raw::git_checkout_options_init(
                 &mut raw_opts,
                 raw::GIT_CHECKOUT_OPTIONS_VERSION
             ));
-            if let Some(c) = opts {
+        }
+        if let Some(c) = opts {
+            unsafe {
                 c.configure(&mut raw_opts);
             }
+        }
 
+        unsafe {
             try_call!(raw::git_checkout_head(self.raw, &raw_opts));
         }
         Ok(())
@@ -2209,16 +2217,20 @@ impl Repository {
         index: Option<&mut Index>,
         opts: Option<&mut CheckoutBuilder<'_>>,
     ) -> Result<(), Error> {
+        let mut raw_opts = unsafe { mem::zeroed() };
         unsafe {
-            let mut raw_opts = mem::zeroed();
-            try_call!(raw::git_checkout_init_options(
+            try_call!(raw::git_checkout_options_init(
                 &mut raw_opts,
                 raw::GIT_CHECKOUT_OPTIONS_VERSION
             ));
-            if let Some(c) = opts {
+        }
+        if let Some(c) = opts {
+            unsafe {
                 c.configure(&mut raw_opts);
             }
+        }
 
+        unsafe {
             try_call!(raw::git_checkout_index(
                 self.raw,
                 index.map(|i| &mut *i.raw()),
@@ -2235,16 +2247,20 @@ impl Repository {
         treeish: &Object<'_>,
         opts: Option<&mut CheckoutBuilder<'_>>,
     ) -> Result<(), Error> {
+        let mut raw_opts = unsafe { mem::zeroed() };
         unsafe {
-            let mut raw_opts = mem::zeroed();
-            try_call!(raw::git_checkout_init_options(
+            try_call!(raw::git_checkout_options_init(
                 &mut raw_opts,
                 raw::GIT_CHECKOUT_OPTIONS_VERSION
             ));
-            if let Some(c) = opts {
+        }
+        if let Some(c) = opts {
+            unsafe {
                 c.configure(&mut raw_opts);
             }
+        }
 
+        unsafe {
             try_call!(raw::git_checkout_tree(self.raw, &*treeish.raw(), &raw_opts));
         }
         Ok(())
@@ -2264,21 +2280,25 @@ impl Repository {
         merge_opts: Option<&mut MergeOptions>,
         checkout_opts: Option<&mut CheckoutBuilder<'_>>,
     ) -> Result<(), Error> {
+        let mut commit_ptrs = annotated_commits
+            .iter()
+            .map(|c| c.raw() as *const raw::git_annotated_commit)
+            .collect::<Vec<_>>();
+
+        let mut raw_checkout_opts = unsafe { mem::zeroed() };
         unsafe {
-            let mut raw_checkout_opts = mem::zeroed();
-            try_call!(raw::git_checkout_init_options(
+            try_call!(raw::git_checkout_options_init(
                 &mut raw_checkout_opts,
                 raw::GIT_CHECKOUT_OPTIONS_VERSION
             ));
-            if let Some(c) = checkout_opts {
+        }
+        if let Some(c) = checkout_opts {
+            unsafe {
                 c.configure(&mut raw_checkout_opts);
             }
+        }
 
-            let mut commit_ptrs = annotated_commits
-                .iter()
-                .map(|c| c.raw() as *const raw::git_annotated_commit)
-                .collect::<Vec<_>>();
-
+        unsafe {
             try_call!(raw::git_merge(
                 self.raw,
                 commit_ptrs.as_mut_ptr(),
@@ -2353,13 +2373,13 @@ impl Repository {
         &self,
         their_heads: &[&AnnotatedCommit<'_>],
     ) -> Result<(MergeAnalysis, MergePreference), Error> {
+        let mut raw_merge_analysis = 0 as raw::git_merge_analysis_t;
+        let mut raw_merge_preference = 0 as raw::git_merge_preference_t;
+        let mut their_heads = their_heads
+            .iter()
+            .map(|v| v.raw() as *const _)
+            .collect::<Vec<_>>();
         unsafe {
-            let mut raw_merge_analysis = 0 as raw::git_merge_analysis_t;
-            let mut raw_merge_preference = 0 as raw::git_merge_preference_t;
-            let mut their_heads = their_heads
-                .iter()
-                .map(|v| v.raw() as *const _)
-                .collect::<Vec<_>>();
             try_call!(raw::git_merge_analysis(
                 &mut raw_merge_analysis,
                 &mut raw_merge_preference,
@@ -2367,11 +2387,11 @@ impl Repository {
                 their_heads.as_mut_ptr() as *mut _,
                 their_heads.len()
             ));
-            Ok((
-                MergeAnalysis::from_bits_truncate(raw_merge_analysis as u32),
-                MergePreference::from_bits_truncate(raw_merge_preference as u32),
-            ))
         }
+        Ok((
+            MergeAnalysis::from_bits_truncate(raw_merge_analysis as u32),
+            MergePreference::from_bits_truncate(raw_merge_preference as u32),
+        ))
     }
 
     /// Analyzes the given branch(es) and determines the opportunities for
@@ -2381,13 +2401,13 @@ impl Repository {
         our_ref: &Reference<'_>,
         their_heads: &[&AnnotatedCommit<'_>],
     ) -> Result<(MergeAnalysis, MergePreference), Error> {
+        let mut raw_merge_analysis = 0 as raw::git_merge_analysis_t;
+        let mut raw_merge_preference = 0 as raw::git_merge_preference_t;
+        let mut their_heads = their_heads
+            .iter()
+            .map(|v| v.raw() as *const _)
+            .collect::<Vec<_>>();
         unsafe {
-            let mut raw_merge_analysis = 0 as raw::git_merge_analysis_t;
-            let mut raw_merge_preference = 0 as raw::git_merge_preference_t;
-            let mut their_heads = their_heads
-                .iter()
-                .map(|v| v.raw() as *const _)
-                .collect::<Vec<_>>();
             try_call!(raw::git_merge_analysis_for_ref(
                 &mut raw_merge_analysis,
                 &mut raw_merge_preference,
@@ -2396,11 +2416,11 @@ impl Repository {
                 their_heads.as_mut_ptr() as *mut _,
                 their_heads.len()
             ));
-            Ok((
-                MergeAnalysis::from_bits_truncate(raw_merge_analysis as u32),
-                MergePreference::from_bits_truncate(raw_merge_preference as u32),
-            ))
         }
+        Ok((
+            MergeAnalysis::from_bits_truncate(raw_merge_analysis as u32),
+            MergePreference::from_bits_truncate(raw_merge_preference as u32),
+        ))
     }
 
     /// Initializes a rebase operation to rebase the changes in `branch`
@@ -2537,8 +2557,8 @@ impl Repository {
                 committer.raw(),
                 id.raw()
             ));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Create a revwalk that can be used to traverse the commit graph.
@@ -2714,9 +2734,9 @@ impl Repository {
     /// other as its upstream, the ahead and behind values will be what git
     /// would report for the branches.
     pub fn graph_ahead_behind(&self, local: Oid, upstream: Oid) -> Result<(usize, usize), Error> {
+        let mut ahead: size_t = 0;
+        let mut behind: size_t = 0;
         unsafe {
-            let mut ahead: size_t = 0;
-            let mut behind: size_t = 0;
             try_call!(raw::git_graph_ahead_behind(
                 &mut ahead,
                 &mut behind,
@@ -2724,8 +2744,8 @@ impl Repository {
                 local.raw(),
                 upstream.raw()
             ));
-            Ok((ahead as usize, behind as usize))
         }
+        Ok((ahead as usize, behind as usize))
     }
 
     /// Determine if a commit is the descendant of another commit
@@ -2733,21 +2753,21 @@ impl Repository {
     /// Note that a commit is not considered a descendant of itself, in contrast
     /// to `git merge-base --is-ancestor`.
     pub fn graph_descendant_of(&self, commit: Oid, ancestor: Oid) -> Result<bool, Error> {
-        unsafe {
-            let rv = try_call!(raw::git_graph_descendant_of(
+        let rv = unsafe {
+            try_call!(raw::git_graph_descendant_of(
                 self.raw(),
                 commit.raw(),
                 ancestor.raw()
-            ));
-            Ok(rv != 0)
-        }
+            ))
+        };
+        Ok(rv != 0)
     }
 
     /// Read the reflog for the given reference
     ///
     /// If there is no reflog file for the given reference yet, an empty reflog
     /// object will be returned.
-    pub fn reflog(&self, name: &str) -> Result<Reflog, Error> {
+    pub fn reflog(&self, name: &str) -> Result<Reflog<'_>, Error> {
         let name = CString::new(name)?;
         let mut ret = ptr::null_mut();
         unsafe {
@@ -2820,6 +2840,7 @@ impl Repository {
     /// like binary data, the `DiffFile` binary attribute will be set to 1 and no call to
     /// the `hunk_cb` nor `line_cb` will be made (unless you set the `force_text`
     /// option).
+    #[expect(clippy::too_many_arguments)]
     pub fn diff_blobs(
         &self,
         old_blob: Option<&Blob<'_>>,
@@ -2841,27 +2862,27 @@ impl Repository {
             line: line_cb,
         };
         let ptr = &mut cbs as *mut _;
+        let file_cb_c: raw::git_diff_file_cb = if cbs.file.is_some() {
+            Some(file_cb_c)
+        } else {
+            None
+        };
+        let binary_cb_c: raw::git_diff_binary_cb = if cbs.binary.is_some() {
+            Some(binary_cb_c)
+        } else {
+            None
+        };
+        let hunk_cb_c: raw::git_diff_hunk_cb = if cbs.hunk.is_some() {
+            Some(hunk_cb_c)
+        } else {
+            None
+        };
+        let line_cb_c: raw::git_diff_line_cb = if cbs.line.is_some() {
+            Some(line_cb_c)
+        } else {
+            None
+        };
         unsafe {
-            let file_cb_c: raw::git_diff_file_cb = if cbs.file.is_some() {
-                Some(file_cb_c)
-            } else {
-                None
-            };
-            let binary_cb_c: raw::git_diff_binary_cb = if cbs.binary.is_some() {
-                Some(binary_cb_c)
-            } else {
-                None
-            };
-            let hunk_cb_c: raw::git_diff_hunk_cb = if cbs.hunk.is_some() {
-                Some(hunk_cb_c)
-            } else {
-                None
-            };
-            let line_cb_c: raw::git_diff_line_cb = if cbs.line.is_some() {
-                Some(line_cb_c)
-            } else {
-                None
-            };
             try_call!(raw::git_diff_blobs(
                 old_blob.map(|s| s.raw()),
                 old_as_path,
@@ -2874,8 +2895,8 @@ impl Repository {
                 line_cb_c,
                 ptr as *mut _
             ));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Create a diff with the difference between two tree objects.
@@ -3075,10 +3096,10 @@ impl Repository {
         message: Option<&str>,
         flags: Option<StashFlags>,
     ) -> Result<Oid, Error> {
+        let mut raw_oid = crate::util::zeroed_raw_oid();
+        let message = crate::opt_cstr(message)?;
+        let flags = flags.unwrap_or_else(StashFlags::empty);
         unsafe {
-            let mut raw_oid = crate::util::zeroed_raw_oid();
-            let message = crate::opt_cstr(message)?;
-            let flags = flags.unwrap_or_else(StashFlags::empty);
             try_call!(raw::git_stash_save(
                 &mut raw_oid,
                 self.raw(),
@@ -3095,9 +3116,9 @@ impl Repository {
         &mut self,
         opts: Option<&mut StashSaveOptions<'_>>,
     ) -> Result<Oid, Error> {
+        let mut raw_oid = crate::util::zeroed_raw_oid();
+        let opts = opts.map(|opts| unsafe { opts.raw() });
         unsafe {
-            let mut raw_oid = crate::util::zeroed_raw_oid();
-            let opts = opts.map(|opts| opts.raw());
             try_call!(raw::git_stash_save_with_opts(
                 &mut raw_oid,
                 self.raw(),
@@ -3113,11 +3134,11 @@ impl Repository {
         index: usize,
         opts: Option<&mut StashApplyOptions<'_>>,
     ) -> Result<(), Error> {
+        let opts = opts.map(|opts| opts.raw());
         unsafe {
-            let opts = opts.map(|opts| opts.raw());
             try_call!(raw::git_stash_apply(self.raw(), index, opts));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Loop over all the stashed states and issue a callback for each one.
@@ -3127,26 +3148,26 @@ impl Repository {
     where
         C: FnMut(usize, &str, &Oid) -> bool,
     {
+        let mut data = StashCbData {
+            callback: &mut callback,
+        };
+        let cb: raw::git_stash_cb = Some(stash_cb);
         unsafe {
-            let mut data = StashCbData {
-                callback: &mut callback,
-            };
-            let cb: raw::git_stash_cb = Some(stash_cb);
             try_call!(raw::git_stash_foreach(
                 self.raw(),
                 cb,
                 &mut data as *mut _ as *mut _
             ));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Remove a single stashed state from the stash list.
     pub fn stash_drop(&mut self, index: usize) -> Result<(), Error> {
         unsafe {
             try_call!(raw::git_stash_drop(self.raw(), index));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Apply a single stashed state from the stash list and remove it from the list if successful.
@@ -3155,11 +3176,11 @@ impl Repository {
         index: usize,
         opts: Option<&mut StashApplyOptions<'_>>,
     ) -> Result<(), Error> {
+        let opts = opts.map(|opts| opts.raw());
         unsafe {
-            let opts = opts.map(|opts| opts.raw());
             try_call!(raw::git_stash_pop(self.raw(), index, opts));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Add ignore rules for a repository.
@@ -3208,9 +3229,8 @@ impl Repository {
         };
         unsafe {
             try_call!(raw::git_cherrypick(self.raw(), commit.raw(), ptr_raw_opts));
-
-            Ok(())
         }
+        Ok(())
     }
 
     /// Create an index of uncommitted changes, representing the result of
@@ -3239,22 +3259,22 @@ impl Repository {
     /// Find the remote name of a remote-tracking branch
     pub fn branch_remote_name(&self, refname: &str) -> Result<Buf, Error> {
         let refname = CString::new(refname)?;
+        let buf = Buf::new();
         unsafe {
-            let buf = Buf::new();
             try_call!(raw::git_branch_remote_name(buf.raw(), self.raw, refname));
-            Ok(buf)
         }
+        Ok(buf)
     }
 
     /// Retrieves the name of the reference supporting the remote tracking branch,
     /// given the name of a local branch reference.
     pub fn branch_upstream_name(&self, refname: &str) -> Result<Buf, Error> {
         let refname = CString::new(refname)?;
+        let buf = Buf::new();
         unsafe {
-            let buf = Buf::new();
             try_call!(raw::git_branch_upstream_name(buf.raw(), self.raw, refname));
-            Ok(buf)
         }
+        Ok(buf)
     }
 
     /// Retrieve the name of the upstream remote of a local branch.
@@ -3262,15 +3282,15 @@ impl Repository {
     /// `refname` must be in the form `refs/heads/{branch_name}`
     pub fn branch_upstream_remote(&self, refname: &str) -> Result<Buf, Error> {
         let refname = CString::new(refname)?;
+        let buf = Buf::new();
         unsafe {
-            let buf = Buf::new();
             try_call!(raw::git_branch_upstream_remote(
                 buf.raw(),
                 self.raw,
                 refname
             ));
-            Ok(buf)
         }
+        Ok(buf)
     }
 
     /// Retrieve the upstream merge of a local branch,
@@ -3279,11 +3299,11 @@ impl Repository {
     /// `refname` must be in the form `refs/heads/{branch_name}`
     pub fn branch_upstream_merge(&self, refname: &str) -> Result<Buf, Error> {
         let refname = CString::new(refname)?;
+        let buf = Buf::new();
         unsafe {
-            let buf = Buf::new();
             try_call!(raw::git_branch_upstream_merge(buf.raw(), self.raw, refname));
-            Ok(buf)
         }
+        Ok(buf)
     }
 
     /// Apply a Diff to the given repo, making changes directly in the working directory, the index, or both.
@@ -3300,9 +3320,8 @@ impl Repository {
                 location.raw(),
                 options.map(|s| s.raw()).unwrap_or(ptr::null())
             ));
-
-            Ok(())
         }
+        Ok(())
     }
 
     /// Apply a Diff to the provided tree, and return the resulting Index.
@@ -3334,12 +3353,12 @@ impl Repository {
         let raw_opts = options.map(|o| o.raw());
         let ptr_raw_opts = match raw_opts.as_ref() {
             Some(v) => v,
-            None => 0 as *const _,
+            None => std::ptr::null(),
         };
         unsafe {
             try_call!(raw::git_revert(self.raw(), commit.raw(), ptr_raw_opts));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Reverts the given commit against the given "our" commit,
@@ -3436,18 +3455,18 @@ impl Repository {
     where
         C: FnMut(&Oid) -> bool,
     {
+        let mut data = MergeheadForeachCbData {
+            callback: &mut callback,
+        };
+        let cb: raw::git_repository_mergehead_foreach_cb = Some(mergehead_foreach_cb);
         unsafe {
-            let mut data = MergeheadForeachCbData {
-                callback: &mut callback,
-            };
-            let cb: raw::git_repository_mergehead_foreach_cb = Some(mergehead_foreach_cb);
             try_call!(raw::git_repository_mergehead_foreach(
                 self.raw(),
                 cb,
                 &mut data as *mut _ as *mut _
             ));
-            Ok(())
         }
+        Ok(())
     }
 
     /// Invoke 'callback' for each entry in the given FETCH_HEAD file.
@@ -3462,18 +3481,18 @@ impl Repository {
     where
         C: FnMut(&str, &[u8], &Oid, bool) -> bool,
     {
+        let mut data = FetchheadForeachCbData {
+            callback: &mut callback,
+        };
+        let cb: raw::git_repository_fetchhead_foreach_cb = Some(fetchhead_foreach_cb);
         unsafe {
-            let mut data = FetchheadForeachCbData {
-                callback: &mut callback,
-            };
-            let cb: raw::git_repository_fetchhead_foreach_cb = Some(fetchhead_foreach_cb);
             try_call!(raw::git_repository_fetchhead_foreach(
                 self.raw(),
                 cb,
                 &mut data as *mut _ as *mut _
             ));
-            Ok(())
         }
+        Ok(())
     }
 }
 
@@ -3510,6 +3529,7 @@ impl RepositoryInitOptions {
             initial_head: None,
             origin_url: None,
             oid_type: None,
+            refdb_type: None,
         }
     }
 
@@ -3526,15 +3546,6 @@ impl RepositoryInitOptions {
     /// Defaults to false.
     pub fn no_reinit(&mut self, enabled: bool) -> &mut RepositoryInitOptions {
         self.flag(raw::GIT_REPOSITORY_INIT_NO_REINIT, enabled)
-    }
-
-    /// Normally a '/.git/' will be appended to the repo path for non-bare repos
-    /// (if it is not already there), but passing this flag prevents that
-    /// behavior.
-    ///
-    /// Defaults to false.
-    pub fn no_dotgit_dir(&mut self, enabled: bool) -> &mut RepositoryInitOptions {
-        self.flag(raw::GIT_REPOSITORY_INIT_NO_DOTGIT_DIR, enabled)
     }
 
     /// Make the repo path (and workdir path) as needed. The ".git" directory
@@ -3588,17 +3599,17 @@ impl RepositoryInitOptions {
     /// If this is a relative path it will be evaluated relative to the repo
     /// path. If this is not the "natural" working directory, a .git gitlink
     /// file will be created here linking to the repo path.
-    pub fn workdir_path(&mut self, path: &Path) -> &mut RepositoryInitOptions {
+    pub fn workdir_path(&mut self, path: &Path) -> Result<&mut RepositoryInitOptions, Error> {
         // Normal file path OK (does not need Windows conversion).
-        self.workdir_path = Some(path.into_c_string().unwrap());
-        self
+        self.workdir_path = Some(path.into_c_string()?);
+        Ok(self)
     }
 
     /// If set, this will be used to initialize the "description" file in the
     /// repository instead of using the template content.
-    pub fn description(&mut self, desc: &str) -> &mut RepositoryInitOptions {
-        self.description = Some(CString::new(desc).unwrap());
-        self
+    pub fn description(&mut self, desc: &str) -> Result<&mut RepositoryInitOptions, Error> {
+        self.description = Some(CString::new(desc)?);
+        Ok(self)
     }
 
     /// When the `external_template` option is set, this is the first location
@@ -3606,10 +3617,10 @@ impl RepositoryInitOptions {
     ///
     /// If this is not configured, then the default locations will be searched
     /// instead.
-    pub fn template_path(&mut self, path: &Path) -> &mut RepositoryInitOptions {
+    pub fn template_path(&mut self, path: &Path) -> Result<&mut RepositoryInitOptions, Error> {
         // Normal file path OK (does not need Windows conversion).
-        self.template_path = Some(path.into_c_string().unwrap());
-        self
+        self.template_path = Some(path.into_c_string()?);
+        Ok(self)
     }
 
     /// The name of the head to point HEAD at.
@@ -3617,37 +3628,56 @@ impl RepositoryInitOptions {
     /// If not configured, this will be taken from your git configuration.
     /// If this begins with `refs/` it will be used verbatim;
     /// otherwise `refs/heads/` will be prefixed
-    pub fn initial_head(&mut self, head: &str) -> &mut RepositoryInitOptions {
-        self.initial_head = Some(CString::new(head).unwrap());
-        self
+    pub fn initial_head(&mut self, head: &str) -> Result<&mut RepositoryInitOptions, Error> {
+        self.initial_head = Some(CString::new(head)?);
+        Ok(self)
     }
 
     /// If set, then after the rest of the repository initialization is
     /// completed an `origin` remote will be added pointing to this URL.
-    pub fn origin_url(&mut self, url: &str) -> &mut RepositoryInitOptions {
-        self.origin_url = Some(CString::new(url).unwrap());
-        self
+    pub fn origin_url(&mut self, url: &str) -> Result<&mut RepositoryInitOptions, Error> {
+        self.origin_url = Some(CString::new(url)?);
+        Ok(self)
     }
 
     /// Set the object format (hash algorithm) for the repository.
     ///
     /// The default is [`ObjectFormat::Sha1`].
-    /// Setting this to [`ObjectFormat::Sha256`] (requires `unstable-sha256`)
+    /// Setting this to [`ObjectFormat::Sha256`]
     /// will create a repository that uses SHA256 object IDs.
     pub fn object_format(&mut self, format: ObjectFormat) -> &mut RepositoryInitOptions {
         self.oid_type = Some(format.raw());
         self
     }
 
+    /// Set the storage format for the repository's references and reflogs.
+    ///
+    /// New repositories use [`crate::RefFormat::Files`] by default.
+    ///
+    /// This option does not migrate existing references. Use
+    /// [`RepositoryInitOptions::no_reinit`] to reject reinitialization of an
+    /// existing repository.
+    pub fn ref_format(&mut self, format: crate::RefFormat) -> &mut RepositoryInitOptions {
+        self.refdb_type = Some(format.raw());
+        self
+    }
+
     /// Creates a set of raw init options to be used with
     /// `git_repository_init_ext`.
     ///
+    /// # Safety
+    ///
     /// This method is unsafe as the returned value may have pointers to the
-    /// interior of this structure.
+    /// interior of this structure. The caller must ensure that the returned
+    /// raw instance does not outlive the [`RepositoryInitOptions`], and also
+    /// that for any fields configured in the `RepositoryInitOptions` that are
+    /// provided in the raw structure as pointers, those pointers are not used
+    /// if the original references held in the `RepositoryInitOptions` are
+    /// dropped.
     pub unsafe fn raw(&self) -> raw::git_repository_init_options {
         let mut opts = mem::zeroed();
         assert_eq!(
-            raw::git_repository_init_init_options(
+            raw::git_repository_init_options_init(
                 &mut opts,
                 raw::GIT_REPOSITORY_INIT_OPTIONS_VERSION
             ),
@@ -3660,19 +3690,31 @@ impl RepositoryInitOptions {
         opts.template_path = crate::call::convert(&self.template_path);
         opts.initial_head = crate::call::convert(&self.initial_head);
         opts.origin_url = crate::call::convert(&self.origin_url);
-        #[cfg(feature = "unstable-sha256")]
         if let Some(oid_type) = self.oid_type {
             opts.oid_type = oid_type;
         }
+        if let Some(refdb_type) = self.refdb_type {
+            opts.refdb_type = refdb_type;
+        }
         opts
+    }
+}
+
+impl Default for RepositoryInitOptions {
+    /// Creates a default set of initialization options.
+    ///
+    /// See [`RepositoryInitOptions::new()`] for more details.
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::build::CheckoutBuilder;
+    use crate::AttrCheckFlags;
+    use crate::Error;
     use crate::ObjectFormat;
-    #[cfg(feature = "unstable-sha256")]
     use crate::RepositoryInitOptions;
     use crate::{CherrypickOptions, MergeFileOptions};
     use crate::{
@@ -3701,7 +3743,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "unstable-sha256")]
     fn smoke_init_sha256() {
         let td = TempDir::new().unwrap();
         let path = td.path();
@@ -3723,6 +3764,20 @@ mod tests {
     }
 
     #[test]
+    fn init_with_workdir_path() {
+        let td = TempDir::new().unwrap();
+        let gitdir = td.path().join("gitdir");
+        let workdir = td.path().join("workdir");
+
+        let mut opts = crate::RepositoryInitOptions::new();
+        opts.workdir_path(&workdir).expect("valid workdir path");
+        let repo = Repository::init_opts(&gitdir, &opts).unwrap();
+        assert!(!repo.is_bare());
+        assert!(repo.path().ends_with("gitdir"));
+        assert!(repo.workdir().unwrap().ends_with("workdir"));
+    }
+
+    #[test]
     fn smoke_init_bare() {
         let td = TempDir::new().unwrap();
         let path = td.path();
@@ -3734,7 +3789,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "unstable-sha256")]
     fn smoke_init_bare_sha256() {
         let td = TempDir::new().unwrap();
         let path = td.path();
@@ -3759,7 +3813,7 @@ mod tests {
         assert!(!repo.is_shallow());
         assert!(repo.is_empty().unwrap());
         assert_eq!(
-            crate::test::realpath(&repo.path()).unwrap(),
+            crate::test::realpath(repo.path()).unwrap(),
             crate::test::realpath(&td.path().join(".git/")).unwrap()
         );
         assert_eq!(repo.state(), crate::RepositoryState::Clean);
@@ -3770,7 +3824,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "unstable-sha256")]
     fn smoke_open_sha256() {
         let td = TempDir::new().unwrap();
         let path = td.path();
@@ -3784,7 +3837,7 @@ mod tests {
         assert!(!repo.is_bare());
         assert!(repo.is_empty().unwrap());
         assert_eq!(
-            crate::test::realpath(&repo.path()).unwrap(),
+            crate::test::realpath(repo.path()).unwrap(),
             crate::test::realpath(&td.path().join(".git/")).unwrap()
         );
         assert_eq!(repo.state(), crate::RepositoryState::Clean);
@@ -3807,13 +3860,12 @@ mod tests {
         let repo = Repository::open(path).unwrap();
         assert!(repo.is_bare());
         assert_eq!(
-            crate::test::realpath(&repo.path()).unwrap(),
+            crate::test::realpath(repo.path()).unwrap(),
             crate::test::realpath(&td.path().join("")).unwrap()
         );
     }
 
     #[test]
-    #[cfg(feature = "unstable-sha256")]
     fn smoke_open_bare_sha256() {
         let td = TempDir::new().unwrap();
         let path = td.path();
@@ -3827,7 +3879,7 @@ mod tests {
         let repo = Repository::open(path).unwrap();
         assert!(repo.is_bare());
         assert_eq!(
-            crate::test::realpath(&repo.path()).unwrap(),
+            crate::test::realpath(repo.path()).unwrap(),
             crate::test::realpath(&td.path().join("")).unwrap()
         );
     }
@@ -3839,7 +3891,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "unstable-sha256")]
     fn smoke_checkout_sha256() {
         let (_td, repo) = crate::test::repo_init_sha256();
         repo.checkout_head(None).unwrap();
@@ -3867,7 +3918,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "unstable-sha256")]
     fn smoke_revparse_sha256() {
         let (_td, repo) = crate::test::repo_init_sha256();
         let rev = repo.revparse("HEAD").unwrap();
@@ -3891,7 +3941,7 @@ mod tests {
     #[test]
     fn makes_dirs() {
         let td = TempDir::new().unwrap();
-        Repository::init(&td.path().join("a/b/c/d")).unwrap();
+        Repository::init(td.path().join("a/b/c/d")).unwrap();
     }
 
     #[test]
@@ -3902,7 +3952,7 @@ mod tests {
         Repository::init_bare(td.path()).unwrap();
         let repo = Repository::discover(&subdir).unwrap();
         assert_eq!(
-            crate::test::realpath(&repo.path()).unwrap(),
+            crate::test::realpath(repo.path()).unwrap(),
             crate::test::realpath(&td.path().join("")).unwrap()
         );
     }
@@ -3930,7 +3980,7 @@ mod tests {
         let testdir = ceilingdir.join("testdi");
         fs::create_dir(&testdir).unwrap();
         Repository::init_bare(td.path()).unwrap();
-        let path = Repository::discover_path(&testdir, &[ceilingdir.as_os_str()]);
+        let path = Repository::discover_path(&testdir, [ceilingdir.as_os_str()]);
 
         assert!(path.is_err());
     }
@@ -3950,7 +4000,7 @@ mod tests {
         .unwrap();
         assert!(!repo.is_bare());
         assert_eq!(
-            crate::test::realpath(&repo.path()).unwrap(),
+            crate::test::realpath(repo.path()).unwrap(),
             crate::test::realpath(&td.path().join(".git")).unwrap()
         );
 
@@ -3959,7 +4009,7 @@ mod tests {
                 .unwrap();
         assert!(repo.is_bare());
         assert_eq!(
-            crate::test::realpath(&repo.path()).unwrap(),
+            crate::test::realpath(repo.path()).unwrap(),
             crate::test::realpath(&td.path().join(".git")).unwrap()
         );
 
@@ -3973,7 +4023,7 @@ mod tests {
         assert_eq!(err.code(), crate::ErrorCode::NotFound);
 
         assert!(
-            Repository::open_ext(&subdir, crate::RepositoryOpenFlags::empty(), &[&subdir]).is_ok()
+            Repository::open_ext(&subdir, crate::RepositoryOpenFlags::empty(), [&subdir]).is_ok()
         );
     }
 
@@ -4024,16 +4074,16 @@ mod tests {
     fn smoke_reference_has_log_ensure_log() {
         let (_td, repo) = crate::test::repo_init();
 
-        assert_eq!(repo.reference_has_log("HEAD").unwrap(), true);
-        assert_eq!(repo.reference_has_log("refs/heads/main").unwrap(), true);
-        assert_eq!(repo.reference_has_log("NOT_HEAD").unwrap(), false);
+        assert!(repo.reference_has_log("HEAD").unwrap());
+        assert!(repo.reference_has_log("refs/heads/main").unwrap());
+        assert!(!repo.reference_has_log("NOT_HEAD").unwrap());
         let main_oid = repo.revparse_single("main").unwrap().id();
         assert!(repo
             .reference("NOT_HEAD", main_oid, false, "creating a new branch")
             .is_ok());
-        assert_eq!(repo.reference_has_log("NOT_HEAD").unwrap(), false);
+        assert!(!repo.reference_has_log("NOT_HEAD").unwrap());
         assert!(repo.reference_ensure_log("NOT_HEAD").is_ok());
-        assert_eq!(repo.reference_has_log("NOT_HEAD").unwrap(), true);
+        assert!(repo.reference_has_log("NOT_HEAD").unwrap());
     }
 
     #[test]
@@ -4068,7 +4118,6 @@ mod tests {
 
         let void_oid = match repo.object_format() {
             ObjectFormat::Sha1 => Oid::ZERO_SHA1,
-            #[cfg(feature = "unstable-sha256")]
             ObjectFormat::Sha256 => Oid::ZERO_SHA256,
         };
         assert!(repo.set_head_detached(void_oid).is_err());
@@ -4291,7 +4340,7 @@ mod tests {
             } else if mg == &oid3 {
                 found_oid3 = true;
             } else {
-                assert!(false);
+                panic!("Merge base was neither oid2 nor oid3: {:?}", mg);
             }
         }
         assert!(found_oid2);
@@ -4309,7 +4358,7 @@ mod tests {
             } else if mg == &oid3 {
                 found_oid3 = true;
             } else {
-                assert!(false);
+                panic!("Merge base was neither oid2 nor oid3: {:?}", mg);
             }
         }
         assert!(found_oid2);
@@ -4330,9 +4379,9 @@ mod tests {
         let author = t!(Signature::now("committer", "committer@email"));
 
         let base_commit = {
-            t!(fs::write(repo.workdir().unwrap().join(&file_path), "base"));
+            t!(fs::write(repo.workdir().unwrap().join(file_path), "base"));
             let mut index = t!(repo.index());
-            t!(index.add_path(&file_path));
+            t!(index.add_path(file_path));
             let tree_id = t!(index.write_tree());
             let tree = t!(repo.find_tree(tree_id));
 
@@ -4348,9 +4397,9 @@ mod tests {
         };
 
         let foo_commit = {
-            t!(fs::write(repo.workdir().unwrap().join(&file_path), "foo"));
+            t!(fs::write(repo.workdir().unwrap().join(file_path), "foo"));
             let mut index = t!(repo.index());
-            t!(index.add_path(&file_path));
+            t!(index.add_path(file_path));
             let tree_id = t!(index.write_tree());
             let tree = t!(repo.find_tree(tree_id));
 
@@ -4366,9 +4415,9 @@ mod tests {
         };
 
         let bar_commit = {
-            t!(fs::write(repo.workdir().unwrap().join(&file_path), "bar"));
+            t!(fs::write(repo.workdir().unwrap().join(file_path), "bar"));
             let mut index = t!(repo.index());
-            t!(index.add_path(&file_path));
+            t!(index.add_path(file_path));
             let tree_id = t!(index.write_tree());
             let tree = t!(repo.find_tree(tree_id));
 
@@ -4390,9 +4439,10 @@ mod tests {
         let theirs = index.get_path(file_path, 3).unwrap();
 
         let mut opts = MergeFileOptions::new();
-        opts.ancestor_label("ancestor");
-        opts.our_label("ours");
-        opts.their_label("theirs");
+        opts.ancestor_label("ancestor")
+            .expect("valid ancestor label");
+        opts.our_label("ours").expect("valid our label");
+        opts.their_label("theirs").expect("valid their label");
         opts.style_diff3(true);
         let merge_file_result = repo
             .merge_file_from_index(&base, &ours, &theirs, Some(&mut opts))
@@ -4402,7 +4452,14 @@ mod tests {
         assert_eq!(merge_file_result.path(), Ok(Some("file")));
         assert_eq!(
             String::from_utf8_lossy(merge_file_result.content()).to_string(),
-            "<<<<<<< ours\nfoo\n||||||| ancestor\nbase\n=======\nbar\n>>>>>>> theirs\n",
+            r"<<<<<<< ours
+foo
+||||||| ancestor
+base
+=======
+bar
+>>>>>>> theirs
+",
         );
     }
 
@@ -4706,7 +4763,7 @@ mod tests {
             // - Include entries for both author and committer to prove we call
             //   the right raw functions.
             let mailmap_file = Path::new(".mailmap");
-            let p = Path::new(repo.workdir().unwrap()).join(&mailmap_file);
+            let p = Path::new(repo.workdir().unwrap()).join(mailmap_file);
             t!(fs::write(
                 p,
                 r#"
@@ -4714,7 +4771,7 @@ Author Name <author.proper@email> name <email>
 Committer Name <committer.proper@email> <committer@email>"#,
             ));
             let mut index = t!(repo.index());
-            t!(index.add_path(&mailmap_file));
+            t!(index.add_path(mailmap_file));
             let id_mailmap = t!(index.write_tree());
             let tree_mailmap = t!(repo.find_tree(id_mailmap));
 
@@ -4980,5 +5037,122 @@ Committer Name <committer.proper@email> <committer@email>"#,
             std::env::remove_var("GIT_COMMITTER_NAME");
             std::env::remove_var("GIT_COMMITTER_EMAIL");
         }
+    }
+
+    #[test]
+    fn attr_invalid_utf8() {
+        let (td, repo) = crate::test::repo_init();
+        t!(fs::write(
+            td.path().join(".gitattributes"),
+            b"README.md foo=valid bar=inva\xFFlid"
+        ));
+
+        let readme = Path::new("README.md");
+        let flags = AttrCheckFlags::FILE_THEN_INDEX;
+
+        let bytes_valid_result = repo.get_attr_bytes(readme, "foo", flags);
+        let valid_bytes = bytes_valid_result.expect("No error").expect("Not None");
+        assert_eq!("valid".as_bytes(), valid_bytes);
+
+        let str_valid_result = repo.get_attr(readme, "foo", flags);
+        let valid_str = str_valid_result.expect("No error").expect("Not None");
+        assert_eq!("valid", valid_str);
+
+        let bytes_invalid_result = repo.get_attr_bytes(readme, "bar", flags);
+        let invalid_bytes = bytes_invalid_result.expect("No error").expect("Not none");
+        assert_eq!(b"inva\xFFlid", invalid_bytes);
+
+        let str_invalid_result = repo.get_attr(readme, "bar", flags);
+        assert_eq!(
+            Err(Error::from_str(
+                "invalid utf-8 sequence of 1 bytes from index 4"
+            )),
+            str_invalid_result
+        );
+    }
+
+    #[test]
+    fn invalid_repository_init_options_workdir_path() {
+        let mut options = RepositoryInitOptions::new();
+        let result = match options.workdir_path(Path::new("abc\x00xyz")) {
+            Ok(_) => panic!("Expected an error"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            crate::Error::new(
+                crate::ErrorCode::GenericError,
+                crate::ErrorClass::None,
+                "data contained a nul byte that could not be represented as a string"
+            ),
+            result
+        );
+    }
+
+    #[test]
+    fn invalid_repository_init_options_description() {
+        let mut options = RepositoryInitOptions::new();
+        let result = match options.description("abc\x00xyz") {
+            Ok(_) => panic!("Expected an error"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            crate::Error::new(
+                crate::ErrorCode::GenericError,
+                crate::ErrorClass::None,
+                "data contained a nul byte that could not be represented as a string"
+            ),
+            result
+        );
+    }
+
+    #[test]
+    fn invalid_repository_init_options_template_path() {
+        let mut options = RepositoryInitOptions::new();
+        let result = match options.template_path(Path::new("abc\x00xyz")) {
+            Ok(_) => panic!("Expected an error"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            crate::Error::new(
+                crate::ErrorCode::GenericError,
+                crate::ErrorClass::None,
+                "data contained a nul byte that could not be represented as a string"
+            ),
+            result
+        );
+    }
+
+    #[test]
+    fn invalid_repository_init_options_initial_head() {
+        let mut options = RepositoryInitOptions::new();
+        let result = match options.initial_head("abc\x00xyz") {
+            Ok(_) => panic!("Expected an error"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            crate::Error::new(
+                crate::ErrorCode::GenericError,
+                crate::ErrorClass::None,
+                "data contained a nul byte that could not be represented as a string"
+            ),
+            result
+        );
+    }
+
+    #[test]
+    fn invalid_repository_init_options_origin_url() {
+        let mut options = RepositoryInitOptions::new();
+        let result = match options.origin_url("abc\x00xyz") {
+            Ok(_) => panic!("Expected an error"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            crate::Error::new(
+                crate::ErrorCode::GenericError,
+                crate::ErrorClass::None,
+                "data contained a nul byte that could not be represented as a string"
+            ),
+            result
+        );
     }
 }

@@ -413,7 +413,6 @@ fn repository_metadata_mismatch(
 fn cache_metadata_changed(cause: MetadataCause, _cache: &Path, checked: &Path) -> Error {
     metadata_changed(cause, checked)
 }
-const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const OPEN_OPERATION: &str = "open";
 #[cfg(unix)]
 const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
@@ -1309,7 +1308,7 @@ fn discover_repository(
     honor_repository_environment: bool,
 ) -> Result<Repository, Error> {
     if honor_repository_environment && std::env::var_os(GIT_DIR_ENV).is_some() {
-        let repository =
+        let mut repository =
             Repository::open_from_env().map_err(|error| discovery_git_error(start, error))?;
         if std::env::var_os(GIT_WORK_TREE_ENV).is_none() && !repository.is_bare() {
             repository
@@ -1543,7 +1542,7 @@ fn open_repository_at_inner(path: &Path) -> Result<Repository, Error> {
         Some(git_dir) => git_dir.as_path(),
         None => path,
     };
-    let repository = Repository::open(open_path).map_err(|error| {
+    let mut repository = Repository::open(open_path).map_err(|error| {
         let git_entry = match selection.and_then(|selection| selection.git_dir.as_ref()) {
             Some(git_dir) => git_dir.clone(),
             None => path.join(GIT_DIRECTORY_ENTRY),
@@ -2270,12 +2269,7 @@ pub(crate) fn with_admitted_worktree<T>(
         let names = parent.worktrees().map_err(|error| git_err(operation, error))?;
         let mut metadata = None;
         for name in names.iter() {
-            let name =
-                name.map_err(|error| git_err(operation, error))?.ok_or_else(|| Error::Repo {
-                    operation,
-                    path: Some(outer.metadata.common.clone()),
-                    detail: MISSING_WORKTREE_NAME.to_string(),
-                })?;
+            let name = name.map_err(|error| git_err(operation, error))?;
             let worktree = parent.find_worktree(name).map_err(|error| git_err(operation, error))?;
             let registered = match worktree.path().canonicalize() {
                 Ok(path) => path,

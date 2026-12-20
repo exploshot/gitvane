@@ -13,7 +13,6 @@ const MAX_PATTERN_BYTES: usize = 4096;
 pub const MAX_HISTORY_SEARCH_COMMITS: u32 = 10_000;
 pub const MAX_HISTORY_SEARCH_HITS: usize = 500;
 pub const MIN_OID_PREFIX_CHARS: usize = 4;
-const MAX_OID_CHARS: usize = 40;
 const MAX_DELTAS: usize = 1024;
 const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_HISTORY_SEARCH_SUMMARY_CHARS: usize = 200;
@@ -83,7 +82,7 @@ pub fn search_history(
         })?;
         let mut options = DiffOptions::new();
         if let Some(path) = path.as_ref() {
-            options.pathspec(path.as_path());
+            options.pathspec(path.as_path()).map_err(|error| git_err(OPERATION, error))?;
             options.disable_pathspec_match(true);
         }
         let mut diff = repo
@@ -135,7 +134,9 @@ fn commit_by_oid_prefix<'repo>(
     repo: &'repo git2::Repository,
     pattern: &str,
 ) -> Result<Option<git2::Commit<'repo>>, Error> {
-    let is_oid_prefix = (MIN_OID_PREFIX_CHARS..=MAX_OID_CHARS).contains(&pattern.len())
+    let max_oid_chars = crate::validation::repository_oid_hex_len(repo)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let is_oid_prefix = (MIN_OID_PREFIX_CHARS..=max_oid_chars).contains(&pattern.len())
         && pattern.bytes().all(|byte| byte.is_ascii_hexdigit());
     if !is_oid_prefix {
         return Ok(None);

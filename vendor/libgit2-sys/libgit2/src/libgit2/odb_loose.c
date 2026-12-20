@@ -84,6 +84,10 @@ static int object_file_name(
 {
 	/* append loose object filename: aa/aaa... (41 bytes plus NUL) */
 	size_t path_size = be->oid_hexsize + 1;
+	int error;
+
+	if ((error = git_odb__check_oid_type(be->options.oid_type, id)) < 0)
+		return error;
 
 	git_str_set(name, be->objects_dir, be->objects_dirlen);
 	git_fs_path_to_dir(name);
@@ -243,7 +247,7 @@ static int read_loose_packlike(git_rawobj *out, git_str *obj)
 	if ((error = parse_header_packlike(&hdr, &head_len, obj_data, obj_len)) < 0)
 		goto done;
 
-	if (!git_object_typeisloose(hdr.type) || head_len > obj_len) {
+	if (!git_object_type_is_valid(hdr.type) || head_len > obj_len) {
 		git_error_set(GIT_ERROR_ODB, "failed to inflate loose object");
 		error = -1;
 		goto done;
@@ -296,7 +300,7 @@ static int read_loose_standard(git_rawobj *out, git_str *obj)
 		goto done;
 	GIT_ASSERT(head_len <= decompressed);
 
-	if (!git_object_typeisloose(hdr.type)) {
+	if (!git_object_type_is_valid(hdr.type)) {
 		git_error_set(GIT_ERROR_ODB, "failed to inflate disk object");
 		error = -1;
 		goto done;
@@ -446,7 +450,7 @@ static int read_header_loose(git_rawobj *out, git_str *loc)
 	else
 		error = read_header_loose_standard(out, obj, (size_t)obj_len);
 
-	if (!error && !git_object_typeisloose(out->type)) {
+	if (!error && !git_object_type_is_valid(out->type)) {
 		git_error_set(GIT_ERROR_ZLIB, "failed to read loose object header");
 		error = -1;
 		goto done;
@@ -518,6 +522,10 @@ static int locate_object_short_oid(
 	loose_locate_object_state state;
 	int error;
 
+	if ((error = git_odb__check_oid_type(backend->options.oid_type,
+			short_oid)) < 0)
+		return error;
+
 	/* prealloc memory for OBJ_DIR/xx/xx..38x..xx */
 	GIT_ERROR_CHECK_ALLOC_ADD(&alloc_len, dir_len, backend->oid_hexsize);
 	GIT_ERROR_CHECK_ALLOC_ADD(&alloc_len, alloc_len, 3);
@@ -562,7 +570,10 @@ static int locate_object_short_oid(
 		return git_odb__error_ambiguous("multiple matches in loose objects");
 
 	/* Convert obtained hex formatted oid to raw */
-	error = git_oid__fromstr(res_oid, (char *)state.res_oid, backend->options.oid_type);
+	error = git_oid_from_prefix(res_oid, (char *)state.res_oid,
+		git_oid_hexsize(backend->options.oid_type),
+		backend->options.oid_type);
+
 	if (error)
 		return error;
 
@@ -602,9 +613,11 @@ static int loose_backend__read_header(size_t *len_p, git_object_t *type_p, git_o
 	raw.len = 0;
 	raw.type = GIT_OBJECT_INVALID;
 
-	if (locate_object(&object_path, (loose_backend *)backend, oid) < 0) {
-		error = git_odb__error_notfound("no matching loose object",
-			oid, ((struct loose_backend *)backend)->oid_hexsize);
+	if ((error = locate_object(&object_path,
+			(loose_backend *)backend, oid)) < 0) {
+		if (error == GIT_ENOTFOUND)
+			error = git_odb__error_notfound("no matching loose object",
+				oid, ((struct loose_backend *)backend)->oid_hexsize);
 	} else if ((error = read_header_loose(&raw, &object_path)) == 0) {
 		*len_p = raw.len;
 		*type_p = raw.type;
@@ -624,9 +637,11 @@ static int loose_backend__read(void **buffer_p, size_t *len_p, git_object_t *typ
 	GIT_ASSERT_ARG(backend);
 	GIT_ASSERT_ARG(oid);
 
-	if (locate_object(&object_path, (loose_backend *)backend, oid) < 0) {
-		error = git_odb__error_notfound("no matching loose object",
-			oid, ((struct loose_backend *)backend)->oid_hexsize);
+	if ((error = locate_object(&object_path,
+			(loose_backend *)backend, oid)) < 0) {
+		if (error == GIT_ENOTFOUND)
+			error = git_odb__error_notfound("no matching loose object",
+				oid, ((struct loose_backend *)backend)->oid_hexsize);
 	} else if ((error = read_loose(&raw, &object_path)) == 0) {
 		*buffer_p = raw.data;
 		*len_p = raw.len;
@@ -649,6 +664,10 @@ static int loose_backend__read_prefix(
 {
 	struct loose_backend *backend = (struct loose_backend *)_backend;
 	int error = 0;
+
+	if ((error = git_odb__check_oid_type(backend->options.oid_type,
+			short_oid)) < 0)
+		return error;
 
 	GIT_ASSERT_ARG(len >= GIT_OID_MINPREFIXLEN &&
 	               len <= backend->oid_hexsize);
@@ -736,6 +755,7 @@ GIT_INLINE(int) filename_to_oid(struct loose_backend *backend, git_oid *oid, con
 	if (v < 0)
 		return -1;
 
+	memset(oid, 0, sizeof(git_oid));
 	oid->id[0] = (unsigned char) v;
 
 	ptr += 3;
@@ -747,9 +767,7 @@ GIT_INLINE(int) filename_to_oid(struct loose_backend *backend, git_oid *oid, con
 		oid->id[1 + i/2] = (unsigned char) v;
 	}
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 	oid->type = backend->options.oid_type;
-#endif
 
 	return 0;
 }
@@ -961,7 +979,7 @@ static int loose_backend__readstream_packlike(
 	if ((error = parse_header_packlike(hdr, &head_len, data, data_len)) < 0)
 		return error;
 
-	if (!git_object_typeisloose(hdr->type)) {
+	if (!git_object_type_is_valid(hdr->type)) {
 		git_error_set(GIT_ERROR_ODB, "failed to inflate loose object");
 		return -1;
 	}
@@ -993,7 +1011,7 @@ static int loose_backend__readstream_standard(
 		(error = parse_header(hdr, &head_len, head, init)) < 0)
 		return error;
 
-	if (!git_object_typeisloose(hdr->type)) {
+	if (!git_object_type_is_valid(hdr->type)) {
 		git_error_set(GIT_ERROR_ODB, "failed to inflate disk object");
 		return -1;
 	}
@@ -1032,9 +1050,10 @@ static int loose_backend__readstream(
 	*len_out = 0;
 	*type_out = GIT_OBJECT_INVALID;
 
-	if (locate_object(&object_path, backend, oid) < 0) {
-		error = git_odb__error_notfound("no matching loose object",
-			oid, backend->oid_hexsize);
+	if ((error = locate_object(&object_path, backend, oid)) < 0) {
+		if (error == GIT_ENOTFOUND)
+			error = git_odb__error_notfound("no matching loose object",
+				oid, backend->oid_hexsize);
 		goto done;
 	}
 
@@ -1133,8 +1152,8 @@ static int loose_backend__freshen(
 	git_str path = GIT_STR_INIT;
 	int error;
 
-	if (object_file_name(&path, backend, oid) < 0)
-		return -1;
+	if ((error = object_file_name(&path, backend, oid)) < 0)
+		return error;
 
 	error = git_futils_touch(path.ptr, NULL);
 	git_str_dispose(&path);
@@ -1145,6 +1164,19 @@ static int loose_backend__freshen(
 static void loose_backend__free(git_odb_backend *_backend)
 {
 	git__free(_backend);
+}
+
+
+int git_odb_backend_loose_options_init(
+	git_odb_backend_loose_options *opts,
+	unsigned int version)
+{
+	GIT_ASSERT_ARG(opts);
+
+	GIT_INIT_STRUCTURE_FROM_TEMPLATE(
+		opts, version, git_odb_backend_loose_options,
+		GIT_ODB_BACKEND_LOOSE_OPTIONS_INIT);
+	return 0;
 }
 
 static void normalize_options(
@@ -1216,7 +1248,6 @@ int git_odb__backend_loose(
 }
 
 
-#ifdef GIT_EXPERIMENTAL_SHA256
 int git_odb_backend_loose(
 	git_odb_backend **backend_out,
 	const char *objects_dir,
@@ -1224,27 +1255,3 @@ int git_odb_backend_loose(
 {
 	return git_odb__backend_loose(backend_out, objects_dir, opts);
 }
-#else
-int git_odb_backend_loose(
-	git_odb_backend **backend_out,
-	const char *objects_dir,
-	int compression_level,
-	int do_fsync,
-	unsigned int dir_mode,
-	unsigned int file_mode)
-{
-	git_odb_backend_loose_flag_t flags = 0;
-	git_odb_backend_loose_options opts = GIT_ODB_BACKEND_LOOSE_OPTIONS_INIT;
-
-	if (do_fsync)
-		flags |= GIT_ODB_BACKEND_LOOSE_FSYNC;
-
-	opts.flags = flags;
-	opts.compression_level = compression_level;
-	opts.dir_mode = dir_mode;
-	opts.file_mode = file_mode;
-	opts.oid_type = GIT_OID_DEFAULT;
-
-	return git_odb__backend_loose(backend_out, objects_dir, &opts);
-}
-#endif

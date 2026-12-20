@@ -6,6 +6,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import tomllib
+import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +43,7 @@ def archive_bytes(archive_directory, crate, fetch):
     if not path.is_file():
         if not fetch:
             raise FileNotFoundError(f'{path} is missing; pass --fetch to download it')
-        url = f"{CRATES_DOWNLOAD_URL}/{crate['name']}/{path.name}"
+        url = f"{CRATES_DOWNLOAD_URL}/{crate['name']}/{urllib.parse.quote(path.name)}"
         with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
             data = response.read()
         if sha256(data) != crate['registry_sha256']:

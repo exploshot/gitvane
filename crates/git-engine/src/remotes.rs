@@ -44,7 +44,6 @@ const NON_FAST_FORWARD_STATUS: &str = "non-fast-forward";
 const FETCH_FIRST_STATUS: &str = "fetch first";
 const MAX_REMOTE_NAME_LENGTH: usize = 255;
 const MAX_BRANCH_NAME_LENGTH: usize = 255;
-const OBJECT_ID_LENGTH: usize = 40;
 const INVALID_REMOTE_BRANCH_OID: &str = "expected remote oid is not a full hexadecimal object id";
 const INVALID_PUSH_SOURCE: &str = "push source must resolve to a local commit";
 const INVALID_EFFECTIVE_REMOTE_URL: &str = "effective remote URL is invalid";
@@ -69,7 +68,6 @@ const OP_GRAPH_DESCENDANT: &str = "graph_descendant_of";
 const OP_BRANCH_NAME_IS_VALID: &str = "branch_name_is_valid";
 const OP_REMOTE_TRACKING_SNAPSHOT: &str = "remote_tracking_snapshot";
 const OP_FIND_REVIEW_COMMIT: &str = "find_review_commit";
-const REVIEW_COMMIT_OID_LENGTH: usize = 40;
 const FULL_REF_PREFIX: &str = "refs/";
 const REVIEW_REFSPEC_WILDCARD: char = '*';
 const REVIEW_REFSPEC_SEPARATOR: char = ':';
@@ -620,9 +618,8 @@ pub fn list_remote_push_urls(repo_path: &str) -> Result<Vec<RemotePushUrl>, Erro
     let names = repo.remotes().map_err(|err| git_err(OP_REMOTES, err))?;
     let mut entries = Vec::with_capacity(names.len());
     for name in names.iter() {
-        let name = name
-            .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_NAME.to_string() })?
-            .ok_or_else(|| Error::Validation { reason: INVALID_REMOTE_NAME.to_string() })?;
+        let name =
+            name.map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_NAME.to_string() })?;
         let remote = repo.find_remote(name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
         entries.push(RemotePushUrl {
             name: name.to_string(),
@@ -683,12 +680,10 @@ fn validated_review_commit_oids(commit_oids: &[String]) -> Result<Vec<Oid>, Erro
     }
     let mut parsed = Vec::with_capacity(commit_oids.len());
     for candidate in commit_oids {
-        if candidate.len() != REVIEW_COMMIT_OID_LENGTH
-            || !candidate.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
+        if !crate::validation::is_full_oid_hex(candidate) {
             return Err(Error::Validation { reason: MALFORMED_REVIEW_COMMIT_OID.to_string() });
         }
-        let oid = Oid::from_str(candidate)
+        let oid = crate::validation::parse_oid(candidate)
             .map_err(|_| Error::Validation { reason: MALFORMED_REVIEW_COMMIT_OID.to_string() })?;
         parsed.push(oid);
     }
@@ -1191,10 +1186,10 @@ fn expected_remote_oid(value: Option<&str>) -> Result<Option<Oid>, Error> {
     let Some(value) = value else {
         return Ok(None);
     };
-    if value.len() != OBJECT_ID_LENGTH || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !crate::validation::is_full_oid_hex(value) {
         return Err(Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() });
     }
-    Oid::from_str(value)
+    crate::validation::parse_oid(value)
         .map(Some)
         .map_err(|_| Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() })
 }
@@ -1669,8 +1664,8 @@ fn resolve_push_source(
             Err(error) => return Err(git_err(OP_FIND_LOCAL_BRANCH, error)),
         }
     }
-    if allow_non_branch_source && is_object_id(source) {
-        let oid = Oid::from_str(source)
+    if allow_non_branch_source && crate::validation::is_full_oid_hex(source) {
+        let oid = crate::validation::parse_oid(source)
             .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?;
         let commit = repo
             .find_object(oid, None)
@@ -1724,10 +1719,6 @@ fn resolve_push_source(
         .peel_to_commit()
         .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?;
     Ok((commit.id().to_string(), commit.id(), false))
-}
-
-fn is_object_id(value: &str) -> bool {
-    value.len() == OBJECT_ID_LENGTH && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn local_tag_target(repo: &Repository, tag_name: &str) -> Result<(String, Oid, bool), Error> {

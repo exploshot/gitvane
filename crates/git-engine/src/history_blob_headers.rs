@@ -83,7 +83,7 @@ pub fn walk_history_blob_headers(
     let head = snapshot
         .head_oid
         .as_deref()
-        .map(Oid::from_str)
+        .map(crate::validation::parse_oid)
         .transpose()
         .map_err(|error| git_err(OPERATION, error))?;
     let mut head_paths = std::collections::HashMap::new();
@@ -122,7 +122,7 @@ pub fn walk_history_blob_headers(
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
         .map_err(|error| git_err(OPERATION, error))?;
     for tip in &snapshot.tips {
-        let oid = Oid::from_str(tip).map_err(|error| git_err(OPERATION, error))?;
+        let oid = crate::validation::parse_oid(tip).map_err(|error| git_err(OPERATION, error))?;
         walk.push(oid).map_err(|error| git_err(OPERATION, error))?;
     }
     let mut commits = 0usize;

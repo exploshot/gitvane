@@ -27,7 +27,7 @@ use crate::{
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
-    validation::CANONICAL_OID_HEX_LEN,
+    validation::{parse_oid, repository_oid_hex_len},
 };
 
 const OPERATION: &str = "history_purge";
@@ -458,9 +458,7 @@ pub fn finalize_history_purge(
     remove_rewritten_stash_entry(&repo, &manifest)?;
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name
-            .map_err(|error| git_err(OPERATION, error))?
-            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         run_git(
@@ -667,8 +665,8 @@ fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<Hash
     let mut old_blobs = HashSet::new();
     let mut new_blobs = HashSet::new();
     for change in &manifest.refs {
-        let old = Oid::from_str(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
-        let new = Oid::from_str(&change.new_oid).map_err(|error| git_err(OPERATION, error))?;
+        let old = parse_oid(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
+        let new = parse_oid(&change.new_oid).map_err(|error| git_err(OPERATION, error))?;
         collect_history_blobs(repo, old, &mut old_blobs)?;
         collect_history_blobs(repo, new, &mut new_blobs)?;
     }
@@ -679,7 +677,7 @@ fn purged_path_blobs(repo: &Repository, manifest: &PurgeManifest) -> Result<Hash
     let mut trees = HashSet::new();
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     for change in &manifest.refs {
-        let old = Oid::from_str(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
+        let old = parse_oid(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
         if let Some(commit) = commit_target(repo, old)? {
             walk.push(commit).map_err(|error| git_err(OPERATION, error))?;
         }
@@ -886,9 +884,7 @@ fn validate_repository(repo: &Repository) -> Result<(), Error> {
     validate_worktree(&main)?;
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name
-            .map_err(|error| git_err(OPERATION, error))?
-            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         if linked.state() != RepositoryState::Clean {
@@ -969,9 +965,7 @@ fn selected_detached_heads(
     }
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name
-            .map_err(|error| git_err(OPERATION, error))?
-            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         let head = linked.head().map_err(|error| git_err(OPERATION, error))?;
@@ -1263,12 +1257,14 @@ impl Rewrite<'_> {
         collect_note_leaves(self.repo, commit.tree_id(), &mut Vec::new(), &mut leaves)?;
         let mut changed = false;
         let mut mapped_leaves = Vec::new();
+        let oid_hex_len =
+            repository_oid_hex_len(self.repo).map_err(|error| git_err(OPERATION, error))?;
         for mut leaf in leaves {
             let key: Vec<u8> = leaf.path.iter().flat_map(|part| part.iter().copied()).collect();
-            if key.len() == CANONICAL_OID_HEX_LEN && key.iter().all(u8::is_ascii_hexdigit) {
+            if key.len() == oid_hex_len && key.iter().all(u8::is_ascii_hexdigit) {
                 let old_key =
                     std::str::from_utf8(&key).map_err(|error| refused(error.to_string()))?;
-                let old_oid = Oid::from_str(old_key).map_err(|error| git_err(OPERATION, error))?;
+                let old_oid = parse_oid(old_key).map_err(|error| git_err(OPERATION, error))?;
                 if let Some(mapped) = self.commits.get(&old_oid) {
                     changed |= *mapped != Some(old_oid);
                     let Some(new_oid) = mapped else {
@@ -1494,7 +1490,7 @@ fn parse_tree_oid(bytes: &[u8]) -> Result<Oid, Error> {
         bytes.split(|byte| *byte == b'\n').next().ok_or_else(|| refused("commit tree missing"))?;
     let value = line.strip_prefix(b"tree ").ok_or_else(|| refused("commit tree missing"))?;
     let value = std::str::from_utf8(value).map_err(|error| refused(error.to_string()))?;
-    Oid::from_str(value).map_err(|error| git_err(OPERATION, error))
+    parse_oid(value).map_err(|error| git_err(OPERATION, error))
 }
 
 fn rewrite_headers(bytes: &[u8], tree: Oid, parents: &[Oid]) -> Result<(Vec<u8>, bool), Error> {
@@ -1693,9 +1689,7 @@ fn refresh_worktree_indexes(
     }
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name
-            .map_err(|error| git_err(OPERATION, error))?
-            .ok_or_else(|| refused("non-UTF-8 worktree name"))?;
+        let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
         run_git(&linked, &["reset", "--mixed", "--quiet", "HEAD"], environment)?;

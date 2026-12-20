@@ -58,12 +58,11 @@ const INHERITED_PATHSPEC_ENV: [&str; 4] =
     ["GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS", "GIT_LITERAL_PATHSPECS"];
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
-const SELECTION_ID_BYTES: usize = 40;
 const UNSUPPORTED_PARTIAL: &str =
     "partial operations require a modified regular text file with unchanged mode and path";
 const SNAPSHOT_IO: &str = "selection_snapshot";
 const INVALID_SNAPSHOT_PATH: &str = "index path is not a safe repository-relative path";
-const INVALID_PAYLOAD: &str = "selection must contain exactly 40 lowercase hexadecimal bytes";
+const INVALID_PAYLOAD: &str = "selection must be a lowercase hexadecimal SHA-1 identity";
 const INVALID_LINE_SELECTION: &str =
     "line selection must name distinct addition or deletion lines that exist in the hunk";
 const UNTERMINATED_LINE: &str =
@@ -630,7 +629,7 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
     }
     if specs.iter().all(|spec| !spec.is_empty()) {
         for spec in &specs {
-            checkout.path(spec.as_slice());
+            checkout.path(spec.as_slice()).map_err(|err| staging_err("restore_paths", err))?;
         }
     }
     repo.checkout_index(Some(&mut index), Some(&mut checkout))
@@ -674,7 +673,7 @@ fn apply_selection(
     reverse: bool,
     location: ApplyLocation,
 ) -> Result<(), Error> {
-    if selection.id.len() != SELECTION_ID_BYTES
+    if selection.id.len() != crate::validation::SHA1_OID_HEX_LEN
         || !selection.id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
         return Err(Error::Validation { reason: INVALID_PAYLOAD.to_string() });

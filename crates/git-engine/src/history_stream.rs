@@ -86,13 +86,16 @@ pub fn preserved_tip_history(
     }
     let old = previous_tips
         .iter()
-        .map(|oid| Oid::from_str(oid).map_err(|error| git_err(OPERATION, error)))
+        .map(|oid| crate::validation::parse_oid(oid).map_err(|error| git_err(OPERATION, error)))
         .collect::<Result<HashSet<_>, _>>()?;
     let current = snapshot
         .selected
         .tips()
         .iter()
-        .map(|tip| Oid::from_str(tip.target_oid()).map_err(|error| git_err(OPERATION, error)))
+        .map(|tip| {
+            crate::validation::parse_oid(tip.target_oid())
+                .map_err(|error| git_err(OPERATION, error))
+        })
         .collect::<Result<HashSet<_>, _>>()?;
     if !current.is_subset(&old) {
         return Ok(false);
@@ -107,7 +110,10 @@ pub fn preserved_tip_history(
         .tips()
         .iter()
         .find(|tip| tip.name() == "HEAD")
-        .map(|tip| Oid::from_str(tip.target_oid()).map_err(|error| git_err(OPERATION, error)))
+        .map(|tip| {
+            crate::validation::parse_oid(tip.target_oid())
+                .map_err(|error| git_err(OPERATION, error))
+        })
         .transpose()?;
     for removed in old.difference(&current) {
         checks += 1;
@@ -242,8 +248,8 @@ impl CommitHistorySnapshot {
         {
             return Err(invalid("invalid pinned reference name"));
         }
-        let expected =
-            Oid::from_str(expected_tip).map_err(|_| invalid("invalid pinned commit OID"))?;
+        let expected = crate::validation::parse_oid(expected_tip)
+            .map_err(|_| invalid("invalid pinned commit OID"))?;
         if expected.to_string() != expected_tip {
             return Err(invalid("pinned commit OID is not canonical"));
         }
@@ -276,7 +282,7 @@ where
     let shallow = snapshot
         .all_refs
         .shallow_boundaries()
-        .map(Oid::from_str)
+        .map(crate::validation::parse_oid)
         .collect::<Result<HashSet<_>, _>>()
         .map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
     checkpoint()?;
@@ -319,7 +325,7 @@ struct Metadata {
 }
 
 fn contains_metadata(metadata: &HashMap<Oid, Metadata>, sha: &str) -> Result<bool, Error> {
-    let oid = Oid::from_str(sha).map_err(|error| git_err(OPERATION, error))?;
+    let oid = crate::validation::parse_oid(sha).map_err(|error| git_err(OPERATION, error))?;
     Ok(metadata.contains_key(&oid))
 }
 
@@ -456,14 +462,14 @@ where
     let shallow = snapshot
         .selected
         .shallow_boundaries()
-        .map(Oid::from_str)
+        .map(crate::validation::parse_oid)
         .collect::<Result<HashSet<_>, _>>()
         .map_err(|error| git_err(OPERATION, error))?;
     let mut pending = snapshot
         .selected
         .tips()
         .iter()
-        .map(|tip| Oid::from_str(tip.target_oid()))
+        .map(|tip| crate::validation::parse_oid(tip.target_oid()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(OPERATION, error))?;
     tracing::event!(
@@ -549,13 +555,15 @@ where
     let mut popped = HashSet::with_capacity(prefix.len());
     for node in &prefix {
         checkpoint()?;
-        let oid = Oid::from_str(&node.sha).map_err(|error| git_err(OPERATION, error))?;
+        let oid =
+            crate::validation::parse_oid(&node.sha).map_err(|error| git_err(OPERATION, error))?;
         if metadata.get(&oid).ok_or_else(|| invalid(INVALID_ORDER))?.children != 0 {
             return Err(invalid(INVALID_ORDER));
         }
         popped.insert(oid);
         for parent in &node.parents {
-            let parent = Oid::from_str(parent).map_err(|error| git_err(OPERATION, error))?;
+            let parent =
+                crate::validation::parse_oid(parent).map_err(|error| git_err(OPERATION, error))?;
             let entry = metadata.get_mut(&parent).ok_or_else(|| invalid(INVALID_ORDER))?;
             entry.children = entry.children.checked_sub(1).ok_or_else(|| invalid(INVALID_ORDER))?;
         }
@@ -617,7 +625,8 @@ where
             checkpoint()?;
         }
         for parent in &node.parents {
-            let parent = Oid::from_str(parent).map_err(|error| git_err(OPERATION, error))?;
+            let parent =
+                crate::validation::parse_oid(parent).map_err(|error| git_err(OPERATION, error))?;
             if let Some(entry) = metadata.get_mut(&parent) {
                 entry.children =
                     entry.children.checked_sub(1).ok_or_else(|| invalid(INVALID_ORDER))?;
@@ -657,7 +666,8 @@ where
 {
     let mut cached = HashMap::with_capacity(cached_nodes.len());
     for node in cached_nodes {
-        let oid = Oid::from_str(&node.sha).map_err(|error| git_err(OPERATION, error))?;
+        let oid =
+            crate::validation::parse_oid(&node.sha).map_err(|error| git_err(OPERATION, error))?;
         if oid.to_string() != node.sha || cached.insert(oid, node).is_some() {
             return Err(invalid("cached history has duplicate or invalid commit identity"));
         }
@@ -694,7 +704,8 @@ where
             .or_insert(Metadata { timestamp: None, children: 0, expected_parents: None })
             .timestamp = Some(timestamp);
         for parent in &node.parents {
-            let parent = Oid::from_str(parent).map_err(|error| git_err(OPERATION, error))?;
+            let parent =
+                crate::validation::parse_oid(parent).map_err(|error| git_err(OPERATION, error))?;
             if shallow.contains(&oid) {
                 boundary_parents.push(parent);
                 continue;
@@ -731,7 +742,7 @@ pub fn capture_first_window_preview(
     let tips = snapshot
         .tips()
         .iter()
-        .map(|tip| Oid::from_str(tip.target_oid()))
+        .map(|tip| crate::validation::parse_oid(tip.target_oid()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(PREVIEW_OPERATION, error))?;
     let shallow = snapshot.shallow_boundaries().next().is_some();
@@ -928,7 +939,9 @@ fn parents_from_bytes(data: &[u8]) -> Result<Vec<Oid>, Error> {
         if let Some(parent) = line.strip_prefix(b"parent ") {
             let parent =
                 std::str::from_utf8(parent).map_err(|error| invalid(&error.to_string()))?;
-            parents.push(Oid::from_str(parent).map_err(|error| git_err(OPERATION, error))?);
+            parents.push(
+                crate::validation::parse_oid(parent).map_err(|error| git_err(OPERATION, error))?,
+            );
         }
     }
     Ok(parents)

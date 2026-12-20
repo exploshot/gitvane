@@ -74,7 +74,7 @@ fn sourced(config: &Config, key: &str) -> Result<SourcedSigningValue, Error> {
                 match entry.level() {
                     ConfigLevel::Local | ConfigLevel::Worktree => "local",
                     ConfigLevel::Global | ConfigLevel::XDG => "global",
-                    ConfigLevel::System | ConfigLevel::ProgramData => "system",
+                    ConfigLevel::System => "system",
                     ConfigLevel::App | ConfigLevel::Highest => "application",
                 }
                 .to_owned(),

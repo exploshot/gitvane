@@ -737,7 +737,7 @@ fn restore_merge_paths(repo: &Repository, source: Oid, target: Oid) -> Result<()
     let mut checkout = CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true);
     for path in paths {
-        checkout.path(path);
+        checkout.path(path).map_err(|error| git_err(OPERATION, error))?;
     }
     repo.checkout_tree(&object, Some(&mut checkout)).map_err(|error| git_err(OPERATION, error))
 }
@@ -861,9 +861,7 @@ fn prune_temporary(repo: &Repository, name: &str) -> Result<(), Error> {
 fn temporary_name(repo: &Repository, path: &Path) -> Result<Option<String>, Error> {
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name
-            .map_err(|error| git_err(OPERATION, error))?
-            .ok_or_else(|| Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() })?;
+        let name = name.map_err(|error| git_err(OPERATION, error))?;
         if !name.starts_with(TEMP_NAME_PREFIX) {
             continue;
         }
@@ -1189,7 +1187,7 @@ fn rebase(
                 pause: Some(pause),
             });
         }
-        let result = Oid::from_str(&execution.sequencer_head_oid)
+        let result = crate::validation::parse_oid(&execution.sequencer_head_oid)
             .map_err(|error| git_err(OPERATION, error))?;
         Ok(applied(request.operation, &request.source_ref, source, result, moved, moved_ids))
     })();
@@ -1329,9 +1327,7 @@ fn unavailable_session_marker(
 ) -> Result<Option<SessionMarker>, Error> {
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name
-            .map_err(|error| git_err(OPERATION, error))?
-            .ok_or_else(|| Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() })?;
+        let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         if worktree.path().to_str() == Some(worktree_path) {
             let marker_path =

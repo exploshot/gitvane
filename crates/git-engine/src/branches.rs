@@ -57,7 +57,7 @@ impl TrackingIndex {
                 operation: "branches_remotes",
                 detail: "remote name is not valid UTF-8".to_owned(),
             };
-            let name = name.map_err(|_| invalid())?.ok_or_else(invalid)?;
+            let name = name.map_err(|_| invalid())?;
             let remote =
                 repo.find_remote(name).map_err(|err| git_err("branches_find_remote", err))?;
             let fetch = remote
@@ -268,10 +268,7 @@ fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error
     let tag_names = repo.tag_names(None).map_err(|err| git_err("tag_names", err))?;
 
     for name in tag_names.iter() {
-        let name = name.map_err(|err| git_err("tag_name", err))?.ok_or_else(|| Error::Git {
-            operation: "tag_name",
-            detail: "tag name is missing".to_string(),
-        })?;
+        let name = name.map_err(|err| git_err("tag_name", err))?;
         let full_name = format!("refs/tags/{name}");
         let reference =
             repo.find_reference(&full_name).map_err(|err| git_err("find_tag_reference", err))?;
@@ -297,10 +294,10 @@ fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error
 }
 
 fn branch_identity(branch: &Branch) -> Result<Option<(String, String, Oid)>, Error> {
-    let name = match branch.name() {
-        Ok(Some(n)) => n.to_string(),
-        Ok(None) => return Ok(None),
-        Err(err) => return Err(git_err("branch_name", err)),
+    let name_bytes = branch.name_bytes().map_err(|err| git_err("branch_name", err))?;
+    let name = match std::str::from_utf8(name_bytes).ok() {
+        Some(n) => n.to_string(),
+        None => return Ok(None),
     };
 
     let reference = branch.get();

@@ -256,6 +256,8 @@ mod scan_checkpoint;
 mod script_fixture;
 #[path = "../seed_header_snapshot.rs"]
 mod seed_header_snapshot;
+#[path = "../sha256_repository.rs"]
+mod sha256_repository;
 #[path = "../shared_output_reader.rs"]
 mod shared_output_reader;
 #[path = "../signing.rs"]

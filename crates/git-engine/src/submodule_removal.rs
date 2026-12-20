@@ -85,7 +85,8 @@ pub(crate) fn unaccounted_modules(
 }
 
 fn unaccounted_gitdir_clean(gitdir: &Path, contained_in: &Path) -> Result<(), NestedReason> {
-    let repo = Repository::open_bare(gitdir).map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    let mut repo =
+        Repository::open_bare(gitdir).map_err(|error| git_err(REMOVE_OPERATION, error))?;
     let modified = match recorded_checkout(&repo, gitdir, contained_in)? {
         Some(checkout) => {
             repo.set_workdir(&checkout, false).map_err(|error| git_err(REMOVE_OPERATION, error))?;
@@ -208,7 +209,10 @@ fn linked_worktree_heads(repo: &Repository) -> Result<Vec<Oid>, Error> {
         let content = std::fs::read_to_string(head).map_err(remove_error)?;
         let content = content.trim();
         if !content.starts_with(SYMBOLIC_HEAD_PREFIX) {
-            heads.push(Oid::from_str(content).map_err(|error| git_err(REMOVE_OPERATION, error))?);
+            heads.push(
+                crate::validation::parse_oid(content)
+                    .map_err(|error| git_err(REMOVE_OPERATION, error))?,
+            );
         }
     }
     Ok(heads)

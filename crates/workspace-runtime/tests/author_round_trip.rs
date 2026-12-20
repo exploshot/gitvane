@@ -2924,7 +2924,7 @@ async fn retry_review_feedback_and_deliver() {
     let scratch = tempfile::tempdir().expect("flow scratch");
     let path = scratch.path().join("repository");
     let mut options = RepositoryInitOptions::new();
-    options.initial_head("workspace");
+    options.initial_head("workspace").unwrap();
     let repository = Repository::init_opts(&path, &options).expect("flow repository");
     std::fs::write(path.join(FILE), BASE_CONTENT).expect("base file");
     let mut index = repository.index().expect("base index");
@@ -3618,7 +3618,7 @@ async fn deliver_three_independent_author_pull_requests() {
     let scratch = tempfile::tempdir().expect("flow scratch");
     let path = scratch.path().join("repository");
     let mut options = RepositoryInitOptions::new();
-    options.initial_head("workspace");
+    options.initial_head("workspace").unwrap();
     let repository = Repository::init_opts(&path, &options).expect("flow repository");
     std::fs::write(path.join(FILE), BASE_CONTENT).expect("base file");
     let mut index = repository.index().expect("base index");

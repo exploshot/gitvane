@@ -1,8 +1,8 @@
 # Pinned Git transport dependency fixes
 
 Vendored from the crates.io source archives already pinned by Cargo.lock:
-- git2 0.21.0, rust-lang/git2-rs; MIT / Apache-2.0 licenses retained.
-- libgit2-sys 0.18.8+1.9.7, libgit2 1.9.7; all bundled licenses retained.
+- git2 0.22.0, rust-lang/git2-rs; MIT / Apache-2.0 licenses retained.
+- libgit2-sys 0.19.0+2.0.0, libgit2 2.0.0; all bundled licenses retained.
 
 NGG-143/144: RemoteRedirect::None now rejects every HTTP redirect before Location
 parsing or connection replay in both native HTTP and WinHTTP. The advertised-tip
@@ -15,12 +15,21 @@ NGG-807: fetch tip updates, FETCH_HEAD and opportunistic updates skip heads a
 negative refspec excludes, as git does. `RemoteHead::name_bytes` exposes names
 without the UTF-8 panic in `RemoteHead::name`.
 
+NGG-4257 re-vendor onto git2 0.22.0 / libgit2 2.0.0 re-applies every fix above
+plus the local API additions (build baseline and dry run, config file with
+repository, filters, `Odb::open_ext` with an objects directory, macOS config
+context with onbranch). Dropped because upstream 2.0 covers them:
+- `DiffDelta::similarity` (upstream git2 0.22 exposes it).
+- `Index` null `matched_pathspec` handling (upstream git2 0.22 checks it).
+- The repository.c worktree parenthesis fix (upstream libgit2 2.0 fixed it).
+- The merge.rs test literal rewrite (test-only, not a transport fix).
+
 The git-engine dependency enables vendored-libgit2 so pkg-config cannot silently
 replace these fixes with an unpatched system library. Remove these fixes only
 when upstream releases provide equivalent behavior and the transport tests pass.
 The delta is audited by diffing vendor/git2 and vendor/libgit2-sys against the
-archives below.
+archives below, and pinned per file in vendor/PINS.toml.
 
 Crates.io archive SHA-256 (Cargo.lock):
-- git2 0.21.0: `ddddbf932745a6be37109b6112d3ee09696106f848449069d3a57bba937ab82e`
-- libgit2-sys 0.18.8+1.9.7: `7f7c568b25d7489bc3fb2988ed69ab111d2944d2f5fec3d5c987fe545ea97b50`
+- git2 0.22.0: `c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8150`
+- libgit2-sys 0.19.0+2.0.0: `0124c60fca92c1c21f68e342143c8f40e8731af94856c6bfde41ef0ee2de0750`

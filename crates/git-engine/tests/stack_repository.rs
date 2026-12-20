@@ -320,7 +320,7 @@ fn automatic_local_discovery_finds_init_develop_without_config_or_origin_head() 
     const DEVELOP: &str = "develop";
     let directory = tempfile::tempdir().unwrap();
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head(DEVELOP);
+    options.initial_head(DEVELOP).unwrap();
     let repo = Repository::init_opts(directory.path(), &options).unwrap();
     let root = commit_on(&repo, &[], "root");
     set_branch(&repo, DEVELOP, root);
@@ -351,7 +351,7 @@ fn automatic_local_discovery_ignores_unrelated_orphan_branch_when_finding_trunk(
     const ORPHAN_BRANCH: &str = "gh-pages";
     let directory = tempfile::tempdir().unwrap();
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head(MAIN_BRANCH);
+    options.initial_head(MAIN_BRANCH).unwrap();
     let repo = Repository::init_opts(directory.path(), &options).unwrap();
     let trunk = commit_on(&repo, &[], "main-root");
     set_branch(&repo, MAIN_BRANCH, trunk);
@@ -388,7 +388,7 @@ fn automatic_local_discovery_ignores_side_branch_from_older_trunk_tip() {
     const STACK_NODES: [&str; 2] = [BRANCH_A, BRANCH_B];
     let directory = tempfile::tempdir().unwrap();
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head(MAIN_BRANCH);
+    options.initial_head(MAIN_BRANCH).unwrap();
     let repo = Repository::init_opts(directory.path(), &options).unwrap();
     let original_trunk = commit_on(&repo, &[], "main-root");
     set_branch(&repo, MAIN_BRANCH, original_trunk);
@@ -428,7 +428,7 @@ fn automatic_local_discovery_excludes_an_older_two_branch_chain() {
     const OLDER_CHAIN: [&str; 2] = [OTHER_BOTTOM_BRANCH, OTHER_TOP_BRANCH];
     let directory = tempfile::tempdir().unwrap();
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head(MAIN_BRANCH);
+    options.initial_head(MAIN_BRANCH).unwrap();
     let repo = Repository::init_opts(directory.path(), &options).unwrap();
     let original_trunk = commit_on(&repo, &[], "main-root");
     set_branch(&repo, MAIN_BRANCH, original_trunk);
@@ -467,7 +467,7 @@ fn automatic_local_discovery_excludes_an_older_two_branch_chain() {
 fn automatic_local_discovery_preserves_an_oversized_chain_rejection() {
     let directory = tempfile::tempdir().unwrap();
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head(MAIN_BRANCH);
+    options.initial_head(MAIN_BRANCH).unwrap();
     let repo = Repository::init_opts(directory.path(), &options).unwrap();
     let root = commit_on(&repo, &[], "main-root");
     set_branch(&repo, MAIN_BRANCH, root);
@@ -497,7 +497,7 @@ fn automatic_local_discovery_preserves_an_oversized_chain_rejection() {
 fn automatic_local_discovery_excludes_an_oversized_old_chain_that_merged_current_trunk() {
     let directory = tempfile::tempdir().unwrap();
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head(MAIN_BRANCH);
+    options.initial_head(MAIN_BRANCH).unwrap();
     let repo = Repository::init_opts(directory.path(), &options).unwrap();
     let original_trunk = commit_on(&repo, &[], "main-root");
     set_branch(&repo, MAIN_BRANCH, original_trunk);
@@ -558,7 +558,7 @@ fn automatic_local_discovery_ignores_an_unavailable_default_and_checked_out_tip(
 
     let directory = tempfile::tempdir().unwrap();
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head(FEATURE_ROOT);
+    options.initial_head(FEATURE_ROOT).unwrap();
     let repo = Repository::init_opts(directory.path(), &options).unwrap();
     let root = commit_on(&repo, &[], "root");
     set_branch(&repo, FEATURE_ROOT, root);

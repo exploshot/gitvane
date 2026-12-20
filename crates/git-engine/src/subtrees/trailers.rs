@@ -138,7 +138,7 @@ fn validate_oid(
     if value.is_empty() {
         return Ok(None);
     }
-    match git2::Oid::from_str(value) {
+    match crate::validation::parse_oid(value) {
         Ok(oid) => Ok(Some(oid.to_string())),
         Err(_) => Err(malformed(commit_oid, rejection)),
     }

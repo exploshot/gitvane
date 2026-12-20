@@ -1,7 +1,6 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use git2::Oid;
 use shared_errors::{CodeIndexSkip, Error, Result};
 use tree_sitter::{Node, ParseOptions, Parser, Point};
 
@@ -82,7 +81,7 @@ pub fn blob_symbols_with_limits(
     limits: CodeIndexLimits,
 ) -> Result<Vec<BlobSymbol>> {
     let blob_oid = BlobOid::parse(blob_oid)?;
-    let oid = Oid::from_str(blob_oid.as_str()).map_err(|error| Error::Git {
+    let oid = crate::validation::parse_oid(blob_oid.as_str()).map_err(|error| Error::Git {
         operation: "parse_code_index_oid",
         detail: error.to_string(),
     })?;

@@ -16,8 +16,6 @@ const TARGET_HASH_DOMAIN: &str = "gitvane.anchor.target.v1";
 const CONTEXT_HASH_DOMAIN: &str = "gitvane.anchor.context.v1";
 const HASH_FIELD_TERMINATOR: u8 = b'\n';
 const LINE_TERMINATOR: char = '\n';
-const OID_SHA1_HEX_LEN: usize = 40;
-const OID_SHA256_HEX_LEN: usize = 64;
 const DIGEST_HEX_LEN: usize = 64;
 const HEX_CHARS_PER_BYTE: usize = 2;
 
@@ -335,8 +333,7 @@ fn validated_anchor_path(path: &str) -> Result<(), Error> {
 }
 
 fn validated_oid(value: &str) -> Result<(), Error> {
-    let length_supported = value.len() == OID_SHA1_HEX_LEN || value.len() == OID_SHA256_HEX_LEN;
-    if length_supported && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if crate::validation::is_full_oid_hex(value) {
         return Ok(());
     }
     Err(rejected(ReviewAnchorRejection::CommitIdentifierInvalid))

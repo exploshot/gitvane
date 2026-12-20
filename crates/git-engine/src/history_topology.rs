@@ -154,7 +154,7 @@ fn oid(value: &str) -> Result<Oid, Error> {
     if !is_canonical_oid_hex(value) {
         return Err(invalid("history topology contains an invalid object ID"));
     }
-    Oid::from_str(value).map_err(fault)
+    crate::validation::parse_oid(value).map_err(fault)
 }
 fn parse_topology(line: &[u8]) -> Result<(Oid, Topology), Error> {
     let line = std::str::from_utf8(line).map_err(fault)?;

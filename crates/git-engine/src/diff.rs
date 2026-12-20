@@ -30,6 +30,7 @@ const CONTENT_CONFIG: [&str; 2] = ["core.autocrlf", "core.eol"];
 const RENAME_PARTNER_CANDIDATE_LIMIT: usize = 64;
 const WIP_DIFF_PASSES: u32 = 2;
 const EMPTY_DIFF_OPERATION: &str = "diff_empty";
+const PATHSPEC_OPERATION: &str = "diff_pathspec";
 
 fn live_rename_candidates(
     repo: &Repository,
@@ -411,7 +412,7 @@ fn live_diff_restricted<'repo>(
     } else if dirty.is_empty() {
         empty_diff(repo)?
     } else {
-        restrict_to_paths(&mut options, dirty, include_untracked);
+        restrict_to_paths(&mut options, dirty, include_untracked)?;
         repo.diff_index_to_workdir(None, Some(&mut options))
             .map_err(|err| git_err("diff_index_to_workdir", err))?
     };
@@ -423,13 +424,18 @@ fn empty_diff(repo: &Repository) -> Result<Diff<'_>, Error> {
     repo.diff_tree_to_tree(None, None, None).map_err(|err| git_err(EMPTY_DIFF_OPERATION, err))
 }
 
-fn restrict_to_paths(options: &mut DiffOptions, paths: &[Vec<u8>], include_untracked: bool) {
+fn restrict_to_paths(
+    options: &mut DiffOptions,
+    paths: &[Vec<u8>],
+    include_untracked: bool,
+) -> Result<(), Error> {
     if include_untracked {
         options.include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(true);
     }
     for path in paths {
-        options.pathspec(path.as_slice());
+        options.pathspec(path.as_slice()).map_err(|err| git_err(PATHSPEC_OPERATION, err))?;
     }
+    Ok(())
 }
 
 pub(crate) fn patch_identity(patch: &mut git2::Patch<'_>) -> Result<Oid, Error> {
@@ -532,7 +538,7 @@ pub(crate) fn workdir_diff_with_untracked<'repo>(
     }
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true).include_typechange(true);
-    restrict_to_paths(&mut options, &dirty, include_untracked);
+    restrict_to_paths(&mut options, &dirty, include_untracked)?;
     let mut diff = repo
         .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
         .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))?;
@@ -636,7 +642,7 @@ pub fn get_worktree_wip_diff_with_progress(
             _ => delta.new_file().path_bytes(),
         }
         .ok_or_else(|| Error::Diff { detail: "WIP diff entry has no path".to_string() })?;
-        options.pathspec(path.to_vec());
+        options.pathspec(path.to_vec()).map_err(|err| git_err(PATHSPEC_OPERATION, err))?;
     }
     let final_diff = repo
         .diff_tree_to_workdir(Some(&tree), Some(&mut options))
@@ -1230,7 +1236,9 @@ fn pathspec_diff<'repo>(
     options.disable_pathspec_match(true).show_binary(true).ignore_whitespace(ignore_whitespace);
     options.include_typechange(true);
     for path in paths {
-        options.pathspec(crate::path_identity::decode(path)?);
+        options
+            .pathspec(crate::path_identity::decode(path)?)
+            .map_err(|err| git_err(PATHSPEC_OPERATION, err))?;
     }
     let mut diff = match target {
         DiffTarget::WorkdirToIndex => {

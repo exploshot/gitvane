@@ -7,7 +7,7 @@ pub use mutation::{
     push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
 
-use git2::{ErrorCode, Oid, Sort};
+use git2::{ErrorCode, Sort};
 use shared_errors::Error;
 use shared_types::{SubtreeEntry, SubtreeListing};
 use std::collections::BTreeMap;
@@ -69,15 +69,18 @@ fn scan_subtrees(
             Ok(Some(parsed)) => {
                 // see NGG-193: only surface a remote hint when the split
                 // commit it names still resolves in this repository.
-                let split_resolves =
-                    match parsed.split_commit.as_deref().and_then(|oid| Oid::from_str(oid).ok()) {
-                        Some(oid) => match repository.find_commit(oid) {
-                            Ok(_) => true,
-                            Err(error) if error.code() == ErrorCode::NotFound => false,
-                            Err(error) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
-                        },
-                        None => false,
-                    };
+                let split_resolves = match parsed
+                    .split_commit
+                    .as_deref()
+                    .and_then(|oid| crate::validation::parse_oid(oid).ok())
+                {
+                    Some(oid) => match repository.find_commit(oid) {
+                        Ok(_) => true,
+                        Err(error) if error.code() == ErrorCode::NotFound => false,
+                        Err(error) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
+                    },
+                    None => false,
+                };
                 let remote_hint = if split_resolves { parsed.remote_hint } else { None };
                 entries.entry(parsed.prefix.clone()).or_insert(SubtreeEntry {
                     prefix: parsed.prefix,

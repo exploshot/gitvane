@@ -86,6 +86,8 @@ mod lru;
 mod managed_settings;
 #[path = "../management.rs"]
 mod management;
+#[path = "../mermaid_git67.rs"]
+mod mermaid_git67;
 #[path = "../mermaid_layout.rs"]
 mod mermaid_layout;
 #[path = "../mermaid_segments.rs"]

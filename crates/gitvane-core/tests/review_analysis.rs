@@ -1088,9 +1088,9 @@ async fn linked_review_fetch_uses_the_repository_remote_without_account_login() 
     assert_eq!(transport.0.load(Ordering::SeqCst), 2);
     assert!(
         matches!(
-            result,
+            &result,
             Err(Error::Transport { host, .. }) if host == FETCH_HOST
-        ) || matches!(result, Err(Error::RemoteTransport { .. }))
+        ) || matches!(&result, Err(Error::RemoteTransport { .. }))
     );
 }
 

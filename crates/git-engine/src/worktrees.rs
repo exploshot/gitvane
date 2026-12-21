@@ -2741,7 +2741,8 @@ fn bounded_worktree_status_paths(worktree_path: &str) -> Result<(Vec<String>, bo
         .include_ignored(true)
         .recurse_ignored_dirs(false)
         .renames_head_to_index(true)
-        .renames_index_to_workdir(true);
+        .renames_index_to_workdir(true)
+        .update_index(false);
     let statuses =
         repo.statuses(Some(&mut options)).map_err(|err| git_err(PREVIEW_OPERATION, err))?;
 

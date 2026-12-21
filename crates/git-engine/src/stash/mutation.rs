@@ -194,7 +194,8 @@ fn refuse_overwritten_local_changes(
         .include_untracked(true)
         .recurse_untracked_dirs(true)
         .include_ignored(false)
-        .disable_pathspec_match(true);
+        .disable_pathspec_match(true)
+        .update_index(false);
     for path in &rewritten {
         status_options.pathspec(path.as_path()).map_err(|err| git_err(operation, err))?;
     }
@@ -352,7 +353,8 @@ fn require_local_changes(
     status_options
         .include_untracked(include_untracked)
         .recurse_untracked_dirs(include_untracked)
-        .include_ignored(false);
+        .include_ignored(false)
+        .update_index(false);
     let statuses =
         repo.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
     if statuses.is_empty() {

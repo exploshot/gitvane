@@ -260,7 +260,7 @@ ADDITIONAL_TESTS = (
     ('store', 'owned_remote_data', 11),
 )
 TOOLS_CI_TEST_COUNT = 1065
-TOOLS_CI_TEST_DIGEST = '7278efb7ab1e798541406c7bd7db96e308d2c51b0d22b9513bb621154911fade'
+TOOLS_CI_TEST_DIGEST = 'b2832fbed94da9b28a9355050fd4410f1c67ab9710a9a6da73b8fefd90f63d3e'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

@@ -2196,7 +2196,7 @@ impl RepositoryRuntime {
         self
     }
 
-    fn issue_intake(&self) -> Result<Arc<IssueIntake>> {
+    pub fn issue_intake(&self) -> Result<Arc<IssueIntake>> {
         self.issues
             .clone()
             .ok_or_else(|| Error::Validation { reason: ISSUE_INTAKE_UNAVAILABLE.to_owned() })

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use gitvane_core::{
     description_images::{DescriptionImage, DescriptionImageScope},
+    issue_intake::IssueIntake,
     provider_service::ProviderService,
 };
 use gpui::{
@@ -71,6 +72,7 @@ fn digest(value: &impl Hash) -> u64 {
 
 struct ImageRuntime {
     providers: Arc<ProviderService>,
+    issues: Arc<IssueIntake>,
     handle: Handle,
     messages: Entity<MessageCentre>,
     reported: Reported,
@@ -80,11 +82,13 @@ impl Global for ImageRuntime {}
 
 pub fn install(
     providers: Arc<ProviderService>,
+    issues: Arc<IssueIntake>,
     handle: Handle,
     messages: Entity<MessageCentre>,
     cx: &mut App,
 ) {
-    cx.set_global(ImageRuntime { providers, handle, messages, reported: Reported::default() });
+    let reported = Reported::default();
+    cx.set_global(ImageRuntime { providers, issues, handle, messages, reported });
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -100,7 +104,21 @@ impl DescriptionImages {
         head_branch: Option<&str>,
     ) -> Self {
         Self {
-            scope: Some(DescriptionImageScope::new(connection, remote_id, full_path, head_branch)),
+            scope: Some(DescriptionImageScope::Repository {
+                connection: connection.to_owned(),
+                remote_id: remote_id.to_owned(),
+                full_path: full_path.to_owned(),
+                head_branch: head_branch.map(str::to_owned),
+            }),
+        }
+    }
+
+    pub(crate) fn issue(connection: &str, issue_id: &str) -> Self {
+        Self {
+            scope: Some(DescriptionImageScope::Issue {
+                connection: connection.to_owned(),
+                issue_id: issue_id.to_owned(),
+            }),
         }
     }
 
@@ -382,13 +400,13 @@ impl Asset for Request {
 
     fn load(request: Request, cx: &mut App) -> impl Future<Output = Loaded> + Send + 'static {
         let renderer = cx.svg_renderer();
-        let runtime = cx
-            .try_global::<ImageRuntime>()
-            .map(|runtime| (Arc::clone(&runtime.providers), runtime.handle.clone()));
+        let runtime = cx.try_global::<ImageRuntime>().map(|runtime| {
+            (Arc::clone(&runtime.providers), Arc::clone(&runtime.issues), runtime.handle.clone())
+        });
         async move {
-            let (providers, handle) = runtime.ok_or_else(unavailable)?;
+            let (providers, issues, handle) = runtime.ok_or_else(unavailable)?;
             let bytes = run_read_on(&handle, async move {
-                request.scope.load(&providers, &request.image).await
+                request.scope.load(&providers, &issues, &request.image).await
             })
             .await
             .map_err(|error| ImageCacheError::Asset(failure_detail(&error).into()))?;

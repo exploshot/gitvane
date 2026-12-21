@@ -1,6 +1,7 @@
 use providers::issue_sources;
 use providers::issue_tracker::{
-    TrackerIssueQuery, ValidatedTrackerConnection, parse_issue_preview, validate_prefix,
+    TrackerIssueQuery, ValidatedTrackerConnection, attachment_image_url, parse_issue_preview,
+    validate_prefix,
 };
 use serde_json::{Value, json};
 use shared_types::TrackerConnection;
@@ -659,5 +660,37 @@ fn prefixes_and_connection_identity_have_explicit_bounds() {
         let mut value = connection("https://tracker.example/");
         value.label = label.into();
         assert!(ValidatedTrackerConnection::new(&value).is_err());
+    }
+}
+
+#[test]
+fn attachment_names_resolve_only_to_files_of_the_connection() {
+    let outside = [
+        "https://evil.example/youtrack/api/files/1",
+        "//evil.example/youtrack/api/files/1",
+        "http://tracker.example/youtrack/api/files/1",
+        "https://tracker.example:8443/youtrack/api/files/1",
+        "https://user@tracker.example/youtrack/api/files/1",
+        "/youtrack/api/files/../users/me",
+        "/youtrack/api/files/%2e%2e/users/me",
+        "/youtrack/api/files/a%2f..%2fusers",
+        "/youtrack/api/users/me",
+        "/api/files/1",
+    ];
+    let listing = json!([
+        {"name": "empty.png", "url": null},
+        {"name": "image.png", "url": "/youtrack/api/files/7-2?sign=fake"}
+    ]);
+    let resolved = |listing: &Value, name| attachment_image_url(&configured(), listing, name);
+    assert_eq!(
+        resolved(&listing, "image.png").unwrap().unwrap().as_str(),
+        "https://tracker.example/youtrack/api/files/7-2?sign=fake"
+    );
+    assert!(resolved(&listing, "empty.png").unwrap().is_none());
+    assert!(resolved(&listing, "other.png").unwrap().is_none());
+    assert_eq!(outside.len(), 10);
+    for url in outside {
+        let listing = json!([{"name": "image.png", "url": url}]);
+        assert!(resolved(&listing, "image.png").unwrap().is_none(), "{url}");
     }
 }

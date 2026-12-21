@@ -16,7 +16,7 @@ use crate::element_ids::{
     STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id, stack_open_pr_id,
     stack_table_cell_id, stack_table_row_id,
 };
-use crate::model::{StackFold, StackTableRow, StackTrunkRow};
+use crate::model::{DisplayRail, StackFold, StackTableRow, StackTrunkRow};
 use crate::molecules::grow_cell;
 use crate::theme::{self, ThemeStyle};
 
@@ -121,7 +121,7 @@ fn table_row(
         .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
         .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
         .child(marked("lane", cell(theme::GRAPH_RAIL_WIDTH_PX)).child(lane_canvas(
-            row.rail.clone(),
+            DisplayRail::new(row.rail.clone(), index, Rc::default()),
             theme::GRAPH_RAIL_WIDTH_PX,
             index,
             None,
@@ -146,7 +146,7 @@ fn trunk_row(trunk: &StackTrunkRow, index: usize) -> Div {
         .debug_selector(|| STACK_TRUNK_ROW_SELECTOR.to_owned())
         .child(cell(theme::STACK_NUMBER_COLUMN_PX))
         .child(cell(theme::GRAPH_RAIL_WIDTH_PX).child(lane_canvas(
-            trunk.rail.clone(),
+            DisplayRail::new(trunk.rail.clone(), index, Rc::default()),
             theme::GRAPH_RAIL_WIDTH_PX,
             index,
             None,

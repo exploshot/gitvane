@@ -88,13 +88,12 @@ fn translated(origin: Bounds<Pixels>, (x, y): Vertex) -> Vertex {
 fn paint_segment(
     rail: &DisplayRail,
     segment: &RailSegment,
-    row: usize,
     opacity: f32,
     area: Bounds<Pixels>,
     window: &mut Window,
 ) {
     let height = f32::from(area.size.height);
-    for (a, b) in spans(&rail.points(segment, row, height), edge_dash(segment)) {
+    for (a, b) in spans(&rail.points(segment, height), edge_dash(segment)) {
         if let Some(path) =
             stroke(translated(area, a), translated(area, b), theme::GRAPH_EDGE_WIDTH_PX)
         {
@@ -133,18 +132,17 @@ fn paint_node(
 }
 
 pub fn lane_canvas(
-    rail: impl Into<DisplayRail>,
+    rail: DisplayRail,
     width: f32,
     row: usize,
     hover: Option<GraphHover>,
 ) -> Canvas<()> {
-    let rail = rail.into();
     canvas(
         |_, _, _| (),
         move |area, (), window, _| {
             let dimming = Dimming::new(hover.clone(), row);
             for segment in &rail.segments {
-                paint_segment(&rail, segment, row, dimming.edge(segment), area, window);
+                paint_segment(&rail, segment, dimming.edge(segment), area, window);
             }
             let node = match rail.style {
                 RailStyle::Pending => dimming.worktree_node(),

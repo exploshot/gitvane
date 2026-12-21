@@ -201,6 +201,8 @@ pub(crate) mod cleanup_check {
     pub const STAGING_PREFIX: &str = "staging filename has the cleanup prefix";
     pub const STAGING_NONCE: &str = "staging filename has a valid cleanup nonce";
     pub const STAGING_IDENTITY: &str = "staging device and inode match the record";
+    pub const POINTER_JOURNAL_IDENTITY: &str = "pointer and journal staging identities match; restore the matching pointer and journal from a trusted copy before retrying";
+    pub const ARCHIVE_IDENTITY: &str = "archive and journal device and inode match; move the conflicting .abandoned archive aside before retrying";
     pub const ROOT: &str = "staging directory belongs to the recorded root";
     pub const SINGLE_LINK: &str = "temporary record has exactly one hard link";
     pub const BACKUP_PATH: &str = "backup path matches the recorded backup";
@@ -2023,7 +2025,7 @@ fn validate_merge_cleanup_scope(
     validate_cleanup(
         record.staging_identity == pointer.staging_identity,
         journal,
-        cleanup_check::STAGING_IDENTITY,
+        cleanup_check::POINTER_JOURNAL_IDENTITY,
     )?;
     validate_cleanup(staging.parent() == Some(root), &staging, cleanup_check::ROOT)?;
     validate_cleanup(
@@ -2460,10 +2462,10 @@ fn replay_merge_cleanup_record(
     finish_merge_cleanup_stage(repo, &staging)
 }
 
-#[cfg(unix)]
 #[derive(Default)]
 pub(crate) struct MergeCleanupRecovery {
     pub outcomes: Vec<shared_types::MergeCleanupRecoveryOutcome>,
+    #[cfg(unix)]
     pending: Vec<(PendingMergeCleanupScope, Error)>,
 }
 
@@ -3294,14 +3296,27 @@ fn scan_merge_cleanup_records(common: &std::path::Path) -> Result<CleanupRecordP
 pub(crate) fn replay_merge_cleanup_quarantines(
     repo: &Repository,
 ) -> Result<MergeCleanupRecovery, Error> {
+    collect_merge_cleanup_recovery(repo, true)
+}
+
+#[cfg(unix)]
+fn collect_merge_cleanup_recovery(
+    repo: &Repository,
+    replay_records: bool,
+) -> Result<MergeCleanupRecovery, Error> {
     let common = merge_cleanup_identity(repo)
         .map_err(|source| cleanup_recovery_error(repo.commondir(), source))?;
     let (paths, stale_snapshots) = scan_merge_cleanup_records(&common)?;
     let mut recovery = MergeCleanupRecovery::default();
     for snapshot in stale_snapshots {
-        let swept = match sweep_restored_prune_snapshot(&common, &snapshot) {
-            Ok(true) => continue,
-            Ok(false) => Err(invalid_cleanup(&snapshot, cleanup_check::SNAPSHOT_UNMATCHED)),
+        let swept = match replay_records
+            .then(|| sweep_restored_prune_snapshot(&common, &snapshot))
+            .transpose()
+        {
+            Ok(Some(true)) => Ok(true),
+            Ok(None | Some(false)) => {
+                Err(invalid_cleanup(&snapshot, cleanup_check::SNAPSHOT_UNMATCHED))
+            }
             Err(source) => Err(source),
         };
         let unblocking = PendingMergeCleanupScope { named: true, ..Default::default() };
@@ -3315,6 +3330,9 @@ pub(crate) fn replay_merge_cleanup_quarantines(
         };
         let mut scope = PendingMergeCleanupScope::default();
         let mut replay = (|| {
+            if !replay_records {
+                return Err(invalid_cleanup(path, cleanup_check::REPLAY));
+            }
             if merge_cleanup_metadata(path)?.is_none() {
                 return Ok(false);
             }
@@ -3332,14 +3350,24 @@ pub(crate) fn replay_merge_cleanup_quarantines(
         let mut discovery_error = None;
         if replay.is_err() && !scope.validated {
             match discover_merge_cleanup_scope(repo, &common, intent_path) {
-                Ok(
-                    DiscoveredCleanup::Scope(discovered)
-                    | DiscoveredCleanup::Blocked(discovered, _),
-                ) => {
+                Ok(DiscoveredCleanup::Scope(discovered)) => scope = discovered,
+                Ok(DiscoveredCleanup::Blocked(discovered, source)) => {
                     scope = discovered;
+                    if !replay_records {
+                        replay = Err(source);
+                    }
                 }
                 Ok(DiscoveredCleanup::Orphaned(record)) => {
-                    replay = discard_orphaned_cleanup(&common, &record).map(|()| true);
+                    replay = if replay_records {
+                        discard_orphaned_cleanup(&common, &record).map(|()| true)
+                    } else {
+                        scope.named = true;
+                        Err(invalid_cleanup(path, CHECK_ORPHAN_JOURNAL))
+                    };
+                }
+                Err(_) if !replay_records && record.intent.is_none() => continue,
+                Err(source) if !replay_records => {
+                    replay = Err(cleanup_step(intent_path, cleanup_check::SCOPE_DISCOVERY, source));
                 }
                 Err(source) if record.intent.is_some() => {
                     discovery_error = Some((intent_path, source));
@@ -3655,7 +3683,6 @@ pub struct BranchCleanupPreflight {
     #[cfg(unix)]
     repo: Repository,
     worktrees: Vec<shared_types::Worktree>,
-    #[cfg(unix)]
     recovery: MergeCleanupRecovery,
 }
 
@@ -3665,25 +3692,21 @@ impl BranchCleanupPreflight {
         let repo = open_repository(repo_path)?;
         let worktrees = list_worktrees(repo_path)?;
         #[cfg(unix)]
-        let recovery = preflight_recovery(&repo)?;
+        let mut recovery = collect_merge_cleanup_recovery(&repo, false)?;
+        #[cfg(unix)]
+        recovery.pending.retain(|(scope, _)| !scope.validated);
+        #[cfg(not(unix))]
+        let recovery = MergeCleanupRecovery::default();
         Ok(Self {
             #[cfg(unix)]
             repo,
             worktrees,
-            #[cfg(unix)]
             recovery,
         })
     }
 
     pub fn into_cleanup_recovery(self) -> Vec<shared_types::MergeCleanupRecoveryOutcome> {
-        #[cfg(unix)]
-        {
-            self.recovery.outcomes
-        }
-        #[cfg(not(unix))]
-        {
-            Vec::new()
-        }
+        self.recovery.outcomes
     }
 
     pub fn check(&self, branch_name: &str, include_ignored: bool) -> Result<Option<String>, Error> {
@@ -3715,46 +3738,6 @@ impl BranchCleanupPreflight {
         }
         Ok(Some(worktree.path.clone()))
     }
-}
-
-#[cfg(unix)]
-fn preflight_recovery(repo: &Repository) -> Result<MergeCleanupRecovery, Error> {
-    let common = merge_cleanup_identity(repo)
-        .map_err(|source| cleanup_recovery_error(repo.commondir(), source))?;
-    let (paths, stale_snapshots) = scan_merge_cleanup_records(&common)?;
-    let mut recovery = MergeCleanupRecovery::default();
-    for path in stale_snapshots {
-        recovery.record(
-            repo,
-            &path,
-            PendingMergeCleanupScope { named: true, ..Default::default() },
-            Err(invalid_cleanup(&path, cleanup_check::SNAPSHOT_UNMATCHED)),
-        );
-    }
-    for record in paths {
-        let path = &record.path;
-        let intent_path = match &record.intent {
-            Some(intent) => intent,
-            None => path,
-        };
-        let (scope, source) = match discover_merge_cleanup_scope(repo, &common, intent_path) {
-            Ok(DiscoveredCleanup::Scope(scope)) => {
-                (scope, invalid_cleanup(path, cleanup_check::REPLAY))
-            }
-            Ok(DiscoveredCleanup::Orphaned(_)) => (
-                PendingMergeCleanupScope { named: true, ..Default::default() },
-                invalid_cleanup(path, CHECK_ORPHAN_JOURNAL),
-            ),
-            Ok(DiscoveredCleanup::Blocked(scope, source)) => (scope, source),
-            Err(source) => (
-                PendingMergeCleanupScope::default(),
-                cleanup_step(intent_path, cleanup_check::SCOPE_DISCOVERY, source),
-            ),
-        };
-        recovery.record(repo, path, scope, Err(source));
-    }
-    recovery.pending.retain(|(scope, _)| !scope.validated);
-    Ok(recovery)
 }
 
 pub fn cleanup_branch_with_recovery_move(
@@ -4415,7 +4398,7 @@ fn abandon_merge_cleanup_record(
         validate_cleanup(
             active.is_file() && (active.dev(), active.ino()) == (archived.dev(), archived.ino()),
             &archive,
-            cleanup_check::STAGING_IDENTITY,
+            cleanup_check::ARCHIVE_IDENTITY,
         )?;
         std::fs::remove_file(&journal)
             .map_err(|error| cleanup_step(&journal, cleanup_check::FILE_REMOVAL, error))?;

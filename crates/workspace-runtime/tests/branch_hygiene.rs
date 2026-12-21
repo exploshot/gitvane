@@ -850,3 +850,91 @@ async fn hygiene_reports_pending_journals_and_snapshots_once_when_every_candidat
     }
     assert_eq!(cases, 2);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hygiene_replaces_snapshot_attention_with_completion_after_replay() {
+    fn copy_tree(source: &std::path::Path, target: &std::path::Path) {
+        std::fs::create_dir(target).expect("copy directory");
+        let entries = std::fs::read_dir(source).expect("directory entries");
+        for entry in entries {
+            let entry = entry.expect("entry");
+            let target = target.join(entry.file_name());
+            if entry.file_type().expect("type").is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).expect("copy file");
+            }
+        }
+    }
+
+    let root = tempfile::tempdir().expect("fixture");
+    let repo = git2::Repository::init(root.path().join("repo")).expect("repository");
+    let repo_path = repo.workdir().expect("workdir").to_str().expect("path");
+    let tree =
+        repo.find_tree(repo.index().expect("index").write_tree().expect("tree id")).expect("tree");
+    let signature = git2::Signature::now("Test", "test@example.com").expect("signature");
+    let tip =
+        repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).expect("commit");
+    let base = repo.head().expect("HEAD").name().expect("base").to_owned();
+    let commit = repo.find_commit(tip).expect("commit");
+    let branch = repo.branch("feature", &commit, false).expect("branch");
+    repo.branch("landed", &commit, false).expect("unbound candidate");
+    let checkout = root.path().join("linked");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    repo.worktree("feature", &checkout, Some(&options)).expect("worktree");
+    let snapshot = repo.commondir().join("gitvane-merge-cleanup-Ab1234");
+    std::fs::create_dir(&snapshot).expect("snapshot");
+    copy_tree(&repo.commondir().join("worktrees/feature"), &snapshot.join("admin"));
+    let preparation = workspace_runtime::branch_hygiene::prepare_cleanup(
+        repo_path,
+        &base,
+        30,
+        false,
+        Duration::ZERO,
+        &HashSet::from([checkout.to_str().expect("path").to_owned()]),
+        false,
+    )
+    .expect("prepare");
+    assert_eq!(preparation.cleanup_recovery.len(), 1);
+    assert_eq!(
+        preparation.cleanup_recovery[0].status,
+        shared_types::StagedPathStatus::RequiresAttention
+    );
+    assert!(preparation.decisions.len() >= 3);
+    assert!(preparation.decisions.iter().any(|decision| matches!(
+        decision, BranchCleanupDecision::Remove { branch_name, .. } if branch_name == "landed"
+    )));
+    assert!(snapshot.is_dir(), "preflight remains read-only");
+    let mut mutations = 0;
+    let run = workspace_runtime::branch_hygiene::execute_prepared_cleanup(
+        &preparation,
+        false,
+        false,
+        |operation| {
+            let workspace_runtime::mutations::MutationOperation::CleanupBranch {
+                candidate,
+                condition,
+            } = operation
+            else {
+                panic!("expected cleanup")
+            };
+            mutations += 1;
+            std::future::ready(git_engine::cleanup_branch(
+                repo_path,
+                &candidate,
+                &condition,
+                git_engine::GitEnvironmentPolicy::HonourCaller,
+            ))
+        },
+    )
+    .await;
+    assert_eq!(mutations, 1);
+    assert!(run.failures.is_empty());
+    assert_eq!(run.cleanup_recovery.len(), 1);
+    assert_eq!(run.cleanup_recovery[0].path, snapshot.to_str().expect("path"));
+    assert_eq!(run.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert!(!snapshot.exists());
+    assert!(repo.find_branch("landed", git2::BranchType::Local).is_err());
+}

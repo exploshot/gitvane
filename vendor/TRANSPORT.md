@@ -33,3 +33,19 @@ archives below, and pinned per file in vendor/PINS.toml.
 Crates.io archive SHA-256 (Cargo.lock):
 - git2 0.22.0: `c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8150`
 - libgit2-sys 0.19.0+2.0.0: `0124c60fca92c1c21f68e342143c8f40e8731af94856c6bfde41ef0ee2de0750`
+
+NGG-4311: native HTTP reads `http.sslCAInfo` and `http.sslCAPath` using the
+existing proxy URL/path lookup, including the unqualified fallback. Values use
+Git's path expansion. Each OpenSSL stream receives a new verification store;
+no remote configuration changes the process-wide context or a proxy's trust.
+An explicit store also disables Apple SecTrust fallback for that stream. Linux
+and macOS both build OpenSSL through libgit2-sys/build.rs; macOS additionally
+uses SecTrust when no explicit CA locations are configured. Other TLS stream
+backends reject explicit CA locations with GIT_ERROR_SSL / GIT_EINVALID.
+Missing, unreadable, empty and malformed CA files fail before the handshake.
+`http.sslVerify=false` is rejected with GIT_ERROR_CONFIG / GIT_EINVALID; it
+never disables verification. git-engine preserves explicit CA configuration
+failures as RemoteTransport errors. The transport_tls integration module
+creates private trust material at runtime and covers concurrent remotes,
+URL overrides, hashed CA directories, wrong trust and invalid files on both
+Linux and macOS. No private keys are committed and no dependency was added.

@@ -80,3 +80,16 @@ int git_tls_stream_wrap(git_stream **out, git_stream *in, const char *host)
 
 	return wrap(out, in, host);
 }
+
+int git_tls_stream_set_cert_location(git_stream *stream, const char *file, const char *path)
+{
+#if defined(GIT_HTTPS_OPENSSL) && !defined(GIT_HTTPS_OPENSSL_LEGACY)
+	return git_openssl_stream_set_cert_location(stream, file, path);
+#else
+	GIT_UNUSED(stream);
+	GIT_UNUSED(file);
+	GIT_UNUSED(path);
+	git_error_set(GIT_ERROR_SSL, "http.sslCAInfo/http.sslCAPath require per-connection OpenSSL trust support");
+	return GIT_EINVALID;
+#endif
+}

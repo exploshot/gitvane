@@ -23,6 +23,7 @@
 #include "stream.h"
 #include "streams/socket.h"
 #include "streams/tls.h"
+#include "remote.h"
 #include "auth.h"
 #include "httpparser.h"
 
@@ -1032,6 +1033,50 @@ done:
 	return error;
 }
 
+static int server_configure_trust(git_http_client *client)
+{
+	char *file = NULL, *path = NULL, *verify = NULL;
+	git_buf parsed_file = GIT_BUF_INIT, parsed_path = GIT_BUF_INIT;
+	int error, enabled;
+	git_remote *remote = client->opts.remote;
+	git_net_url *url = &client->server.url;
+
+	if (!remote || strcmp(url->scheme, "https"))
+		return 0;
+
+	if ((error = git_remote__http_config(&verify, remote, url, "sslVerify")) < 0 &&
+	    error != GIT_ENOTFOUND)
+		goto done;
+	if (verify) {
+		if ((error = git_config_parse_bool(&enabled, verify)) < 0)
+			goto done;
+		if (!enabled) {
+			git_error_set(GIT_ERROR_CONFIG, "http.sslVerify=false is unsupported; certificate verification is required");
+			error = GIT_EINVALID;
+			goto done;
+		}
+	}
+	if ((error = git_remote__http_config(&file, remote, url, "sslCAInfo")) < 0 &&
+	    error != GIT_ENOTFOUND)
+		goto done;
+	if ((error = git_remote__http_config(&path, remote, url, "sslCAPath")) < 0 &&
+	    error != GIT_ENOTFOUND)
+		goto done;
+
+	if ((file && (error = git_config_parse_path(&parsed_file, file)) < 0) ||
+	    (path && (error = git_config_parse_path(&parsed_path, path)) < 0))
+		goto done;
+	error = (file || path) ? git_tls_stream_set_cert_location(client->server.stream,
+		file ? parsed_file.ptr : NULL, path ? parsed_path.ptr : NULL) : 0;
+done:
+	git__free(file);
+	git__free(path);
+	git__free(verify);
+	git_buf_dispose(&parsed_file);
+	git_buf_dispose(&parsed_path);
+	return error;
+}
+
 static int server_connect(git_http_client *client)
 {
 	git_net_url *url = &client->server.url;
@@ -1047,6 +1092,9 @@ static int server_connect(git_http_client *client)
 		error = server_create_stream(&client->server);
 
 	if (error < 0)
+		goto done;
+
+	if ((error = server_configure_trust(client)) < 0)
 		goto done;
 
 	cert_cb = client->opts.server_certificate_check_cb;

@@ -1077,7 +1077,7 @@ int git_remote__ensure_oid_type(git_remote *remote)
 	return 0;
 }
 
-static int lookup_config(char **out, git_config *cfg, const char *name)
+static int lookup_config(char **out, git_config *cfg, const char *name, const char *implicit_value)
 {
 	git_config_entry *ce = NULL;
 	int error;
@@ -1085,8 +1085,8 @@ static int lookup_config(char **out, git_config *cfg, const char *name)
 	if ((error = git_config__lookup_entry(&ce, cfg, name, false)) < 0)
 		return error;
 
-	if (ce && ce->value) {
-		*out = git__strdup(ce->value);
+	if (ce && (ce->value || implicit_value)) {
+		*out = git__strdup(ce->value ? ce->value : implicit_value);
 		GIT_ERROR_CHECK_ALLOC(*out);
 	} else {
 		error = GIT_ENOTFOUND;
@@ -1110,11 +1110,13 @@ static void url_config_trim(git_net_url *url)
 	url->path[len] = '\0';
 }
 
-static int http_proxy_config(char **out, git_remote *remote, git_net_url *url)
+int git_remote__http_config(char **out, git_remote *remote, git_net_url *url, const char *key)
 {
 	git_config *cfg = NULL;
 	git_str buf = GIT_STR_INIT;
 	git_net_url lookup_url = GIT_NET_URL_INIT;
+	const char *implicit_value = !strcmp(key, "proxy") ? NULL :
+		(!strcmp(key, "sslVerify") ? "true" : "");
 	int error;
 
 	if ((error = git_net_url_dup(&lookup_url, url)) < 0)
@@ -1129,11 +1131,11 @@ static int http_proxy_config(char **out, git_remote *remote, git_net_url *url)
 	}
 
 	/* remote.<name>.proxy config setting */
-	if (remote->name && remote->name[0]) {
+	if (!strcmp(key, "proxy") && remote->name && remote->name[0]) {
 		git_str_clear(&buf);
 
 		if ((error = git_str_printf(&buf, "remote.%s.proxy", remote->name)) < 0 ||
-		    (error = lookup_config(out, cfg, buf.ptr)) != GIT_ENOTFOUND)
+		    (error = lookup_config(out, cfg, buf.ptr, implicit_value)) != GIT_ENOTFOUND)
 			goto done;
 	}
 
@@ -1142,8 +1144,8 @@ static int http_proxy_config(char **out, git_remote *remote, git_net_url *url)
 
 		if ((error = git_str_puts(&buf, "http.")) < 0 ||
 		    (error = git_net_url_fmt(&buf, &lookup_url)) < 0 ||
-		    (error = git_str_puts(&buf, ".proxy")) < 0 ||
-		    (error = lookup_config(out, cfg, buf.ptr)) != GIT_ENOTFOUND)
+		    (error = git_str_printf(&buf, ".%s", key)) < 0 ||
+		    (error = lookup_config(out, cfg, buf.ptr, implicit_value)) != GIT_ENOTFOUND)
 			goto done;
 
 		if (! lookup_url.path[0])
@@ -1154,7 +1156,9 @@ static int http_proxy_config(char **out, git_remote *remote, git_net_url *url)
 
 	git_str_clear(&buf);
 
-	error = lookup_config(out, cfg, "http.proxy");
+	if ((error = git_str_printf(&buf, "http.%s", key)) < 0)
+		goto done;
+	error = lookup_config(out, cfg, buf.ptr, implicit_value);
 
 done:
 	git_config_free(cfg);
@@ -1215,7 +1219,7 @@ int git_remote__http_proxy(char **out, git_remote *remote, git_net_url *url)
 	 * Examine the various git config options first, then
 	 * consult environment variables.
 	 */
-	if ((error = http_proxy_config(out, remote, url)) != GIT_ENOTFOUND ||
+	if ((error = git_remote__http_config(out, remote, url, "proxy")) != GIT_ENOTFOUND ||
 	    (error = http_proxy_env(out, remote, url)) != GIT_ENOTFOUND)
 		return error;
 

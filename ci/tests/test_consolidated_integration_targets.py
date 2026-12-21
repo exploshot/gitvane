@@ -30,7 +30,7 @@ MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 24
 AGENTS_INTEGRATION_MODULE_FILES = 19
 EXPECTED_AGENT_ROOT_FILES = 19
-EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 8
+EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 10
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
 population = importlib.util.module_from_spec(POPULATION_SPEC)
@@ -229,6 +229,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
             'worktrees::prune_replays_registration_only_removal_with_inaccessible_checkout',
             names,
         )
+        self.assertIn('transport_tls::per_remote_ca_locations_preserve_verification', names)
+        self.assertIn('transport_tls::invalid_ca_locations_are_explicit_errors', names)
         output = 'unrelated::test: test\n1 test, 0 benchmarks\n'
         with patch.dict(population.CONSOLIDATED_TESTS, {'git-engine': ('integration', 1)}):
             with self.assertRaisesRegex(ValueError, 'required tests absent'):

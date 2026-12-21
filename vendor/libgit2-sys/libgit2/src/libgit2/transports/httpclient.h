@@ -69,6 +69,8 @@ typedef struct {
 } git_http_response;
 
 typedef struct {
+	git_remote *remote;
+
 	/** Certificate check callback for the remote */
 	git_transport_certificate_check_cb server_certificate_check_cb;
 	void *server_certificate_check_payload;

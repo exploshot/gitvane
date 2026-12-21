@@ -1,4 +1,5 @@
 use crate::contract::auth::ApiToken;
+use futures_util::{Stream, StreamExt};
 use reqwest::{Client, ClientBuilder, StatusCode, header};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -7,7 +8,6 @@ use shared_types::guest_artifact::{
     GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture, valid_digest,
 };
 use std::collections::HashSet;
-use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -65,11 +65,11 @@ struct OciDescriptor {
     annotations: std::collections::HashMap<String, String>,
 }
 
-pub type GuestRegistryCredentialFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<(String, ApiToken)>> + Send + 'a>>;
+pub type GuestRegistryCredentialStream<'a> =
+    Pin<Box<dyn Stream<Item = Result<(String, ApiToken)>> + Send + 'a>>;
 
 pub trait GuestRegistryCredentials: Send + Sync {
-    fn credential(&self) -> GuestRegistryCredentialFuture<'_>;
+    fn credentials(&self) -> Result<GuestRegistryCredentialStream<'_>>;
 }
 
 pub struct GuestLayerFetcher {
@@ -138,30 +138,35 @@ impl GuestLayerFetcher {
     }
 
     async fn pull_token(&self) -> Result<String> {
-        let (login, token) =
-            self.credentials.as_ref().ok_or_else(package_access_required)?.credential().await?;
-        let secret = std::str::from_utf8(token.expose_bytes()).map_err(|_| malformed())?;
-        let token_response = self
-            .client
-            .get(TOKEN_ENDPOINT)
-            .basic_auth(login, Some(secret))
-            .send()
-            .await
-            .map_err(|_| registry_unreachable())?;
-        if matches!(token_response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
-            return Err(package_access_required());
+        let mut credentials =
+            self.credentials.as_ref().ok_or_else(package_access_required)?.credentials()?;
+        while let Some(credential) = credentials.next().await {
+            let (login, token) = credential?;
+            let secret = std::str::from_utf8(token.expose_bytes()).map_err(|_| malformed())?;
+            let token_response = self
+                .client
+                .get(TOKEN_ENDPOINT)
+                .basic_auth(login, Some(secret))
+                .send()
+                .await
+                .map_err(|_| registry_unreachable())?;
+            if matches!(token_response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                continue;
+            }
+            if token_response.status() != StatusCode::OK {
+                return Err(fetch_failed(GuestFetchFailure::TokenRefused {
+                    status: token_response.status().as_u16(),
+                }));
+            }
+            let token_bytes = read_response_bounded(token_response, MAX_TOKEN_BYTES).await?;
+            let token: TokenResponse =
+                serde_json::from_slice(&token_bytes).map_err(|_| malformed())?;
+            if token.token.is_empty() {
+                return Err(malformed());
+            }
+            return Ok(token.token);
         }
-        if token_response.status() != StatusCode::OK {
-            return Err(fetch_failed(GuestFetchFailure::TokenRefused {
-                status: token_response.status().as_u16(),
-            }));
-        }
-        let token_bytes = read_response_bounded(token_response, MAX_TOKEN_BYTES).await?;
-        let token: TokenResponse = serde_json::from_slice(&token_bytes).map_err(|_| malformed())?;
-        if token.token.is_empty() {
-            return Err(malformed());
-        }
-        Ok(token.token)
+        Err(package_access_required())
     }
 
     pub async fn fetch(
@@ -596,12 +601,7 @@ fn staging_write() -> Error {
 }
 
 fn require_package_access(status: StatusCode, token: &str) -> Result<()> {
-    if !token.is_empty()
-        && matches!(
-            status,
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
-        )
-    {
+    if !token.is_empty() && matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         return Err(package_access_required());
     }
     Ok(())

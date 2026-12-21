@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
+use futures_util::{StreamExt, stream};
 use providers::contract::auth::{ApiCredentialStore, OsApiCredentialStore};
 use providers::guest_layers::{
-    GuestLayerFetcher, GuestRegistryCredentialFuture, GuestRegistryCredentials,
-    package_access_required,
+    GuestLayerFetcher, GuestRegistryCredentialStream, GuestRegistryCredentials,
 };
 use providers::oauth::secret::OsOAuthCredentialStore;
-use providers::transport::SpendCaller;
+use providers::transport::{SpendCaller, origin::InstanceOrigin};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderDeployment, ProviderKind};
 
@@ -16,16 +16,19 @@ use crate::provider_commands::profile_scope;
 struct ConnectedGitHubCredential(Arc<store::SqlStore>);
 
 impl GuestRegistryCredentials for ConnectedGitHubCredential {
-    fn credential(&self) -> GuestRegistryCredentialFuture<'_> {
-        Box::pin(async move {
-            let profile = store::list_provider_profiles(&self.0)?
-                .profiles
-                .into_iter()
-                .find(|profile| {
-                    profile.account.kind == ProviderKind::GitHub
-                        && profile.account.deployment == ProviderDeployment::Cloud
-                })
-                .ok_or_else(package_access_required)?;
+    fn credentials(&self) -> Result<GuestRegistryCredentialStream<'_>> {
+        let github =
+            InstanceOrigin::parse(providers::oauth::config::api_origin(ProviderKind::GitHub))?;
+        let mut profiles = Vec::new();
+        for profile in store::list_provider_profiles(&self.0)?.profiles {
+            if profile.account.kind == ProviderKind::GitHub
+                && profile.account.deployment == ProviderDeployment::Cloud
+                && InstanceOrigin::parse(&profile.account.api_origin)? == github
+            {
+                profiles.push(profile);
+            }
+        }
+        Ok(Box::pin(stream::iter(profiles).then(move |profile| async move {
             let token = if profile.oauth.is_some() {
                 let sessions = crate::provider_accounts::session_dependencies(
                     Arc::clone(&self.0),
@@ -44,7 +47,7 @@ impl GuestRegistryCredentials for ConnectedGitHubCredential {
                 OsApiCredentialStore.load(&profile_scope(&profile)?)?
             };
             Ok((profile.account.login, token))
-        })
+        })))
     }
 }
 

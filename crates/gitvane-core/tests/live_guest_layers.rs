@@ -89,6 +89,39 @@ async fn assert_daemon_operation_keeps_runtime_responsive(operation: LiveOperati
 
 #[tokio::test(flavor = "current_thread")]
 async fn daemon_guest_layer_mutations_wait_off_the_runtime_worker() {
+    let root = tempfile::tempdir().expect("root");
+    let database = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let profile = serde_json::from_value(serde_json::json!({
+        "account": {
+            "connectionId": "github|https://ghe.corp:443/api/v3|1", "kind": "gitHub",
+            "deployment": "cloud", "accountId": "1", "login": "enterprise-user",
+            "apiOrigin": "https://ghe.corp/api/v3", "webOrigin": "https://ghe.corp"
+        },
+        "tokenKind": "personalAccess", "proxy": null, "trustedRootPem": null
+    }))
+    .expect("enterprise profile");
+    store::put_provider_profile(&database, &profile).expect("store enterprise profile");
+    let digest = format!("{:x}", Sha256::digest(b"fixture"));
+    let pin = GuestArtifactPin::new(
+        &format!("ghcr.io/exploshot/gitvane-agent-guest@sha256:{digest}"),
+        &digest,
+        1,
+    )
+    .expect("pin");
+    let staging =
+        GuestLayerCache::new(root.path()).expect("cache").staging(&digest).expect("staging");
+    assert!(matches!(
+        gitvane_core::guest_layers::fetcher(database)
+            .expect("fetcher")
+            .fetch(&pin, OPTIONAL_LAYER, &staging)
+            .await,
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(
+                shared_errors::GuestFetchFailure::GitHubPackageAccessRequired
+            ),
+            ..
+        })
+    ));
     assert_daemon_operation_keeps_runtime_responsive(LiveOperation::LayerRemove {
         name: Some(OPTIONAL_LAYER.to_owned()),
     })

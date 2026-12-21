@@ -357,13 +357,18 @@ async fn socks_proxy_schemes_are_accepted() {
     }
 }
 
-struct RegistryCredential(&'static str);
+struct RegistryCredential;
 
 impl providers::guest_layers::GuestRegistryCredentials for RegistryCredential {
-    fn credential(&self) -> providers::guest_layers::GuestRegistryCredentialFuture<'_> {
-        Box::pin(async move {
-            Ok(("fixture-user".to_owned(), providers::contract::auth::ApiToken::new(self.0)?))
-        })
+    fn credentials(
+        &self,
+    ) -> shared_errors::Result<providers::guest_layers::GuestRegistryCredentialStream<'_>> {
+        Ok(Box::pin(futures_util::stream::iter([
+            providers::contract::auth::ApiToken::new("refused-token")
+                .map(|token| ("fixture-user".to_owned(), token)),
+            providers::contract::auth::ApiToken::new("fixture-github-token")
+                .map(|token| ("fixture-user".to_owned(), token)),
+        ])))
     }
 }
 
@@ -380,11 +385,10 @@ async fn private_registry_fetch_requires_authenticated_github_account() {
     use std::io::Read;
     use std::sync::Arc;
 
-    const GITHUB_TOKEN: &str = "fixture-github-token";
     const PULL_TOKEN: &str = "fixture-pull-token";
     const AUTHORIZATION: &str = "authorization: Basic Zml4dHVyZS11c2VyOmZpeHR1cmUtZ2l0aHViLXRva2Vu";
     const MAX_REQUEST_BYTES: usize = 16 * 1024;
-    const REQUEST_COUNT: usize = 6;
+    const REQUEST_COUNT: usize = 7;
     let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
     let files = [
         ("layer.squashfs", "application/vnd.gitvane.agent-guest.layer-squashfs.v1"),
@@ -512,7 +516,7 @@ async fn private_registry_fetch_requires_authenticated_github_account() {
     let staging = cache.staging(&digest).expect("staging");
     let authenticated = GuestLayerFetcher::with_client_builder(builder())
         .expect("client")
-        .with_credentials(Arc::new(RegistryCredential(GITHUB_TOKEN)));
+        .with_credentials(Arc::new(RegistryCredential));
     assert_eq!(
         authenticated.fetch(&pin, "codex", &staging).await.expect("authenticated fetch"),
         TEST_BYTES.len() as u64

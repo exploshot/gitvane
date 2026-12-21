@@ -9,7 +9,6 @@ fn body() -> PillCardBody {
         description: None,
         badges: Vec::new(),
         sections: Vec::new(),
-        web_url: None,
     })
 }
 

@@ -53,7 +53,7 @@ fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
 }
 
 impl RepositoryView {
-    pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
+    pub fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
         if action.writes() && self.issues.write_busy() {
             let closing_menu = matches!(action, IssuesAction::OpenStatusMenu(index)
                 if self.issues.status_menu_open() && self.issues.selected_index() == Some(index));
@@ -98,9 +98,6 @@ impl RepositoryView {
             }
             IssuesAction::SetSource(_) | IssuesAction::SetScope(_) => {}
             IssuesAction::OpenIssue(index) | IssuesAction::SelectIssue(index) => {
-                if matches!(action, IssuesAction::OpenIssue(_)) {
-                    self.issues.expand_detail();
-                }
                 self.issue_card.dismiss();
                 if let Some(target) = self.issues.target(index)
                     && self.issues.tracker_connection(&target.connection_id).is_some_and(
@@ -111,6 +108,9 @@ impl RepositoryView {
                 }
                 if let Some((generation, target)) = self.issues.select(index) {
                     self.load_issue_description(generation, target, cx);
+                }
+                if matches!(action, IssuesAction::OpenIssue(_)) {
+                    self.issues.expand_detail();
                 }
                 self.load_provider_issue_detail(index, cx);
             }
@@ -512,14 +512,14 @@ impl RepositoryView {
         self.dismiss_issue_cards();
         self.show_subview(RepositorySubview::Issues, cx);
         self.issues.request(key);
-        self.issues.expand_detail();
+        self.issues.deselect();
         self.settle_requested_issue(cx);
     }
 
     fn settle_requested_issue(&mut self, cx: &mut Context<Self>) {
         match self.issues.settle_request() {
             Some(RequestOutcome::Select(index)) => {
-                self.issues_action(IssuesAction::SelectIssue(index), cx)
+                self.issues_action(IssuesAction::OpenIssue(index), cx)
             }
             Some(RequestOutcome::Missing(key)) => self.warn(copy::ISSUE_NOT_IN_LIST, Some(key), cx),
             Some(RequestOutcome::Paging) => {
@@ -723,7 +723,7 @@ impl RepositoryView {
         });
         let names = local_branch_names(branches);
         let indexed_view = |index: usize| {
-            let issue = self.issues.detail_issue(visible.get(index)?);
+            let issue = *visible.get(index)?;
             Some((index, self.issues.view_for(issue, &names), issue))
         };
         let rows = match &body {
@@ -775,7 +775,11 @@ impl RepositoryView {
                 chosen_transition: self.issues.transition_choice(),
                 menu_open: self.issues.detail_menu_open(),
                 expanded: self.issues.detail_expanded(),
-                rich: Some(self.triage_detail(issue, cx)),
+                rich: if self.issues.detail_expanded() {
+                    Some(self.triage_detail(self.issues.detail_issue(issue), cx))
+                } else {
+                    view.jira.then(|| self.triage_detail(issue, cx))
+                },
                 jira,
             }),
         };

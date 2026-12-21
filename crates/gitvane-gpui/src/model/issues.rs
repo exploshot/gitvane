@@ -1377,7 +1377,7 @@ impl IssuesModel {
     }
 
     pub fn expand_detail(&mut self) {
-        self.detail_expanded = true;
+        self.detail_expanded = self.selected.is_some();
     }
 
     pub fn detail_menu_open(&self) -> bool {

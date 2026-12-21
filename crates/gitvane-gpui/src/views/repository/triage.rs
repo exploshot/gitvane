@@ -19,9 +19,7 @@ use crate::model::{
     times::{epoch_seconds, relative_short},
     triage::{Inbox, field, reviewed},
 };
-use crate::molecules::{
-    DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row, plain_comment_body,
-};
+use crate::molecules::{DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row};
 use crate::{copy, theme};
 use gitvane_core::issue_intake::TriageAction;
 use gitvane_core::repository_pull_requests::TriageLinks;
@@ -1026,13 +1024,25 @@ impl RepositoryView {
                         }),
                     ),
             );
+        let images = self
+            .issues
+            .provider_repository()
+            .filter(|repository| repository.connection_id == issue.connection_id)
+            .map_or_else(crate::description_images::DescriptionImages::default, |repository| {
+                crate::description_images::DescriptionImages::new(
+                    &repository.connection_id,
+                    &repository.remote_id,
+                    &repository.full_path,
+                    None,
+                )
+            });
         let details = issue.details.as_ref();
         if let Some(description) =
             details.and_then(|d| d.description.as_ref()).or(issue.description_excerpt.as_ref())
         {
             pane = pane.child(self.triage_section(
                 copy::TRIAGE_DESCRIPTION,
-                plain_comment_body("triage-description".into(), description),
+                div().child(images.clone().wrap("triage-description", description.clone())),
                 cx,
             ));
         }
@@ -1125,10 +1135,11 @@ impl RepositoryView {
                                         absolute_label(comment.created_at_millis).map(muted_text),
                                     ),
                             )
-                            .child(plain_comment_body(
-                                format!("triage-comment-{i}").into(),
-                                &comment.body,
-                            ))
+                            .child(
+                                images
+                                    .clone()
+                                    .wrap(format!("triage-comment-{i}"), comment.body.clone()),
+                            )
                     }));
                 pane = pane.child(self.triage_section(copy::TRIAGE_COMMENTS, thread, cx));
             }

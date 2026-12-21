@@ -54,7 +54,6 @@ pub struct CardView {
     pub description: Option<String>,
     pub badges: Vec<(&'static str, BadgeTone)>,
     pub sections: Vec<(&'static str, Vec<CardValue>)>,
-    pub web_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -144,13 +143,22 @@ impl CardView {
                 (copy::ISSUE_LINKED_PULL_REQUESTS, plain(pull_requests)),
                 (copy::ISSUE_COMMENTS, plain(comments)),
             ],
-            web_url: None,
         }
     }
 
     pub fn of(reference: &ProviderReference, key: &str) -> Option<Self> {
-        let card = match reference {
-            ProviderReference::Link(url) => Self::link(key, url),
+        let url = match reference {
+            ProviderReference::Link(url) => url,
+            ProviderReference::Preview(outcome) => match &**outcome {
+                ProviderReferenceOutcome::Issue { issue } => &issue.web_url,
+                ProviderReferenceOutcome::PullRequest { request, .. } => &request.web_url,
+            },
+        };
+        if !is_browsable(url) {
+            return None;
+        }
+        Some(match reference {
+            ProviderReference::Link(_) => Self::link(key),
             ProviderReference::Preview(outcome) => match &**outcome {
                 ProviderReferenceOutcome::Issue { issue } => Self::issue(key, issue),
                 ProviderReferenceOutcome::PullRequest {
@@ -185,21 +193,18 @@ impl CardView {
                             ),
                         ]
                         .into(),
-                        web_url: Some(request.web_url.clone()),
                     }
                 }
             },
-        };
-        card.web_url.as_deref().is_some_and(is_browsable).then_some(card)
+        })
     }
 
-    fn link(key: &str, url: &str) -> Self {
+    fn link(key: &str) -> Self {
         Self {
             heading: key.to_owned(),
             description: None,
             badges: Vec::new(),
             sections: Vec::new(),
-            web_url: Some(url.to_owned()),
         }
     }
 
@@ -227,7 +232,6 @@ impl CardView {
                 (copy::ISSUE_LINKED_ISSUES, plain(linked)),
             ]
             .into(),
-            web_url: Some(issue.web_url.clone()),
         }
     }
 }

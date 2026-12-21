@@ -1,150 +1,115 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use gitvane_gpui::element_ids::{
-    ISSUE_CARD_OPEN_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_OVERFLOW_ID, ISSUE_DETAIL_SELECTOR,
-};
-use gitvane_gpui::model::{CardView, IssuesAction, IssuesModel};
-use gitvane_gpui::molecules::issue_hovercard;
-use gitvane_gpui::organisms::{IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel};
-use gpui::prelude::*;
-use gpui::{AppContext, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div};
+use gpui::{AppContext, Context, TestAppContext};
+use shared_types::recent_repositories::RecentRepositoryProfile;
+use shared_types::{IssueDetails, TrackerConnection, TrackerIssuePreview, TrackerSource};
+use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
-use crate::{click_support, issue_intake, support};
+use gitvane_core::issue_intake::{IssueCursor, IssueListing};
+use gitvane_gpui::jobs::BackgroundJobs;
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::{CommitDrafts, IssuesAction, RepositorySubview};
+use gitvane_gpui::molecules::IssueClick;
+use gitvane_gpui::runtime::RepositoryRuntime;
+use gitvane_gpui::views::{RepositoryHeader, RepositoryView};
 
-struct Host {
-    model: IssuesModel,
-    scroll: ScrollHandle,
-}
+const ISSUE: &str = "NGG-4283";
+const MISSING: &str = "NGG-999999";
 
-impl Render for Host {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let entity = cx.entity();
-        let handler: IssuesHandler = Rc::new(move |action, cx| {
-            entity.update(cx, |host, cx| {
-                match action {
-                    IssuesAction::OpenIssue(index) => {
-                        let _ = host.model.select(index);
-                        host.model.expand_detail();
-                    }
-                    IssuesAction::SetDetailMenu(open) => host.model.set_detail_menu(open),
-                    _ => {}
-                }
-                cx.notify();
-            });
-        });
-        let visible = self.model.visible();
-        let issue = visible[0];
-        let view = self.model.view_for(issue, &[]);
-        if self.model.selected().is_none() {
-            let on_open = Rc::clone(&handler);
-            return div().child(issue_hovercard(
-                &CardView::tracker(&view, issue),
-                None,
-                Box::new(move |_, _, cx| on_open(IssuesAction::OpenIssue(0), cx)),
-            ));
-        }
-        let body = self.model.body();
-        issues_panel(
-            IssuesPanel {
-                body: &body,
-                previews: &visible,
-                now: 0,
-                states: self.model.offered_states(),
-                state: self.model.state(),
-                sort: self.model.sort(),
-                cached: false,
-                hide_reviewed: false,
-                status_menu: false,
-                review: None,
-                scope: self.model.filter(),
-                input: div(),
-                list: div().id("test-issues"),
-                scroll: &self.scroll,
-                show_source: false,
-                card: None,
-                detail: Some(IssueDetail {
-                    index: 0,
-                    view: &view,
-                    issue,
-                    transitions: &[],
-                    chosen_transition: 0,
-                    menu_open: self.model.detail_menu_open(),
-                    expanded: self.model.detail_expanded(),
-                    rich: None,
-                    jira: JiraInputs {
-                        comment: div(),
-                        pull_request_url: div(),
-                        pull_request_title: div(),
-                        busy: false,
-                        can_comment: false,
-                        can_link: false,
-                    },
-                }),
-            },
-            &handler,
-            &Rc::new(|_, _, _, _| {}),
-            &Rc::new(|_, _, _| {}),
+fn with_repository(run: impl FnOnce(&mut RepositoryView, &mut Context<RepositoryView>)) {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let runtime = Runtime::new().expect("runtime");
+    let _runtime_guard = runtime.enter();
+    let database = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let session = Arc::new(
+        DashboardSession::open(
+            database,
+            RecentRepositoryProfile::Development,
+            Arc::new(UnsupportedRemoteReopener),
         )
-    }
-}
-
-fn mount(cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
+        .expect("session"),
+    );
+    let backend = RepositoryRuntime::new(runtime.handle().clone(), session);
+    let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
-    let (_, window) = cx.add_window_view(|_, _| Host {
-        model: issue_intake::loaded(true),
-        scroll: ScrollHandle::new(),
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let repository = cx.new(|cx| {
+        let mut view = RepositoryView::new(
+            backend,
+            root.path().to_path_buf(),
+            RepositoryHeader { label: ISSUE.into(), location: None, recents: Vec::new() },
+            messages,
+            jobs,
+            Rc::new(RefCell::new(CommitDrafts::default())),
+            cx,
+        );
+        view.show_subview(RepositorySubview::Issues, cx);
+        let generation = view.issues.begin_refresh();
+        let issue: TrackerIssuePreview = serde_json::from_value(serde_json::json!({
+            "connectionId": "yt", "issueId": ISSUE, "summary": "Open issue",
+            "project": {"key": "NGG", "name": "NGG"}, "stateCategory": "open",
+            "assignees": [], "labels": [], "linkedIssues": []
+        }))
+        .expect("issue fixture");
+        assert!(view.issues.apply(
+            generation,
+            IssueListing {
+                issues: vec![issue],
+                connections: vec![TrackerConnection {
+                    connection_id: "yt".into(),
+                    base_url: "https://tracker.example.com/".into(),
+                    label: "Tracker".into(),
+                    source: TrackerSource::YouTrack,
+                }],
+                linked: true,
+                failures: Vec::new(),
+                stale: false,
+                cursor: IssueCursor::new(),
+            },
+            false
+        ));
+        assert_eq!(view.issues.visible().len(), 1);
+        view
     });
-    support::redraw(window);
-    window
+    repository.update(&mut cx, run);
 }
 
 #[test]
-fn hovercard_open_shows_issue_details_without_opening_a_browser() {
-    let mut cx = TestAppContext::single();
-    let window = mount(&mut cx);
-    assert!(support::bounds(window, ISSUE_DETAIL_SELECTOR.to_owned()).is_none());
-    click_support::click(window, ISSUE_CARD_OPEN_ID.to_owned());
-    support::redraw(window);
-    assert!(support::bounds(window, ISSUE_DETAIL_SELECTOR.to_owned()).is_some());
-    assert_eq!(window.opened_url(), None);
-}
-
-#[test]
-fn browser_action_is_only_visible_inside_the_detail_overflow_menu() {
-    let mut cx = TestAppContext::single();
-    let window = mount(&mut cx);
-    click_support::click(window, ISSUE_CARD_OPEN_ID.to_owned());
-    support::redraw(window);
-    assert!(support::bounds(window, ISSUE_DETAIL_SELECTOR.to_owned()).is_some());
-    assert!(support::bounds(window, ISSUE_DETAIL_OPEN_ID.to_owned()).is_none());
-    click_support::click(window, ISSUE_DETAIL_OVERFLOW_ID.to_owned());
-    support::redraw(window);
-    assert!(support::bounds(window, ISSUE_DETAIL_OPEN_ID.to_owned()).is_some());
-    assert_eq!(window.opened_url(), None);
-}
-
-#[test]
-fn tracker_detail_keeps_the_full_body_and_comment_thread() {
-    use shared_types::{IssueComment, IssueDetails};
-
-    let mut model = issue_intake::loaded(true);
-    let (generation, _) = model.select(0).expect("tracker detail read");
-    let mut detail = model.visible()[0].clone();
-    let details = IssueDetails {
-        jira: None,
-        description: Some("Full body beyond the list excerpt".to_owned()),
-        comments: Some(vec![IssueComment {
-            body: "A reply with **Markdown**".to_owned(),
-            author: Some("ada".to_owned()),
-            created_at_millis: 42,
-        }]),
-        linked_issues: None,
-        linked_pull_requests: None,
-        partial: false,
-    };
-    detail.details = Some(details.clone());
-    assert!(model.settle_description(generation, Some(Box::new(detail))));
-    let visible = model.visible();
-    assert!(!visible.is_empty());
-    assert_eq!(model.detail_issue(visible[0]).details.as_ref(), Some(&details));
+fn production_issue_navigation_preserves_details_and_separates_browser_from_preview_and_open() {
+    with_repository(|view, cx| {
+        let (generation, _) = view.issues.select(0).expect("description read");
+        let mut detail = view.issues.visible()[0].clone();
+        let details: IssueDetails = serde_json::from_value(serde_json::json!({
+            "description": "Full body beyond the list excerpt",
+            "comments": [{"body": "A reply with **Markdown**", "author": "ada", "createdAtMillis": 42}]
+        })).expect("issue details");
+        detail.details = Some(details.clone());
+        assert!(view.issues.settle_description(generation, Some(Box::new(detail))));
+        view.issues_action(IssuesAction::SelectIssue(0), cx);
+        assert!(!view.issues.detail_expanded());
+        view.issues_action(IssuesAction::OpenIssue(0), cx);
+        assert!(view.issues.detail_expanded());
+        assert!(!view.issues.write_busy());
+        let visible = view.issues.visible();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(view.issues.detail_issue(visible[0]).details.as_ref(), Some(&details));
+        view.open_issue(MISSING, IssueClick::Navigate, Default::default(), cx);
+        assert!(view.issues.selected().is_none());
+        assert!(!view.issues.detail_expanded());
+        assert!(view.issues.clear_request().is_none());
+        view.issues_action(IssuesAction::SelectIssue(0), cx);
+        assert!(view.issues.selected().is_some());
+        assert!(!view.issues.detail_expanded());
+        view.open_issue(ISSUE, IssueClick::Navigate, Default::default(), cx);
+        assert!(view.issues.detail_expanded());
+        assert_eq!(view.issues.selected().expect("selected").issue_id, ISSUE);
+        assert!(!view.issues.write_busy());
+        view.issues_action(IssuesAction::SetDetailMenu(true), cx);
+        assert!(view.issues.detail_menu_open());
+        view.issues_action(IssuesAction::OpenInBrowser(0), cx);
+        assert!(view.issues.write_busy());
+        assert!(!view.issues.detail_menu_open());
+    });
 }

@@ -20,7 +20,7 @@ enum IssueCardOrigin {
 }
 
 impl RepositoryView {
-    pub(super) fn open_issue(
+    pub fn open_issue(
         &mut self,
         key: &str,
         click: IssueClick,

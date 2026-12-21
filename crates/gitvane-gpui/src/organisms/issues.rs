@@ -329,8 +329,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
             None => card_sections(&card),
         })
         .children(
-            (view.jira && !expanded)
-                .then(|| jira_section(index, transitions, chosen_transition, jira, on_action)),
+            view.jira.then(|| jira_section(index, transitions, chosen_transition, jira, on_action)),
         )
 }
 

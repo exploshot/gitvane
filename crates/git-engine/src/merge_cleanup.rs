@@ -95,6 +95,8 @@ const UNPUSHED_WORK: [&str; 6] =
     ["rev-list", "-n1", "--exclude=refs/tags/*", "--all", "--not", "--remotes"];
 const SUBMODULE_STATUS: [&str; 4] = ["status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
+const TRUST_CTIME: &str = "core.trustctime=true";
+const IGNORE_CTIME: &str = "core.trustctime=false";
 const CONFIG: &str = "-c";
 const HOOK_NAME: &str = "reference-transaction";
 const HOOKS_DIRECTORY: &str = "hooks";
@@ -935,7 +937,19 @@ pub(crate) fn linked_worktree_has_changes(
     untracked: &'static str,
     submodules: SubmoduleStatus,
 ) -> Result<bool, Error> {
+    worktree_status_has_changes(linked, environment, untracked, submodules, TRUST_CTIME)
+}
+
+fn worktree_status_has_changes(
+    linked: &Repository,
+    environment: GitEnvironmentPolicy,
+    untracked: &'static str,
+    submodules: SubmoduleStatus,
+    ctime_config: &'static str,
+) -> Result<bool, Error> {
     let output = command(linked, environment)?
+        .arg(CONFIG)
+        .arg(ctime_config)
         .arg(CONFIG)
         .arg(STATUS_CONFIG)
         .arg(STATUS)
@@ -3616,6 +3630,15 @@ fn cleanup_branch_inner(
                 )?;
             }
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
+            if worktree_status_has_changes(
+                &linked,
+                environment,
+                UNTRACKED_ALL,
+                SubmoduleStatus::Ignore,
+                IGNORE_CTIME,
+            )? {
+                return Err(Error::WorktreeRemoveDirty { worktree_path: path.to_owned() });
+            }
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

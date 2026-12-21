@@ -566,7 +566,9 @@ impl GraphPageSession {
         if log_exclusions {
             validate_log_hidden_refs(seed_filter)?;
         }
-        let log_order = if log_exclusions {
+        let log_order = if log_exclusions && snapshot.tips().is_empty() {
+            Some(Vec::new())
+        } else if log_exclusions {
             Some(log_commit_order(
                 &repo,
                 positive_refs,
@@ -3267,6 +3269,7 @@ impl GraphPageStore {
         let mut phase_rows = Vec::new();
         let mut dated_records = Vec::new();
         let oids = match &plan {
+            _ if snapshot.tips().is_empty() && walk.starts.is_empty() => Vec::new(),
             PagePlan::Dated(dated) => {
                 let seen = dated_seen(dated)?;
                 let max_window =

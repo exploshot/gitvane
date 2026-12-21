@@ -25,6 +25,7 @@ pub mod git;
 pub mod graph;
 pub mod grep;
 pub mod history;
+pub mod init;
 pub mod insights;
 pub mod integrate;
 pub mod issue;
@@ -215,9 +216,15 @@ const CHECKS_ABOUT: &str = "Configure repository local checks";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const MULTIPLAN_ABOUT: &str = "Manage multiplan questions, decisions and PR approvals";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";
+const INIT_ABOUT: &str = "Create a local repository";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = INIT_ABOUT)]
+    Init {
+        #[command(flatten)]
+        args: init::InitArgs,
+    },
     #[command(about = LAYER_ABOUT)]
     Layer {
         #[command(subcommand)]
@@ -845,6 +852,7 @@ where
             return Box::pin(remote_worker::run(command, global)).await;
         }
         Command::Clone { command } => return Box::pin(clone::run(command, global)).await,
+        Command::Init { args } => return init::run(args, global).await,
         Command::Forge { command } => return Box::pin(forge::run(command)).await,
         Command::Repo { command } if repo::global(&command) => {
             return Box::pin(repo::run_global(command, global)).await;
@@ -1184,6 +1192,7 @@ async fn dispatch(
         Command::Remote { command } => Box::pin(remote::run(command, target)).await,
         Command::RemoteHost { command } => Box::pin(remote_host::run(command)).await,
         Command::Clone { command } => Box::pin(clone::run(command, global)).await,
+        Command::Init { args } => init::run(args, global).await,
         Command::Forge { command } => Box::pin(forge::run(command)).await,
         Command::Branch { command } => Box::pin(branch::run(command, target)).await,
         Command::Checkout { args } => Box::pin(checkout::run(target, args)).await,

@@ -1,0 +1,35 @@
+query RepositoryIssues($owner: String!, $name: String!, $states: [IssueState!]!,
+    $first: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    issues(first: $first, after: $after, states: $states,
+        orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes {
+        number
+        title
+        state
+        url
+        updatedAt
+        body
+        author { __typename login }
+        assignedActors(first: 100) {
+          nodes {
+            __typename
+            ... on Bot { login }
+            ... on Mannequin { login }
+            ... on Organization { login }
+            ... on User { login }
+          }
+          pageInfo { hasNextPage }
+        }
+        labels(first: 100) {
+          nodes { name }
+          pageInfo { hasNextPage }
+        }
+        comments { totalCount }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+  rateLimit { cost }
+}

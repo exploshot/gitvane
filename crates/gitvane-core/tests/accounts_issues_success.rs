@@ -62,6 +62,7 @@ const JIRA_TEST_EMAIL: &str = "fixture@example.com";
 const JIRA_CACHE_WAIT: Duration = Duration::from_millis(500);
 const JIRA_TIMEOUT_MARGIN: Duration = Duration::from_millis(500);
 const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
+const GRAPHQL_PATH: &str = "/api/graphql";
 const CERTIFICATE_SERIAL_START: u32 = 1538;
 const DISPATCH_DETAIL_COMMENT_COUNT: usize = 2;
 const DISPATCH_DETAIL_REQUEST_COUNT: usize = 4;
@@ -108,6 +109,24 @@ fn certificate() -> (SslAcceptor, Vec<u8>) {
     acceptor.set_private_key(&key).unwrap();
     acceptor.check_private_key().unwrap();
     (acceptor.build(), certificate.to_pem().unwrap())
+}
+
+fn recorded_path(path: String, request: &str, stream: &mut impl Read) -> String {
+    if path != GRAPHQL_PATH {
+        return path;
+    }
+    let length = request
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .map(|(_, value)| value.trim().parse::<usize>().unwrap())
+        .unwrap();
+    assert!(length <= MAX_REQUEST_HEADER_BYTES);
+    let mut body = vec![0_u8; length];
+    stream.read_exact(&mut body).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let state = body["variables"]["states"][0].as_str().unwrap().to_ascii_lowercase();
+    format!("{path}?state={state}")
 }
 
 struct TlsFixture {
@@ -177,6 +196,7 @@ impl TlsFixture {
                             .nth(1)
                             .unwrap()
                             .to_owned();
+                        let path = recorded_path(path, &request, &mut stream);
                         let (status, content_type, body) = reply(&path, &server_origin);
                         observed.lock().unwrap().push((path.clone(), token.to_owned()));
                         let response = format!(
@@ -269,18 +289,27 @@ fn provider_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
             "user": {"login": "author"}, "comments": 1,
             "html_url": format!("{origin}/team/repo/issues/7")
         })
-    } else if path.starts_with("/api/v3/repos/team/repo/issues?") && path.contains("state=closed") {
-        serde_json::json!([{
-            "number": 6, "state": "closed", "title": "Closed issue",
-            "user": {"login": "author"},
-            "html_url": format!("{origin}/team/repo/issues/6")
-        }])
-    } else if path.starts_with("/api/v3/repos/team/repo/issues?") {
-        serde_json::json!([{
-            "number": 7, "state": "open", "title": "Local issue",
-            "user": {"login": "author"},
-            "html_url": format!("{origin}/team/repo/issues/7")
-        }])
+    } else if path.starts_with(GRAPHQL_PATH) {
+        let (number, state, title) = if path.ends_with("state=closed") {
+            (6, "CLOSED", "Closed issue")
+        } else {
+            (7, "OPEN", "Local issue")
+        };
+        serde_json::json!({"data": {
+            "repository": {"databaseId": 42, "issues": {
+                "nodes": [{
+                    "number": number, "state": state, "title": title, "body": "",
+                    "url": format!("{origin}/team/repo/issues/{number}"),
+                    "updatedAt": "2026-10-07T09:30:00Z",
+                    "author": {"__typename": "User", "login": "author"},
+                    "assignedActors": {"nodes": [], "pageInfo": {"hasNextPage": false}},
+                    "labels": {"nodes": [], "pageInfo": {"hasNextPage": false}},
+                    "comments": {"totalCount": 0}
+                }],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+            }},
+            "rateLimit": {"cost": 1}
+        }})
     } else if path.starts_with("/api/v3/repos/team/repo") {
         serde_json::json!({
             "id": 42, "full_name": "team/repo", "fork": false,
@@ -407,8 +436,8 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
     assert!(restored.accounts().await.unwrap().accounts.is_empty());
     assert!(credentials.0.lock().unwrap().is_empty());
     let paths = fixture.finish();
-    assert!(paths.iter().any(|path| path.contains("/issues?")));
-    assert!(paths.iter().any(|path| path.contains("state=closed")));
+    assert!(paths.iter().any(|path| path == "/api/graphql?state=open"));
+    assert!(paths.iter().any(|path| path == "/api/graphql?state=closed"));
     assert!(paths.iter().any(|path| path.contains("/issues/7")));
     assert!(paths.iter().any(|path| path.contains("/issues/9")));
 }

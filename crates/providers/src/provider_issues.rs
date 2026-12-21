@@ -202,7 +202,15 @@ pub fn github_issue(
         Some(_) => return Err(wire::rejected(GITHUB_PULL_REQUEST_MARKER)),
         None => {}
     }
-    issue(value, instance, locator, "number", "user", "login", "html_url").map(Some)
+    github_issue_row(value, instance, locator).map(Some)
+}
+
+pub(crate) fn github_issue_row(
+    value: &Value,
+    instance: &ProviderInstance,
+    locator: &RepositoryLocator,
+) -> Result<ProviderIssue> {
+    issue(value, instance, locator, "number", "user", "login", "html_url")
 }
 
 pub fn gitlab_issue(

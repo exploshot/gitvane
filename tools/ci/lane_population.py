@@ -283,7 +283,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '97db40725f47f1b968ec09dbfeeacdc4382c8982f16350c14b62b4424af870c2',
     'gitvane-core/remote_session_workers': '2be8d158ec06769b8ff7666a34a41fc47ed1417fb745c77571c0f614c5a51974',
     'agent-mcp': '92f2e61c16ff93311be0f28471807895cc0a72fe5287d477af9be1525b811917',
-    'git-engine': '2fb4a84db70c3b251c771fa4a1c28c4d5d8364d802a337cbe3fb44ca77ddef8c',
+    'git-engine': '2ec89e043ffe5b3cd89663d2dc040048bd4c8d62fc853fcf64015c3667388f38',
     'agents': '4ff42b6506248f5bbfbea863f9c8c77d0aadf0fee04fbf755f43b17bedf9de5f',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_integrations': 'd7e35922b4edd0bcce70f88a56cdd859eae2d6499ea99e2326c661b49c71080d',
@@ -307,7 +307,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-errors': '21e9c049f4d14ba90a95cc3e1b908d0ac9ba95889453c889ba7a9c5070318e2b',
     'shared-types': 'fa6e14b59c8fcb3f2c07526e7ba63da91595b8a7012d48f36d29ee359fef3361',
     'gitvane-cli': '2eca9e932bd90e809d5b47325fdb664d3dc3c253db42066790c340231edf51dc',
-    'gitvane-gpui': 'b6368c033047cc9b74d90f14b96bf07f5fe8216e02edb8487d8e306b6a021fc6',
+    'gitvane-gpui': '2df8129ccf5f505869e956fc3055e1a210c21c18ee3db0fc3392324a98ba84d5',
     'workspace-runtime': 'a7e3f722cd2e22b6081bccffcc0e309b2b5771364c5dd9517af334c1440d7928',
     'workspace-runtime+lease-test-support': '23dce56ebbcc8eed9fcf277ba8293d24972fb7ed91c91100dc305ce7772a1536',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
@@ -321,7 +321,7 @@ AARCH64_LINUX_NAME_DIGESTS = {
     'agents': '01b84cc7b1c7b4538a8bcf07f0183deecb085946230e7b46acbd50fa135a2167',
 }
 MACOS_NAME_DIGESTS = {
-    'git-engine': 'eee788d31e1d88a193f56eeb7b8fbc17ae25fa67fdd57b4e4f585c751f28985d',
+    'git-engine': 'b2dbb25d3f64f8f07844c71ac85026daed5c773ca4c0f65b0543a46778381f16',
     'agents': 'de18f163563441d71372162abecaa08307d0e69670fb19ff0754b7b6eea239f2',
     'shared-types': '6c57cd5cba4c31beb36e1e61a7dfedb225022ee2e53c57aa897b3a0eb9a258de',
     'gitvane-cli': 'f7b624479f2e5333604f5df56028c33ac1c051bd40ea16b224a2d13c3c178fba',

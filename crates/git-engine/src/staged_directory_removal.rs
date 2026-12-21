@@ -210,30 +210,44 @@ impl SnapshotEntry {
             return Ok(());
         }
         let recorded = self.metadata.ok_or(io::ErrorKind::InvalidData)?;
-        let mut current = self.clone();
-        match current.record(root) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error),
-        }
-        let metadata = current.metadata.ok_or(io::ErrorKind::InvalidData)?;
+        validate_snapshot_relative(&self.relative)?;
+        let observe = |root: &Path| -> io::Result<Option<Stat>> {
+            let directory = match open(
+                root,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            ) {
+                Ok(directory) => directory,
+                Err(Errno::NOENT) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            };
+            let Some(parent) = snapshot_parent_if_present(&directory, &self.relative)? else {
+                return Ok(None);
+            };
+            let name = self.relative.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+            match statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(metadata) => Ok(Some(metadata)),
+                Err(Errno::NOENT) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        };
+        let Some(current) = observe(root)? else {
+            return Ok(());
+        };
+        validate_snapshot_kind(self.kind, FileType::from_raw_mode(current.st_mode))?;
+        let metadata = SnapshotMetadata::try_from(&current)?;
         if metadata == recorded
             || (metadata.device, metadata.inode) != (recorded.device, recorded.inode)
         {
             return Ok(());
         }
-        let mut saved = self.clone();
-        match saved.record(retained) {
-            Ok(()) => {
-                let saved = saved.metadata.ok_or(io::ErrorKind::InvalidData)?;
-                if metadata == saved {
-                    self.metadata = Some(metadata);
-                }
-                Ok(())
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
+        if let Some(saved) = observe(retained)?
+            && FileType::from_raw_mode(saved.st_mode) == FileType::RegularFile
+            && metadata == SnapshotMetadata::try_from(&saved)?
+        {
+            self.metadata = Some(metadata);
         }
+        Ok(())
     }
 
     pub fn record(&mut self, root: &Path) -> io::Result<()> {

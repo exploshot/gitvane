@@ -3457,7 +3457,7 @@ fn merge_cleanup_forged_absent_branch_cannot_discard_registered_backup() {
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
-    for phase in ["data-removed", "gitlink-removed", "directory-removed"] {
+    for phase in ["data-removed", "parent-removed", "gitlink-removed", "directory-removed"] {
         let fixture = linked_replay_fixture();
         let population = fixture.repo.worktrees().expect("registrations").len();
         assert_eq!(population, 1);
@@ -3474,6 +3474,22 @@ fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
             .delete()
             .expect("delete branch");
         let backup = fixture.backup_staging.join("recovery");
+        if phase == "parent-removed" {
+            std::fs::create_dir(backup.join("nested")).expect("backup parent");
+            std::fs::write(backup.join("nested/file"), b"nested").expect("backup child");
+            let mut journal: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+                    .expect("JSON");
+            let mut entries: Vec<SnapshotEntry> =
+                serde_json::from_value(journal["backup"]["snapshot"].clone()).expect("snapshot");
+            entries.push(SnapshotEntry::new("nested".into(), SnapshotKind::Directory));
+            entries.push(SnapshotEntry::new("nested/file".into(), SnapshotKind::File));
+            record_entries(&backup, &mut entries);
+            journal["backup"]["snapshot"] = serde_json::to_value(entries).expect("snapshot");
+            std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("JSON"))
+                .expect("journal");
+            std::fs::remove_dir_all(backup.join("nested")).expect("backup parent already removed");
+        }
         std::fs::remove_file(backup.join("tracked")).expect("backup data already removed");
         if phase != "data-removed" {
             std::fs::remove_file(backup.join(".git")).expect("gitlink removed last");
@@ -3496,6 +3512,64 @@ fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
         assert!(!fixture.staging.exists());
         assert!(!fixture.record.exists());
         assert!(!fixture.pointer.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_changed_backup_with_missing_or_changed_retained_file_has_typed_cause() {
+    for state in ["missing-parent", "missing-file", "directory", "symlink"] {
+        let fixture = linked_replay_fixture_with_interruption(true);
+        let backup = fixture.backup_staging.join("recovery");
+        std::fs::rename(&fixture.recovery, &fixture.checkout).expect("restore checkout");
+        std::fs::remove_dir(fixture.quarantine.as_ref().expect("quarantine"))
+            .expect("remove empty quarantine");
+        std::fs::create_dir(backup.join("nested")).expect("backup parent");
+        let changed = backup.join("nested/file");
+        std::fs::write(&changed, b"original").expect("backup file");
+        let mut journal: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+                .expect("JSON");
+        let mut entries: Vec<SnapshotEntry> =
+            serde_json::from_value(journal["backup"]["snapshot"].clone()).expect("snapshot");
+        entries.push(SnapshotEntry::new("nested".into(), SnapshotKind::Directory));
+        entries.push(SnapshotEntry::new("nested/file".into(), SnapshotKind::File));
+        record_entries(&backup, &mut entries);
+        journal["backup"]["snapshot"] = serde_json::to_value(entries).expect("snapshot");
+        journal["quarantine"] = serde_json::Value::Null;
+        std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("JSON"))
+            .expect("journal");
+        std::fs::write(&changed, b"changed backup data").expect("change recorded metadata");
+        if state != "missing-parent" {
+            std::fs::create_dir(fixture.checkout.join("nested")).expect("retained parent");
+        }
+        let retained = fixture.checkout.join("nested/file");
+        if state == "directory" {
+            std::fs::create_dir(&retained).expect("retained directory");
+        } else if state == "symlink" {
+            std::os::unix::fs::symlink("../tracked", &retained).expect("retained symlink");
+        }
+        let error = git_engine::remove_worktree(
+            fixture.repo.workdir().expect("workdir").to_str().expect("path"),
+            fixture.checkout.to_str().expect("checkout path"),
+            0,
+        )
+        .expect_err("changed backup blocks replay");
+        let mut cause = Some(&error as &(dyn std::error::Error + 'static));
+        let mut typed = false;
+        while let Some(error) = cause {
+            if matches!(error.downcast_ref::<shared_errors::Error>(),
+                Some(shared_errors::Error::MergeCleanupEntryChanged { path })
+                    if path == std::path::Path::new("nested/file"))
+            {
+                typed = true;
+            }
+            cause = error.source();
+        }
+        assert!(typed, "{state}: {error}");
+        assert_eq!(std::fs::read(changed).expect("retained backup"), b"changed backup data");
+        assert!(fixture.record.is_file());
+        assert!(fixture.pointer.is_file());
     }
 }
 
@@ -4195,7 +4269,10 @@ fn merge_cleanup_snapshot_removal_refuses_unrecorded_appledouble_before_deleting
     std::fs::rename(&fixture.staged, &recovery).expect("recovery copy");
     let metadata = recovery.join(APPLEDOUBLE_METADATA);
     std::fs::write(&metadata, b"user data").expect("metadata-named file");
-    let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
+    let mut entries = [
+        SnapshotEntry::new(".git".into(), SnapshotKind::File),
+        SnapshotEntry::new("tracked".into(), SnapshotKind::File),
+    ];
     record_entries(&recovery, &mut entries);
     let mut phases = 0;
     let error =
@@ -4368,7 +4445,10 @@ fn merge_cleanup_finder_directory_and_symlink_require_recording() {
                         .expect("metadata-named symlink");
                     SnapshotKind::Symlink
                 };
-                let mut entries = vec![SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
+                let mut entries = vec![
+                    SnapshotEntry::new(".git".into(), SnapshotKind::File),
+                    SnapshotEntry::new("tracked".into(), SnapshotKind::File),
+                ];
                 if recorded {
                     entries.push(SnapshotEntry::new(name.into(), kind));
                 }
@@ -4385,7 +4465,7 @@ fn merge_cleanup_finder_directory_and_symlink_require_recording() {
                 );
                 cases += 1;
                 if recorded {
-                    result.expect("recorded Finder names are ordinary entries");
+                    assert!(result.is_ok(), "recorded {name}, directory={directory}: {result:?}");
                     assert_eq!(phases, 2);
                     assert!(!recovery.exists());
                     continue;

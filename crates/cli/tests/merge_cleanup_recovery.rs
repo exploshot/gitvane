@@ -934,7 +934,9 @@ fn worktree_prune_names_and_preserves_metadata_in_recovery_and_staging() {
             assert_eq!(std::fs::read(&metadata).unwrap(), REWRITTEN_FINDER_BYTES);
             assert!(!stale.journal.exists());
             let retry = json(&fixture, &fixture.path, &["worktree", "prune"]);
-            assert_eq!(retry["result"]["data"]["cleanupRecovery"].as_array().unwrap().len(), 0);
+            assert_success(&retry, "worktree.prune", "pruneWorktrees");
+            let data = retry["result"]["data"].as_object().expect("prune result object");
+            assert!(!data.contains_key("cleanupRecovery"), "{retry}");
             cases += 1;
             continue;
         }

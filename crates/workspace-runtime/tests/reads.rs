@@ -409,6 +409,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         },
         ReadOperation::Tags {},
         ReadOperation::ResolveRevision { revision: "HEAD".into() },
+        ReadOperation::ResolveHeadCommit {},
         ReadOperation::ResolveMergeBase {
             base_sha: commit_sha.clone(),
             head_sha: commit_sha.clone(),
@@ -584,6 +585,9 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             ReadResult::Tags(tags) => assert!(tags.is_empty()),
             ReadResult::ResolveRevision(oid) => {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())
+            }
+            ReadResult::ResolveHeadCommit(oid) => {
+                assert_eq!(oid, Some(repo.head().unwrap().target().unwrap().to_string()))
             }
             ReadResult::ResolveMergeBase(oid) => assert_eq!(oid, commit_sha),
             ReadResult::IsAncestor(is_ancestor) => assert!(is_ancestor),

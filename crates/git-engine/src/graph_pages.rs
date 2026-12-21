@@ -565,8 +565,11 @@ impl GraphPageSession {
         let repo = open_captured_repository(snapshot.repository_id(), PAGE_OPERATION)?;
         if log_exclusions {
             validate_log_hidden_refs(seed_filter)?;
+            validate_log_filter(log_filter)?;
         }
-        let log_order = if log_exclusions {
+        let log_order = if log_exclusions && snapshot.tips().is_empty() {
+            Some(Vec::new())
+        } else if log_exclusions {
             Some(log_commit_order(
                 &repo,
                 positive_refs,
@@ -3258,6 +3261,7 @@ impl GraphPageStore {
         F: FnMut() -> Result<(), Error>,
     {
         let StreamedPageFrame { pinned_sha, response_envelope_bytes, response_bytes } = frame;
+        validate_log_filter(walk.filter)?;
         let count = usize::try_from(limit)
             .map_err(|_| invalid("log page limit is not representable"))?
             .checked_add(PAGE_LOOKAHEAD_NODES)
@@ -3267,6 +3271,7 @@ impl GraphPageStore {
         let mut phase_rows = Vec::new();
         let mut dated_records = Vec::new();
         let oids = match &plan {
+            _ if snapshot.tips().is_empty() && walk.starts.is_empty() => Vec::new(),
             PagePlan::Dated(dated) => {
                 let seen = dated_seen(dated)?;
                 let max_window =

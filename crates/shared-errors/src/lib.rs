@@ -552,6 +552,9 @@ pub enum Error {
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 
+    #[error("a git repository already exists at '{}'", path.display())]
+    RepositoryAlreadyExists { path: PathBuf },
+
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 

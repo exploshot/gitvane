@@ -44,6 +44,7 @@ mod history_reorder;
 mod history_search;
 mod image_blob;
 mod incremental_graph_layout;
+mod init;
 mod local_check_git_cache;
 mod local_check_worktree;
 mod local_pull_request;
@@ -73,6 +74,7 @@ mod ref_prefixes;
 mod remote_guard;
 mod remotes;
 mod repository;
+pub use init::{INIT_OPERATION, InitRepositoryOptions, RepositoryObjectFormat, init_repository};
 mod repository_insights;
 mod repository_unavailable;
 mod reset;
@@ -338,7 +340,7 @@ pub use review_diff::{
 };
 pub use revision::{
     FirstParentCommit, FirstParentWindow, first_parent_root, first_parent_window, is_ancestor,
-    resolve_commit_oid_prefix, resolve_merge_base, resolve_revision,
+    resolve_commit_oid_prefix, resolve_head_commit, resolve_merge_base, resolve_revision,
 };
 pub use signing::{get_signing_settings, set_global_signing_value};
 pub use stack_push::{

@@ -86,6 +86,8 @@ mod grep;
 mod help;
 #[path = "../history.rs"]
 mod history;
+#[path = "../init.rs"]
+mod init;
 #[path = "../interface_scale_settings.rs"]
 mod interface_scale_settings;
 #[path = "../issue_browse.rs"]

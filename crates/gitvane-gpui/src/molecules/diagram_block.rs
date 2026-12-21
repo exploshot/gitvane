@@ -36,6 +36,7 @@ fn node_element(node: &PlacedNode) -> impl IntoElement {
         .w(px(width))
         .h(px(height))
         .flex()
+        .flex_col()
         .items_center()
         .justify_center()
         .bg(rgb(palette.surface_raised))
@@ -45,7 +46,11 @@ fn node_element(node: &PlacedNode) -> impl IntoElement {
         .type_secondary()
         .text_color(rgb(palette.text))
         .whitespace_nowrap()
-        .child(node.label.clone())
+        .children(
+            node.label
+                .lines()
+                .map(|line| div().h(px(theme::DIAGRAM_LABEL_HEIGHT_PX)).child(line.to_owned())),
+        )
 }
 
 fn edge_label(top_left: Vertex, label: String) -> impl IntoElement {

@@ -130,7 +130,7 @@ mod merge_cleanup_recovery;
 mod merge_recovery;
 #[path = "../multiplan.rs"]
 mod multiplan;
-#[path = "../../../git-engine/tests/network_startup.rs"]
+#[path = "../network_startup.rs"]
 mod network_startup;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gv");
 #[path = "../parity_1859.rs"]

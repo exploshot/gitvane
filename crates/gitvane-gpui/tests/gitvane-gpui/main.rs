@@ -106,7 +106,7 @@ mod mermaid_viewer;
 mod messages_tracing;
 #[path = "../multiplan_scene.rs"]
 mod multiplan_scene;
-#[path = "../../../git-engine/tests/network_startup.rs"]
+#[path = "../../../cli/tests/network_startup.rs"]
 mod network_startup;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
 #[path = "../no_inline_banners.rs"]

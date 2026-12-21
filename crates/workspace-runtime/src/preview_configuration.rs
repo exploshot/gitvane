@@ -23,11 +23,9 @@ const NODE_PORT: u16 = 3000;
 const VITE_PORT: u16 = 5173;
 const DJANGO_PORT: u16 = 8000;
 const FLASK_PORT: u16 = 5000;
-const TRUNK_PORT: u16 = 8080;
 const NODE_TOOLCHAIN: &str = "node";
 const PYTHON_TOOLCHAIN: &str = "python";
-const RUST_TOOLCHAIN: &str = "rust";
-const MARKERS: [&str; 17] = [
+const MARKERS: [&str; 14] = [
     "package.json",
     "package-lock.json",
     "pnpm-lock.yaml",
@@ -42,9 +40,6 @@ const MARKERS: [&str; 17] = [
     "svelte.config.ts",
     "manage.py",
     "pyproject.toml",
-    "Trunk.toml",
-    "Cargo.toml",
-    "Dioxus.toml",
 ];
 
 pub fn write_preview_configuration(
@@ -262,15 +257,6 @@ fn project_dependency(manifest: &toml::Value, name: &str) -> bool {
             .is_some()
 }
 
-fn cargo_dependency(manifest: &toml::Value, name: &str) -> bool {
-    manifest.get("dependencies").and_then(|dependencies| dependencies.get(name)).is_some()
-        || manifest
-            .get("workspace")
-            .and_then(|workspace| workspace.get("dependencies"))
-            .and_then(|dependencies| dependencies.get(name))
-            .is_some()
-}
-
 fn marker_text(
     reader: &RevisionBlobReader<'_>,
     root: &str,
@@ -368,42 +354,6 @@ fn detect_project(
                 command("python3", &["-m", "pip", "install", "-e", "."]),
                 command("python3", &["-m", "flask", "run", "--host", "0.0.0.0"]),
                 FLASK_PORT,
-            )
-        } else {
-            return Ok(None);
-        }
-    } else if has("Trunk.toml") {
-        (
-            RUST_TOOLCHAIN,
-            command("cargo", &["fetch"]),
-            command("cargo", &["trunk", "serve", "--address", "0.0.0.0"]),
-            TRUNK_PORT,
-        )
-    } else if has("Dioxus.toml") {
-        (
-            RUST_TOOLCHAIN,
-            command("cargo", &["fetch"]),
-            command("cargo", &["dx", "serve", "--address", "0.0.0.0"]),
-            TRUNK_PORT,
-        )
-    } else if has("Cargo.toml") {
-        let text = marker_text(reader, root, "Cargo.toml")?
-            .ok_or(PreviewRejection::InvalidConfiguration)?;
-        let manifest: toml::Value =
-            toml::from_str(&text).map_err(|_| PreviewRejection::InvalidConfiguration)?;
-        if cargo_dependency(&manifest, "dioxus") {
-            (
-                RUST_TOOLCHAIN,
-                command("cargo", &["fetch"]),
-                command("cargo", &["dx", "serve", "--address", "0.0.0.0"]),
-                TRUNK_PORT,
-            )
-        } else if cargo_dependency(&manifest, "leptos") {
-            (
-                RUST_TOOLCHAIN,
-                command("cargo", &["fetch"]),
-                command("cargo", &["leptos", "watch"]),
-                NODE_PORT,
             )
         } else {
             return Ok(None);

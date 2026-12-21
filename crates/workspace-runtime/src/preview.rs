@@ -27,6 +27,7 @@ use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
 
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
+use crate::preview_guest_layers::{PreviewGuestLayers, UnavailableGuestLayers};
 use crate::repository_scope::RepositoryScope;
 
 const INVALID_REQUEST: &str = "invalid preview request";
@@ -202,8 +203,7 @@ pub struct PreviewService {
     peer: bool,
     repository_scope: Option<Arc<RepositoryScope>>,
     scheduler: Option<GitScheduler>,
-    guest_data_dir: Option<PathBuf>,
-    guest_layer_fetcher: Option<crate::preview_guest_layers::PreviewLayerFetcher>,
+    guest_layers: Arc<dyn PreviewGuestLayers>,
 }
 
 pub struct PreviewAdapterSource {
@@ -296,14 +296,6 @@ impl PreviewService {
         self
     }
 
-    pub fn with_guest_layer_fetcher(
-        mut self,
-        fetcher: crate::preview_guest_layers::PreviewLayerFetcher,
-    ) -> Self {
-        self.guest_layer_fetcher = Some(fetcher);
-        self
-    }
-
     async fn scheduled_repository<T>(
         &self,
         repository_path: &str,
@@ -375,10 +367,10 @@ impl PreviewService {
         store: Arc<SqlStore>,
         app_data_dir: &Path,
         resource_dir: Option<&Path>,
+        guest_layers: Arc<dyn PreviewGuestLayers>,
     ) -> Self {
         let resource_dir = resource_dir.map(Path::to_path_buf);
-        let app_data_dir = app_data_dir.to_path_buf();
-        let launcher_data_dir = app_data_dir.clone();
+        let launcher_data_dir = app_data_dir.to_path_buf();
         let resolve: Arc<PreviewLauncherResolver> = Arc::new(move || {
             let resource_dir = resource_dir.as_deref().ok_or(Error::MicroVmRefused {
                 stage: shared_errors::MicroVmStage::Artifact,
@@ -390,32 +382,25 @@ impl PreviewService {
         });
         let launcher: Arc<dyn PreviewGuestLauncher> =
             Arc::new(ReloadingPreviewLauncher { resolve });
-        let mut service =
-            Self::with_launcher_and_clock(store, launcher, Arc::new(SystemPreviewClock));
-        service.guest_data_dir = Some(app_data_dir);
-        service
+        Self::with_launcher_and_clock(store, launcher, Arc::new(SystemPreviewClock), guest_layers)
     }
 
     async fn provision_guest_layers(&self, proposal: &PreviewProposal) -> Result<()> {
         let layers = crate::preview_guest_layers::required_layers(proposal)?;
-        match (&self.guest_data_dir, &self.scheduler, &self.guest_layer_fetcher) {
-            (Some(data_dir), Some(scheduler), Some(fetcher)) => {
-                crate::preview_guest_layers::ensure_layers(scheduler, data_dir, fetcher, &layers)
-                    .await
-            }
-            _ => Ok(()),
-        }
+        self.guest_layers.ensure(&layers).await
     }
 
     #[cfg(feature = "test-support")]
     pub fn with_launcher_resolver_for_test(
         store: Arc<SqlStore>,
         resolve: Arc<dyn Fn() -> Result<Arc<dyn PreviewGuestLauncher>> + Send + Sync>,
+        guest_layers: Arc<dyn PreviewGuestLayers>,
     ) -> Self {
         Self::with_launcher_and_clock(
             store,
             Arc::new(ReloadingPreviewLauncher { resolve }),
             Arc::new(SystemPreviewClock),
+            guest_layers,
         )
     }
 
@@ -773,6 +758,7 @@ impl PreviewService {
             store,
             Arc::new(UnavailablePreviewLauncher),
             Arc::new(SystemPreviewClock),
+            Arc::new(UnavailableGuestLayers),
         )
     }
 
@@ -788,8 +774,7 @@ impl PreviewService {
             peer: true,
             repository_scope: None,
             scheduler: None,
-            guest_data_dir: None,
-            guest_layer_fetcher: None,
+            guest_layers: Arc::new(UnavailableGuestLayers),
         }
     }
 
@@ -797,6 +782,7 @@ impl PreviewService {
         store: Arc<SqlStore>,
         launcher: Arc<dyn PreviewGuestLauncher>,
         clock: Arc<dyn PreviewClock>,
+        guest_layers: Arc<dyn PreviewGuestLayers>,
     ) -> Self {
         let owner_process_identity = agents::current_process_identity_json().ok();
         let recovery = match &owner_process_identity {
@@ -814,8 +800,7 @@ impl PreviewService {
             peer: false,
             repository_scope: None,
             scheduler: None,
-            guest_data_dir: None,
-            guest_layer_fetcher: None,
+            guest_layers,
         }
     }
 
@@ -2182,6 +2167,15 @@ impl PreviewService {
             Ok(false) => Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)),
             Err(_) => Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
         }
+    }
+
+    pub fn cancel_start(&self, identity: PreviewIdentity) -> Result<bool> {
+        if !self.live.lock().map_err(|_| state_error())?.contains_key(&identity) {
+            return Ok(false);
+        }
+        let session = self.store.get_preview_session(identity.clone())?.ok_or_else(state_error)?;
+        self.stop(identity, session.generation)?;
+        Ok(true)
     }
 
     pub fn stop(

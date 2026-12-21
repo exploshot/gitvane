@@ -25,6 +25,7 @@ use workspace_runtime::preview::{
     preview_start_error_requires_confirmation,
 };
 use workspace_runtime::preview_adapter::PreviewAdapterState;
+use workspace_runtime::preview_guest_layers::{GuestLayerProvision, PreviewGuestLayers};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -1695,7 +1696,12 @@ fn stopped_session_with_vm_record_is_typed_unavailable() {
 async fn missing_preview_bundle_returns_typed_guest_unavailable() {
     let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
     let store = Arc::new(store::open_peer_sql_store(fixture._data.path()).expect("peer store"));
-    let service = PreviewService::from_resources(store, fixture._data.path(), None);
+    let service = PreviewService::from_resources(
+        store,
+        fixture._data.path(),
+        None,
+        Arc::new(InstalledGuestLayers),
+    );
     assert_eq!(
         service.start(fixture.request).await.expect("start outcome"),
         PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
@@ -1726,8 +1732,11 @@ async fn preview_image_installed_after_startup_enables_configuration_and_launch(
         let selected: Arc<dyn PreviewGuestLauncher> = available_launcher.clone();
         Ok(selected)
     });
-    let service =
-        PreviewService::with_launcher_resolver_for_test(Arc::clone(&fixture.store), resolve);
+    let service = PreviewService::with_launcher_resolver_for_test(
+        Arc::clone(&fixture.store),
+        resolve,
+        Arc::new(InstalledGuestLayers),
+    );
     let repository = Repository::open(fixture._repository.path()).expect("repository");
     std::fs::write(
         fixture._repository.path().join("web/package.json"),
@@ -2950,6 +2959,14 @@ impl PreviewClock for FakeClock {
     }
 }
 
+struct InstalledGuestLayers;
+
+impl PreviewGuestLayers for InstalledGuestLayers {
+    fn ensure<'a>(&'a self, _layers: &'a [&'static str]) -> GuestLayerProvision<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 struct LaunchFixture {
     _repository: tempfile::TempDir,
     _data: tempfile::TempDir,
@@ -3065,8 +3082,12 @@ fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchF
         pull_request_id: pull_id.as_str().to_owned(),
         revision: revision.to_string(),
     };
-    let service =
-        Arc::new(PreviewService::with_launcher_and_clock(Arc::clone(&store), launcher, clock));
+    let service = Arc::new(PreviewService::with_launcher_and_clock(
+        Arc::clone(&store),
+        launcher,
+        clock,
+        Arc::new(InstalledGuestLayers),
+    ));
     service
         .save_proposals(
             identity.clone(),
@@ -3748,6 +3769,7 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
         Arc::clone(&reopened),
         Arc::new(FakeLauncher::new()),
         Arc::new(FakeClock::new()),
+        Arc::new(InstalledGuestLayers),
     );
     assert!(!share.exists());
     let records = reopened.list_preview_recovery_vms().expect("ownership records");

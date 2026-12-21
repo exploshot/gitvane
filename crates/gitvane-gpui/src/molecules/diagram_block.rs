@@ -186,7 +186,7 @@ impl RenderOnce for DiagramView {
                         press(move |_, window, cx| show(window, cx)),
                     )),
             );
-        let Some(focus) = state.read(cx).clone() else { return inline };
+        let Some(focus) = state.read(cx).clone() else { return inline.into_any_element() };
         let viewport = window.viewport_size();
         let inset = px(theme::DIAGRAM_VIEWER_INSET_PX);
         let dismiss = state.clone();
@@ -224,10 +224,13 @@ impl RenderOnce for DiagramView {
                 .h(viewport.height)
                 .trap_focus(&focus)
                 .on_escape(move |_, window, cx| close_viewer(&keyboard, window, cx));
-        div().child(inline).child(
-            deferred(anchored().position(Default::default()).snap_to_window().child(overlay))
-                .with_priority(theme::DIAGRAM_VIEWER_PRIORITY),
-        )
+        div()
+            .child(inline)
+            .child(
+                deferred(anchored().position(Default::default()).snap_to_window().child(overlay))
+                    .with_priority(theme::DIAGRAM_VIEWER_PRIORITY),
+            )
+            .into_any_element()
     }
 }
 

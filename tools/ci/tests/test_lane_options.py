@@ -113,15 +113,18 @@ class LaneOptionTests(unittest.TestCase):
         self.assertRegex(body, r'LANE_TEST_TARGET_PATTERN\.test\(target\)')
         self.assertRegex(body, r'ROOT_ONLY_TESTS\.some\(')
 
-    def test_one_package_test_build_overlaps_clippy_and_the_run_follows_both(self):
+    def test_package_tests_overlap_clippy_and_each_package_runs_concurrently(self):
         source = INDEX_PATH.read_text()
         verify_body = source[source.index('private async verifyBody('):]
         body = verify_body[verify_body.index('const clippyWithPackageTests'):]
         body = body[:body.index('const runRust')]
         self.assertIn("{ name: 'clippy', run: clippyLane }", body)
-        self.assertIn("{ name: 'packageTestBuild'", body)
+        self.assertIn("{ name: 'packageTests', run: () => this.laneGateRun(built, laneGates, timeoutMs) }", body)
         self.assertIn('maxConcurrent: 2', body)
-        self.assertLess(body.index('await verifyLanes('), body.index('this.laneGateRun(built, laneGates)'))
+        self.assertNotIn('built.sync()', body)
+        run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
+        self.assertNotIn('gates.reduce(', run)
+        self.assertIn('maxConcurrent: gates.length, reportAll: true, timeoutMs', run)
         self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
         self.assertIn('tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME', verify_body)
         self.assertIn("concurrentPackageTestBuild = new Map(laneGates.length === 0 ? [] : [[RUST_LANE, 1]])", verify_body)
@@ -161,7 +164,7 @@ class LaneOptionTests(unittest.TestCase):
                         'CARGO_SNAPSHOT', "'cargo'", "'build'", "'test'", "'--no-run'"):
             self.assertNotIn(rebuilt, run)
         self.assertIn('withoutMount(CARGO_TARGET_PATH)', run)
-        self.assertIn('laneGateRun(built, laneGates)', source)
+        self.assertIn('laneGateRun(built, laneGates, timeoutMs)', source)
         self.assertEqual(source.count('this.laneGateBuild('), 1)
 
     def test_budget_expiry_fails_with_a_typed_error_not_a_process_exit(self):

@@ -38,9 +38,7 @@ use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderProfile;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
@@ -259,17 +257,7 @@ fn mount<'a>(
     let pull_requests =
         Arc::new(PullRequestRuntime::new(tokio.handle().clone(), Arc::clone(&environment)));
     let cache = Arc::new(store::open_gui_cache_store(data).expect("cache"));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(&database),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(tokio, Arc::clone(&database));
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))

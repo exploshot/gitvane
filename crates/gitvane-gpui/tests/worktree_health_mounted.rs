@@ -22,9 +22,7 @@ use gpui::{
 };
 use providers::transport::SpendCaller;
 use shared_errors::Error;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 use crate::support;
 
@@ -209,18 +207,7 @@ impl Mounted<'_> {
 fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
     let data = fixture.root.path().join("state");
     let database = Arc::new(store::open_app_sql_store(&data).expect("store"));
-    let session = Arc::new(
-        fixture
-            .tokio
-            .block_on(async {
-                DashboardSession::open(
-                    database,
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(&fixture.tokio, database);
     let canonical =
         fixture.tokio.block_on(session.open_repository(fixture.main.clone())).expect("canonical");
     let environment = Arc::new(

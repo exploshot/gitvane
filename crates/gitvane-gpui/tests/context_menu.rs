@@ -9,13 +9,11 @@ use gitvane_gpui::model::{
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     BranchRef, ContextTargetState, RebaseAvailability, RefKind, ResetMode, StashEntry,
     SubmoduleListing, SubtreeListing, Worktree,
 };
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -619,16 +617,8 @@ fn an_oversized_patch_file_is_refused_before_it_is_read() {
     let tokio = Runtime::new().expect("tokio runtime");
     let data = tempfile::tempdir().expect("data");
     let database = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
-    let session = tokio
-        .block_on(async {
-            DashboardSession::open(
-                database,
-                RecentRepositoryProfile::Development,
-                Arc::new(UnsupportedRemoteReopener),
-            )
-        })
-        .expect("dashboard session");
-    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::new(session));
+    let session = crate::support::open_session(&tokio, database);
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
     let files = tempfile::tempdir().expect("files");
     let oversized = files.path().join("oversized.patch");
     std::fs::File::create(&oversized)

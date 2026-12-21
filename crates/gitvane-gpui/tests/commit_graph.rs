@@ -48,13 +48,12 @@ use gpui::{
 };
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     BranchRef, CommitNode, GraphCursor, GraphHoverLineage, GraphLayoutEdge, GraphLayoutRow,
     GraphPage, HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature,
     Worktree, WorktreeUnavailableReason,
 };
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -751,17 +750,7 @@ impl Fixture {
 
     fn open(&self, data_directory: &Path) -> (Arc<DashboardSession>, RepositoryRuntime, PathBuf) {
         let database = Arc::new(store::open_app_sql_store(data_directory).unwrap());
-        let dashboard = Arc::new(
-            self.tokio
-                .block_on(async {
-                    DashboardSession::open(
-                        database,
-                        RecentRepositoryProfile::Development,
-                        Arc::new(UnsupportedRemoteReopener),
-                    )
-                })
-                .unwrap(),
-        );
+        let dashboard = crate::support::open_session(&self.tokio, database);
         let runtime = RepositoryRuntime::new(self.tokio.handle().clone(), Arc::clone(&dashboard));
         let canonical =
             self.tokio.block_on(dashboard.open_repository(self.repository.clone())).unwrap();

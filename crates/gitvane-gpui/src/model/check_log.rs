@@ -9,8 +9,8 @@ use shared_types::provider::ProviderJobLog;
 use crate::copy;
 use crate::model::times::local_label;
 use crate::model::{
-    CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, RowHeights, TextFlow, char_count,
-    group_thousands, next_hit,
+    CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, ReviewCheck, RowHeights, TextFlow,
+    char_count, group_thousands, next_hit,
 };
 use crate::theme;
 
@@ -55,6 +55,19 @@ pub struct CheckLog {
     opened: bool,
     reveal: Option<usize>,
     fetched: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Default)]
+pub struct CheckDetail(pub Option<(ReviewCheck, Option<CheckLog>)>);
+
+impl CheckDetail {
+    pub fn log(&self) -> Option<&CheckLog> {
+        self.0.as_ref()?.1.as_ref()
+    }
+
+    pub fn log_mut(&mut self) -> Option<&mut CheckLog> {
+        self.0.as_mut()?.1.as_mut()
+    }
 }
 
 impl CheckLog {

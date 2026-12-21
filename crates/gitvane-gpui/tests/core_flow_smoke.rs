@@ -52,7 +52,6 @@ use store::{
     ReviewDraftVerdict, SHORT_OID_LENGTH, SqlStore, StoredDeployment, StoredProviderKind,
 };
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::operational_settings::app_settings;
 use workspace_runtime::settings_watch::SettingsEvent;
 
@@ -139,16 +138,8 @@ fn repository_parts(
         Arc::clone(environment.provider()),
         data.to_path_buf(),
     );
-    let session = tokio
-        .block_on(async {
-            DashboardSession::open(
-                Arc::clone(&store),
-                shared_types::recent_repositories::RecentRepositoryProfile::Development,
-                Arc::new(UnsupportedRemoteReopener),
-            )
-        })
-        .expect("dashboard session");
-    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::new(session));
+    let session = crate::support::open_session(tokio, Arc::clone(&store));
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
     shell_support::RepositoryParts { runtime, store, backend }
 }
 

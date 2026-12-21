@@ -36,7 +36,6 @@ use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
     ProviderKind, ProviderScopeProfile, ProviderTokenKind,
 };
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
 use shared_types::settings_id::{SettingChoice, SettingId};
@@ -46,7 +45,7 @@ use shared_types::{
     AgentSettingsStatus, RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing,
 };
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::guest_layers::GuestLayerStatus;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::settings_document::{
@@ -141,17 +140,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
         Arc::new(|_| Box::pin(async { Err(shared_errors::Error::RemoteSessionUnavailable) })),
         None,
     ));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(&store),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(&tokio, Arc::clone(&store));
     let engine =
         RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session)).with_remote(remote);
     let backend = ManagedBackend::new(

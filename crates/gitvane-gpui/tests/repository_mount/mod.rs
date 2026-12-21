@@ -12,9 +12,7 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 use crate::git_fixture::git;
 use crate::support;
@@ -63,17 +61,7 @@ pub fn mount<'a>(
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext) {
     let data = root.join(STATE_DIRECTORY);
     let database = Arc::new(store::open_app_sql_store(&data).expect("store"));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(&database),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(tokio, Arc::clone(&database));
     let canonical = tokio
         .block_on(session.open_repository(root.join(REPOSITORY_DIRECTORY)))
         .expect("canonical");

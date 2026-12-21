@@ -14,13 +14,11 @@ use gitvane_gpui::model::{RepositoryPullRequestsBody, RepositorySubview};
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView, RepositoryView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, StoredDeployment,
     StoredProviderKind,
 };
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 fn redraw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
@@ -93,17 +91,7 @@ fn mount<'a>(
             .expect("environment"),
     );
     let cache = Arc::new(store::open_gui_cache_store(data).expect("cache"));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(&database),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(tokio, Arc::clone(&database));
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))

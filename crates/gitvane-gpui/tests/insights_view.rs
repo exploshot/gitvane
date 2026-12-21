@@ -21,10 +21,8 @@ use gitvane_gpui::model::{
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, BackgroundExecutor, Bounds, Pixels, TestAppContext, VisualTestContext};
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::repository_insights::ActivityGrouping;
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 use crate::click_support;
 use crate::git_fixture;
@@ -44,17 +42,7 @@ fn mount_insights<'a>(
 ) -> (&'a mut VisualTestContext, BackgroundExecutor) {
     let executor = cx.executor();
     let database = Arc::new(store::open_app_sql_store(data).expect("store"));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    database,
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
+    let session = crate::support::open_session(tokio, database);
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));

@@ -57,7 +57,6 @@ use shared_errors::{Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::recent_repositories::{
     RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
-    RecentRepositoryProfile,
 };
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -77,7 +76,7 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_filter::EmptyReason;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 use workspace_runtime::operational_settings::update_app_settings;
 use workspace_runtime::repository_watch_hub::RepositoryWatchHub;
@@ -353,17 +352,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'
 }
 
 fn dashboard_session(fixture: &Fixture, store: &Arc<SqlStore>) -> Arc<DashboardSession> {
-    let session = fixture
-        ._tokio
-        .block_on(async {
-            DashboardSession::open(
-                Arc::clone(store),
-                RecentRepositoryProfile::Development,
-                Arc::new(UnsupportedRemoteReopener),
-            )
-        })
-        .expect("dashboard session");
-    Arc::new(session)
+    crate::support::open_session(&fixture._tokio, Arc::clone(store))
 }
 
 fn repository_parts(fixture: &Fixture, store: Arc<SqlStore>, data: &Path) -> RepositoryParts {

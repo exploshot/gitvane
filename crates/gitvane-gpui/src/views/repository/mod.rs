@@ -1259,9 +1259,7 @@ impl RepositoryView {
         }
         self.refresh_insights(cx);
         self.sync_history_job(cx);
-        if !self.history_settling() && self.selection_checks.take_deferred() {
-            self.check_selection(cx);
-        }
+        self.check_deferred_selection(cx);
         cx.notify();
     }
 
@@ -1274,8 +1272,15 @@ impl RepositoryView {
     }
 
     fn verify_selection(&mut self, cx: &mut Context<Self>) {
-        self.selection_checks.reset();
-        self.check_selection(cx);
+        self.cancel_flight(LoadKind::SelectionCheck, cx);
+        self.selection_checks.defer();
+        self.check_deferred_selection(cx);
+    }
+
+    fn check_deferred_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.history_settling() && self.selection_checks.take_deferred() {
+            self.check_selection(cx);
+        }
     }
 
     fn check_selection(&mut self, cx: &mut Context<Self>) {

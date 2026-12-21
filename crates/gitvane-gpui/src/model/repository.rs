@@ -13,7 +13,7 @@ use super::context_menu::{FolderDeletion, remote_delete_request};
 use super::ref_folders::{folder_scope, folder_subtree};
 use super::repository_pull_requests::OpenCount;
 use crate::copy::{self, BranchLink};
-use crate::jobs::{is_endpoint_unsupported, is_superseded};
+use crate::jobs::{is_endpoint_unsupported, is_scheduler_shutdown, is_superseded};
 use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
@@ -1307,7 +1307,8 @@ impl LoadGate {
         self.settled = generation;
         match outcome {
             Ok(data) => LoadEffect::Ready(Box::new(data)),
-            Err(error) if is_superseded(&error) => LoadEffect::Superseded(error.to_string()),
+            Err(error) if is_scheduler_shutdown(&error) => LoadEffect::Stopped,
+            Err(error) if is_superseded(&error) => LoadEffect::Superseded,
             Err(error) if is_endpoint_unsupported(&error) => LoadEffect::EndpointUnsupported,
             Err(error @ Error::GitConfigurationUnreadable { .. }) => {
                 LoadEffect::Unreadable(error.to_string())
@@ -1327,7 +1328,8 @@ pub enum LoadEffect {
     Unavailable(RepositoryUnavailableReason),
     Unreadable(String),
     EndpointUnsupported,
-    Superseded(String),
+    Superseded,
+    Stopped,
     Failed(String),
 }
 

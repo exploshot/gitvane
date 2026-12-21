@@ -151,12 +151,10 @@ fn is_bulk_git_store(relative: &Path) -> bool {
 }
 
 fn is_git_state_path(relative: &Path) -> bool {
-    relative.file_name() != Some(std::ffi::OsStr::new(INDEX_LOCK_FILE_NAME))
-        && (relative.as_os_str().is_empty()
-            || WORKTREE_ENTRIES.iter().chain(COMMON_ENTRIES.iter()).any(|entry| {
-                relative.starts_with(entry)
-                    || relative == Path::new(&format!("{entry}{LOCK_SUFFIX}"))
-            }))
+    relative.as_os_str().is_empty()
+        || WORKTREE_ENTRIES.iter().chain(COMMON_ENTRIES.iter()).any(|entry| {
+            relative.starts_with(entry) || relative == Path::new(&format!("{entry}{LOCK_SUFFIX}"))
+        })
 }
 
 // NGG-954: a write to a gitignored file or a non-state git-dir file (e.g.

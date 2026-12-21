@@ -885,7 +885,17 @@ impl RepositoryView {
                 cx.notify();
                 return;
             }
-            LoadEffect::Superseded(_) => return,
+            LoadEffect::Superseded => {
+                self.pending.insert(LoadKind::Repository);
+                return;
+            }
+            LoadEffect::Stopped => {
+                self.pending.remove(&LoadKind::Repository);
+                if matches!(self.state, RepositoryState::Ready(_)) {
+                    return;
+                }
+                RepositoryState::Failed(copy::JOB_CANCELLED.to_owned())
+            }
             LoadEffect::Failed(detail) => {
                 push_note(&self.messages, copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx);
                 RepositoryState::Failed(detail)

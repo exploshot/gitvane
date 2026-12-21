@@ -5,32 +5,26 @@ use git2::{
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{MergeState, RepositoryStatus, StatusEntry, WorkingTreeStatus};
-use std::collections::{BTreeSet, HashSet};
-use std::io::{ErrorKind, Read};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::Path;
 use std::process::Command;
-use std::sync::{LazyLock, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
-use crate::agent_snapshot::INDEX_FILE;
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output_cancellable, select_repository_location,
 };
 use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::scan_checkpoint::with_deadline;
 
-const REFRESH_MARKER_FILE: &str = "gitvane-status-refresh";
 const GIT_PROGRAM: &str = "git";
 pub(crate) const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames"];
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
 pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
-const STATUS_STAT_REFRESH_THRESHOLD: Duration = Duration::from_millis(100);
-const SLOW_STATUS_POISONED: &str = "slow status repository lock poisoned";
 const MAX_STATUS_CLI_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_STATUS_CLI_ERROR_BYTES: usize = 64 * 1024;
 const STATUS_RECORD_SEPARATOR: u8 = 0;
@@ -147,7 +141,7 @@ pub fn get_status_snapshot_with_checkpoint(
             }
         }
     }
-    let status = repository_status_in(&repo, StatusRefresh::LockFree, checkpoint)?;
+    let status = repository_status_in(&repo, checkpoint)?;
     checkpoint()?;
     let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let mut identities = Vec::with_capacity(selected.len());
@@ -289,48 +283,27 @@ fn hash_workdir_file(
         .map_err(|error| git_err(STATUS_BLOB_OPERATION, error))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StatusRefresh {
-    LockFree,
-    WhenSlow,
-}
-
-static SLOW_STATUS_REPOSITORIES: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
-
-fn slow_status_repositories() -> Result<MutexGuard<'static, HashSet<PathBuf>>, Error> {
-    SLOW_STATUS_REPOSITORIES.lock().map_err(|_| Error::Git {
-        operation: STATUSES_OPERATION,
-        detail: SLOW_STATUS_POISONED.to_owned(),
-    })
-}
-
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, StatusRefresh::LockFree, &|| Ok(()))
+    repository_status(repo_path, &|| Ok(()))
 }
 
 pub fn get_repository_status_with_checkpoint(
     repo_path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, StatusRefresh::LockFree, checkpoint)
-}
-
-pub fn get_refreshing_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
-    repository_status(repo_path, StatusRefresh::WhenSlow, &|| Ok(()))
+    repository_status(repo_path, checkpoint)
 }
 
 fn repository_status(
     repo_path: &str,
-    refresh: StatusRefresh,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
     let bounded = with_deadline(checkpoint, STATUS_RUN_DEADLINE, STATUSES_OPERATION);
-    with_read_repository(repo_path, |repo| repository_status_in(repo, refresh, &bounded))
+    with_read_repository(repo_path, |repo| repository_status_in(repo, &bounded))
 }
 
 fn repository_status_in(
     repo: &Repository,
-    refresh: StatusRefresh,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
     if repo.workdir().is_none() {
@@ -339,7 +312,7 @@ fn repository_status_in(
     let (head, head_sha, detached) = head_info(repo)?;
     let merge_state = merge_state(repo)?;
     let untracked_mode = untracked_files_mode(repo)?;
-    let entries = cli_status_entries(repo, &untracked_mode, refresh, checkpoint)?;
+    let entries = cli_status_entries(repo, &untracked_mode, checkpoint)?;
     Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
 }
 
@@ -524,7 +497,7 @@ pub(crate) fn dirty_workdir_paths(
 ) -> Result<Vec<Vec<u8>>, Error> {
     let mode = if include_untracked { UntrackedFilesMode::All } else { UntrackedFilesMode::No };
     let mut paths = Vec::new();
-    for entry in cli_status_entries(repo, &mode, StatusRefresh::LockFree, &|| Ok(()))? {
+    for entry in cli_status_entries(repo, &mode, &|| Ok(()))? {
         let staged = include_staged && !matches!(entry.index_status, WorkingTreeStatus::Unmodified);
         if matches!(entry.worktree_status, WorkingTreeStatus::Unmodified) && !staged {
             continue;
@@ -538,77 +511,17 @@ pub(crate) fn dirty_workdir_paths(
 }
 
 pub(crate) fn worktree_status_entries(repo: &Repository) -> Result<Vec<StatusEntry>, Error> {
-    cli_status_entries(repo, &UntrackedFilesMode::Normal, StatusRefresh::LockFree, &|| Ok(()))
-}
-
-fn status_io_error(path: PathBuf, error: std::io::Error) -> Error {
-    Error::Repo { operation: STATUSES_OPERATION, path: Some(path), detail: error.to_string() }
-}
-
-fn marker_unrecordable(kind: ErrorKind) -> bool {
-    matches!(kind, ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem)
-}
-
-fn index_identity(repo: &Repository) -> Result<Option<String>, Error> {
-    let path = repo.path().join(INDEX_FILE);
-    match std::fs::metadata(&path) {
-        Ok(metadata) => {
-            Ok(Some(format!("{} {} {}", metadata.mtime(), metadata.mtime_nsec(), metadata.len())))
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(status_io_error(path, error)),
-    }
-}
-
-fn index_changed_since_refresh(repo: &Repository, current: &str) -> Result<bool, Error> {
-    let path = repo.path().join(REFRESH_MARKER_FILE);
-    match std::fs::read(&path) {
-        Ok(recorded) => Ok(recorded != current.as_bytes()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
-        Err(error) if marker_unrecordable(error.kind()) => Ok(false),
-        Err(error) => Err(status_io_error(path, error)),
-    }
-}
-
-fn marker_writable(repo: &Repository) -> Result<bool, Error> {
-    let path = repo.path().join(REFRESH_MARKER_FILE);
-    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        Ok(_) => Ok(true),
-        Err(error) if marker_unrecordable(error.kind()) => Ok(false),
-        Err(error) => Err(status_io_error(path, error)),
-    }
-}
-
-fn index_refresh_due(repo: &Repository) -> Result<bool, Error> {
-    match index_identity(repo)? {
-        Some(current) => Ok(index_changed_since_refresh(repo, &current)? && marker_writable(repo)?),
-        None => Ok(false),
-    }
-}
-
-fn record_refreshed_index(repo: &Repository) -> Result<(), Error> {
-    let Some(current) = index_identity(repo)? else {
-        return Ok(());
-    };
-    let path = repo.path().join(REFRESH_MARKER_FILE);
-    std::fs::write(&path, current).map_err(|error| status_io_error(path, error))
+    cli_status_entries(repo, &UntrackedFilesMode::Normal, &|| Ok(()))
 }
 
 fn cli_status_entries(
     repo: &Repository,
     untracked_mode: &UntrackedFilesMode,
-    refresh: StatusRefresh,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
-    let started = Instant::now();
-    let slow_before =
-        refresh == StatusRefresh::WhenSlow && slow_status_repositories()?.remove(repo.path());
-    let forced = slow_before && index_refresh_due(repo)?;
     let mut command = Command::new(GIT_PROGRAM);
     select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
-    if !forced {
-        command.arg(NO_OPTIONAL_LOCKS);
-    }
+    command.arg(NO_OPTIONAL_LOCKS);
     command.args(FSMONITOR_DISABLED_ARGS).args(STATUS_CLI_ARGS).arg(match untracked_mode {
         UntrackedFilesMode::No => "--untracked-files=no",
         UntrackedFilesMode::Normal => "--untracked-files=normal",
@@ -626,14 +539,6 @@ fn cli_status_entries(
             operation: STATUSES_OPERATION,
             detail: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
-    }
-    if forced {
-        record_refreshed_index(repo)?;
-    } else if refresh == StatusRefresh::WhenSlow
-        && started.elapsed() > STATUS_STAT_REFRESH_THRESHOLD
-        && index_refresh_due(repo)?
-    {
-        slow_status_repositories()?.insert(repo.path().to_path_buf());
     }
     let mut records = output.stdout.split(|byte| *byte == STATUS_RECORD_SEPARATOR);
     let mut entries = Vec::new();

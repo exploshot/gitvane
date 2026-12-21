@@ -229,16 +229,16 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 1098),
     'shared-errors': ('shared_errors_integration', 62),
     'shared-types': ('shared_types_integration', 540),
-    'workspace-runtime': ('workspace_runtime_integration', 1898),
+    'workspace-runtime': ('workspace_runtime_integration', 1899),
     'gitvane-cli': ('gitvane_cli_integration', 1578),
-    'gitvane-gpui': ('gitvane_gpui_integration', 1148),
+    'gitvane-gpui': ('gitvane_gpui_integration', 1150),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 589,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 610, 'git-engine': 2519, 'shared-types': 541, 'workspace-runtime': 1901, 'gitvane-cli': 1578}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1924}
+MACOS_CONSOLIDATED_TESTS = {'agents': 610, 'git-engine': 2519, 'shared-types': 541, 'workspace-runtime': 1902, 'gitvane-cli': 1578}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1925}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 20),
     ('gitvane-core', 'issue_intake', 5),
@@ -284,7 +284,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1921)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1922)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '97db40725f47f1b968ec09dbfeeacdc4382c8982f16350c14b62b4424af870c2',
     'gitvane-core/remote_session_workers': '2be8d158ec06769b8ff7666a34a41fc47ed1417fb745c77571c0f614c5a51974',
@@ -352,6 +352,8 @@ REQUIRED_TEST_NAMES = {
 }
 ADDED_TEST_NAMES = {
     'gitvane-gpui': (
+        'repository_model::a_superseded_current_load_can_retry_but_never_settles_a_newer_load',
+        'repository_model::scheduler_shutdown_stops_the_current_load_without_a_superseded_failure',
         'commit_detail::the_hash_action_dispatches_copy_hash_with_the_full_sha',
         'commit_detail::the_parent_row_dispatches_navigate_with_the_parent_sha',
         'commit_detail::the_idle_detail_renders_the_clock_notice_without_a_missing_sha',
@@ -444,6 +446,7 @@ ADDED_TEST_NAMES = {
         'jira::transitions_return_entire_bounded_response',
     ),
     'workspace-runtime': (
+        'repository_watch::remote_status_cycles_do_not_request_repository_reload',
         'reads::retained_plain_log_cursor_round_trips_through_admitted_reads',
         'agent_run_io::cli_stderr_tail_masks_evicted_json_escaped_credential_key',
         'agent_run_io::cli_stderr_tail_masks_evicted_fully_escaped_credential_key',

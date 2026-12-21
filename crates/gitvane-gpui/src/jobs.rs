@@ -13,7 +13,7 @@ use crate::runtime::{ReadStart, RuntimeFuture};
 use crate::theme;
 
 use workspace_runtime::jobs::is_live_duplicate;
-pub use workspace_runtime::jobs::is_superseded;
+pub use workspace_runtime::jobs::{is_scheduler_shutdown, is_superseded};
 
 pub const SUPERSEDED_RETRY_LIMIT: u32 = 4;
 
@@ -566,10 +566,6 @@ pub fn is_user_cancelled(error: &Error) -> bool {
 
 pub fn is_endpoint_unsupported(error: &Error) -> bool {
     matches!(error, Error::RepositoryEndpointUnsupported { .. })
-}
-
-pub fn is_scheduler_shutdown(error: &Error) -> bool {
-    matches!(error, Error::JobCancelled { cause: JobCancellationCause::SchedulerShutdown, .. })
 }
 
 pub async fn retry_superseded<T>(mut read: impl FnMut() -> RuntimeFuture<T>) -> Result<T> {

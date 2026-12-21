@@ -17,22 +17,20 @@ use shared_types::{
 use store::JobSequenceLedger;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
-const SUPERSEDED_JOB_CODE: &str = "job_superseded";
-
 pub fn is_superseded(error: &Error) -> bool {
     is_live_duplicate(error)
         || matches!(error, Error::HistorySnapshotExpired | Error::HistoryIndexCancelled)
 }
 
 pub fn is_live_duplicate(error: &Error) -> bool {
-    error.code() == SUPERSEDED_JOB_CODE
-        || matches!(
-            error,
-            Error::JobCancelled {
-                cause: shared_errors::JobCancellationCause::SchedulerShutdown,
-                ..
-            }
-        )
+    error.code() == shared_errors::JOB_SUPERSEDED_CODE || is_scheduler_shutdown(error)
+}
+
+pub fn is_scheduler_shutdown(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::JobCancelled { cause: shared_errors::JobCancellationCause::SchedulerShutdown, .. }
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

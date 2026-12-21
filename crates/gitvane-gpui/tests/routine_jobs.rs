@@ -86,11 +86,24 @@ fn superseded_local_and_remote_jobs_disappear_without_messages_or_toasts(cx: &mu
         ));
         let error = result.expect_err("cancelled job");
         assert!(is_superseded(&error));
-        messages.update(cx, |messages, cx| messages.push_error(LABEL, &error, cx));
         assert_eq!(jobs.read_with(cx, |jobs, _| jobs.started_count()), before + 1);
         assert_eq!(jobs.read_with(cx, |jobs, _| jobs.active_count()), 0);
         assert_eq!(jobs.read_with(cx, |jobs, _| jobs.finished().len()), 0);
         assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 0);
         assert_eq!(messages.read_with(cx, |messages, _| messages.toast_summaries().len()), 0);
     }
+    let app = cx.to_async();
+    let mut tracking_app = app.clone();
+    let result = cx.foreground_executor().block_test(track(
+        &jobs,
+        &messages,
+        LABEL,
+        async {
+            Err::<(), _>(Error::Git { operation: "status", detail: "real failure".to_owned() })
+        },
+        &mut tracking_app,
+    ));
+    assert!(result.is_err());
+    assert_eq!(jobs.read_with(cx, |jobs, _| jobs.finished().len()), 1);
+    assert_eq!(jobs.read_with(cx, |jobs, _| jobs.finished()[0].outcome), JobOutcome::Failed);
 }

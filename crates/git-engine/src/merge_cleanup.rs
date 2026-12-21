@@ -121,7 +121,6 @@ const RECOVERY_CHECKOUT: &str = "recovery";
 const WORKTREE_GIT_METADATA: &str = ".git";
 const INDEX_STAGE_NORMAL: i32 = 0;
 #[cfg(unix)]
-#[cfg(unix)]
 const QUARANTINE_RECORD_VERSION: u8 = 2;
 #[cfg(unix)]
 const MAX_QUARANTINE_RECORD_BYTES: u64 = 64 * 1024 * 1024;
@@ -1393,7 +1392,7 @@ fn tracked_directory_paths(
             std::str::from_utf8(&entry.path)
                 .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?,
         );
-        directories.extend(path.ancestors().skip(1).map(std::path::Path::to_path_buf));
+        directories.extend(path.ancestors().map(std::path::Path::to_path_buf));
     }
     Ok(directories)
 }

@@ -69,7 +69,8 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertEqual(re.findall(r'const ENGINE_SHARED_VOLUMES = new Set\(\[([^\]]*)\]\)', source),
                          ['CARGO_SHARDED_TEST_VOLUME'])
         self.assertEqual(len(re.findall(r'\bENGINE_SHARED_VOLUMES\b', source)), 2)
-        self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(source, Math.min(capacity.cpu_count, sizing.cargoJobs * PACKAGE_TEST_BUILD_JOB_FACTOR), CARGO_SHARDED_TEST_VOLUME))', source)
+        self.assertIn('const packageTestJobs = Math.min(capacity.cpu_count, sizing.cargoJobs * PACKAGE_TEST_BUILD_JOB_FACTOR)', source)
+        self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(source, packageTestJobs, CARGO_SHARDED_TEST_VOLUME))', source)
         self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))', source)
         self.assertIn('`${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_CHECK_CACHE}`', source)
         self.assertIn('`${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`', source)

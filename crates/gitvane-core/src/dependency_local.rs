@@ -1031,11 +1031,17 @@ fn release_update(releases: &ReleaseAvailability, resolved: &str) -> Result<Opti
     Ok((latest > resolved).then(|| update_kind(&resolved, &latest)))
 }
 
+#[derive(Clone, Copy)]
+pub enum ReleaseLookup<'a> {
+    Cached,
+    Network(&'a dyn providers::release::ReleaseTransport),
+}
+
 pub async fn fetch_release_rows<F, Fut, C, E>(
     inventory: &[DependencyInsight],
     policies: &DependencyPolicyState,
     cache: &store::StoreHandle,
-    transport: &dyn providers::release::ReleaseTransport,
+    lookup: ReleaseLookup<'_>,
     load_settings: F,
     checkpoint: C,
 ) -> std::result::Result<ReleaseFetch, E>
@@ -1046,7 +1052,11 @@ where
     E: From<Error>,
 {
     let initial = load_settings().await?;
-    if !online_scan_available(&initial) {
+    let network = match lookup {
+        ReleaseLookup::Cached => None,
+        ReleaseLookup::Network(transport) => Some(transport),
+    };
+    if network.is_some() && !online_scan_available(&initial) {
         return Ok(ReleaseFetch::Offline);
     }
     let now_ms = now_millis()?;
@@ -1084,20 +1094,24 @@ where
     for (row, resolved) in candidates {
         checkpoint()?;
         let ecosystem = row.identity.ecosystem;
-        let current = load_settings().await?;
-        current.validated()?;
-        if !online_scan_available(&current) {
-            return Ok(ReleaseFetch::Offline);
-        }
-        if !current.enabled_ecosystems.contains(&ecosystem) {
-            continue;
-        }
         let parts = [ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version];
         let cached =
             store::get_registry_release_cache(cache, &parts, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
-        let availability = match cached {
-            Some(availability) => availability,
-            None => {
+        let availability = match (cached, network) {
+            (Some(availability), _) => availability,
+            (None, None) => {
+                fetch.unchecked += 1;
+                continue;
+            }
+            (None, Some(transport)) => {
+                let current = load_settings().await?;
+                current.validated()?;
+                if !online_scan_available(&current) {
+                    return Ok(ReleaseFetch::Offline);
+                }
+                if !current.enabled_ecosystems.contains(&ecosystem) {
+                    continue;
+                }
                 if let Some(error) = failed_lookups.get(&parts) {
                     fetch.record_failure(ecosystem, error);
                     continue;

@@ -35,8 +35,8 @@ const STREAM_STARTING_EVENT: &str = "history_stream_starting";
 const POPULATION_READY_EVENT: &str = "history_population_ready";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 const MAX_INDEXERS: usize = 1;
-const HISTORY_ADMISSION_MAX_ATTEMPTS: usize = 120;
-const HISTORY_ADMISSION_RETRY_DELAY: Duration = Duration::from_millis(250);
+const HISTORY_ADMISSION_DEADLINE: Duration = Duration::from_secs(30);
+const HISTORY_CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(25);
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
 const MAX_PIN_LAYOUT_WORKERS: usize = 16;
@@ -181,6 +181,7 @@ struct Entry {
     store_key: String,
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    finished: Arc<AtomicBool>,
     total: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<Error>>>,
     membership: Arc<Mutex<Option<Arc<HashSet<String>>>>>,
@@ -190,6 +191,23 @@ struct Entry {
     pin_workers: HashMap<String, PinWorker>,
     retired_pin_workers: Vec<PinWorker>,
     pin_guard: Arc<Mutex<()>>,
+}
+
+struct WorkerRelease {
+    finished: Arc<AtomicBool>,
+    ready: Arc<(Mutex<u64>, Condvar)>,
+}
+
+impl Drop for WorkerRelease {
+    fn drop(&mut self) {
+        let mut generation = match self.ready.0.lock() {
+            Ok(generation) => generation,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        self.finished.store(true, Ordering::Release);
+        *generation = generation.wrapping_add(1);
+        self.ready.1.notify_all();
+    }
 }
 
 struct PinWorker {
@@ -256,6 +274,7 @@ pub struct HistoryIndexService {
     retiring: Mutex<HashMap<String, usize>>,
     retiring_pin_workers: AtomicUsize,
     retirement_ready: Condvar,
+    admission_ready: Arc<(Mutex<u64>, Condvar)>,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     runtime: tokio::runtime::Handle,
@@ -758,15 +777,13 @@ fn evict_for_capacity(
 ) -> Result<Option<LiveKey>> {
     let active = entries
         .iter()
-        .filter(|(key, entry)| {
-            *key != live && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished())
-        })
+        .filter(|(key, entry)| *key != live && !entry.finished.load(Ordering::Acquire))
         .count();
     let victim = if entries.len() >= MAX_ENTRIES && !entries.contains_key(live) {
         Some(
             entries
                 .iter()
-                .find(|(_, entry)| entry.worker.as_ref().is_none_or(JoinHandle::is_finished))
+                .find(|(_, entry)| entry.finished.load(Ordering::Acquire))
                 .map(|(key, _)| key.clone())
                 .ok_or(Error::HistoryIndexRetry { reason: HistoryIndexRetry::CapacityFull })?,
         )
@@ -1731,6 +1748,7 @@ impl HistoryIndexService {
             retiring: Mutex::new(HashMap::new()),
             retiring_pin_workers: AtomicUsize::new(0),
             retirement_ready: Condvar::new(),
+            admission_ready: Arc::new((Mutex::new(0), Condvar::new())),
             stopped: AtomicBool::new(false),
             scope,
             scheduler,
@@ -1803,23 +1821,55 @@ impl HistoryIndexService {
         admission: HistoryAdmission,
         retry_failed: bool,
     ) -> Result<HistoryIndexStatus> {
-        for attempt in 0..HISTORY_ADMISSION_MAX_ATTEMPTS {
-            match self.start_history_attempt(
-                repo.clone(),
-                filter.clone(),
-                admission.clone(),
-                retry_failed,
-            ) {
-                Err(Error::HistoryIndexRetry { .. })
-                    if attempt + 1 < HISTORY_ADMISSION_MAX_ATTEMPTS =>
-                {
-                    admission.checkpoint()?;
-                    std::thread::sleep(HISTORY_ADMISSION_RETRY_DELAY);
-                }
+        self.wait_for_admission(
+            Instant::now() + HISTORY_ADMISSION_DEADLINE,
+            || self.validate(&admission),
+            || {
+                self.start_history_attempt(
+                    repo.clone(),
+                    filter.clone(),
+                    admission.clone(),
+                    retry_failed,
+                )
+            },
+        )
+    }
+
+    fn wait_for_admission<T>(
+        &self,
+        deadline: Instant,
+        checkpoint: impl Fn() -> Result<()>,
+        mut attempt: impl FnMut() -> Result<T>,
+    ) -> Result<T> {
+        let (generation, ready) = &*self.admission_ready;
+        let lock = || generation.lock().map_err(|_| invalid("history admission lock poisoned"));
+        loop {
+            checkpoint()?;
+            let observed = *lock()?;
+            let error = match attempt() {
+                Err(error @ Error::HistoryIndexRetry { .. }) => error,
                 outcome => return outcome,
+            };
+            let mut current = lock()?;
+            loop {
+                checkpoint()?;
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(error);
+                }
+                if *current != observed
+                    || matches!(
+                        error,
+                        Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged }
+                    )
+                {
+                    break;
+                }
+                (current, _) = ready
+                    .wait_timeout(current, HISTORY_CANCEL_CHECK_INTERVAL.min(remaining))
+                    .map_err(|_| invalid("history admission lock poisoned"))?;
             }
         }
-        Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy })
     }
 
     fn start_history_attempt(
@@ -1914,6 +1964,7 @@ impl HistoryIndexService {
             store_key: store_key.clone(),
             cancel: Arc::clone(&cancel),
             worker: None,
+            finished: Arc::new(AtomicBool::new(false)),
             total: Arc::clone(&total),
             failure: Arc::clone(&failure),
             membership: Arc::clone(&membership),
@@ -1925,6 +1976,10 @@ impl HistoryIndexService {
             pin_guard: Arc::clone(&pin_guard),
         };
         let worker = {
+            let release = WorkerRelease {
+                finished: Arc::clone(&entry.finished),
+                ready: Arc::clone(&self.admission_ready),
+            };
             let scheduler = self.scheduler.clone();
             let runtime = self.runtime.clone();
             let db = Arc::clone(&self.db);
@@ -1946,6 +2001,7 @@ impl HistoryIndexService {
             std::thread::Builder::new()
                 .name("history-index".into())
                 .spawn(move || {
+                    let _release = release;
                     if let Some(worker_gate) = worker_gate {
                         if let Ok(never) = worker_gate.recv() {
                             match never {}
@@ -2123,7 +2179,7 @@ impl HistoryIndexService {
         retry_failed: bool,
     ) -> Result<Option<HistoryIndexStatus>> {
         if let Some(entry) = entries.get(live) {
-            let finished = entry.worker.as_ref().is_none_or(JoinHandle::is_finished);
+            let finished = entry.finished.load(Ordering::Acquire);
             let failure =
                 entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?;
             let failed = failure.is_some();

@@ -1474,3 +1474,15 @@ fn revision_at(path: &Path, revision: &str) -> String {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
+
+#[tokio::test]
+async fn open_index_preserves_the_admission_deadline_without_an_outer_retry() {
+    let calls = AtomicUsize::new(0);
+    let read = |_: ReadOperation| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy }))
+    };
+    let result = tokio::time::timeout(POLL, open_index(&read, None)).await;
+    assert!(matches!(result, Ok(Err(Error::HistoryIndexRetry { .. }))));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}

@@ -8,9 +8,7 @@ use crate::reads::{ReadOperation, ReadResult};
 
 pub const REVEAL_WINDOW_ROWS: u32 = 128;
 pub const REVEAL_LEAD_ROWS: u64 = 32;
-pub const INDEX_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub const INDEX_PROGRESS_POLL_INTERVAL: Duration = Duration::from_millis(2);
-pub const INDEX_RETRY_LIMIT: u32 = 100;
 pub const INDEX_REOPEN_LIMIT: u32 = 3;
 pub const INDEX_SETTLE_DEADLINE: Duration = Duration::from_secs(120);
 
@@ -37,22 +35,13 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    let mut attempts = 0;
-    loop {
-        let started = read(ReadOperation::CommitIndexStatus {
-            seed_filter: seed_filter.cloned(),
-            retry_failed: false,
-        })
-        .await
-        .and_then(ReadResult::into_commit_index_status);
-        match started {
-            Err(Error::HistoryIndexRetry { .. }) if attempts < INDEX_RETRY_LIMIT => {
-                attempts += 1;
-                tokio::time::sleep(INDEX_POLL_INTERVAL).await;
-            }
-            outcome => return outcome.map(|status| status.snapshot),
-        }
-    }
+    read(ReadOperation::CommitIndexStatus {
+        seed_filter: seed_filter.cloned(),
+        retry_failed: false,
+    })
+    .await?
+    .into_commit_index_status()
+    .map(|status| status.snapshot)
 }
 
 async fn at_snapshot<R, F, T, S, G>(

@@ -181,6 +181,7 @@ async fn complete_history_exposes_partial_activity_during_backfill() {
             store_key: STORE_KEY.to_owned(),
             cancel: Arc::new(AtomicBool::new(false)),
             worker: Some(worker),
+            finished: Arc::new(AtomicBool::new(false)),
             total: Arc::new(AtomicU64::new(0)),
             failure: Arc::new(Mutex::new(None)),
             membership: Arc::new(Mutex::new(None)),
@@ -295,6 +296,7 @@ async fn current_hotspots_report_building_when_index_entries_are_at_capacity() {
                     store_key,
                     cancel: Arc::new(AtomicBool::new(false)),
                     worker: Some(worker),
+                    finished: Arc::new(AtomicBool::new(false)),
                     total: Arc::new(AtomicU64::new(UNKNOWN_TOTAL)),
                     failure: Arc::new(Mutex::new(None)),
                     membership: Arc::new(Mutex::new(None)),
@@ -391,6 +393,7 @@ async fn admission_checkpoint_failure_does_not_cancel_an_active_index_worker() {
         store_key: STORE_KEY.to_owned(),
         cancel: Arc::clone(&cancel),
         worker: Some(worker),
+        finished: Arc::new(AtomicBool::new(false)),
         total: Arc::new(AtomicU64::new(UNKNOWN_TOTAL)),
         failure: Arc::new(Mutex::new(None)),
         membership: Arc::new(Mutex::new(None)),
@@ -472,6 +475,7 @@ async fn pinned_layout_refuses_a_worker_beyond_the_live_thread_cap() {
             store_key: key.to_owned(),
             cancel: Arc::new(AtomicBool::new(false)),
             worker: None,
+            finished: Arc::new(AtomicBool::new(true)),
             total: Arc::new(AtomicU64::new(0)),
             failure: Arc::new(Mutex::new(None)),
             membership: Arc::new(Mutex::new(None)),
@@ -900,6 +904,7 @@ async fn retired_history_panic_is_returned_once() {
             assert!(Instant::now() < deadline, "retired worker never finished");
             std::thread::sleep(JOIN_PENDING_PROBE);
         }
+        entry.finished = Arc::new(AtomicBool::new(true));
         entry.worker = Some(worker);
     }
     let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
@@ -1264,6 +1269,7 @@ async fn retired_worker_blocks_stop_until_joined(shutdown: bool) {
                     store_key: key,
                     cancel: Arc::new(AtomicBool::new(false)),
                     worker: None,
+                    finished: Arc::new(AtomicBool::new(true)),
                     total: Arc::new(AtomicU64::new(UNKNOWN_TOTAL)),
                     failure: Arc::new(Mutex::new(None)),
                     membership: Arc::new(Mutex::new(None)),
@@ -1727,6 +1733,7 @@ async fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadat
             store_key: key.to_owned(),
             cancel: Arc::clone(&cancel),
             worker: None,
+            finished: Arc::new(AtomicBool::new(true)),
             total: Arc::new(AtomicU64::new(7)),
             failure: Arc::new(Mutex::new(None)),
             membership: Arc::new(Mutex::new(None)),
@@ -2399,4 +2406,137 @@ async fn failed_worker_replays_its_typed_git_error_on_every_surface() {
     assert_eq!(verified, population);
     assert_eq!(deliveries.load(Ordering::SeqCst), delivered);
     service.shutdown();
+}
+
+const ADMISSION_PROMPT_WAIT: Duration = Duration::from_millis(100);
+
+#[tokio::test]
+async fn admission_wait_wakes_on_release_even_during_unwind() {
+    for panic_worker in [false, true] {
+        let service = FixtureService::with_progress(
+            Arc::new(store::open_in_memory().unwrap()),
+            Arc::new(|_| {}),
+        );
+        let (attempted, refused) = std::sync::mpsc::channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        let release = WorkerRelease {
+            finished: Arc::clone(&finished),
+            ready: Arc::clone(&service.admission_ready),
+        };
+        let (release_worker, worker_release) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _release = release;
+            worker_release.recv().unwrap();
+            assert!(!panic_worker, "injected worker panic");
+        });
+        std::thread::scope(|threads| {
+            let (completed, completion) = std::sync::mpsc::channel();
+            let (service, finished, attempted) = (&service, &finished, &attempted);
+            let waiter = threads.spawn(move || {
+                completed
+                    .send(service.wait_for_admission(
+                        Instant::now() + RETIREMENT_WAIT,
+                        || Ok(()),
+                        || {
+                            if finished.load(Ordering::Acquire) {
+                                Ok(())
+                            } else {
+                                attempted.send(()).unwrap();
+                                Err(Error::HistoryIndexRetry {
+                                    reason: HistoryIndexRetry::WorkersBusy,
+                                })
+                            }
+                        },
+                    ))
+                    .unwrap();
+            });
+            refused.recv_timeout(RETIREMENT_WAIT).unwrap();
+            release_worker.send(()).unwrap();
+            assert!(completion.recv_timeout(ADMISSION_PROMPT_WAIT).unwrap().is_ok());
+            waiter.join().unwrap();
+        });
+        assert_eq!(worker.join().is_err(), panic_worker);
+    }
+}
+
+#[tokio::test]
+async fn admission_wait_checks_cancel_without_a_worker_notification() {
+    let service =
+        FixtureService::with_progress(Arc::new(store::open_in_memory().unwrap()), Arc::new(|_| {}));
+    let cancel = AtomicBool::new(false);
+    let (attempted, refused) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        let (completed, completion) = std::sync::mpsc::channel();
+        let (service, cancel, attempted) = (&service, &cancel, &attempted);
+        threads.spawn(move || {
+            completed
+                .send(service.wait_for_admission(
+                    Instant::now() + RETIREMENT_WAIT,
+                    || ensure_live(&cancel),
+                    || {
+                        attempted.send(()).unwrap();
+                        Err::<(), _>(Error::HistoryIndexRetry {
+                            reason: HistoryIndexRetry::WorkersBusy,
+                        })
+                    },
+                ))
+                .unwrap();
+        });
+        refused.recv_timeout(RETIREMENT_WAIT).unwrap();
+        cancel.store(true, Ordering::Release);
+        assert!(matches!(
+            completion.recv_timeout(ADMISSION_PROMPT_WAIT).unwrap(),
+            Err(Error::HistoryIndexCancelled)
+        ));
+    });
+}
+
+#[tokio::test]
+async fn admission_release_between_refusal_and_wait_is_not_lost() {
+    let service =
+        FixtureService::with_progress(Arc::new(store::open_in_memory().unwrap()), Arc::new(|_| {}));
+    let finished = Arc::new(AtomicBool::new(false));
+    let mut release = Some(WorkerRelease {
+        finished: Arc::clone(&finished),
+        ready: Arc::clone(&service.admission_ready),
+    });
+    let mut attempts = 0;
+    service
+        .wait_for_admission(
+            Instant::now() + ADMISSION_PROMPT_WAIT,
+            || Ok(()),
+            || {
+                attempts += 1;
+                if let Some(release) = release.take() {
+                    drop(release);
+                    Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy })
+                } else {
+                    assert!(finished.load(Ordering::Acquire));
+                    Ok(())
+                }
+            },
+        )
+        .unwrap();
+    assert_eq!(attempts, 2);
+}
+
+#[tokio::test]
+async fn admission_notifications_do_not_extend_the_deadline() {
+    let service =
+        FixtureService::with_progress(Arc::new(store::open_in_memory().unwrap()), Arc::new(|_| {}));
+    let mut attempts = 0;
+    let started = Instant::now();
+    let result = service.wait_for_admission(
+        started + ADMISSION_PROMPT_WAIT,
+        || Ok(()),
+        || {
+            attempts += 1;
+            *service.admission_ready.0.lock().unwrap() += 1;
+            service.admission_ready.1.notify_all();
+            Err::<(), _>(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy })
+        },
+    );
+    assert!(matches!(result, Err(Error::HistoryIndexRetry { .. })));
+    assert!(attempts > 1);
+    assert!(started.elapsed() < RETIREMENT_WAIT);
 }

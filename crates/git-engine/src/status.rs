@@ -325,7 +325,8 @@ pub(crate) fn worktree_ignored_path_count(
         .include_untracked(true)
         .include_ignored(true)
         .recurse_ignored_dirs(true)
-        .exclude_submodules(exclude_submodules);
+        .exclude_submodules(exclude_submodules)
+        .update_index(false);
     let statuses =
         repo.statuses(Some(&mut options)).map_err(|error| git_err(STATUSES_OPERATION, error))?;
     Ok(statuses.iter().filter(|entry| entry.status().contains(Status::IGNORED)).count())
@@ -334,7 +335,11 @@ pub(crate) fn worktree_ignored_path_count(
 pub fn ignored_worktree_top_level_paths(worktree_path: &str) -> Result<Vec<String>, Error> {
     let repo = open_repository(worktree_path)?;
     let mut options = StatusOptions::new();
-    options.include_untracked(true).include_ignored(true).recurse_ignored_dirs(true);
+    options
+        .include_untracked(true)
+        .include_ignored(true)
+        .recurse_ignored_dirs(true)
+        .update_index(false);
     let statuses =
         repo.statuses(Some(&mut options)).map_err(|error| git_err(STATUSES_OPERATION, error))?;
     let mut paths = BTreeSet::new();
@@ -363,7 +368,7 @@ pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Erro
     let checkpoint = || Ok(());
     retry_index_lock(repo_path, &mut SystemIndexLockWait, &checkpoint, || {
         let mut options = StatusOptions::new();
-        options.include_untracked(false).recurse_untracked_dirs(false);
+        options.include_untracked(false).recurse_untracked_dirs(false).update_index(false);
         let statuses = match repo.statuses(Some(&mut options)) {
             Ok(statuses) => statuses,
             Err(error)

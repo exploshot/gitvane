@@ -12,8 +12,7 @@ use crate::messages::{MessageCentre, deliver_from_task};
 use crate::runtime::{ReadStart, RuntimeFuture};
 use crate::theme;
 
-use workspace_runtime::jobs::is_live_duplicate;
-pub use workspace_runtime::jobs::{is_scheduler_shutdown, is_superseded};
+pub use workspace_runtime::jobs::{is_live_duplicate, is_scheduler_shutdown, is_superseded};
 
 pub const SUPERSEDED_RETRY_LIMIT: u32 = 4;
 

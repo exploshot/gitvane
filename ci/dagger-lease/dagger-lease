@@ -36,10 +36,11 @@ Engine identity (NGG-4131): the wrapped command gets the leased engine's stable 
                             environment or .env.dagger value. Only a local Docker socket with no
                             DOCKER_HOST or a local unix DOCKER_HOST implies 1.
   DAGGER_ENGINE_PLATFORM    e.g. linux/arm64 (when the broker reports it)
-  DAGGER_CACHE_SLOT         integer slot index of this lease on its engine (0 = lowest free at grant time, unique
-                            among the broker's live leases, reused after release; a slot of an EXPIRED lease is
-                            withheld for max_lease_age, but still flock() your <engine>/<slot>
-                            directory): key per-engine gate locks and cache directories on
+  DAGGER_CACHE_SLOT         integer slot index of this lease on its engine, 0 <= slot < slots (lowest
+                            free at grant time, unique per engine among the broker's live leases, reused
+                            after release; a slot of an EXPIRED lease is withheld for max_lease_age, but
+                            still flock() your <engine>/<slot> directory); a reply outside that range is
+                            refused: key per-engine gate locks and cache directories on
                             <engine>/<slot>, not on the engine URL (concurrent leases share an
                             engine). An inherited value is kept unless the lease supplies a slot.
   DAGGER_LEASE_ID is NOT exported (a lease id is the holder's capability). The wrapper also prints one line to stderr:

@@ -4,9 +4,9 @@ use clap::Parser;
 use gitvane_cli::Cli;
 use gitvane_cli::commands::{Command, multiplan::MultiplanCommand};
 use shared_types::multiplan::{
-    Multiplan, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource,
-    MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
-    MultiplanSnapshot,
+    Multiplan, MultiplanBuildState, MultiplanCiStatus, MultiplanDependencyKind, MultiplanGroup,
+    MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanRepository,
+    MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
 };
 use std::process::Command as ProcessCommand;
 use store::{LocalDirectoryPath, RecordId, RepositoryRecord, SqlStore};
@@ -579,4 +579,276 @@ async fn multiplan_patch_refresh_and_history_round_trip_without_a_stack() {
     assert_eq!(history["result"].as_array().expect("revisions").len(), 2);
     let first = multiplan_json(directory.path(), &["history", &id, "--revision", "1"]);
     assert_eq!(first["result"]["snapshot"]["prs"].as_array().expect("prs").len(), 0);
+}
+
+const SECOND_REPOSITORY_ID: &str = "22222222222222222222222222222222";
+const PROVIDER_ACCOUNT: &str = "1";
+const PASSING: &str = "success";
+const FAILING: &str = "failure";
+const UNMOVED_HEAD: char = 'a';
+const MOVED_HEAD: char = 'b';
+const FIRST_SYNC_AT: i64 = 10;
+const SECOND_SYNC_AT: i64 = 20;
+
+struct PlanRepository {
+    id: &'static str,
+    directory: &'static str,
+    remote_id: &'static str,
+    full_path: &'static str,
+}
+
+const PLAN_REPOSITORIES: [PlanRepository; 2] = [
+    PlanRepository {
+        id: REPOSITORY_ID,
+        directory: "alpha",
+        remote_id: "101",
+        full_path: "acme/alpha",
+    },
+    PlanRepository {
+        id: SECOND_REPOSITORY_ID,
+        directory: "beta",
+        remote_id: "102",
+        full_path: "acme/beta",
+    },
+];
+
+const PLAN_PRS: [(&str, usize, i32); 6] =
+    [("A-1", 0, 1), ("A-2", 0, 2), ("A-3", 0, 3), ("B-1", 1, 4), ("B-2", 1, 5), ("B-3", 1, 6)];
+
+const PLAN_DEPENDENCIES: [(&str, &str, &str); 5] = [
+    ("A-1", "B-1", "production"),
+    ("A-1", "A-2", "stack"),
+    ("B-1", "A-3", "merge-first"),
+    ("A-2", "B-2", "merge-first"),
+    ("B-2", "B-3", "relates"),
+];
+
+fn branch_of(key: &str) -> String {
+    key.to_lowercase()
+}
+
+async fn register_plan_repositories(data_dir: &std::path::Path, checkouts: &std::path::Path) {
+    let store = store::open_app_sql_store(data_dir).expect("store");
+    for repository in &PLAN_REPOSITORIES {
+        let checkout =
+            git2::Repository::init(checkouts.join(repository.directory)).expect("Git repository");
+        let git_directory = checkout.path().canonicalize().expect("canonical Git directory");
+        store
+            .upsert_repository(RepositoryRecord {
+                id: RecordId::parse(repository.id).expect("repository ID"),
+                canonical_git_dir: LocalDirectoryPath::parse(
+                    git_directory.to_str().expect("Git directory path"),
+                )
+                .expect("local directory"),
+                display_name: repository.directory.to_owned(),
+                last_opened_at: 1,
+                pinned_rank: None,
+            })
+            .await
+            .expect("repository");
+    }
+    store.close().await.expect("close store");
+}
+
+async fn sync_provider(
+    data_dir: &std::path::Path,
+    started_at: i64,
+    observe: impl Fn(&str) -> (store::PullRequestState, &'static str, char),
+) {
+    let store = store::open_app_sql_store(data_dir).expect("store");
+    for (index, repository) in PLAN_REPOSITORIES.iter().enumerate() {
+        let registered = store
+            .register_pull_request_cache(common::github_cache_registration(
+                PROVIDER_ACCOUNT,
+                repository.remote_id,
+                repository.full_path,
+            ))
+            .await
+            .expect("provider repository");
+        let observations: Vec<_> = PLAN_PRS
+            .iter()
+            .filter(|(_, owner, _)| *owner == index)
+            .map(|(key, _, number)| {
+                let (state, ci, head) = observe(key);
+                let mut facts = store::PullRequestFacts {
+                    ci_status: Some(ci.to_owned()),
+                    head_ref_name: Some(branch_of(key)),
+                    ..Default::default()
+                };
+                facts.presence.ci_status = true;
+                facts.presence.head_ref_name = true;
+                common::pull_request_observation(*number, state, head, facts)
+            })
+            .collect();
+        assert!(!observations.is_empty(), "{}", repository.full_path);
+        common::ingest_pull_requests(&store, &registered, observations, started_at).await;
+    }
+    store.close().await.expect("close store");
+}
+
+fn plan_ops() -> String {
+    let mut ops = Vec::new();
+    for (key, owner, _) in PLAN_PRS {
+        let repository = &PLAN_REPOSITORIES[owner];
+        let branch = branch_of(key);
+        ops.push(serde_json::json!({
+            "op": "addPr",
+            "key": key,
+            "title": key,
+            "repositoryId": repository.id,
+            "branch": branch,
+        }));
+        ops.push(serde_json::json!({
+            "op": "addStep",
+            "prKey": key,
+            "label": format!("Deliver {key}"),
+            "selector": {
+                "repository": repository.full_path,
+                "matcher": { "kind": "headRef", "pattern": branch },
+            },
+        }));
+    }
+    ops.extend(PLAN_DEPENDENCIES.map(|(from, to, kind)| {
+        serde_json::json!({
+            "op": "addDependency",
+            "fromPrKey": from,
+            "toPrKey": to,
+            "kind": kind,
+        })
+    }));
+    serde_json::Value::Array(ops).to_string()
+}
+
+fn plan_snapshot(reply: &serde_json::Value) -> MultiplanSnapshot {
+    assert_eq!(reply["status"], "success", "{reply}");
+    serde_json::from_value(reply["result"]["snapshot"].clone()).expect("multiplan snapshot")
+}
+
+fn plan_pr<'a>(snapshot: &'a MultiplanSnapshot, key: &str) -> &'a MultiplanPr {
+    snapshot.prs.iter().find(|pr| pr.key == key).expect("planned pull request")
+}
+
+fn assert_plan_shape(snapshot: &MultiplanSnapshot, revision: i64) {
+    assert_eq!(snapshot.multiplan.revision, revision);
+    assert_eq!(snapshot.prs.len(), PLAN_PRS.len());
+    assert_eq!(snapshot.prs.iter().map(|pr| pr.steps.len()).sum::<usize>(), PLAN_PRS.len());
+}
+
+fn assert_readiness(snapshot: &MultiplanSnapshot, expected: &[(&str, &[&str], bool)]) {
+    assert_eq!(expected.len(), snapshot.prs.len());
+    for (key, waits_on, waiting_on_checks) in expected {
+        let mut waiting_on_pr_ids: Vec<String> =
+            waits_on.iter().map(|other| plan_pr(snapshot, other).id.clone()).collect();
+        waiting_on_pr_ids.sort();
+        let expected_state = if waiting_on_pr_ids.is_empty() && !waiting_on_checks {
+            MultiplanBuildState::Ready
+        } else {
+            MultiplanBuildState::Queued { waiting_on_pr_ids, waiting_on_checks: *waiting_on_checks }
+        };
+        let actual =
+            workspace_runtime::multiplan::build_state(snapshot, &plan_pr(snapshot, key).id)
+                .expect("build state");
+        assert_eq!(actual, expected_state, "{key}");
+    }
+}
+
+#[tokio::test]
+async fn multiplan_of_six_pull_requests_across_two_repositories_stays_correct() {
+    let directory = tempfile::tempdir().expect("multiplan data directory");
+    let checkouts = tempfile::tempdir().expect("checkout directory");
+    let data_dir = directory.path();
+    register_plan_repositories(data_dir, checkouts.path()).await;
+    sync_provider(data_dir, FIRST_SYNC_AT, |_| {
+        (store::PullRequestState::Open, PASSING, UNMOVED_HEAD)
+    })
+    .await;
+
+    let created = multiplan_json(data_dir, &["create", "--title", "Plan"]);
+    let id = created["result"]["snapshot"]["multiplan"]["id"].as_str().expect("id").to_owned();
+    let patched = plan_snapshot(&multiplan_json(
+        data_dir,
+        &["patch", &id, "--ops", &plan_ops(), "--expected-revision", "1"],
+    ));
+    assert_plan_shape(&patched, 2);
+    assert_eq!(patched.dependencies.len(), PLAN_DEPENDENCIES.len());
+
+    let first = plan_snapshot(&multiplan_json(data_dir, &["refresh", &id]));
+    assert_plan_shape(&first, 3);
+    assert!(
+        first.prs.iter().all(|pr| matches!(pr.source, MultiplanPrSource::Provider { .. })),
+        "{:?}",
+        first.prs
+    );
+    assert_readiness(
+        &first,
+        &[
+            ("A-1", &[], false),
+            ("A-2", &["A-1"], false),
+            ("A-3", &["B-1"], false),
+            ("B-1", &["A-1"], false),
+            ("B-2", &["A-2"], false),
+            ("B-3", &[], false),
+        ],
+    );
+
+    let replaced_step = plan_pr(&first, "B-3").steps[0].id.clone();
+    let edit = serde_json::json!([
+        { "op": "removeStep", "prKey": "B-3", "stepId": replaced_step },
+        { "op": "addStep", "prKey": "B-3", "label": "Ship by hand", "selector": null },
+        { "op": "addDependency", "fromPrKey": "A-3", "toPrKey": "B-3", "kind": "production" },
+    ])
+    .to_string();
+    let edited = plan_snapshot(&multiplan_json(
+        data_dir,
+        &["patch", &id, "--ops", &edit, "--expected-revision", "3"],
+    ));
+    assert_plan_shape(&edited, 4);
+
+    sync_provider(data_dir, SECOND_SYNC_AT, |key| match key {
+        "A-1" => (store::PullRequestState::Merged, PASSING, UNMOVED_HEAD),
+        "A-2" => (store::PullRequestState::Open, PASSING, MOVED_HEAD),
+        "B-1" => (store::PullRequestState::Open, FAILING, UNMOVED_HEAD),
+        _ => (store::PullRequestState::Open, PASSING, UNMOVED_HEAD),
+    })
+    .await;
+
+    let second = plan_snapshot(&multiplan_json(data_dir, &["refresh", &id]));
+    assert_plan_shape(&second, 5);
+    assert_eq!(plan_pr(&second, "A-1").status, MultiplanPrStatus::Merged);
+    assert_eq!(plan_pr(&second, "B-1").ci, MultiplanCiStatus::Red);
+    assert_eq!(plan_pr(&second, "A-2").ci, MultiplanCiStatus::Unknown);
+    assert_readiness(
+        &second,
+        &[
+            ("A-1", &[], false),
+            ("A-2", &[], false),
+            ("A-3", &["B-1"], false),
+            ("B-1", &[], true),
+            ("B-2", &["A-2"], false),
+            ("B-3", &["A-3"], false),
+        ],
+    );
+    let labels: Vec<&str> =
+        plan_pr(&second, "B-3").steps.iter().map(|step| step.label.as_str()).collect();
+    assert_eq!(labels, ["Ship by hand"]);
+    assert_eq!(second.dependencies.len(), PLAN_DEPENDENCIES.len() + 1);
+    let manual_from = &plan_pr(&second, "A-3").id;
+    let manual_to = &plan_pr(&second, "B-3").id;
+    assert!(second.dependencies.iter().any(|edge| {
+        edge.from_pr_id == *manual_from
+            && edge.to_pr_id == *manual_to
+            && edge.kind == MultiplanDependencyKind::Production
+    }));
+
+    let stale =
+        multiplan_json(data_dir, &["patch", &id, "--ops", &edit, "--expected-revision", "4"]);
+    assert_eq!(stale["code"], "multiplan_revision_stale", "{stale}");
+    let history = multiplan_json(data_dir, &["history", &id]);
+    assert_eq!(history["result"], serde_json::json!([1, 2, 3, 4, 5]), "{history}");
+    let before_merge =
+        plan_snapshot(&multiplan_json(data_dir, &["history", &id, "--revision", "3"]));
+    assert_eq!(plan_pr(&before_merge, "A-1").status, MultiplanPrStatus::WaitsYou);
+    let after_merge =
+        plan_snapshot(&multiplan_json(data_dir, &["history", &id, "--revision", "5"]));
+    assert_eq!(plan_pr(&after_merge, "A-1").status, MultiplanPrStatus::Merged);
 }

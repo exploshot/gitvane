@@ -1166,3 +1166,97 @@ async fn stale_inbox_cursor_does_not_commit_or_persist_signal_validator() {
     assert_eq!(accounts[0].source.as_ref().expect("source").committed.load(Ordering::SeqCst), 0);
     assert_eq!(sql.load_conditional_validators(scope_id).await.expect("validators").len(), 0);
 }
+
+fn searched(data_dir: &Path, arguments: &[&str]) -> Vec<(String, i64)> {
+    let mut command = vec!["pr", "search"];
+    command.extend_from_slice(arguments);
+    let (exit, reply) = json_command(data_dir, &command);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["command"], "pr.search");
+    assert_eq!(reply["result"]["truncated"], false);
+    let mut rows: Vec<(String, i64)> = reply["result"]["rows"]
+        .as_array()
+        .expect("search rows")
+        .iter()
+        .map(|row| {
+            (
+                row["repositoryFullPath"].as_str().expect("repository path").to_owned(),
+                row["pullRequest"]["number"].as_i64().expect("number"),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn pr_search_spans_accounts_and_honors_account_and_query() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let data_dir = directory.path().join("app");
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let seeded = [
+        (
+            ACCOUNT_ONE,
+            "101",
+            "acme/alpha",
+            vec![(1, store::PullRequestState::Open), (2, store::PullRequestState::Merged)],
+        ),
+        (ACCOUNT_TWO, "102", "acme/beta", vec![(3, store::PullRequestState::Open)]),
+    ];
+    let accounts: Vec<String> = seeded
+        .into_iter()
+        .map(|(account, remote_id, full_path, pull_requests)| {
+            runtime.block_on(async {
+                let registered = sql
+                    .register_pull_request_cache(crate::common::github_cache_registration(
+                        account, remote_id, full_path,
+                    ))
+                    .await
+                    .expect("provider repository");
+                let observations = pull_requests
+                    .into_iter()
+                    .map(|(number, state)| {
+                        crate::common::pull_request_observation(
+                            number,
+                            state,
+                            'a',
+                            Default::default(),
+                        )
+                    })
+                    .collect();
+                crate::common::ingest_pull_requests(&sql, &registered, observations, 10).await;
+                registered.account.id.as_str().to_owned()
+            })
+        })
+        .collect();
+    assert_eq!(accounts.len(), 2);
+    close_gui_owner(&sql, &data_dir);
+    drop(sql);
+
+    let open = serde_json::to_string(&PrQuery::State(PrQueryState::Open)).expect("open query");
+    let merged =
+        serde_json::to_string(&PrQuery::State(PrQueryState::Merged)).expect("merged query");
+    let alpha_open = ("acme/alpha".to_owned(), 1);
+    let alpha_merged = ("acme/alpha".to_owned(), 2);
+    let beta_open = ("acme/beta".to_owned(), 3);
+
+    assert_eq!(searched(&data_dir, &["--query", &open]), [alpha_open.clone(), beta_open.clone()]);
+    assert_eq!(
+        searched(&data_dir, &["--provider-account-id", &accounts[0], "--query", &open]),
+        [alpha_open]
+    );
+    assert_eq!(
+        searched(&data_dir, &["--provider-account-id", &accounts[1], "--query", &open]),
+        [beta_open]
+    );
+    assert_eq!(searched(&data_dir, &["--query", &merged]), [alpha_merged]);
+
+    let unknown = RecordId::generate().expect("unknown account id");
+    let (exit, refused) = json_command(
+        &data_dir,
+        &["pr", "search", "--provider-account-id", unknown.as_str(), "--query", &open],
+    );
+    assert_ne!(exit, 0, "{refused}");
+    assert_eq!(refused["status"], "failure", "{refused}");
+}

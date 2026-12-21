@@ -156,7 +156,7 @@ fn matching_remote_name(path: &str, remote_url: &str) -> Result<Option<String>> 
 pub fn fetch_review_commits(
     path: &str,
     remote_url: &str,
-    source_ref: &str,
+    source_refs: &[String],
     commit_oids: &[String],
     credentials: &dyn CredentialSource,
 ) -> Result<ReviewCommitFetchOutcome> {
@@ -165,7 +165,7 @@ pub fn fetch_review_commits(
     }
     match matching_remote_name(path, remote_url)? {
         Some(remote_name) => {
-            fetch_review_commits_from(path, &remote_name, source_ref, commit_oids, credentials)
+            fetch_review_commits_from(path, &remote_name, source_refs, commit_oids, credentials)
         }
         None => Ok(ReviewCommitFetchOutcome::NoMatchingRemote),
     }
@@ -174,24 +174,26 @@ pub fn fetch_review_commits(
 pub fn fetch_review_commits_from(
     path: &str,
     remote_name: &str,
-    source_ref: &str,
+    source_refs: &[String],
     commit_oids: &[String],
     credentials: &dyn CredentialSource,
 ) -> Result<ReviewCommitFetchOutcome> {
-    let outstanding = fetch_missing_review_commits(
-        path,
-        &ReviewCommitFetch {
-            remote_name: remote_name.to_owned(),
-            source_ref: source_ref.to_owned(),
-            commit_oids: commit_oids.to_vec(),
-        },
-        credentials,
-    )?;
-    if outstanding.is_empty() {
-        Ok(ReviewCommitFetchOutcome::Fetched)
-    } else {
-        Err(Error::ReviewRepository { reason: ReviewRepositoryRejection::MissingCommit })
+    let mut outstanding = commit_oids.to_vec();
+    for source_ref in source_refs {
+        outstanding = fetch_missing_review_commits(
+            path,
+            &ReviewCommitFetch {
+                remote_name: remote_name.to_owned(),
+                source_ref: source_ref.clone(),
+                commit_oids: outstanding,
+            },
+            credentials,
+        )?;
+        if outstanding.is_empty() {
+            return Ok(ReviewCommitFetchOutcome::Fetched);
+        }
     }
+    Err(Error::ReviewRepository { reason: ReviewRepositoryRejection::MissingCommit })
 }
 
 pub fn select_review_inventory(

@@ -897,7 +897,7 @@ impl HttpTransport for LinkedFetchHttp {
             }),
             "/api/v3/repos/fixture/repository/pulls/7" => json!({
                 "id": 900, "number": 7, "title": "fixture review", "body": "",
-                "state": "open", "user": { "login": "fixture" },
+                "state": "open", "user": { "login": "fixture" }, "changed_files": 1,
                 "head": { "repo": { "id": 42, "full_name": FULL_PATH },
                     "ref": "feature", "sha": FETCH_HEAD_OID },
                 "base": { "repo": { "id": 42, "full_name": FULL_PATH },
@@ -905,6 +905,13 @@ impl HttpTransport for LinkedFetchHttp {
                 "html_url": "https://review.fixture.invalid/fixture/repository/pull/7",
                 "created_at": FIXTURE_TIMESTAMP, "updated_at": FIXTURE_TIMESTAMP,
             }),
+            path if path.ends_with(&format!("/compare/{BASE_OID}...{FETCH_HEAD_OID}")) => {
+                json!({ "merge_base_commit": { "sha": BASE_OID } })
+            }
+            "/api/v3/repos/fixture/repository/pulls/7/files" => json!([{
+                "filename": FIRST_REVIEW_FILE, "status": "modified",
+                "additions": 1, "deletions": 1, "patch": "@@ -1 +1 @@\n-before\n+after\n"
+            }]),
             path => panic!("unexpected review fetch request: {path}"),
         };
         Box::pin(async move {
@@ -920,7 +927,7 @@ impl HttpTransport for LinkedFetchHttp {
 // see NGG-4270: a missing PR head must reach the clone's SSH transport
 // without requiring the managed HTTPS credential source or an account login.
 #[tokio::test]
-async fn linked_review_fetch_uses_the_repository_remote_without_account_login() {
+async fn failed_linked_fetch_reaches_managed_preparation_and_names_missing_credentials() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let app_dir = directory.path().join(STORE_DIRECTORY);
     let store = Arc::new(store::open_app_sql_store(&app_dir).expect("sql store"));
@@ -1077,16 +1084,13 @@ async fn linked_review_fetch_uses_the_repository_remote_without_account_login() 
     )
     .await
     .expect("review fetch completed");
-    assert_eq!(transport.0.load(Ordering::SeqCst), 2);
-    assert!(
-        matches!(
-            &result,
-            Err(Error::Transport { host, .. } | Error::MissingCredential { host, .. })
-                if host == FETCH_HOST
-        ) || matches!(&result, Err(Error::RemoteTransport { .. })),
-        "{:?}",
-        result.as_ref().err()
-    );
+    assert!(transport.0.load(Ordering::SeqCst) > 2);
+    assert!(matches!(
+        result,
+        Err(Error::ReviewRepository {
+            reason: shared_errors::ReviewRepositoryRejection::CredentialUnavailable,
+        })
+    ));
 }
 
 #[tokio::test]

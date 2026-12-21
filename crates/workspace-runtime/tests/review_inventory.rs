@@ -237,7 +237,7 @@ fn review_start_fetches_a_remote_only_head_then_diffs_locally() {
     let outcome = fetch_review_commits_from(
         path,
         "origin",
-        &source_ref,
+        &[source_ref],
         &[base.clone(), head.clone()],
         &DenyCredentials,
     )
@@ -248,4 +248,54 @@ fn review_start_fetches_a_remote_only_head_then_diffs_locally() {
         select_review_inventory(&fence, Some(path)).expect("local inventory"),
         ReviewInventorySelection::Local
     );
+}
+
+#[test]
+fn review_start_fetches_a_missing_base_outside_the_head_history() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let source_path = directory.path().join("source");
+    let linked_path = directory.path().join("linked");
+    let source = Repository::init(&source_path).expect("source repository");
+    fs::write(source_path.join("file.txt"), "before\n").expect("initial file");
+    let ancestor = commit(&source, "ancestor");
+    let linked = Repository::clone(source_path.to_str().expect("source path"), &linked_path)
+        .expect("linked repository");
+    fs::write(source_path.join("file.txt"), "head\n").expect("head file");
+    let head = commit(&source, "head");
+    source
+        .reference(
+            CHANGE_REQUEST_HEAD_REF,
+            git2::Oid::from_str(&head).expect("head oid"),
+            false,
+            "review head",
+        )
+        .expect("review head ref");
+    source
+        .set_head_detached(git2::Oid::from_str(&ancestor).expect("ancestor oid"))
+        .expect("diverge base history");
+    fs::write(source_path.join("file.txt"), "base\n").expect("base file");
+    let base = commit(&source, "base");
+    let base_ref = "refs/heads/review-base";
+    source
+        .reference(base_ref, git2::Oid::from_str(&base).expect("base oid"), false, "base")
+        .expect("base ref");
+    let path = linked.workdir().expect("linked workdir").to_str().expect("linked path");
+    let commits = [head, base];
+    assert_eq!(missing_review_commits(path, &commits).expect("missing commits"), commits.to_vec());
+    assert_eq!(
+        fetch_review_commits_from(
+            path,
+            "origin",
+            &[CHANGE_REQUEST_HEAD_REF.to_owned(), base_ref.to_owned()],
+            &commits,
+            &DenyCredentials,
+        )
+        .expect("head and divergent base fetched"),
+        ReviewCommitFetchOutcome::Fetched
+    );
+    let files =
+        workspace_runtime::review_inventory::local_review_files(path, &commits[1], &commits[0])
+            .expect("local file inventory");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "file.txt");
 }

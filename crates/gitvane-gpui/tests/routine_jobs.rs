@@ -54,13 +54,14 @@ fn superseded_local_and_remote_jobs_disappear_without_messages_or_toasts(cx: &mu
     let remote = settle_response(RpcResponse::Failure(RpcErrorResponse {
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,
-        session_id: RemoteSessionId::new("session-00000001".to_owned()).expect("session"),
-        incarnation: RemoteIncarnationId::new("incarnation-00001".to_owned()).expect("incarnation"),
+        session_id: RemoteSessionId::try_from("session-00000001".to_owned()).expect("session"),
+        incarnation: RemoteIncarnationId::try_from("incarnation-00001".to_owned())
+            .expect("incarnation"),
         id: RequestId::new(1).expect("request"),
-        grant_id: RemoteGrantId::new("grant-0000000001".to_owned()).expect("grant"),
+        grant_id: RemoteGrantId::try_from("grant-0000000001".to_owned()).expect("grant"),
         error: RpcFailure {
             code: RpcFailureCode::ExecutionFailed,
-            message: ProtocolText::new("refused error (job_superseded)".to_owned())
+            message: ProtocolText::try_from("refused error (job_superseded)".to_owned())
                 .expect("diagnostic"),
             data: None,
             typed: Some(Box::new(RpcTypedFailure::from_error(&local).expect("typed cancellation"))),

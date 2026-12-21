@@ -94,11 +94,22 @@ const REV_PARSE_HEAD: [&str; 2] = ["rev-parse", "HEAD"];
 const UNPUSHED_WORK: [&str; 6] =
     ["rev-list", "-n1", "--exclude=refs/tags/*", "--all", "--not", "--remotes"];
 const SUBMODULE_STATUS: [&str; 4] = ["status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
-const SUBMODULE_STATUS_IGNORING_CTIME: [&str; 6] =
-    [CONFIG, IGNORE_CTIME, "status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
+const SUBMODULE_STATUS_IGNORING_CTIME: [&str; 8] = [
+    CONFIG,
+    IGNORE_CTIME,
+    CONFIG,
+    MINIMAL_CHECK_STAT,
+    "status",
+    PORCELAIN,
+    UNTRACKED_ALL,
+    IGNORE_SUBMODULES,
+];
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const TRUST_CTIME: &str = "core.trustctime=true";
 const IGNORE_CTIME: &str = "core.trustctime=false";
+const MINIMAL_CHECK_STAT: &str = "core.checkStat=minimal";
+const STRICT_STAT: [&str; 2] = [CONFIG, TRUST_CTIME];
+const LENIENT_STAT: [&str; 4] = [CONFIG, IGNORE_CTIME, CONFIG, MINIMAL_CHECK_STAT];
 const CONFIG: &str = "-c";
 const HOOK_NAME: &str = "reference-transaction";
 const HOOKS_DIRECTORY: &str = "hooks";
@@ -937,7 +948,7 @@ pub(crate) fn linked_worktree_has_changes(
     untracked: &'static str,
     submodules: SubmoduleStatus,
 ) -> Result<bool, Error> {
-    worktree_status_has_changes(linked, environment, untracked, submodules, TRUST_CTIME)
+    worktree_status_has_changes(linked, environment, untracked, submodules, &STRICT_STAT)
 }
 
 fn worktree_status_has_changes(
@@ -945,11 +956,10 @@ fn worktree_status_has_changes(
     environment: GitEnvironmentPolicy,
     untracked: &'static str,
     submodules: SubmoduleStatus,
-    ctime_config: &'static str,
+    stat_config: &[&str],
 ) -> Result<bool, Error> {
     let output = command(linked, environment)?
-        .arg(CONFIG)
-        .arg(ctime_config)
+        .args(stat_config)
         .arg(CONFIG)
         .arg(STATUS_CONFIG)
         .arg(STATUS)
@@ -977,7 +987,7 @@ pub(crate) fn cleanup_worktree_blocker(
     environment: GitEnvironmentPolicy,
     submodules: SubmoduleStatus,
 ) -> Result<Option<CleanupWorktreeBlocker>, Error> {
-    if linked_worktree_has_changes(linked, environment, UNTRACKED_ALL, submodules)? {
+    if worktree_status_has_changes(linked, environment, UNTRACKED_ALL, submodules, &LENIENT_STAT)? {
         return Ok(Some(CleanupWorktreeBlocker::Dirty));
     }
     let count = worktree_ignored_path_count(linked, submodules == SubmoduleStatus::Ignore)?;
@@ -3650,7 +3660,7 @@ fn cleanup_branch_inner(
                 environment,
                 UNTRACKED_ALL,
                 SubmoduleStatus::Ignore,
-                IGNORE_CTIME,
+                &LENIENT_STAT,
             )? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: path.to_owned() });
             }

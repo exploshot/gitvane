@@ -1384,11 +1384,20 @@ fn dispatch_mutation(
             let abandoned = abandon_cleanup
                 .map(|pointer| git_engine::abandon_merge_cleanup(path, &pointer))
                 .transpose()?;
-            let mut pruned = git_engine::prune_worktrees(path)?;
-            if let Some(abandoned) = abandoned {
-                pruned.cleanup_recovery.insert(0, abandoned);
+            match (git_engine::prune_worktrees(path), abandoned) {
+                (Ok(mut pruned), abandoned) => {
+                    if let Some(abandoned) = abandoned {
+                        pruned.cleanup_recovery.insert(0, abandoned);
+                    }
+                    Ok(MutationResult::PruneWorktrees(pruned))
+                }
+                (Err(source), Some(abandoned)) => Err(Error::WorktreePruneAfterAbandon {
+                    path: abandoned.path,
+                    detail: abandoned.detail,
+                    source: Box::new(source),
+                }),
+                (Err(error), None) => Err(error),
             }
-            Ok(MutationResult::PruneWorktrees(pruned))
         }
 
         MutationOperation::CreateTag { request } => {

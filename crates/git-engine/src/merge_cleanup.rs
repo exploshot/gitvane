@@ -2294,6 +2294,15 @@ fn replay_merge_cleanup_record(
         write_merge_cleanup_journal(&staging, &record, true)?;
     }
     *scope = validated_scope;
+    if record.quarantine.is_some()
+        && let Some(metadata) = merge_cleanup_metadata(&recovery)?
+    {
+        validate_cleanup(
+            metadata.is_dir() && (metadata.dev(), metadata.ino()) == record.checkout_identity,
+            &recovery,
+            cleanup_check::CHECKOUT_IDENTITY,
+        )?;
+    }
     if branch_exists && let (Some(backup), Some(_)) = (&record.backup, &record.quarantine) {
         let identity = backup
             .identity
@@ -2605,10 +2614,10 @@ impl MergeCleanupRecovery {
             Ok(false) => return,
             Ok(true) => (StagedPathStatus::Completed, None, None, Vec::new()),
             Err(source) => {
+                let abandonable = scope.abandonable && cleanup_replay_requires_abandonment(&source);
                 let error = cleanup_recovery_error(path, source);
                 let code = error.code().to_owned();
                 let detail = error.to_string();
-                let abandonable = scope.abandonable;
                 self.pending.push((scope, error));
                 let repository_path = match repo.workdir() {
                     Some(path) => path,
@@ -2663,6 +2672,25 @@ const CHECK_POINTER_PATH: &str = "pointer path matches staging name";
 const CHECK_STAGING_ROOT: &str = "staging root matches repository identity";
 #[cfg(unix)]
 const CHECK_ORPHAN_JOURNAL: &str = "journal has a published pointer";
+
+#[cfg(unix)]
+fn cleanup_replay_requires_abandonment(source: &std::io::Error) -> bool {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> =
+        source.get_ref().map(|error| error as _);
+    while let Some(error) = cause {
+        if let Some(Error::MergeCleanupValidation { check, .. }) = error.downcast_ref::<Error>() {
+            return matches!(
+                *check,
+                REGISTRATION_MISSING
+                    | cleanup_check::CHECKOUT_IDENTITY
+                    | cleanup_check::BACKUP_DIRECTORY_MATCH
+                    | cleanup_check::STAGING_IDENTITY
+            );
+        }
+        cause = error.source();
+    }
+    false
+}
 
 #[cfg(unix)]
 fn cleanup_recovery_error(path: &std::path::Path, source: std::io::Error) -> Error {
@@ -2735,6 +2763,7 @@ fn replay_merge_cleanup_pointer(
     common: &std::path::Path,
     path: &std::path::Path,
     scope: &mut PendingMergeCleanupScope,
+    outcomes: &mut Vec<shared_types::MergeCleanupRecoveryOutcome>,
 ) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
 
@@ -2760,8 +2789,8 @@ fn replay_merge_cleanup_pointer(
     }
     let journal = merge_cleanup_journal_path(staging)?;
     if merge_cleanup_metadata(&journal.with_extension(ABANDONED_EXTENSION))?.is_some() {
-        abandon_merge_cleanup_record(repo, path)?;
-        return Ok(true);
+        outcomes.push(abandon_merge_cleanup_record(repo, path)?);
+        return Ok(false);
     }
     if merge_cleanup_metadata(&journal)?.is_some() {
         replay_merge_cleanup_record(repo, root, &journal, &pointer, scope)?;
@@ -3187,8 +3216,24 @@ fn discover_merge_cleanup_scope(
 }
 
 #[cfg(unix)]
-type CleanupRecordPaths =
-    (Vec<(Option<std::path::PathBuf>, std::path::PathBuf)>, Vec<std::path::PathBuf>);
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum CleanupRecordPath {
+    Pointer { path: std::path::PathBuf, intent: std::path::PathBuf },
+    LoneIntent(std::path::PathBuf),
+}
+
+#[cfg(unix)]
+impl CleanupRecordPath {
+    fn paths(&self) -> (&std::path::Path, &std::path::Path) {
+        match self {
+            Self::Pointer { path, intent } => (path, intent),
+            Self::LoneIntent(path) => (path, path),
+        }
+    }
+}
+
+#[cfg(unix)]
+type CleanupRecordPaths = (Vec<CleanupRecordPath>, Vec<std::path::PathBuf>);
 
 #[cfg(unix)]
 fn scan_merge_cleanup_records(common: &std::path::Path) -> Result<CleanupRecordPaths, Error> {
@@ -3217,13 +3262,16 @@ fn scan_merge_cleanup_records(common: &std::path::Path) -> Result<CleanupRecordP
                 let suffix = &bytes[JOURNAL_POINTER_PREFIX.len()..];
                 let mut intent_name = std::ffi::OsString::from(STAGING_INTENT_PREFIX);
                 intent_name.push(std::ffi::OsString::from_vec(suffix.to_vec()));
-                paths.push((Some(common.join(intent_name)), entry.path()));
+                paths.push(CleanupRecordPath::Pointer {
+                    path: entry.path(),
+                    intent: common.join(intent_name),
+                });
             } else if bytes.starts_with(STAGING_INTENT_PREFIX.as_bytes()) {
-                paths.push((None, entry.path()));
+                paths.push(CleanupRecordPath::LoneIntent(entry.path()));
             }
         }
     }
-    paths.sort_by(|left, right| (left.0.is_none(), &left.1).cmp(&(right.0.is_none(), &right.1)));
+    paths.sort();
     Ok((paths, stale_snapshots))
 }
 
@@ -3244,24 +3292,28 @@ pub(crate) fn replay_merge_cleanup_quarantines(
         let unblocking = PendingMergeCleanupScope { named: true, ..Default::default() };
         recovery.record(repo, &snapshot, unblocking, swept);
     }
-    for (companion_intent, path) in paths {
+    for record in paths {
+        let (path, intent_path) = record.paths();
         let mut scope = PendingMergeCleanupScope::default();
         let mut replay = (|| {
-            if merge_cleanup_metadata(&path)?.is_none() {
+            if merge_cleanup_metadata(path)?.is_none() {
                 return Ok(false);
             }
-            if companion_intent.is_none() {
-                replay_merge_cleanup_staging_intent(repo, &common, &path)
-            } else {
-                replay_merge_cleanup_pointer(repo, &common, &path, &mut scope)
+            match &record {
+                CleanupRecordPath::LoneIntent(path) => {
+                    replay_merge_cleanup_staging_intent(repo, &common, path)
+                }
+                CleanupRecordPath::Pointer { path, .. } => replay_merge_cleanup_pointer(
+                    repo,
+                    &common,
+                    path,
+                    &mut scope,
+                    &mut recovery.outcomes,
+                ),
             }
         })();
         let mut discovery_error = None;
         if replay.is_err() && !scope.validated {
-            let intent_path = match companion_intent.as_deref() {
-                Some(intent) => intent,
-                None => &path,
-            };
             match discover_merge_cleanup_scope(repo, &common, intent_path) {
                 Ok(DiscoveredCleanup::Scope(mut discovered)) => {
                     discovered.abandonable = scope.abandonable;
@@ -3270,13 +3322,13 @@ pub(crate) fn replay_merge_cleanup_quarantines(
                 Ok(DiscoveredCleanup::Orphaned(record)) => {
                     replay = discard_orphaned_cleanup(&common, &record).map(|()| true);
                 }
-                Err(source) if companion_intent.is_some() => {
+                Err(source) if matches!(record, CleanupRecordPath::Pointer { .. }) => {
                     discovery_error = Some((intent_path, source));
                 }
                 Err(_) => {}
             }
         }
-        recovery.record(repo, &path, scope, replay);
+        recovery.record(repo, path, scope, replay);
         if let Some((intent_path, source)) = discovery_error {
             recovery.record(
                 repo,
@@ -3641,26 +3693,20 @@ fn preflight_recovery(repo: &Repository) -> Result<MergeCleanupRecovery, Error> 
         .map_err(|source| cleanup_recovery_error(repo.commondir(), source))?;
     let (paths, _) = scan_merge_cleanup_records(&common)?;
     let mut recovery = MergeCleanupRecovery::default();
-    for (companion_intent, path) in paths {
-        let intent_path = match companion_intent.as_deref() {
-            Some(intent) => intent,
-            None => &path,
-        };
+    for record in paths {
+        let (path, intent_path) = record.paths();
         let (unresolved, error) = match discover_merge_cleanup_scope(repo, &common, intent_path) {
             Ok(DiscoveredCleanup::Scope(scope)) if scope.validated => continue,
             Ok(DiscoveredCleanup::Orphaned(_)) => continue,
             Ok(DiscoveredCleanup::Scope(scope)) => (
                 scope,
-                cleanup_recovery_error(
-                    &path,
-                    invalid_cleanup(&path, cleanup_check::SCOPE_DISCOVERY),
-                ),
+                cleanup_recovery_error(path, invalid_cleanup(path, cleanup_check::SCOPE_DISCOVERY)),
             ),
-            Err(_) if companion_intent.is_none() => continue,
+            Err(_) if !matches!(record, CleanupRecordPath::Pointer { .. }) => continue,
             Err(source) => (
                 PendingMergeCleanupScope::default(),
                 cleanup_recovery_error(
-                    &path,
+                    path,
                     cleanup_step(intent_path, cleanup_check::SCOPE_DISCOVERY, source),
                 ),
             ),
@@ -4294,7 +4340,7 @@ pub fn abandon_merge_cleanup(
     #[cfg(not(unix))]
     {
         let _ = (repo_path, pointer);
-        Err(Error::Git { operation: OPERATION, detail: REGISTRATION_MISSING.to_owned() })
+        Err(Error::MergeCleanupAbandonUnsupported)
     }
 }
 

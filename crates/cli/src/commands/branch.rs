@@ -62,7 +62,6 @@ const CLEANUP_STATE_READ_FAILED: &str = "State read failed";
 const CLEANUP_EMPTY: &str = "No branches to clean up\n";
 const CLEANUP_LOGICAL_BYTES: &str = "logical bytes estimated";
 const CLEANUP_MEASUREMENT_FAILED: &str = "Worktree measurement failed";
-const CLEANUP_REPORT_UNAVAILABLE: &str = "Post-cleanup report unavailable";
 const CLEANUP_SUMMARY_FAILED: &str = "failed";
 pub const BLOCKER_WORKTREE_LOCKED: &str = "worktree locked by an agent";
 pub const BLOCKER_REPOSITORY_MUTATION_LEASE: &str =
@@ -808,9 +807,12 @@ async fn cleanup_branches(
         (false, true) => output.with_exit_status(crate::reply::EXIT_PARTIAL_BUSY),
         (false, false) => output,
     };
-    match first_error.or(first_busy).or(report_error) {
-        None => Ok(output),
-        Some(error) => Ok(output.with_partial_failure(error)),
+    match (first_error.or(first_busy), report_error) {
+        (Some(error), Some(report_error)) => {
+            Ok(output.with_partial_failure(report_error).with_partial_failure(error))
+        }
+        (Some(error), None) | (None, Some(error)) => Ok(output.with_partial_failure(error)),
+        (None, None) => Ok(output),
     }
 }
 

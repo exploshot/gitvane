@@ -3647,12 +3647,17 @@ fn merge_cleanup_recovery_resolves_observed_stale_states_without_losing_copies()
                 &["--abandon-cleanup", fixture.pointer.to_str().expect("pointer")]
             );
             let retained = std::fs::read(backup.join("tracked")).expect("backup before abandon");
-            if state == "missing-registration" {
+            let abandoned = if state == "missing-registration" {
                 std::fs::hard_link(&fixture.record, fixture.record.with_extension("abandoned"))
                     .expect("interrupted abandonment after archive publication");
-            }
-            let abandoned = git_engine::abandon_merge_cleanup(repo_path, &fixture.pointer)
-                .expect("explicit abandonment");
+                let mut resumed =
+                    git_engine::prune_worktrees(repo_path).expect("resume abandonment");
+                assert_eq!(resumed.cleanup_recovery.len(), 1);
+                resumed.cleanup_recovery.remove(0)
+            } else {
+                git_engine::abandon_merge_cleanup(repo_path, &fixture.pointer)
+                    .expect("explicit abandonment")
+            };
             assert_eq!(abandoned.status, shared_types::StagedPathStatus::Completed);
             assert!(
                 abandoned

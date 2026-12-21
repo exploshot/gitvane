@@ -53,6 +53,8 @@ const FOREIGN_BYTES: &[u8] = b"user data";
 const RECOVERY_COMMAND_LABEL: &str = "Recovery command";
 const COMPLETED_LABEL: &str = "Completed merge cleanup";
 const ATTENTION_LABEL: &str = "Merge cleanup requires attention";
+const SCRIPT_SHIM: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
 
 fn run(fixture: &common::Fixture, repository: &Path, arguments: &[&str]) -> Output {
     let data_dir = fixture.temp.path().join(DATA_DIRECTORY);
@@ -675,6 +677,20 @@ fn worktree_prune_blocked_recovery_names_the_entry_without_repeating_itself() {
     assert!(!text.contains(RECOVERY_COMMAND_LABEL), "{text}");
     assert_eq!(std::fs::read(&foreign).unwrap(), FOREIGN_BYTES);
     assert!(stale.journal.is_file());
+    let pending = json(&fixture, &fixture.path, &["worktree", "prune"]);
+    let outcomes = pending["result"]["data"]["cleanupRecovery"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 1, "{pending}");
+    assert_eq!(
+        outcomes[0]["recoveryCommand"],
+        serde_json::json!(["gv", "--repo", fixture.repo.workdir().unwrap(), "worktree", "prune"])
+    );
+    std::fs::remove_file(&foreign).unwrap();
+    let retried = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(retried.status.success(), "{retried:?}");
+    let text = String::from_utf8(retried.stdout).unwrap();
+    assert!(text.contains(COMPLETED_LABEL), "{text}");
+    assert!(!text.contains(ATTENTION_LABEL), "{text}");
+    assert!(!stale.journal.exists());
 }
 
 fn git_in(directory: &Path, arguments: &[&str]) {
@@ -853,6 +869,7 @@ fn worktree_prune_discards_a_cleanup_record_whose_checkout_registration_and_stag
 #[test]
 fn worktree_prune_suggested_abandonment_keeps_recovery_and_unblocks_unrelated_branch() {
     let fixture = common::repository();
+    create_contained_branch(&fixture, VANISHED_BRANCH);
     let stale = vanished_quarantine(&fixture);
     std::fs::write(stale.recovery.join(FOREIGN_FILE), FOREIGN_BYTES).unwrap();
     let pending = json(&fixture, &fixture.path, &["worktree", "prune"]);
@@ -867,6 +884,7 @@ fn worktree_prune_suggested_abandonment_keeps_recovery_and_unblocks_unrelated_br
     assert!(!stale.journal.exists());
     assert!(!Path::new(pointer).exists());
     assert_eq!(std::fs::read(stale.recovery.join(FOREIGN_FILE)).unwrap(), FOREIGN_BYTES);
+    fixture.repo.find_branch(VANISHED_BRANCH, BranchType::Local).unwrap().delete().unwrap();
     create_contained_branch(&fixture, LANDED_BRANCH);
     let cleanup = hygiene_cleanup(&fixture);
     assert_eq!(cleanup["result"]["counts"]["removed"], 1, "{cleanup}");
@@ -878,9 +896,8 @@ fn branch_hygiene_partial_failure_prints_report_once_with_real_newlines() {
     let fixture = common::repository();
     create_contained_branch(&fixture, LANDED_BRANCH);
     let hook = fixture.repo.path().join("hooks/reference-transaction");
-    std::fs::write(&hook, "#!/bin/sh\n[ \"$1\" != prepared ] || exit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
-        .unwrap();
+    std::fs::write(hook.with_extension("body"), "[ \"$1\" != prepared ] || exit 1\n").unwrap();
+    std::os::unix::fs::symlink(SCRIPT_SHIM, &hook).unwrap();
     let output =
         run(&fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"]);
     assert!(!output.status.success(), "{output:?}");

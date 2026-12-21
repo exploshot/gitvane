@@ -304,6 +304,15 @@ pub enum Error {
         #[source]
         source: MergeCleanupRecoveryCause,
     },
+    #[error("merge cleanup abandonment requires Unix")]
+    MergeCleanupAbandonUnsupported,
+    #[error("cleanup replay abandoned at {path}{}; worktree prune failed: {source}", cause_suffix(.detail))]
+    WorktreePruneAfterAbandon {
+        path: String,
+        detail: Option<String>,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("model provider login is unavailable")]
     ModelProviderLoginUnavailable,
     #[error("model provider login failed")]

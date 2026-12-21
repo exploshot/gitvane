@@ -1,6 +1,11 @@
 use std::env::VarError;
 use std::sync::Arc;
 
+use crate::team_document_endpoint::local_key_vault;
+use team_docs::KeyVault;
+use tokio::sync::Mutex;
+use workspace_runtime::team_identity::local_device;
+
 use providers::gitvane_account::{
     ACCOUNT_RELAY_URL_ENV, DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
     RelayPoll, StoredAccount,
@@ -21,6 +26,8 @@ const UNAUTHORIZED_STATUS: u16 = 401;
 struct ConfiguredRelay {
     client: RelayClient,
     store: OsGitVaneAccountStore,
+    vault: Arc<dyn KeyVault + Send + Sync>,
+    bound: Mutex<Option<String>>,
 }
 
 pub fn resolve_account_relay_url(
@@ -57,7 +64,15 @@ impl GitVaneAccountRelay {
     }
 
     pub fn new(client: RelayClient, store: OsGitVaneAccountStore) -> Self {
-        Self { configured: Some(ConfiguredRelay { client, store }) }
+        Self::with_key_vault(client, store, Arc::new(local_key_vault()))
+    }
+
+    pub fn with_key_vault(
+        client: RelayClient,
+        store: OsGitVaneAccountStore,
+        vault: Arc<dyn KeyVault + Send + Sync>,
+    ) -> Self {
+        Self { configured: Some(ConfiguredRelay { client, store, vault, bound: Mutex::new(None) }) }
     }
 
     fn configured(&self) -> Result<&ConfiguredRelay> {
@@ -106,13 +121,15 @@ impl AccountRelay for GitVaneAccountRelay {
         Box::pin(async move {
             let relay = self.configured()?;
             let device_code = OAuthSecret::new(credential.expose())?;
-            Ok(match relay.client.poll(&device_code).await? {
+            let key = local_device(relay.vault.as_ref())?;
+            Ok(match relay.client.poll(&device_code, &key).await? {
                 RelayPoll::Pending => GitVaneEnrollmentPoll::Pending,
                 RelayPoll::SlowDown => GitVaneEnrollmentPoll::SlowDown,
                 RelayPoll::Denied => GitVaneEnrollmentPoll::Denied,
                 RelayPoll::Expired => GitVaneEnrollmentPoll::Expired,
                 RelayPoll::Approved { device_id, token } => {
                     relay.store.save(&DeviceCredential { device_id: device_id.clone(), token })?;
+                    *relay.bound.lock().await = Some(device_id.clone());
                     GitVaneEnrollmentPoll::Approved { device_id }
                 }
             })
@@ -127,17 +144,28 @@ impl AccountRelay for GitVaneAccountRelay {
             let Some(credential) = relay.store.load()? else {
                 return Ok(account_status(GitVaneConnectionState::Disconnected, None));
             };
-            let state = match relay.client.list_devices(&credential.token).await {
-                Ok(devices) => {
-                    let active = devices
-                        .iter()
-                        .any(|device| device.id == credential.device_id && !device.revoked);
-                    if active {
-                        GitVaneConnectionState::Connected
-                    } else {
-                        GitVaneConnectionState::Revoked
-                    }
+            let state = match async {
+                let devices = relay.client.list_devices(&credential.token).await?;
+                if !devices
+                    .iter()
+                    .any(|device| device.id == credential.device_id && !device.revoked)
+                {
+                    return Ok(GitVaneConnectionState::Revoked);
                 }
+                let mut bound = relay.bound.lock().await;
+                if bound.as_ref() != Some(&credential.device_id) {
+                    let key = local_device(relay.vault.as_ref())?;
+                    relay
+                        .client
+                        .bind_endpoint_key(&credential.token, &credential.device_id, &key)
+                        .await?;
+                    *bound = Some(credential.device_id.clone());
+                }
+                Ok(GitVaneConnectionState::Connected)
+            }
+            .await
+            {
+                Ok(state) => state,
                 Err(error) if is_unauthorized(&error) => GitVaneConnectionState::Revoked,
                 Err(error) => return Err(error),
             };
@@ -158,7 +186,9 @@ impl AccountRelay for GitVaneAccountRelay {
                 Err(error) if is_unauthorized(&error) => {}
                 Err(error) => return Err(error),
             }
-            relay.store.delete()
+            relay.store.delete()?;
+            *relay.bound.lock().await = None;
+            Ok(())
         })
     }
 }

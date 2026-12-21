@@ -337,6 +337,12 @@ pub enum Error {
     GitVaneEnrollmentDenied,
     #[error("the GitVane account connection code expired")]
     GitVaneEnrollmentExpired,
+    #[error("the GitVane endpoint key is invalid")]
+    GitVaneInvalidEndpointKey,
+    #[error("the GitVane endpoint proof is invalid")]
+    GitVaneInvalidEndpointProof,
+    #[error("the GitVane endpoint key is already in use")]
+    GitVaneEndpointKeyInUse,
     #[error("the GitVane relay refused HTTP {status_code}: {code}")]
     GitVaneRelayRejected { status_code: u16, code: String },
     #[error("owned remote data is held by a live daemon")]

@@ -12,6 +12,9 @@ use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    COMMIT_CARD_ISSUE_SELECTOR, commit_card_copy_selector, commit_row_selector,
+};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
@@ -409,6 +412,10 @@ fn linked_titles(body: &RepositoryPullRequestsBody) -> Vec<String> {
 fn signing_in_links_the_open_repository_and_syncs_its_pull_requests_without_reopening() {
     let tokio = Runtime::new().expect("tokio");
     let (data, repository) = repository_with_github_remote();
+    let referencing = ["#7", "octo/widgets#7"].map(|reference| {
+        git(repository.path(), &["commit", "--allow-empty", "--quiet", "-m", reference]);
+        crate::git_fixture::git(repository.path(), &["rev-parse", "HEAD"])
+    });
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
     mounted
@@ -423,6 +430,22 @@ fn signing_in_links_the_open_repository_and_syncs_its_pull_requests_without_reop
     let titles = linked_titles(&linked);
     assert_eq!(titles, vec![PULL_REQUEST_TITLE.to_owned()]);
     assert!(mounted.double.graphql_calls.load(Ordering::SeqCst) >= 1);
+
+    mounted.settings.update(mounted.window, |settings, cx| settings.close(cx));
+    mounted
+        .view
+        .update(mounted.window, |view, cx| view.show_subview(RepositorySubview::History, cx));
+    for sha in referencing {
+        crate::repository_mount::wait_until(mounted.window, "history", |cx| {
+            mounted.view.read_with(&*cx, |view, _| view.history_settled())
+                && crate::support::bounds(cx, commit_row_selector(&sha)).is_some()
+        });
+        mounted.view.update(mounted.window, |view, cx| view.pin_commit_card(sha.clone(), cx));
+        crate::repository_mount::wait_until(mounted.window, "bound reference", |cx| {
+            crate::support::bounds(cx, commit_card_copy_selector(&sha)).is_some()
+                && crate::support::bounds(cx, COMMIT_CARD_ISSUE_SELECTOR.into()).is_some()
+        });
+    }
 }
 
 #[test]
@@ -509,9 +532,7 @@ fn hex_named_branch_is_not_a_markdown_commit_link_target() {
 #[test]
 fn clicking_markdown_commit_and_pull_request_links_keeps_the_clicked_worktree_tab() {
     use crate::{git_fixture, repository_mount, support};
-    use gitvane_gpui::element_ids::{
-        DETAIL_BODY_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR, commit_row_selector,
-    };
+    use gitvane_gpui::element_ids::{DETAIL_BODY_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR};
     use gitvane_gpui::model::CardTarget;
     use gitvane_gpui::molecules::IssueClick;
 

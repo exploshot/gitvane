@@ -117,17 +117,7 @@ impl RepositoryView {
             move |view| view.integrations.detection_generation != generation,
             cx,
         );
-        let linking = self.runtime.linked_provider(self.path.clone());
-        self.spawn_settings_read(
-            copy::PROVIDER_LINK_JOB,
-            copy::PROVIDER_LINK_FAILURE,
-            linking,
-            |model, linked| {
-                model.set_provider(linked);
-                Ok(())
-            },
-            cx,
-        );
+        self.resolve_picture_origin(cx);
     }
 
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {

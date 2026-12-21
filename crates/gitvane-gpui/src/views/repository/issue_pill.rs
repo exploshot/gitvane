@@ -8,7 +8,7 @@ use workspace_runtime::history_reveal::RevealOutcome;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::jobs::{is_superseded, retry_superseded};
+use crate::jobs::{is_live_duplicate, retry_superseded};
 use crate::model::{CardTarget, CardView, PillCardBody, RepositorySubview};
 use crate::molecules::{IssueClick, SourcePick, SourcePicker};
 use crate::views::CardOpened;
@@ -126,7 +126,7 @@ impl RepositoryView {
                     return;
                 }
                 Ok(_) => {}
-                Err(error) if is_superseded(&error) => return,
+                Err(error) if is_live_duplicate(&error) => return,
                 Err(
                     Error::RevisionNotFound { .. }
                     | Error::RevisionAmbiguous { .. }

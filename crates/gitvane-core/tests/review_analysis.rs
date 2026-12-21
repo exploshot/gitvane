@@ -9,6 +9,7 @@ use gitvane_core::review_analysis::{
     get_review_analysis_page, get_review_precompute_progress, project_review_file,
     rank_pull_request_inbox, resolve_review_file_repository, resolve_review_pull_request_id,
 };
+use gitvane_core::review_analysis_start::{ReviewObservers, start_review_analysis};
 use gitvane_core::review_hotspots::{ReviewHotspotWindow, analyze_with_repository_hotspots};
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
@@ -62,6 +63,14 @@ const SECOND_REVIEW_FILE: &str = "notes/beta.md";
 const DELETED_PIPELINE_ID: u64 = 9;
 const DELETED_PIPELINE_JOBS_PATH: &str = "/pipelines/9/jobs";
 const CI_REPOSITORY_PATH: &str = "/repos/fixture/repository";
+const FETCH_HOST: &str = "review.fixture.invalid";
+const FETCH_API_ORIGIN: &str = "https://review.fixture.invalid/api/v3";
+const FETCH_WEB_ORIGIN: &str = "https://review.fixture.invalid";
+const FETCH_CONNECTION_ID: &str = "github|https://review.fixture.invalid:443/api/v3|1001";
+const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const FETCH_HEAD_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const REMOTE_PULL_REQUEST_ID: &str = "900";
+const FIXTURE_TIMESTAMP: &str = "2026-01-01T00:00:00Z";
 const CI_REQUEST_PATH: &str = "/repositories/42/pulls/7";
 const CI_COMMITS_PATH: &str = "/repositories/42/pulls/7/commits";
 const CI_FORK_PATH: &str = "/repos/fixture/fork";
@@ -874,6 +883,210 @@ async fn linked_repository_fixture()
     store.upsert_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
     (directory, store, repository_id, git_dir)
+}
+
+struct LinkedFetchHttp(AtomicUsize);
+
+impl HttpTransport for LinkedFetchHttp {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let body = match request.url().path() {
+            "/api/v3/repos/fixture/repository" => json!({
+                "id": 42, "full_name": FULL_PATH, "fork": false,
+                "html_url": "https://review.fixture.invalid/fixture/repository",
+            }),
+            "/api/v3/repos/fixture/repository/pulls/7" => json!({
+                "id": 900, "number": 7, "title": "fixture review", "body": "",
+                "state": "open", "user": { "login": "fixture" },
+                "head": { "repo": { "id": 42, "full_name": FULL_PATH },
+                    "ref": "feature", "sha": FETCH_HEAD_OID },
+                "base": { "repo": { "id": 42, "full_name": FULL_PATH },
+                    "ref": "main", "sha": BASE_OID },
+                "html_url": "https://review.fixture.invalid/fixture/repository/pull/7",
+                "created_at": FIXTURE_TIMESTAMP, "updated_at": FIXTURE_TIMESTAMP,
+            }),
+            path => panic!("unexpected review fetch request: {path}"),
+        };
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status: StatusCode::OK,
+                headers: reqwest::header::HeaderMap::new(),
+                body: serde_json::to_vec(&body).expect("review fetch JSON"),
+            })
+        })
+    }
+}
+
+// see NGG-4270: a missing PR head must reach the clone's SSH transport
+// without requiring the managed HTTPS credential source or an account login.
+#[tokio::test]
+async fn linked_review_fetch_uses_the_repository_remote_without_account_login() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let app_dir = directory.path().join(STORE_DIRECTORY);
+    let store = Arc::new(store::open_app_sql_store(&app_dir).expect("sql store"));
+    let account_id = store::RecordId::generate().expect("account id");
+    let repository_id = store::RecordId::generate().expect("repository id");
+    let pull_request_id = store::RecordId::generate().expect("pull request id");
+    let account = store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::SelfHosted,
+        host: store::ProviderHost::parse(FETCH_HOST).expect("host"),
+        origin: InstanceOrigin::parse(FETCH_WEB_ORIGIN).expect("origin").canonical(),
+        remote_account_id: REMOTE_ACCOUNT_ID.to_owned(),
+        credential_reference: store::CredentialReference::parse(CREDENTIAL_REFERENCE)
+            .expect("credential reference"),
+        login: None,
+    };
+    store.upsert_provider_account(account.clone()).await.expect("account stored");
+    let repository = store::ProviderRepositoryRecord {
+        id: repository_id.clone(),
+        provider_account_id: account_id.clone(),
+        remote_repository_id: REMOTE_ID.to_owned(),
+        display_name: FULL_PATH.to_owned(),
+        full_path: FULL_PATH.to_owned(),
+    };
+    store.upsert_provider_repository(repository.clone()).await.expect("repository stored");
+    let pull_request = store::PullRequestRecord {
+        id: pull_request_id.clone(),
+        provider_repository_id: repository_id.clone(),
+        remote_pull_request_id: REMOTE_PULL_REQUEST_ID.to_owned(),
+        number: 7,
+        title: "fixture review".to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(FETCH_HEAD_OID).expect("head"),
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+        display: Default::default(),
+    };
+    store.upsert_pull_request(pull_request).await.expect("pull request stored");
+    let source = directory.path().join("source");
+    let source_repository = git2::Repository::init(&source).expect("source repository");
+    let tree_id = source_repository
+        .treebuilder(None)
+        .expect("tree builder")
+        .write()
+        .expect("empty tree written");
+    let tree = source_repository.find_tree(tree_id).expect("tree found");
+    let signature = git2::Signature::now("fixture", "fixture@example.invalid").expect("signature");
+    let base_oid = source_repository
+        .commit(Some("HEAD"), &signature, &signature, "base", &tree, &[])
+        .expect("present commit")
+        .to_string();
+
+    let checkout = directory.path().join("checkout");
+    let checkout_repository =
+        git2::Repository::clone(source.to_str().expect("source path"), &checkout)
+            .expect("legitimate local clone");
+    assert!(
+        checkout_repository.find_commit(git2::Oid::from_str(&base_oid).expect("base oid")).is_ok()
+    );
+    assert_eq!(
+        checkout_repository
+            .find_commit(git2::Oid::from_str(FETCH_HEAD_OID).expect("head oid"))
+            .expect_err("PR head must require fetching")
+            .code(),
+        git2::ErrorCode::NotFound,
+    );
+    let remote_url = format!("ssh://git@{FETCH_HOST}/{FULL_PATH}.git");
+    checkout_repository.remote_set_url("origin", &remote_url).expect("SSH origin");
+    let local = store::RepositoryRecord {
+        id: store::RecordId::generate().expect("local repository id"),
+        canonical_git_dir: store::LocalDirectoryPath::parse(
+            checkout_repository
+                .path()
+                .canonicalize()
+                .expect("canonical Git directory")
+                .to_str()
+                .expect("Git directory"),
+        )
+        .expect("local directory"),
+        display_name: "checkout".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    store.upsert_repository(local.clone()).await.expect("local repository stored");
+    store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
+
+    let admission_scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&checkout).expect("checkout identity");
+    admission_scope
+        .grant_repository_identity(identity, &checkout, GrantSource::UserDialog)
+        .expect("checkout granted");
+
+    let kind = providers::contract::identity::ProviderKind::GitHub;
+    let api = InstanceOrigin::parse(FETCH_API_ORIGIN).expect("API origin");
+    let web = InstanceOrigin::parse(FETCH_WEB_ORIGIN).expect("web origin");
+    let instance = ProviderInstance::new(kind, Deployment::SelfHosted, api.clone(), web);
+    let provider_scope =
+        AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("remote account"));
+    let credential = BoundCredential::new(
+        provider_scope,
+        api,
+        AuthScheme::default_for(kind),
+        ApiToken::new("fixture-token").expect("token"),
+    )
+    .expect("bound credential");
+    let transport = Arc::new(LinkedFetchHttp(AtomicUsize::new(0)));
+    let adapter = Adapter::GitHub(Box::new(
+        GithubAdapter::new(
+            ApiClient::new(credential, transport.clone(), SpendCaller::ManualRefresh)
+                .expect("client"),
+        )
+        .expect("adapter"),
+    ));
+    let connection = Arc::new(Connection::new(
+        shared_types::provider::ProviderAccount {
+            connection_id: FETCH_CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: shared_types::provider::ProviderDeployment::SelfHosted,
+            account_id: REMOTE_ACCOUNT_ID.to_owned(),
+            login: String::new(),
+            api_origin: FETCH_API_ORIGIN.to_owned(),
+            web_origin: FETCH_WEB_ORIGIN.to_owned(),
+            server_version: None,
+        },
+        adapter,
+        true,
+    ));
+    let provider =
+        ProviderService::new(Arc::clone(&store), Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("provider service");
+    provider.install_test_connection(connection, account_id).await;
+    let result = tokio::time::timeout(
+        FETCH_TIMEOUT,
+        start_review_analysis(
+            WorkspaceReview {
+                connection_id: FETCH_CONNECTION_ID.to_owned(),
+                remote_id: REMOTE_ID.to_owned(),
+                full_path: FULL_PATH.to_owned(),
+                number: 7,
+            },
+            app_dir,
+            &store,
+            &provider,
+            admission_scope,
+            ReviewObservers { progress: Arc::new(|_| Ok(())), pages: None },
+            None,
+        ),
+    )
+    .await
+    .expect("review fetch completed");
+    assert_eq!(transport.0.load(Ordering::SeqCst), 2);
+    assert!(
+        matches!(
+            &result,
+            Err(Error::Transport { host, .. } | Error::MissingCredential { host, .. })
+                if host == FETCH_HOST
+        ) || matches!(&result, Err(Error::RemoteTransport { .. })),
+        "{:?}",
+        result.as_ref().err()
+    );
 }
 
 #[tokio::test]

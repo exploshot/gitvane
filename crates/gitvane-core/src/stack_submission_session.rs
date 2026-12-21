@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::contract::auth::ApiToken;
+use providers::contract::identity::AccountScope;
 use providers::token_credentials::StoredProviderCredentialSource;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
@@ -134,6 +135,8 @@ pub fn git_config_credentials(repository: &Path) -> Arc<dyn git_engine::Reposito
 struct ProviderFirstSource {
     store: Arc<store::SqlStore>,
     helper: Arc<dyn git_engine::CredentialSource>,
+    // see NGG-4270
+    bound_account: Option<AccountScope>,
     selected: std::sync::Mutex<
         Option<(git_engine::RemoteIdentity, Arc<dyn git_engine::CredentialSource>)>,
     >,
@@ -155,16 +158,20 @@ impl ProviderFirstSource {
         }
         let mut source = Arc::clone(&self.helper);
         for profile in store::list_provider_profiles(&self.store)?.profiles {
-            if git_engine::RemoteIdentity::parse(&profile.account.web_origin)? == *remote {
-                let scope = crate::provider_commands::profile_scope(&profile)?;
-                source = Arc::new(StoredProviderCredentialSource::new(
-                    remote.clone(),
-                    scope,
-                    profile,
-                    Arc::clone(&self.helper),
-                ));
-                break;
+            if git_engine::RemoteIdentity::parse(&profile.account.web_origin)? != *remote {
+                continue;
             }
+            let scope = crate::provider_commands::profile_scope(&profile)?;
+            if self.bound_account.as_ref().is_some_and(|bound| *bound != scope) {
+                continue;
+            }
+            source = Arc::new(StoredProviderCredentialSource::new(
+                remote.clone(),
+                scope,
+                profile,
+                Arc::clone(&self.helper),
+            ));
+            break;
         }
         *selected = Some((remote.clone(), Arc::clone(&source)));
         Ok(source)
@@ -196,9 +203,18 @@ pub fn provider_first_credentials(
     store: &Arc<store::SqlStore>,
     repository: &Path,
 ) -> Arc<dyn git_engine::RepositoryCredentials> {
+    provider_first_credentials_for_account(store, repository, None)
+}
+
+pub(crate) fn provider_first_credentials_for_account(
+    store: &Arc<store::SqlStore>,
+    repository: &Path,
+    bound_account: Option<AccountScope>,
+) -> Arc<dyn git_engine::RepositoryCredentials> {
     Arc::new(SingleSourceCredentials(Arc::new(ProviderFirstSource {
         store: Arc::clone(store),
         helper: git_config_source(repository),
+        bound_account,
         selected: std::sync::Mutex::new(None),
     })))
 }

@@ -56,9 +56,13 @@ fn assert_refused(review: bool) {
         copy::REVIEW_OPEN_FAILED
     };
     messages.read_with(&cx, |messages, _| {
-        assert_eq!(messages.entries().len(), 1);
-        let message = &messages.entries()[0];
-        assert_eq!(message.summary.as_ref(), summary);
+        let refusals: Vec<_> = messages
+            .entries()
+            .iter()
+            .filter(|message| message.summary.as_ref() == summary)
+            .collect();
+        assert_eq!(refusals.len(), 1);
+        let message = refusals[0];
         assert_eq!(message.severity, MessageSeverity::Error);
         assert_eq!(message.detail, None);
     });

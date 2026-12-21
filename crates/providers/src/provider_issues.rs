@@ -20,7 +20,7 @@ const GITLAB_ISSUE_SEPARATOR: &str = "-";
 const ISSUE_OPEN: &str = "open";
 const ISSUE_OPENED: &str = "opened";
 const ISSUE_CLOSED: &str = "closed";
-const MILLISECONDS_PER_SECOND: i64 = 1_000;
+pub(crate) const MILLISECONDS_PER_SECOND: i64 = 1_000;
 const GITHUB_CROSS_REFERENCE: &str = "cross-referenced";
 const GITHUB_REFERENCE_TYPE: &str = "issue";
 const GITLAB_RELATES_TO: &str = "relates_to";
@@ -213,6 +213,21 @@ pub fn gitlab_issue(
     issue(value, instance, locator, "iid", "author", "username", "web_url")
 }
 
+pub(crate) fn checked_issue_url(
+    instance: &ProviderInstance,
+    locator: &RepositoryLocator,
+    number: u64,
+    raw_url: &str,
+    url_field: &str,
+) -> Result<String> {
+    let web_url = issue_browser_url(instance, locator, number)?;
+    let url = Url::parse(raw_url).map_err(|_| wire::rejected(url_field))?;
+    if instance.web_origin().accept(&url)?.as_str() != web_url.as_str() {
+        return Err(wire::rejected(url_field));
+    }
+    Ok(web_url)
+}
+
 fn issue(
     value: &Value,
     instance: &ProviderInstance,
@@ -223,12 +238,8 @@ fn issue(
     url_field: &str,
 ) -> Result<ProviderIssue> {
     let number = wire::count(value, number_field)?;
-    let web_url = issue_browser_url(instance, locator, number)?;
     let raw_url = wire::text(value, url_field)?;
-    let url = Url::parse(&raw_url).map_err(|_| wire::rejected(url_field))?;
-    if instance.web_origin().accept(&url)?.as_str() != web_url.as_str() {
-        return Err(wire::rejected(url_field));
-    }
+    let web_url = checked_issue_url(instance, locator, number, &raw_url, url_field)?;
     let assignee_field = if instance.kind() == ProviderKind::GitHub { "login" } else { "username" };
     let assignees = match value.get("assignees") {
         Some(_) => wire::list(value, "assignees")?

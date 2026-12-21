@@ -272,6 +272,7 @@ const GRAPHQL_ERROR_UNKNOWN: &str = "unknown";
 const GRAPHQL_SEGMENT: &str = "graphql";
 const GRAPHQL_ERROR_FORBIDDEN: &str = "forbidden";
 const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
+const REFUSED_REPOSITORY: &str = "repository";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
 const GRAPHQL_RATE_LIMIT_FIELD: &str = "rateLimit";
 const GRAPHQL_RESET_AT_FIELD: &str = "resetAt";
@@ -1786,7 +1787,7 @@ impl ApiClient {
             .await
     }
 
-    fn github_graphql_url(&self) -> Result<Url> {
+    pub(crate) fn github_graphql_url(&self) -> Result<Url> {
         let origin = self.credential.origin();
         match self.scope().instance().deployment() {
             Deployment::SelfHosted => origin.ghes_graphql_url(),
@@ -1805,10 +1806,36 @@ impl ApiClient {
         &self,
         variables: Q::Variables,
     ) -> Result<GraphQlResponse> {
+        let (url, payload, operation) = self.github_request::<Q>(variables)?;
+        self.execute_graphql(url, payload, operation, BackoffPolicy::bounded()).await
+    }
+
+    pub(crate) async fn execute_github_listing<Q: ReadQuery>(
+        &self,
+        variables: Q::Variables,
+    ) -> Result<GraphQlResponse> {
+        let (url, payload, operation) = self.github_request::<Q>(variables)?;
+        self.execute_graphql_classified(url, payload, operation, BackoffPolicy::bounded())
+            .await
+            .map_err(|failure| match failure.refusal {
+                Some((status, refusal)) => Error::ProviderResponse {
+                    provider: self.scope().instance().kind().label().to_string(),
+                    status_code: status.as_u16(),
+                    detail: refusal
+                        .detail_for(self.call(Some(operation)).source, Some(REFUSED_REPOSITORY)),
+                },
+                None => failure.error,
+            })
+    }
+
+    fn github_request<Q: ReadQuery>(
+        &self,
+        variables: Q::Variables,
+    ) -> Result<(Url, Value, &'static str)> {
         let url = self.github_graphql_url()?;
         let body = Q::build_query(variables);
         let payload = serde_json::to_value(&body).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
-        self.execute_graphql(url, payload, body.operation_name, BackoffPolicy::bounded()).await
+        Ok((url, payload, body.operation_name))
     }
 
     pub(crate) async fn execute_gitlab_base_refs(
@@ -1910,6 +1937,7 @@ impl ApiClient {
                     decode_body(&attempted.response, &context).map_err(|error| GraphQlFailure {
                         error,
                         exhausted_on: Some(ConnectionFailure::MalformedResponse),
+                        refusal: None,
                     })?;
                 validate_graphql_envelope(
                     &value,
@@ -1921,6 +1949,7 @@ impl ApiClient {
                 )
                 .map_err(|error| GraphQlFailure {
                     exhausted_on: envelope_exhaustion(&value),
+                    refusal: envelope_refusal(&value),
                     error,
                 })?;
                 Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
@@ -2427,8 +2456,8 @@ fn unauthenticated_get(url: &Url) -> Request {
     request
 }
 
-const PROVIDER_CURSOR_PARAMETER: &str = "after";
-const MAX_PROVIDER_CURSOR_TOKEN_BYTES: usize = 512;
+pub(crate) const PROVIDER_CURSOR_PARAMETER: &str = "after";
+pub(crate) const MAX_PROVIDER_CURSOR_TOKEN_BYTES: usize = 512;
 
 fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
     if candidate.path() != endpoint.path() && Some(candidate.path()) != alternate_path {
@@ -2503,6 +2532,7 @@ fn refused_after(error: Error, delivery: WriteDelivery, failure: ConnectionFailu
 struct GraphQlFailure {
     error: Error,
     exhausted_on: Option<ConnectionFailure>,
+    refusal: Option<(StatusCode, ConnectionFailure)>,
 }
 
 impl GraphQlFailure {
@@ -2513,13 +2543,13 @@ impl GraphQlFailure {
 
 impl From<Error> for GraphQlFailure {
     fn from(error: Error) -> Self {
-        Self { error, exhausted_on: None }
+        Self { error, exhausted_on: None, refusal: None }
     }
 }
 
 impl From<RefusedCall> for GraphQlFailure {
     fn from(refused: RefusedCall) -> Self {
-        Self { error: refused.error, exhausted_on: refused.exhausted_on }
+        Self { error: refused.error, exhausted_on: refused.exhausted_on, refusal: None }
     }
 }
 
@@ -2863,6 +2893,21 @@ fn envelope_exhaustion(value: &Value) -> Option<ConnectionFailure> {
             .map(graphql_error_category)
             .all(|category| matches!(category, GRAPHQL_ERROR_INTERNAL | GRAPHQL_ERROR_COMPLEXITY)))
     .then_some(ConnectionFailure::Timeout)
+}
+
+fn envelope_refusal(value: &Value) -> Option<(StatusCode, ConnectionFailure)> {
+    let mut refusals =
+        value.get("errors")?.as_array()?.iter().map(|error| match graphql_error_category(error) {
+            GRAPHQL_ERROR_NOT_FOUND => Some((StatusCode::NOT_FOUND, ConnectionFailure::NotFound)),
+            GRAPHQL_ERROR_FORBIDDEN
+            | GRAPHQL_ERROR_RESOURCE_ACCESS
+            | GRAPHQL_ERROR_INSUFFICIENT_SCOPES => {
+                Some((StatusCode::FORBIDDEN, ConnectionFailure::Authorization))
+            }
+            _ => None,
+        });
+    let first = refusals.next()??;
+    refusals.all(|next| next == Some(first)).then_some(first)
 }
 
 fn graphql_error_category(error: &Value) -> &'static str {

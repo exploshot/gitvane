@@ -43,6 +43,7 @@ const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
 const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
+const GRAPHQL_PATH: &str = "/api/graphql";
 const CERTIFICATE_SERIAL: u32 = 1621;
 
 fn provider_test_certificate() -> (SslAcceptor, String) {
@@ -78,6 +79,24 @@ fn provider_test_certificate() -> (SslAcceptor, String) {
     acceptor.set_private_key(&key).unwrap();
     acceptor.check_private_key().unwrap();
     (acceptor.build(), String::from_utf8(certificate.to_pem().unwrap()).unwrap())
+}
+
+fn recorded_path(path: String, request: &str, stream: &mut impl Read) -> String {
+    if path != GRAPHQL_PATH {
+        return path;
+    }
+    let length = request
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .map(|(_, value)| value.trim().parse::<usize>().unwrap())
+        .unwrap();
+    assert!(length <= MAX_REQUEST_HEADER_BYTES);
+    let mut body = vec![0_u8; length];
+    stream.read_exact(&mut body).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let state = body["variables"]["states"][0].as_str().unwrap().to_ascii_lowercase();
+    format!("{path}?state={state}")
 }
 
 struct ProviderTestServer {
@@ -119,6 +138,7 @@ impl ProviderTestServer {
                             .nth(1)
                             .unwrap()
                             .to_owned();
+                        let path = recorded_path(path, &request, &mut stream);
                         let body = provider_test_response(&path, &server_origin).to_string();
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -155,15 +175,27 @@ fn provider_test_response(path: &str, origin: &str) -> serde_json::Value {
             "id": 42, "full_name": "team/repo", "fork": false,
             "default_branch": "main", "html_url": format!("{origin}/team/repo")
         })
-    } else if path.starts_with("/api/v3/repos/team/repo/issues?") {
-        let closed = path.contains("state=closed");
-        let (number, state, title) =
-            if closed { (6, "closed", "Closed issue") } else { (7, "open", "Open issue") };
-        serde_json::json!([{
-            "number": number, "state": state, "title": title,
-            "user": {"login": "author"},
-            "html_url": format!("{origin}/team/repo/issues/{number}")
-        }])
+    } else if path.starts_with(GRAPHQL_PATH) {
+        let (number, state, title) = if path.ends_with("state=closed") {
+            (6, "CLOSED", "Closed issue")
+        } else {
+            (7, "OPEN", "Open issue")
+        };
+        serde_json::json!({"data": {
+            "repository": {"databaseId": 42, "hasIssuesEnabled": true, "issues": {
+                "nodes": [{
+                    "number": number, "state": state, "title": title, "body": "",
+                    "url": format!("{origin}/team/repo/issues/{number}"),
+                    "updatedAt": "2026-10-07T09:30:00Z",
+                    "author": {"__typename": "User", "login": "author"},
+                    "assignedActors": {"nodes": [], "pageInfo": {"hasNextPage": false}},
+                    "labels": {"nodes": [], "pageInfo": {"hasNextPage": false}},
+                    "comments": {"totalCount": 0}
+                }],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+            }},
+            "rateLimit": {"cost": 1}
+        }})
     } else {
         panic!("unexpected provider path: {path}")
     }
@@ -354,10 +386,8 @@ fn provider_list_closed_state_reaches_core_listing_through_gv() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["number"], 6);
     assert_eq!(items[0]["state"], "closed");
-    let issue_paths: Vec<_> = paths.iter().filter(|path| path.contains("/issues?")).collect();
-    assert_eq!(issue_paths.len(), 1);
-    assert!(issue_paths[0].starts_with("/api/v3/repos/team/repo/issues?"));
-    assert!(issue_paths[0].contains("state=closed"));
+    let issue_paths: Vec<_> = paths.iter().filter(|path| path.starts_with(GRAPHQL_PATH)).collect();
+    assert_eq!(issue_paths, ["/api/graphql?state=closed"]);
 }
 
 #[tokio::test]

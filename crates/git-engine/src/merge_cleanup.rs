@@ -121,7 +121,6 @@ const RECOVERY_CHECKOUT: &str = "recovery";
 const WORKTREE_GIT_METADATA: &str = ".git";
 const INDEX_STAGE_NORMAL: i32 = 0;
 #[cfg(unix)]
-const GIT_PATH_SEPARATOR: u8 = b'/';
 #[cfg(unix)]
 const QUARANTINE_RECORD_VERSION: u8 = 2;
 #[cfg(unix)]
@@ -1378,6 +1377,27 @@ fn backing_files_match(left: &std::path::Path, right: &std::path::Path) -> Resul
     Ok(left.len() == right.len() && modified(&left)? == modified(&right)?)
 }
 
+fn tracked_directory_paths(
+    index: &git2::Index,
+) -> Result<std::collections::BTreeSet<std::path::PathBuf>, Error> {
+    let mut directories = std::collections::BTreeSet::new();
+    for entry in index.iter() {
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt;
+
+            std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&entry.path))
+        };
+        #[cfg(not(unix))]
+        let path = std::path::PathBuf::from(
+            std::str::from_utf8(&entry.path)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?,
+        );
+        directories.extend(path.ancestors().skip(1).map(std::path::Path::to_path_buf));
+    }
+    Ok(directories)
+}
+
 fn verify_snapshot_checkout(
     linked: &Repository,
     recovery: &std::path::Path,
@@ -1387,36 +1407,27 @@ fn verify_snapshot_checkout(
     allow_ignored: bool,
 ) -> Result<(), Error> {
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
+    let tracked_directories =
+        if allow_ignored { tracked_directory_paths(&index)? } else { Default::default() };
+    let cache = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let ignored = |relative: &std::path::Path, kind: SnapshotKind| -> Result<bool, Error> {
-        if relative == std::path::Path::new(WORKTREE_GIT_METADATA) {
+        if relative == std::path::Path::new(WORKTREE_GIT_METADATA)
+            || (!allow_ignored && matches!(kind, SnapshotKind::Directory))
+        {
             return Ok(false);
         }
+        if let Some(known) = cache.borrow().get(relative) {
+            return Ok(*known);
+        }
         let tracked = if matches!(kind, SnapshotKind::Directory) {
-            #[cfg(unix)]
-            {
-                use std::os::unix::ffi::OsStrExt;
-
-                let bytes = relative.as_os_str().as_bytes();
-                index.iter().any(|entry| {
-                    entry.path.as_slice() == bytes
-                        || (entry.path.starts_with(bytes)
-                            && entry.path.get(bytes.len()) == Some(&GIT_PATH_SEPARATOR))
-                })
-            }
-            #[cfg(not(unix))]
-            {
-                index.iter().any(|entry| match std::str::from_utf8(&entry.path) {
-                    Ok(path) => std::path::Path::new(path).starts_with(relative),
-                    Err(_) => true,
-                })
-            }
+            tracked_directories.contains(relative)
         } else {
             index.get_path(relative, INDEX_STAGE_NORMAL).is_some()
         };
-        if tracked {
-            return Ok(false);
-        }
-        linked.status_should_ignore(relative).map_err(|error| git_err(OPERATION, error))
+        let flagged = !tracked
+            && linked.status_should_ignore(relative).map_err(|error| git_err(OPERATION, error))?;
+        cache.borrow_mut().insert(relative.to_path_buf(), flagged);
+        Ok(flagged)
     };
     let mut expected: std::collections::BTreeMap<&std::path::Path, &SnapshotEntry> =
         std::collections::BTreeMap::new();

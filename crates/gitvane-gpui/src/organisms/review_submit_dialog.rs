@@ -11,8 +11,6 @@ use crate::organisms::modal_frame;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::theme;
 
-const DIALOG_PRIORITY: usize = 1;
-
 pub struct ReviewSubmitDialog<'a, A = ReviewAction> {
     pub title: &'a str,
     pub placeholder: &'static str,
@@ -62,6 +60,6 @@ pub fn review_submit_dialog(
     deferred(
         modal_frame(review_submit_panel(dialog, on_action)).trap_focus(focus).on_key_down(on_key),
     )
-    .with_priority(DIALOG_PRIORITY)
+    .with_priority(theme::MODAL_SHELL_PRIORITY)
     .into_any_element()
 }

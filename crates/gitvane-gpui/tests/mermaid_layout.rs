@@ -88,7 +88,7 @@ fn flowchart_node_and_edge_caps_bound_large_graphs() {
     let layout = Flowchart::parse(&source).expect("edge cap is inclusive").layout();
     assert_eq!(layout.edges.iter().filter(|edge| edge.arrow).count(), theme::DIAGRAM_MAX_EDGES);
     assert_nodes_are_sound(&layout.nodes, layout.size);
-    source.push_str(&" B --> C\n".repeat(theme::DIAGRAM_MAX_SOURCE_BYTES));
+    source.push_str(" B --> C\n");
     assert_eq!(Flowchart::parse(&source).err(), Some(MermaidError::TooLarge));
 }
 

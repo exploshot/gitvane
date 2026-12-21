@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
+    AnyElement, App, Div, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
     anchored, deferred, div, px, rgb,
 };
 
@@ -19,6 +19,21 @@ use crate::molecules::{FocusTrap, diagram_source_block, dismissable_overlay};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
+fn positioned_text(top_left: Vertex, size: Vertex, label: String) -> Div {
+    div()
+        .absolute()
+        .left(px(top_left.0))
+        .top(px(top_left.1))
+        .w(px(size.0))
+        .h(px(size.1))
+        .flex()
+        .items_center()
+        .justify_center()
+        .type_secondary()
+        .whitespace_nowrap()
+        .child(label)
+}
+
 fn node_element(node: &PlacedNode) -> impl IntoElement {
     let palette = theme::palette();
     let (width, height) = node.size;
@@ -30,42 +45,23 @@ fn node_element(node: &PlacedNode) -> impl IntoElement {
         DiagramShape::Rounded => theme::RADIUS_FULL_PX,
         DiagramShape::Box | DiagramShape::Decision => theme::RADIUS_MD_PX,
     };
-    div()
-        .absolute()
-        .left(px(node.center.0 - width / 2.0))
-        .top(px(node.center.1 - height / 2.0))
-        .w(px(width))
-        .h(px(height))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(rgb(palette.surface_raised))
-        .border_1()
-        .border_color(rgb(border))
-        .rounded(px(radius))
-        .type_secondary()
-        .text_color(rgb(palette.text))
-        .whitespace_nowrap()
-        .child(node.label.clone())
+    positioned_text(
+        (node.center.0 - width / 2.0, node.center.1 - height / 2.0),
+        node.size,
+        node.label.clone(),
+    )
+    .bg(rgb(palette.surface_raised))
+    .border_1()
+    .border_color(rgb(border))
+    .rounded(px(radius))
+    .text_color(rgb(palette.text))
 }
 
 fn edge_label(top_left: Vertex, label: String) -> impl IntoElement {
     let palette = theme::palette();
-    let (width, height) = label_size(&label);
-    div()
-        .absolute()
-        .left(px(top_left.0))
-        .top(px(top_left.1))
-        .w(px(width))
-        .h(px(height))
-        .flex()
-        .items_center()
-        .justify_center()
+    positioned_text(top_left, label_size(&label), label)
         .bg(rgb(palette.surface))
-        .type_secondary()
         .text_color(rgb(palette.text_muted))
-        .whitespace_nowrap()
-        .child(label)
 }
 
 #[derive(Clone)]

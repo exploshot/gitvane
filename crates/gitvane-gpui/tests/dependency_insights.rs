@@ -564,8 +564,8 @@ async fn gui_dashboard_session_persists_inventory_and_reports_cache_open_failure
     let DependencyInventoryOutcome::Ready(expected) = read else { panic!("inventory unavailable") };
     assert_eq!(expected.inventory.nodes.len(), 1);
     drop(session);
-    let repo = git2::Repository::open(&canonical).expect("repository");
-    let commit = repo.head().expect("HEAD").peel_to_commit().expect("commit");
+    let commit = crate::git_fixture::git(&canonical, &["rev-parse", "HEAD"]);
+    let tree = crate::git_fixture::git(&canonical, &["rev-parse", "HEAD^{tree}"]);
     let identity =
         git_engine::repository_identity(canonical.to_str().expect("path")).expect("identity");
     let engine = store::open_cache_engine(&cache_dir).expect("reopen cache");
@@ -573,8 +573,8 @@ async fn gui_dashboard_session_persists_inventory_and_reports_cache_open_failure
         store::get_dependency_inventory(
             &engine,
             identity.to_str().expect("identity path"),
-            &commit.tree_id().to_string(),
-            &commit.id().to_string(),
+            tree.trim(),
+            commit.trim(),
             &DEPENDENCY_ECOSYSTEMS,
         )
         .expect("persisted inventory"),

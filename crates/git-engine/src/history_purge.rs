@@ -903,7 +903,7 @@ fn validate_worktree(repo: &Repository) -> Result<(), Error> {
         return Ok(());
     }
     let mut options = StatusOptions::new();
-    options.include_untracked(false).include_ignored(false);
+    options.include_untracked(false).include_ignored(false).update_index(false);
     let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
     for entry in statuses.iter() {
         if entry.status() != Status::CURRENT {

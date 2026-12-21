@@ -95,7 +95,7 @@ async fn daemon_guest_layer_mutations_wait_off_the_runtime_worker() {
         "account": {
             "connectionId": "github|https://ghe.corp:443/api/v3|1", "kind": "gitHub",
             "deployment": "cloud", "accountId": "1", "login": "enterprise-user",
-            "apiOrigin": "https://ghe.corp/api/v3", "webOrigin": "https://ghe.corp"
+            "apiOrigin": "https://ghe.corp:443/api/v3", "webOrigin": "https://ghe.corp:443"
         },
         "tokenKind": "personalAccess", "proxy": null, "trustedRootPem": null
     }))

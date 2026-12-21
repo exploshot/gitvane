@@ -140,8 +140,15 @@ impl GuestLayerFetcher {
     async fn pull_token(&self) -> Result<String> {
         let mut credentials =
             self.credentials.as_ref().ok_or_else(package_access_required)?.credentials()?;
+        let mut unusable = None;
         while let Some(credential) = credentials.next().await {
-            let (login, token) = credential?;
+            let (login, token) = match credential {
+                Ok(credential) => credential,
+                Err(error) => {
+                    unusable.get_or_insert(error);
+                    continue;
+                }
+            };
             let secret = std::str::from_utf8(token.expose_bytes()).map_err(|_| malformed())?;
             let token_response = self
                 .client
@@ -166,7 +173,10 @@ impl GuestLayerFetcher {
             }
             return Ok(token.token);
         }
-        Err(package_access_required())
+        match unusable {
+            Some(error) => Err(error),
+            None => Err(package_access_required()),
+        }
     }
 
     pub async fn fetch(

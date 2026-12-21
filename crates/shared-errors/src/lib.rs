@@ -170,15 +170,7 @@ fn hook_output_display(stderr: &str) -> String {
     if stderr.is_empty() { String::new() } else { format!(": {stderr}") }
 }
 
-fn checkout_coordination_holder(run_id: &Option<String>) -> &str {
-    match run_id {
-        Some(run_id) => run_id,
-        None => UNKNOWN_CHECKOUT_HOLDER,
-    }
-}
-
 const REJECTION_SEPARATOR: &str = "; ";
-const UNKNOWN_CHECKOUT_HOLDER: &str = "unknown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitCause {
@@ -453,11 +445,6 @@ pub enum Error {
     },
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
-    #[error(
-        "repository checkout coordination is busy; holder: {}",
-        checkout_coordination_holder(run_id)
-    )]
-    RepositoryCheckoutCoordinationBusy { run_id: Option<String> },
     #[error("repository lease is busy; held by {owner} ({task_id}) in {worktree_path}")]
     RepositoryLeaseBusy { worktree_path: String, owner: String, task_id: String },
     #[error("repository lease handoff refused")]

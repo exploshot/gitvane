@@ -34,23 +34,7 @@ fn repository_unavailability_uses_typed_error_codes() {
 }
 
 #[test]
-fn repository_checkout_coordination_reports_known_or_unknown_holder() {
-    let errors = [
-        (Error::RepositoryCheckoutCoordinationBusy { run_id: None }, "unknown"),
-        (
-            Error::RepositoryCheckoutCoordinationBusy {
-                run_id: Some("6ef373e45beb43f08f7e7ba706f0b03a".to_owned()),
-            },
-            "6ef373e45beb43f08f7e7ba706f0b03a",
-        ),
-    ];
-    assert_eq!(errors.len(), 2);
-    for (error, holder) in errors {
-        assert_eq!(error.code(), "repository_checkout_coordination_busy");
-        assert_eq!(error.class(), ErrorClass::Busy);
-        assert!(error.to_string().contains(holder));
-        assert!(!error.to_string().contains("task"));
-    }
+fn repository_lease_busy_reports_holder() {
     let generic = Error::RepositoryLeaseBusy {
         worktree_path: "/repo/wt".to_owned(),
         owner: "agent-owner".to_owned(),
@@ -59,7 +43,6 @@ fn repository_checkout_coordination_reports_known_or_unknown_holder() {
     assert_eq!(generic.code(), "repository_lease_busy");
     assert_eq!(generic.class(), ErrorClass::Busy);
     assert!(generic.to_string().contains("held by agent-owner (task-7) in /repo/wt"));
-    assert!(!generic.to_string().contains("checkout coordination"));
 }
 
 #[test]

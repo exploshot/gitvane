@@ -559,8 +559,7 @@ impl RunServices {
                         .record_conflict(run_id, tokio::time::Instant::now());
                 }
                 Err(
-                    Error::RepositoryCheckoutCoordinationBusy { .. }
-                    | Error::RepositoryLeaseBusy { .. }
+                    Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
                     | Error::AgentRun {
                         reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
@@ -583,8 +582,7 @@ impl RunServices {
                     continue;
                 }
                 Err(
-                    Error::RepositoryCheckoutCoordinationBusy { .. }
-                    | Error::RepositoryLeaseBusy { .. }
+                    Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
                     | Error::AgentRun {
                         reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,

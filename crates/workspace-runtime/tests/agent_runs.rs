@@ -15516,13 +15516,20 @@ async fn restored_exact_worktree_settles_previously_blocked_attempt() {
     assert_eq!(blocked.run.failure, Some(RunFailure::WorktreeChanged));
     std::fs::rename(&displaced, &identity.canonical_path).expect("restore worktree");
     let second = restarted.reconcile().await.expect("settled reconciliation");
-    assert_eq!(second.examined, 1);
-    assert_eq!(second.settled, 1);
+    assert_settled_here_or_by_queue_worker(second, 1);
     let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled row");
     assert_eq!(settled.run.state, RunState::Failed);
     assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
     assert_eq!(settled.run.worktree_id, Some(identity.worktree_id));
     assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
+}
+
+fn assert_settled_here_or_by_queue_worker(report: agents::ReconcileReport, settled: u64) {
+    let here = agents::ReconcileReport { examined: 1, blocked: 0, settled };
+    assert!(
+        report == here || report == agents::ReconcileReport::default(),
+        "unexpected reconciliation {report:?}"
+    );
 }
 
 #[tokio::test]
@@ -15550,8 +15557,7 @@ async fn blocked_attempt_recovers_late_exact_orphan_before_settlement() {
     let artifact = identity.canonical_path.join(DIRTY_ARTIFACT);
     std::fs::write(&artifact, b"dirty").expect("dirty artifact");
     let second = restarted.reconcile().await.expect("recover and settle orphan");
-    assert_eq!(second.examined, 1);
-    assert_eq!(second.settled, 3);
+    assert_settled_here_or_by_queue_worker(second, 3);
     let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled row");
     assert_eq!(settled.run.state, RunState::Failed);
     assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));

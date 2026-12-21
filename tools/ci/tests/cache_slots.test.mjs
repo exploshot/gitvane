@@ -5,7 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const SOURCE = readFileSync(new URL('../../../ci/src/index.ts', import.meta.url), 'utf8')
-const MIN_CARGO_TARGET_NAMES = 12
+const MIN_CARGO_TARGET_NAMES = 13
 const METHOD_START = '  private cargoTargetVolume(name: string): string {'
 const METHOD_END = '\n  }\n'
 const CARGO_TARGET_MOUNT = '.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)'
@@ -26,6 +26,7 @@ const arch = 'fixture-arch'
 const EXPECTED_DEFAULT_NAMES = [
   'ngg-cargo-target-rust-1.98.0-default',
   'ngg-cargo-target-rust-1.98.0-fast-clippy',
+  'ngg-cargo-target-rust-1.98.0-guest-pins',
   'ngg-cargo-target-rust-1.98.0-sharded-tests-snapshot-v1',
   'ngg-cargo-target-rust-1.98.0-cli-build',
   'ngg-cargo-target-rust-1.98.0-gpui-release-default',

@@ -1044,7 +1044,7 @@ impl GraphModel {
             unlinked_worktrees: self.unlinked_worktrees(&node.sha, &refs),
             index,
             sha: Rc::from(node.sha.as_str()),
-            parents: node.parents.clone().into(),
+            parents: Rc::from(node.parents.as_slice()),
             short: short_oid(&node.sha),
             summary: node.summary.clone(),
             author: node.author.name.clone(),

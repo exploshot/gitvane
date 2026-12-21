@@ -33,6 +33,7 @@ const RECOVERY_DIRECTORY: &str = "recovery";
 const FINDER_METADATA: &str = ".DS_Store";
 const REWRITTEN_FINDER_BYTES: &[u8] = b"finder rewrote this metadata file after the snapshot";
 const SUBMODULE_BRANCH: &str = "submodule-topic";
+const DIRTY_REASON: &str = "contains modified or untracked files";
 const UNPUSHED_BRANCH: &str = "unpushed-work";
 const SUBMODULE_PATH: &str = "vendor-sub";
 const GIT_IDENTITY: [&str; 4] = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
@@ -737,12 +738,7 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_bra
     git_in(&submodule, &["commit", "--allow-empty", "-m", "unpushed"]);
     git_in(&submodule, &["switch", "--detach", "HEAD~1"]);
     let population = fixture.repo.worktrees().unwrap().len();
-    let output = run(
-        &fixture,
-        &fixture.path,
-        &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s", "--json"],
-    );
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let reply = hygiene_cleanup(&fixture);
     let refused: Vec<_> = reply["result"]["skipped"]
         .as_array()
         .unwrap()
@@ -751,6 +747,7 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_bra
         .collect();
     assert_eq!(refused.len(), 1, "{reply}");
     assert_eq!(refused[0]["code"], "refused", "{reply}");
+    assert!(refused[0]["reason"].as_str().unwrap().contains(DIRTY_REASON), "{reply}");
     assert!(worktree.exists());
     assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_ok());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population);

@@ -530,3 +530,87 @@ async fn private_registry_fetch_requires_authenticated_github_account() {
     assert_eq!(downloaded, 3);
     assert_eq!(server.join().expect("registry"), REQUEST_COUNT);
 }
+
+#[tokio::test]
+async fn local_guest_layer_source_rejects_missing_mismatched_and_symlinked_blobs() {
+    use providers::guest_layers::LocalGuestLayerSource;
+    use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch};
+
+    let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
+    let layers: Vec<_> = [
+        ("layer.squashfs", "application/vnd.gitvane.agent-guest.layer-squashfs.v1"),
+        ("manifest.json", "application/vnd.gitvane.agent-guest.manifest.v1+json"),
+        ("size-report.json", "application/vnd.gitvane.agent-guest.size-report.v1+json"),
+    ]
+    .into_iter()
+    .map(|(title, media_type)| {
+        serde_json::json!({
+            "mediaType": media_type,
+            "digest": format!("sha256:{digest}"),
+            "size": TEST_BYTES.len(),
+            "annotations": {"org.opencontainers.image.title": title},
+        })
+    })
+    .collect();
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "artifactType": "application/vnd.gitvane.agent-guest.v2",
+        "layers": layers,
+    }))
+    .expect("manifest");
+    let manifest_digest = format!("{:x}", Sha256::digest(&manifest));
+    let pin = GuestArtifactPin::new(
+        &format!("ghcr.io/exploshot/gitvane-agent-guest@sha256:{manifest_digest}"),
+        &digest,
+        TEST_BYTES.len() as u64,
+    )
+    .expect("pin");
+    let root = tempfile::tempdir().expect("source");
+    let blobs = root.path().join("blobs/sha256");
+    std::fs::create_dir_all(&blobs).expect("blob directory");
+    std::fs::write(blobs.join(&manifest_digest), &manifest).expect("manifest blob");
+    let source = LocalGuestLayerSource::new(root.path().to_owned());
+    assert_eq!(source.blob_digests(&manifest_digest).expect("digests"), vec![digest.clone(); 3]);
+    let blob = blobs.join(&digest);
+    let target = root.path().join("outside");
+    std::fs::write(&target, TEST_BYTES).expect("symlink target");
+    let mut checked = 0;
+    for case in ["valid", "missing", "mismatched", "symlinked"] {
+        let cache_root = tempfile::tempdir().expect("cache root");
+        let cache =
+            store::guest_layer_cache::GuestLayerCache::new(cache_root.path()).expect("cache");
+        let staging = cache.staging(&digest).expect("staging");
+        match case {
+            "valid" => std::fs::write(&blob, TEST_BYTES).expect("valid blob"),
+            "missing" => std::fs::remove_file(&blob).expect("remove blob"),
+            "mismatched" => {
+                std::fs::write(&blob, vec![b'x'; TEST_BYTES.len()]).expect("wrong blob")
+            }
+            "symlinked" => {
+                std::fs::remove_file(&blob).expect("remove wrong blob");
+                std::os::unix::fs::symlink(&target, &blob).expect("symlink blob");
+            }
+            _ => unreachable!(),
+        }
+        let result = source.fetch(&pin, "codex", &staging).await;
+        match case {
+            "valid" => {
+                assert_eq!(result.expect("local fetch"), TEST_BYTES.len() as u64);
+                assert_eq!(
+                    std::fs::read(staging.path().join("layer.squashfs")).expect("layer"),
+                    TEST_BYTES
+                );
+            }
+            "mismatched" => assert!(matches!(
+                result,
+                Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+            )),
+            _ => assert!(matches!(
+                result,
+                Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+            )),
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
+    assert_eq!(std::fs::read(target).expect("unchanged target"), TEST_BYTES);
+}

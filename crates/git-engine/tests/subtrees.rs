@@ -1941,3 +1941,28 @@ fn add_subtree_refuses_when_gitmodules_is_a_symlink() {
         "expected GitmodulesUnreadable, got {error:?}"
     );
 }
+
+#[test]
+fn subtree_deadline_exhaustion_returns_incomplete_but_other_failures_propagate() {
+    let fixture = Fixture::new();
+    let split = split_oid(0xAB);
+    fixture.add_file_under("vendor/lib", "lib.txt", "library");
+    fixture.commit_with_message(&format!(
+        "subtree\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: {split}\n"
+    ));
+    let full = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(full.entries.len(), 1);
+    assert!(full.complete);
+    let budget = std::time::Duration::ZERO;
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), || {
+        Err(Error::OperationTimedOut { operation: "subtree scan", budget })
+    })
+    .unwrap();
+    assert!(listing.entries.is_empty());
+    assert!(!listing.complete);
+    assert_eq!(listing.malformed_count, 0);
+    let other = git_engine::list_subtrees(&fixture.path_argument(), || {
+        Err(Error::OperationTimedOut { operation: "another scan", budget })
+    });
+    assert!(matches!(other, Err(Error::OperationTimedOut { operation: "another scan", .. })));
+}

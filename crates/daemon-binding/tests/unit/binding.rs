@@ -510,7 +510,7 @@ fn fixture() -> (tempfile::TempDir, Arc<RepositoryScope>, GitScheduler, DaemonRe
         scheduler.clone(),
         ReadServices::default(),
         leases(),
-        std::env::temp_dir(),
+        root.path().join(".git/data"),
     );
     (root, scope, scheduler, binding)
 }
@@ -1634,7 +1634,7 @@ async fn configured_catalog_keeps_original_admissions_and_new_session_ids() {
         scheduler,
         ReadServices::default(),
         leases(),
-        std::env::temp_dir(),
+        root.path().join(".git/data"),
         vec![(ProtocolText::try_from("Repository".to_owned()).unwrap(), admission)],
     )
     .unwrap();
@@ -1710,7 +1710,7 @@ async fn closing_sessions_during_watch_initialization_drains_every_native_owner(
         scheduler,
         ReadServices::default(),
         leases(),
-        std::env::temp_dir(),
+        root.path().join(".git/data"),
         vec![(ProtocolText::try_from("Repository".to_owned()).unwrap(), admission)],
     )
     .unwrap();
@@ -3261,4 +3261,20 @@ fn agent_run_host_preserves_incompatible_schema_refusal() {
         host.current(),
         Err(Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::StoreBusy })
     ));
+}
+
+#[tokio::test]
+async fn binding_fixture_data_directories_do_not_share_files() {
+    let (first_root, _, _, first) = fixture();
+    let (second_root, _, _, second) = fixture();
+    let first_data = first.data_dir.path().expect("first data directory");
+    let second_data = second.data_dir.path().expect("second data directory");
+    assert!(first_data.starts_with(first_root.path()));
+    assert!(second_data.starts_with(second_root.path()));
+    assert_ne!(first_data, second_data);
+    std::fs::create_dir_all(first_data).expect("first data directory");
+    std::fs::create_dir_all(second_data).expect("second data directory");
+    let record = "fixture-record";
+    std::fs::write(first_data.join(record), "first fixture").expect("first record");
+    assert!(!second_data.join(record).exists());
 }

@@ -94,6 +94,8 @@ const REV_PARSE_HEAD: [&str; 2] = ["rev-parse", "HEAD"];
 const UNPUSHED_WORK: [&str; 6] =
     ["rev-list", "-n1", "--exclude=refs/tags/*", "--all", "--not", "--remotes"];
 const SUBMODULE_STATUS: [&str; 4] = ["status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
+const SUBMODULE_STATUS_IGNORING_CTIME: [&str; 6] =
+    [CONFIG, IGNORE_CTIME, "status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const TRUST_CTIME: &str = "core.trustctime=true";
 const IGNORE_CTIME: &str = "core.trustctime=false";
@@ -1010,7 +1012,7 @@ fn check_cleanup_worktree(
         Some(blocker) => return Err(refuse_worktree_cleanup_blocker(path, blocker)),
         None => {}
     }
-    check_submodule_work(linked, path, environment)
+    check_submodule_work(linked, path, environment, &SUBMODULE_STATUS)
 }
 
 fn normalized_join(base: &std::path::Path, relative: &str) -> std::path::PathBuf {
@@ -1078,6 +1080,7 @@ fn check_submodule_work(
     linked: &Repository,
     original_path: &str,
     environment: GitEnvironmentPolicy,
+    status_arguments: &[&str],
 ) -> Result<(), Error> {
     let checkout = linked
         .workdir()
@@ -1098,7 +1101,7 @@ fn check_submodule_work(
             continue;
         };
         let work = Some(work_tree.as_path());
-        let status = submodule_output(&git_dir, work, environment, &SUBMODULE_STATUS)?;
+        let status = submodule_output(&git_dir, work, environment, status_arguments)?;
         let head = submodule_output(&git_dir, work, environment, &REV_PARSE_HEAD)?;
         let unpushed = submodule_output(&git_dir, work, environment, &UNPUSHED_WORK)?;
         if !status.is_empty()
@@ -1385,7 +1388,7 @@ fn verify_snapshot_checkout(
 ) -> Result<(), Error> {
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
     let ignored = |relative: &std::path::Path, kind: SnapshotKind| -> Result<bool, Error> {
-        if !allow_ignored || relative == std::path::Path::new(WORKTREE_GIT_METADATA) {
+        if relative == std::path::Path::new(WORKTREE_GIT_METADATA) {
             return Ok(false);
         }
         let tracked = if matches!(kind, SnapshotKind::Directory) {
@@ -1424,6 +1427,8 @@ fn verify_snapshot_checkout(
         }
         if !ignored(&entry.relative, entry.kind)? {
             expected.insert(entry.relative.as_path(), entry);
+        } else if !allow_ignored {
+            return Err(refused(branch_name, SNAPSHOT_CHANGED));
         }
     }
     let mut directories = vec![recovery.to_path_buf()];
@@ -1450,7 +1455,7 @@ fn verify_snapshot_checkout(
             } else {
                 return Err(refused(branch_name, SNAPSHOT_CHANGED));
             };
-            if ignored(&relative, kind)? {
+            if allow_ignored && ignored(&relative, kind)? {
                 continue;
             }
             if matches!(kind, SnapshotKind::File)
@@ -3639,6 +3644,7 @@ fn cleanup_branch_inner(
             )? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: path.to_owned() });
             }
+            check_submodule_work(&linked, path, environment, &SUBMODULE_STATUS_IGNORING_CTIME)?;
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

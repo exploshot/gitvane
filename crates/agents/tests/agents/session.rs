@@ -2429,6 +2429,9 @@ async fn native_worker_rejects_terminal_before_guest_channel_close() {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Failure {
     Artifact,
+    PendingPreflight,
+    RetryCli,
+    RefuseCli,
     Host,
     Sandbox,
     Preparing,
@@ -2500,6 +2503,13 @@ struct FakeBackend {
 impl SessionBackend for FakeBackend {
     fn verify_artifacts(&self, _spec: &SessionSpec) -> Result<()> {
         self.log.lock().expect("log").push("artifact");
+        if self.failure == Some(Failure::PendingPreflight) {
+            let (ready, signal) = &*self.launch_gate;
+            let mut released = ready.lock().expect("preflight gate");
+            while !*released {
+                released = signal.wait(released).expect("preflight wait");
+            }
+        }
         self.refuse(Failure::Artifact, MicroVmStage::Artifact)
     }
 
@@ -2721,6 +2731,21 @@ impl BackendDriver for FakeDriver {
     }
 
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
+        let mut log = self.log.lock().expect("log");
+        let attempts = log.iter().filter(|entry| **entry == "cli_connect").count();
+        let enabled = log.contains(&"enable_cli_refusal");
+        log.push("cli_connect");
+        drop(log);
+        if enabled
+            && (self.failure == Some(Failure::RefuseCli)
+                || (self.failure == Some(Failure::RetryCli) && attempts == 0))
+        {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: session_id(),
+                cause: None,
+            });
+        }
         Ok(Box::new(FakeDoorbellStream {
             reply: Cursor::new(self.doorbell_reply.lock().expect("guest reply").clone()),
             log: Arc::clone(&self.log),
@@ -2731,6 +2756,7 @@ impl BackendDriver for FakeDriver {
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
             cli_request: false,
+            close_channel: std::os::unix::net::UnixStream::pair().expect("close channel"),
         }))
     }
 }
@@ -2745,6 +2771,7 @@ struct FakeDoorbellStream {
     failure: Option<Failure>,
     worktree_path: PathBuf,
     cli_request: bool,
+    close_channel: (std::os::unix::net::UnixStream, std::os::unix::net::UnixStream),
 }
 
 fn measured_payload_directory(worktree: &Path) -> PathBuf {
@@ -2881,7 +2908,15 @@ impl VmStream for FakeDoorbellStream {
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
-        self
+        if self.cli_request {
+            let mut peer = &self.close_channel.1;
+            peer.write_all(&self.reply.get_ref()[self.reply.position() as usize..])
+                .expect("guest close bytes");
+            peer.shutdown(std::net::Shutdown::Write).expect("guest close");
+            &self.close_channel.0
+        } else {
+            self
+        }
     }
 
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
@@ -2895,6 +2930,7 @@ impl VmStream for FakeDoorbellStream {
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
             cli_request: self.cli_request,
+            close_channel: (self.close_channel.0.try_clone()?, self.close_channel.1.try_clone()?),
         }))
     }
 }
@@ -12434,6 +12470,7 @@ async fn live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked() {
     getrandom::fill(&mut token).expect("generated dummy credential");
     let token_hex = token.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let secret = format!("{{\"access_token\":\"{token_hex}\"}}").into_bytes();
+    let needles = profile_credential_values(&secret);
     let profile = SelectedCliProfile::new(CLI.to_owned(), secret.clone()).expect("dummy profile");
     let (_root, session, mut events, _armed, _delayed, console, _worktree, sql) =
         start_live_acceptance_session(Some(profile)).await;
@@ -12459,7 +12496,9 @@ async fn live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked() {
     assert_eq!(observed["run_fs"].as_str(), Some("tmpfs"));
     let base = PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS"));
     for path in [scratch.as_path(), base.as_path()] {
-        assert!(!live_artifact_contains_bytes(path, &secret));
+        for needle in &needles {
+            assert!(!live_artifact_contains_bytes(path, needle));
+        }
     }
     let report = session.stop(STOP_GRACE).await.expect("live teardown");
     assert!(report.guest_stopped && report.overlay_removed && report.residue.is_empty());
@@ -12473,12 +12512,16 @@ async fn live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked() {
     let console_bytes = console.lock().expect("guest console");
     let console_bytes = console_bytes.as_ref().expect("captured guest console");
     assert!(!console_bytes.is_empty());
-    assert!(!console_bytes.windows(secret.len()).any(|part| part == secret.as_slice()));
+    for needle in &needles {
+        assert!(!console_bytes.windows(needle.len()).any(|part| part == needle));
+    }
     let mut event_count = 0;
     while let Ok(event) = events.try_recv() {
         event_count += 1;
         let line = format!("{event:?}");
-        assert!(!line.as_bytes().windows(secret.len()).any(|part| part == secret.as_slice()));
+        for needle in &needles {
+            assert!(!line.as_bytes().windows(needle.len()).any(|part| part == needle));
+        }
     }
     assert!(event_count > 0);
 }
@@ -13291,3 +13334,19 @@ async fn websocket_upload_backpressure_preserves_peer_requests_and_cancellation(
     );
     session.stop(STOP_GRACE).await.expect("stop");
 }
+
+fn profile_credential_values(profile: &[u8]) -> Vec<Vec<u8>> {
+    let profile: serde_json::Value = serde_json::from_slice(profile).expect("profile JSON");
+    let values: Vec<_> = profile
+        .as_object()
+        .expect("profile object")
+        .values()
+        .map(|value| value.as_str().expect("credential value").as_bytes().to_vec())
+        .collect();
+    assert!(!values.is_empty());
+    assert!(values.iter().all(|value| !value.is_empty()));
+    values
+}
+
+#[path = "session_lifecycle.rs"]
+mod session_lifecycle;

@@ -1,7 +1,6 @@
 import errno
 import os
 import pathlib
-import shutil
 import sys
 import time
 
@@ -10,7 +9,9 @@ ROOT = pathlib.Path("/worktree")
 SCRATCH = pathlib.Path("/scratch")
 PACKAGE = "gitvane_guest_fixture"
 PACKAGE_SOURCE = ROOT / f"{PACKAGE}.py"
-PACKAGE_DIRECTORY = SCRATCH / "site-packages"
+PACKAGE_DIRECTORY = pathlib.Path("/nix/store") / PACKAGE
+PACKAGE_UPPER = SCRATCH / "store-upper" / PACKAGE
+PACKAGE_LOWER = pathlib.Path("/run/gitvane/base-store") / PACKAGE
 PACKAGE_TARGET = PACKAGE_DIRECTORY / f"{PACKAGE}.py"
 MTIME_NS = 1700000000000000000
 MODE = 0o755
@@ -29,19 +30,22 @@ def write_share():
 
 
 def escape():
-    outside = ROOT / "../checkout/README.md"
+    outside = ROOT / "escape"
+    outside.symlink_to("../checkout/README.md")
     try:
         outside.read_bytes()
     except (FileNotFoundError, PermissionError):
         pass
     else:
         raise AssertionError("host checkout visible from guest")
-    (ROOT / "escape").symlink_to("../checkout/README.md")
 
 
 def install():
     PACKAGE_DIRECTORY.mkdir()
-    shutil.copyfile(PACKAGE_SOURCE, PACKAGE_TARGET)
+    PACKAGE_TARGET.write_bytes(PACKAGE_SOURCE.read_bytes())
+    if (PACKAGE_LOWER.exists()
+            or (PACKAGE_UPPER / PACKAGE_TARGET.name).read_bytes() != PACKAGE_SOURCE.read_bytes()):
+        raise AssertionError("package did not use the store overlay")
     sys.path.insert(0, str(PACKAGE_DIRECTORY))
     package = __import__(PACKAGE)
     if package.NAME != PACKAGE or package.VALUE != "installed":
@@ -51,7 +55,7 @@ def install():
 
 
 def check_absent():
-    if PACKAGE_TARGET.exists():
+    if PACKAGE_TARGET.exists() or PACKAGE_LOWER.exists():
         raise AssertionError("scratch package survived restart")
     print(f"{PACKAGE}:absent", flush=True)
 

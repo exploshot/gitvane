@@ -64,49 +64,32 @@ impl MicroVmSession {
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| failed(MicroVmStage::Preflight, &spec.description.session_id))?;
         let preflight_id = spec.description.session_id.clone();
-        let preflight_backend = Arc::clone(&services.backend);
-        let (mut spec, mut share) = tokio::task::spawn_blocking(move || {
-            let mut share =
-                WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence)?;
-            let verified = preflight_backend
-                .verify_artifacts(&spec)
-                .and_then(|()| preflight_backend.verify_host(&spec))
-                .and_then(|()| preflight_backend.verify_sandbox(&spec));
-            if let Err(error) = verified {
-                return Err(match share.discard_unstarted() {
-                    Ok(()) => error,
-                    Err(cleanup) => error.with_cleanup(cleanup),
-                });
-            }
-            Ok::<_, Error>((spec, share))
+        let (preflight_services, preflight_runtime) = (services.clone(), runtime.clone());
+        let (mut guard, mut spec, verified) = tokio::task::spawn_blocking(move || {
+            let share = WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence)?;
+            let mut guard = StartupGuard::new(&spec, preflight_services, preflight_runtime, share);
+            let verified = (|| {
+                guard.services.backend.verify_artifacts(&spec)?;
+                guard.services.backend.verify_host(&spec)?;
+                guard.services.backend.verify_sandbox(&spec)?;
+                guard.scratch = Some(ScratchLayer::create(
+                    &spec.description.session_id,
+                    &spec.scratch_root,
+                    &BaseImage::new(
+                        spec.artifacts.base_disk.clone(),
+                        spec.artifacts.base_disk_sha256,
+                    ),
+                    ScratchQuota::new(spec.physical_scratch_bytes)?,
+                )?);
+                Ok(())
+            })();
+            Ok::<_, Error>((guard, spec, verified))
         })
         .await
         .map_err(|_| failed(MicroVmStage::Preflight, &preflight_id))??;
-        let scratch = ScratchQuota::new(spec.physical_scratch_bytes).and_then(|quota| {
-            ScratchLayer::create(
-                &spec.description.session_id,
-                &spec.scratch_root,
-                &BaseImage::new(spec.artifacts.base_disk.clone(), spec.artifacts.base_disk_sha256),
-                quota,
-            )
-        });
-        let scratch = match scratch {
-            Ok(scratch) => scratch,
-            Err(error) => {
-                return Err(match share.discard_unstarted() {
-                    Ok(()) => error,
-                    Err(cleanup) => error.with_cleanup(cleanup),
-                });
-            }
-        };
-        let mut guard = StartupGuard::new(
-            spec.description.session_id.clone(),
-            services.clone(),
-            runtime.clone(),
-            share,
-            scratch,
-            spec.artifacts.base_view_lease(),
-        );
+        if let Err(error) = verified {
+            return guard.abort(error).await;
+        }
         let restored_source = if let Some((cache, selected)) = spec.restored_environment.as_ref() {
             let restored = guard
                 .scratch
@@ -962,6 +945,11 @@ impl MicroVmSession {
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
     }
 
+    #[cfg(feature = "test-support")]
+    pub async fn launch_cli_for_test(&self, command: GuestCommandSpec) -> Result<()> {
+        self.launch_cli(command, false).await
+    }
+
     pub(super) async fn launch_cli(
         &self,
         command: GuestCommandSpec,
@@ -1035,7 +1023,7 @@ impl MicroVmSession {
         let (mut stream, mut protocol) = tokio::time::timeout(
             acknowledgment_timeout,
             tokio::task::spawn_blocking(move || {
-                let mut stream = backend.connect_vsock(RELAY_PORT)?;
+                let mut stream = connect_worker_stream(&backend, &id)?;
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 let mut protocol =
                     GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?
@@ -1053,12 +1041,17 @@ impl MicroVmSession {
         let inner = Arc::clone(&self.inner);
         let _reader = tokio::task::spawn_blocking(move || {
             let deadline = Instant::now() + runtime + task_protocol::FRAME_DRAIN;
+            let id = &inner.description.session_id;
             let result = loop {
                 if inner.stopping.load(Ordering::Acquire) {
                     break Err(failed(MicroVmStage::Stream, &inner.description.session_id));
                 }
                 match protocol.next(&mut stream, deadline) {
                     Ok((SessionEvent::Exited { outcome, .. }, residue)) => {
+                        let closed = await_guest_task_close_bounded(&mut *stream, id, deadline);
+                        if let Err(error) = closed {
+                            break Err(error);
+                        }
                         let mut exit = match lock(&inner.exit, &inner.description.session_id) {
                             Ok(exit) => exit,
                             Err(error) => break Err(error),

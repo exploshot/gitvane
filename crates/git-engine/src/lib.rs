@@ -249,9 +249,9 @@ pub use merge::{
     structurally_resolved_merge_paths,
 };
 pub use merge_cleanup::{
-    BranchCleanupCondition, MergeCleanupCandidate, MergeCleanupMovePhase, cleanup_branch,
-    cleanup_branch_with_recovery_move, cleanup_merged_branch, clear_merge_cleanup_record,
-    merge_cleanup_candidate, preflight_branch_cleanup, read_merge_cleanup_record,
+    BranchCleanupCondition, BranchCleanupPreflight, MergeCleanupCandidate, MergeCleanupMovePhase,
+    cleanup_branch, cleanup_branch_with_recovery_move, cleanup_merged_branch,
+    clear_merge_cleanup_record, merge_cleanup_candidate, read_merge_cleanup_record,
     record_merge_cleanup, validate_merge_cleanup_branch,
 };
 #[cfg(unix)]

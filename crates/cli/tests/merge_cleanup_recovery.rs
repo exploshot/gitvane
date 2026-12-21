@@ -42,6 +42,12 @@ const EXCLUDE_FILE: &str = "info/exclude";
 const IGNORED_PATTERN: &[u8] = b"*.secret\n";
 const IGNORED_FILE: &str = "token.secret";
 const IGNORED_BYTES: &[u8] = b"ignored";
+const SNAPSHOT_DIRECTORY: &str = "gitvane-merge-cleanup-Ab12Cd";
+const ADMIN_COPY: &str = "admin";
+const ADMIN_DIRECTORY: &str = "worktrees";
+const DIVERGED_FILE: &str = "diverged";
+const OPERATION_ACTIVE_TEXT: &str = "operation in progress";
+const CLEANUP_PREFIX: &str = "gitvane-merge-cleanup-";
 const FOREIGN_FILE: &str = "foreign-file";
 const FOREIGN_BYTES: &[u8] = b"user data";
 const RECOVERY_COMMAND_LABEL: &str = "Recovery command";
@@ -757,7 +763,9 @@ fn branch_hygiene_dry_run_and_real_run_agree_for_a_worktree_with_ignored_files()
     let fixture = common::repository();
     create_contained_branch(&fixture, LANDED_BRANCH);
     let worktree = add_worktree(&fixture, LANDED_BRANCH);
-    std::fs::write(fixture.repo.path().join(EXCLUDE_FILE), IGNORED_PATTERN).unwrap();
+    let exclude = fixture.repo.path().join(EXCLUDE_FILE);
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(exclude, IGNORED_PATTERN).unwrap();
     std::fs::write(worktree.join(IGNORED_FILE), IGNORED_BYTES).unwrap();
     assert!(worktree.join(IGNORED_FILE).is_file());
     let dry = json(&fixture, &fixture.path, &["branch", "hygiene", "--fresh-grace", "0s"]);
@@ -770,4 +778,70 @@ fn branch_hygiene_dry_run_and_real_run_agree_for_a_worktree_with_ignored_files()
     assert_eq!(failures, 0, "{real}");
     assert!(worktree.join(IGNORED_FILE).is_file());
     assert!(fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_ok());
+}
+
+fn copy_directory(source: &Path, target: &Path) {
+    std::fs::create_dir_all(target).unwrap();
+    for entry in std::fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let destination = target.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_directory(&entry.path(), &destination);
+        } else {
+            std::fs::copy(entry.path(), destination).unwrap();
+        }
+    }
+}
+
+fn leftover_snapshot(fixture: &common::Fixture) -> PathBuf {
+    create_contained_branch(fixture, LANDED_BRANCH);
+    add_worktree(fixture, LANDED_BRANCH);
+    let admin_root = fixture.repo.path().join(ADMIN_DIRECTORY);
+    let admins = std::fs::read_dir(&admin_root).unwrap().count();
+    assert!(admins >= 1);
+    let admin = std::fs::read_dir(&admin_root).unwrap().next().unwrap().unwrap().path();
+    let snapshot = fixture.repo.path().join(SNAPSHOT_DIRECTORY);
+    copy_directory(&admin, &snapshot.join(ADMIN_COPY));
+    snapshot
+}
+
+#[test]
+fn worktree_prune_sweeps_a_leftover_snapshot_whose_admin_directory_is_restored() {
+    let fixture = common::repository();
+    let snapshot = leftover_snapshot(&fixture);
+    let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!snapshot.exists());
+}
+
+#[test]
+fn worktree_prune_keeps_and_reports_a_leftover_snapshot_without_a_matching_admin_directory() {
+    let fixture = common::repository();
+    let snapshot = leftover_snapshot(&fixture);
+    std::fs::write(snapshot.join(ADMIN_COPY).join(DIVERGED_FILE), FOREIGN_BYTES).unwrap();
+    let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(ATTENTION_LABEL), "{text}");
+    assert!(snapshot.join(ADMIN_COPY).join(DIVERGED_FILE).is_file());
+}
+
+#[test]
+fn worktree_prune_discards_a_cleanup_record_whose_checkout_registration_and_staging_are_gone() {
+    let fixture = common::repository();
+    let stale = vanished_quarantine(&fixture);
+    std::fs::remove_dir_all(&stale.recovery).unwrap();
+    let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains(ATTENTION_LABEL), "{text}");
+    assert!(!text.contains(OPERATION_ACTIVE_TEXT), "{text}");
+    assert!(!stale.journal.exists());
+    let leftovers = std::fs::read_dir(fixture.repo.path())
+        .unwrap()
+        .filter(|entry| {
+            entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(CLEANUP_PREFIX)
+        })
+        .count();
+    assert_eq!(leftovers, 0);
 }

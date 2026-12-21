@@ -178,8 +178,12 @@ pub(crate) mod cleanup_check {
     pub const BACKUP_EMPTY: &str = "backup without a gitlink has no remaining entries";
     pub const BRANCH_IDENTITY: &str = "cleanup branch matches its registered checkout HEAD";
     pub const DETACH_PROVENANCE: &str = "detached HEAD transition names the recorded branch";
+    #[cfg(unix)]
     pub const ORPHANED: &str =
         "cleanup record names a checkout that is neither present nor registered";
+    #[cfg(unix)]
+    pub const SNAPSHOT_UNMATCHED: &str =
+        "prune snapshot matches a restored worktree admin directory";
     pub const SCOPE_DISCOVERY: &str = "pending cleanup ownership discovery";
     pub const SNAPSHOT_RECORDING: &str = "recorded checkout snapshot validation";
     pub const SNAPSHOT_REMOVAL: &str = "recorded backup snapshot removal";
@@ -2041,6 +2045,7 @@ fn validate_merge_cleanup_scope(
         checkout: Some(record.checkout.clone()),
         branch_ref: Some(record.branch_ref.clone()),
         claimed_branch_ref: None,
+        cause: None,
     })
 }
 
@@ -2423,6 +2428,7 @@ struct PendingMergeCleanupScope {
     checkout: Option<std::path::PathBuf>,
     branch_ref: Option<String>,
     claimed_branch_ref: Option<String>,
+    cause: Option<Error>,
 }
 
 #[cfg(unix)]
@@ -2493,7 +2499,10 @@ impl MergeCleanupRecovery {
                     .any(|reference| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == Some(name))
             });
             if same_checkout || same_branch {
-                return Err(error.clone());
+                return Err(match &scope.cause {
+                    Some(cause) => cause.clone(),
+                    None => error.clone(),
+                });
             }
             if scope.names_only() {
                 let target_live =
@@ -2955,29 +2964,74 @@ fn is_prune_snapshot_name(name: &[u8]) -> bool {
 }
 
 #[cfg(unix)]
-fn remove_stale_prune_snapshot(snapshot: &std::path::Path) -> std::io::Result<()> {
-    let Some(metadata) = merge_cleanup_metadata(snapshot)? else {
-        return Ok(());
-    };
-    if !metadata.is_dir() {
-        return Ok(());
-    }
-    let mut entries = std::fs::read_dir(snapshot)
-        .map_err(|error| cleanup_step(snapshot, cleanup_check::DIRECTORY_READ, error))?;
-    let only_admin_snapshot = match (entries.next(), entries.next()) {
-        (Some(first), None) => {
-            first
-                .map_err(|error| cleanup_step(snapshot, cleanup_check::DIRECTORY_READ, error))?
-                .file_name()
-                == std::ffi::OsStr::new(ADMIN_SNAPSHOT)
+fn directories_match(left: &std::path::Path, right: &std::path::Path) -> std::io::Result<bool> {
+    let mut pending = vec![(left.to_path_buf(), right.to_path_buf())];
+    while let Some((left, right)) = pending.pop() {
+        let mut names = std::fs::read_dir(&left)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let mut other = std::fs::read_dir(&right)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        names.sort();
+        other.sort();
+        if names != other {
+            return Ok(false);
         }
-        _ => false,
-    };
-    if !only_admin_snapshot {
-        return Ok(());
+        for name in names {
+            let (left, right) = (left.join(&name), right.join(&name));
+            let (left_metadata, right_metadata) =
+                (std::fs::symlink_metadata(&left)?, std::fs::symlink_metadata(&right)?);
+            if left_metadata.is_dir() && right_metadata.is_dir() {
+                pending.push((left, right));
+            } else if left_metadata.is_file() && right_metadata.is_file() {
+                if std::fs::read(&left)? != std::fs::read(&right)? {
+                    return Ok(false);
+                }
+            } else {
+                return Ok(false);
+            }
+        }
     }
-    std::fs::remove_dir_all(snapshot)
-        .map_err(|error| cleanup_step(snapshot, cleanup_check::STAGING_REMOVAL, error))
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn sweep_restored_prune_snapshot(
+    common: &std::path::Path,
+    snapshot: &std::path::Path,
+) -> std::io::Result<bool> {
+    let Some(metadata) = merge_cleanup_metadata(snapshot)? else {
+        return Ok(true);
+    };
+    let saved = snapshot.join(ADMIN_SNAPSHOT);
+    let single_saved_admin = metadata.is_dir()
+        && std::fs::read_dir(snapshot)
+            .map_err(|error| cleanup_step(snapshot, cleanup_check::DIRECTORY_READ, error))?
+            .count()
+            == 1
+        && merge_cleanup_metadata(&saved)?.is_some_and(|saved| saved.is_dir());
+    if !single_saved_admin {
+        return Ok(false);
+    }
+    let admin_root = common.join(WORKTREE_ADMIN_DIRECTORY);
+    let registered = match std::fs::read_dir(&admin_root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(cleanup_step(&admin_root, cleanup_check::DIRECTORY_READ, error)),
+    };
+    for entry in registered {
+        let admin = entry
+            .map_err(|error| cleanup_step(&admin_root, cleanup_check::DIRECTORY_READ, error))?
+            .path();
+        let restored = std::fs::symlink_metadata(&admin).is_ok_and(|metadata| metadata.is_dir());
+        if restored && directories_match(&saved, &admin)? {
+            std::fs::remove_dir_all(snapshot)
+                .map_err(|error| cleanup_step(snapshot, cleanup_check::STAGING_REMOVAL, error))?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(unix)]
@@ -3070,13 +3124,14 @@ fn discover_merge_cleanup_scope(
     if cleanup_record_orphaned(repo, &record)? {
         return Ok(DiscoveredCleanup::Orphaned(record));
     }
-    if bind_merge_cleanup_scope(repo, &record, &mut scope).is_err() {
+    if let Err(source) = bind_merge_cleanup_scope(repo, &record, &mut scope) {
         scope = PendingMergeCleanupScope {
             validated: false,
             named: true,
             checkout: Some(record.checkout.clone()),
             branch_ref: Some(record.branch_ref.clone()),
             claimed_branch_ref: None,
+            cause: Some(cleanup_recovery_error(intent_path, source)),
         };
     }
     Ok(DiscoveredCleanup::Scope(scope))
@@ -3130,11 +3185,16 @@ pub(crate) fn replay_merge_cleanup_quarantines(
     let common = merge_cleanup_identity(repo)
         .map_err(|source| cleanup_recovery_error(repo.commondir(), source))?;
     let (paths, stale_snapshots) = scan_merge_cleanup_records(&common)?;
-    for snapshot in stale_snapshots {
-        remove_stale_prune_snapshot(&snapshot)
-            .map_err(|source| cleanup_recovery_error(&snapshot, source))?;
-    }
     let mut recovery = MergeCleanupRecovery::default();
+    for snapshot in stale_snapshots {
+        let swept = match sweep_restored_prune_snapshot(&common, &snapshot) {
+            Ok(true) => continue,
+            Ok(false) => Err(invalid_cleanup(&snapshot, cleanup_check::SNAPSHOT_UNMATCHED)),
+            Err(source) => Err(source),
+        };
+        let unblocking = PendingMergeCleanupScope { named: true, ..Default::default() };
+        recovery.record(repo, &snapshot, unblocking, swept);
+    }
     for (companion_intent, path) in paths {
         let mut scope = PendingMergeCleanupScope::default();
         let mut replay = (|| {
@@ -3466,12 +3526,63 @@ pub fn cleanup_branch(
     cleanup_branch_inner(repo_path, candidate, condition, environment, |_, _| Ok(()))
 }
 
+pub struct BranchCleanupPreflight {
+    #[cfg(unix)]
+    repo: Repository,
+    worktrees: Vec<shared_types::Worktree>,
+    #[cfg(unix)]
+    recovery: MergeCleanupRecovery,
+}
+
+impl BranchCleanupPreflight {
+    pub fn prepare(repo_path: &str) -> Result<Self, Error> {
+        #[cfg(unix)]
+        let repo = open_repository(repo_path)?;
+        let worktrees = list_worktrees(repo_path)?;
+        #[cfg(unix)]
+        let recovery = preflight_recovery(&repo)?;
+        Ok(Self {
+            #[cfg(unix)]
+            repo,
+            worktrees,
+            #[cfg(unix)]
+            recovery,
+        })
+    }
+
+    pub fn check(&self, branch_name: &str, include_ignored: bool) -> Result<Option<String>, Error> {
+        let bound = self
+            .worktrees
+            .iter()
+            .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
+        #[cfg(unix)]
+        self.recovery.check_target(
+            &self.repo,
+            bound.map(|worktree| std::path::Path::new(&worktree.path)),
+            Some(branch_name),
+        )?;
+        let Some(worktree) = bound else {
+            return Ok(None);
+        };
+        if worktree.prunable || worktree.unavailable_reason.is_some() {
+            return Ok(Some(worktree.path.clone()));
+        }
+        let linked = open_repository(&worktree.path)?;
+        for submodules in [SubmoduleStatus::Include, SubmoduleStatus::Ignore] {
+            check_cleanup_worktree(
+                &linked,
+                &worktree.path,
+                GitEnvironmentPolicy::HonourCaller,
+                include_ignored,
+                submodules,
+            )?;
+        }
+        Ok(Some(worktree.path.clone()))
+    }
+}
+
 #[cfg(unix)]
-fn preflight_recovery(
-    repo: &Repository,
-    checkout: Option<&std::path::Path>,
-    branch_name: &str,
-) -> Result<(), Error> {
+fn preflight_recovery(repo: &Repository) -> Result<MergeCleanupRecovery, Error> {
     let common = merge_cleanup_identity(repo)
         .map_err(|source| cleanup_recovery_error(repo.commondir(), source))?;
     let (paths, _) = scan_merge_cleanup_records(&common)?;
@@ -3489,41 +3600,7 @@ fn preflight_recovery(
             cleanup_recovery_error(&path, invalid_cleanup(&path, cleanup_check::SCOPE_DISCOVERY));
         recovery.pending.push((unresolved, error));
     }
-    recovery.check_target(repo, checkout, Some(branch_name))
-}
-
-pub fn preflight_branch_cleanup(
-    repo_path: &str,
-    branch_name: &str,
-    include_ignored: bool,
-) -> Result<Option<String>, Error> {
-    let repo = open_repository(repo_path)?;
-    let bound = list_worktrees(repo_path)?
-        .into_iter()
-        .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
-    #[cfg(unix)]
-    preflight_recovery(
-        &repo,
-        bound.as_ref().map(|worktree| std::path::Path::new(&worktree.path)),
-        branch_name,
-    )?;
-    let Some(worktree) = bound else {
-        return Ok(None);
-    };
-    if worktree.prunable || worktree.unavailable_reason.is_some() {
-        return Ok(Some(worktree.path));
-    }
-    let linked = open_repository(&worktree.path)?;
-    for submodules in [SubmoduleStatus::Include, SubmoduleStatus::Ignore] {
-        check_cleanup_worktree(
-            &linked,
-            &worktree.path,
-            GitEnvironmentPolicy::HonourCaller,
-            include_ignored,
-            submodules,
-        )?;
-    }
-    Ok(Some(worktree.path))
+    Ok(recovery)
 }
 
 pub fn cleanup_branch_with_recovery_move(

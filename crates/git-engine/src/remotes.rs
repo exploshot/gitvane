@@ -401,6 +401,7 @@ pub(crate) enum RemoteEndpoint {
 pub enum TransportCheckpointPhase {
     BeforeDispatch,
     FetchBeforeTipUpdate,
+    FetchBeforeLocalBranchUpdate,
     PushBeforeUpload,
 }
 
@@ -910,8 +911,20 @@ fn fetch_remote_inner(
         return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
     }
     if let Some(checkpoint) = checkpoint {
-        checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
-        checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
+        let loaded: Vec<String> = remote
+            .refspecs()
+            .filter(|spec| spec.direction() == Direction::Fetch)
+            .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_FETCH, error)))
+            .collect::<Result<_, _>>()?;
+        let phase = if fetch_preserves_local_branches(&refspecs)?
+            && (loaded.is_empty() || fetch_preserves_local_branches(&loaded)?)
+        {
+            TransportCheckpointPhase::FetchBeforeTipUpdate
+        } else {
+            TransportCheckpointPhase::FetchBeforeLocalBranchUpdate
+        };
+        checkpoint(phase)?;
+        checkpoint(phase)?;
     }
     let followed_tags = match tag_policy {
         AutotagOption::Auto => followed_tags(&repo, &remote, &refspecs)?,
@@ -1532,6 +1545,27 @@ pub(crate) fn push_commit_to_url(
     } else {
         Err(Error::PushRejected { remote_name: url.to_owned(), rejections: rejected })
     }
+}
+
+pub fn fetch_preserves_local_branches(refspecs: &[String]) -> Result<bool, Error> {
+    if refspecs.is_empty() {
+        return Ok(false);
+    }
+    for spec in refspecs {
+        let spec = validated_fetch_refspec(spec)?;
+        if spec.starts_with(REFSPEC_NEGATIVE_PREFIX) {
+            continue;
+        }
+        let Some((_, destination)) = spec.split_once(REFSPEC_DESTINATION_SEPARATOR) else {
+            return Ok(false);
+        };
+        if !destination.starts_with(REMOTE_BRANCH_REF_PREFIX)
+            && !destination.starts_with(LOCAL_TAG_REF_PREFIX)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn fetch_refspecs(

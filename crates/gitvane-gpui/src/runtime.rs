@@ -1,3 +1,5 @@
+pub mod dashboard_startup;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::io::Read;
@@ -44,9 +46,10 @@ use gitvane_core::outbox_provider::{
 };
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
-    change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
-    get_provider_reference_impl, get_provider_review_files_impl, get_provider_review_status_impl,
-    load_provider_review_comments_impl, provider_issue_browser_url_impl, repository_identity,
+    ReferenceUrls, change_request_browser_url_impl, get_provider_issue_impl,
+    get_provider_job_log_impl, get_provider_reference_impl, get_provider_review_files_impl,
+    get_provider_review_status_impl, load_provider_review_comments_impl,
+    provider_issue_browser_url_impl, repository_browser_url, repository_identity,
     run_provider_pull_request_action_impl, transition_provider_issue_impl,
     write_provider_review_comment_impl,
 };
@@ -1547,6 +1550,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         number: u64,
         merge_request: bool,
+        named_repository: Option<String>,
     ) -> RuntimeFuture<ProviderReference> {
         let providers = self.providers();
         let session = Arc::clone(&self.session);
@@ -1554,6 +1558,26 @@ impl RepositoryRuntime {
             let environment = providers?.environment;
             let lookup_reference = async {
                 let source = repository_source(&session, path).await?;
+                if let Some(named) = named_repository {
+                    let repository = resolve_linked_repository(&environment, source.clone())
+                        .await?
+                        .ok_or(Error::RepositoryProviderNotLinked)?;
+                    if !repository.full_path.eq_ignore_ascii_case(&named) {
+                        let provider = environment.provider();
+                        let connection = provider.connection(&repository.connection_id).await?;
+                        let instance = connection.adapter.scope().instance();
+                        let locator =
+                            providers::contract::identity::RepositoryLocator::parse(&named)?;
+                        let web_url = repository_browser_url(instance, &locator)?;
+                        let urls = ReferenceUrls::new(instance.kind(), &web_url);
+                        let url = if merge_request {
+                            urls.merge_request(number)?
+                        } else {
+                            urls.issue(number)?
+                        };
+                        return Ok(ProviderReference::Link(url));
+                    }
+                }
                 let cached =
                     cached_pull_request_reference(&environment, &source, number, merge_request)
                         .await?;
@@ -1564,25 +1588,14 @@ impl RepositoryRuntime {
                     .await?
                     .ok_or(Error::RepositoryProviderNotLinked)?;
                 let provider = environment.provider();
-                let lookup = get_provider_reference_impl(
+                let outcome = get_provider_reference_impl(
                     provider.as_ref(),
-                    repository.clone(),
+                    repository,
                     number,
                     merge_request,
                 )
-                .await;
-                match lookup {
-                    Ok(outcome) => Ok(ProviderReference::Preview(Box::new(outcome))),
-                    Err(error) if merge_request => Err(error),
-                    Err(error) => {
-                        match provider_issue_browser_url_impl(provider.as_ref(), repository, number)
-                            .await
-                        {
-                            Ok(url) => Ok(ProviderReference::Link(url)),
-                            Err(_) => Err(error),
-                        }
-                    }
-                }
+                .await?;
+                Ok(ProviderReference::Preview(Box::new(outcome)))
             };
             tokio::time::timeout(crate::theme::PROVIDER_REFERENCE_TIMEOUT, lookup_reference)
                 .await

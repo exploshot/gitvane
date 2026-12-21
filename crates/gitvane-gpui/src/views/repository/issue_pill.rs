@@ -7,7 +7,7 @@ use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::model::{CardView, PillCardBody};
+use crate::model::{CardTarget, CardView, PillCardBody, RepositorySubview};
 use crate::molecules::{IssueClick, SourcePick, SourcePicker};
 use crate::views::CardOpened;
 
@@ -20,7 +20,7 @@ enum IssueCardOrigin {
 }
 
 impl RepositoryView {
-    pub(super) fn open_issue(
+    pub fn open_issue(
         &mut self,
         key: &str,
         click: IssueClick,
@@ -29,7 +29,58 @@ impl RepositoryView {
     ) {
         match click {
             IssueClick::Card => self.open_issue_card(key, pointer, cx),
-            IssueClick::Navigate => self.open_issue_in_list(key, cx),
+            IssueClick::Navigate
+                if provider_reference(key)
+                    .is_some_and(|(_, _, repository)| repository.is_some()) =>
+            {
+                let Some((number, merge_request, repository)) = provider_reference(key) else {
+                    return;
+                };
+                let reading = self.runtime.provider_reference(
+                    self.path.clone(),
+                    number,
+                    merge_request,
+                    repository,
+                );
+                let key = key.to_owned();
+                self.spawn_tracked(
+                    copy::PROVIDER_REFERENCE_JOB,
+                    reading,
+                    cx,
+                    move |view, outcome, cx| match outcome {
+                        Ok(reference) => match CardView::of(&reference, &key) {
+                            Some(card) => view.open_issue(
+                                &key,
+                                IssueClick::OpenCard(card.target),
+                                pointer,
+                                cx,
+                            ),
+                            None => view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx),
+                        },
+                        Err(error) => {
+                            view.report_read_error(copy::PROVIDER_REFERENCE_FAILURE, &error, cx)
+                        }
+                    },
+                );
+            }
+            IssueClick::Navigate | IssueClick::OpenCard(CardTarget::Issue) => {
+                if let Some(PillCardBody::Tracker(issue)) = self.issue_pill.ready(key).cloned() {
+                    self.open_tracker_reference(*issue, cx);
+                } else {
+                    self.open_issue_in_list(key, cx);
+                }
+            }
+            IssueClick::OpenCard(CardTarget::PullRequest(number)) => {
+                self.dismiss_issue_cards();
+                self.select_repository_pull_request(number, cx);
+                self.show_subview(RepositorySubview::PullRequests, cx);
+            }
+            IssueClick::OpenCard(CardTarget::Link(url)) => self.open_browser_job(
+                copy::PROVIDER_REFERENCE_JOB,
+                copy::PROVIDER_REFERENCE_FAILURE,
+                async move { Ok(url) },
+                cx,
+            ),
         }
     }
 
@@ -71,9 +122,13 @@ impl RepositoryView {
             cx.notify();
             return;
         };
-        if let Some((number, merge_request)) = provider_reference(&key) {
-            let resolving =
-                self.runtime.provider_reference(self.path.clone(), number, merge_request);
+        if let Some((number, merge_request, repository)) = provider_reference(&key) {
+            let resolving = self.runtime.provider_reference(
+                self.path.clone(),
+                number,
+                merge_request,
+                repository,
+            );
             self.spawn_tracked(
                 copy::PROVIDER_REFERENCE_JOB,
                 resolving,
@@ -222,9 +277,11 @@ impl RepositoryView {
     }
 }
 
-fn provider_reference(key: &str) -> Option<(u64, bool)> {
+fn provider_reference(key: &str) -> Option<(u64, bool, Option<String>)> {
     parse_issue_references(key).into_iter().find_map(|reference| {
-        reference.provider_number().map(|number| (number, reference.is_merge_request()))
+        reference
+            .provider_number()
+            .map(|number| (number, reference.is_merge_request(), reference.repository))
     })
 }
 

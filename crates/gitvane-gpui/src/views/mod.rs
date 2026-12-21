@@ -4,6 +4,7 @@ mod blame_host;
 mod ci_insights;
 mod dashboard;
 mod diff_images;
+mod external_browser;
 mod feedback;
 mod forge_clone;
 mod hover_card;
@@ -21,6 +22,7 @@ pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};
 pub use ci_insights::spawn_ci_insights;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
+pub(crate) use external_browser::open_external;
 pub use feedback::FeedbackView;
 pub use forge_clone::{ForgeCloneEvent, ForgeCloneView};
 pub(crate) use hover_card::{

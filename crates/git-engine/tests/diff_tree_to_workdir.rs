@@ -1,6 +1,6 @@
 use crate::common;
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use common::{commit_all, scratch_repo_path};
 use git2::{Oid, Repository};
@@ -23,6 +23,8 @@ const COMMITTED_LINES: u32 = 3;
 const SHARED_PREFIX_LINE: &str = "one\n";
 const ABSENT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const MALFORMED_SHA: &str = "not-a-sha";
+const STAT_DRIFT: Duration = Duration::from_secs(5);
+const INDEX_FILE: &str = "index";
 
 struct Fixture {
     directory: std::path::PathBuf,
@@ -67,6 +69,26 @@ impl Fixture {
         let mut index = self.repo.index().unwrap();
         index.add_path(Path::new(relative)).unwrap();
         index.write().unwrap();
+    }
+}
+
+#[test]
+fn reading_workdir_diffs_preserves_index_bytes_and_mtime() {
+    let fixture = Fixture::new("workdir-diff-read-only");
+    assert_eq!(fixture.committed_file_count(), COMMITTED_FILES);
+    let tracked =
+        std::fs::File::options().write(true).open(fixture.directory.join(TRACKED)).unwrap();
+    let index_path = fixture.repo.path().join(INDEX_FILE);
+    let before = std::fs::read(&index_path).unwrap();
+    let modified = std::fs::metadata(&index_path).unwrap().modified().unwrap();
+    for target in [DiffTarget::WorkdirToIndex, fixture.target()] {
+        tracked.set_modified(tracked.metadata().unwrap().modified().unwrap() + STAT_DRIFT).unwrap();
+        assert!(matches!(
+            git_engine::get_diff_file(fixture.path(), &target, TRACKED),
+            Err(Error::Diff { .. })
+        ));
+        assert_eq!(std::fs::read(&index_path).unwrap(), before);
+        assert_eq!(std::fs::metadata(&index_path).unwrap().modified().unwrap(), modified);
     }
 }
 

@@ -49,7 +49,7 @@ fn live_rename_candidates(
     let mut options = DiffOptions::new();
     let diff = match target {
         DiffTarget::WorkdirToIndex => {
-            options.include_untracked(true).recurse_untracked_dirs(true);
+            options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
             repo.diff_index_to_workdir(None, Some(&mut options))
                 .map_err(|err| git_err("rename_workdir_candidates", err))?
         }
@@ -404,7 +404,7 @@ fn live_diff_restricted<'repo>(
 ) -> Result<Diff<'repo>, Error> {
     let mut options = DiffOptions::new();
     options.reverse(reverse).disable_pathspec_match(true).show_binary(true);
-    options.include_typechange(true);
+    options.include_typechange(true).update_index(false);
     let mut diff = if staged {
         let tree = head_tree(repo)?;
         repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut options))
@@ -537,7 +537,7 @@ pub(crate) fn workdir_diff_with_untracked<'repo>(
         return empty_diff(repo);
     }
     let mut options = DiffOptions::new();
-    options.disable_pathspec_match(true).include_typechange(true);
+    options.disable_pathspec_match(true).include_typechange(true).update_index(false);
     restrict_to_paths(&mut options, &dirty, include_untracked)?;
     let mut diff = repo
         .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
@@ -634,7 +634,8 @@ pub fn get_worktree_wip_diff_with_progress(
         .include_untracked(true)
         .recurse_untracked_dirs(true)
         .include_ignored(true)
-        .recurse_ignored_dirs(true);
+        .recurse_ignored_dirs(true)
+        .update_index(false);
     for delta in diff.deltas() {
         checkpoint()?;
         let path = match delta.status() {
@@ -1236,7 +1237,7 @@ fn pathspec_diff<'repo>(
 ) -> Result<Diff<'repo>, Error> {
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true).show_binary(true).ignore_whitespace(ignore_whitespace);
-    options.include_typechange(true);
+    options.include_typechange(true).update_index(false);
     for path in paths {
         options
             .pathspec(crate::path_identity::decode(path)?)

@@ -2250,7 +2250,11 @@ fn assert_recovery_requires_attention(result: &shared_types::WorktreePruneResult
         .expect("pending recovery outcome");
     assert_eq!(outcome.error_code.as_deref(), Some("merge_cleanup_recovery"));
     assert!(!outcome.detail.as_deref().expect("full recovery cause").is_empty());
-    assert_eq!(outcome.recovery_command.len(), 5);
+    assert!(matches!(outcome.recovery_command.len(), 5 | 7));
+    if outcome.recovery_command.len() == 7 {
+        assert_eq!(outcome.recovery_command[5], "--abandon-cleanup");
+        assert_eq!(outcome.recovery_command[6], outcome.path);
+    }
 }
 
 #[cfg(unix)]
@@ -3574,4 +3578,330 @@ fn merge_cleanup_completes_when_checkout_registration_and_branch_are_gone_withou
     assert!(!fixture.staging.exists());
     assert!(!fixture.record.exists());
     assert!(!fixture.pointer.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_recovery_resolves_observed_stale_states_without_losing_copies() {
+    use std::os::unix::fs::MetadataExt;
+
+    let mut cases = 0;
+    for state in ["missing-registration", "gitlink-less-backup", "replaced-recovery"] {
+        let fixture = linked_replay_fixture_with_interruption(state == "replaced-recovery");
+        let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+        assert_eq!(fixture.repo.worktrees().expect("registrations").len(), 1);
+        fixture
+            .repo
+            .find_worktree("feature")
+            .expect("registration")
+            .prune(None)
+            .expect("prune missing checkout registration");
+        let backup = fixture.backup_staging.join("recovery");
+        if state != "missing-registration" {
+            fixture
+                .repo
+                .find_branch("feature", git2::BranchType::Local)
+                .expect("branch")
+                .delete()
+                .expect("delete landed branch");
+        }
+        if state == "gitlink-less-backup" {
+            std::fs::remove_file(backup.join(".git")).expect("gitlink already removed");
+        }
+        if state == "replaced-recovery" {
+            let displaced = fixture.staging.join("displaced");
+            std::fs::rename(&fixture.recovery, &displaced).expect("retain original inode");
+            std::fs::create_dir(&fixture.recovery).expect("replacement recovery");
+            std::fs::write(fixture.recovery.join("keep"), b"replacement data").expect("user data");
+            assert_ne!(
+                std::fs::metadata(&displaced).expect("original").ino(),
+                std::fs::metadata(&fixture.recovery).expect("replacement").ino()
+            );
+            std::fs::remove_dir(fixture.quarantine.as_ref().expect("quarantine"))
+                .expect("quarantine already gone");
+        }
+        let tip = fixture.repo.head().expect("HEAD").peel_to_commit().expect("commit");
+        fixture.repo.branch("unrelated", &tip, false).expect("unrelated branch");
+        let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+        assert_eq!(
+            preflight.check("unrelated", false).expect("unrelated branch is unblocked"),
+            None
+        );
+        let result = git_engine::prune_worktrees(repo_path).expect("independent recovery outcome");
+        assert_eq!(result.cleanup_recovery.len(), 1, "{state}: {result:?}");
+        if state == "gitlink-less-backup" {
+            assert_eq!(
+                result.cleanup_recovery[0].status,
+                shared_types::StagedPathStatus::Completed
+            );
+            assert!(!fixture.record.exists());
+            assert!(!backup.exists());
+        } else {
+            let outcome = &result.cleanup_recovery[0];
+            assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+            assert!(
+                !outcome.detail.as_ref().expect("typed cause").contains("operation in progress")
+            );
+            assert_eq!(
+                &outcome.recovery_command[5..],
+                &["--abandon-cleanup", fixture.pointer.to_str().expect("pointer")]
+            );
+            let retained = std::fs::read(backup.join("tracked")).expect("backup before abandon");
+            let abandoned = if state == "missing-registration" {
+                std::fs::hard_link(&fixture.record, fixture.record.with_extension("abandoned"))
+                    .expect("interrupted abandonment after archive publication");
+                let mut resumed =
+                    git_engine::prune_worktrees(repo_path).expect("resume abandonment");
+                assert_eq!(resumed.cleanup_recovery.len(), 1);
+                resumed.cleanup_recovery.remove(0)
+            } else {
+                git_engine::abandon_merge_cleanup(repo_path, &fixture.pointer)
+                    .expect("explicit abandonment")
+            };
+            assert_eq!(abandoned.status, shared_types::StagedPathStatus::Completed);
+            assert!(
+                abandoned
+                    .detail
+                    .expect("retained paths")
+                    .contains(backup.to_str().expect("backup"))
+            );
+            assert_eq!(std::fs::read(backup.join("tracked")).expect("retained backup"), retained);
+            assert!(!fixture.record.exists());
+            assert!(!fixture.pointer.exists());
+            assert!(fixture.record.with_extension("abandoned").exists());
+            let retry = git_engine::prune_worktrees(repo_path).expect("journal no longer replayed");
+            assert_eq!(retry.cleanup_recovery.len(), 0);
+            if state == "replaced-recovery" {
+                assert_eq!(
+                    std::fs::read(fixture.recovery.join("keep")).expect("retained copy"),
+                    b"replacement data"
+                );
+            }
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_abandonment_refuses_symlinked_staging_root() {
+    let fixture = detached_replay_fixture();
+    let root = fixture.staging.parent().expect("staging root");
+    let relocated = root.with_extension("relocated");
+    let pointer = std::fs::read(&fixture.pointer).expect("pointer bytes");
+    let journal = std::fs::read(&fixture.record).expect("journal bytes");
+    std::fs::rename(root, &relocated).expect("relocate staging root");
+    std::os::unix::fs::symlink(&relocated, root).expect("replace staging root with symlink");
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let error = git_engine::abandon_merge_cleanup(repo_path, &fixture.pointer)
+        .expect_err("abandonment must not traverse symlinked root");
+    assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
+    assert_eq!(std::fs::read(&fixture.pointer).expect("retained pointer"), pointer);
+    assert_eq!(std::fs::read(&fixture.record).expect("retained journal"), journal);
+    assert!(!fixture.record.with_extension("abandoned").exists());
+    assert_eq!(std::fs::read(fixture.staged.join("tracked")).expect("retained data"), b"tracked");
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_changed_recovery_entry_names_cause_and_offers_abandonment() {
+    let fixture = linked_replay_fixture_with_interruption(true);
+    let changed = fixture.recovery.join("tracked");
+    std::fs::write(&changed, b"changed recovery data").expect("change recorded metadata");
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let result = git_engine::prune_worktrees(repo_path).expect("reported replay failure");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    let outcome = &result.cleanup_recovery[0];
+    assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+    assert!(outcome.detail.as_ref().expect("entry cause").contains("tracked"));
+    assert_eq!(
+        &outcome.recovery_command[5..],
+        &["--abandon-cleanup", fixture.pointer.to_str().expect("pointer")]
+    );
+    let error = git_engine::remove_worktree(
+        repo_path,
+        fixture.checkout.to_str().expect("checkout path"),
+        0,
+    )
+    .expect_err("pending replay cause");
+    let mut cause = Some(&error as &(dyn std::error::Error + 'static));
+    let mut typed = false;
+    while let Some(error) = cause {
+        if matches!(error.downcast_ref::<shared_errors::Error>(),
+            Some(shared_errors::Error::MergeCleanupEntryChanged { path }) if path.ends_with("tracked"))
+        {
+            typed = true;
+        }
+        cause = error.source();
+    }
+    assert!(typed, "metadata mismatch remains a typed cause through replay wrappers");
+    git_engine::abandon_merge_cleanup(repo_path, &fixture.pointer)
+        .expect("abandon changed snapshot");
+    assert_eq!(std::fs::read(changed).expect("retained changed entry"), b"changed recovery data");
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_abandons_reused_checkout_and_replaced_staging_without_deleting_directories() {
+    use std::os::unix::fs::MetadataExt;
+
+    let mut cases = 0;
+    for replace_staging in [false, true] {
+        let fixture = detached_replay_fixture();
+        let displaced = fixture.staging.with_extension("displaced");
+        let replacement = if replace_staging {
+            std::fs::rename(&fixture.staging, &displaced).expect("retain old staging inode");
+            std::fs::create_dir(&fixture.staging).expect("replace staging directory");
+            assert_ne!(
+                std::fs::metadata(&displaced).expect("old").ino(),
+                std::fs::metadata(&fixture.staging).expect("new").ino()
+            );
+            &fixture.staging
+        } else {
+            std::fs::create_dir(&fixture.checkout).expect("reuse original checkout path");
+            assert_ne!(
+                std::fs::metadata(&fixture.staged).expect("old").ino(),
+                std::fs::metadata(&fixture.checkout).expect("new").ino()
+            );
+            &fixture.checkout
+        };
+        std::fs::write(replacement.join("keep"), b"replacement data").expect("replacement data");
+        let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+        let tip = fixture.repo.head().expect("HEAD").peel_to_commit().expect("tip");
+        fixture.repo.branch("unrelated", &tip, false).expect("unrelated branch");
+        let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+        assert_eq!(preflight.check("unrelated", false).expect("unrelated branch unblocked"), None);
+        let result = git_engine::prune_worktrees(repo_path).expect("replay failure");
+        assert_eq!(result.cleanup_recovery.len(), 1);
+        assert_eq!(
+            &result.cleanup_recovery[0].recovery_command[5..],
+            &["--abandon-cleanup", fixture.pointer.to_str().expect("pointer")]
+        );
+        let intent = fixture.pointer.with_file_name(
+            fixture
+                .pointer
+                .file_name()
+                .expect("name")
+                .to_str()
+                .expect("UTF8")
+                .replace(TEST_JOURNAL_POINTER_PREFIX, TEST_STAGING_INTENT_PREFIX),
+        );
+        assert!(intent.is_file());
+        git_engine::abandon_merge_cleanup(repo_path, &fixture.pointer)
+            .expect("explicit abandonment");
+        assert!(!fixture.record.exists());
+        assert!(!fixture.pointer.exists());
+        assert!(!intent.exists());
+        assert_eq!(
+            std::fs::read(replacement.join("keep")).expect("replacement retained"),
+            b"replacement data"
+        );
+        let original =
+            if replace_staging { displaced.join("checkout") } else { fixture.staged.clone() };
+        assert_eq!(std::fs::read(original.join("tracked")).expect("original retained"), b"tracked");
+        assert!(
+            git_engine::prune_worktrees(repo_path)
+                .expect("no further replay")
+                .cleanup_recovery
+                .is_empty()
+        );
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_conflicting_records_offer_repairs_that_allow_the_advised_retry() {
+    use std::os::unix::fs::MetadataExt;
+
+    let mut cases = 0;
+    for conflicting_archive in [false, true] {
+        let fixture = detached_replay_fixture();
+        let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+        let original_pointer = std::fs::read(&fixture.pointer).expect("trusted pointer copy");
+        let archive = fixture.record.with_extension("abandoned");
+        let advice = if conflicting_archive {
+            std::fs::copy(&fixture.record, &archive).expect("conflicting archive copy");
+            assert_ne!(
+                std::fs::metadata(&archive).expect("archive").ino(),
+                std::fs::metadata(&fixture.record).expect("journal").ino()
+            );
+            "move the conflicting .abandoned archive aside before retrying"
+        } else {
+            let mut pointer: serde_json::Value =
+                serde_json::from_slice(&original_pointer).expect("pointer JSON");
+            pointer["staging_identity"] = serde_json::json!([0, 0]);
+            std::fs::write(
+                &fixture.pointer,
+                serde_json::to_vec(&pointer).expect("changed pointer"),
+            )
+            .expect("pointer disagreement");
+            "restore the matching pointer and journal from a trusted copy before retrying"
+        };
+        let result = git_engine::prune_worktrees(repo_path).expect("report conflict");
+        assert_eq!(result.cleanup_recovery.len(), 1);
+        let outcome = &result.cleanup_recovery[0];
+        assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+        assert!(outcome.detail.as_deref().expect("repair advice").contains(advice));
+        assert_eq!(outcome.recovery_command, ["gv", "--repo", repo_path, "worktree", "prune"]);
+        git_engine::abandon_merge_cleanup(repo_path, &fixture.pointer)
+            .expect_err("conflicting records cannot be abandoned");
+        assert!(fixture.record.is_file());
+        assert!(fixture.pointer.is_file());
+        assert_eq!(
+            std::fs::read(fixture.staged.join("tracked")).expect("retained data"),
+            b"tracked"
+        );
+        if conflicting_archive {
+            let retained = archive.with_extension("retained");
+            std::fs::rename(&archive, &retained).expect("follow archive advice");
+            assert!(retained.is_file());
+        } else {
+            std::fs::write(&fixture.pointer, &original_pointer).expect("follow pointer advice");
+        }
+        let retry = git_engine::prune_worktrees(&outcome.recovery_command[2])
+            .expect("follow the advised worktree prune command");
+        assert_eq!(retry.cleanup_recovery.len(), 1);
+        assert_eq!(retry.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+        assert!(!fixture.record.exists());
+        assert!(!fixture.pointer.exists());
+        assert_eq!(
+            std::fs::read(fixture.checkout.join("tracked")).expect("restored data"),
+            b"tracked"
+        );
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_preflight_skips_lone_intent_until_replay() {
+    let fixture = detached_replay_fixture();
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    std::fs::rename(&fixture.staged, &fixture.checkout).expect("restore unstaged checkout");
+    std::fs::remove_dir(&fixture.staging).expect("no staging directory yet");
+    std::fs::remove_file(&fixture.record).expect("no journal yet");
+    std::fs::remove_file(&fixture.pointer).expect("no published pointer yet");
+    let intent = fixture.pointer.with_file_name(
+        fixture
+            .pointer
+            .file_name()
+            .expect("pointer name")
+            .to_str()
+            .expect("UTF8")
+            .replace(TEST_JOURNAL_POINTER_PREFIX, TEST_STAGING_INTENT_PREFIX),
+    );
+    assert!(intent.is_file());
+    let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+    assert_eq!(preflight.check("unbound", false).expect("unbound candidate unblocked"), None);
+    assert_eq!(preflight.into_cleanup_recovery().len(), 0);
+    assert!(intent.is_file(), "preflight remains read-only");
+    let replay = git_engine::prune_worktrees(repo_path).expect("replay unpublished intent");
+    assert_eq!(replay.cleanup_recovery.len(), 1);
+    assert_eq!(replay.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert!(!intent.exists());
+    assert_eq!(std::fs::read(fixture.checkout.join("tracked")).expect("retained data"), b"tracked");
 }

@@ -78,9 +78,11 @@ pub struct Flowchart {
 
 const KEYWORDS: [&str; 2] = ["graph", "flowchart"];
 const COMMENT_PREFIX: &str = "%%";
-const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 12] = [
+const LABEL_ESCAPES: [(&str, &str); 3] = [("<br/>", "\n"), ("&lt;", "<"), ("&gt;", ">")];
+const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 13] = [
     ("((", "))", DiagramShape::Rounded),
     ("([", "])", DiagramShape::Rounded),
+    ("[(", ")]", DiagramShape::Box),
     ("[[", "]]", DiagramShape::Box),
     ("{{", "}}", DiagramShape::Decision),
     ("[/", "/]", DiagramShape::Box),
@@ -152,7 +154,9 @@ fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
     if label.is_empty() {
         return Err(MermaidError::Malformed);
     }
-    let node = Node { id: id.to_owned(), label: label.to_owned(), shape, labelled: true };
+    let label =
+        LABEL_ESCAPES.iter().fold(label.to_owned(), |label, &(from, to)| label.replace(from, to));
+    let node = Node { id: id.to_owned(), label, shape, labelled: true };
     Ok((node, &inner[length + close.len()..]))
 }
 
@@ -310,7 +314,16 @@ impl Flowchart {
             return Err(MermaidError::Unsupported);
         }
         let mut chart = Self { direction, nodes: Vec::new(), edges: Vec::new() };
-        for statement in lines.flat_map(|line| line.split(';')).map(str::trim) {
+        let statements = lines.flat_map(|line| {
+            let mut quoted = false;
+            line.split(move |character| {
+                if character == QUOTE {
+                    quoted = !quoted;
+                }
+                character == ';' && !quoted
+            })
+        });
+        for statement in statements.map(str::trim) {
             if !statement.is_empty() && !Self::is_structural(statement) {
                 chart.statement(statement)?;
             }
@@ -377,12 +390,18 @@ impl Flowchart {
         let sizes: Vec<Axes> = self
             .nodes
             .iter()
-            .map(|node| (box_width(&node.label), theme::DIAGRAM_NODE_HEIGHT_PX))
+            .map(|node| {
+                let width = node.label.lines().map(box_width).fold(0.0, f32::max);
+                let extra_lines = node.label.lines().count().saturating_sub(1);
+                let height = theme::DIAGRAM_NODE_HEIGHT_PX
+                    + extra_lines as f32 * theme::DIAGRAM_LABEL_HEIGHT_PX;
+                (width, height)
+            })
             .collect();
         let mut items = Items::default();
         for (index, size) in sizes.iter().enumerate() {
             let (main, cross) = axes(*size);
-            items.push(rank[index] * RANK_STEP, main, cross);
+            items.push(rank[index] * theme::DIAGRAM_RANK_STEP, main, cross);
         }
         let mut chains = Vec::new();
         let mut loops = Vec::new();
@@ -483,6 +502,18 @@ impl Flowchart {
             })
             .collect();
         let mut edges = Vec::new();
+        let mut route = |edge: &Edge, points: &[Axes], label: Option<(usize, Axes)>| {
+            for (step, pair) in points.windows(2).enumerate() {
+                let tail = screen(pair[0].0, pair[0].1);
+                edges.push(PlacedEdge {
+                    tail,
+                    tip: screen(pair[1].0, pair[1].1),
+                    label: edge.label.clone().filter(|_| label.is_some_and(|(at, _)| at == step)),
+                    label_center: label.map_or(tail, |(_, at)| screen(at.0, at.1)),
+                    arrow: edge.arrow && step + 2 == points.len(),
+                });
+            }
+        };
         for chain in &chains {
             let edge = &self.edges[chain.edge];
             let mut points: Vec<Axes> = Vec::new();
@@ -503,20 +534,7 @@ impl Flowchart {
             if chain.flipped {
                 points.reverse();
             }
-            let segments = points.len() - 1;
-            for (step, pair) in points.windows(2).enumerate() {
-                let tail = screen(pair[0].0, pair[0].1);
-                let carries = step == 0 && chain.label.is_some();
-                edges.push(PlacedEdge {
-                    tail,
-                    tip: screen(pair[1].0, pair[1].1),
-                    label: edge.label.clone().filter(|_| carries),
-                    label_center: chain
-                        .label
-                        .map_or(tail, |item| screen(middle(item), center[item])),
-                    arrow: edge.arrow && step + 1 == segments,
-                });
-            }
+            route(edge, &points, chain.label.map(|item| (0, (middle(item), center[item]))));
         }
         for self_loop in &loops {
             let edge = &self.edges[self_loop.edge];
@@ -530,24 +548,13 @@ impl Flowchart {
                 (main + quarter, rail),
                 (main + quarter, base),
             ];
-            let label_center = screen(main, rail + self_loop.label_cross / 2.0);
-            for (step, pair) in corners.windows(2).enumerate() {
-                edges.push(PlacedEdge {
-                    tail: screen(pair[0].0, pair[0].1),
-                    tip: screen(pair[1].0, pair[1].1),
-                    label: edge.label.clone().filter(|_| step == 1),
-                    label_center,
-                    arrow: edge.arrow && step == 2,
-                });
-            }
+            route(edge, &corners, Some((1, (main, rail + self_loop.label_cross / 2.0))));
         }
         let (width, height) =
             if horizontal { (total_main, total_cross) } else { (total_cross, total_main) };
         FlowchartLayout { size: (width + margin * 2.0, height + margin * 2.0), nodes, edges }
     }
 }
-
-const RANK_STEP: usize = 2;
 
 type Axes = (f32, f32);
 

@@ -39,19 +39,12 @@ fn pull_request(draft: bool, decision: Option<PrReviewDecision>) -> ProviderRefe
             id: "9".to_owned(),
             number: 9,
             title: "Fix crash".to_owned(),
-            body: String::new(),
-            state: ProviderRequestState::Open,
             draft,
             author: "ada".to_owned(),
             source_branch: "fix".to_owned(),
-            target_branch: "main".to_owned(),
             head_oid: "a".repeat(40),
-            base_oid: None,
-            changed_files: None,
-            commit_count: None,
-            from_fork: false,
             web_url: SAFE_URL.to_owned(),
-            updated_at: String::new(),
+            ..crate::review_verdict_before_status::files_stage().request
         },
         checks: None,
         statuses: None,
@@ -81,7 +74,6 @@ fn outcomes_map_to_card_bodies() {
         let card = CardView::of(&reference, KEY).expect("safe reference yields a card");
         assert_eq!(card.heading, heading);
         assert_eq!(card.badges.len(), badges);
-        assert_eq!(card.web_url.as_deref(), Some(SAFE_URL));
     }
 }
 
@@ -139,8 +131,11 @@ fn cached_pull_request_reference_settles_to_the_pull_request_card() {
         cached_record(),
     )
     .expect("outcome");
+    let ProviderReferenceOutcome::PullRequest { request, .. } = &outcome else {
+        panic!("expected pull request");
+    };
+    assert_eq!(request.web_url, "https://example.test/acme/widgets/pull/572");
     let card = CardView::of(&preview(outcome), MERGE_QUEUE_KEY).expect("card");
-    assert_eq!(card.web_url.as_deref(), Some("https://example.test/acme/widgets/pull/572"));
     assert!(card.heading.contains("CIHub merge queue"));
 }
 

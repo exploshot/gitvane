@@ -50,6 +50,8 @@ mod diff_reload_keeps_view;
 mod diff_scope;
 #[path = "../diff_viewer.rs"]
 mod diff_viewer;
+#[path = "../external_browser.rs"]
+mod external_browser;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
 #[path = "../flow_runs.rs"]
@@ -76,6 +78,8 @@ mod idle_support;
 mod insights_view;
 #[path = "../issue_intake.rs"]
 mod issue_intake;
+#[path = "../issue_open.rs"]
+mod issue_open;
 #[path = "../issue_pill.rs"]
 mod issue_pill;
 #[path = "../issue_text.rs"]
@@ -86,12 +90,16 @@ mod lru;
 mod managed_settings;
 #[path = "../management.rs"]
 mod management;
+#[path = "../mermaid_git67.rs"]
+mod mermaid_git67;
 #[path = "../mermaid_layout.rs"]
 mod mermaid_layout;
 #[path = "../mermaid_segments.rs"]
 mod mermaid_segments;
 #[path = "../mermaid_state.rs"]
 mod mermaid_state;
+#[path = "../mermaid_viewer.rs"]
+mod mermaid_viewer;
 #[path = "../messages_tracing.rs"]
 mod messages_tracing;
 #[path = "../multiplan_scene.rs"]
@@ -186,6 +194,8 @@ mod splitter_paint;
 mod stack_agent_gating;
 #[path = "../stack_panel.rs"]
 mod stack_panel;
+#[path = "../stack_pull_request_hovercard.rs"]
+mod stack_pull_request_hovercard;
 #[path = "../stash_preview.rs"]
 mod stash_preview;
 #[path = "../status_footer.rs"]

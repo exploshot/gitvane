@@ -178,6 +178,7 @@ pub struct BranchCleanupPreparation {
     pub decisions: Vec<BranchCleanupDecision>,
     pub worktree_logical_bytes: HashMap<String, u64>,
     pub measurement_errors: HashMap<String, String>,
+    pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
 }
 
 pub fn classify(repo_path: &str, base_ref: &str) -> SharedResult<BranchHygieneReport> {
@@ -423,6 +424,12 @@ pub fn prepare_cleanup(
         Some(leased_paths),
         &protected_branches,
     );
+    let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path)?;
+    let decisions = decisions
+        .into_iter()
+        .map(|decision| preflight_decision(&preflight, include_ignored, decision))
+        .collect::<Vec<_>>();
+    let cleanup_recovery = preflight.into_cleanup_recovery();
     let mut worktree_logical_bytes = HashMap::new();
     let mut measurement_errors = HashMap::new();
     for decision in &decisions {
@@ -439,7 +446,44 @@ pub fn prepare_cleanup(
             }
         }
     }
-    Ok(BranchCleanupPreparation { report, decisions, worktree_logical_bytes, measurement_errors })
+    Ok(BranchCleanupPreparation {
+        report,
+        decisions,
+        worktree_logical_bytes,
+        measurement_errors,
+        cleanup_recovery,
+    })
+}
+
+fn preflight_decision(
+    preflight: &git_engine::BranchCleanupPreflight,
+    include_ignored: bool,
+    decision: BranchCleanupDecision,
+) -> BranchCleanupDecision {
+    let BranchCleanupDecision::Remove { branch_name, tip_oid, verdict, worktree_path } = decision
+    else {
+        return decision;
+    };
+    match preflight.check(&branch_name, include_ignored) {
+        Ok(resolved) => BranchCleanupDecision::Remove {
+            branch_name,
+            tip_oid,
+            verdict,
+            worktree_path: worktree_path.or(resolved),
+        },
+        Err(Error::WorktreeRemoveIgnored { worktree_path, .. }) => {
+            let reason = match git_engine::ignored_worktree_top_level_paths(&worktree_path) {
+                Ok(paths) => BranchCleanupSkipReason::Ignored(paths),
+                Err(error) => BranchCleanupSkipReason::Refused(error.to_string()),
+            };
+            BranchCleanupDecision::Skip { branch_name, reason }
+        }
+        Err(error @ Error::MergeCleanupRecovery { .. }) => BranchCleanupDecision::Skip {
+            branch_name,
+            reason: BranchCleanupSkipReason::Refused(error.to_string()),
+        },
+        Err(_) => BranchCleanupDecision::Remove { branch_name, tip_oid, verdict, worktree_path },
+    }
 }
 
 pub async fn execute_prepared_cleanup<F, Fut, E>(
@@ -455,6 +499,7 @@ where
     execute_cleanup_decisions(
         &preparation.report,
         preparation.decisions.clone(),
+        preparation.cleanup_recovery.clone(),
         dry_run,
         include_ignored,
         |path| preparation.worktree_logical_bytes.get(path.to_str()?).copied(),
@@ -572,6 +617,7 @@ where
     execute_cleanup_decisions(
         report,
         decisions,
+        Vec::new(),
         dry_run,
         include_ignored,
         |path| measure(path).ok(),
@@ -583,6 +629,7 @@ where
 async fn execute_cleanup_decisions<F, Fut, E, M>(
     report: &BranchHygieneReport,
     decisions: Vec<BranchCleanupDecision>,
+    cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
     dry_run: bool,
     include_ignored: bool,
     mut measure: M,
@@ -595,7 +642,10 @@ where
 {
     let mut actions = Vec::new();
     let mut worktree_logical_bytes = HashMap::new();
-    let mut cleanup_recovery = BTreeMap::new();
+    let mut cleanup_recovery = cleanup_recovery
+        .into_iter()
+        .map(|outcome| (outcome.path.clone(), outcome))
+        .collect::<BTreeMap<_, _>>();
     let mut failures = Vec::new();
     for decision in decisions {
         match decision {

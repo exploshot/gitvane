@@ -1254,3 +1254,96 @@ fn emit_gap_remaining_holds_back_a_second_flush_until_the_gap_has_passed() {
     );
     assert_eq!(emit_gap_remaining(Some(gap), gap), None);
 }
+
+#[tokio::test]
+async fn remote_status_cycles_do_not_request_repository_reload() {
+    use workspace_runtime::jobs::GitScheduler;
+    use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
+    use workspace_runtime::repository_scope::{
+        GrantSource, RepositoryScope, repository_identity_from_directory,
+    };
+    use workspace_runtime::repository_watch::WatchProfile;
+
+    const TRACKED: &str = "tracked.txt";
+    const CONTENT: &str = "unchanged\n";
+    const STAT_DRIFT: Duration = Duration::from_secs(5);
+    const QUIET_WINDOW: Duration = Duration::from_secs(1);
+    const READ_CYCLES: usize = 3;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let repository = git2::Repository::init(path).unwrap();
+    std::fs::write(path.join(TRACKED), CONTENT).unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "seed", &tree, &[]).unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str("filter.slow.clean", "sleep 0.3; cat").unwrap();
+    config.set_str("filter.slow.smudge", "cat").unwrap();
+    std::fs::write(path.join(".gitattributes"), "*.txt filter=slow\n").unwrap();
+    let tracked = std::fs::File::options().write(true).open(path.join(TRACKED)).unwrap();
+    tracked.set_modified(tracked.metadata().unwrap().modified().unwrap() + STAT_DRIFT).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(path).unwrap();
+    scope.grant_repository_identity(identity, path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let (reload, reloads) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        reload.send(event).map_err(|error| Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("main", "main").unwrap();
+    let request = service.begin_subscription("main", "main").unwrap().unwrap();
+    let subscription = service.subscribe("main", request, path.to_str().unwrap(), 1).unwrap();
+    assert!(subscription.watched_directories > 0);
+    let head_path = repository.path().join("HEAD");
+    std::fs::write(&head_path, std::fs::read(&head_path).unwrap()).unwrap();
+    assert_eq!(
+        reloads.recv_timeout(WATCH_EVENT_DEADLINE).unwrap().subscription,
+        subscription.subscription
+    );
+    while reloads.recv_timeout(QUIET_WINDOW).is_ok() {}
+    let before = std::fs::read(repository.path().join("index")).unwrap();
+    let mut completed = 0;
+    for _ in 0..READ_CYCLES {
+        for operation in [
+            ReadOperation::Status {},
+            ReadOperation::RefreshedStatus {},
+            ReadOperation::BranchRefs {},
+            ReadOperation::Remotes {},
+            ReadOperation::Stashes {},
+            ReadOperation::InProgressOperations {},
+            ReadOperation::Tags {},
+            ReadOperation::Worktrees {},
+            ReadOperation::Submodules {},
+            ReadOperation::Subtrees {},
+        ] {
+            execute_read(
+                Arc::clone(&scope),
+                &scheduler,
+                ReadServices::default(),
+                path.to_path_buf(),
+                operation,
+                None,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+            .await
+            .unwrap();
+            completed += 1;
+        }
+    }
+    assert!(completed >= READ_CYCLES);
+    assert!(matches!(reloads.recv_timeout(QUIET_WINDOW), Err(mpsc::RecvTimeoutError::Timeout)));
+    assert_eq!(std::fs::read(repository.path().join("index")).unwrap(), before);
+    assert!(!repository.path().join("gitvane-status-refresh").exists());
+    let mut entry = index.get_path(Path::new(TRACKED), 0).unwrap();
+    entry.mode = 0o100755;
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+    let changed = reloads.recv_timeout(WATCH_EVENT_DEADLINE).unwrap();
+    assert_eq!(changed.subscription, subscription.subscription);
+    assert!(changed.error.is_none());
+    service.shutdown().unwrap();
+}

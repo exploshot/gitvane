@@ -1,21 +1,15 @@
-use gitvane_core::repository_pull_requests::{
-    LinkedPullRequests, LocalListing, RepositoryPullRequests,
-};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     LabelView, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
     PullRequestBarState, PullRequestBarView, PullRequestCommand, PullRequestControl,
-    PullRequestHead, PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
-    ReviewTarget, StatusEffect, control_block,
+    PullRequestHead, PullRequestRowView, ReviewTarget, StatusEffect, control_block,
 };
-use pull_request_support::{NOW, pull_request, repository};
+use pull_request_support::pull_request;
 use shared_types::provider::{
-    ProviderChangeRequest, ProviderCheck, ProviderCheckPage, ProviderCommentPage, ProviderFilePage,
-    ProviderPullRequestAction, ProviderRequestState, ProviderReviewDetail, ProviderReviewStatus,
+    ProviderCheck, ProviderCheckPage, ProviderPullRequestAction, ProviderReviewDetail,
+    ProviderReviewStatus,
 };
-use shared_types::pull_request_ipc::{
-    PrCacheFreshness, PrPageResponse, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
-};
+use shared_types::pull_request_ipc::{PullRequestReviewerDisplay, PullRequestReviewerDisplayKind};
 
 use crate::pull_request_support;
 
@@ -34,29 +28,7 @@ fn listed_row() -> PullRequestRowView {
         avatar_url: None,
         state: None,
     }]);
-    let listing = RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
-        repository: repository(),
-        stale_remote_url: None,
-        page: PrPageResponse {
-            items: vec![failing],
-            page: 0,
-            limit: 50,
-            returned: 1,
-            truncated: false,
-            freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
-            provider_account_id: "account".to_owned(),
-            needs_fact_refresh: false,
-        },
-        open_pull_requests: Vec::new(),
-        local: LocalListing::Listed(Vec::new()),
-    }));
-    let mut model = RepositoryPullRequestsModel::default();
-    let generation = model.begin_load();
-    model.apply_loaded(generation, &listing, NOW).expect("listing applies");
-    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
-        panic!("linked listing");
-    };
-    view.row(NUMBER as u64).expect("listed row").clone()
+    pull_request_support::listed_rows(vec![failing]).into_iter().next().expect("listed row")
 }
 
 fn failed_check(index: i64) -> ProviderCheck {
@@ -79,36 +51,14 @@ fn failed_check(index: i64) -> ProviderCheck {
 }
 
 fn review_detail(row: &PullRequestRowView) -> ProviderReviewDetail {
-    ProviderReviewDetail {
-        request: ProviderChangeRequest {
-            id: "pr".to_owned(),
-            number: row.number,
-            title: row.title.clone(),
-            body: String::new(),
-            state: ProviderRequestState::Open,
-            draft: false,
-            author: "octo".to_owned(),
-            source_branch: "feature".to_owned(),
-            target_branch: "main".to_owned(),
-            head_oid: HEAD.to_owned(),
-            base_oid: None,
-            changed_files: None,
-            commit_count: None,
-            from_fork: false,
-            web_url: "https://example.test/pull/7".to_owned(),
-            updated_at: String::new(),
-        },
-        files: ProviderFilePage { items: Vec::new(), next_cursor: None },
-        comments: ProviderCommentPage {
-            items: Vec::new(),
-            pending_review: None,
-            next_cursor: None,
-        },
-        checks: check_page(Vec::new(), None),
-        statuses: check_page(Vec::new(), None),
-        actions: Vec::new(),
-        diagnostics: Vec::new(),
-    }
+    let mut detail = crate::review_verdict_before_status::files_stage();
+    detail.request.id = "pr".to_owned();
+    detail.request.number = row.number;
+    detail.request.title = row.title.clone();
+    detail.request.author = "octo".to_owned();
+    detail.request.head_oid = HEAD.to_owned();
+    detail.request.web_url = "https://example.test/pull/7".to_owned();
+    detail
 }
 
 fn check_page(items: Vec<ProviderCheck>, next_cursor: Option<String>) -> ProviderCheckPage {

@@ -2258,18 +2258,26 @@ fn recorded_entry_is_present(
         Err(Errno::NOENT) => return Ok(false),
         Err(error) => return Err(error.into()),
     };
-    validate_snapshot_kind(entry.kind, FileType::from_raw_mode(metadata.st_mode))?;
+    let changed = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            shared_errors::Error::MergeCleanupEntryChanged { path: entry.relative.clone() },
+        )
+    };
+    validate_snapshot_kind(entry.kind, FileType::from_raw_mode(metadata.st_mode))
+        .map_err(|_| changed())?;
     let recorded = entry.metadata.ok_or(io::ErrorKind::InvalidData)?;
     let current = SnapshotMetadata::try_from(&metadata)?;
     let identity_only = matches!(entry.kind, SnapshotKind::Directory)
         || (matches!(entry.kind, SnapshotKind::File)
             && entry.relative.file_name() == Some(OsStr::new(QUARANTINE_FINDER_FILE)));
-    if identity_only {
-        if (current.device, current.inode) != (recorded.device, recorded.inode) {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-    } else if current != recorded {
-        return Err(io::ErrorKind::InvalidData.into());
+    let matches = if identity_only {
+        (current.device, current.inode) == (recorded.device, recorded.inode)
+    } else {
+        current == recorded
+    };
+    if !matches {
+        return Err(changed());
     }
     Ok(true)
 }

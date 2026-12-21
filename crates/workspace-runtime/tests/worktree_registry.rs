@@ -307,8 +307,10 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     .into_add_worktree()
     .unwrap();
     std::fs::remove_dir_all(&stale.worktree.path).unwrap();
-    let pruned =
-        mutate!(MutationOperation::PruneWorktrees {}).unwrap().into_prune_worktrees().unwrap();
+    let pruned = mutate!(MutationOperation::PruneWorktrees { abandon_cleanup: None })
+        .unwrap()
+        .into_prune_worktrees()
+        .unwrap();
     assert_eq!(pruned.pruned_registrations.len(), 1);
     assert_eq!(pruned.pruned_registrations[0].path, stale.worktree.path);
     assert!(pruned.unrecovered_staged_paths.is_empty());

@@ -103,22 +103,22 @@ use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
-    DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, InsightsToggleAction,
-    OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar,
-    centre_tab, choice_row, dropdown_host, find_bar, find_key, hunk_actions, menu_row, mode_pill,
-    overflow_menu, segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
-    tab_track, windowed_file_selector,
+    DismissHandler, DropdownAlign, FindBarHandlers, FindKey, FocusTrap, GapAction,
+    InsightsToggleAction, OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice,
+    SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host, find_bar, find_key,
+    hunk_actions, menu_row, mode_pill, overflow_menu, segmented_control, switcher_button,
+    switcher_dropdown, switcher_item_id, tab_track, windowed_file_selector,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchReveal,
     CommandPanelState, CommitAction, CommitComposer, CommitFocus, CommitGraph, CommitGraphHandlers,
     CommitReorder, CommitSelect, CompareRun, ComposerHandlers, ContextHost, DependencyLens,
-    DetailIntent, DiffTools, DiffViewer, FileContent, FileText, FocusAction, FocusTrap,
-    GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, LayoutAction,
-    LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions,
-    SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
-    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
+    DetailIntent, DiffTools, DiffViewer, FileContent, FileText, FocusAction, GraphInsightsProps,
+    GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, LayoutAction, LineAction,
+    MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor,
+    StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
+    WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
     compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
@@ -471,7 +471,7 @@ pub struct RepositoryView {
     branch_review: BranchReviewModel,
     stack: StackModel,
     stack_plan: StackPlanModel,
-    issues: Revised<IssuesModel>,
+    pub issues: Revised<IssuesModel>,
     triage: Revised<triage::Triage>,
     issues_list_focus: FocusHandle,
     issues_scroll: ScrollHandle,
@@ -887,11 +887,18 @@ impl RepositoryView {
                 cx.notify();
                 return;
             }
-            LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => {
+            LoadEffect::Superseded => {
                 self.pending.insert(LoadKind::Repository);
                 return;
             }
-            LoadEffect::Failed(detail) | LoadEffect::Superseded(detail) => {
+            LoadEffect::Stopped => {
+                self.pending.remove(&LoadKind::Repository);
+                if matches!(self.state, RepositoryState::Ready(_)) {
+                    return;
+                }
+                RepositoryState::Failed(copy::JOB_CANCELLED.to_owned())
+            }
+            LoadEffect::Failed(detail) => {
                 push_note(&self.messages, copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx);
                 RepositoryState::Failed(detail)
             }
@@ -1215,6 +1222,7 @@ impl RepositoryView {
             self.history_job.set(None);
         }
         let progress = match settled {
+            Some(JobOutcome::Cancelled) => self.jobs.update(cx, |jobs, cx| jobs.discard(id, cx)),
             Some(outcome) => self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)),
             None => self.graph.loaded_count().and_then(|count| {
                 self.jobs.update(cx, |jobs, cx| jobs.report(id, count, None, cx))
@@ -5983,7 +5991,7 @@ fn finish_orphaned_history_job(
     let Some(job) = job.take() else {
         return;
     };
-    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(job, JobOutcome::Cancelled, cx)) {
+    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.discard(job, cx)) {
         deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
     }
 }

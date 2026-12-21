@@ -21,8 +21,7 @@ use crate::element_ids::{
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, RequestOutcome,
-    failure_detail, is_browsable, near_end,
+    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, failure_detail, near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
@@ -31,6 +30,7 @@ use crate::organisms::{
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
 use crate::theme;
+use crate::views::open_external;
 
 const UNDATED_ISSUE_STAMP: i64 = i64::MIN;
 
@@ -53,7 +53,7 @@ fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
 }
 
 impl RepositoryView {
-    pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
+    pub fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
         if action.writes() && self.issues.write_busy() {
             let closing_menu = matches!(action, IssuesAction::OpenStatusMenu(index)
                 if self.issues.status_menu_open() && self.issues.selected_index() == Some(index));
@@ -97,8 +97,9 @@ impl RepositoryView {
                 self.refresh_issues(cx);
             }
             IssuesAction::SetSource(_) | IssuesAction::SetScope(_) => {}
-            IssuesAction::SelectIssue(index) => {
+            IssuesAction::OpenIssue(index) | IssuesAction::SelectIssue(index) => {
                 self.issue_card.dismiss();
+                self.issues.clear_request();
                 if let Some(target) = self.issues.target(index)
                     && self.issues.tracker_connection(&target.connection_id).is_some_and(
                         |connection| connection.source == shared_types::TrackerSource::Jira,
@@ -109,9 +110,17 @@ impl RepositoryView {
                 if let Some((generation, target)) = self.issues.select(index) {
                     self.load_issue_description(generation, target, cx);
                 }
+                if matches!(action, IssuesAction::OpenIssue(_))
+                    && let Some((generation, target)) = self.issues.expand_detail()
+                {
+                    self.load_issue_description(generation, target, cx);
+                }
                 self.load_provider_issue_detail(index, cx);
             }
-            IssuesAction::CloseDetail => self.issues.deselect(),
+            IssuesAction::CloseDetail => {
+                self.issues.clear_request();
+                self.issues.deselect();
+            }
             IssuesAction::LoadTransitions => self.load_transitions(cx),
             IssuesAction::ChooseTransition(index) => self.issues.choose_transition(index),
             IssuesAction::ApplyTransition => self.apply_transition(cx),
@@ -150,7 +159,9 @@ impl RepositoryView {
                     .map(|(url, title)| JiraIssueAction::RemotePrLink { url, title }),
                 cx,
             ),
-            IssuesAction::OpenIssue(index) => {
+            IssuesAction::SetDetailMenu(open) => self.issues.set_detail_menu(open),
+            IssuesAction::OpenInBrowser(index) => {
+                self.issues.set_detail_menu(false);
                 if let Some((repository, number)) = self.issues.provider_target(index) {
                     let resolving = self.runtime.provider_issue_url(repository, number);
                     self.spawn_issue_write(
@@ -158,11 +169,12 @@ impl RepositoryView {
                         copy::ISSUE_OPEN_FAILED,
                         resolving,
                         |view, url, cx| {
-                            if is_browsable(&url) {
-                                cx.open_url(&url);
-                            } else {
-                                view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
-                            }
+                            open_external(
+                                Ok(Some(url)),
+                                copy::ISSUE_OPEN_FAILED,
+                                &view.messages,
+                                cx,
+                            )
                         },
                         cx,
                     );
@@ -231,17 +243,15 @@ impl RepositoryView {
         self.load_next_issue_pages(cx);
     }
 
-    fn load_next_issue_pages(&mut self, cx: &mut Context<Self>) -> bool {
+    fn load_next_issue_pages(&mut self, cx: &mut Context<Self>) {
         let tracker = self.issues.begin_more();
         let provider = self.issues.next_provider_page();
-        let started = tracker.is_some() || provider.is_some();
         if let Some((generation, cursor)) = tracker {
             self.load_issues(generation, cursor, cx);
         }
         if let Some((generation, cursor)) = provider {
             self.load_provider_issues(generation, cursor, cx);
         }
-        started
     }
 
     pub(super) fn observe_issue_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -339,7 +349,6 @@ impl RepositoryView {
                 Ok(Some(_)) => {}
                 Ok(None) => {
                     view.issues.apply_provider(generation, None, false);
-                    view.settle_requested_issue(cx);
                 }
                 Err(error) => {
                     view.provider_read_failed(generation, copy::PROVIDER_LINK_FAILURE, &error, cx);
@@ -373,7 +382,6 @@ impl RepositoryView {
                         view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                     }
                     view.restore_issue_anchor(anchor);
-                    view.settle_requested_issue(cx);
                 }
                 Err(error) => view.provider_read_failed(
                     generation,
@@ -408,7 +416,6 @@ impl RepositoryView {
         if self.issues.apply_provider_failed(generation, is_user_cancelled(error)) {
             self.report_read_error(summary, error, cx);
         }
-        self.settle_requested_issue(cx);
     }
 
     fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
@@ -456,7 +463,6 @@ impl RepositoryView {
                     if view.issues.apply_failed(generation, is_user_cancelled(&error)) {
                         view.report_read_error(copy::ISSUES_LOAD_FAILED, &error, cx);
                     }
-                    view.settle_requested_issue(cx);
                 }
             }
         });
@@ -493,7 +499,6 @@ impl RepositoryView {
             return;
         }
         self.restore_issue_anchor(anchor);
-        self.settle_requested_issue(cx);
         let (report_stale, fresh) = self.issues.unreported(stale, failures);
         if report_stale {
             self.warn(copy::ISSUES_STALE, None, cx);
@@ -507,25 +512,77 @@ impl RepositoryView {
         self.dismiss_issue_cards();
         self.show_subview(RepositorySubview::Issues, cx);
         self.issues.request(key);
-        self.settle_requested_issue(cx);
+        self.issues.deselect();
+        match self.issues.reference_index(key) {
+            Some(index) => self.issues_action(IssuesAction::OpenIssue(index), cx),
+            None => self.read_issue_reference(key.to_owned(), cx),
+        }
     }
 
-    fn settle_requested_issue(&mut self, cx: &mut Context<Self>) {
-        match self.issues.settle_request() {
-            Some(RequestOutcome::Select(index)) => {
-                self.issues_action(IssuesAction::SelectIssue(index), cx)
-            }
-            Some(RequestOutcome::Missing(key)) => self.warn(copy::ISSUE_NOT_IN_LIST, Some(key), cx),
-            Some(RequestOutcome::Paging) => {
-                if !self.load_next_issue_pages(cx)
-                    && let Some(key) = self.issues.clear_request()
-                {
-                    self.warn(copy::ISSUE_NOT_IN_LIST, Some(key), cx);
-                }
-            }
-            Some(RequestOutcome::Waiting) => {}
-            None => {}
+    pub fn open_tracker_reference(
+        &mut self,
+        issue: shared_types::TrackerIssuePreview,
+        cx: &mut Context<Self>,
+    ) {
+        let key = issue.issue_id.clone();
+        if self.issues.include_reference(issue) {
+            self.open_issue_in_list(&key, cx);
+        } else {
+            self.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx);
         }
+    }
+
+    fn read_issue_reference(&mut self, key: String, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let reference =
+            gitvane_core::issue_references::parse_issue_references(&key).into_iter().next();
+        let number = reference.as_ref().and_then(|reference| reference.provider_number());
+        let lookup_key = key.clone();
+        let reading = async move {
+            match number {
+                Some(number) => {
+                    let (repository, _) = runtime
+                        .linked_provider(path)
+                        .await?
+                        .ok_or(Error::RepositoryProviderNotLinked)?;
+                    let issue = runtime.provider_issue_detail(repository.clone(), number).await?;
+                    Ok((Some((repository, issue)), None))
+                }
+                None => Ok((None, Some(runtime.issue_sources(path, lookup_key).await?))),
+            }
+        };
+        self.spawn_tracked(
+            copy::JOB_LOADING_PROVIDER_ISSUE_DETAIL,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.issues.requested(&key) {
+                    return;
+                }
+                view.issues.clear_request();
+                match outcome {
+                    Ok((Some((repository, issue)), _)) => {
+                        view.issues.include_provider_reference(repository, &issue);
+                        view.open_issue_in_list(&format!("#{}", issue.number), cx);
+                    }
+                    Ok((_, Some(outcomes))) => {
+                        let found = outcomes.into_iter().find_map(|outcome| match outcome {
+                            TrackerIssueOutcome::Found { issue } => Some(*issue),
+                            _ => None,
+                        });
+                        match found {
+                            Some(issue) => view.open_tracker_reference(issue, cx),
+                            None => view.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx),
+                        }
+                    }
+                    Ok(_) => view.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx),
+                    Err(error) => {
+                        view.report_read_error(copy::ISSUES_PROVIDER_DETAIL_FAILED, &error, cx)
+                    }
+                }
+            },
+        );
     }
 
     fn load_provider_issue_detail(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -563,9 +620,7 @@ impl RepositoryView {
             self.runtime.issue_preview(self.path.clone(), target.issue_id, target.connection_id);
         self.spawn_tracked(copy::ISSUE_DESCRIPTION_JOB, working, cx, move |view, outcome, cx| {
             let (text, refusal) = match &outcome {
-                Ok(TrackerIssueOutcome::Found { issue }) => {
-                    (issue.description_excerpt.clone(), None)
-                }
+                Ok(TrackerIssueOutcome::Found { issue }) => (Some(issue.clone()), None),
                 Ok(refused) => (None, Some(refusal_line(refused))),
                 Err(_) => (None, None),
             };
@@ -769,7 +824,13 @@ impl RepositoryView {
                 issue,
                 transitions: self.issues.transitions(),
                 chosen_transition: self.issues.transition_choice(),
-                rich: view.jira.then(|| self.triage_detail(issue, cx)),
+                menu_open: self.issues.detail_menu_open(),
+                expanded: self.issues.detail_expanded(),
+                rich: if self.issues.detail_expanded() {
+                    Some(self.triage_detail(self.issues.detail_issue(issue), cx))
+                } else {
+                    view.jira.then(|| self.triage_detail(issue, cx))
+                },
                 jira,
             }),
         };

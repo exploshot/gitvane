@@ -22,8 +22,7 @@ use crate::{
     lru::Lru,
     messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail},
     model::{BodySegment, body_segments},
-    molecules::{diagram_block, suggestion_block},
-    organisms::{FocusTrap, dismissable_overlay},
+    molecules::{FocusTrap, diagram_block, dismissable_overlay, suggestion_block},
     runtime::run_read_on,
     theme,
 };
@@ -88,9 +87,9 @@ pub fn install(
     cx.set_global(ImageRuntime { providers, handle, messages, reported: Reported::default() });
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct DescriptionImages {
-    scope: DescriptionImageScope,
+    scope: Option<DescriptionImageScope>,
 }
 
 impl DescriptionImages {
@@ -100,16 +99,22 @@ impl DescriptionImages {
         full_path: &str,
         head_branch: Option<&str>,
     ) -> Self {
-        Self { scope: DescriptionImageScope::new(connection, remote_id, full_path, head_branch) }
+        Self {
+            scope: Some(DescriptionImageScope::new(connection, remote_id, full_path, head_branch)),
+        }
     }
 
-    pub(crate) fn wrap(self, id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
-        Description { scope: self, id, text: text.into() }
+    pub(crate) fn wrap(
+        self,
+        id: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+    ) -> impl IntoElement {
+        Description { scope: self, id: id.into(), text: text.into() }
     }
 
     fn classify(&self, resource: &Resource) -> Option<DescriptionImage> {
         let Resource::Uri(uri) = resource else { return None };
-        self.scope.classify(uri)
+        self.scope.as_ref()?.classify(uri)
     }
 
     fn report(&self, loaded: &Option<Loaded>, cx: &mut App) {
@@ -147,7 +152,7 @@ impl DescriptionImages {
     ) -> Option<ImageSource> {
         let ImageSource::Resource(resource) = source else { return Some(source) };
         let loaded = if let Some(image) = self.classify(&resource) {
-            let request = Request { scope: self.clone(), image };
+            let request = Request { scope: self.scope.clone()?, image };
             if !cx.has_asset::<Request>(&request) {
                 return None;
             }
@@ -166,7 +171,7 @@ impl DescriptionImages {
 #[derive(IntoElement)]
 struct Description {
     scope: DescriptionImages,
-    id: &'static str,
+    id: SharedString,
     text: SharedString,
 }
 
@@ -189,18 +194,22 @@ impl RenderOnce for Description {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut hash = DefaultHasher::new();
         (&self.scope, &self.text).hash(&mut hash);
-        let state = window.use_keyed_state((self.id, hash.finish()), cx, |_, _| None::<Preview>);
+        let state = window.use_keyed_state(
+            gpui::ElementId::NamedInteger(self.id.clone(), hash.finish()),
+            cx,
+            |_, _| None::<Preview>,
+        );
         let open = state.clone();
         let scope = self.scope.clone();
         let id = self.id;
         let text = v_flex().gap_2().children(
             body_segments(&self.text).into_iter().enumerate().map(
                 |(index, segment)| match segment {
-                    BodySegment::Diagram { source } => diagram_block((id, index), &source),
+                    BodySegment::Diagram { source } => diagram_block((id.clone(), index), &source),
                     BodySegment::Markdown(prose) => {
                         let open = open.clone();
                         let scope = scope.clone();
-                        markdown_text((id, index), prose)
+                        markdown_text((id.clone(), index), prose)
                             .on_image_click(move |source, window, cx| {
                                 let Some(source) = scope.cached(source, window, cx) else { return };
                                 open.update(cx, |preview, cx| {
@@ -265,7 +274,7 @@ struct Document {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Request {
-    scope: DescriptionImages,
+    scope: DescriptionImageScope,
     image: DescriptionImage,
 }
 
@@ -352,7 +361,7 @@ impl Document {
             return Some(Err(over_limit()));
         }
         self.images.insert(image.clone());
-        let request = Request { scope: self.scope.clone(), image };
+        let request = Request { scope: self.scope.scope.clone()?, image };
         for evicted in cx.default_global::<Recent>().touch(&request) {
             evict(&evicted, window, cx);
         }
@@ -379,7 +388,7 @@ impl Asset for Request {
         async move {
             let (providers, handle) = runtime.ok_or_else(unavailable)?;
             let bytes = run_read_on(&handle, async move {
-                request.scope.scope.load(&providers, &request.image).await
+                request.scope.load(&providers, &request.image).await
             })
             .await
             .map_err(|error| ImageCacheError::Asset(failure_detail(&error).into()))?;

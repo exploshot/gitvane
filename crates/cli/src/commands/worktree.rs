@@ -85,7 +85,10 @@ pub enum WorktreeCommand {
         path: String,
     },
     #[command(about = PRUNE_ABOUT)]
-    Prune,
+    Prune {
+        #[arg(long, help = "Abandon a merge cleanup journal, keeping its recovery copies", value_parser = crate::parse_text)]
+        abandon_cleanup: Option<String>,
+    },
     #[command(about = LOCK_ABOUT)]
     Lock {
         #[arg(help = "Worktree directory to lock", value_parser = crate::parse_text)]
@@ -123,7 +126,7 @@ pub async fn run(
             remove(target, path, with_branch, force).await
         }
         WorktreeCommand::RemoveRegistration { path } => remove_registration(target, path).await,
-        WorktreeCommand::Prune => prune(target).await,
+        WorktreeCommand::Prune { abandon_cleanup } => prune(target, abandon_cleanup).await,
         WorktreeCommand::Lock { path, reason } => lock(target, path, reason).await,
         WorktreeCommand::Unlock { path } => unlock(target, path).await,
     }
@@ -337,8 +340,9 @@ fn echo_worktree_argument(failure: Failure, argument: &str) -> Failure {
     }
 }
 
-async fn prune(target: &Target) -> Result<Output, Failure> {
-    let result = target.mutate(MutationOperation::PruneWorktrees {}).await?;
+async fn prune(target: &Target, abandon_cleanup: Option<String>) -> Result<Output, Failure> {
+    let abandon_cleanup = abandon_cleanup.map(std::path::PathBuf::from);
+    let result = target.mutate(MutationOperation::PruneWorktrees { abandon_cleanup }).await?;
     expect_mutation!(&result, PruneWorktrees(pruned), PRUNE_COMMAND);
     let mut human = views::worktrees(&pruned.pruned_registrations);
     for outcome in &pruned.staged_path_outcomes {

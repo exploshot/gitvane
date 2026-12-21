@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 
-use gitvane_core::repository_pull_requests::{
-    LinkedPullRequests, LocalListing, NotLinkedReason, RepositoryPullRequests,
-};
+use gitvane_core::repository_pull_requests::{NotLinkedReason, RepositoryPullRequests};
 use gitvane_gpui::atoms::ClickHandler;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::SCROLLBAR_OVERLAY_SELECTOR;
@@ -16,12 +14,12 @@ use gitvane_gpui::organisms::pull_request_browser;
 use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
-use pull_request_support::{CI_LABEL, FULL_PATH, NOW, pull_request, repository};
+use pull_request_support::{CI_LABEL, FULL_PATH, NOW, pull_request};
 use shared_types::pr_query::{PrQuery, PrQueryRange, PrQueryReview, PrQueryState};
 use shared_types::provider::ProviderReviewAction;
 use shared_types::pull_request_ipc::{
-    PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus, PrSyncSummary,
-    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
+    PrCacheFreshness, PrReviewDecision, PrSyncStatus, PrSyncSummary, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewOrigin};
 use shared_types::team_membership::PrTeamMembershipStatus;
@@ -111,25 +109,16 @@ fn load(model: &mut RepositoryPullRequestsModel, loaded: &RepositoryPullRequests
 }
 
 fn linked(truncated: bool, stale: bool) -> RepositoryPullRequests {
-    RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
-        repository: repository(),
-        stale_remote_url: stale.then(|| StaleRemoteUrl {
-            remote_full_path: STALE_FROM.to_owned(),
-            current_full_path: FULL_PATH.to_owned(),
-        }),
-        page: PrPageResponse {
-            items: vec![pull_request(NUMBER_FIRST, true), pull_request(NUMBER_SECOND, false)],
-            page: 0,
-            limit: 50,
-            returned: EXPECTED_ROWS,
-            truncated,
-            freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
-            provider_account_id: "account".to_owned(),
-            needs_fact_refresh: false,
-        },
-        open_pull_requests: Vec::new(),
-        local: LocalListing::Listed(Vec::new()),
-    }))
+    let mut listing = pull_request_support::linked_listing(vec![
+        pull_request(NUMBER_FIRST, true),
+        pull_request(NUMBER_SECOND, false),
+    ]);
+    listing.stale_remote_url = stale.then(|| StaleRemoteUrl {
+        remote_full_path: STALE_FROM.to_owned(),
+        current_full_path: FULL_PATH.to_owned(),
+    });
+    listing.page.truncated = truncated;
+    RepositoryPullRequests::Linked(Box::new(listing))
 }
 
 fn report() -> CiInsights {

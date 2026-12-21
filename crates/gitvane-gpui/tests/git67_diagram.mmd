@@ -1,0 +1,22 @@
+flowchart LR
+  client([Client]) --> gw
+
+  subgraph envoy-gateway-system
+    gw["Gateway public<br/>https-&lt;port&gt; listeners<br/>certs: wildcard on dev,<br/>edge-tls-* on IONOS"]
+  end
+
+  subgraph app namespace
+    ls["ListenerSet &lt;route&gt;<br/>+ Certificate &lt;route&gt;-gateway-tls<br/>only where no Gateway cert<br/>covers the host"]
+    pt["ListenerSets &lt;rel&gt;-est-passthrough,<br/>&lt;rel&gt;-mqtt-passthrough<br/>Gateway mode: dev, review"]
+    routes["HTTPRoutes<br/>frontend · backend · mqtt · sentry · chargermock"]
+    ownroutes["HTTPRoutes<br/>est · minio · portal"]
+    tls["TLSRoutes<br/>est · mqtt"]
+  end
+
+  gw --> routes
+  gw --> ls --> ownroutes
+  gw --> pt --> tls
+
+  routes --> fe[frontend] & be[backend] & emqx[emqx-frontend] & mock[charger mock] & sentry[(sentry-relay.sentry)]
+  ownroutes --> est[EST] & minio[MinIO] & mock
+  tls -->|TLS passthrough| est & charger[emqx-charger]

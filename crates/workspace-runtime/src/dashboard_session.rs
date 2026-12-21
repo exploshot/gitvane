@@ -131,6 +131,7 @@ impl DashboardSession {
             reopener,
             sessions,
             Arc::new(store::open_in_memory()?),
+            None,
         )
     }
 
@@ -140,6 +141,7 @@ impl DashboardSession {
         reopener: Arc<dyn RemoteReopener>,
         sessions: RemoteSessionsProvider,
         cache: Arc<store::StoreHandle>,
+        cache_engine: Option<Arc<store::engine::Engine>>,
     ) -> Result<Self> {
         Self::build(
             store,
@@ -148,7 +150,7 @@ impl DashboardSession {
             sessions,
             Arc::new(restore_repository_grant_with_store),
             GRANT_RESTORE_TIMEOUT,
-            cache,
+            (cache, cache_engine),
         )
     }
 
@@ -167,7 +169,7 @@ impl DashboardSession {
             sessions,
             restorer,
             restore_timeout,
-            Arc::new(store::open_in_memory()?),
+            (Arc::new(store::open_in_memory()?), None),
         )
     }
 
@@ -178,8 +180,9 @@ impl DashboardSession {
         sessions: RemoteSessionsProvider,
         restorer: GrantRestorer,
         restore_timeout: Duration,
-        cache: Arc<store::StoreHandle>,
+        cache: (Arc<store::StoreHandle>, Option<Arc<store::engine::Engine>>),
     ) -> Result<Self> {
+        let (cache, cache_engine) = cache;
         let (restoration, watcher) = watch::channel(GrantRestoration::awaiting_listing());
         let scope = Arc::new(RepositoryScope::default());
         let scheduler = Arc::new(GitScheduler::new(Default::default())?);
@@ -189,8 +192,13 @@ impl DashboardSession {
             Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        let graph_cache = GraphCacheService::new(Arc::clone(&cache))?;
+        let graph_cache = match cache_engine {
+            Some(engine) => graph_cache.with_cache_engine(engine),
+            None => graph_cache,
+        };
         let services = ReadServices {
-            graph_cache: Some(Arc::new(GraphCacheService::new(Arc::clone(&cache))?)),
+            graph_cache: Some(Arc::new(graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
                 git_engine::GraphPageLimits::default(),
             )?))),

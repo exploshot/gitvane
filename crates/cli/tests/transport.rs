@@ -1376,6 +1376,59 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
 }
 
 #[test]
+fn branch_remote_delete_batches_guarded_results_and_force() {
+    let fixture = common::repository();
+    let bare_path = init_bare_remote(fixture.temp.path(), "branch-delete.git");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    bare.set_head(UNBORN_REMOTE_HEAD).unwrap();
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let head = fixture.repo.find_commit(fixture.head).unwrap();
+    for name in ["landed", "stale", "ahead"] {
+        fixture.repo.branch(name, &head, false).unwrap();
+        let (exit, reply) = json_in(&fixture.path, ["push", "origin", name]);
+        assert_eq!(exit, 0, "{reply}");
+    }
+    let remote_ahead = commit_in_bare(&bare, "ahead", fixture.head);
+    commit_in_bare(&bare, "stale", fixture.head);
+    let (exit, reply) = json_in(&fixture.path, ["fetch", "origin"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(fixture.repo.refname_to_id("refs/remotes/origin/ahead").unwrap(), remote_ahead);
+    fixture.repo.reference("refs/remotes/origin/stale", fixture.head, true, "fixture").unwrap();
+    let population = bare.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(population >= 3);
+    let (exit, reply) = json_in(
+        &fixture.path,
+        [
+            "branch",
+            "delete",
+            "--on-remote",
+            "origin",
+            "--into",
+            "HEAD",
+            "ahead",
+            "missing",
+            "stale",
+            "landed",
+        ],
+    );
+    assert_ne!(exit, 0, "{reply}");
+    let rows = reply["result"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["branchName"], "ahead");
+    assert_eq!(rows[0]["error"]["code"], "branch_mutation_refused");
+    assert!(rows[1]["error"].is_object());
+    assert_eq!(rows[2]["error"]["code"], "remote_branch_delete_refused");
+    assert!(rows[3]["outcome"].is_object());
+    assert!(bare.find_reference("refs/heads/landed").is_err());
+    assert_eq!(bare.branches(Some(git2::BranchType::Local)).unwrap().count(), population - 1);
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "delete", "--on-remote", "origin", "--force", "ahead"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert!(bare.find_reference("refs/heads/ahead").is_err());
+    assert!(bare.find_reference("refs/heads/stale").is_ok());
+}
+
+#[test]
 fn push_delete_removes_the_remote_branch() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

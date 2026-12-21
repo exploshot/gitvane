@@ -2,12 +2,13 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
+    AnyElement, App, Div, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
     anchored, deferred, div, px, rgb,
 };
 
 use crate::atoms::{
-    EdgeTone, IconButtonKind, IconName, ScrollRegion, Stroke, edge_layer, icon_button, press,
+    ClickHandler, EdgeTone, IconButtonKind, IconName, ScrollRegion, Stroke, edge_layer,
+    icon_button, press,
 };
 use crate::copy;
 use crate::model::{
@@ -17,6 +18,26 @@ use crate::model::{
 use crate::molecules::{FocusTrap, diagram_source_block, dismissable_overlay};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+
+fn positioned_text(top_left: Vertex, size: Vertex, label: String) -> Div {
+    div()
+        .absolute()
+        .left(px(top_left.0))
+        .top(px(top_left.1))
+        .w(px(size.0))
+        .h(px(size.1))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .type_secondary()
+        .whitespace_nowrap()
+        .children(
+            label
+                .lines()
+                .map(|line| div().h(px(theme::DIAGRAM_LABEL_HEIGHT_PX)).child(line.to_owned())),
+        )
+}
 
 fn node_element(node: &PlacedNode) -> impl IntoElement {
     let palette = theme::palette();
@@ -29,42 +50,23 @@ fn node_element(node: &PlacedNode) -> impl IntoElement {
         DiagramShape::Rounded => theme::RADIUS_FULL_PX,
         DiagramShape::Box | DiagramShape::Decision => theme::RADIUS_MD_PX,
     };
-    div()
-        .absolute()
-        .left(px(node.center.0 - width / 2.0))
-        .top(px(node.center.1 - height / 2.0))
-        .w(px(width))
-        .h(px(height))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(rgb(palette.surface_raised))
-        .border_1()
-        .border_color(rgb(border))
-        .rounded(px(radius))
-        .type_secondary()
-        .text_color(rgb(palette.text))
-        .whitespace_nowrap()
-        .child(node.label.clone())
+    positioned_text(
+        (node.center.0 - width / 2.0, node.center.1 - height / 2.0),
+        node.size,
+        node.label.clone(),
+    )
+    .bg(rgb(palette.surface_raised))
+    .border_1()
+    .border_color(rgb(border))
+    .rounded(px(radius))
+    .text_color(rgb(palette.text))
 }
 
 fn edge_label(top_left: Vertex, label: String) -> impl IntoElement {
     let palette = theme::palette();
-    let (width, height) = label_size(&label);
-    div()
-        .absolute()
-        .left(px(top_left.0))
-        .top(px(top_left.1))
-        .w(px(width))
-        .h(px(height))
-        .flex()
-        .items_center()
-        .justify_center()
+    positioned_text(top_left, label_size(&label), label)
         .bg(rgb(palette.surface))
-        .type_secondary()
         .text_color(rgb(palette.text_muted))
-        .whitespace_nowrap()
-        .child(label)
 }
 
 #[derive(Clone)]
@@ -138,25 +140,44 @@ struct DiagramView {
     canvas: Canvas,
 }
 
-fn close_viewer(state: &gpui::Entity<Option<FocusHandle>>, window: &mut Window, cx: &mut App) {
+type ViewerFocus = Option<(FocusHandle, Option<FocusHandle>)>;
+
+fn close_viewer(state: &gpui::Entity<ViewerFocus>, window: &mut Window, cx: &mut App) {
     state.update(cx, |focus, cx| {
-        *focus = None;
+        match focus.take().and_then(|(_, previous)| previous) {
+            Some(previous) => window.focus(&previous, cx),
+            None => window.blur(cx),
+        }
         cx.notify();
     });
     window.refresh();
+}
+
+fn corner_button(
+    id: SharedString,
+    icon: IconName,
+    label: &'static str,
+    on_click: Option<ClickHandler>,
+) -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
+        .right(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
+        .child(icon_button(id, icon, label, IconButtonKind::Compact, on_click))
 }
 
 impl RenderOnce for DiagramView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = theme::palette();
         let state =
-            window.use_keyed_state((self.id.clone(), "viewer"), cx, |_, _| None::<FocusHandle>);
+            window.use_keyed_state((self.id.clone(), "viewer"), cx, |_, _| ViewerFocus::None);
         let open = state.clone();
         let show = Rc::new(move |window: &mut Window, cx: &mut App| {
             open.update(cx, |focus, cx| {
                 let handle = cx.focus_handle();
+                let previous = window.focused(cx);
                 window.focus(&handle, cx);
-                *focus = Some(handle);
+                *focus = Some((handle, previous));
                 cx.notify();
             });
         });
@@ -173,20 +194,16 @@ impl RenderOnce for DiagramView {
                     .child(self.canvas.content())
                     .into_any_element(),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-                    .right(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-                    .child(icon_button(
-                        expand,
-                        IconName::Maximize2,
-                        copy::DIAGRAM_EXPAND,
-                        IconButtonKind::Compact,
-                        press(move |_, window, cx| show(window, cx)),
-                    )),
-            );
-        let Some(focus) = state.read(cx).clone() else { return inline.into_any_element() };
+            .child(corner_button(
+                expand,
+                IconName::Maximize2,
+                copy::DIAGRAM_EXPAND,
+                press(move |_, window, cx| {
+                    cx.stop_propagation();
+                    show(window, cx);
+                }),
+            ));
+        let Some((focus, _)) = state.read(cx).clone() else { return inline.into_any_element() };
         let viewport = window.viewport_size();
         let inset = px(theme::DIAGRAM_VIEWER_INSET_PX);
         let dismiss = state.clone();
@@ -204,19 +221,12 @@ impl RenderOnce for DiagramView {
             .child(div().flex_1().min_h_0().child(
                 v_flex().scroll_xy((self.id.clone(), "viewer-scroll")).child(self.canvas.content()),
             ))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-                    .right(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-                    .child(icon_button(
-                        close_id,
-                        IconName::X,
-                        copy::DIAGRAM_CLOSE,
-                        IconButtonKind::Compact,
-                        press(move |_, window, cx| close_viewer(&close, window, cx)),
-                    )),
-            );
+            .child(corner_button(
+                close_id,
+                IconName::X,
+                copy::DIAGRAM_CLOSE,
+                press(move |_, window, cx| close_viewer(&close, window, cx)),
+            ));
         let overlay =
             dismissable_overlay(panel, move |_, window, cx| close_viewer(&dismiss, window, cx))
                 .relative()

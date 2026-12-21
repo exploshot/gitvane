@@ -346,6 +346,34 @@ fn branch_create_checkout_failure_reports_the_created_branch_as_partial_action()
 }
 
 #[test]
+fn branch_merged_reports_ancestry_and_exit_status() {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, "landed");
+    let ahead = common::commit_on(&fixture.repo, "refs/heads/ahead", &[fixture.head], "ahead");
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "merged", "--into", "HEAD", "landed", "ahead"]);
+    assert_eq!(exit, 1, "{reply}");
+    let rows = reply["result"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["branchName"], "landed");
+    assert_eq!(rows[0]["merged"], true);
+    assert_eq!(rows[1]["branchName"], "ahead");
+    assert_eq!(rows[1]["merged"], false);
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "merged", "--into", &ahead.to_string(), "ahead"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"][0]["merged"], true);
+    let (exit, reply) = json_in(&fixture.path, ["branch", "merged", "--into", "HEAD"]);
+    assert_eq!(exit, 1, "{reply}");
+    let population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(population >= 3);
+    assert_eq!(reply["result"].as_array().unwrap().len(), population);
+    let (exit, _) =
+        json_in(&fixture.path, ["branch", "merged", "--into", "HEAD", "missing-branch"]);
+    assert_ne!(exit, 0);
+}
+
+#[test]
 fn branch_delete_removes_a_merged_non_current_branch() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();

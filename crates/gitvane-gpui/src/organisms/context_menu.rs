@@ -21,8 +21,8 @@ use crate::model::{
     ContextAction, ContextItem, ContextMenu, ContextTarget, HighlightStep, ManagementConfirmation,
     Picker,
 };
-use crate::molecules::{menu_highlight, menu_row, menu_separator, reason_menu_row};
-use crate::organisms::{FocusTrap, discard_confirmation, modal_frame};
+use crate::molecules::{FocusTrap, menu_highlight, menu_row, menu_separator, reason_menu_row};
+use crate::organisms::{discard_confirmation, modal_frame};
 use crate::shortcuts::{CancelDialog, DIALOG_CONTEXT};
 use crate::theme;
 use gpui_base::v_flex;

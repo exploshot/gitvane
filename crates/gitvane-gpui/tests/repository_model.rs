@@ -1157,10 +1157,45 @@ fn a_superseded_snapshot_error_is_never_a_failure_and_a_real_one_keeps_its_reaso
         let generation = gate.begin();
         let expected = error.to_string();
         match gate.resolve(generation, Err(error)) {
-            LoadEffect::Superseded(detail) => assert!(expect_superseded && detail == expected),
+            LoadEffect::Superseded => assert!(expect_superseded),
             LoadEffect::Failed(detail) => assert!(!expect_superseded && detail == expected),
             _ => panic!("unexpected load effect"),
         }
         assert!(!gate.in_flight());
     }
+}
+
+#[test]
+fn a_superseded_current_load_can_retry_but_never_settles_a_newer_load() {
+    let mut gate = LoadGate::default();
+    let cancelled = || Error::JobCancelled {
+        query_key: "repository".to_owned(),
+        sequence: 1,
+        reason: "superseded".to_owned(),
+        cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+    };
+    let first = gate.begin();
+    assert!(matches!(gate.resolve(first, Err(cancelled())), LoadEffect::Superseded));
+    assert!(!gate.in_flight());
+    let retry = gate.begin();
+    assert!(gate.in_flight());
+    assert!(matches!(gate.resolve(first, Err(cancelled())), LoadEffect::Stale));
+    assert!(gate.in_flight());
+    assert!(matches!(gate.resolve(retry, Ok(data())), LoadEffect::Ready(_)));
+    assert!(!gate.in_flight());
+    assert!(matches!(gate.resolve(first, Err(cancelled())), LoadEffect::Stale));
+}
+
+#[test]
+fn scheduler_shutdown_stops_the_current_load_without_a_superseded_failure() {
+    let mut gate = LoadGate::default();
+    let generation = gate.begin();
+    let error = Error::JobCancelled {
+        query_key: "repository".to_owned(),
+        sequence: 1,
+        reason: "scheduler stopped".to_owned(),
+        cause: shared_errors::JobCancellationCause::SchedulerShutdown,
+    };
+    assert!(matches!(gate.resolve(generation, Err(error)), LoadEffect::Stopped));
+    assert!(!gate.in_flight());
 }

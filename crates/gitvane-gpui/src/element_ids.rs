@@ -471,6 +471,7 @@ pub fn pull_request_assignee_id(key: &str, login: &str) -> SharedString {
 
 pub const PR_HOVERCARD_ID: &str = "pr-hovercard";
 pub const PR_HOVERCARD_OPEN_ID: &str = "pr-hovercard-open";
+pub const PR_HOVERCARD_BROWSER_ID: &str = "pr-hovercard-browser";
 const PR_BADGE_PREFIX: &str = "pr-badge-";
 
 pub fn pull_request_badge_id(key: &str) -> SharedString {
@@ -1269,6 +1270,8 @@ pub const ISSUES_ROWS_ID: &str = "issues-rows";
 pub const ISSUE_DETAIL_SELECTOR: &str = "issue-detail";
 pub const ISSUE_DETAIL_CLOSE_ID: &str = "issue-detail-close";
 pub const ISSUE_DETAIL_SCROLL_ID: &str = "issue-detail-scroll";
+pub const ISSUE_DETAIL_OVERFLOW_ID: &str = "issue-detail-overflow";
+pub const ISSUE_DETAIL_BROWSER_ID: &str = "issue-detail-browser";
 pub const ISSUE_DETAIL_OPEN_ID: &str = "issue-detail-open";
 pub const ISSUE_DETAIL_START_ID: &str = "issue-detail-start";
 pub const ISSUES_HEADINGS_SELECTOR: &str = "issues-headings";

@@ -168,6 +168,8 @@ pub enum IssuesAction {
     SetScope(IssueFilter),
     OpenAccounts,
     OpenIssue(usize),
+    OpenInBrowser(usize),
+    SetDetailMenu(bool),
     StartWork(usize),
     PrepareFlow(usize),
     Link(usize),
@@ -290,7 +292,7 @@ enum Description {
     #[default]
     Idle,
     Loading,
-    Loaded(String),
+    Loaded(Box<TrackerIssuePreview>),
 }
 
 fn append_new<T, K: Ord>(current: &mut Vec<T>, mut incoming: Vec<T>, key: impl Fn(&T) -> K) {
@@ -378,25 +380,15 @@ impl ProviderEntry {
     }
 }
 
-const REQUEST_PAGE_CAP: usize = 10;
-
 #[derive(Debug, Clone, Copy)]
 enum Slot {
     Tracker(usize),
     Provider(usize),
 }
 
-pub enum RequestOutcome {
-    Waiting,
-    Paging,
-    Select(usize),
-    Missing(String),
-}
-
 #[derive(Debug, Default)]
 pub struct IssuesModel {
     requested: Option<String>,
-    requested_pages: usize,
     marks: BTreeMap<(String, String), i64>,
     marks_generation: u64,
     hide_reviewed: bool,
@@ -431,6 +423,8 @@ pub struct IssuesModel {
     transitions: Vec<IssueTransition>,
     transition_choice: usize,
     status_menu: bool,
+    detail_menu: bool,
+    detail_expanded: bool,
     comment: String,
     pull_request_url: String,
     pull_request_title: String,
@@ -713,6 +707,9 @@ impl IssuesModel {
         &mut self,
         index: usize,
     ) -> Option<(u64, ProviderRepository, u64)> {
+        if self.visible().get(index)?.details.is_some() {
+            return None;
+        }
         let (repository, number) = self.provider_target(index)?;
         Some((self.provider_detail_loads.begin(), repository, number))
     }
@@ -721,14 +718,30 @@ impl IssuesModel {
         if !self.provider_detail_loads.admits(generation) {
             return;
         }
-        let ProviderListing::Linked(linked) = &mut self.provider else {
-            return;
-        };
-        let Some(entry) = linked.entries.iter_mut().find(|entry| entry.number == issue.number)
-        else {
-            return;
-        };
-        entry.preview = ProviderEntry::new(&linked.repository, issue).preview;
+        if let Some(repository) = self.provider_repository() {
+            self.include_provider_reference(repository, issue);
+        }
+    }
+
+    pub fn include_provider_reference(
+        &mut self,
+        repository: ProviderRepository,
+        issue: &ProviderIssue,
+    ) {
+        if !matches!(self.provider, ProviderListing::Linked(_)) {
+            self.provider = ProviderListing::Linked(ProviderIssues {
+                repository,
+                entries: Vec::new(),
+                next: None,
+            });
+        }
+        if let ProviderListing::Linked(linked) = &mut self.provider {
+            let incoming = ProviderEntry::new(&linked.repository, issue);
+            match linked.entries.iter_mut().find(|entry| entry.number == issue.number) {
+                Some(entry) => *entry = incoming,
+                None => linked.entries.push(incoming),
+            }
+        }
         self.stale();
     }
 
@@ -1225,15 +1238,19 @@ impl IssuesModel {
 
     pub fn request(&mut self, key: &str) {
         self.requested = Some(key.to_owned());
-        self.requested_pages = 0;
+        self.filter = IssueFilter::Open;
+        self.stale();
+    }
+
+    pub fn requested(&self, key: &str) -> bool {
+        self.requested.as_deref() == Some(key)
     }
 
     pub fn clear_request(&mut self) -> Option<String> {
         self.requested.take()
     }
 
-    pub fn settle_request(&mut self) -> Option<RequestOutcome> {
-        let key = self.requested.clone()?;
+    pub fn reference_index(&mut self, key: &str) -> Option<usize> {
         let named = |issue: &TrackerIssuePreview| {
             issue.issue_id.trim_start_matches('#').eq_ignore_ascii_case(key.trim_start_matches('#'))
         };
@@ -1242,19 +1259,33 @@ impl IssuesModel {
             self.set_draft(String::new());
             self.set_hide_reviewed(false);
             self.set_source(None);
+            let category = self
+                .origins()
+                .find(|(issue, _)| named(issue))
+                .map(|(issue, _)| issue.state_category);
+            if let Some(category) = category {
+                self.state = match category {
+                    TrackerStateCategory::Open => IssueStateFilter::Open,
+                    TrackerStateCategory::InProgress => IssueStateFilter::InProgress,
+                    TrackerStateCategory::Closed => IssueStateFilter::Closed,
+                };
+                self.stale();
+            }
             shown = self.visible().iter().position(|issue| named(issue));
         }
-        if shown.is_none() {
-            if self.tracker_paging.busy || self.provider_pending() {
-                return Some(RequestOutcome::Waiting);
-            }
-            if self.requested_pages < REQUEST_PAGE_CAP {
-                self.requested_pages += 1;
-                return Some(RequestOutcome::Paging);
-            }
+        shown
+    }
+
+    pub fn include_reference(&mut self, issue: TrackerIssuePreview) -> bool {
+        let Some(listing) = &mut self.listing else { return false };
+        if source_of(listing, &issue.connection_id).is_none() {
+            return false;
         }
-        self.requested = None;
-        Some(shown.map_or(RequestOutcome::Missing(key), RequestOutcome::Select))
+        append_new(&mut listing.issues, vec![issue], |issue| {
+            (issue.connection_id.clone(), issue.issue_id.clone())
+        });
+        self.stale();
+        true
     }
 
     pub fn target(&self, index: usize) -> Option<IssueTarget> {
@@ -1306,6 +1337,7 @@ impl IssuesModel {
     }
 
     pub fn select(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
+        self.detail_expanded = false;
         let target = self.target(index);
         self.cursor.clone_from(&target);
         self.entries.take();
@@ -1316,6 +1348,7 @@ impl IssuesModel {
                 None
             };
         }
+        self.detail_menu = false;
         self.selected = target;
         self.clear_transitions();
         self.comment.clear();
@@ -1325,6 +1358,8 @@ impl IssuesModel {
 
     pub fn deselect(&mut self) {
         self.selected = None;
+        self.detail_expanded = false;
+        self.detail_menu = false;
         self.status_menu = false;
         self.describe();
     }
@@ -1333,28 +1368,54 @@ impl IssuesModel {
         let generation = self.description_loads.begin();
         let target = self.selected.clone().filter(|target| {
             self.origins().any(|(issue, origin)| {
-                is_target(issue, target) && origin == Some(IssueOrigin::YouTrack)
+                is_target(issue, target)
+                    && (origin == Some(IssueOrigin::YouTrack)
+                        || self.detail_expanded && origin == Some(IssueOrigin::Jira))
             })
         });
         self.description = if target.is_some() { Description::Loading } else { Description::Idle };
         target.map(|target| (generation, target))
     }
 
-    pub fn settle_description(&mut self, generation: u64, text: Option<String>) -> bool {
+    pub fn settle_description(
+        &mut self,
+        generation: u64,
+        issue: Option<Box<TrackerIssuePreview>>,
+    ) -> bool {
         let admitted = self.description_loads.admits(generation);
         if admitted {
-            self.description = text.map_or(Description::Idle, Description::Loaded);
+            self.description = issue.map_or(Description::Idle, Description::Loaded);
         }
         admitted
     }
 
-    fn description_of(&self, issue: &TrackerIssuePreview) -> Option<String> {
-        match (&self.description, &self.selected) {
-            (Description::Loaded(text), Some(target)) if is_target(issue, target) => {
-                Some(text.clone())
+    pub fn detail_issue<'a>(&'a self, issue: &'a TrackerIssuePreview) -> &'a TrackerIssuePreview {
+        match &self.description {
+            Description::Loaded(detail)
+                if detail.connection_id == issue.connection_id
+                    && detail.issue_id == issue.issue_id =>
+            {
+                detail
             }
-            _ => issue.description_excerpt.clone(),
+            _ => issue,
         }
+    }
+
+    pub fn detail_expanded(&self) -> bool {
+        self.detail_expanded
+    }
+
+    pub fn expand_detail(&mut self) -> Option<(u64, IssueTarget)> {
+        self.detail_expanded = self.selected.is_some();
+        if matches!(self.description, Description::Idle) { self.describe() } else { None }
+    }
+
+    pub fn detail_menu_open(&self) -> bool {
+        self.detail_menu
+    }
+
+    pub fn set_detail_menu(&mut self, open: bool) {
+        self.detail_menu = open;
     }
 
     pub fn index_of(&self, key: &str) -> Option<usize> {
@@ -1406,7 +1467,7 @@ impl IssuesModel {
 
     pub fn view_for(&self, issue: &TrackerIssuePreview, branches: &[String]) -> IssueView {
         IssueView {
-            description: self.description_of(issue),
+            description: self.detail_issue(issue).description_excerpt.clone(),
             branches: mentioning_branches(branches, &issue.issue_id),
             jira: self.origin_of(issue) == Some(IssueOrigin::Jira),
             ..IssueView::previewed(issue)

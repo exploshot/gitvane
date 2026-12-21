@@ -3,8 +3,9 @@ use crate::atoms::{muted_text, secondary_button};
 use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::MessageCentre;
-use crate::organisms::FocusTrap;
+use crate::molecules::FocusTrap;
 use crate::runtime::{RepositoryRuntime, jira_media::previewable};
+use crate::views::open_external;
 use crate::{copy, theme};
 use gpui::{
     App, Context, Div, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, ObjectFit,
@@ -68,12 +69,13 @@ impl RepositoryView {
                     ("jira-attachment", i),
                     label,
                     cx.listener(move |this, _, _, cx| {
-                        match providers::jira::attachment_url(&origin, &id) {
-                            Ok(url) => cx.open_url(&url),
-                            Err(error) => {
-                                this.report_read_error(copy::ISSUE_OPEN_FAILED, &error, cx)
-                            }
-                        }
+                        let url = providers::jira::attachment_url(&origin, &id);
+                        open_external(
+                            url.map(Some),
+                            copy::ATTACHMENT_OPEN_FAILED,
+                            &this.messages,
+                            cx,
+                        );
                     }),
                 ));
             } else {

@@ -19,10 +19,10 @@ use crate::jobs::{BackgroundJobs, JobCanceller, JobOpener};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{FooterBranch, group_messages, unread_rows};
 use crate::molecules::{
-    MessagesTrigger, engine_metrics_badge, messages_trigger, profile_writer_badge,
+    FocusTrap, MessagesTrigger, engine_metrics_badge, messages_trigger, profile_writer_badge,
 };
 use crate::organisms::{
-    FocusTrap, FooterWidgets, JobsTrigger, StatusBarState, jobs_panel, jobs_trigger, message_list,
+    FooterWidgets, JobsTrigger, StatusBarState, jobs_panel, jobs_trigger, message_list,
     repository_label, status_bar,
 };
 use crate::runtime::run_on;

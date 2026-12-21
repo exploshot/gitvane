@@ -24,8 +24,8 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
     Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
-    TipCommit, apply_patch_plan, is_browsable, items as context_items, mutation_unavailable_reason,
-    names_folder, names_remote, push_warning_lines, saved_view_id, short_oid,
+    TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason, names_folder,
+    names_remote, push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -34,6 +34,7 @@ use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
+use crate::views::open_external;
 
 impl RepositoryView {
     pub(super) fn open_ref_menu(
@@ -469,17 +470,15 @@ impl RepositoryView {
         );
     }
 
-    fn open_browser_job(
+    pub(super) fn open_browser_job(
         &self,
         label: &'static str,
         failure: &'static str,
         work: impl Future<Output = shared_errors::Result<String>> + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.spawn_tracked(label, work, cx, move |view, outcome, cx| match outcome {
-            Ok(url) if is_browsable(&url) => cx.open_url(&url),
-            Ok(_) => view.warn(failure, None, cx),
-            Err(error) => view.report_operation_error(failure, &error, cx),
+        self.spawn_tracked(label, work, cx, move |view, outcome, cx| {
+            open_external(outcome.map(Some), failure, &view.messages, cx)
         });
     }
 

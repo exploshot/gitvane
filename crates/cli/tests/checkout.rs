@@ -7,6 +7,7 @@ const DIRTY_CONTENT: &str = "dirty-conflict\n";
 const INITIAL_CONTENT: &str = "one\n";
 const ABBREV_LEN: usize = 8;
 const RELEASE_TAG: &str = "v1.0";
+const NOT_RACY_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn create_topic_branch(fixture: &Fixture) -> git2::Oid {
     std::fs::write(fixture.path.join(TRACKED), TOPIC_CONTENT).unwrap();
@@ -224,7 +225,14 @@ fn checkout_commit_refuses_staged_tracked_changes() {
     let fixture = common::repository();
     create_topic_branch(&fixture);
     checkout_topic(&fixture);
-    std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
+    let tracked = fixture.path.join(TRACKED);
+    std::fs::write(&tracked, DIRTY_CONTENT).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&tracked)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - NOT_RACY_AGE)
+        .unwrap();
     let mut index = fixture.repo.index().unwrap();
     index.add_path(std::path::Path::new(TRACKED)).unwrap();
     index.write().unwrap();

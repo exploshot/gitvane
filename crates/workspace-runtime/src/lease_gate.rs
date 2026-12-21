@@ -126,12 +126,14 @@ struct Guard {
     admission: Arc<RepositoryAdmission>,
     reservation: RepositoryMutationPermit,
     permit: RepositoryLocalLeasePermit,
+    worktree_permit: Option<RepositoryLocalLeasePermit>,
     locks: Vec<File>,
 }
 struct HeldGuard {
     admission: Arc<RepositoryAdmission>,
     reservation: RepositoryMutationPermit,
     permit: RepositoryLocalLeasePermit,
+    worktree_permit: Option<RepositoryLocalLeasePermit>,
     locks: Vec<File>,
 }
 impl HeldPublication for HeldGuard {
@@ -141,13 +143,25 @@ impl HeldPublication for HeldGuard {
     }
 
     fn release(self: Box<Self>) -> Result<(), Error> {
-        let HeldGuard { admission, reservation, permit, locks } = *self;
+        let HeldGuard { admission, reservation, permit, worktree_permit, locks } = *self;
         let publication = permit.release_held_publication().map_err(lease_error(&admission));
-        let lease = permit.release().map_err(lease_error(&admission));
+        let lease = release_permits(permit, worktree_permit, &admission);
         drop(reservation);
         drop(locks);
         settle(publication, lease)
     }
+}
+fn release_permits(
+    permit: RepositoryLocalLeasePermit,
+    worktree_permit: Option<RepositoryLocalLeasePermit>,
+    admission: &RepositoryAdmission,
+) -> Result<(), Error> {
+    let lease = permit.release().map_err(lease_error(admission));
+    let worktree = match worktree_permit {
+        Some(permit) => permit.release().map_err(lease_error(admission)),
+        None => Ok(()),
+    };
+    settle(lease, worktree)
 }
 fn occupied_by(record: &RepositoryLeaseControlRecord) -> Error {
     Error::WorktreeOccupiedByAgent {
@@ -202,11 +216,13 @@ impl MutationGuard for Guard {
         self.reservation.checkpoint().map_err(lease_error(&self.admission))
     }
     fn enter_publication(self: Box<Self>) -> Result<Box<dyn HeldPublication>, Error> {
-        let Guard { admission, reservation, permit, locks } = *self;
+        let Guard { admission, reservation, permit, worktree_permit, locks } = *self;
         match permit.enter_held_publication() {
-            Ok(()) => Ok(Box::new(HeldGuard { admission, reservation, permit, locks })),
+            Ok(()) => {
+                Ok(Box::new(HeldGuard { admission, reservation, permit, worktree_permit, locks }))
+            }
             Err(entry) => {
-                let released = permit.release().map_err(lease_error(&admission));
+                let released = release_permits(permit, worktree_permit, &admission);
                 drop(reservation);
                 drop(locks);
                 Err(settlement(map_lease_error(&admission, entry), released))
@@ -214,8 +230,8 @@ impl MutationGuard for Guard {
         }
     }
     fn release(self: Box<Self>) -> Result<(), Error> {
-        let Guard { admission, reservation, permit, locks } = *self;
-        let result = permit.release().map_err(lease_error(&admission));
+        let Guard { admission, reservation, permit, worktree_permit, locks } = *self;
+        let result = release_permits(permit, worktree_permit, &admission);
         drop(reservation);
         drop(locks);
         result
@@ -224,7 +240,7 @@ impl MutationGuard for Guard {
         self: Box<Self>,
         operation: &mut super::mutations::MutationPublicationOperation<'_>,
     ) -> Result<(), Error> {
-        let Guard { admission, reservation, permit, locks } = *self;
+        let Guard { admission, reservation, permit, worktree_permit, locks } = *self;
         let result = {
             match permit.enter_publication() {
                 Ok(publication) => {
@@ -243,7 +259,7 @@ impl MutationGuard for Guard {
                 Err(entry) => Err(entry),
             }
         };
-        let released = permit.release().map_err(lease_error(&admission));
+        let released = release_permits(permit, worktree_permit, &admission);
         drop(reservation);
         drop(locks);
         match result {
@@ -579,8 +595,24 @@ impl LeaseMutationAdmission {
                 &barrier,
             )
             .map_err(lease_error(&admission))?;
+        let worktree_permit = run_backend
+            .as_ref()
+            .map(|_| {
+                local_backend
+                    .try_acquire_with_barrier(
+                        repository_lease_request_at(
+                            &admission,
+                            RUNTIME_LEASE_OWNER,
+                            RUNTIME_LEASE_TASK,
+                            &canonical,
+                        )?,
+                        &barrier,
+                    )
+                    .map_err(lease_error(&admission))
+            })
+            .transpose()?;
         barrier.release().map_err(lease_error(&admission))?;
-        Ok(Box::new(Guard { admission, reservation, permit, locks: vec![lock] }))
+        Ok(Box::new(Guard { admission, reservation, permit, worktree_permit, locks: vec![lock] }))
     }
 
     fn run_worktree_candidates(
@@ -695,7 +727,13 @@ impl LeaseMutationAdmission {
                 }
             }
         };
-        Ok(Box::new(Guard { admission, reservation, permit, locks: Vec::new() }))
+        Ok(Box::new(Guard {
+            admission,
+            reservation,
+            permit,
+            worktree_permit: None,
+            locks: Vec::new(),
+        }))
     }
 }
 // see NGG-3020: a lease on a sibling worktree is repository-level busy

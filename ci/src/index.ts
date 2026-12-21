@@ -1434,12 +1434,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])
   }
 
-  private laneGateRun(built: Container, gates: LaneGate[]): Container {
+  private laneGateRun(built: Container, gates: LaneGate[], timeoutMs: number): Promise<string> {
     const detached = built.withoutMount(CARGO_TARGET_PATH)
       .withDirectory(CARGO_TARGET_PATH, built.directory(PACKAGE_TEST_COPY_ROOT))
       .withExec(['mkdir', '-p', CARGO_TARGET_TMP_PATH])
       .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])
-    return gates.reduce((container, gate) => container.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]), detached)
+    return verifyLanes(gates.map(gate => ({ name: gate.packageName, run: () => detached.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]).stdout() })), { maxConcurrent: gates.length, reportAll: true, timeoutMs })
   }
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = ''): Promise<string> {
@@ -1483,11 +1483,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const clippyWithPackageTests = async (): Promise<string> => {
       if (laneGates.length === 0) return clippyLane()
       const built = this.laneGateBuild(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, Math.min(capacity.cpu_count, sizing.cargoJobs * PACKAGE_TEST_BUILD_JOB_FACTOR), CARGO_SHARDED_TEST_VOLUME)), runId), laneGates)
-      const compiled = await verifyLanes([
+      return verifyLanes([
         { name: 'clippy', run: clippyLane },
-        { name: 'packageTestBuild', run: async () => (await built.sync(), '') },
+        { name: 'packageTests', run: () => this.laneGateRun(built, laneGates, timeoutMs) },
       ], { maxConcurrent: 2, reportAll: true, timeoutMs })
-      return `${compiled}\n${await this.laneGateRun(built, laneGates).stdout()}`
     }
     const runRust = async (): Promise<string> => {
       const preparedShards = rustTestShards

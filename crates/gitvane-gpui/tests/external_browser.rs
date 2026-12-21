@@ -25,12 +25,15 @@ fn assert_refused(review: bool) {
             .expect("environment"),
     );
     let session = Arc::new(
-        DashboardSession::open(
-            store,
-            RecentRepositoryProfile::Development,
-            Arc::new(UnsupportedRemoteReopener),
-        )
-        .expect("session"),
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    store,
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
+            })
+            .expect("session"),
     );
     let mut cx = TestAppContext::single();
     cx.executor().allow_parking();

@@ -75,6 +75,7 @@ mod option_row;
 mod outbox_conflict_row;
 mod outlined_card;
 mod overflow_menu;
+mod overlay_frame;
 mod ownership_panel;
 mod panel_header;
 mod popover;
@@ -115,7 +116,6 @@ mod timeline_row;
 mod titled_section;
 mod toast_card;
 mod uncommitted_row;
-mod overlay_frame;
 mod window_controls;
 mod window_frame;
 mod workspace_tab;
@@ -229,6 +229,7 @@ pub use option_row::{muted_row, option_row, recovery_row};
 pub use outbox_conflict_row::outbox_conflict_row;
 pub use outlined_card::outlined_card;
 pub use overflow_menu::{OverflowItem, OverflowMenu, overflow_menu};
+pub use overlay_frame::{FocusTrap, backdrop, dismissable_overlay};
 pub use ownership_panel::{ownership_panel, ownership_section};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
 pub use popover::{
@@ -291,7 +292,6 @@ pub use timeline_row::timeline_rows;
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
-pub use overlay_frame::{FocusTrap, backdrop, dismissable_overlay};
 pub use window_controls::{
     ControlSpec, WindowControlHandler, control_specs, perform_window_control, window_controls,
 };

@@ -41,8 +41,8 @@ pub fn row_scroll_offset_px(row: usize) -> f32 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitRowView {
     pub index: usize,
-    pub sha: String,
-    pub parents: Vec<String>,
+    pub sha: Rc<str>,
+    pub parents: Rc<[String]>,
     pub short: String,
     pub summary: String,
     pub author: String,
@@ -1043,8 +1043,8 @@ impl GraphModel {
         CommitRowView {
             unlinked_worktrees: self.unlinked_worktrees(&node.sha, &refs),
             index,
-            sha: node.sha.clone(),
-            parents: node.parents.clone(),
+            sha: Rc::from(node.sha.as_str()),
+            parents: node.parents.clone().into(),
             short: short_oid(&node.sha),
             summary: node.summary.clone(),
             author: node.author.name.clone(),

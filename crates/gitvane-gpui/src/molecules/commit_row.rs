@@ -303,7 +303,7 @@ pub fn commit_row(
     .h_full()
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
     .on_mouse_move(move |event, window, cx| moved(event, window, cx))
-    .on_drag(CommitDrag { sha: view.sha.clone() }, move |_, _, window, cx| {
+    .on_drag(CommitDrag { sha: view.sha.to_string() }, move |_, _, window, cx| {
         let label = if window.modifiers().secondary(cx) {
             drag_label.clone()
         } else {

@@ -105,9 +105,9 @@ use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, InsightsToggleAction,
     OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar,
-    centre_tab, choice_row, dropdown_host, file_selector, find_bar, find_key, hunk_actions,
-    menu_row, mode_pill, overflow_menu, segmented_control, switcher_button, switcher_dropdown,
-    switcher_item_id, tab_track,
+    centre_tab, choice_row, dropdown_host, find_bar, find_key, hunk_actions, menu_row, mode_pill,
+    overflow_menu, segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
+    tab_track, windowed_file_selector,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchReveal,
@@ -391,6 +391,7 @@ pub struct RepositoryView {
     diff: DiffModel,
     review_diff: DiffModel,
     diff_scroll: ScrollHandle,
+    compare_files_scroll: ScrollHandle,
     detail: Rc<DetailModel>,
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
@@ -603,6 +604,7 @@ impl RepositoryView {
             diff: DiffModel::default(),
             review_diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
+            compare_files_scroll: ScrollHandle::new(),
             detail: Rc::default(),
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
@@ -2383,20 +2385,22 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn diff_file_list(&self, cx: &mut Context<Self>) -> Scrollable<Div> {
+    fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
         let entries = match self.range_files() {
             Some(range) => range.entries(),
             None => self.diff.file_entries(),
         };
-        div().scroll_y(COMPARE_FILES_ID).child(file_selector(
+        windowed_file_selector(
+            COMPARE_FILES_ID,
+            &self.compare_files_scroll,
             entries,
             self.compare_file,
             compare_file_id,
             std::convert::identity,
             &on_select,
             None,
-        ))
+        )
     }
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {

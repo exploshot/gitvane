@@ -724,7 +724,10 @@ fn cleanup_does_not_rehash_tracked_files_after_linking_the_recovery_checkout() {
         .repo
         .config()
         .unwrap()
-        .set_str(FILTER_CLEAN_KEY, &format!("cat; echo hit >> '{}'", log.display()))
+        .set_str(
+            FILTER_CLEAN_KEY,
+            &format!("cat; echo \"$PWD $GIT_INDEX_FILE\" >> '{}'", log.display()),
+        )
         .unwrap();
     let linked = git_engine::add_worktree(
         scratch.path(),
@@ -766,7 +769,12 @@ fn cleanup_does_not_rehash_tracked_files_after_linking_the_recovery_checkout() {
     .unwrap();
     assert!(result.branch_deleted);
     assert!(!std::path::Path::new(worktree).exists());
-    assert_eq!(filter_runs(&log), 0, "cleanup rehashed tracked files after linking");
+    assert_eq!(
+        filter_runs(&log),
+        0,
+        "cleanup rehashed tracked files after linking: {}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
 }
 
 fn assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(changed_path: &str) {

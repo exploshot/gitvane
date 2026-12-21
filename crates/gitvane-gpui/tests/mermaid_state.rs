@@ -12,13 +12,19 @@ fn state_diagram_parses_transitions_and_rejects_composites() {
     );
     assert!(chart.is_ok());
     let layout = chart.map(|chart| chart.layout());
-    assert_eq!(layout.map(|layout| (layout.nodes.len(), layout.edges.len())), Ok((4, 3)));
+    assert_eq!(
+        layout.map(|layout| (
+            layout.nodes.len(),
+            layout.edges.iter().filter(|edge| edge.arrow).count()
+        )),
+        Ok((4, 3))
+    );
     assert_eq!(parse_state_diagram("graph TD\nA-->B").err(), Some(MermaidError::WrongKind));
 }
 
 fn counts(chart: Result<Flowchart, MermaidError>) -> Option<(usize, usize)> {
     let layout = chart.ok()?.layout();
-    Some((layout.nodes.len(), layout.edges.len()))
+    Some((layout.nodes.len(), layout.edges.iter().filter(|edge| edge.arrow).count()))
 }
 
 #[test]
@@ -31,7 +37,8 @@ fn state_notes_are_not_transitions() {
 fn state_description_containing_an_arrow_is_not_a_transition() {
     let source = "stateDiagram-v2\n A --> B\n B : waits --> done\n B --> A : back --> again";
     let layout = parse_state_diagram(source).map(|chart| chart.layout());
-    let population = layout.as_ref().map(|layout| layout.edges.len());
+    let population =
+        layout.as_ref().map(|layout| layout.edges.iter().filter(|edge| edge.arrow).count());
     assert_eq!(population, Ok(2));
     let labels =
         layout.map(|layout| layout.nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>());

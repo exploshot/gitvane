@@ -240,7 +240,7 @@ impl TrackerClient {
 
     pub async fn attachment_image(&self, issue_id: &str, name: &str) -> Result<Vec<u8>> {
         validate_issue_id(issue_id)?;
-        let _permit =
+        let permit =
             REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let mut listing =
             self.connection.endpoint(&format!("api/issues/{issue_id}/attachments"))?;
@@ -257,6 +257,7 @@ impl TrackerClient {
         let bytes = bounded_body(response, MAX_RESPONSE_BYTES, ATTACHMENT_SUBJECT, failure)
             .await
             .map_err(DownloadError::into_error)?;
+        drop(permit);
         description_png(bytes).await
     }
 

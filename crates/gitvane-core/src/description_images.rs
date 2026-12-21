@@ -6,7 +6,7 @@ use crate::{
     issue_intake::IssueIntake, provider_adapter::Adapter, provider_service::ProviderService,
 };
 
-const UNSUPPORTED_CONNECTION: &str = "Description images load only through a GitHub connection";
+const UNSUPPORTED_CONNECTION: &str = "This connection cannot load description images";
 const NOT_A_BARE_NAME: [char; 3] = ['/', '\\', ':'];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

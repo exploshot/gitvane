@@ -12,8 +12,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::model::{
-    DiagramLayout, DiagramShape, Flowchart, FlowchartLayout, PlacedNode, SequenceDiagram, Vertex,
-    class_layout, gantt_layout, label_size, parse_state_diagram, pie_layout,
+    DiagramLayout, DiagramShape, Flowchart, FlowchartLayout, MermaidError, PlacedEdge, PlacedNode,
+    SequenceDiagram, Vertex, class_layout, gantt_layout, label_size, parse_state_diagram,
+    pie_layout,
 };
 use crate::molecules::{FocusTrap, diagram_source_block, dismissable_overlay};
 use crate::theme::{self, ThemeStyle};
@@ -69,36 +70,23 @@ fn edge_label(top_left: Vertex, label: String) -> impl IntoElement {
         .text_color(rgb(palette.text_muted))
 }
 
-#[derive(Clone)]
-struct Canvas {
-    size: (f32, f32),
-    nodes: Vec<PlacedNode>,
-    strokes: Rc<[Stroke]>,
-    arrows: Rc<[Stroke]>,
-    labels: Vec<(Vertex, String)>,
+fn tone(segments: &[(Vertex, Vertex)]) -> Rc<[Stroke]> {
+    segments.iter().map(|&(tail, tip)| (tail, tip, EdgeTone::Faint)).collect()
 }
 
-impl Canvas {
-    fn content(&self) -> impl IntoElement {
-        div()
-            .relative()
-            .flex_none()
-            .w(px(self.size.0))
-            .h(px(self.size.1))
-            .child(edge_layer(self.strokes.clone(), self.arrows.clone()))
-            .children(self.nodes.iter().map(node_element))
-            .children(self.labels.iter().cloned().map(|(at, label)| edge_label(at, label)))
-    }
+fn canvas(diagram: &DiagramLayout) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .w(px(diagram.size.0))
+        .h(px(diagram.size.1))
+        .child(edge_layer(tone(&diagram.strokes), tone(&diagram.arrows)))
+        .children(diagram.nodes.iter().map(node_element))
+        .children(diagram.labels.iter().cloned().map(|(at, label)| edge_label(at, label)))
 }
 
-fn tone(segments: impl Iterator<Item = (Vertex, Vertex)>) -> Rc<[Stroke]> {
-    segments.map(|(tail, tip)| (tail, tip, EdgeTone::Faint)).collect()
-}
-
-fn flowchart_canvas(layout: FlowchartLayout) -> Canvas {
-    let strokes = tone(layout.edges.iter().map(|edge| (edge.tail, edge.tip)));
-    let arrows =
-        tone(layout.edges.iter().filter(|edge| edge.arrow).map(|edge| (edge.tail, edge.tip)));
+fn flowchart_diagram(layout: FlowchartLayout) -> DiagramLayout {
+    let segment = |edge: &PlacedEdge| (edge.tail, edge.tip);
     let labels = layout
         .edges
         .iter()
@@ -108,36 +96,30 @@ fn flowchart_canvas(layout: FlowchartLayout) -> Canvas {
             Some(((edge.label_center.0 - width / 2.0, edge.label_center.1 - height / 2.0), label))
         })
         .collect();
-    Canvas { size: layout.size, nodes: layout.nodes, strokes, arrows, labels }
-}
-
-fn strokes_canvas(layout: DiagramLayout) -> Canvas {
-    Canvas {
+    DiagramLayout {
         size: layout.size,
+        strokes: layout.edges.iter().map(segment).collect(),
+        arrows: layout.edges.iter().filter(|edge| edge.arrow).map(segment).collect(),
         nodes: layout.nodes,
-        strokes: tone(layout.strokes.iter().copied()),
-        arrows: tone(layout.arrows.iter().copied()),
-        labels: layout.labels,
+        labels,
     }
 }
 
-fn parse_canvas(source: &str) -> Option<Canvas> {
-    if let Ok(chart) = Flowchart::parse(source).or_else(|_| parse_state_diagram(source)) {
-        return Some(flowchart_canvas(chart.layout()));
-    }
-    SequenceDiagram::parse(source)
-        .and_then(|diagram| diagram.layout())
-        .or_else(|_| class_layout(source))
-        .or_else(|_| pie_layout(source))
-        .or_else(|_| gantt_layout(source))
-        .ok()
-        .map(strokes_canvas)
-}
+type DiagramKind = fn(&str) -> Result<DiagramLayout, MermaidError>;
+
+const DIAGRAM_KINDS: [DiagramKind; 6] = [
+    |source| Flowchart::parse(source).map(|chart| flowchart_diagram(chart.layout())),
+    |source| parse_state_diagram(source).map(|chart| flowchart_diagram(chart.layout())),
+    |source| SequenceDiagram::parse(source)?.layout(),
+    class_layout,
+    pie_layout,
+    gantt_layout,
+];
 
 #[derive(IntoElement)]
 struct DiagramView {
     id: ElementId,
-    canvas: Canvas,
+    diagram: DiagramLayout,
 }
 
 type ViewerFocus = Option<(FocusHandle, Option<FocusHandle>)>;
@@ -191,7 +173,7 @@ impl RenderOnce for DiagramView {
             .child(
                 v_flex()
                     .scroll_x((self.id.clone(), "inline"))
-                    .child(self.canvas.content())
+                    .child(canvas(&self.diagram))
                     .into_any_element(),
             )
             .child(corner_button(
@@ -219,7 +201,7 @@ impl RenderOnce for DiagramView {
             .border_color(rgb(palette.border))
             .rounded(px(theme::RADIUS_MD_PX))
             .child(div().flex_1().min_h_0().child(
-                v_flex().scroll_xy((self.id.clone(), "viewer-scroll")).child(self.canvas.content()),
+                v_flex().scroll_xy((self.id.clone(), "viewer-scroll")).child(canvas(&self.diagram)),
             ))
             .child(corner_button(
                 close_id,
@@ -249,8 +231,8 @@ pub fn diagram_block(id: impl Into<ElementId>, source: &str) -> AnyElement {
     if source.len() > theme::DIAGRAM_MAX_SOURCE_BYTES {
         return diagram_source_block(id, source).into_any_element();
     }
-    match parse_canvas(source) {
-        Some(canvas) => DiagramView { id, canvas }.into_any_element(),
+    match DIAGRAM_KINDS.iter().find_map(|kind| kind(source).ok()) {
+        Some(diagram) => DiagramView { id, diagram }.into_any_element(),
         None => diagram_source_block(id, source).into_any_element(),
     }
 }

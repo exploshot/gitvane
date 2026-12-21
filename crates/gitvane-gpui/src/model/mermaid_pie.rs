@@ -1,6 +1,6 @@
 use crate::copy;
 use crate::model::mermaid_flowchart::{
-    DiagramShape, MermaidError, PlacedNode, QUOTE, content_lines, split_while,
+    MermaidError, PlacedNode, QUOTE, content_lines, split_while,
 };
 use crate::model::mermaid_sequence::{DiagramLayout, checked_label, text_width};
 use crate::theme;
@@ -78,12 +78,8 @@ pub fn pie_layout(source: &str) -> Result<DiagramLayout, MermaidError> {
     for slice in &slices {
         let share = slice.value / total;
         let width = (share * theme::PIE_BAR_MAX_WIDTH_PX).max(theme::PIE_BAR_MIN_WIDTH_PX);
-        nodes.push(PlacedNode {
-            label: String::new(),
-            shape: DiagramShape::Box,
-            center: (margin + width / 2.0, y + height / 2.0),
-            size: (width, height),
-        });
+        let center = (margin + width / 2.0, y + height / 2.0);
+        nodes.push(PlacedNode::boxed(String::new(), center, (width, height)));
         let text = copy::diagram_pie_slice(&slice.label, slice.value, share * PERCENT, show_data);
         let at = margin + width + theme::DIAGRAM_NODE_PAD_PX;
         right = right.max(at + text_width(&text));
@@ -93,8 +89,7 @@ pub fn pie_layout(source: &str) -> Result<DiagramLayout, MermaidError> {
     Ok(DiagramLayout {
         size: (right + margin, y - theme::DIAGRAM_NODE_GAP_PX + margin),
         nodes,
-        strokes: Vec::new(),
-        arrows: Vec::new(),
         labels,
+        ..DiagramLayout::default()
     })
 }

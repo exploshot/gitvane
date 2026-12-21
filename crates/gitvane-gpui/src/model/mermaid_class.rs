@@ -1,9 +1,9 @@
 use crate::model::Vertex;
 use crate::model::mermaid_flowchart::{
-    DiagramShape, MermaidError, PlacedNode, QUOTE, content_lines, is_id_char, split_while,
+    MermaidError, PlacedNode, QUOTE, below_limit, body_lines, is_id_char, split_while,
 };
 use crate::model::mermaid_sequence::{
-    DiagramLayout, box_width, checked_label, dashes, text_width, within_budget,
+    DiagramLayout, box_width, checked_label, dashes, text_width, trailing_label, within_budget,
 };
 use crate::theme;
 
@@ -63,17 +63,13 @@ impl Chart {
         if let Some(index) = self.classes.iter().position(|class| class.name == name) {
             return Ok(index);
         }
-        if self.classes.len() >= theme::DIAGRAM_MAX_NODES {
-            return Err(MermaidError::TooLarge);
-        }
+        below_limit(self.classes.len(), theme::DIAGRAM_MAX_NODES)?;
         self.classes.push(Class { name: name.to_owned(), members: Vec::new() });
         Ok(self.classes.len() - 1)
     }
 
     fn member(&mut self, class: usize, text: &str) -> Result<(), MermaidError> {
-        if self.members >= theme::CLASS_MAX_MEMBERS {
-            return Err(MermaidError::TooLarge);
-        }
+        below_limit(self.members, theme::CLASS_MAX_MEMBERS)?;
         self.members += 1;
         self.classes[class].members.push(checked_label(text)?);
         Ok(())
@@ -102,16 +98,10 @@ impl Chart {
         if !RELATIONS.contains(&token) {
             return Err(MermaidError::Unsupported);
         }
-        if self.relations.len() >= theme::DIAGRAM_MAX_EDGES {
-            return Err(MermaidError::TooLarge);
-        }
+        below_limit(self.relations.len(), theme::DIAGRAM_MAX_EDGES)?;
         let (to_cardinality, rest) = cardinality(rest)?;
         let (to_name, rest) = split_while(rest, is_id_char);
-        let label = match rest.trim_start().strip_prefix(MEMBER_SEPARATOR) {
-            Some(text) => checked_label(text)?,
-            None if rest.trim().is_empty() => String::new(),
-            None => return Err(MermaidError::Malformed),
-        };
+        let label = trailing_label(rest)?;
         let (from, to) = (self.class(from_name)?, self.class(to_name)?);
         if from == to {
             return Err(MermaidError::Unsupported);
@@ -160,10 +150,7 @@ fn clip(center: Vertex, size: Vertex, toward: Vertex) -> Vertex {
 }
 
 pub fn class_layout(source: &str) -> Result<DiagramLayout, MermaidError> {
-    let mut lines = content_lines(source);
-    if lines.next() != Some(HEADER) {
-        return Err(MermaidError::WrongKind);
-    }
+    let lines = body_lines(source, &[HEADER])?;
     let mut chart = Chart::default();
     for line in lines {
         chart.statement(line)?;
@@ -197,20 +184,12 @@ pub fn class_layout(source: &str) -> Result<DiagramLayout, MermaidError> {
         let top = margin + (index / columns) as f32 * cell_height;
         let x = left + size.0 / 2.0;
         centers.push(((x, top + size.1 / 2.0), *size));
-        nodes.push(PlacedNode {
-            label: class.name.clone(),
-            shape: DiagramShape::Box,
-            center: (x, top + header / 2.0),
-            size: (size.0, header),
-        });
+        let title_at = (x, top + header / 2.0);
+        nodes.push(PlacedNode::boxed(class.name.clone(), title_at, (size.0, header)));
         if !class.members.is_empty() {
             let body = size.1 - header;
-            nodes.push(PlacedNode {
-                label: String::new(),
-                shape: DiagramShape::Box,
-                center: (x, top + header + body / 2.0),
-                size: (size.0, body),
-            });
+            let body_at = (x, top + header + body / 2.0);
+            nodes.push(PlacedNode::boxed(String::new(), body_at, (size.0, body)));
         }
         for (row, member) in class.members.iter().enumerate() {
             let y = top + header + row as f32 * theme::CLASS_MEMBER_ROW_PX;

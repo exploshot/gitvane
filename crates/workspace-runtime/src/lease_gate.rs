@@ -580,6 +580,8 @@ impl LeaseMutationAdmission {
             });
         }
         self.scope.validate_repository_admission(&admission)?;
+        let allowed_sibling =
+            records.iter().find(|record| record.worktree_path() != canonical.as_path());
         let cleanup_backend = match run_backend.as_ref() {
             Some(backend) => backend,
             None => &local_backend,
@@ -593,6 +595,7 @@ impl LeaseMutationAdmission {
                     &canonical,
                 )?,
                 &barrier,
+                allowed_sibling,
             )
             .map_err(lease_error(&admission))?;
         let worktree_permit = run_backend
@@ -607,6 +610,7 @@ impl LeaseMutationAdmission {
                             &canonical,
                         )?,
                         &barrier,
+                        allowed_sibling,
                     )
                     .map_err(lease_error(&admission))
             })
@@ -712,7 +716,7 @@ impl LeaseMutationAdmission {
                 loop {
                     let attempt = {
                         let barrier = admit()?;
-                        backend.try_acquire_with_barrier(lease_request(&admission)?, &barrier)
+                        backend.try_acquire_with_barrier(lease_request(&admission)?, &barrier, None)
                     };
                     match attempt {
                         Ok(permit) => break permit,

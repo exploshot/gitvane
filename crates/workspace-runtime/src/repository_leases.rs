@@ -718,6 +718,7 @@ impl RepositoryLocalLeaseBackend {
         &self,
         request: RepositoryLeaseAcquire,
         barrier: &RepositoryLeaseAcquisitionBarrier,
+        allowed_sibling: Option<&RepositoryLeaseControlRecord>,
     ) -> LeaseResult<RepositoryLocalLeasePermit> {
         self.check_request(&request)?;
         if barrier.common != self.common || barrier.directory_id != self.directory_id {
@@ -749,7 +750,12 @@ impl RepositoryLocalLeaseBackend {
                     if incumbent.record.status() != RepositoryLeaseStatus::Active {
                         return Err(LeaseError::Occupied);
                     }
-                    return Err(occupied(&incumbent.record));
+                    if allowed_sibling != Some(&incumbent.record)
+                        || incumbent.record.worktree_path() == self.canonical
+                    {
+                        return Err(occupied(&incumbent.record));
+                    }
+                    Some(coordination)
                 }
                 Err(error) => return Err(io(error)),
             }
@@ -806,7 +812,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
     type Permit = RepositoryLocalLeasePermit;
     fn try_acquire(&self, request: RepositoryLeaseAcquire) -> LeaseResult<Self::Permit> {
         let barrier = self.acquisition_barrier()?;
-        self.try_acquire_with_barrier(request, &barrier)
+        self.try_acquire_with_barrier(request, &barrier, None)
     }
     fn inspect(&self, common: &Path) -> LeaseResult<RepositoryLeaseControlRecord> {
         self.validate()?;

@@ -777,10 +777,12 @@ class LaneWiring(unittest.TestCase):
             self.assertIn("'prepare', RUST_TEST_MANIFEST, 'workspace'", body)
             self.assertNotIn('LEASE_TEST_MANIFEST', body)
 
-    def test_executed_records_travel_as_files_never_as_query_content(self):
+    def test_executed_records_travel_as_synced_directories(self):
         body = ts_source.method_body(self.text, 'runPreparedTestShards')
         self.assertNotIn('withNewFile', body)
-        self.assertIn('.withFile(', body)
+        self.assertNotIn('.file(`${EXECUTED_DIRECTORY}', body)
+        self.assertEqual(body.count('.directory(EXECUTED_DIRECTORY).sync()'), 2)
+        self.assertIn('.withDirectory(EXECUTED_DIRECTORY, records)', body)
         self.assertIn("'check-executed', manifest, EXECUTED_DIRECTORY", body)
 
     def test_every_verify_lane_is_run_id_threaded(self):

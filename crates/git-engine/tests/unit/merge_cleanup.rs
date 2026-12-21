@@ -17,6 +17,8 @@ fn remove_snapshot_directory(
     git_engine::staged_directory_removal::remove_snapshot_directory(root, entries)
 }
 
+#[cfg(unix)]
+const APPLEDOUBLE_METADATA: &str = "._notes";
 const CHANGED_MTIME_OFFSET: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(unix)]
 const TEST_QUARANTINE_RECORD: &str = "snapshot-quarantine-record";
@@ -2443,7 +2445,7 @@ fn stale_merge_cleanup_reports_typed_cause_and_reserves_only_affected_checkout()
     assert!(causes.iter().any(|source| matches!(
         source.downcast_ref::<shared_errors::Error>(),
         Some(shared_errors::Error::MergeCleanupValidation { path, check })
-            if path == &fixture.record && check.contains("version")
+            if path == &fixture.record && check.to_string().contains("version")
     )));
     let detail = error.to_string();
     assert!(detail.contains(fixture.record.to_str().expect("journal path")), "{detail}");
@@ -2535,7 +2537,7 @@ fn assert_cleanup_recovery_cause(
     assert!(causes.iter().any(|source| matches!(
         source.downcast_ref::<shared_errors::Error>(),
         Some(shared_errors::Error::MergeCleanupRecovery { path: actual, check: actual_check, .. })
-            if actual == path && *actual_check == check
+            if actual == path && actual_check.to_string() == check
     )), "{error}");
     if json {
         assert!(causes.iter().any(|source| source.is::<serde_json::Error>()));
@@ -3248,7 +3250,7 @@ fn unknown_cleanup_scope_requires_intact_attached_checkout_links() {
             InvalidCheckout::SymlinkAdminLink | InvalidCheckout::DetachedHead => {
                 assert!(
                     matches!(&error, shared_errors::Error::MergeCleanupRecovery { path, check, .. }
-                        if path == &fixture.pointer && *check == CLEANUP_REPLAY),
+                        if path == &fixture.pointer && check.to_string() == CLEANUP_REPLAY),
                     "{invalid:?}: {error:?}"
                 );
                 assert_cleanup_recovery_cause(&error, &fixture.record, JSON_DECODE, true);
@@ -3455,7 +3457,7 @@ fn merge_cleanup_forged_absent_branch_cannot_discard_registered_backup() {
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
-    for phase in ["data-removed", "gitlink-removed", "directory-removed"] {
+    for phase in ["data-removed", "parent-removed", "gitlink-removed", "directory-removed"] {
         let fixture = linked_replay_fixture();
         let population = fixture.repo.worktrees().expect("registrations").len();
         assert_eq!(population, 1);
@@ -3472,6 +3474,22 @@ fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
             .delete()
             .expect("delete branch");
         let backup = fixture.backup_staging.join("recovery");
+        if phase == "parent-removed" {
+            std::fs::create_dir(backup.join("nested")).expect("backup parent");
+            std::fs::write(backup.join("nested/file"), b"nested").expect("backup child");
+            let mut journal: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+                    .expect("JSON");
+            let mut entries: Vec<SnapshotEntry> =
+                serde_json::from_value(journal["backup"]["snapshot"].clone()).expect("snapshot");
+            entries.push(SnapshotEntry::new("nested".into(), SnapshotKind::Directory));
+            entries.push(SnapshotEntry::new("nested/file".into(), SnapshotKind::File));
+            record_entries(&backup, &mut entries);
+            journal["backup"]["snapshot"] = serde_json::to_value(entries).expect("snapshot");
+            std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("JSON"))
+                .expect("journal");
+            std::fs::remove_dir_all(backup.join("nested")).expect("backup parent already removed");
+        }
         std::fs::remove_file(backup.join("tracked")).expect("backup data already removed");
         if phase != "data-removed" {
             std::fs::remove_file(backup.join(".git")).expect("gitlink removed last");
@@ -3494,6 +3512,142 @@ fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
         assert!(!fixture.staging.exists());
         assert!(!fixture.record.exists());
         assert!(!fixture.pointer.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_changed_backup_with_missing_or_changed_retained_file_has_typed_cause() {
+    for state in [
+        "missing-parent",
+        "missing-file",
+        "directory",
+        "symlink",
+        "parent-file",
+        "parent-symlink",
+        "backup-directory",
+        "backup-symlink",
+        "backup-parent-file",
+        "backup-parent-symlink",
+    ] {
+        let fixture = linked_replay_fixture_with_interruption(true);
+        let backup = fixture.backup_staging.join("recovery");
+        std::fs::rename(&fixture.recovery, &fixture.checkout).expect("restore checkout");
+        std::fs::remove_dir(fixture.quarantine.as_ref().expect("quarantine"))
+            .expect("remove empty quarantine");
+        std::fs::create_dir(backup.join("nested")).expect("backup parent");
+        let changed = backup.join("nested/file");
+        std::fs::write(&changed, b"original").expect("backup file");
+        let mut journal: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+                .expect("JSON");
+        let mut entries: Vec<SnapshotEntry> =
+            serde_json::from_value(journal["backup"]["snapshot"].clone()).expect("snapshot");
+        entries.push(SnapshotEntry::new("nested".into(), SnapshotKind::Directory));
+        entries.push(SnapshotEntry::new("nested/file".into(), SnapshotKind::File));
+        record_entries(&backup, &mut entries);
+        journal["backup"]["snapshot"] = serde_json::to_value(entries).expect("snapshot");
+        journal["quarantine"] = serde_json::Value::Null;
+        std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("JSON"))
+            .expect("journal");
+        std::fs::write(&changed, b"changed backup data").expect("change recorded metadata");
+        if !matches!(state, "missing-parent" | "parent-file" | "parent-symlink") {
+            std::fs::create_dir(fixture.checkout.join("nested")).expect("retained parent");
+        }
+        let retained = fixture.checkout.join("nested/file");
+        if state == "directory" {
+            std::fs::create_dir(&retained).expect("retained directory");
+        } else if state == "symlink" {
+            std::os::unix::fs::symlink("../tracked", &retained).expect("retained symlink");
+        }
+        match state {
+            "parent-file" => {
+                std::fs::write(fixture.checkout.join("nested"), b"parent file")
+                    .expect("retained parent file");
+            }
+            "parent-symlink" => {
+                std::os::unix::fs::symlink(".", fixture.checkout.join("nested"))
+                    .expect("retained parent symlink");
+            }
+            "backup-directory" | "backup-symlink" => {
+                std::fs::remove_file(&changed).expect("remove backup file");
+                if state == "backup-directory" {
+                    std::fs::create_dir(&changed).expect("backup directory");
+                } else {
+                    std::os::unix::fs::symlink("../tracked", &changed).expect("backup symlink");
+                }
+            }
+            "backup-parent-file" | "backup-parent-symlink" => {
+                std::fs::remove_dir_all(backup.join("nested")).expect("remove backup parent");
+                if state == "backup-parent-file" {
+                    std::fs::write(backup.join("nested"), b"parent file")
+                        .expect("backup parent file");
+                } else {
+                    std::os::unix::fs::symlink(".", backup.join("nested"))
+                        .expect("backup parent symlink");
+                }
+            }
+            _ => {}
+        }
+        let error = git_engine::remove_worktree(
+            fixture.repo.workdir().expect("workdir").to_str().expect("path"),
+            fixture.checkout.to_str().expect("checkout path"),
+            0,
+        )
+        .expect_err("changed backup blocks replay");
+        let mut cause = Some(&error as &(dyn std::error::Error + 'static));
+        let mut typed = false;
+        while let Some(error) = cause {
+            if matches!(error.downcast_ref::<shared_errors::Error>(),
+                Some(shared_errors::Error::MergeCleanupEntryChanged { path })
+                    if path == std::path::Path::new("nested/file"))
+            {
+                typed = true;
+            }
+            cause = error.source();
+        }
+        assert!(typed, "{state}: {error}");
+        let result = git_engine::prune_worktrees(
+            fixture.repo.workdir().expect("workdir").to_str().expect("path"),
+        )
+        .expect("reported replay failure");
+        assert_eq!(result.cleanup_recovery.len(), 1);
+        let outcome = &result.cleanup_recovery[0];
+        assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+        assert_eq!(
+            &outcome.recovery_command[5..],
+            &["--abandon-cleanup", fixture.pointer.to_str().expect("pointer")]
+        );
+        match state {
+            "backup-directory" => assert!(changed.is_dir()),
+            "backup-symlink" => {
+                assert_eq!(
+                    std::fs::read_link(changed).expect("backup symlink"),
+                    std::path::Path::new("../tracked")
+                );
+            }
+            "backup-parent-file" => {
+                assert_eq!(
+                    std::fs::read(backup.join("nested")).expect("backup parent file"),
+                    b"parent file"
+                );
+            }
+            "backup-parent-symlink" => {
+                assert_eq!(
+                    std::fs::read_link(backup.join("nested")).expect("backup parent symlink"),
+                    std::path::Path::new(".")
+                );
+            }
+            _ => {
+                assert_eq!(std::fs::read(changed).expect("retained backup"), b"changed backup data")
+            }
+        }
+        assert_eq!(
+            std::fs::read(backup.join("tracked")).expect("retained backup data"),
+            b"tracked"
+        );
+        assert!(fixture.record.is_file());
+        assert!(fixture.pointer.is_file());
     }
 }
 
@@ -4038,4 +4192,453 @@ fn merge_cleanup_refuses_parent_traversal_in_journal_without_removing_paths() {
     assert_eq!(std::fs::read(backup.join("tracked")).expect("retained backup"), b"tracked");
     assert!(fixture.staging.is_dir());
     assert!(!fixture.checkout.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_journalless_pointer_names_foreign_staging_and_retry_works() {
+    let fixture = detached_replay_fixture();
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    std::fs::rename(&fixture.staged, &fixture.checkout).expect("restored checkout");
+    let retained = fixture.staging.with_extension("retained");
+    std::fs::rename(&fixture.staging, &retained).expect("keep original inode alive");
+    std::fs::create_dir(&fixture.staging).expect("foreign staging directory");
+    let foreign = fixture.staging.join("user-data");
+    std::fs::write(&foreign, b"keep").expect("foreign data");
+    std::fs::remove_file(&fixture.record).expect("journal already removed");
+    let result = git_engine::prune_worktrees(repo_path).expect("report stale pointer");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    let outcome = &result.cleanup_recovery[0];
+    assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+    assert_eq!(outcome.recovery_command, ["gv", "--repo", repo_path, "worktree", "prune"]);
+    let detail = outcome.detail.as_deref().expect("actionable advice");
+    assert!(detail.contains("move the foreign staging directory aside"), "{detail}");
+    assert!(detail.contains(fixture.staging.to_str().expect("staging path")), "{detail}");
+    assert_eq!(std::fs::read(&foreign).expect("foreign data retained"), b"keep");
+    let moved = fixture.staging.with_extension("foreign");
+    std::fs::rename(&fixture.staging, &moved).expect("follow advice");
+    let retry = git_engine::prune_worktrees(&outcome.recovery_command[2]).expect("advised retry");
+    assert_eq!(retry.cleanup_recovery.len(), 1);
+    assert_eq!(retry.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert!(!fixture.pointer.exists());
+    assert_eq!(std::fs::read(moved.join("user-data")).expect("retained foreign copy"), b"keep");
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_lone_intent_advice_abandons_the_journal_without_a_pointer() {
+    let fixture = detached_replay_fixture();
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    std::fs::remove_file(&fixture.pointer).expect("pointer not published");
+    let intent = fixture.pointer.with_file_name(
+        fixture
+            .pointer
+            .file_name()
+            .expect("pointer name")
+            .to_str()
+            .expect("UTF8")
+            .replace(TEST_JOURNAL_POINTER_PREFIX, TEST_STAGING_INTENT_PREFIX),
+    );
+    std::fs::create_dir(&fixture.checkout).expect("foreign checkout");
+    std::fs::write(fixture.checkout.join("keep"), b"foreign").expect("foreign contents");
+    for preflight in [true, false] {
+        let outcomes = if preflight {
+            git_engine::BranchCleanupPreflight::prepare(repo_path)
+                .expect("preflight")
+                .into_cleanup_recovery()
+        } else {
+            git_engine::prune_worktrees(repo_path).expect("replay").cleanup_recovery
+        };
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(
+            outcomes[0].recovery_command,
+            [
+                "gv",
+                "--repo",
+                repo_path,
+                "worktree",
+                "prune",
+                "--abandon-cleanup",
+                intent.to_str().expect("intent path")
+            ]
+        );
+    }
+    let abandoned = git_engine::abandon_merge_cleanup(repo_path, &intent).expect("advice succeeds");
+    assert_eq!(abandoned.status, shared_types::StagedPathStatus::Completed);
+    assert!(!intent.exists());
+    assert!(!fixture.record.exists());
+    assert!(fixture.record.with_extension("abandoned").is_file());
+    assert_eq!(std::fs::read(fixture.staged.join("tracked")).expect("saved checkout"), b"tracked");
+    assert_eq!(std::fs::read(fixture.checkout.join("keep")).expect("foreign checkout"), b"foreign");
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_staging_metadata_with_user_data_is_named_and_retained() {
+    let fixture = detached_replay_fixture();
+    let metadata = fixture.staging.join(APPLEDOUBLE_METADATA);
+    std::fs::write(&metadata, b"user data disguised as metadata").expect("metadata-named file");
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let result = git_engine::prune_worktrees(repo_path).expect("report metadata");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    let outcome = &result.cleanup_recovery[0];
+    assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+    let detail = outcome.detail.as_deref().expect("metadata advice");
+    assert!(detail.contains(metadata.to_str().expect("metadata path")), "{detail}");
+    assert!(detail.contains("remove it manually"), "{detail}");
+    assert_eq!(
+        std::fs::read(&metadata).expect("retained metadata"),
+        b"user data disguised as metadata"
+    );
+    assert!(fixture.record.is_file());
+    std::fs::remove_file(&metadata).expect("follow advice");
+    let retry = git_engine::prune_worktrees(repo_path).expect("retry");
+    assert_eq!(retry.cleanup_recovery.len(), 1);
+    assert_eq!(retry.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_lone_intent_resumes_abandonment_after_journal_removal() {
+    let fixture = detached_replay_fixture();
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    std::fs::remove_file(&fixture.pointer).expect("unpublished pointer");
+    let intent = fixture.pointer.with_file_name(
+        fixture
+            .pointer
+            .file_name()
+            .expect("pointer name")
+            .to_str()
+            .expect("UTF8")
+            .replace(TEST_JOURNAL_POINTER_PREFIX, TEST_STAGING_INTENT_PREFIX),
+    );
+    let archive = fixture.record.with_extension("abandoned");
+    std::fs::hard_link(&fixture.record, &archive).expect("journal archived");
+    std::fs::remove_file(&fixture.record).expect("interrupted abandonment");
+    let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+    let outcomes = preflight.into_cleanup_recovery();
+    assert_eq!(outcomes.len(), 1, "archived journal is published recovery state");
+    assert_eq!(outcomes[0].status, shared_types::StagedPathStatus::RequiresAttention);
+    let replay = git_engine::prune_worktrees(repo_path).expect("resume abandonment");
+    assert_eq!(replay.cleanup_recovery.len(), 1);
+    assert_eq!(replay.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert!(
+        replay.cleanup_recovery[0]
+            .detail
+            .as_deref()
+            .expect("retention advice")
+            .contains("Replay abandoned; recovery copies kept")
+    );
+    assert!(!intent.exists());
+    assert!(archive.is_file());
+    assert_eq!(
+        std::fs::read(fixture.staged.join("tracked")).expect("recovery copy retained"),
+        b"tracked"
+    );
+    let retry = git_engine::prune_worktrees(repo_path).expect("no remaining intent");
+    assert_eq!(retry.cleanup_recovery.len(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_snapshot_removal_refuses_unrecorded_appledouble_before_deleting_entries() {
+    let fixture = detached_replay_fixture();
+    let recovery = fixture.staging.join("recovery");
+    std::fs::rename(&fixture.staged, &recovery).expect("recovery copy");
+    let metadata = recovery.join(APPLEDOUBLE_METADATA);
+    std::fs::write(&metadata, b"user data").expect("metadata-named file");
+    let mut entries = [
+        SnapshotEntry::new(".git".into(), SnapshotKind::File),
+        SnapshotEntry::new("tracked".into(), SnapshotKind::File),
+    ];
+    record_entries(&recovery, &mut entries);
+    let mut phases = 0;
+    let error =
+        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |_, _| {
+            phases += 1;
+            Ok(())
+        })
+        .expect_err("metadata requires manual disposition");
+    assert_eq!(phases, 1);
+    assert!(error.to_string().contains(metadata.to_str().expect("metadata path")), "{error}");
+    assert!(error.to_string().contains("remove it manually"), "{error}");
+    assert!(fixture.record.is_file());
+    assert_eq!(std::fs::read(&metadata).expect("metadata retained"), b"user data");
+    assert_eq!(std::fs::read(recovery.join("tracked")).expect("checkout retained"), b"tracked");
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_normal_teardown_preserves_metadata_added_to_the_backup() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo = git2::Repository::init(root.path().join("repo")).expect("repository");
+    let checkout = root.path().join("checkout");
+    create_registered_cleanup_checkout(&repo, &checkout);
+    let tip = repo.find_reference("refs/heads/feature").expect("feature").target().expect("tip");
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: "feature".to_owned(),
+        tip_oid: tip.to_string(),
+    };
+    let repo_path = repo.workdir().expect("workdir").to_str().expect("path");
+    let mut metadata = None;
+    let mut journal = None;
+    let error = git_engine::cleanup_branch_with_recovery_move(
+        repo_path,
+        &candidate,
+        &git_engine::BranchCleanupCondition::Head,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        |phase, staging| {
+            if phase == git_engine::MergeCleanupMovePhase::RecoveryMoved {
+                let path = git_engine::merge_cleanup_journal_path(staging)?;
+                let record: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path)?).expect("journal JSON");
+                let backup =
+                    std::path::Path::new(record["backup"]["path"].as_str().expect("backup path"));
+                let file = backup.join(APPLEDOUBLE_METADATA);
+                std::fs::write(&file, b"user data in backup metadata")?;
+                metadata = Some(file);
+                journal = Some(path);
+            }
+            Ok(())
+        },
+    )
+    .expect_err("backup metadata requires manual disposition");
+    let metadata = metadata.expect("callback wrote metadata");
+    assert_eq!(
+        std::fs::read(&metadata).expect("retained backup metadata"),
+        b"user data in backup metadata"
+    );
+    assert!(error.to_string().contains(metadata.to_str().expect("metadata path")), "{error}");
+    assert!(error.to_string().contains("remove it manually"), "{error}");
+    assert!(journal.expect("journal path").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_replay_tolerates_replaced_nested_recorded_ds_store() {
+    let mut cases = 0;
+    for quarantined in [false, true] {
+        let fixture = recorded_quarantine_fixture_over(
+            &["vendor", "vendor/gpui-kit-assets", "vendor/gpui-kit-assets/assets"],
+            &[
+                (TRACKED_FILE, TRACKED_BYTES),
+                ("vendor/gpui-kit-assets/assets/.DS_Store", FINDER_RECORDED_BYTES),
+            ],
+        );
+        let finder = fixture.recovery.join("vendor/gpui-kit-assets/assets/.DS_Store");
+        let retained = fixture._root.path().join("old-finder-inode");
+        if quarantined {
+            let record: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+                    .expect("JSON");
+            let entries = record["snapshot"].as_array().expect("snapshot");
+            assert!(!entries.is_empty());
+            let index = entries
+                .iter()
+                .position(|entry| entry["relative"] == "vendor/gpui-kit-assets/assets/.DS_Store")
+                .expect("recorded Finder index");
+            std::fs::rename(&finder, fixture.quarantine.join(index.to_string()))
+                .expect("crash after quarantining Finder file");
+        } else {
+            std::fs::remove_dir(&fixture.quarantine).expect("vanished quarantine");
+            std::fs::rename(&finder, &retained).expect("keep recorded inode alive");
+        }
+        std::fs::write(&finder, FINDER_REWRITTEN_BYTES).expect("Finder replacement");
+        let result =
+            git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+                .expect("replay completes");
+        assert_eq!(result.cleanup_recovery.len(), 1);
+        assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+        assert!(!fixture.record.exists());
+        assert!(!fixture.staging.exists());
+        if !quarantined {
+            assert_eq!(
+                std::fs::read(retained).expect("original retained outside staging"),
+                FINDER_RECORDED_BYTES
+            );
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_quarantine_appledouble_advice_names_the_original_relative_path() {
+    let (fixture, numbered) = fixture_with_directory_in_numbered_quarantine();
+    let metadata = numbered.join("._notes");
+    std::fs::write(&metadata, b"resource fork").expect("unrecorded AppleDouble");
+    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+        .expect("report AppleDouble");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    assert_eq!(
+        result.cleanup_recovery[0].status,
+        shared_types::StagedPathStatus::RequiresAttention
+    );
+    let detail = result.cleanup_recovery[0].detail.as_deref().expect("actionable advice");
+    assert!(detail.contains(metadata.to_str().expect("physical path")), "{detail}");
+    assert!(detail.contains("original relative path: crates/._notes"), "{detail}");
+    assert!(detail.contains("remove it manually"), "{detail}");
+    assert_eq!(std::fs::read(&metadata).expect("retained resource fork"), b"resource fork");
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_snapshot_accepts_recorded_finder_files() {
+    let mut cases = 0;
+    for name in [FINDER_METADATA, "._notes"] {
+        let fixture = vanished_quarantine_fixture_over(
+            &[],
+            &[(TRACKED_FILE, TRACKED_BYTES), (name, FINDER_RECORDED_BYTES)],
+        );
+        let result =
+            git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+                .expect("replay recorded Finder file");
+        assert_eq!(result.cleanup_recovery.len(), 1);
+        assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+        assert!(!fixture.record.exists());
+        assert!(!fixture.staging.exists());
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_finder_directory_and_symlink_require_recording() {
+    let mut cases = 0;
+    for name in [FINDER_METADATA, "._notes"] {
+        for directory in [false, true] {
+            for recorded in [false, true] {
+                let fixture = detached_replay_fixture();
+                let recovery = fixture.staging.join("recovery");
+                std::fs::rename(&fixture.staged, &recovery).expect("recovery checkout");
+                let metadata = recovery.join(name);
+                let kind = if directory {
+                    std::fs::create_dir(&metadata).expect("metadata-named directory");
+                    SnapshotKind::Directory
+                } else {
+                    std::os::unix::fs::symlink("tracked", &metadata)
+                        .expect("metadata-named symlink");
+                    SnapshotKind::Symlink
+                };
+                let mut entries = vec![
+                    SnapshotEntry::new(".git".into(), SnapshotKind::File),
+                    SnapshotEntry::new("tracked".into(), SnapshotKind::File),
+                ];
+                if recorded {
+                    entries.push(SnapshotEntry::new(name.into(), kind));
+                }
+                record_entries(&recovery, &mut entries);
+                let mut phases = 0;
+                let result = git_engine::remove_merge_cleanup_snapshot_with(
+                    &recovery,
+                    None,
+                    &entries,
+                    |_, _| {
+                        phases += 1;
+                        Ok(())
+                    },
+                );
+                cases += 1;
+                if recorded {
+                    assert!(result.is_ok(), "recorded {name}, directory={directory}: {result:?}");
+                    assert_eq!(phases, 2);
+                    assert!(!recovery.exists());
+                    continue;
+                }
+                let error = result.expect_err("unrecorded Finder directory or symlink");
+                assert_eq!(phases, 1);
+                assert!(
+                    error.to_string().contains(metadata.to_str().expect("metadata path")),
+                    "{error}"
+                );
+                assert!(fixture.record.is_file());
+                assert!(std::fs::symlink_metadata(&metadata).is_ok());
+                assert_eq!(
+                    std::fs::read(recovery.join("tracked")).expect("retained checkout"),
+                    b"tracked"
+                );
+            }
+        }
+    }
+    assert_eq!(cases, 8);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_root_appledouble_survives_completed_replay() {
+    let fixture = detached_replay_fixture();
+    let root = fixture.staging.parent().expect("staging root");
+    let metadata = root.join("._notes");
+    std::fs::write(&metadata, b"resource fork").expect("root AppleDouble");
+    let repository = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let result = git_engine::prune_worktrees(repository).expect("retain root AppleDouble");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
+    assert_eq!(std::fs::read(&metadata).expect("resource fork retained"), b"resource fork");
+    let retry = git_engine::prune_worktrees(repository).expect("no remaining cleanup");
+    assert_eq!(retry.cleanup_recovery.len(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_preflight_reports_foreign_intent_even_without_a_journal() {
+    let fixture = detached_replay_fixture();
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    std::fs::remove_file(&fixture.pointer).expect("unpublished pointer");
+    std::fs::remove_file(&fixture.record).expect("unwritten journal");
+    let intent = fixture.pointer.with_file_name(
+        fixture
+            .pointer
+            .file_name()
+            .expect("pointer name")
+            .to_str()
+            .expect("UTF8")
+            .replace(TEST_JOURNAL_POINTER_PREFIX, TEST_STAGING_INTENT_PREFIX),
+    );
+    let original = std::fs::read(&intent).expect("intent bytes");
+    let mut record: serde_json::Value = serde_json::from_slice(&original).expect("intent JSON");
+    record["repository_identity"] = serde_json::json!(fixture.staging);
+    let foreign = serde_json::to_vec(&record).expect("foreign intent JSON");
+    std::fs::write(&intent, &foreign).expect("foreign intent");
+    let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+    preflight.check("feature", false).expect_err("foreign intent is not unpublished");
+    let outcomes = preflight.into_cleanup_recovery();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].status, shared_types::StagedPathStatus::RequiresAttention);
+    assert!(
+        outcomes[0]
+            .detail
+            .as_deref()
+            .expect("reason")
+            .contains("record belongs to this repository")
+    );
+    assert_eq!(std::fs::read(&intent).expect("read-only preflight"), foreign);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_lone_intent_preflight_reports_an_unreadable_journal() {
+    let fixture = detached_replay_fixture();
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    std::fs::remove_file(&fixture.pointer).expect("unpublished pointer");
+    let saved = std::fs::read(&fixture.record).expect("trusted journal");
+    std::fs::remove_file(&fixture.record).expect("replace journal");
+    std::fs::create_dir(&fixture.record).expect("unreadable journal type");
+    let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+    preflight.check("feature", false).expect_err("unreadable journal is not unpublished");
+    let outcomes = preflight.into_cleanup_recovery();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].status, shared_types::StagedPathStatus::RequiresAttention);
+    assert!(
+        outcomes[0].detail.as_deref().expect("journal reason").contains("record is a regular file")
+    );
+    assert!(fixture.record.is_dir());
+    std::fs::remove_dir(&fixture.record).expect("restore file type");
+    std::fs::write(&fixture.record, saved).expect("restore trusted journal");
+    assert!(fixture.staged.join("tracked").is_file());
 }

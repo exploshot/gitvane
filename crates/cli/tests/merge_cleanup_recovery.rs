@@ -31,9 +31,11 @@ const VANISHED_BRANCH: &str = "vanished-quarantine";
 const VANISHED_CHECKOUT: &str = "vanished-checkout";
 const RECOVERY_DIRECTORY: &str = "recovery";
 const FINDER_METADATA: &str = ".DS_Store";
+const APPLEDOUBLE_METADATA: &str = "._notes";
 const RECORDED_FINDER_BYTES: &[u8] = b"recorded finder metadata";
 const REWRITTEN_FINDER_BYTES: &[u8] = b"finder rewrote this metadata file after the snapshot";
 const SUBMODULE_BRANCH: &str = "submodule-topic";
+const DIRTY_REASON: &str = "contains modified or untracked files";
 const UNPUSHED_BRANCH: &str = "unpushed-work";
 const SUBMODULE_PATH: &str = "vendor-sub";
 const GIT_IDENTITY: [&str; 4] = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
@@ -744,12 +746,7 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_bra
     git_in(&submodule, &["commit", "--allow-empty", "-m", "unpushed"]);
     git_in(&submodule, &["switch", "--detach", "HEAD~1"]);
     let population = fixture.repo.worktrees().unwrap().len();
-    let output = run(
-        &fixture,
-        &fixture.path,
-        &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s", "--json"],
-    );
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let reply = hygiene_cleanup(&fixture);
     let refused: Vec<_> = reply["result"]["skipped"]
         .as_array()
         .unwrap()
@@ -758,6 +755,7 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_bra
         .collect();
     assert_eq!(refused.len(), 1, "{reply}");
     assert_eq!(refused[0]["code"], "refused", "{reply}");
+    assert!(refused[0]["reason"].as_str().unwrap().contains(DIRTY_REASON), "{reply}");
     assert!(worktree.exists());
     assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_ok());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population);
@@ -912,4 +910,61 @@ fn branch_hygiene_partial_failure_prints_report_once_with_real_newlines() {
     assert!(!stderr.contains("applied actions:"), "{stderr}");
     assert!(!stderr.contains("\\nRemoved "), "{stderr}");
     assert_eq!(stderr.matches("Removed 0, skipped").count(), 0, "{stderr}");
+}
+
+#[test]
+fn worktree_prune_names_and_preserves_metadata_in_recovery_and_staging() {
+    let mut cases = 0;
+    for in_recovery in [true, false] {
+        let fixture = common::repository();
+        let stale = vanished_quarantine(&fixture);
+        let parent = if in_recovery {
+            stale.recovery.as_path()
+        } else {
+            stale.staging.parent().expect("staging root")
+        };
+        let metadata = parent.join(APPLEDOUBLE_METADATA);
+        std::fs::write(&metadata, REWRITTEN_FINDER_BYTES).unwrap();
+        let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        if !in_recovery {
+            assert!(text.contains(COMPLETED_LABEL), "{text}");
+            assert!(!text.contains(ATTENTION_LABEL), "{text}");
+            assert_eq!(std::fs::read(&metadata).unwrap(), REWRITTEN_FINDER_BYTES);
+            assert!(!stale.journal.exists());
+            let retry = json(&fixture, &fixture.path, &["worktree", "prune"]);
+            assert_success(&retry, "worktree.prune", "pruneWorktrees");
+            let data = retry["result"]["data"].as_object().expect("prune result object");
+            assert!(!data.contains_key("cleanupRecovery"), "{retry}");
+            cases += 1;
+            continue;
+        }
+        assert!(text.contains(ATTENTION_LABEL), "{text}");
+        assert!(text.contains(metadata.to_str().unwrap()), "{text}");
+        assert!(text.contains("remove it manually"), "{text}");
+        assert_eq!(std::fs::read(&metadata).unwrap(), REWRITTEN_FINDER_BYTES);
+        assert!(stale.journal.is_file());
+        let pending = json(&fixture, &fixture.path, &["worktree", "prune"]);
+        let outcomes = pending["result"]["data"]["cleanupRecovery"].as_array().unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(
+            outcomes[0]["recoveryCommand"],
+            serde_json::json!([
+                "gv",
+                "--repo",
+                fixture.repo.workdir().unwrap(),
+                "worktree",
+                "prune"
+            ])
+        );
+        std::fs::remove_file(&metadata).unwrap();
+        let retry = json(&fixture, &fixture.path, &["worktree", "prune"]);
+        let outcomes = retry["result"]["data"]["cleanupRecovery"].as_array().unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0]["status"], "completed");
+        assert!(!stale.journal.exists());
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
 }

@@ -1,3 +1,6 @@
+mod merge_cleanup;
+pub use merge_cleanup::MergeCleanupCheck;
+
 mod branch_integration;
 mod nested_reason;
 mod worktree_path;
@@ -288,11 +291,11 @@ impl std::error::Error for MergeCleanupRecoveryCause {
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("merge cleanup check '{check}' failed at {path}")]
-    MergeCleanupValidation { path: PathBuf, check: &'static str },
+    MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
     MergeCleanupRecovery {
         path: PathBuf,
-        check: &'static str,
+        check: MergeCleanupCheck,
         #[source]
         source: MergeCleanupRecoveryCause,
     },
@@ -304,6 +307,8 @@ pub enum Error {
     },
     #[error("recorded cleanup entry changed at {path}")]
     MergeCleanupEntryChanged { path: PathBuf },
+    #[error("merge cleanup check '{check}' failed at {path} (original relative path: {relative})")]
+    MergeCleanupQuarantinedEntry { path: PathBuf, relative: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup abandonment requires Unix")]
     MergeCleanupAbandonUnsupported,
     #[error("cleanup replay abandoned at {path}{}; worktree prune failed: {source}", cause_suffix(.detail))]

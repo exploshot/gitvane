@@ -29,8 +29,7 @@ pub const STAGED_DELETE_QUARANTINE_PREFIX: &str = "gitvane-staged-prune-";
 pub const PENDING_QUARANTINE_IDENTITY: (u64, u64) = (0, 0);
 #[cfg(unix)]
 const QUARANTINE_NONCE_BYTES: usize = 16;
-#[cfg(unix)]
-const QUARANTINE_FINDER_FILE: &str = ".DS_Store";
+pub(crate) const FINDER_FILE: &str = ".DS_Store";
 #[cfg(unix)]
 const QUARANTINE_STAGE_TOKEN_FILE: &str = "stage-token";
 pub const QUARANTINE_CLEANUP_PREFIX: &str = "gitvane-quarantine-cleanup-";
@@ -203,6 +202,54 @@ impl SnapshotEntry {
         let mut current = self.clone();
         current.record(root)?;
         Ok(current.metadata == self.metadata)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn refresh_retained_file(&mut self, root: &Path, retained: &Path) -> io::Result<()> {
+        if !matches!(self.kind, SnapshotKind::File) {
+            return Ok(());
+        }
+        let recorded = self.metadata.ok_or(io::ErrorKind::InvalidData)?;
+        validate_snapshot_relative(&self.relative)?;
+        let observe = |root: &Path| -> io::Result<Option<Stat>> {
+            let directory = match open(
+                root,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            ) {
+                Ok(directory) => directory,
+                Err(Errno::NOENT) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            };
+            let Some(parent) = snapshot_parent_if_present(&directory, &self.relative)? else {
+                return Ok(None);
+            };
+            let name = self.relative.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+            match statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(metadata) => Ok(Some(metadata)),
+                Err(Errno::NOENT) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        };
+        let Some(current) = observe(root)? else {
+            return Ok(());
+        };
+        if FileType::from_raw_mode(current.st_mode) != FileType::RegularFile {
+            return Ok(());
+        }
+        let metadata = SnapshotMetadata::try_from(&current)?;
+        if metadata == recorded
+            || (metadata.device, metadata.inode) != (recorded.device, recorded.inode)
+        {
+            return Ok(());
+        }
+        if let Some(saved) = observe(retained)?
+            && FileType::from_raw_mode(saved.st_mode) == FileType::RegularFile
+            && metadata == SnapshotMetadata::try_from(&saved)?
+        {
+            self.metadata = Some(metadata);
+        }
+        Ok(())
     }
 
     pub fn record(&mut self, root: &Path) -> io::Result<()> {
@@ -380,7 +427,7 @@ pub fn record_staged_checkout_snapshot(
             if exceeds_staged_depth(&relative) {
                 return Err(crate::merge_cleanup::invalid_cleanup(
                     &staging.join(checkout_name).join(&relative),
-                    crate::merge_cleanup::cleanup_check::STAGED_TREE_DEPTH,
+                    shared_errors::MergeCleanupCheck::StagedTreeDepth,
                 ));
             }
             if matches!(kind, SnapshotKind::Directory) {
@@ -1940,7 +1987,7 @@ pub fn reconcile_pending_quarantine(
         if name.as_bytes() == CURRENT_DIRECTORY_ENTRY || name.as_bytes() == PARENT_DIRECTORY_ENTRY {
             continue;
         }
-        if name != OsStr::new(QUARANTINE_FINDER_FILE)
+        if name != OsStr::new(FINDER_FILE)
             && !(allow_stage_token && name == OsStr::new(QUARANTINE_STAGE_TOKEN_FILE))
         {
             return Ok(QuarantineReconciliation::Unrecovered);
@@ -2157,50 +2204,7 @@ pub(crate) fn reconcile_recorded_snapshot_quarantine(
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let mut indices = (0..entries.len()).collect::<Vec<_>>();
-    indices.sort_by_key(|&index| std::cmp::Reverse(entries[index].relative.components().count()));
-    for index in indices {
-        let entry = &entries[index];
-        let root_parent = root
-            .as_ref()
-            .map(|directory| snapshot_parent_if_present(directory, &entry.relative))
-            .transpose()?
-            .flatten();
-        let entry_name = entry.relative.file_name().ok_or(io::ErrorKind::InvalidData)?;
-        let in_root = match &root_parent {
-            Some(directory) => recorded_entry_is_present(directory, entry_name, entry)?,
-            None => false,
-        };
-        let quarantine_entry = index.to_string();
-        let in_quarantine = match &quarantine_directory {
-            Some(directory) => {
-                recorded_entry_is_present(directory, OsStr::new(&quarantine_entry), entry)?
-            }
-            None => false,
-        };
-        if in_root && in_quarantine {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        let removal_flags = if matches!(entry.kind, SnapshotKind::Directory) {
-            AtFlags::REMOVEDIR
-        } else {
-            AtFlags::empty()
-        };
-        if in_root {
-            let directory = root_parent.as_ref().ok_or(io::ErrorKind::InvalidData)?;
-            remove_lone_finder_metadata_in_recorded_directory(directory, entry_name, entry)?;
-            unlinkat(directory, entry_name, removal_flags).map_err(io::Error::from)?;
-        }
-        if let (true, Some(directory)) = (in_quarantine, &quarantine_directory) {
-            remove_lone_finder_metadata_in_recorded_directory(
-                directory,
-                OsStr::new(&quarantine_entry),
-                entry,
-            )?;
-            unlinkat(directory, quarantine_entry.as_str(), removal_flags)
-                .map_err(io::Error::from)?;
-        }
-    }
+    remove_recorded_entries(root.as_ref(), quarantine_directory.as_ref(), entries)?;
     if let Some(root) = &root {
         remove_lone_finder_metadata(root)?;
     }
@@ -2238,13 +2242,76 @@ fn snapshot_parent_if_present(root: &OwnedFd, relative: &Path) -> io::Result<Opt
                 Ok(directory) => directory,
                 Err(Errno::NOENT) => return Ok(None),
                 Err(Errno::NOTDIR | Errno::LOOP) => {
-                    return Err(io::ErrorKind::InvalidData.into());
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        shared_errors::Error::MergeCleanupEntryChanged {
+                            path: relative.to_path_buf(),
+                        },
+                    ));
                 }
                 Err(error) => return Err(error.into()),
             };
         }
     }
     Ok(Some(parent))
+}
+
+#[cfg(unix)]
+fn is_recorded_finder_file(entry: &SnapshotEntry) -> bool {
+    matches!(entry.kind, SnapshotKind::File)
+        && entry.relative.file_name() == Some(OsStr::new(FINDER_FILE))
+}
+
+#[cfg(unix)]
+fn remove_recorded_entries(
+    root: Option<&OwnedFd>,
+    quarantine_directory: Option<&OwnedFd>,
+    entries: &[SnapshotEntry],
+) -> io::Result<()> {
+    let mut indices = (0..entries.len()).collect::<Vec<_>>();
+    indices.sort_by_key(|&index| std::cmp::Reverse(entries[index].relative.components().count()));
+    for index in indices {
+        let entry = &entries[index];
+        let root_parent = root
+            .map(|directory| snapshot_parent_if_present(directory, &entry.relative))
+            .transpose()?
+            .flatten();
+        let entry_name = entry.relative.file_name().ok_or(io::ErrorKind::InvalidData)?;
+        let in_root = match &root_parent {
+            Some(directory) => recorded_entry_is_present(directory, entry_name, entry)?,
+            None => false,
+        };
+        let quarantine_entry = index.to_string();
+        let in_quarantine = match quarantine_directory {
+            Some(directory) => {
+                recorded_entry_is_present(directory, OsStr::new(&quarantine_entry), entry)?
+            }
+            None => false,
+        };
+        if in_root && in_quarantine && !is_recorded_finder_file(entry) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let removal_flags = if matches!(entry.kind, SnapshotKind::Directory) {
+            AtFlags::REMOVEDIR
+        } else {
+            AtFlags::empty()
+        };
+        if in_root {
+            let directory = root_parent.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+            remove_lone_finder_metadata_in_recorded_directory(directory, entry_name, entry)?;
+            unlinkat(directory, entry_name, removal_flags).map_err(io::Error::from)?;
+        }
+        if let (true, Some(directory)) = (in_quarantine, quarantine_directory) {
+            remove_lone_finder_metadata_in_recorded_directory(
+                directory,
+                OsStr::new(&quarantine_entry),
+                entry,
+            )?;
+            unlinkat(directory, quarantine_entry.as_str(), removal_flags)
+                .map_err(io::Error::from)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -2268,9 +2335,10 @@ fn recorded_entry_is_present(
         .map_err(|_| changed())?;
     let recorded = entry.metadata.ok_or(io::ErrorKind::InvalidData)?;
     let current = SnapshotMetadata::try_from(&metadata)?;
-    let identity_only = matches!(entry.kind, SnapshotKind::Directory)
-        || (matches!(entry.kind, SnapshotKind::File)
-            && entry.relative.file_name() == Some(OsStr::new(QUARANTINE_FINDER_FILE)));
+    if is_recorded_finder_file(entry) {
+        return Ok(true);
+    }
+    let identity_only = matches!(entry.kind, SnapshotKind::Directory);
     let matches = if identity_only {
         (current.device, current.inode) == (recorded.device, recorded.inode)
     } else {
@@ -2291,7 +2359,7 @@ fn remove_lone_finder_metadata(directory: &OwnedFd) -> io::Result<()> {
         if name.as_bytes() == CURRENT_DIRECTORY_ENTRY || name.as_bytes() == PARENT_DIRECTORY_ENTRY {
             continue;
         }
-        if name != OsStr::new(QUARANTINE_FINDER_FILE) {
+        if name != OsStr::new(FINDER_FILE) {
             return Ok(());
         }
         finder_present = true;
@@ -2299,7 +2367,7 @@ fn remove_lone_finder_metadata(directory: &OwnedFd) -> io::Result<()> {
     if !finder_present {
         return Ok(());
     }
-    let finder = OsStr::new(QUARANTINE_FINDER_FILE);
+    let finder = OsStr::new(FINDER_FILE);
     let metadata = match statat(directory, finder, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(metadata) => metadata,
         Err(Errno::NOENT) => return Ok(()),
@@ -2378,24 +2446,7 @@ pub(crate) fn remove_recorded_snapshot_directory(
     if stat_identity(&fstat(&root).map_err(io::Error::from)?)? != expected {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let mut indices = (0..entries.len()).collect::<Vec<_>>();
-    indices.sort_by_key(|&index| std::cmp::Reverse(entries[index].relative.components().count()));
-    for index in indices {
-        let entry = &entries[index];
-        let Some(directory) = snapshot_parent_if_present(&root, &entry.relative)? else {
-            continue;
-        };
-        let entry_name = entry.relative.file_name().ok_or(io::ErrorKind::InvalidData)?;
-        if recorded_entry_is_present(&directory, entry_name, entry)? {
-            remove_lone_finder_metadata_in_recorded_directory(&directory, entry_name, entry)?;
-            let flags = if matches!(entry.kind, SnapshotKind::Directory) {
-                AtFlags::REMOVEDIR
-            } else {
-                AtFlags::empty()
-            };
-            unlinkat(&directory, entry_name, flags).map_err(io::Error::from)?;
-        }
-    }
+    remove_recorded_entries(Some(&root), None, entries)?;
     remove_lone_finder_metadata(&root)?;
     if observed_bound_directory(&parent, name, expected)? != Some(true) {
         return Err(io::ErrorKind::InvalidData.into());

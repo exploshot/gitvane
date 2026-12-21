@@ -23,8 +23,9 @@ pub enum CheckEffect {
 }
 
 impl SelectionChecks {
-    pub fn reset(&mut self) {
+    pub fn defer(&mut self) {
         self.rechecks = 0;
+        self.deferred = true;
     }
 
     pub fn started(&self) -> u64 {

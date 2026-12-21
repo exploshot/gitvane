@@ -323,7 +323,11 @@ fn require_clean_worktree(repo: &Repository, commit_oid: &str) -> Result<(), Err
 
 fn has_uncommitted_changes(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
-    options.include_untracked(false).include_ignored(false).exclude_submodules(true);
+    options
+        .include_untracked(false)
+        .include_ignored(false)
+        .exclude_submodules(true)
+        .update_index(false);
     let statuses = repo.statuses(Some(&mut options)).map_err(|err| git_err(REVERT, err))?;
     Ok(statuses.iter().any(|entry| entry.status() != Status::CURRENT))
 }

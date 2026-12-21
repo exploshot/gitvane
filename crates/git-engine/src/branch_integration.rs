@@ -232,7 +232,7 @@ fn utf8_path(bytes: &[u8]) -> Result<String, Error> {
 
 fn dirty_status_paths(repo: &Repository) -> Result<std::collections::BTreeSet<String>, Error> {
     let mut options = StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true);
+    options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
     let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
     let mut paths = std::collections::BTreeSet::new();
     for entry in statuses.iter() {
@@ -313,7 +313,7 @@ pub(crate) fn blocking_dirty_paths(
 
 fn staged_paths(repo: &Repository) -> Result<(Vec<String>, usize), Error> {
     let mut options = StatusOptions::new();
-    options.include_untracked(false);
+    options.include_untracked(false).update_index(false);
     let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
     let mut paths = std::collections::BTreeSet::new();
     for entry in statuses.iter() {

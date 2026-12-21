@@ -823,7 +823,8 @@ fn require_clean_at_prefix(
         .include_untracked(true)
         .recurse_untracked_dirs(true)
         .include_ignored(false)
-        .exclude_submodules(true);
+        .exclude_submodules(true)
+        .update_index(false);
     let statuses = repo.statuses(Some(&mut options)).map_err(|err| git_err(operation, err))?;
     if !statuses.is_empty() {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::DirtyWorktree));

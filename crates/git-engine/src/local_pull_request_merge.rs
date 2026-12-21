@@ -681,7 +681,7 @@ fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<Target
         }
         let repository = open_repository(&worktree.path)?;
         let mut options = StatusOptions::new();
-        options.include_untracked(true).recurse_untracked_dirs(true);
+        options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
         let statuses = repository
             .statuses(Some(&mut options))
             .map_err(|error| git_err("inspect_local_merge_worktree", error))?;

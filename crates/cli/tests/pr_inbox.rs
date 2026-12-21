@@ -1,3 +1,4 @@
+use crate::common::{GITHUB_HOST, GITHUB_ORIGIN};
 use clap::Parser;
 use gitvane_cli::{
     Cli,
@@ -24,8 +25,6 @@ use tokio::sync::Notify;
 
 const ACCOUNT_ONE: &str = "one";
 const ACCOUNT_TWO: &str = "two";
-const PROVIDER_HOST: &str = "github.com";
-const PROVIDER_ORIGIN: &str = "https://github.com:443";
 const FILTER_NAME: &str = "Needles";
 const VIEW_NAME: &str = "Shared name";
 const PROVIDER_POLL_INTERVAL_SECONDS: u64 = 3_600;
@@ -117,11 +116,11 @@ async fn account_async(sql: &store::SqlStore, remote_account_id: &str) -> String
         id: id.clone(),
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
-        host: ProviderHost::parse(PROVIDER_HOST).expect("provider host"),
-        origin: PROVIDER_ORIGIN.to_owned(),
+        host: ProviderHost::parse(GITHUB_HOST).expect("provider host"),
+        origin: GITHUB_ORIGIN.to_owned(),
         remote_account_id: remote_account_id.to_owned(),
         credential_reference: CredentialReference::parse(&format!(
-            "keychain:{PROVIDER_HOST}/{remote_account_id}"
+            "keychain:{GITHUB_HOST}/{remote_account_id}"
         ))
         .expect("credential reference"),
         login: Some(remote_account_id.to_owned()),
@@ -451,23 +450,11 @@ fn repository_link_reports_two_account_ambiguity_in_json() {
         [(&first, ACCOUNT_ONE, "remote-one"), (&second, ACCOUNT_TWO, "remote-two")]
     {
         let registered = runtime
-            .block_on(
-                sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-                    provider_kind: StoredProviderKind::GitHub,
-                    deployment: StoredDeployment::Cloud,
-                    host: ProviderHost::parse(PROVIDER_HOST).expect("provider host"),
-                    origin: PROVIDER_ORIGIN.to_owned(),
-                    remote_account_id: remote_account.to_owned(),
-                    credential_reference: CredentialReference::parse(&format!(
-                        "keychain:{PROVIDER_HOST}/{remote_account}"
-                    ))
-                    .expect("credential reference"),
-                    login: Some(remote_account.to_owned()),
-                    remote_repository_id: remote_id.to_owned(),
-                    display_name: "owner/repo".to_owned(),
-                    full_path: "owner/repo".to_owned(),
-                }),
-            )
+            .block_on(sql.register_pull_request_cache(crate::common::github_cache_registration(
+                remote_account,
+                remote_id,
+                "owner/repo",
+            )))
             .expect("provider repository");
         assert_eq!(registered.account.id.as_str(), id);
     }
@@ -524,21 +511,14 @@ fn local_link_lookup_uses_stored_repository_outside_selected_checkout() {
     let sql = store::open_app_sql_store(&data_dir).expect("store");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let registered = runtime
-        .block_on(
-            sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-                provider_kind: StoredProviderKind::GitHub,
-                deployment: StoredDeployment::Cloud,
-                host: ProviderHost::parse(PROVIDER_HOST).expect("provider host"),
-                origin: PROVIDER_ORIGIN.to_owned(),
-                remote_account_id: ACCOUNT_ONE.to_owned(),
-                credential_reference: CredentialReference::parse("keychain:github.com/one")
-                    .expect("credential reference"),
-                login: Some(ACCOUNT_ONE.to_owned()),
-                remote_repository_id: "linked-repository".to_owned(),
-                display_name: "linked".to_owned(),
-                full_path: "owner/linked".to_owned(),
-            }),
-        )
+        .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
+            display_name: "linked".to_owned(),
+            ..crate::common::github_cache_registration(
+                ACCOUNT_ONE,
+                "linked-repository",
+                "owner/linked",
+            )
+        }))
         .expect("registered provider repository");
     let git_dir = linked.repo.path().to_str().expect("git directory");
     let provider_account_id = registered.account.id.as_str().to_owned();
@@ -549,7 +529,7 @@ fn local_link_lookup_uses_stored_repository_outside_selected_checkout() {
             registered.repository,
             shared_types::LinkedProviderRepository {
                 provider_account_id,
-                host: PROVIDER_HOST.to_owned(),
+                host: GITHUB_HOST.to_owned(),
                 full_path: "owner/linked".to_owned(),
             },
         ))
@@ -1165,4 +1145,98 @@ async fn stale_inbox_cursor_does_not_commit_or_persist_signal_validator() {
     .expect("poll with stale cursor");
     assert_eq!(accounts[0].source.as_ref().expect("source").committed.load(Ordering::SeqCst), 0);
     assert_eq!(sql.load_conditional_validators(scope_id).await.expect("validators").len(), 0);
+}
+
+fn searched(data_dir: &Path, arguments: &[&str]) -> Vec<(String, i64)> {
+    let mut command = vec!["pr", "search"];
+    command.extend_from_slice(arguments);
+    let (exit, reply) = json_command(data_dir, &command);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["command"], "pr.search");
+    assert_eq!(reply["result"]["truncated"], false);
+    let mut rows: Vec<(String, i64)> = reply["result"]["rows"]
+        .as_array()
+        .expect("search rows")
+        .iter()
+        .map(|row| {
+            (
+                row["repositoryFullPath"].as_str().expect("repository path").to_owned(),
+                row["pullRequest"]["number"].as_i64().expect("number"),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn pr_search_spans_accounts_and_honors_account_and_query() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let data_dir = directory.path().join("app");
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let seeded = [
+        (
+            ACCOUNT_ONE,
+            "101",
+            "acme/alpha",
+            vec![(1, store::PullRequestState::Open), (2, store::PullRequestState::Merged)],
+        ),
+        (ACCOUNT_TWO, "102", "acme/beta", vec![(3, store::PullRequestState::Open)]),
+    ];
+    let accounts: Vec<String> = seeded
+        .into_iter()
+        .map(|(account, remote_id, full_path, pull_requests)| {
+            runtime.block_on(async {
+                let registered = sql
+                    .register_pull_request_cache(crate::common::github_cache_registration(
+                        account, remote_id, full_path,
+                    ))
+                    .await
+                    .expect("provider repository");
+                let observations = pull_requests
+                    .into_iter()
+                    .map(|(number, state)| {
+                        crate::common::pull_request_observation(
+                            number,
+                            state,
+                            'a',
+                            Default::default(),
+                        )
+                    })
+                    .collect();
+                crate::common::ingest_pull_requests(&sql, &registered, observations, 10).await;
+                registered.account.id.as_str().to_owned()
+            })
+        })
+        .collect();
+    close_gui_owner(&sql, &data_dir);
+    drop(sql);
+
+    let open = serde_json::to_string(&PrQuery::State(PrQueryState::Open)).expect("open query");
+    let merged =
+        serde_json::to_string(&PrQuery::State(PrQueryState::Merged)).expect("merged query");
+    let alpha_open = ("acme/alpha".to_owned(), 1);
+    let alpha_merged = ("acme/alpha".to_owned(), 2);
+    let beta_open = ("acme/beta".to_owned(), 3);
+
+    assert_eq!(searched(&data_dir, &["--query", &open]), [alpha_open.clone(), beta_open.clone()]);
+    assert_eq!(
+        searched(&data_dir, &["--provider-account-id", &accounts[0], "--query", &open]),
+        [alpha_open]
+    );
+    assert_eq!(
+        searched(&data_dir, &["--provider-account-id", &accounts[1], "--query", &open]),
+        [beta_open]
+    );
+    assert_eq!(searched(&data_dir, &["--query", &merged]), [alpha_merged]);
+
+    let unknown = RecordId::generate().expect("unknown account id");
+    let (exit, refused) = json_command(
+        &data_dir,
+        &["pr", "search", "--provider-account-id", unknown.as_str(), "--query", &open],
+    );
+    assert_ne!(exit, 0, "{refused}");
+    assert_eq!(refused["status"], "failure", "{refused}");
+    assert_eq!(refused["code"], "validation", "{refused}");
 }

@@ -636,17 +636,10 @@ fn register_provider_fixture(sql: &store::SqlStore, fixture: &ProviderFixture) -
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let registered = runtime
         .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse("github.com").expect("host"),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "1".to_owned(),
             credential_reference:
                 store::CredentialReference::parse(&reference).expect("credential reference"),
             login: Some("tester".to_owned()),
-            remote_repository_id: "42".to_owned(),
-            display_name: "owner/repo".to_owned(),
-            full_path: "owner/repo".to_owned(),
+            ..crate::common::github_cache_registration("1", "42", "owner/repo")
         }))
         .expect("cached provider repository");
     assert_eq!(registered.repository.remote_repository_id, "42");
@@ -718,17 +711,10 @@ fn register_oauth_profile(sql: &store::SqlStore) {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     runtime
         .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse("github.com").expect("host"),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "1".to_owned(),
             credential_reference:
                 store::CredentialReference::parse(&reference).expect("credential reference"),
             login: Some("tester".to_owned()),
-            remote_repository_id: "42".to_owned(),
-            display_name: "owner/repo".to_owned(),
-            full_path: "owner/repo".to_owned(),
+            ..crate::common::github_cache_registration("1", "42", "owner/repo")
         }))
         .expect("cached OAuth repository");
 }
@@ -748,17 +734,10 @@ fn pr_list_forwards_all_four_state_filters_to_cached_listing() {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let registered = runtime
         .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse("github.com").expect("host"),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "1".to_owned(),
             credential_reference:
                 store::CredentialReference::parse(&reference).expect("credential reference"),
             login: Some("tester".to_owned()),
-            remote_repository_id: "42".to_owned(),
-            display_name: "owner/repo".to_owned(),
-            full_path: "owner/repo".to_owned(),
+            ..crate::common::github_cache_registration("1", "42", "owner/repo")
         }))
         .expect("cache registration");
     let scope = PullRequestSyncScope {

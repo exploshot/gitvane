@@ -54,17 +54,10 @@ fn pr_cache_evict_respects_pinned() {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let registered = runtime
         .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-            provider_kind: store::StoredProviderKind::GitHub,
-            deployment: store::StoredDeployment::Cloud,
-            host: store::ProviderHost::parse("github.com").expect("host"),
-            origin: "https://github.com:443".to_owned(),
-            remote_account_id: "1".to_owned(),
             credential_reference:
                 store::CredentialReference::parse(&reference).expect("credential reference"),
             login: Some("tester".to_owned()),
-            remote_repository_id: "42".to_owned(),
-            display_name: "owner/repo".to_owned(),
-            full_path: "owner/repo".to_owned(),
+            ..crate::common::github_cache_registration("1", "42", "owner/repo")
         }))
         .expect("cache registration");
     let repository = registered.repository.id.as_str().to_owned();

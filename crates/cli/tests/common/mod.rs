@@ -357,3 +357,77 @@ pub fn close_broken_and_wait(held: Held) -> Value {
     assert!(!status.success(), "{status:?}");
     failed
 }
+
+pub const GITHUB_HOST: &str = "github.com";
+pub const GITHUB_ORIGIN: &str = "https://github.com:443";
+
+pub fn github_cache_registration(
+    remote_account_id: &str,
+    remote_repository_id: &str,
+    full_path: &str,
+) -> store::PullRequestCacheRegistration {
+    store::PullRequestCacheRegistration {
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse(GITHUB_HOST).expect("provider host"),
+        origin: GITHUB_ORIGIN.to_owned(),
+        remote_account_id: remote_account_id.to_owned(),
+        credential_reference: store::CredentialReference::parse(&format!(
+            "keychain:{GITHUB_HOST}/{remote_account_id}"
+        ))
+        .expect("credential reference"),
+        login: Some(remote_account_id.to_owned()),
+        remote_repository_id: remote_repository_id.to_owned(),
+        display_name: full_path.to_owned(),
+        full_path: full_path.to_owned(),
+    }
+}
+
+pub fn pull_request_observation(
+    number: i32,
+    state: store::PullRequestState,
+    head: char,
+    facts: store::PullRequestFacts,
+) -> store::PullRequestObservation {
+    store::PullRequestObservation {
+        remote_pull_request_id: number.to_string(),
+        number,
+        title: format!("Pull request {number}"),
+        state,
+        head_oid: store::CommitOid::parse(&String::from(head).repeat(40)).expect("head oid"),
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        reviewers: None,
+        facts,
+        display: Default::default(),
+    }
+}
+
+pub async fn ingest_pull_requests(
+    sql: &store::SqlStore,
+    registered: &store::RegisteredPullRequestCache,
+    items: Vec<store::PullRequestObservation>,
+    started_at: i64,
+) {
+    let scope = store::PullRequestSyncScope {
+        provider_account_id: registered.account.id.clone(),
+        provider_repository_id: registered.repository.id.clone(),
+    };
+    let refresh = sql
+        .begin_pull_request_refresh(scope.clone(), started_at)
+        .await
+        .expect("pull request refresh");
+    sql.ingest_pull_request_page(store::PullRequestPage {
+        scope,
+        generation: refresh.generation,
+        expected_revision: refresh.revision,
+        items,
+        next_cursor: None,
+        observed_at: started_at + 1,
+    })
+    .await
+    .expect("pull request page");
+}

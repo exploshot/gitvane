@@ -202,7 +202,9 @@ pub use branch_review::{
     BranchReviewWrite,
 };
 pub use change_request_links::link_references;
-pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step};
+pub use check_log::{
+    CheckDetail, CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step,
+};
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
 };

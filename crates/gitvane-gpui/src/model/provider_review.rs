@@ -294,6 +294,12 @@ pub struct ReviewCheck {
     pub failure_excerpt: Option<SharedString>,
 }
 
+impl ReviewCheck {
+    pub fn log_job(&self) -> Option<&str> {
+        self.job_id.as_deref().filter(|_| self.state != ReviewCheckState::Skipped)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckRun {
     pub label: Option<String>,

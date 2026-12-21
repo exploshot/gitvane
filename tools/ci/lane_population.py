@@ -289,7 +289,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_integrations': 'd7e35922b4edd0bcce70f88a56cdd859eae2d6499ea99e2326c661b49c71080d',
     'gitvane-core/repository_pull_requests': '07a69c03f4c36cadcd9d46f111b72112964606abd8aceaee90ef617c16586c45',
     'gitvane-core/remote_consent': '0b8a640fce436a56122b3cafdf0b9a21fc9a095c5b0299f1a217c114744937cb',
-    'gitvane-core/review_analysis': '889a943ba063ee0a4d97518078c0113d468c80b362f7079f469c307cf0aafe83',
+    'gitvane-core/review_analysis': 'bc701a9bc15819ba90a6dcb12943b0c7e50e81c77a9cb9d7b7ae9deb411926e7',
     'gitvane-core/dependency_diff_summary': 'efdbe85aaccc6dbf60df83ad1cb4fb959f2ee07089531f1957d56c8f2ffbbb79',
     'gitvane-core/issue_intake': 'b49ff62a06cd972df72fa78ae851db651380c9385dc3dfe93110df05d1d609da',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',

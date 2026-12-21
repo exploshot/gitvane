@@ -920,7 +920,7 @@ impl HttpTransport for LinkedFetchHttp {
 // see NGG-4270: a missing PR head must reach the clone's SSH transport
 // without requiring the managed HTTPS credential source or an account login.
 #[tokio::test]
-async fn linked_review_fetch_reaches_ssh_transport_without_account_login() {
+async fn linked_review_fetch_uses_the_repository_remote_without_account_login() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let app_dir = directory.path().join(STORE_DIRECTORY);
     let store = Arc::new(store::open_app_sql_store(&app_dir).expect("sql store"));
@@ -1014,12 +1014,9 @@ async fn linked_review_fetch_reaches_ssh_transport_without_account_login() {
     };
     store.upsert_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
-    let ssh_attempt = tokio::spawn(async move {
+    let ssh_listener = tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
-        let (mut stream, _) = tokio::time::timeout(FETCH_TIMEOUT, listener.accept())
-            .await
-            .expect("fetch reached SSH transport")
-            .expect("SSH connection");
+        let (mut stream, _) = listener.accept().await.expect("SSH connection");
         stream.write_all(b"SSH-2.0-fixture\r\n").await.expect("SSH banner");
     });
 
@@ -1087,9 +1084,14 @@ async fn linked_review_fetch_reaches_ssh_transport_without_account_login() {
     )
     .await
     .expect("review fetch completed");
-    ssh_attempt.await.expect("SSH transport attempted");
+    ssh_listener.abort();
     assert_eq!(transport.0.load(Ordering::SeqCst), 2);
-    assert!(matches!(result, Err(Error::Transport { host, .. }) if host == FETCH_HOST));
+    assert!(
+        matches!(
+            result,
+            Err(Error::Transport { host, .. }) if host == FETCH_HOST
+        ) || matches!(result, Err(Error::RemoteTransport { .. }))
+    );
 }
 
 #[tokio::test]

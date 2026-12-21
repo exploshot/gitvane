@@ -194,6 +194,8 @@ mod splitter_paint;
 mod stack_agent_gating;
 #[path = "../stack_panel.rs"]
 mod stack_panel;
+#[path = "../stack_pull_request_hovercard.rs"]
+mod stack_pull_request_hovercard;
 #[path = "../stash_preview.rs"]
 mod stash_preview;
 #[path = "../status_footer.rs"]
@@ -228,3 +230,6 @@ mod worktree_health_mounted;
 mod worktree_inspection;
 #[path = "../worktree_wip_graph.rs"]
 mod worktree_wip_graph;
+
+#[path = "../markdown_link.rs"]
+mod markdown_link;

@@ -3,7 +3,9 @@ use gpui_base::{TextView, TextViewStyle};
 
 use crate::theme;
 
-const OPENABLE_LINK_SCHEMES: [&str; 2] = ["https://", "http://"];
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(no_json)]
+pub struct OpenMarkdownLink(pub String);
 
 fn colour(value: u32) -> Hsla {
     rgb(value).into()
@@ -27,10 +29,8 @@ fn markdown_style() -> TextViewStyle {
 
 pub fn markdown_text(id: impl Into<ElementId>, source: impl Into<SharedString>) -> TextView {
     TextView::markdown(id, source).style(markdown_style()).on_link_click(
-        |url, _event, _window, cx| {
-            if OPENABLE_LINK_SCHEMES.iter().any(|scheme| url.starts_with(scheme)) {
-                cx.open_url(url);
-            }
+        |url, _event, window, cx| {
+            window.dispatch_action(Box::new(OpenMarkdownLink(url.to_string())), cx);
         },
     )
 }

@@ -218,9 +218,7 @@ impl RepositoryView {
     }
 
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
-        if !crate::runtime::is_remote_path(&self.path) {
-            self.resolve_picture_origin(cx);
-        }
+        self.resolve_picture_origin(cx);
         self.load_repository_pull_requests(self.subview == RepositorySubview::PullRequests, cx);
         if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
             self.load_integrations(cx);
@@ -236,6 +234,7 @@ impl RepositoryView {
         self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(linked) => {
+                    let markdown_provider = linked.clone();
                     let origin = linked
                         .map(|(repository, kind)| {
                             AvatarOrigin::for_connection(kind, &repository.web_url)
@@ -243,6 +242,7 @@ impl RepositoryView {
                         .filter(AvatarOrigin::is_github);
                     let github = origin.is_some();
                     if view.graph.set_picture_origin(generation, origin) {
+                        view.markdown_provider = markdown_provider;
                         cx.notify();
                         if github {
                             view.resolve_account_emails(generation, cx);
@@ -251,6 +251,7 @@ impl RepositoryView {
                 }
                 Err(error) => {
                     if view.graph.set_picture_origin(generation, None) {
+                        view.markdown_provider = None;
                         view.report_operation_error(copy::PROVIDER_LINK_FAILURE, &error, cx);
                     }
                 }

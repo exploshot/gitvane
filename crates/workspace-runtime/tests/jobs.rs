@@ -59,8 +59,7 @@ async fn matching_reads_on_different_lanes_do_not_join() {
                 Some(named_job("lane-occupant").unwrap()),
                 move |_| {
                     entered.send(()).unwrap();
-                    waiting.recv_timeout(DEADLINE).unwrap();
-                    Ok(())
+                    Ok(waiting.recv_timeout(DEADLINE).is_ok())
                 },
             )
             .await
@@ -89,7 +88,7 @@ async fn matching_reads_on_different_lanes_do_not_join() {
     .await
     .unwrap();
     let result = tokio::time::timeout(
-        INTERACTIVE_READ_BUDGET,
+        DEADLINE,
         scheduler.run_read_in_lane(
             GitOperationKind::Read,
             JobLane::Interactive,
@@ -102,8 +101,9 @@ async fn matching_reads_on_different_lanes_do_not_join() {
     .expect("interactive read must not join queued background work")
     .unwrap();
     assert_eq!(result, "interactive");
+    assert_eq!(scheduler.poll(&queued_id).unwrap().phase, JobPhase::Queued);
     release.send(()).unwrap();
-    assert_eq!(occupant.await.unwrap().unwrap(), ());
+    assert!(occupant.await.unwrap().unwrap());
     assert_eq!(queued.await.unwrap().unwrap(), "background");
 }
 

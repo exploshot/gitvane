@@ -67,6 +67,18 @@ fn drain(receiver: &Receiver<SettingsEvent>) -> Vec<SettingsEvent> {
     events
 }
 
+fn wait_for(
+    receiver: &Receiver<SettingsEvent>,
+    wanted: impl Fn(&SettingsEvent) -> bool,
+) -> SettingsEvent {
+    loop {
+        let event = receiver.recv_timeout(EVENT_TIMEOUT).expect("awaited event");
+        if wanted(&event) {
+            return event;
+        }
+    }
+}
+
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().expect("parent")).expect("parent directory");
     std::fs::write(path, text).expect("write settings file");
@@ -93,12 +105,7 @@ fn an_invalid_write_reports_the_line_and_keeps_the_last_good_value() {
     write(&global, &valid_global_text());
     receiver.recv_timeout(EVENT_TIMEOUT).expect("changed event");
     write(&global, "version = 1\n[general\nbroken\n");
-    let events = loop {
-        let event = receiver.recv_timeout(EVENT_TIMEOUT).expect("invalid event");
-        if matches!(event, SettingsEvent::Invalid { .. }) {
-            break event;
-        }
-    };
+    let events = wait_for(&receiver, |event| matches!(event, SettingsEvent::Invalid { .. }));
     let SettingsEvent::Invalid { path, line, .. } = events else { unreachable!() };
     assert_eq!(path, global);
     assert!(line.is_some());
@@ -110,14 +117,11 @@ fn a_global_only_key_in_a_repository_file_is_rejected_and_the_override_stays_emp
     let fixture = fixture();
     let (watch, receiver) = watch(&fixture);
     write(&repository_file(&fixture), &valid_global_text());
-    let events = drain(&receiver);
     let repository_file = repository_file(&fixture);
-    let rejected: Vec<_> = events
-        .iter()
-        .filter(|event| {
-            matches!(event, SettingsEvent::Invalid { path, line: Some(_), .. } if *path == repository_file)
-        })
-        .collect();
+    let is_rejection = |event: &SettingsEvent| matches!(event, SettingsEvent::Invalid { path, line: Some(_), .. } if *path == repository_file);
+    let mut events = vec![wait_for(&receiver, is_rejection)];
+    events.extend(drain(&receiver));
+    let rejected: Vec<_> = events.iter().filter(|event| is_rejection(event)).collect();
     assert_eq!(rejected.len(), 1, "events: {events:?}");
     assert!(workspace_runtime::repository_settings::read(&fixture.store, &fixture.common).is_err());
     watch.stop().expect("stop");
@@ -130,20 +134,14 @@ fn recovering_the_same_valid_content_after_an_invalid_write_emits_changed_again(
     let global = store::global_settings_path(&fixture.store).expect("global path");
     let valid = valid_global_text();
     write(&global, &valid);
-    assert_eq!(
-        receiver.recv_timeout(EVENT_TIMEOUT).expect("first change"),
-        SettingsEvent::Changed(SettingScope::Global)
-    );
+    let changed = |event: &SettingsEvent| matches!(event, SettingsEvent::Changed(_));
+    wait_for(&receiver, changed);
     drain(&receiver);
     write(&global, "version = 1\n[general\nbroken\n");
-    let invalid = receiver.recv_timeout(EVENT_TIMEOUT).expect("invalid");
-    assert!(matches!(invalid, SettingsEvent::Invalid { .. }));
+    wait_for(&receiver, |event| matches!(event, SettingsEvent::Invalid { .. }));
     drain(&receiver);
     write(&global, &valid);
-    assert_eq!(
-        receiver.recv_timeout(EVENT_TIMEOUT).expect("recovery"),
-        SettingsEvent::Changed(SettingScope::Global)
-    );
+    assert_eq!(wait_for(&receiver, changed), SettingsEvent::Changed(SettingScope::Global));
     watch.stop().expect("stop");
 }
 

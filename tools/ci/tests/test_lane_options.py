@@ -238,6 +238,7 @@ class ZeroTestRefusalTests(unittest.TestCase):
         with mock.patch.object(package_test.subprocess, 'Popen', side_effect=children), \
                 mock.patch.object(package_test, 'host_runner', return_value=[]), \
                 mock.patch.object(package_test, 'recorded_binaries', return_value=binaries), \
+                mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', {}), \
                 mock.patch.object(package_test, 'gated_by_inner_cfg', return_value=False):
             return package_test.run('store', ['cache_roles'])
 

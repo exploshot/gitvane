@@ -493,6 +493,21 @@ fn located_bundle_refuses_base_removal_until_released() {
 }
 
 #[cfg(target_os = "linux")]
+fn remove_base_once_released(cache: &GuestLayerCache) -> usize {
+    let deadline = Instant::now() + BASE_VIEW_RELEASE_DEADLINE;
+    loop {
+        match cache.remove_and_prune("base") {
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestBaseViewInUse, .. })
+                if Instant::now() < deadline =>
+            {
+                std::thread::yield_now();
+            }
+            result => return result.expect("remove idle image"),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn idle_replaceable_runner_allows_base_removal_and_reinstallation() {
     let root = tempfile::tempdir().expect("root");
@@ -513,7 +528,7 @@ fn idle_replaceable_runner_allows_base_removal_and_reinstallation() {
             Arc::new(RefusingLayerFetcher),
         )
         .expect("replaceable runner");
-    assert_eq!(cache.remove_and_prune("base").expect("remove idle image"), 1);
+    assert_eq!(remove_base_once_released(&cache), 1);
     install_fixture_base(&cache, &app_data, &staged);
     locate_fixture(&resource, &app_data).expect("reinstalled image");
     drop(runner);

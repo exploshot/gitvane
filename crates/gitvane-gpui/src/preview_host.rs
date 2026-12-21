@@ -71,7 +71,9 @@ impl PreviewHost {
             )
             .with_repository_scope(dashboard.repository_scope())
             .with_scheduler(dashboard.scheduler())
-            .with_guest_layer_fetcher(Arc::new(providers::guest_layers::GuestLayerFetcher::new()?)),
+            .with_guest_layer_fetcher(Arc::new(gitvane_core::guest_layers::fetcher(
+                Arc::clone(&self.store),
+            )?)),
         );
         *slot = Some(Arc::clone(&service));
         Ok(Some(service))
@@ -83,7 +85,8 @@ impl PreviewHost {
 }
 
 pub async fn fetch_guest_layer(directory: &Path, name: &str) -> Result<()> {
-    let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
+    let fetcher =
+        gitvane_core::guest_layers::fetcher(Arc::new(store::open_peer_sql_store(directory)?))?;
     guest_layers::fetch(directory, name, &fetcher).await.map(|_| ())
 }
 

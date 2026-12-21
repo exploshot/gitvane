@@ -312,12 +312,8 @@ fn runner_for_bundle(
             &settings.sandboxing,
         )
     });
-    let runner = bundle.replaceable_runner(
-        store,
-        gateway,
-        scheduler,
-        Arc::new(providers::guest_layers::GuestLayerFetcher::new()?),
-    )?;
+    let fetcher = Arc::new(crate::guest_layers::fetcher(Arc::clone(&store))?);
+    let runner = bundle.replaceable_runner(store, gateway, scheduler, fetcher)?;
     Ok(Arc::new(runner.with_selected_cli_profile(profile_loader).with_limits_loader(limits_loader)))
 }
 

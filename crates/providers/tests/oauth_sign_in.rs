@@ -373,7 +373,7 @@ fn device_authorization(expires_in: u64, interval: u64) -> Value {
 }
 
 fn github_grant() -> Value {
-    json!({ "access_token": ACCESS_TOKEN, "scope": "repo,read:user,read:org" })
+    json!({ "access_token": ACCESS_TOKEN, "scope": "repo,read:user,read:org,read:packages" })
 }
 
 fn gitlab_grant() -> Value {
@@ -502,14 +502,19 @@ async fn device_flow_connects_and_never_exposes_the_device_code() {
     assert_eq!(completions[0].access, ACCESS_TOKEN);
     assert_eq!(
         completions[0].scopes,
-        vec!["repo".to_owned(), "read:user".to_owned(), "read:org".to_owned()]
+        vec![
+            "repo".to_owned(),
+            "read:user".to_owned(),
+            "read:org".to_owned(),
+            "read:packages".to_owned()
+        ]
     );
 
     let requests = harness.transport.requests();
     assert_eq!(requests.len(), 3);
     assert_eq!(harness.transport.remaining(), 0);
     assert!(requests.iter().all(|(_, body)| !body.contains("client_secret")));
-    assert!(requests[0].1.contains("scope=repo+read%3Auser+read%3Aorg"));
+    assert!(requests[0].1.contains("scope=repo+read%3Auser+read%3Aorg+read%3Apackages"));
     assert_eq!(harness.opener.urls(), vec![VERIFICATION_URL.to_owned()]);
     assert_eq!(harness.sleeper.intervals(), vec![5, 5]);
 }
@@ -538,7 +543,7 @@ async fn rate_limited_device_polling_backs_off_and_reuses_the_attempt() {
         vec![
             device_authorization(900, 5),
             Value::Null,
-            json!({ "access_token": REFRESH_TOKEN, "scope": "repo,read:user,read:org" }),
+            json!({ "access_token": REFRESH_TOKEN, "scope": "repo,read:user,read:org,read:packages" }),
             github_grant(),
         ],
         vec![

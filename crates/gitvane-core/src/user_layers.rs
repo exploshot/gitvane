@@ -33,7 +33,7 @@ pub async fn build_with_progress(
         BUILD_FETCHING_UNITS,
     )?;
     let store = Arc::new(store::open_peer_sql_store(data_dir)?);
-    let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
+    let fetcher = crate::guest_layers::fetcher(Arc::clone(&store))?;
     workspace_runtime::guest_layers::fetch(
         data_dir,
         workspace_runtime::user_layers::NIX_BUILDER_LAYER_NAME,

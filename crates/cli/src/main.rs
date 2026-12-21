@@ -12,8 +12,15 @@ const JSON_FLAG: &str = "--json";
 const WARNING_PREFIX: &str = "warning: ";
 const ERROR_PREFIX: &str = "Error: ";
 
+fn main() -> ExitCode {
+    if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+        return report_internal(&error);
+    }
+    run_with_runtime()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn run_with_runtime() -> ExitCode {
     match execute().await {
         Ok(code) => code,
         Err(Error::CliOutputClosed) => ExitCode::from(CLOSED_OUTPUT_EXIT_CODE),

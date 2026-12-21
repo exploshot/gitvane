@@ -1,7 +1,7 @@
 use gpui::Context;
 
 use super::RepositoryView;
-use crate::model::{MarkdownTarget, RepositorySubview, markdown_target};
+use crate::model::{CardTarget, MarkdownTarget, RepositorySubview, markdown_target};
 use crate::molecules::IssueClick;
 
 impl RepositoryView {
@@ -11,7 +11,7 @@ impl RepositoryView {
         {
             return Some(target);
         }
-        self.issues.markdown_link_target(url)
+        self.settings.markdown_link_target(url)
     }
 
     pub fn open_markdown_target(&mut self, target: MarkdownTarget, cx: &mut Context<Self>) {
@@ -19,6 +19,12 @@ impl RepositoryView {
             MarkdownTarget::Reference(key) => {
                 self.open_issue(&key, IssueClick::Navigate, Default::default(), cx)
             }
+            MarkdownTarget::PullRequest(number) => self.open_issue(
+                "",
+                IssueClick::OpenCard(CardTarget::PullRequest(number)),
+                Default::default(),
+                cx,
+            ),
             MarkdownTarget::Commit(oid) => {
                 self.show_subview(RepositorySubview::History, cx);
                 self.reveal_commit(&oid, cx);

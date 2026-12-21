@@ -68,6 +68,7 @@ impl RepositoryView {
     }
 
     pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
+        self.load_tracker_connections(&backend, cx);
         self.integrations.backend = Some(backend);
         if !self.open_deferred {
             self.load_attached_tracker_bindings(false, cx);
@@ -78,6 +79,17 @@ impl RepositoryView {
         if let Some(backend) = self.integrations.backend.clone() {
             self.load_tracker_bindings(&backend, refresh, cx);
         }
+    }
+
+    fn load_tracker_connections(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
+        let listing = backend.trackers();
+        self.spawn_settings_read(
+            copy::JOB_LOADING_TRACKERS,
+            copy::TRACKERS_LOAD_FAILED,
+            listing,
+            stored(RepositorySettingsModel::set_trackers),
+            cx,
+        );
     }
 
     fn load_tracker_bindings(
@@ -130,14 +142,7 @@ impl RepositoryView {
         let Some(backend) = self.integrations_backend(copy::TRACKERS_LOAD_FAILED, cx) else {
             return;
         };
-        let listing = backend.trackers();
-        self.spawn_settings_read(
-            copy::JOB_LOADING_TRACKERS,
-            copy::TRACKERS_LOAD_FAILED,
-            listing,
-            stored(RepositorySettingsModel::set_trackers),
-            cx,
-        );
+        self.load_tracker_connections(&backend, cx);
         self.load_tracker_bindings(&backend, false, cx);
     }
 

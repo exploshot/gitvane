@@ -16,6 +16,7 @@ const MAX_COMMIT_OID: usize = 64;
 pub enum MarkdownTarget {
     Reference(String),
     Commit(String),
+    PullRequest(u64),
 }
 
 pub fn markdown_target(
@@ -46,8 +47,11 @@ pub fn markdown_target(
             if number == 0 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
             }
-            let mark = if entity == MERGE_REQUEST_PATH { '!' } else { '#' };
-            Some(MarkdownTarget::Reference(format!("{}{mark}{number}", repository.full_path)))
+            if entity == ISSUE_PATH {
+                Some(MarkdownTarget::Reference(format!("{}#{number}", repository.full_path)))
+            } else {
+                Some(MarkdownTarget::PullRequest(number))
+            }
         }
         _ => None,
     }
@@ -63,12 +67,23 @@ pub fn tracker_markdown_target(
     let path = url.split(['?', '#']).next()?;
     let tail = path.strip_prefix(connection.base_url.trim_end_matches('/'))?;
     let key = match connection.source {
-        shared_types::TrackerSource::YouTrack => tail.strip_prefix(YOUTRACK_ISSUE_PATH)?,
+        shared_types::TrackerSource::YouTrack => {
+            let tail = tail.strip_prefix(YOUTRACK_ISSUE_PATH)?;
+            match tail.split_once('/') {
+                Some((key, slug))
+                    if !slug.is_empty() && !slug.contains('/') && slug != "." && slug != ".." =>
+                {
+                    key
+                }
+                Some(_) => return None,
+                None => tail,
+            }
+        }
         shared_types::TrackerSource::Jira => tail.strip_prefix(JIRA_ISSUE_PATH)?,
     };
     let reference =
         gitvane_core::issue_references::parse_issue_references(key).into_iter().next()?;
     (reference.kind == gitvane_core::issue_references::IssueReferenceKind::Tracker
-        && reference.issue_id == key)
-        .then(|| MarkdownTarget::Reference(reference.issue_id))
+        && reference.issue_id.eq_ignore_ascii_case(key))
+    .then(|| MarkdownTarget::Reference(reference.issue_id))
 }

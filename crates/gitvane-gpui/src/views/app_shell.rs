@@ -2617,11 +2617,15 @@ impl AppShell {
     }
 
     pub fn open_markdown_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        let resolved = self.tabs.tabs().iter().enumerate().find_map(|(index, tab)| {
-            let view = tab.view()?;
-            let target = view.read(cx).markdown_link_target(url)?;
-            Some((index, view.clone(), target))
-        });
+        let active = self.tabs.active_index();
+        let resolved = active
+            .into_iter()
+            .chain((0..self.tabs.len()).filter(|index| Some(*index) != active))
+            .find_map(|index| {
+                let view = self.tabs.get(index)?.view()?;
+                let target = view.read(cx).markdown_link_target(url)?;
+                Some((index, view.clone(), target))
+            });
         match resolved {
             Some((index, view, target)) => {
                 view.update(cx, |view, cx| view.open_markdown_target(target, cx));

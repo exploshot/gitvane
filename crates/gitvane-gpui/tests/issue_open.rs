@@ -9,6 +9,7 @@ use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteRe
 
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_gpui::jobs::BackgroundJobs;
+use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
     CardTarget, CardView, CommitDrafts, IssuesAction, ProviderReference, RepositorySubview,
@@ -29,14 +30,33 @@ fn with_repository(
     let database = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
     let session = Arc::new(
         DashboardSession::open(
-            database,
+            Arc::clone(&database),
             RecentRepositoryProfile::Development,
             Arc::new(UnsupportedRemoteReopener),
         )
         .expect("session"),
     );
+    let tracker = TrackerConnection {
+        connection_id: "yt".into(),
+        base_url: "https://tracker.example.com/".into(),
+        label: "Tracker".into(),
+        source: TrackerSource::YouTrack,
+    };
+    store::put_tracker_connection(&database, &tracker).expect("tracker");
+    let environment = gitvane_core::provider_environment::ProviderEnvironment::from_store(
+        Arc::clone(&database),
+        providers::transport::SpendCaller::ManualRefresh,
+    )
+    .expect("environment");
+    let managed = ManagedBackend::new(
+        runtime.handle().clone(),
+        database,
+        Arc::clone(environment.provider()),
+        root.path().to_path_buf(),
+    );
     let backend = RepositoryRuntime::new(runtime.handle().clone(), session);
     let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
@@ -50,6 +70,25 @@ fn with_repository(
             Rc::new(RefCell::new(CommitDrafts::default())),
             cx,
         );
+        view.attach_managed(managed, cx);
+        view
+    });
+    let url = "https://tracker.example.com/issue/ngg-4283/Open-issue";
+    let mut resolved = false;
+    for _ in 0..200 {
+        cx.run_until_parked();
+        resolved = repository.read_with(&cx, |view, _| {
+            assert_eq!(view.subview(), RepositorySubview::History);
+            assert_eq!(view.issues.visible().len(), 0);
+            view.markdown_link_target(url).is_some()
+        });
+        if resolved {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(resolved, "tracker registry must load before visiting Issues");
+    repository.update(&mut cx, |view, cx| {
         view.show_subview(RepositorySubview::Issues, cx);
         let generation = view.issues.begin_refresh();
         let issue: TrackerIssuePreview = serde_json::from_value(serde_json::json!({
@@ -62,12 +101,7 @@ fn with_repository(
             generation,
             IssueListing {
                 issues: vec![issue],
-                connections: vec![TrackerConnection {
-                    connection_id: "yt".into(),
-                    base_url: "https://tracker.example.com/".into(),
-                    label: "Tracker".into(),
-                    source: TrackerSource::YouTrack,
-                }],
+                connections: vec![tracker],
                 linked: true,
                 failures: Vec::new(),
                 stale: false,
@@ -76,7 +110,6 @@ fn with_repository(
             false
         ));
         assert_eq!(view.issues.visible().len(), 1);
-        view
     });
     repository.update(&mut cx, run);
     cx.opened_url()
@@ -165,12 +198,22 @@ fn unlisted_tracker_reference_opens_in_app_without_opening_a_url() {
 fn markdown_tracker_link_opens_the_issue_in_app_without_opening_a_browser() {
     let opened = with_repository(|view, cx| {
         let target = view
-            .markdown_link_target("https://tracker.example.com/issue/NGG-4283?tab=comments#reply")
+            .markdown_link_target(
+                "https://tracker.example.com/issue/ngg-4283/Open-issue?tab=comments#reply",
+            )
             .expect("connected tracker target");
         view.open_markdown_target(target, cx);
         assert_eq!(view.subview(), RepositorySubview::Issues);
         assert!(view.issues.detail_expanded());
-        assert_eq!(view.issues.selected().expect("selected issue").issue_id, ISSUE);
+        let selected = view.issues.selected().expect("selected issue");
+        assert_eq!(selected.issue_id, ISSUE);
+        assert_eq!(selected.summary, "Open issue");
+        view.issues.set_scope(gitvane_gpui::model::IssueFilter::Assigned);
+        assert_eq!(view.issues.visible().len(), 0);
+        assert_eq!(
+            view.markdown_link_target("https://tracker.example.com/issue/ngg-4283/Open-issue"),
+            Some(gitvane_gpui::model::MarkdownTarget::Reference(ISSUE.into()))
+        );
         assert_eq!(view.markdown_link_target("https://unconnected.example/issue/NGG-4283"), None);
     });
     assert_eq!(opened, None);

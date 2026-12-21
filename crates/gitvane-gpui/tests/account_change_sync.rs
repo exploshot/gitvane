@@ -452,3 +452,81 @@ fn signing_out_clears_the_repository_list_and_the_dashboard_panel() {
     wait_until(mounted.window, &mounted.view, |body| linked_titles(body).is_empty());
     wait_until_panel(mounted.window, &panel, |rows| rows.is_empty());
 }
+
+#[test]
+fn clicking_markdown_commit_and_pull_request_links_keeps_the_clicked_worktree_tab() {
+    use crate::{git_fixture, repository_mount, support};
+    use gitvane_gpui::element_ids::{DETAIL_BODY_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR};
+    use gitvane_gpui::model::MarkdownTarget;
+
+    for pull_request in [false, true] {
+        let tokio = Runtime::new().expect("tokio");
+        let (data, repository) = repository_with_github_remote();
+        let target = git_fixture::git(repository.path(), &["rev-parse", "HEAD"]);
+        let url = if pull_request {
+            format!("{WEB_ORIGIN}/octo/widgets/pull/{PULL_REQUEST_NUMBER}")
+        } else {
+            format!("{WEB_ORIGIN}/octo/widgets/commit/{target}")
+        };
+        let message = format!("Source\n\n[Open linked entity]({url})");
+        git(repository.path(), &["commit", "--allow-empty", "--quiet", "-m", &message]);
+        let source = git_fixture::git(repository.path(), &["rev-parse", "HEAD"]);
+        let linked = data.path().join("linked");
+        git(repository.path(), &["worktree", "add", "--detach", linked.to_str().expect("path")]);
+        let mut cx = TestAppContext::single();
+        let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
+        sign_in(&mut mounted);
+        wait_until(mounted.window, &mounted.view, |body| !linked_titles(body).is_empty());
+        repository_mount::wait_until(mounted.window, "first tab provider", |cx| {
+            mounted.view.read_with(&*cx, |view, _| view.markdown_link_target(&url).is_some())
+        });
+        mounted.dashboard.update(mounted.window, |dashboard, cx| dashboard.open_path(linked, cx));
+        repository_mount::wait_until(mounted.window, "second tab provider", |cx| {
+            mounted.shell.read_with(&*cx, |shell, cx| {
+                shell.repository_view().is_some_and(|view| {
+                    view != &mounted.view && view.read(cx).markdown_link_target(&url).is_some()
+                })
+            })
+        });
+        let clicked = mounted.shell.read_with(&*mounted.window, |shell, _| {
+            shell.repository_view().cloned().expect("clicked tab")
+        });
+        clicked.update(mounted.window, |view, cx| {
+            view.open_markdown_target(MarkdownTarget::Commit(source.clone()), cx)
+        });
+        repository_mount::wait_until(mounted.window, "source body", |cx| {
+            clicked.read_with(&*cx, |view, _| view.detail_sha() == Some(source.as_str()))
+                && support::bounds(cx, DETAIL_BODY_SELECTOR.into()).is_some()
+        });
+        let body = support::bounds(mounted.window, DETAIL_BODY_SELECTOR.into()).expect("body");
+        mounted.window.simulate_click(
+            body.origin + gpui::point(gpui::px(10.0), gpui::px(10.0)),
+            gpui::Modifiers::none(),
+        );
+        repository_mount::wait_until(mounted.window, "linked entity", |cx| {
+            clicked.read_with(&*cx, |view, _| {
+                if pull_request {
+                    view.subview() == RepositorySubview::PullRequests
+                } else {
+                    view.detail_sha() == Some(target.as_str())
+                }
+            })
+        });
+        mounted.shell.read_with(&*mounted.window, |shell, _| {
+            assert_eq!(shell.repository_view(), Some(&clicked));
+        });
+        mounted.view.read_with(&*mounted.window, |view, _| {
+            assert_eq!(view.subview(), RepositorySubview::History);
+            assert_ne!(view.detail_sha(), Some(target.as_str()));
+        });
+        if pull_request {
+            repository_mount::wait_until(mounted.window, "selected PR detail", |cx| {
+                matches!(clicked.read_with(&*cx, |view, _| view.pull_requests_body().cloned()),
+                    Some(RepositoryPullRequestsBody::Linked(ref linked))
+                        if linked.rows.len() == 1 && linked.rows[0].number == u64::from(PULL_REQUEST_NUMBER))
+                    && support::bounds(cx, REPO_PR_DETAIL_EMPTY_SELECTOR.into()).is_none()
+            });
+        }
+        assert_eq!(mounted.window.opened_url(), None);
+    }
+}

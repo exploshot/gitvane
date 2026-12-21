@@ -21,7 +21,7 @@ fn connected_provider_links_preserve_repository_and_entity_for_in_app_navigation
             &github,
             ProviderKind::GitHub
         ),
-        Some(MarkdownTarget::Reference("acme/widgets#572".into()))
+        Some(MarkdownTarget::PullRequest(572))
     );
     assert_eq!(
         markdown_target(
@@ -38,7 +38,7 @@ fn connected_provider_links_preserve_repository_and_entity_for_in_app_navigation
             &gitlab,
             ProviderKind::GitLab
         ),
-        Some(MarkdownTarget::Reference("acme/widgets!572".into()))
+        Some(MarkdownTarget::PullRequest(572))
     );
     assert_eq!(
         markdown_target(
@@ -106,4 +106,23 @@ fn tracker_links_require_the_connected_origin_and_a_complete_issue_key() {
         tracker_markdown_target("https://tracker.example/jira/browse/NGG-4288/extra", &connection),
         None
     );
+    let youtrack = TrackerConnection { source: TrackerSource::YouTrack, ..connection };
+    for suffix in ["NGG-4288", "ngg-4288", "NGG-4288/Markdown-links", "ngg-4288/Markdown-links"] {
+        assert_eq!(
+            tracker_markdown_target(
+                &format!("https://tracker.example/jira/issue/{suffix}"),
+                &youtrack
+            ),
+            Some(MarkdownTarget::Reference("NGG-4288".into()))
+        );
+    }
+    for suffix in ["NGG-4288/../other", "NGG-4288/.", "NGG-4288/title/extra"] {
+        assert_eq!(
+            tracker_markdown_target(
+                &format!("https://tracker.example/jira/issue/{suffix}"),
+                &youtrack
+            ),
+            None
+        );
+    }
 }

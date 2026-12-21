@@ -4,16 +4,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gitvane_core::dependency_local::{ReleaseFetch, ReleaseLookup, fetch_release_rows};
 use shared_errors::Error;
 use shared_types::{
-    DependencyInsightSettings, DependencyPolicyState, Ecosystem, ReleaseAvailability, ReleaseState,
-    ResolvedVersion,
+    DependencyInsightSettings, DependencyPolicyState, Ecosystem, PackageSource,
+    ReleaseAvailability, ReleaseState, ResolvedVersion,
 };
 
 #[tokio::test]
 async fn cached_registry_versions_reach_rows_without_a_network_lookup() {
-    let documents = BTreeMap::from([(
-        "package.json".to_owned(),
-        br#"{"dependencies":{"cached":"^1","uncached":"^1"}}"#.to_vec(),
-    )]);
+    let documents = BTreeMap::from([
+        (
+            "package.json".to_owned(),
+            br#"{"dependencies":{"cached":"^1","uncached":"^1"}}"#.to_vec(),
+        ),
+        (".npmrc".to_owned(), b"registry=https://registry.npmjs.org/\n".to_vec()),
+    ]);
     let mut rows = dependency_insights::revision::analyze(&documents, &[Ecosystem::Npm])
         .map(|(rows, _)| rows)
         .expect("dependency rows");
@@ -26,6 +29,7 @@ async fn cached_registry_versions_reach_rows_without_a_network_lookup() {
     }
     let population = rows.len();
     assert_eq!(population, 2);
+    assert!(rows.iter().all(|row| row.identity.source == PackageSource::Registry));
     let cached = rows.iter().find(|row| row.identity.name == "cached").expect("cached row");
     let cache = store::open_in_memory().expect("cache store");
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs();

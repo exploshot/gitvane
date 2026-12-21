@@ -38,6 +38,8 @@ fn click_card(url: Option<&str>, browser: bool) -> Option<String> {
             support::bounds(window, PR_HOVERCARD_BROWSER_ID.into()).is_some(),
             url.is_some()
         );
+        let before = repository.read_with(window, |view, _| view.subview());
+        assert_ne!(before, RepositorySubview::PullRequests);
         click_support::click(
             window,
             if browser { PR_HOVERCARD_BROWSER_ID } else { PR_HOVERCARD_OPEN_ID }.into(),
@@ -45,7 +47,7 @@ fn click_card(url: Option<&str>, browser: bool) -> Option<String> {
         repository.read_with(window, |view, _| {
             assert_eq!(
                 view.subview(),
-                if browser { RepositorySubview::Issues } else { RepositorySubview::PullRequests }
+                if browser { before } else { RepositorySubview::PullRequests }
             );
         });
         if browser && url != Some(URL) {

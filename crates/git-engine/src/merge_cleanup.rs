@@ -3616,13 +3616,6 @@ fn cleanup_branch_inner(
                 )?;
             }
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
-            check_cleanup_worktree(
-                &linked,
-                path,
-                environment,
-                allow_ignored,
-                SubmoduleStatus::Ignore,
-            )?;
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

@@ -683,6 +683,92 @@ fn cleanup_including_ignored_removes_unreadable_ignored_file_without_reading_con
     assert!(!std::path::Path::new(&linked.worktree.path).exists());
 }
 
+#[test]
+fn cleanup_does_not_rehash_tracked_files_after_linking_the_recovery_checkout() {
+    const ATTRIBUTES_FILE: &str = ".gitattributes";
+    const ATTRIBUTES_CONTENT: &str = "* filter=probe\n";
+    const FILTER_CLEAN_KEY: &str = "filter.probe.clean";
+    const FILTER_LOG_NAME: &str = "hygiene-cleanup-rehash-log";
+    const STAT_SETTLE: std::time::Duration = std::time::Duration::from_millis(1_200);
+
+    fn filter_runs(log: &std::path::Path) -> usize {
+        std::fs::read_to_string(log).map_or(0, |content| content.lines().count())
+    }
+
+    fn status_pass(worktree: &str) {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(worktree)
+            .args(["status", "--porcelain=v1", "--untracked-files=all"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+
+    let scratch = init_repo("hygiene-cleanup-rehash");
+    let log = scratch_repo_path(FILTER_LOG_NAME);
+    let root = root_commit(&scratch.repo);
+    let branch_tip = commit_with_files(
+        &scratch.repo,
+        root,
+        FEATURE_MESSAGE,
+        &[(FEATURE_FILE, FEATURE_CONTENT), (ATTRIBUTES_FILE, ATTRIBUTES_CONTENT)],
+    );
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    scratch
+        .repo
+        .config()
+        .unwrap()
+        .set_str(FILTER_CLEAN_KEY, &format!("cat; echo hit >> '{}'", log.display()))
+        .unwrap();
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let worktree = linked.worktree.path.as_str();
+    let tracked = std::path::Path::new(worktree).join(FEATURE_FILE);
+    std::thread::sleep(STAT_SETTLE);
+    let permissions = std::fs::metadata(&tracked).unwrap().permissions();
+    std::fs::set_permissions(&tracked, permissions).unwrap();
+    status_pass(worktree);
+    assert!(filter_runs(&log) > 0, "the clean filter never ran, the probe is not wired");
+    std::fs::remove_file(&log).unwrap();
+    status_pass(worktree);
+    assert_eq!(filter_runs(&log), 0, "the baseline status still rehashes tracked files");
+    let report = classify(&scratch);
+    assert!(!report.entries.is_empty());
+    let classified = entry(&report, LINKED_BRANCH);
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: LINKED_BRANCH.to_owned(),
+        tip_oid: branch_tip.to_string(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: Box::new(classified.verdict.clone()),
+        include_ignored: false,
+    };
+    let result = git_engine::cleanup_branch(
+        scratch.path(),
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(result.branch_deleted);
+    assert!(!std::path::Path::new(worktree).exists());
+    assert_eq!(filter_runs(&log), 0, "cleanup rehashed tracked files after linking");
+}
+
 fn assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(changed_path: &str) {
     let scratch = init_repo("hygiene-cleanup-nonignored-snapshot-churn");
     let root = root_commit(&scratch.repo);

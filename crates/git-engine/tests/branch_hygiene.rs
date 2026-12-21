@@ -695,15 +695,19 @@ fn cleanup_does_not_rehash_tracked_files_after_linking_the_recovery_checkout() {
         std::fs::read_to_string(log).map_or(0, |content| content.lines().count())
     }
 
-    fn status_pass(worktree: &str) {
+    fn status_output(checkout: &str) -> Vec<u8> {
         let output = std::process::Command::new("git")
             .arg("-C")
-            .arg(worktree)
+            .arg(checkout)
             .args(["status", "--porcelain=v1", "--untracked-files=all"])
             .output()
             .unwrap();
         assert!(output.status.success());
-        assert!(output.stdout.is_empty());
+        output.stdout
+    }
+
+    fn status_pass(worktree: &str) {
+        assert!(status_output(worktree).is_empty());
     }
 
     let scratch = init_repo("hygiene-cleanup-rehash");
@@ -743,9 +747,11 @@ fn cleanup_does_not_rehash_tracked_files_after_linking_the_recovery_checkout() {
     let permissions = std::fs::metadata(&tracked).unwrap().permissions();
     std::fs::set_permissions(&tracked, permissions).unwrap();
     status_pass(worktree);
+    status_output(scratch.path());
     assert!(filter_runs(&log) > 0, "the clean filter never ran, the probe is not wired");
     std::fs::remove_file(&log).unwrap();
     status_pass(worktree);
+    status_output(scratch.path());
     assert_eq!(filter_runs(&log), 0, "the baseline status still rehashes tracked files");
     let report = classify(&scratch);
     assert!(!report.entries.is_empty());

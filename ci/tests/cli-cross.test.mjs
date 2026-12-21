@@ -64,7 +64,7 @@ new Function('require', 'exports', compiled)((name) => {
 
 const build = async target => {
   queries.length = 0
-  const bundle = await new exports.Ci().cliBuildLinux(new Directory(context().select('directory')), target)
+  const bundle = await new exports.Ci('', 1).cliBuildLinux(new Directory(context().select('directory')), target)
   assert.ok(bundle instanceof Directory)
   const probeQueries = queries.length
   await bundle.id()

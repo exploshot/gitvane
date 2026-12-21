@@ -54,6 +54,7 @@ pub const ISSUES_PROVIDER_LOAD_FAILED: &str = "Could not load provider issues";
 pub const ISSUES_UNAVAILABLE: &str = "Issues are unavailable";
 pub const ISSUES_PROVIDER_CURSOR_REPEATED: &str =
     "The provider repeated a page cursor; some issues could not be loaded";
+pub const ISSUE_PROVIDER_URL_REFUSED: &str = "The provider returned an unsafe issue address";
 pub const ISSUES_LINK_FAILED: &str = "Could not link the issue tracker";
 pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
 pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";

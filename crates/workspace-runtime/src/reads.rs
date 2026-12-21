@@ -738,8 +738,8 @@ impl ReadOperation {
             Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
             Self::Stashes { .. } => GitOperationKind::Read,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
+            Self::DependencyInventory { .. } => GitOperationKind::Read,
             Self::HistorySize { .. }
-            | Self::DependencyInventory { .. }
             | Self::DependencyOrigin { .. }
             | Self::DependencyTree { .. }
             | Self::DependencyPaths { .. }

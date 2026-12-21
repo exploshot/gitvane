@@ -23,9 +23,9 @@ use gitvane_core::dependency_config::{self, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
-    LoadedRows, MatchedInventory, ReleaseFetch, compare_inventories, configured_settings,
-    diff_summary, fetch_release_rows, inventory_detail, matched_inventory, require_online,
-    working_tree_summary,
+    LoadedRows, MatchedInventory, ReleaseFetch, ReleaseLookup, compare_inventories,
+    configured_settings, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
+    require_online, working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, PolicyChange, PolicyOutcome, read as read_policies};
 use gitvane_core::flow_start;
@@ -1004,6 +1004,12 @@ fn resolve_run_services(
         slot.bus.clone(),
     )?;
     Ok(Arc::clone(slot.cell.get_or_init(|| built)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseSource {
+    Cache,
+    Registry,
 }
 
 pub struct SavedGraphView {
@@ -3952,6 +3958,7 @@ impl RepositoryRuntime {
         direct: Vec<DependencyInsight>,
         latest: Arc<AtomicU64>,
         generation: u64,
+        source_of_releases: ReleaseSource,
     ) -> RuntimeFuture<ReleaseFetch> {
         let source = self.dependencies.clone();
         let providers = self.providers();
@@ -3961,7 +3968,16 @@ impl RepositoryRuntime {
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let common = common?;
             let cache = providers?.cache;
-            let transport = RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?);
+            let transport = match source_of_releases {
+                ReleaseSource::Cache => None,
+                ReleaseSource::Registry => {
+                    Some(RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?))
+                }
+            };
+            let lookup = match &transport {
+                Some(transport) => ReleaseLookup::Network(transport),
+                None => ReleaseLookup::Cached,
+            };
             let store = Arc::clone(&source.store);
             let policies = {
                 let store = Arc::clone(&store);
@@ -3972,7 +3988,7 @@ impl RepositoryRuntime {
                 &direct,
                 &policies,
                 &cache,
-                &transport,
+                lookup,
                 || {
                     let store = Arc::clone(&store);
                     async move {

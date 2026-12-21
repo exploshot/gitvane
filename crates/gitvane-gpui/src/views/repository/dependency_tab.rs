@@ -28,12 +28,19 @@ use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, PolicyHost, PolicyTyped, dependency_delta_pane,
     dependency_detail_pane, dependency_inventory_panel, dependency_sidebar,
 };
-use crate::runtime::DependencyDetailRequest;
+use crate::runtime::{DependencyDetailRequest, ReleaseSource};
 use crate::theme;
 use gitvane_core::dependency_policy::{PolicyChange, PolicyOutcome};
 
 const DEPENDENCY_NOTICE_GROUP: &str = "repository-dependency-notice";
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
+const RELEASE_LOOKUP_BATCH_ROWS: usize = 50;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ReleaseCursor {
+    next: usize,
+    reported: bool,
+}
 
 impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
@@ -111,11 +118,79 @@ impl RepositoryView {
         rows: Vec<DependencyInsight>,
         cx: &mut Context<Self>,
     ) {
+        self.apply_cached_releases(generation, Rc::new(rows), ReleaseCursor::default(), cx);
+    }
+
+    fn apply_cached_releases(
+        &mut self,
+        generation: u64,
+        rows: Rc<Vec<DependencyInsight>>,
+        cursor: ReleaseCursor,
+        cx: &mut Context<Self>,
+    ) {
         if !self.history_deps_mut().inventory_admits(generation) {
             return;
         }
         let latest = self.history_deps_mut().inventory_latest();
-        let fetching = self.runtime.dependency_releases(&self.path, rows, latest, generation);
+        let reading = self.runtime.dependency_releases(
+            &self.path,
+            rows.to_vec(),
+            latest,
+            generation,
+            ReleaseSource::Cache,
+        );
+        self.spawn_tracked(
+            copy::JOB_LOADING_CACHED_DEPENDENCY_RELEASES,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.history_deps_mut().inventory_admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(fetch) => {
+                        let policy_failure = match &fetch {
+                            ReleaseFetch::Fetched(fetched) if cursor.next == 0 => {
+                                fetched.policy_failure.clone()
+                            }
+                            _ => None,
+                        };
+                        view.history_deps_mut().apply_releases(generation, fetch);
+                        if let Some(error) = policy_failure {
+                            view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
+                        }
+                        view.fetch_dependency_release_batch(generation, rows, cursor, cx);
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    fn fetch_dependency_release_batch(
+        &mut self,
+        generation: u64,
+        rows: Rc<Vec<DependencyInsight>>,
+        cursor: ReleaseCursor,
+        cx: &mut Context<Self>,
+    ) {
+        let end = rows.len().min(cursor.next.saturating_add(RELEASE_LOOKUP_BATCH_ROWS));
+        let Some(batch) = rows.get(cursor.next..end).filter(|batch| !batch.is_empty()) else {
+            return;
+        };
+        if !self.history_deps_mut().inventory_admits(generation) {
+            return;
+        }
+        let latest = self.history_deps_mut().inventory_latest();
+        let fetching = self.runtime.dependency_releases(
+            &self.path,
+            batch.to_vec(),
+            latest,
+            generation,
+            ReleaseSource::Registry,
+        );
         self.spawn_tracked(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES,
             fetching,
@@ -125,25 +200,23 @@ impl RepositoryView {
                     return;
                 }
                 match outcome {
-                    Ok(fetch) => {
-                        let (incident, policy_failure) = match &fetch {
-                            ReleaseFetch::Fetched(fetched) => (
-                                fetched.incident().map(|error| {
-                                    let failed = fetched.failures();
-                                    let unstable = fetched.no_stable_release;
-                                    (copy::dependency_releases_failed(failed, unstable), error)
-                                }),
-                                fetched.policy_failure.clone(),
-                            ),
-                            ReleaseFetch::Offline => (None, None),
+                    Ok(ReleaseFetch::Offline) => {
+                        view.history_deps_mut().apply_releases(generation, ReleaseFetch::Offline);
+                    }
+                    Ok(ReleaseFetch::Fetched(fetched)) => {
+                        let incident = fetched.incident().filter(|_| !cursor.reported);
+                        if let Some(error) = &incident {
+                            let summary = copy::dependency_releases_failed(
+                                fetched.failures(),
+                                fetched.no_stable_release,
+                            );
+                            view.report_operation_error(summary, error, cx);
+                        }
+                        let next = ReleaseCursor {
+                            next: end,
+                            reported: cursor.reported || incident.is_some(),
                         };
-                        view.history_deps_mut().apply_releases(generation, fetch);
-                        if let Some((summary, error)) = incident {
-                            view.report_operation_error(summary, &error, cx);
-                        }
-                        if let Some(error) = policy_failure {
-                            view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
-                        }
+                        view.apply_cached_releases(generation, rows, next, cx);
                     }
                     Err(error) => {
                         view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);

@@ -1,6 +1,7 @@
 pub const DEPENDENCIES_OPEN: &str = "Dependencies";
 pub const JOB_LOADING_DEPENDENCY_INVENTORY: &str = "Loading dependency inventory";
 pub const JOB_FETCHING_DEPENDENCY_RELEASES: &str = "Fetching dependency releases";
+pub const JOB_LOADING_CACHED_DEPENDENCY_RELEASES: &str = "Loading cached dependency releases";
 pub const JOB_COMPARING_DEPENDENCIES: &str = "Comparing dependency lockfiles";
 pub const JOB_LOADING_DEPENDENCY_ORIGIN: &str = "Finding where the dependency entered";
 pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be loaded";

@@ -16,7 +16,7 @@ use crate::model::{
     TokenReleaseLoad,
 };
 use crate::molecules::{DetailsAction, dependency_hovercard, hovercard_host};
-use crate::runtime::RepositoryRuntime;
+use crate::runtime::{ReleaseSource, RepositoryRuntime};
 use crate::theme;
 
 pub(crate) type CardOpened<V> = fn(&mut V, &str, &mut Context<V>);
@@ -134,7 +134,13 @@ pub(crate) fn spawn_token_releases<V: 'static>(
     cx: &mut Context<V>,
 ) {
     let generation = load.generation;
-    let fetching = runtime.dependency_releases(path, load.rows, load.latest, generation);
+    let fetching = runtime.dependency_releases(
+        path,
+        load.rows,
+        load.latest,
+        generation,
+        ReleaseSource::Registry,
+    );
     let reporter = messages.clone();
     spawn_tracked_with(
         jobs.clone(),

@@ -182,7 +182,7 @@ fn provider_test_response(path: &str, origin: &str) -> serde_json::Value {
             (7, "OPEN", "Open issue")
         };
         serde_json::json!({"data": {
-            "repository": {"databaseId": 42, "issues": {
+            "repository": {"databaseId": 42, "hasIssuesEnabled": true, "issues": {
                 "nodes": [{
                     "number": number, "state": state, "title": title, "body": "",
                     "url": format!("{origin}/team/repo/issues/{number}"),

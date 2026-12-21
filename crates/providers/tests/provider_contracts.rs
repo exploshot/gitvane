@@ -576,7 +576,8 @@ fn github_issue_node(number: u64, state: &str) -> Value {
         "comments": {"totalCount": 0}})
 }
 fn github_issue_connection(nodes: &[Value], end_cursor: Option<&str>) -> Value {
-    json!({"data": {"repository": {"databaseId": 42, "issues": {"nodes": nodes,
+    json!({"data": {"repository": {"databaseId": 42, "hasIssuesEnabled": true,
+        "issues": {"nodes": nodes,
         "pageInfo": {"hasNextPage": end_cursor.is_some(), "endCursor": end_cursor}}},
         "rateLimit": {"cost": 1}}})
 }
@@ -648,6 +649,20 @@ async fn github_issue_cursor_is_accepted_and_changed_filters_are_rejected() {
         .unwrap();
     accepted.assert_exhausted(1);
 
+    let legacy = "https://api.github.com/repositories/42/issues?per_page=100&state=open&page=2";
+    let restarted = ScriptedTransport::new(vec![response(github_issue_connection(&[], None))]);
+    GithubAdapter::new(client(scope.clone(), restarted.clone()))
+        .unwrap()
+        .list_issues(
+            &identity(&scope),
+            PageCursor::from_next(legacy).unwrap(),
+            ProviderIssueState::Open,
+        )
+        .await
+        .unwrap();
+    restarted.assert_exhausted(1);
+    assert_eq!(github_issue_variables(&restarted, 0)["after"], Value::Null);
+
     let rejected = [
         "https://api.github.com/graphql?repository=42&state=closed&after=abc".to_owned(),
         format!("{endpoint}&labels=bug&after=abc"),
@@ -692,6 +707,39 @@ async fn github_issue_list_of_a_pull_request_heavy_repository_needs_exactly_one_
     assert!(page.next.is_none());
     transport.assert_exhausted(1);
     assert_eq!(transport.requests.lock().unwrap()[0].url().path(), "/graphql");
+}
+
+#[tokio::test]
+async fn github_issue_list_refusals_stay_typed() {
+    let graphql_error = |kind: &str| response(json!({"data": null, "errors": [{"type": kind}]}));
+    let mut disabled = github_issue_connection(&[], None);
+    disabled["data"]["repository"]["hasIssuesEnabled"] = json!(false);
+    let cases = [
+        (response_with(StatusCode::FORBIDDEN, &[]), Some(403)),
+        (graphql_error("FORBIDDEN"), Some(403)),
+        (graphql_error("NOT_FOUND"), Some(404)),
+        (response(disabled), Some(410)),
+        (graphql_error("RATE_LIMITED"), None),
+    ];
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let mut checked = 0;
+    for (reply, status) in cases {
+        let transport = ScriptedTransport::new(vec![reply]);
+        let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let result = adapter
+            .list_issues(&identity(&scope), PageCursor::First, ProviderIssueState::Open)
+            .await;
+        match status {
+            Some(expected) => assert!(
+                matches!(&result, Err(Error::ProviderResponse { status_code, .. }) if *status_code == expected),
+                "{expected}: {result:?}"
+            ),
+            None => assert!(matches!(result, Err(Error::RateLimited { .. })), "{result:?}"),
+        }
+        transport.assert_exhausted(1);
+        checked += 1;
+    }
+    assert!(checked > 1);
 }
 
 fn github_pull(instance: &ProviderInstance) -> Value {

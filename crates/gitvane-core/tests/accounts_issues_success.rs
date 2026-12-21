@@ -296,7 +296,7 @@ fn provider_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
             (7, "OPEN", "Local issue")
         };
         serde_json::json!({"data": {
-            "repository": {"databaseId": 42, "issues": {
+            "repository": {"databaseId": 42, "hasIssuesEnabled": true, "issues": {
                 "nodes": [{
                     "number": number, "state": state, "title": title, "body": "",
                     "url": format!("{origin}/team/repo/issues/{number}"),

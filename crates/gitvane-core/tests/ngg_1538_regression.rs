@@ -171,7 +171,7 @@ impl HttpTransport for OAuthHttp {
                     (7, "OPEN", "Signed-in issue")
                 };
                 serde_json::json!({"data": {
-                    "repository": {"databaseId": 42, "issues": {
+                    "repository": {"databaseId": 42, "hasIssuesEnabled": true, "issues": {
                         "nodes": [{
                             "number": number, "state": state, "title": title, "body": "",
                             "url": format!("https://github.com/team/repo/issues/{number}"),

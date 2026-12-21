@@ -1,13 +1,17 @@
 use std::collections::BTreeSet;
 
-use reqwest::Url;
-use serde_json::{Value, json};
+use reqwest::{StatusCode, Url};
 use shared_errors::{Error, Result};
-use shared_types::provider::{ProviderIssue, ProviderIssueState};
+use shared_types::provider::{ProviderIssue, ProviderIssueState, ProviderRequestState};
 
-use crate::contract::identity::{RemoteRepositoryId, RepositoryIdentity};
+use crate::contract::identity::{
+    ProviderInstance, RemoteRepositoryId, RepositoryIdentity, RepositoryLocator,
+};
+use crate::contract::time::Timestamp;
 use crate::github::{GHOST_LOGIN, GithubAdapter};
 use crate::github_graphql::{RepositoryIssues, repository_issues as issues};
+use crate::provider_issues::{MILLISECONDS_PER_SECOND, checked_issue_url};
+use crate::transport::diagnostics::ConnectionFailure;
 use crate::transport::pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor};
 use crate::transport::{MAX_PROVIDER_CURSOR_TOKEN_BYTES, PROVIDER_CURSOR_PARAMETER};
 use crate::wire;
@@ -17,6 +21,10 @@ const CURSOR_STATE_PARAMETER: &str = "state";
 const FOREIGN_CURSOR: &str = "pagination cursor changed the provider endpoint";
 const REPOSITORY_IDENTITY_CHANGED: &str = "repository identity changed";
 const BOT_LOGIN_SUFFIX: &str = "[bot]";
+const COPILOT_BOT_DATABASE_ID: i64 = 198_982_749;
+const COPILOT_REST_LOGIN: &str = "Copilot";
+const REST_ISSUE_PATH_SUFFIX: &str = "/issues";
+const REST_PAGE_PARAMETER: &str = "page";
 const STATE_OPEN: &str = "open";
 const STATE_CLOSED: &str = "closed";
 
@@ -40,7 +48,7 @@ impl GithubAdapter {
             .query_pairs_mut()
             .append_pair(CURSOR_REPOSITORY_PARAMETER, repository.remote_id().as_str())
             .append_pair(CURSOR_STATE_PARAMETER, state_name);
-        let after = cursor_token(&endpoint, cursor)?;
+        let after = cursor_token(&endpoint, state_name, cursor)?;
         let (data, rate_limit) = self
             .client()
             .execute_github_listing::<RepositoryIssues>(issues::Variables {
@@ -60,18 +68,21 @@ impl GithubAdapter {
         if RemoteRepositoryId::from_number(remote_id) != *repository.remote_id() {
             return Err(wire::rejected(REPOSITORY_IDENTITY_CHANGED));
         }
+        if !remote.has_issues_enabled {
+            return Err(Error::ProviderResponse {
+                provider: self.scope().instance().kind().label().to_owned(),
+                status_code: StatusCode::GONE.as_u16(),
+                detail: ConnectionFailure::Protocol.detail().to_owned(),
+            });
+        }
         let items = remote
             .issues
             .nodes
             .ok_or_else(|| wire::rejected("issues"))?
             .into_iter()
             .map(|node| {
-                let value = issue_value(node.ok_or_else(|| wire::rejected("issues"))?)?;
-                crate::provider_issues::github_issue_row(
-                    &value,
-                    self.scope().instance(),
-                    repository.locator(),
-                )
+                let node = node.ok_or_else(|| wire::rejected("issues"))?;
+                provider_issue(node, self.scope().instance(), repository.locator())
             })
             .collect::<Result<Vec<_>>>()?;
         let page = remote.issues.page_info;
@@ -96,11 +107,21 @@ fn continuation(endpoint: &Url, token: &str) -> Url {
     url
 }
 
-fn cursor_token(endpoint: &Url, cursor: PageCursor) -> Result<Option<String>> {
+fn rest_cursor(endpoint: &Url, state: &str, url: &Url) -> bool {
+    url.origin() == endpoint.origin()
+        && url.path().ends_with(REST_ISSUE_PATH_SUFFIX)
+        && url.query_pairs().any(|(key, _)| key == REST_PAGE_PARAMETER)
+        && url.query_pairs().any(|(key, value)| key == CURSOR_STATE_PARAMETER && value == state)
+}
+
+fn cursor_token(endpoint: &Url, state: &str, cursor: PageCursor) -> Result<Option<String>> {
     let url = match cursor {
         PageCursor::First => return Ok(None),
         PageCursor::Next(url) | PageCursor::Walk { url, .. } => url,
     };
+    if rest_cursor(endpoint, state, &url) {
+        return Ok(None);
+    }
     url.query_pairs()
         .find(|(key, _)| key == PROVIDER_CURSOR_PARAMETER)
         .map(|(_, token)| token.into_owned())
@@ -113,23 +134,31 @@ fn foreign_cursor() -> Error {
     wire::invalid(FOREIGN_CURSOR)
 }
 
-fn actor_login(login: String, bot: bool) -> String {
-    if bot { format!("{login}{BOT_LOGIN_SUFFIX}") } else { login }
+fn bot_login(login: String, database_id: Option<i64>) -> String {
+    if database_id == Some(COPILOT_BOT_DATABASE_ID) {
+        COPILOT_REST_LOGIN.to_owned()
+    } else {
+        format!("{login}{BOT_LOGIN_SUFFIX}")
+    }
 }
 
-fn issue_value(node: issues::RepositoryIssuesRepositoryIssuesNodes) -> Result<Value> {
+fn provider_issue(
+    node: issues::RepositoryIssuesRepositoryIssuesNodes,
+    instance: &ProviderInstance,
+    locator: &RepositoryLocator,
+) -> Result<ProviderIssue> {
     use issues::RepositoryIssuesRepositoryIssuesNodesAssignedActorsNodes as Assignee;
     use issues::RepositoryIssuesRepositoryIssuesNodesAuthorOn as AuthorKind;
     let state = match node.state {
-        issues::IssueState::OPEN => STATE_OPEN,
-        issues::IssueState::CLOSED => STATE_CLOSED,
+        issues::IssueState::OPEN => ProviderRequestState::Open,
+        issues::IssueState::CLOSED => ProviderRequestState::Closed,
         issues::IssueState::Other(_) => return Err(wire::rejected("state")),
     };
     let author = match node.author {
-        Some(author) => {
-            let bot = matches!(author.on, AuthorKind::Bot);
-            actor_login(author.login, bot)
-        }
+        Some(author) => match author.on {
+            AuthorKind::Bot(bot) => bot_login(author.login, bot.database_id),
+            _ => author.login,
+        },
         None => GHOST_LOGIN.to_owned(),
     };
     let assigned = node.assigned_actors;
@@ -142,12 +171,12 @@ fn issue_value(node: issues::RepositoryIssuesRepositoryIssuesNodes) -> Result<Va
         .into_iter()
         .map(|assignee| {
             let login = match assignee.ok_or_else(|| wire::rejected("assignees"))? {
-                Assignee::Bot(bot) => actor_login(bot.login, true),
+                Assignee::Bot(bot) => bot_login(bot.login, bot.database_id),
                 Assignee::Mannequin(mannequin) => mannequin.login,
                 Assignee::Organization(organization) => organization.login,
                 Assignee::User(user) => user.login,
             };
-            Ok(json!({ "login": login }))
+            wire::bounded_text(&login, "login")
         })
         .collect::<Result<Vec<_>>>()?;
     let labels = node.labels.ok_or_else(|| wire::rejected("labels"))?;
@@ -160,19 +189,28 @@ fn issue_value(node: issues::RepositoryIssuesRepositoryIssuesNodes) -> Result<Va
         .into_iter()
         .map(|label| {
             let label = label.ok_or_else(|| wire::rejected("labels"))?;
-            Ok(json!({ "name": label.name }))
+            wire::bounded_text(&label.name, "name")
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(json!({
-        "number": node.number,
-        "title": node.title,
-        "state": state,
-        "html_url": node.url,
-        "updated_at": node.updated_at,
-        "body": node.body,
-        "user": { "login": author },
-        "assignees": assignees,
-        "labels": labels,
-        "comments": node.comments.total_count,
-    }))
+    let number = u64::try_from(node.number).map_err(|_| wire::rejected("number"))?;
+    let comments =
+        u64::try_from(node.comments.total_count).map_err(|_| wire::rejected("comments"))?;
+    let updated_at = Timestamp::parse(&node.updated_at, "updated_at")?;
+    let description = wire::prose_str(&node.body, "body")?;
+    Ok(ProviderIssue {
+        number,
+        id: number.to_string(),
+        title: wire::bounded_text(&node.title, "title")?,
+        author: wire::bounded_text(&author, "login")?,
+        state,
+        assignee: assignees.first().cloned(),
+        assignees,
+        labels,
+        source: instance.kind(),
+        web_url: checked_issue_url(instance, locator, number, &node.url, "html_url")?,
+        updated_at_millis: Some(updated_at.epoch_seconds() * MILLISECONDS_PER_SECOND),
+        description: (!description.is_empty()).then_some(description),
+        comment_count: Some(comments),
+        details: None,
+    })
 }

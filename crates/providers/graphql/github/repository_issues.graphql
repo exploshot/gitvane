@@ -2,6 +2,7 @@ query RepositoryIssues($owner: String!, $name: String!, $states: [IssueState!]!,
     $first: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     databaseId
+    hasIssuesEnabled
     issues(first: $first, after: $after, states: $states,
         orderBy: {field: CREATED_AT, direction: DESC}) {
       nodes {
@@ -11,11 +12,11 @@ query RepositoryIssues($owner: String!, $name: String!, $states: [IssueState!]!,
         url
         updatedAt
         body
-        author { __typename login }
+        author { __typename login ... on Bot { databaseId } }
         assignedActors(first: 100) {
           nodes {
             __typename
-            ... on Bot { login }
+            ... on Bot { login databaseId }
             ... on Mannequin { login }
             ... on Organization { login }
             ... on User { login }

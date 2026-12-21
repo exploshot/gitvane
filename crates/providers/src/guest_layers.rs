@@ -1,3 +1,4 @@
+use crate::contract::auth::ApiToken;
 use reqwest::{Client, ClientBuilder, StatusCode, header};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -6,8 +7,11 @@ use shared_types::guest_artifact::{
     GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture, valid_digest,
 };
 use std::collections::HashSet;
+use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 use store::guest_layer_cache::GuestLayerStaging;
 
@@ -61,8 +65,16 @@ struct OciDescriptor {
     annotations: std::collections::HashMap<String, String>,
 }
 
+pub type GuestRegistryCredentialFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<(String, ApiToken)>> + Send + 'a>>;
+
+pub trait GuestRegistryCredentials: Send + Sync {
+    fn credential(&self) -> GuestRegistryCredentialFuture<'_>;
+}
+
 pub struct GuestLayerFetcher {
     client: Client,
+    credentials: Option<Arc<dyn GuestRegistryCredentials>>,
 }
 
 impl GuestLayerFetcher {
@@ -107,8 +119,7 @@ impl GuestLayerFetcher {
                 let release_request = attempt.previous().first().is_some_and(|initial| {
                     initial.scheme() == "https"
                         && initial.host_str() == Some(RELEASE_REGISTRY_HOST)
-                        && (initial.path() == "/token"
-                            || initial.path().starts_with(RELEASE_REPOSITORY_PATH))
+                        && initial.path().starts_with(RELEASE_REPOSITORY_PATH)
                 });
                 if release_request && attempt.url().scheme() == "https" {
                     reqwest::redirect::Policy::limited(MAX_RELEASE_REDIRECTS).redirect(attempt)
@@ -118,7 +129,48 @@ impl GuestLayerFetcher {
             }))
             .build()
             .map_err(|_| fetch_failed(GuestFetchFailure::ClientUnavailable))?;
-        Ok(Self { client })
+        Ok(Self { client, credentials: None })
+    }
+
+    pub fn with_credentials(mut self, credentials: Arc<dyn GuestRegistryCredentials>) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
+
+    pub async fn pull_token(&self) -> Result<String> {
+        let credentials = self.credentials.as_ref().ok_or_else(package_access_required)?;
+        let (login, token) =
+            credentials.credential().await.map_err(|_| package_access_required())?;
+        let token_response = self
+            .client
+            .get(TOKEN_ENDPOINT)
+            .basic_auth(
+                login,
+                Some(
+                    std::str::from_utf8(token.expose_bytes())
+                        .map_err(|_| package_access_required())?,
+                ),
+            )
+            .send()
+            .await
+            .map_err(|_| registry_unreachable())?;
+        if matches!(token_response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            return Err(package_access_required());
+        }
+        if token_response.status() != StatusCode::OK {
+            return Err(fetch_failed(GuestFetchFailure::TokenRefused {
+                status: token_response.status().as_u16(),
+            }));
+        }
+        if token_response.content_length().is_some_and(|size| size > MAX_TOKEN_BYTES) {
+            return Err(malformed());
+        }
+        let token_bytes = read_response_bounded(token_response, MAX_TOKEN_BYTES).await?;
+        let token: TokenResponse = serde_json::from_slice(&token_bytes).map_err(|_| malformed())?;
+        if token.token.is_empty() || token.token.len() as u64 > MAX_TOKEN_BYTES {
+            return Err(malformed());
+        }
+        Ok(token.token)
     }
 
     pub async fn fetch(
@@ -128,30 +180,7 @@ impl GuestLayerFetcher {
         staging: &GuestLayerStaging,
     ) -> Result<u64> {
         let expected_files = expected_files(name)?;
-        let token = if pin.is_dev() {
-            String::new()
-        } else {
-            let token_response =
-                self.client.get(TOKEN_ENDPOINT).send().await.map_err(|_| registry_unreachable())?;
-            if token_response.status() != StatusCode::OK {
-                return Err(fetch_failed(GuestFetchFailure::TokenRefused {
-                    status: token_response.status().as_u16(),
-                }));
-            }
-            if token_response.content_length().is_some_and(|size| size > MAX_TOKEN_BYTES) {
-                return Err(malformed());
-            }
-            let token_bytes = read_response_bounded(token_response, MAX_TOKEN_BYTES).await?;
-            if token_bytes.len() as u64 > MAX_TOKEN_BYTES {
-                return Err(malformed());
-            }
-            let token: TokenResponse =
-                serde_json::from_slice(&token_bytes).map_err(|_| malformed())?;
-            if token.token.is_empty() || token.token.len() as u64 > MAX_TOKEN_BYTES {
-                return Err(malformed());
-            }
-            token.token
-        };
+        let token = if pin.is_dev() { String::new() } else { self.pull_token().await? };
         let registry = pin.registry_origin();
         let repository = pin.repository_path();
         let manifest_url =
@@ -557,6 +586,10 @@ fn no_proxy_rules(
         }
     }
     Ok(None)
+}
+
+pub fn package_access_required() -> Error {
+    fetch_failed(GuestFetchFailure::GitHubPackageAccessRequired)
 }
 
 fn fetch_failed(failure: GuestFetchFailure) -> Error {

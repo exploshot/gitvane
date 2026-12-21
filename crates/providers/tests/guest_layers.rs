@@ -356,3 +356,174 @@ async fn socks_proxy_schemes_are_accepted() {
         assert!(fetcher.is_ok(), "{scheme}");
     }
 }
+
+struct RegistryCredential(&'static str);
+
+impl providers::guest_layers::GuestRegistryCredentials for RegistryCredential {
+    fn credential(&self) -> providers::guest_layers::GuestRegistryCredentialFuture<'_> {
+        Box::pin(async move {
+            Ok(("fixture-user".to_owned(), providers::contract::auth::ApiToken::new(self.0)?))
+        })
+    }
+}
+
+#[tokio::test]
+async fn release_layer_requires_a_connected_github_account() {
+    let fetcher =
+        GuestLayerFetcher::with_client_builder(Client::builder().no_proxy()).expect("fetcher");
+    let error = fetcher.pull_token().await.expect_err("missing account");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(
+                GuestFetchFailure::GitHubPackageAccessRequired
+            ),
+            ..
+        }
+    ));
+    assert!(error.to_string().contains("connect a GitHub account with package access"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn private_registry_requires_basic_auth_and_redacts_package_access_failures() {
+    use openssl::asn1::Asn1Time;
+    use openssl::bn::BigNum;
+    use openssl::ec::{EcGroup, EcKey};
+    use openssl::hash::MessageDigest;
+    use openssl::nid::Nid;
+    use openssl::pkey::PKey;
+    use openssl::ssl::{SslAcceptor, SslMethod};
+    use openssl::x509::{X509, X509NameBuilder};
+    use std::io::Read;
+    use std::sync::Arc;
+
+    const GITHUB_TOKEN: &str = "fixture-github-token";
+    const DENIED_TOKEN: &str = "fixture-denied-token";
+    const PULL_TOKEN: &str = "fixture-pull-token";
+    const REDIRECT_TOKEN: &str = "fixture-redirect-token";
+    const AUTHORIZATION: &str = "authorization: Basic Zml4dHVyZS11c2VyOmZpeHR1cmUtZ2l0aHViLXRva2Vu";
+    const MAX_REQUEST_BYTES: usize = 16 * 1024;
+    const REQUEST_COUNT: usize = 4;
+    let key = PKey::from_ec_key(
+        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("curve"))
+            .expect("key"),
+    )
+    .expect("private key");
+    let mut name = X509NameBuilder::new().expect("name");
+    name.append_entry_by_text("CN", "ghcr.io").expect("common name");
+    let name = name.build();
+    let mut certificate = X509::builder().expect("certificate");
+    certificate
+        .set_serial_number(&BigNum::from_u32(1).expect("serial").to_asn1_integer().expect("serial"))
+        .expect("serial");
+    certificate.set_subject_name(&name).expect("subject");
+    certificate.set_issuer_name(&name).expect("issuer");
+    certificate.set_pubkey(&key).expect("public key");
+    certificate.set_not_before(&Asn1Time::days_from_now(0).expect("start")).expect("start");
+    certificate.set_not_after(&Asn1Time::days_from_now(1).expect("end")).expect("end");
+    certificate.sign(&key, MessageDigest::sha256()).expect("sign");
+    let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls_server()).expect("TLS");
+    acceptor.set_certificate(&certificate.build()).expect("certificate");
+    acceptor.set_private_key(&key).expect("key");
+    let acceptor = acceptor.build();
+    let listener = std::net::TcpListener::bind(TEST_HOST).expect("listener");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let address = listener.local_addr().expect("address");
+    let server = std::thread::spawn(move || {
+        let mut requests = 0;
+        for _ in 0..REQUEST_COUNT {
+            let deadline = std::time::Instant::now() + SERVER_WAIT;
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < deadline, "request timeout");
+                        std::thread::sleep(SERVER_POLL);
+                    }
+                    Err(error) => panic!("accept: {error}"),
+                }
+            };
+            stream.set_read_timeout(Some(SERVER_WAIT)).expect("timeout");
+            let mut stream = acceptor.accept(stream).expect("handshake");
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).expect("request");
+                request.extend_from_slice(&byte);
+                assert!(request.len() < MAX_REQUEST_BYTES);
+            }
+            let request = String::from_utf8(request).expect("headers");
+            assert!(request.starts_with(
+                "GET /token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io "
+            ));
+            if requests == REQUEST_COUNT - 2 {
+                stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: https://ghcr.io/token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").expect("redirect");
+                requests += 1;
+                continue;
+            }
+            let (status, body) = if request.contains(AUTHORIZATION) {
+                ("200 OK", format!(r#"{{"token":"{PULL_TOKEN}"}}"#))
+            } else {
+                ("401 Unauthorized", format!("denied: {DENIED_TOKEN}"))
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .expect("response");
+            requests += 1;
+        }
+        requests
+    });
+    let builder = || {
+        Client::builder()
+            .no_proxy()
+            .resolve("ghcr.io", address)
+            .tls_danger_accept_invalid_certs(true)
+            .timeout(SERVER_WAIT)
+    };
+    let anonymous = builder().build().expect("anonymous client")
+        .get("https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io")
+        .send().await.expect("anonymous request");
+    assert_eq!(anonymous.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let denied = GuestLayerFetcher::with_client_builder(builder())
+        .expect("client")
+        .with_credentials(Arc::new(RegistryCredential(DENIED_TOKEN)));
+    let error = denied.pull_token().await.expect_err("package access denied");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(
+                GuestFetchFailure::GitHubPackageAccessRequired
+            ),
+            ..
+        }
+    ));
+    for rendered in [
+        error.to_string(),
+        format!("{error:?}"),
+        serde_json::to_string(&GuestFetchFailure::GitHubPackageAccessRequired).expect("error json"),
+    ] {
+        assert!(rendered.contains("GitHub") || rendered.contains("gitHub"));
+        assert!(!rendered.contains(DENIED_TOKEN));
+        assert!(!rendered.contains(GITHUB_TOKEN));
+    }
+    let redirect = GuestLayerFetcher::with_client_builder(builder())
+        .expect("client")
+        .with_credentials(Arc::new(RegistryCredential(REDIRECT_TOKEN)));
+    assert!(matches!(
+        redirect.pull_token().await,
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::TokenRefused {
+                status: 302
+            }),
+            ..
+        })
+    ));
+    let authenticated = GuestLayerFetcher::with_client_builder(builder())
+        .expect("client")
+        .with_credentials(Arc::new(RegistryCredential(GITHUB_TOKEN)));
+    assert_eq!(authenticated.pull_token().await.expect("pull token"), PULL_TOKEN);
+    assert_eq!(server.join().expect("registry"), REQUEST_COUNT);
+}

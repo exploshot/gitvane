@@ -31,11 +31,19 @@ fn binding() -> OAuthCredentialBinding {
 }
 
 #[test]
-fn github_requests_repository_user_and_organization_read_scopes() {
+fn github_requests_repository_user_organization_and_package_read_scopes() {
     let full = scopes_for(ProviderKind::GitHub, ProviderScopeProfile::Full);
     let read_only = scopes_for(ProviderKind::GitHub, ProviderScopeProfile::ReadOnly);
     assert_eq!(full.len(), GITHUB_SCOPES.len());
-    assert_eq!(full, vec!["repo".to_owned(), "read:user".to_owned(), "read:org".to_owned()]);
+    assert_eq!(
+        full,
+        vec![
+            "repo".to_owned(),
+            "read:user".to_owned(),
+            "read:org".to_owned(),
+            "read:packages".to_owned()
+        ]
+    );
     assert_eq!(read_only, full);
 }
 

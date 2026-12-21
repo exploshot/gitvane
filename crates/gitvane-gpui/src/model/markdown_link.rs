@@ -85,5 +85,5 @@ pub fn tracker_markdown_target(
         gitvane_core::issue_references::parse_issue_references(key).into_iter().next()?;
     (reference.kind == gitvane_core::issue_references::IssueReferenceKind::Tracker
         && reference.issue_id.eq_ignore_ascii_case(key))
-    .then(|| MarkdownTarget::Reference(reference.issue_id))
+    .then_some(MarkdownTarget::Reference(reference.issue_id))
 }

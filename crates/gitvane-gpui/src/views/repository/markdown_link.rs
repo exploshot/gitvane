@@ -1,5 +1,6 @@
 use gpui::Context;
 use shared_errors::Error;
+use workspace_runtime::history_reveal::RevealOutcome;
 
 use super::RepositoryView;
 use crate::copy;
@@ -20,10 +21,29 @@ impl RepositoryView {
         };
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let resolving = retry_superseded(move || runtime.revision_oid(path.clone(), oid.clone()));
+        let prefix = oid.to_ascii_lowercase();
+        let pinned_sha = self.graph.pinned_sha().map(str::to_owned);
+        let seed_filter = self.graph.seed_filter();
+        let resolving = retry_superseded(move || {
+            runtime.reveal_commit(
+                path.clone(),
+                oid.clone(),
+                None,
+                pinned_sha.clone(),
+                seed_filter.clone(),
+            )
+        });
         self.spawn_tracked(copy::JOB_REVEALING_COMMIT, resolving, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(oid) => view.open_markdown_target(MarkdownTarget::Commit(oid), cx),
+                Ok((oid, reveal @ RevealOutcome::Window(_))) if oid.starts_with(&prefix) => {
+                    view.show_subview(RepositorySubview::History, cx);
+                    view.supersede_reveal();
+                    view.reveal_retries = 0;
+                    view.open_diff(cx);
+                    view.apply_reveal(view.reveal_generation, &oid, Ok((oid.clone(), reveal)), cx);
+                    return;
+                }
+                Ok(_) => {}
                 Err(error) => {
                     if !matches!(
                         error,
@@ -34,14 +54,14 @@ impl RepositoryView {
                     ) {
                         view.report_operation_error(copy::MARKDOWN_LINK_OPEN_FAILED, &error, cx);
                     }
-                    crate::views::open_external(
-                        Ok(Some(url)),
-                        copy::MARKDOWN_LINK_OPEN_FAILED,
-                        &view.messages,
-                        cx,
-                    );
                 }
             }
+            crate::views::open_external(
+                Ok(Some(url)),
+                copy::MARKDOWN_LINK_OPEN_FAILED,
+                &view.messages,
+                cx,
+            );
         });
     }
 

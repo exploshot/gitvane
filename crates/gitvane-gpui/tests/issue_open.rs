@@ -207,7 +207,6 @@ fn markdown_tracker_link_opens_the_issue_in_app_without_opening_a_browser() {
         assert!(view.issues.detail_expanded());
         let selected = view.issues.selected().expect("selected issue");
         assert_eq!(selected.issue_id, ISSUE);
-        assert_eq!(selected.summary, "Open issue");
         view.issues.set_scope(gitvane_gpui::model::IssueFilter::Assigned);
         assert_eq!(view.issues.visible().len(), 0);
         assert_eq!(

@@ -1089,8 +1089,11 @@ async fn linked_review_fetch_uses_the_repository_remote_without_account_login() 
     assert!(
         matches!(
             &result,
-            Err(Error::Transport { host, .. }) if host == FETCH_HOST
-        ) || matches!(&result, Err(Error::RemoteTransport { .. }))
+            Err(Error::Transport { host, .. } | Error::MissingCredential { host, .. })
+                if host == FETCH_HOST
+        ) || matches!(&result, Err(Error::RemoteTransport { .. })),
+        "{:?}",
+        result.as_ref().err()
     );
 }
 

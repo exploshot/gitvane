@@ -18,7 +18,9 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::presence::{
     PresenceContext, PresenceHost, PresenceState, programme_document,
 };
-use workspace_runtime::team_document_sync::{PeerDocumentReplica, peer_routes};
+use workspace_runtime::team_document_sync::{
+    PeerDocumentReplica, TeamDocumentSyncSchedule, peer_routes,
+};
 use workspace_runtime::team_identity::{create_graph_document, local_device};
 
 use super::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -116,11 +118,19 @@ pub struct TeamDocumentRuntime {
     handle: Handle,
     store: Arc<SqlStore>,
     session: OnceCell<Session>,
+    schedule: Mutex<TeamDocumentSyncSchedule>,
+    syncing: Mutex<()>,
 }
 
 impl TeamDocumentRuntime {
     pub fn new(handle: Handle, store: Arc<SqlStore>) -> Self {
-        Self { handle, store, session: OnceCell::new() }
+        Self {
+            handle,
+            store,
+            session: OnceCell::new(),
+            schedule: Mutex::default(),
+            syncing: Mutex::new(()),
+        }
     }
 
     fn spawn_serve(&self, session: &Session) -> JoinHandle<Result<()>> {
@@ -253,8 +263,10 @@ impl TeamDocumentRuntime {
         if let Some(active) = current.as_mut()
             && active.repository == repository
         {
-            active.document = document;
-            active.snapshot = None;
+            if active.document != document {
+                active.document = document;
+                active.snapshot = None;
+            }
             return Ok(());
         }
         let opening = repository.clone();
@@ -277,6 +289,7 @@ impl TeamDocumentRuntime {
         repository: PathBuf,
         dashboard: Arc<DashboardSession>,
     ) -> Result<SyncTick> {
+        let _syncing = self.syncing.lock().await;
         let session = self.session.get_or_try_init(|| self.open()).await?;
         let document = programme_document(&programme);
         self.activate_replica(session, dashboard, repository, document.clone()).await?;
@@ -305,6 +318,20 @@ impl TeamDocumentRuntime {
             session.endpoint.drain_exchange_failures().await.iter().map(ToString::to_string),
         );
         Ok(tick)
+    }
+
+    pub fn sync_due(self: &Arc<Self>, programme: String) -> RuntimeFuture<bool> {
+        let runtime = Arc::clone(self);
+        run_on(&self.handle, async move {
+            let document = programme_document(&programme);
+            let store = Arc::clone(&runtime.store);
+            let reading = document.clone();
+            let head = run_blocking(TEAM_DOCUMENT_OPERATION, move || {
+                store::team_document_head(&store, &reading)
+            })
+            .await?;
+            Ok(runtime.schedule.lock().await.due(&document, head, Instant::now()))
+        })
     }
 
     pub fn sync(

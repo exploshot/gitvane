@@ -265,6 +265,10 @@ impl PullRequestRuntime {
         self.team_documents.tick(programme)
     }
 
+    pub fn sync_due(&self, programme: String) -> RuntimeFuture<bool> {
+        self.team_documents.sync_due(programme)
+    }
+
     pub fn sync_tick(
         &self,
         programme: String,

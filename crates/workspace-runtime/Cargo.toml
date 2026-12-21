@@ -10,6 +10,7 @@ lease-test-support = []
 test-support = ["store/test-support", "agents/test-support"]
 
 [dependencies]
+providers = { workspace = true }
 agents = { workspace = true }
 base64 = { workspace = true }
 notify = { workspace = true }

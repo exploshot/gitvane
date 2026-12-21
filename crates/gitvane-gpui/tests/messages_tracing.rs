@@ -56,3 +56,35 @@ fn each_severity_logs_at_its_tracing_level() {
         assert_eq!(emitted_levels(severity), vec![*level], "{}", severity.slug());
     }
 }
+
+#[gpui::test]
+fn team_sync_failures_report_each_distinct_detail_once(cx: &mut TestAppContext) {
+    use gitvane_gpui::messages::MessageKind;
+    let messages = cx.new(|_| MessageCentre::new());
+    for details in [
+        vec!["peer A unreachable"],
+        vec!["peer A unreachable", "peer B timed out"],
+        vec!["peer B timed out"],
+    ] {
+        messages.update(cx, |messages, cx| {
+            messages.report_failures(
+                "programme-sync",
+                MessageKind::TeamDocumentSyncFailed,
+                "Sync failed",
+                &details.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                cx,
+            );
+        });
+    }
+    assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 2);
+    messages.update(cx, |messages, cx| {
+        messages.report_failures(
+            "programme-sync",
+            MessageKind::TeamDocumentSyncFailed,
+            "Sync failed",
+            &[],
+            cx,
+        );
+    });
+    assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 0);
+}

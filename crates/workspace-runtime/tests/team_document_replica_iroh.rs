@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use agents::{LeaseService, SystemLeaseClock};
 use git_engine::{publish_team_document, read_team_document_updates};
-use providers::team_document_iroh::{Converged, TeamDocumentEndpoint, TeamDocumentReplica};
-use shared_errors::Result;
+use providers::team_document_iroh::TeamDocumentEndpoint;
+use shared_errors::{Error, Result, TeamDocumentRejection};
 use team_docs::{DeviceId, DeviceKey, KeyVault, MultiplanDocument, SignedUpdate};
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -38,18 +38,6 @@ impl KeyVault for MemoryVault {
     fn write(&self, secret: &[u8]) -> Result<()> {
         *self.0.borrow_mut() = Some(secret.to_vec());
         Ok(())
-    }
-}
-
-struct IrohReplica(Arc<PeerDocumentReplica>);
-
-impl TeamDocumentReplica for IrohReplica {
-    async fn converge(&self, document: String, remote: Option<Vec<u8>>) -> Result<Converged> {
-        self.0.converge(document, remote).await
-    }
-
-    async fn trusted_devices(&self) -> Result<Vec<String>> {
-        self.0.trusted_devices()
     }
 }
 
@@ -132,7 +120,7 @@ async fn peer_document_replicas_converge_over_iroh_through_stored_routes() {
     let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     let serving = tokio::spawn({
         let endpoint = Arc::clone(&endpoint);
-        let replica = Arc::new(IrohReplica(Arc::clone(&server.replica)));
+        let replica = Arc::clone(&server.replica);
         async move { endpoint.serve(replica, presence).await }
     });
 
@@ -140,8 +128,7 @@ async fn peer_document_replicas_converge_over_iroh_through_stored_routes() {
     let routes = client.replica.peer_routes().unwrap();
     assert_eq!(routes, vec![(server_device, vec![address])]);
     let dialer = TeamDocumentEndpoint::bind(client.replica.key(), None).await.unwrap();
-    let outcomes =
-        dialer.sync_peers(&IrohReplica(Arc::clone(&client.replica)), DOCUMENT, &routes).await;
+    let outcomes = dialer.sync_peers(client.replica.as_ref(), DOCUMENT, &routes).await;
 
     serving.abort();
     assert_eq!(outcomes.len(), 1);
@@ -199,13 +186,84 @@ async fn sync_against(
     let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     let serving = tokio::spawn({
         let endpoint = Arc::clone(&endpoint);
-        let replica = Arc::new(IrohReplica(Arc::clone(server)));
+        let replica = Arc::clone(server);
         async move { endpoint.serve(replica, presence).await }
     });
     let routes = vec![(server_device, vec![address])];
     let dialer = TeamDocumentEndpoint::bind(client.replica.key(), None).await.unwrap();
-    let outcomes =
-        dialer.sync_peers(&IrohReplica(Arc::clone(&client.replica)), DOCUMENT, &routes).await;
+    let outcomes = dialer.sync_peers(client.replica.as_ref(), DOCUMENT, &routes).await;
     serving.abort();
     outcomes
+}
+
+#[test]
+fn sync_routes_distinguish_trust_from_missing_addresses_and_allow_relay() {
+    let vault = MemoryVault::default();
+    let other = DeviceKey::load_or_create_marked(&MemoryVault::default()).unwrap().0.device_id();
+    let side = side(&vault, &other, CLIENT_SEED_PEER, CLIENT_PLAN, CLIENT_TITLE);
+    assert!(matches!(
+        side.replica.sync_routes(None, &[], false),
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::PeerAddressUnavailable })
+    ));
+    assert_eq!(side.replica.sync_routes(None, &[], true).unwrap(), vec![(other, vec![])]);
+    assert_eq!(side.replica.sync_routes(Some(other), &[], true).unwrap(), vec![(other, vec![])]);
+    let store = store::open_peer_sql_store(&side._root.path().join("data")).unwrap();
+    let repository = Path::new(&side.repository);
+    let common = git2::Repository::open(repository).unwrap().path().to_path_buf();
+    let scope = repository_identity_from_directory(&common).unwrap();
+    assert!(store::untrust_device(&store, scope.as_str(), &other.to_hex()).unwrap());
+    assert!(matches!(
+        side.replica.sync_routes(None, &[], true),
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::NoTrustedPeer })
+    ));
+    assert!(matches!(
+        side.replica.sync_routes(Some(other), &[], true),
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer })
+    ));
+}
+
+#[test]
+fn local_changes_coalesce_without_sync_snapshot_feedback() {
+    use std::time::{Duration, Instant};
+    use workspace_runtime::team_document_sync::{
+        TEAM_DOCUMENT_SYNC_INTERVAL, TeamDocumentSyncSchedule,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let store = store::open_peer_sql_store(root.path()).unwrap();
+    let mut schedule = TeamDocumentSyncSchedule::default();
+    let now = Instant::now();
+    let head = store::team_document_head(&store, DOCUMENT).unwrap();
+    assert!(schedule.due(DOCUMENT, head, now));
+    assert!(!schedule.due(DOCUMENT, head, now));
+    store::append_team_change_after(&store, DOCUMENT, "first", b"one", head).unwrap();
+    let head = store::team_document_head(&store, DOCUMENT).unwrap();
+    store::append_team_change_after(&store, DOCUMENT, "second", b"two", head).unwrap();
+    let head = store::team_document_head(&store, DOCUMENT).unwrap();
+    assert!(schedule.due(DOCUMENT, head, now + Duration::from_secs(1)));
+    assert!(!schedule.due(DOCUMENT, head, now + Duration::from_secs(1)));
+    store::merge_received_team_snapshot(&store, DOCUMENT, |_| Ok(b"merged".to_vec())).unwrap();
+    let merged_head = store::team_document_head(&store, DOCUMENT).unwrap();
+    assert_eq!(merged_head, head);
+    assert!(!schedule.due(DOCUMENT, merged_head, now + Duration::from_secs(2)));
+    assert!(schedule.due(
+        DOCUMENT,
+        merged_head,
+        now + Duration::from_secs(1) + TEAM_DOCUMENT_SYNC_INTERVAL
+    ));
+    store::merge_team_snapshot(&store, DOCUMENT, |_| Ok(b"local-snapshot".to_vec())).unwrap();
+    let local_head = store::team_document_head(&store, DOCUMENT).unwrap();
+    assert_ne!(local_head, head);
+    assert!(schedule.due(
+        DOCUMENT,
+        local_head,
+        now + TEAM_DOCUMENT_SYNC_INTERVAL + Duration::from_secs(2)
+    ));
+    store::merge_team_snapshot(&store, DOCUMENT, |_| Ok(b"local-snapshot".to_vec())).unwrap();
+    assert_eq!(store::team_document_head(&store, DOCUMENT).unwrap(), local_head);
+    store::append_team_change_after(&store, DOCUMENT, "during-sync", b"three", local_head).unwrap();
+    assert!(schedule.due(
+        DOCUMENT,
+        store::team_document_head(&store, DOCUMENT).unwrap(),
+        now + TEAM_DOCUMENT_SYNC_INTERVAL + Duration::from_secs(2)
+    ));
 }

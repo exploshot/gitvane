@@ -105,7 +105,11 @@ impl TeamDocumentEndpoint {
         self.endpoint.bound_sockets()
     }
 
-    fn target(&self, peer: EndpointId, addresses: &[SocketAddr]) -> EndpointAddr {
+    pub fn has_relay(&self) -> bool {
+        self.relay.is_some()
+    }
+
+    pub fn target(&self, peer: EndpointId, addresses: &[SocketAddr]) -> EndpointAddr {
         let mut target = EndpointAddr::new(peer);
         if let Some(relay) = &self.relay {
             target = target.with_relay_url(relay.clone());
@@ -177,6 +181,9 @@ impl TeamDocumentEndpoint {
         let peer = EndpointId::from_bytes(peer.as_bytes())
             .map_err(|_| rejected(TeamDocumentRejection::UntrustedPeer))?;
         require_trusted(replica.trusted_devices(), &peer).await?;
+        if addresses.is_empty() && !self.has_relay() {
+            return Err(rejected(TeamDocumentRejection::PeerAddressUnavailable));
+        }
         let local = replica.converge(document.to_owned(), None).await?;
         let request = encode_request(document, &local.snapshot)?;
         let target = self.target(peer, addresses);

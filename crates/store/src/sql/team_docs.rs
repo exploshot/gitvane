@@ -184,16 +184,39 @@ pub fn create_team_document(
 pub fn merge_team_snapshot(
     store: &SqlStore,
     document: &str,
+    merge: impl FnMut(&[Vec<u8>]) -> Result<Vec<u8>>,
+) -> Result<()> {
+    merge_snapshot(store, document, merge, true)
+}
+
+pub fn merge_received_team_snapshot(
+    store: &SqlStore,
+    document: &str,
+    merge: impl FnMut(&[Vec<u8>]) -> Result<Vec<u8>>,
+) -> Result<()> {
+    merge_snapshot(store, document, merge, false)
+}
+
+fn merge_snapshot(
+    store: &SqlStore,
+    document: &str,
     mut merge: impl FnMut(&[Vec<u8>]) -> Result<Vec<u8>>,
+    local: bool,
 ) -> Result<()> {
     identifier(document)?;
     let snapshot_key = RecordKey::new().text(document).text(TEAM_SNAPSHOT_ID);
     store.durable().commit_optimistic(|snapshot| {
-        let expected = snapshot
-            .get(&TEAM_CHANGE_LOG, &snapshot_key)?
-            .map_or(RecordVersion::ABSENT, |record| record.version);
+        let previous = snapshot.get(&TEAM_CHANGE_LOG, &snapshot_key)?;
+        let expected = previous.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
         let merged = merge(&changes_in(snapshot, document)?)?;
         let mut writes = WriteSet::new();
+        if local && previous.as_ref().is_none_or(|record| record.value != merged) {
+            writes.put(
+                &TEAM_CHANGE_LOG,
+                &head_key(document),
+                &TEAM_SNAPSHOT_ID.as_bytes().to_vec(),
+            )?;
+        }
         writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;
         Ok((writes, ()))
     })
@@ -258,6 +281,11 @@ fn changes_in(snapshot: &Snapshot, document: &str) -> Result<Vec<Vec<u8>>> {
 pub fn list_team_changes(store: &SqlStore, document: &str) -> Result<Vec<Vec<u8>>> {
     identifier(document)?;
     changes_in(&store.durable().snapshot()?, document)
+}
+
+pub fn team_document_head(store: &SqlStore, document: &str) -> Result<TeamLogHead> {
+    identifier(document)?;
+    head_in(&store.durable().snapshot()?, document)
 }
 
 pub fn read_team_log(store: &SqlStore, document: &str) -> Result<TeamLogRead> {

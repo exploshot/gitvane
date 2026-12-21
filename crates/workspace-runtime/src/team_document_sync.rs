@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use store::TeamLogHead;
 use team_docs::{DeviceId, DeviceKey, ReplicaDocument, SignedUpdate};
 
 const COMMAND_NAME: &str = "team_document_sync";
@@ -217,7 +219,7 @@ fn fold_local_store(
     document: &dyn ReplicaDocument,
 ) -> Result<(), Error> {
     let store = store::open_peer_sql_store(data_dir)?;
-    store::merge_team_snapshot(&store, name, |stored| {
+    store::merge_received_team_snapshot(&store, name, |stored| {
         for update in stored {
             document.merge(update)?;
         }
@@ -364,6 +366,37 @@ impl PeerDocumentReplica {
         store::remember_team_peer_address(&self.store, &device.to_hex(), &address.to_string())
     }
 
+    pub fn sync_routes(
+        &self,
+        peer: Option<DeviceId>,
+        addresses: &[SocketAddr],
+        relay: bool,
+    ) -> Result<Vec<(DeviceId, Vec<SocketAddr>)>, Error> {
+        use shared_errors::TeamDocumentRejection;
+        let mut routes = self.peer_routes()?;
+        if let Some(peer) = peer {
+            routes.retain(|(device, _)| *device == peer);
+            let (_, known) = routes
+                .first_mut()
+                .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer })?;
+            for address in addresses {
+                self.remember_peer_address(&peer, *address)?;
+                if !known.contains(address) {
+                    known.push(*address);
+                }
+            }
+        }
+        if routes.is_empty() {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::NoTrustedPeer });
+        }
+        if !relay && routes.iter().all(|(_, addresses)| addresses.is_empty()) {
+            return Err(Error::TeamDocument {
+                reason: TeamDocumentRejection::PeerAddressUnavailable,
+            });
+        }
+        Ok(routes)
+    }
+
     pub fn peer_routes(&self) -> Result<Vec<(team_docs::DeviceId, Vec<SocketAddr>)>, Error> {
         peer_routes(&self.store, self.trusted_devices()?, self.key.device_id())
     }
@@ -394,4 +427,39 @@ pub fn peer_routes(
         routes.push((id, addresses));
     }
     Ok(routes)
+}
+
+impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica {
+    async fn converge(
+        &self,
+        document: String,
+        remote: Option<Vec<u8>>,
+    ) -> Result<Converged, Error> {
+        self.converge(document, remote).await
+    }
+
+    async fn trusted_devices(&self) -> Result<Vec<String>, Error> {
+        self.trusted_devices()
+    }
+}
+
+pub const TEAM_DOCUMENT_SYNC_INTERVAL: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+pub struct TeamDocumentSyncSchedule {
+    last: Option<(String, TeamLogHead, Instant)>,
+}
+
+impl TeamDocumentSyncSchedule {
+    pub fn due(&mut self, document: &str, head: TeamLogHead, now: Instant) -> bool {
+        if self.last.as_ref().is_some_and(|(previous, seen, started)| {
+            previous == document
+                && *seen == head
+                && now.duration_since(*started) < TEAM_DOCUMENT_SYNC_INTERVAL
+        }) {
+            return false;
+        }
+        self.last = Some((document.to_owned(), head, now));
+        true
+    }
 }

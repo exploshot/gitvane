@@ -31,7 +31,7 @@ const PROGRAMME_SERVE_GROUP: &str = "programme-presence-serve";
 const PROGRAMME_SYNC_GROUP: &str = "programme-sync";
 const PROGRAMME_SYNC_SKIPPED_GROUP: &str = "programme-sync-skipped";
 const PRESENCE_TICK_INTERVAL: Duration = Duration::from_secs(1);
-const SYNC_TICK_INTERVAL: Duration = Duration::from_secs(15);
+const SYNC_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 tracked_view!(PullRequestPanel);
 
@@ -933,7 +933,7 @@ impl PullRequestPanel {
     pub(super) fn drive_sync(cx: &mut Context<Self>) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                cx.background_executor().timer(SYNC_TICK_INTERVAL).await;
+                cx.background_executor().timer(SYNC_POLL_INTERVAL).await;
                 let Some(panel) = this.upgrade() else {
                     break;
                 };
@@ -950,6 +950,14 @@ impl PullRequestPanel {
                 let (Some(programme), Some(repository)) = (programme, repository) else {
                     continue;
                 };
+                match runtime.sync_due(programme.clone()).await {
+                    Ok(false) => continue,
+                    Ok(true) => {}
+                    Err(error) => {
+                        panel.update(cx, |panel, cx| panel.apply_sync(&programme, Err(error), cx));
+                        continue;
+                    }
+                }
                 let syncing = runtime.sync_tick(programme.clone(), PathBuf::from(repository));
                 let tick = track(
                     &jobs,
@@ -972,18 +980,14 @@ impl PullRequestPanel {
         };
         let skipped_key =
             MessageKey::bare(PROGRAMME_SYNC_SKIPPED_GROUP, MessageKind::TeamDocumentSyncFailed);
-        let key = MessageKey::bare(PROGRAMME_SYNC_GROUP, MessageKind::TeamDocumentSyncFailed);
         self.messages.update(cx, |messages, cx| {
-            if failures.is_empty() {
-                messages.dismiss_group(PROGRAMME_SYNC_GROUP, cx);
-            } else {
-                messages.push_keyed(
-                    key,
-                    copy::MULTIPLAN_SYNC_FAILED,
-                    Some(failures.join("\n")),
-                    cx,
-                );
-            }
+            messages.report_failures(
+                PROGRAMME_SYNC_GROUP,
+                MessageKind::TeamDocumentSyncFailed,
+                copy::MULTIPLAN_SYNC_FAILED,
+                &failures,
+                cx,
+            );
             if skipped.is_empty() {
                 messages.dismiss_group(PROGRAMME_SYNC_SKIPPED_GROUP, cx);
             } else {
@@ -1010,28 +1014,21 @@ impl PullRequestPanel {
             self.multiplan.set_present(names);
             cx.notify();
         }
-        let serve_key = MessageKey::bare(PROGRAMME_SERVE_GROUP, MessageKind::PresenceFailed);
-        let peer_key = MessageKey::bare(PROGRAMME_PRESENCE_GROUP, MessageKind::PresenceFailed);
         self.messages.update(cx, |messages, cx| {
-            match serve_failure {
-                Some(detail) => messages.push_keyed(
-                    serve_key,
-                    copy::MULTIPLAN_PRESENCE_FAILED,
-                    Some(detail),
-                    cx,
-                ),
-                None => messages.dismiss_group(PROGRAMME_SERVE_GROUP, cx),
-            }
-            if peer_failures.is_empty() {
-                messages.dismiss_group(PROGRAMME_PRESENCE_GROUP, cx);
-            } else {
-                messages.push_keyed(
-                    peer_key,
-                    copy::MULTIPLAN_PRESENCE_FAILED,
-                    Some(peer_failures.join("\n")),
-                    cx,
-                );
-            }
+            messages.report_failures(
+                PROGRAMME_SERVE_GROUP,
+                MessageKind::PresenceFailed,
+                copy::MULTIPLAN_PRESENCE_FAILED,
+                serve_failure.as_slice(),
+                cx,
+            );
+            messages.report_failures(
+                PROGRAMME_PRESENCE_GROUP,
+                MessageKind::PresenceFailed,
+                copy::MULTIPLAN_PRESENCE_FAILED,
+                &peer_failures,
+                cx,
+            );
         });
     }
 

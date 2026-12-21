@@ -617,6 +617,23 @@ impl MessageCentre {
         cx.notify();
     }
 
+    pub fn report_failures(
+        &mut self,
+        group: &str,
+        kind: MessageKind,
+        summary: &'static str,
+        failures: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        if failures.is_empty() {
+            self.dismiss_group(group, cx);
+        }
+        for failure in failures {
+            let key = MessageKey { group: group.to_owned(), kind, code: Some(failure.clone()) };
+            self.push_keyed(key, summary, Some(failure.clone()), cx);
+        }
+    }
+
     pub fn push_keyed(
         &mut self,
         key: MessageKey,

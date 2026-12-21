@@ -157,3 +157,35 @@ async fn iroh_round_trip_converges_both_repositories_and_reports_skipped_refs() 
     assert_eq!(merged_nodes(&client_path), expected);
     assert_eq!(merged_nodes(&server_path), expected);
 }
+
+#[tokio::test]
+async fn relay_only_target_carries_the_configured_rendezvous_url() {
+    let key = device_key();
+    let relay = "http://127.0.0.1:3340";
+    let endpoint = TeamDocumentEndpoint::bind(&key, Some(relay)).await.unwrap();
+    let peer = device_key().device_id();
+    let target = endpoint.target(peer.to_hex().parse().unwrap(), &[]);
+    assert_eq!(target.id.as_bytes(), peer.as_bytes());
+    assert_eq!(
+        target.relay_urls().map(ToString::to_string).collect::<Vec<_>>(),
+        vec![format!("{relay}/")]
+    );
+    assert_eq!(target.ip_addrs().count(), 0);
+    endpoint.close().await;
+}
+
+#[tokio::test]
+async fn a_trusted_peer_without_addresses_or_relay_has_a_route_error() {
+    let own = device_key();
+    let peer = device_key().device_id();
+    let replica =
+        GitReplica { path: String::new(), peer: CLIENT_PEER, trusted: vec![peer.to_hex()] };
+    let endpoint = TeamDocumentEndpoint::bind(&own, None).await.unwrap();
+    assert!(matches!(
+        endpoint.sync_with(&replica, DOCUMENT, &peer, &[]).await,
+        Err(shared_errors::Error::TeamDocument {
+            reason: TeamDocumentRejection::PeerAddressUnavailable
+        })
+    ));
+    endpoint.close().await;
+}

@@ -1,4 +1,5 @@
 mod branch_integration;
+mod copy;
 mod nested_reason;
 mod worktree_path;
 pub use nested_reason::NestedReason;

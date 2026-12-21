@@ -848,7 +848,7 @@ fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
         .map_err(|err| git_err(OPERATION, err))?
         == tree.id();
     let workdir_holds_head = repository
-        .diff_tree_to_workdir(Some(&head_tree), None)
+        .diff_tree_to_workdir(Some(&head_tree), Some(&mut diff_options))
         .map_err(|err| git_err(OPERATION, err))?
         .deltas()
         .next()

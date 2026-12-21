@@ -22,6 +22,8 @@ mod commit_detail;
 mod commit_graph;
 #[path = "../commit_trailer_breaks.rs"]
 mod commit_trailer_breaks;
+#[path = "../compare_files_window.rs"]
+mod compare_files_window;
 #[path = "../constellation_model.rs"]
 mod constellation_model;
 #[path = "../context_menu.rs"]

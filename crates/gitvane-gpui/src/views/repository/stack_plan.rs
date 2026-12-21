@@ -22,7 +22,7 @@ pub(super) fn plan_context<'a>(
     let recent = graph.recent_commits(PLAN_COMMIT_CANDIDATES).into_iter().enumerate();
     let mut commits: Vec<PlanCommit> = recent
         .map(|(index, row)| PlanCommit {
-            oid: row.sha.clone(),
+            oid: row.sha.to_string(),
             placed: Some(PlacedCommit {
                 index,
                 short: row.short.clone(),

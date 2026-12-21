@@ -105,9 +105,9 @@ use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, InsightsToggleAction,
     OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar,
-    centre_tab, choice_row, dropdown_host, file_selector, find_bar, find_key, hunk_actions,
-    menu_row, mode_pill, overflow_menu, segmented_control, switcher_button, switcher_dropdown,
-    switcher_item_id, tab_track,
+    centre_tab, choice_row, dropdown_host, find_bar, find_key, hunk_actions, menu_row, mode_pill,
+    overflow_menu, segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
+    tab_track, windowed_file_selector,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchReveal,
@@ -391,6 +391,7 @@ pub struct RepositoryView {
     diff: DiffModel,
     review_diff: DiffModel,
     diff_scroll: ScrollHandle,
+    compare_files_scroll: ScrollHandle,
     detail: Rc<DetailModel>,
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
@@ -603,6 +604,7 @@ impl RepositoryView {
             diff: DiffModel::default(),
             review_diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
+            compare_files_scroll: ScrollHandle::new(),
             detail: Rc::default(),
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
@@ -894,6 +896,7 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
+        self.sync_graph_worktrees();
         self.sync_operation_job(cx);
         if matches!(self.state, RepositoryState::Ready(_)) {
             if !self.open_deferred {
@@ -1029,6 +1032,7 @@ impl RepositoryView {
             self.graph.set_worktrees(&self.path, worktrees);
             self.load_worktree_counts(worktrees, cx);
         }
+        self.sync_graph_worktrees();
         if moved {
             self.reload_history(cx);
         }
@@ -1552,6 +1556,7 @@ impl RepositoryView {
         self.working.mark_unavailable(reason);
         self.data_revision += 1;
         self.state = RepositoryState::Unavailable(reason);
+        self.sync_graph_worktrees();
         self.refresh_coupling(cx);
     }
 
@@ -1726,6 +1731,7 @@ impl RepositoryView {
             return;
         };
         let subject = stash_label(preview.stash());
+        self.compare_files_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.compare_file = None;
         let loading = self.runtime.working_diff(self.path.clone(), preview.target());
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
@@ -2288,6 +2294,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.dependencies_mut(DiffSlot::History).set_commit(&new, std::slice::from_ref(&old));
+        self.compare_files_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.compare_file = None;
         let generation = self.compare_files.begin(&subject, path.is_some());
         self.diff.begin(&subject);
@@ -2383,20 +2390,21 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn diff_file_list(&self, cx: &mut Context<Self>) -> Scrollable<Div> {
+    fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
         let entries = match self.range_files() {
             Some(range) => range.entries(),
             None => self.diff.file_entries(),
         };
-        div().scroll_y(COMPARE_FILES_ID).child(file_selector(
+        windowed_file_selector(
+            COMPARE_FILES_ID,
+            &self.compare_files_scroll,
             entries,
             self.compare_file,
             compare_file_id,
             std::convert::identity,
             &on_select,
-            None,
-        ))
+        )
     }
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
@@ -2949,8 +2957,9 @@ impl RepositoryView {
                 self.refresh_amend_notices(cx);
             }
             WorkingEffect::Unavailable => self.dismiss_worktree_messages(&[path_text], cx),
-            WorkingEffect::Stale => {}
+            WorkingEffect::Stale => return,
         }
+        self.sync_graph_worktrees();
         cx.notify();
     }
 
@@ -2991,6 +3000,10 @@ impl RepositoryView {
             _ => &[],
         };
         worktree_rows(&self.path, self.working.change_counts(), listing, &self.worktree_counts)
+    }
+
+    fn sync_graph_worktrees(&mut self) {
+        self.graph.set_wip(self.graph_worktrees());
     }
 
     fn report_unavailable_worktrees(&mut self, rows: &[WorktreeRowView], cx: &mut Context<Self>) {
@@ -3148,6 +3161,7 @@ impl RepositoryView {
         }
         let rows = self.graph_worktrees();
         self.report_unavailable_worktrees(&rows, cx);
+        self.graph.set_wip(rows);
         self.retry_worktree_statuses(failed, cx);
         cx.notify();
     }
@@ -6024,7 +6038,6 @@ impl Render for RepositoryView {
         self.observe_issue_activation(window, cx);
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.keep_selection_in_view();
-            self.graph.set_wip(self.graph_worktrees());
             self.graph_columns.set_lane_count(self.graph.lane_count());
             self.graph_columns.set_available(
                 f32::from(window.viewport_size().width)

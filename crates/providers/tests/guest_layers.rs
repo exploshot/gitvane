@@ -356,3 +356,177 @@ async fn socks_proxy_schemes_are_accepted() {
         assert!(fetcher.is_ok(), "{scheme}");
     }
 }
+
+struct RegistryCredential;
+
+impl providers::guest_layers::GuestRegistryCredentials for RegistryCredential {
+    fn credentials(
+        &self,
+    ) -> shared_errors::Result<providers::guest_layers::GuestRegistryCredentialStream<'_>> {
+        Ok(Box::pin(futures_util::stream::iter([
+            providers::contract::auth::ApiToken::new("refused-token")
+                .map(|token| ("fixture-user".to_owned(), token)),
+            providers::contract::auth::ApiToken::new("fixture-github-token")
+                .map(|token| ("fixture-user".to_owned(), token)),
+        ])))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn private_registry_fetch_requires_authenticated_github_account() {
+    use openssl::asn1::Asn1Time;
+    use openssl::bn::BigNum;
+    use openssl::ec::{EcGroup, EcKey};
+    use openssl::hash::MessageDigest;
+    use openssl::nid::Nid;
+    use openssl::pkey::PKey;
+    use openssl::ssl::{SslAcceptor, SslMethod};
+    use openssl::x509::{X509, X509NameBuilder};
+    use std::io::Read;
+    use std::sync::Arc;
+
+    const PULL_TOKEN: &str = "fixture-pull-token";
+    const AUTHORIZATION: &str = "authorization: Basic Zml4dHVyZS11c2VyOmZpeHR1cmUtZ2l0aHViLXRva2Vu";
+    const MAX_REQUEST_BYTES: usize = 16 * 1024;
+    const REQUEST_COUNT: usize = 7;
+    let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
+    let files = [
+        ("layer.squashfs", "application/vnd.gitvane.agent-guest.layer-squashfs.v1"),
+        ("manifest.json", "application/vnd.gitvane.agent-guest.manifest.v1+json"),
+        ("size-report.json", "application/vnd.gitvane.agent-guest.size-report.v1+json"),
+    ];
+    let layers: Vec<_> = files
+        .iter()
+        .map(|(title, media_type)| {
+            serde_json::json!({
+                "mediaType": media_type,
+                "digest": format!("sha256:{digest}"),
+                "size": TEST_BYTES.len(),
+                "annotations": {"org.opencontainers.image.title": title},
+            })
+        })
+        .collect();
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "artifactType": "application/vnd.gitvane.agent-guest.v2",
+        "layers": layers,
+    }))
+    .expect("manifest");
+    let pin = shared_types::guest_artifact::GuestArtifactPin::new(
+        &format!("ghcr.io/exploshot/gitvane-agent-guest@sha256:{:x}", Sha256::digest(&manifest)),
+        &digest,
+        TEST_BYTES.len() as u64,
+    )
+    .expect("pin");
+    let key = PKey::from_ec_key(
+        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("curve"))
+            .expect("key"),
+    )
+    .expect("private key");
+    let mut name = X509NameBuilder::new().expect("name");
+    name.append_entry_by_text("CN", "ghcr.io").expect("common name");
+    let name = name.build();
+    let mut certificate = X509::builder().expect("certificate");
+    certificate
+        .set_serial_number(&BigNum::from_u32(1).expect("serial").to_asn1_integer().expect("serial"))
+        .expect("serial");
+    certificate.set_subject_name(&name).expect("subject");
+    certificate.set_issuer_name(&name).expect("issuer");
+    certificate.set_pubkey(&key).expect("public key");
+    certificate.set_not_before(&Asn1Time::days_from_now(0).expect("start")).expect("start");
+    certificate.set_not_after(&Asn1Time::days_from_now(1).expect("end")).expect("end");
+    certificate.sign(&key, MessageDigest::sha256()).expect("sign");
+    let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls_server()).expect("TLS");
+    acceptor.set_certificate(&certificate.build()).expect("certificate");
+    acceptor.set_private_key(&key).expect("key");
+    let acceptor = acceptor.build();
+    let listener = std::net::TcpListener::bind(TEST_HOST).expect("listener");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let address = listener.local_addr().expect("address");
+    let server = std::thread::spawn(move || {
+        let mut requests = 0;
+        for _ in 0..REQUEST_COUNT {
+            let deadline = std::time::Instant::now() + SERVER_WAIT;
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < deadline, "request timeout");
+                        std::thread::sleep(SERVER_POLL);
+                    }
+                    Err(error) => panic!("accept: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).expect("blocking stream");
+            stream.set_read_timeout(Some(SERVER_WAIT)).expect("timeout");
+            let mut stream = acceptor.accept(stream).expect("handshake");
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).expect("request");
+                request.extend_from_slice(&byte);
+                assert!(request.len() < MAX_REQUEST_BYTES);
+            }
+            let request = String::from_utf8(request).expect("headers");
+            let (status, body) = if request.starts_with("GET /token?") {
+                if request.contains(AUTHORIZATION) {
+                    ("200 OK", format!(r#"{{"token":"{PULL_TOKEN}"}}"#).into_bytes())
+                } else {
+                    ("401 Unauthorized", Vec::new())
+                }
+            } else {
+                assert!(request.contains(&format!("authorization: Bearer {PULL_TOKEN}\r\n")));
+                let manifest_path = format!(
+                    "GET /v2/exploshot/gitvane-agent-guest/manifests/sha256:{:x} ",
+                    Sha256::digest(&manifest)
+                );
+                if request.starts_with(&manifest_path) {
+                    ("200 OK", manifest.clone())
+                } else {
+                    assert!(request.starts_with(&format!(
+                        "GET /v2/exploshot/gitvane-agent-guest/blobs/sha256:{:x} ",
+                        Sha256::digest(TEST_BYTES)
+                    )));
+                    ("200 OK", TEST_BYTES.to_vec())
+                }
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .expect("headers");
+            stream.write_all(&body).expect("body");
+            requests += 1;
+        }
+        requests
+    });
+    let builder = || {
+        Client::builder()
+            .no_proxy()
+            .resolve("ghcr.io", address)
+            .tls_danger_accept_invalid_certs(true)
+            .timeout(SERVER_WAIT)
+    };
+    let anonymous = builder().build().expect("anonymous client")
+        .get("https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io")
+        .send().await.expect("anonymous request");
+    assert_eq!(anonymous.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let root = tempfile::tempdir().expect("root");
+    let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
+    let staging = cache.staging(&digest).expect("staging");
+    let authenticated = GuestLayerFetcher::with_client_builder(builder())
+        .expect("client")
+        .with_credentials(Arc::new(RegistryCredential));
+    assert_eq!(
+        authenticated.fetch(&pin, "codex", &staging).await.expect("authenticated fetch"),
+        TEST_BYTES.len() as u64
+    );
+    let mut downloaded = 0;
+    for (title, _) in files {
+        assert_eq!(std::fs::read(staging.path().join(title)).expect("downloaded blob"), TEST_BYTES);
+        downloaded += 1;
+    }
+    assert!(downloaded > 0);
+    assert_eq!(downloaded, 3);
+    assert_eq!(server.join().expect("registry"), REQUEST_COUNT);
+}

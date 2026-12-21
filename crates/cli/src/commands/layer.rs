@@ -115,7 +115,9 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
             Output::new(STATUS_COMMAND, &statuses, text)
         }
         LayerCommand::Fetch { name, all } => {
-            let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
+            let fetcher = gitvane_core::guest_layers::fetcher(std::sync::Arc::new(
+                store::open_peer_sql_store(&root)?,
+            ))?;
             install_layers(&root, name, all, &fetcher, FETCH_COMMAND).await
         }
         LayerCommand::Import { dir, name, all } => {

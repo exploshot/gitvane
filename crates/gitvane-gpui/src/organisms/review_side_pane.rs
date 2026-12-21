@@ -296,20 +296,64 @@ fn provider_pending_card(
         .into_any_element()
 }
 
-fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
-    let pending = props.pending_review.map(|pending| {
-        provider_pending_card(
+enum ThreadEntry<'a> {
+    Pending(&'a ProviderPendingReview),
+    Skeleton,
+    Empty,
+    GroupHeader(ReviewThreadState, usize),
+    Thread(usize, &'a ReviewThread),
+    Composer,
+}
+
+fn thread_entries<'a>(props: &ReviewSide<'a>) -> Vec<ThreadEntry<'a>> {
+    let pending = props.pending_review.map(ThreadEntry::Pending);
+    let middle: Vec<ThreadEntry<'a>> = match props.threads_status {
+        ReviewThreadsStatus::Loading => vec![ThreadEntry::Skeleton],
+        ReviewThreadsStatus::Failed => Vec::new(),
+        ReviewThreadsStatus::Loaded if props.threads.is_empty() => vec![ThreadEntry::Empty],
+        ReviewThreadsStatus::Loaded => grouped_threads(props.threads)
+            .flat_map(|group| {
+                let header = ThreadEntry::GroupHeader(group.state, group.members.len());
+                std::iter::once(header).chain(
+                    group
+                        .members
+                        .into_iter()
+                        .map(|(index, thread)| ThreadEntry::Thread(index, thread)),
+                )
+            })
+            .collect(),
+    };
+    pending.into_iter().chain(middle).chain(std::iter::once(ThreadEntry::Composer)).collect()
+}
+
+fn entry_row(entry: &ThreadEntry, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> AnyElement {
+    match entry {
+        ThreadEntry::Pending(pending) => provider_pending_card(
             pending,
             props.confirming_pending_delete,
             props.pending_busy,
             on_action,
-        )
-    });
-    pending
-        .into_iter()
-        .chain(thread_list_rows(props, on_action))
-        .chain(std::iter::once(conversation_composer(on_action)))
-        .collect()
+        ),
+        ThreadEntry::Skeleton => {
+            super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)
+                .into_any_element()
+        }
+        ThreadEntry::Empty => {
+            empty_state(copy::REVIEW_THREADS_EMPTY, None, REVIEW_THREADS_EMPTY_SELECTOR)
+                .into_any_element()
+        }
+        ThreadEntry::GroupHeader(state, count) => {
+            thread_group_header(*state, *count).into_any_element()
+        }
+        ThreadEntry::Thread(index, thread) => {
+            if props.thread_ui.is_open(thread, *index) {
+                thread_card(*index, thread, props.thread_ui, on_action).into_any_element()
+            } else {
+                thread_location(*index, thread, false, on_action)
+            }
+        }
+        ThreadEntry::Composer => conversation_composer(on_action),
+    }
 }
 
 fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
@@ -322,36 +366,15 @@ fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
     .into_any_element()
 }
 
-fn thread_list_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
-    match props.threads_status {
-        ReviewThreadsStatus::Loading => {
-            return vec![
-                super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)
-                    .into_any_element(),
-            ];
-        }
-        ReviewThreadsStatus::Failed => return Vec::new(),
-        ReviewThreadsStatus::Loaded if props.threads.is_empty() => {
-            return vec![
-                empty_state(copy::REVIEW_THREADS_EMPTY, None, REVIEW_THREADS_EMPTY_SELECTOR)
-                    .into_any_element(),
-            ];
-        }
-        ReviewThreadsStatus::Loaded => {}
-    }
-    grouped_threads(props.threads)
-        .flat_map(|group| {
-            let header = thread_group_header(group.state, group.members.len()).into_any_element();
-            let rows = group.members.into_iter().map(|(index, thread)| {
-                if props.thread_ui.is_open(thread, index) {
-                    thread_card(index, thread, props.thread_ui, on_action).into_any_element()
-                } else {
-                    thread_location(index, thread, false, on_action)
-                }
-            });
-            std::iter::once(header).chain(rows).collect::<Vec<_>>()
-        })
-        .collect()
+fn threads_list(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Stateful<Div> {
+    let entries = thread_entries(props);
+    scrollbar_frame(
+        (ElementId::from(REVIEW_SIDE_BODY_ID), SCROLL_FRAME_SUFFIX),
+        props.scroll,
+        div().id(REVIEW_SIDE_BODY_ID).flex().flex_col().gap_3().p_3().children(
+            entries.iter().map(|entry| div().flex_none().child(entry_row(entry, props, on_action))),
+        ),
+    )
 }
 
 pub(super) fn check_badge(state: ReviewCheckState) -> Div {
@@ -876,14 +899,7 @@ pub fn review_side_pane(
     let scroller = || div().flex_1().min_h_0().scroll_y(REVIEW_SIDE_BODY_ID);
     let content = match props.tab {
         ReviewSideTab::Overview => div().flex_1().min_h_0().child(overview).into_any_element(),
-        ReviewSideTab::Threads => scrollbar_frame(
-            (ElementId::from(REVIEW_SIDE_BODY_ID), SCROLL_FRAME_SUFFIX),
-            props.scroll,
-            div().id(REVIEW_SIDE_BODY_ID).flex().flex_col().gap_3().p_3().children(
-                threads_rows(props, on_action).into_iter().map(|row| div().flex_none().child(row)),
-            ),
-        )
-        .into_any_element(),
+        ReviewSideTab::Threads => threads_list(props, on_action).into_any_element(),
         ReviewSideTab::Checks => scroller().child(checks_body(props, on_action)).into_any_element(),
         ReviewSideTab::Pending => {
             scroller().child(pending_body(props, on_action)).into_any_element()

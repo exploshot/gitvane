@@ -219,7 +219,10 @@ pub enum MutationOperation {
         #[serde(default)]
         force: u8,
     },
-    PruneWorktrees {},
+    PruneWorktrees {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        abandon_cleanup: Option<std::path::PathBuf>,
+    },
 
     CreateTag {
         request: TagCreateRequest,
@@ -1377,8 +1380,24 @@ fn dispatch_mutation(
             git_engine::remove_worktree_with_branch(path, &request, force)
                 .map(MutationResult::RemoveWorktreeWithBranch)
         }
-        MutationOperation::PruneWorktrees {} => {
-            git_engine::prune_worktrees(path).map(MutationResult::PruneWorktrees)
+        MutationOperation::PruneWorktrees { abandon_cleanup } => {
+            let abandoned = abandon_cleanup
+                .map(|pointer| git_engine::abandon_merge_cleanup(path, &pointer))
+                .transpose()?;
+            match (git_engine::prune_worktrees(path), abandoned) {
+                (Ok(mut pruned), abandoned) => {
+                    if let Some(abandoned) = abandoned {
+                        pruned.cleanup_recovery.insert(0, abandoned);
+                    }
+                    Ok(MutationResult::PruneWorktrees(pruned))
+                }
+                (Err(source), Some(abandoned)) => Err(Error::WorktreePruneAfterAbandon {
+                    path: abandoned.path,
+                    detail: abandoned.detail,
+                    source: Box::new(source),
+                }),
+                (Err(error), None) => Err(error),
+            }
         }
 
         MutationOperation::CreateTag { request } => {

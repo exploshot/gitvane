@@ -27,11 +27,16 @@ fn positioned_text(top_left: Vertex, size: Vertex, label: String) -> Div {
         .w(px(size.0))
         .h(px(size.1))
         .flex()
+        .flex_col()
         .items_center()
         .justify_center()
         .type_secondary()
         .whitespace_nowrap()
-        .child(label)
+        .children(
+            label
+                .lines()
+                .map(|line| div().h(px(theme::DIAGRAM_LABEL_HEIGHT_PX)).child(line.to_owned())),
+        )
 }
 
 fn node_element(node: &PlacedNode) -> impl IntoElement {

@@ -121,6 +121,7 @@ fn non_indexed_remote_reads_preserve_their_typed_results() {
                 decisions: Vec::new(),
                 worktree_logical_bytes: std::collections::HashMap::new(),
                 measurement_errors: std::collections::HashMap::new(),
+                cleanup_recovery: Vec::new(),
             }),
         ),
         (

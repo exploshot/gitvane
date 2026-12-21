@@ -62,7 +62,6 @@ const CLEANUP_STATE_READ_FAILED: &str = "State read failed";
 const CLEANUP_EMPTY: &str = "No branches to clean up\n";
 const CLEANUP_LOGICAL_BYTES: &str = "logical bytes estimated";
 const CLEANUP_MEASUREMENT_FAILED: &str = "Worktree measurement failed";
-const CLEANUP_REPORT_UNAVAILABLE: &str = "Post-cleanup report unavailable";
 const CLEANUP_SUMMARY_FAILED: &str = "failed";
 pub const BLOCKER_WORKTREE_LOCKED: &str = "worktree locked by an agent";
 pub const BLOCKER_REPOSITORY_MUTATION_LEASE: &str =
@@ -726,7 +725,14 @@ async fn cleanup_branches(
             }
             None => None,
         };
-        let (worktree_registered, worktree_exists) = match (&worktrees, &failed.worktree_path) {
+        let failed_worktree_path = failed.worktree_path.clone().or_else(|| match &worktrees {
+            Some(Ok(ReadResult::Worktrees(worktrees))) => worktrees
+                .iter()
+                .find(|worktree| worktree.branch_name.as_deref() == Some(&failed.branch_name))
+                .map(|worktree| worktree.path.clone()),
+            _ => None,
+        });
+        let (worktree_registered, worktree_exists) = match (&worktrees, &failed_worktree_path) {
             (Some(Ok(ReadResult::Worktrees(worktrees))), Some(path)) => {
                 match worktrees.iter().find(|worktree| worktree.path == *path) {
                     Some(worktree) => {
@@ -753,7 +759,7 @@ async fn cleanup_branches(
         };
         failures.push(CleanupFailure {
             branch_name: failed.branch_name,
-            worktree_path: failed.worktree_path,
+            worktree_path: failed_worktree_path,
             branch_present,
             worktree_registered,
             worktree_exists,
@@ -790,7 +796,7 @@ async fn cleanup_branches(
     .with_leased_skips(&leased_worktrees, busy);
     result.measurement_errors = preparation.measurement_errors;
     let text = result.text();
-    let output = Output::new(HYGIENE_COMMAND, &result, text.clone())?;
+    let output = Output::new(HYGIENE_COMMAND, &result, text)?;
     let output = match (first_error.is_some(), first_busy.is_some()) {
         (true, _) => {
             output.with_exit_status(crate::reply::exit_code(shared_errors::ErrorClass::Internal))
@@ -802,21 +808,11 @@ async fn cleanup_branches(
         (false, false) => output,
     };
     match (first_error.or(first_busy), report_error) {
-        (None, None) => Ok(output),
-        (Some(error), None) => Ok(output.with_partial_failure(Failure::PartialActions {
-            source: Box::new(error),
-            actions: text,
-        })),
-        (None, Some(error)) => Ok(output.with_partial_failure(Failure::PartialActions {
-            source: Box::new(error),
-            actions: text,
-        })),
         (Some(error), Some(report_error)) => {
-            Ok(output.with_partial_failure(Failure::PartialActions {
-                source: Box::new(error),
-                actions: format!("{text}{CLEANUP_REPORT_UNAVAILABLE}: {}", report_error.message()),
-            }))
+            Ok(output.with_partial_failure(report_error).with_partial_failure(error))
         }
+        (Some(error), None) | (None, Some(error)) => Ok(output.with_partial_failure(error)),
+        (None, None) => Ok(output),
     }
 }
 

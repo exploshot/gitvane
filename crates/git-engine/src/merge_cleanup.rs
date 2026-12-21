@@ -94,7 +94,11 @@ const REV_PARSE_HEAD: [&str; 2] = ["rev-parse", "HEAD"];
 const UNPUSHED_WORK: [&str; 6] =
     ["rev-list", "-n1", "--exclude=refs/tags/*", "--all", "--not", "--remotes"];
 const SUBMODULE_STATUS: [&str; 4] = ["status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
+const SUBMODULE_STATUS_IGNORING_CTIME: [&str; 6] =
+    [CONFIG, IGNORE_CTIME, "status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
+const TRUST_CTIME: &str = "core.trustctime=true";
+const IGNORE_CTIME: &str = "core.trustctime=false";
 const CONFIG: &str = "-c";
 const HOOK_NAME: &str = "reference-transaction";
 const HOOKS_DIRECTORY: &str = "hooks";
@@ -109,6 +113,8 @@ const STAGING_INTENT_PREFIX: &str = "gitvane-merge-cleanup-intent-";
 #[cfg(unix)]
 const JOURNAL_SUFFIX: &str = ".json";
 #[cfg(unix)]
+const SNAPSHOT_DIRECTORY_SUFFIX_LENGTH: usize = 6;
+#[cfg(unix)]
 const STAGING_NONCE_BYTES: usize = 16;
 const FINDER_FILE: &str = ".DS_Store";
 const APPLEDOUBLE_PREFIX: &str = "._";
@@ -116,8 +122,6 @@ const STAGED_CHECKOUT: &str = "checkout";
 const RECOVERY_CHECKOUT: &str = "recovery";
 const WORKTREE_GIT_METADATA: &str = ".git";
 const INDEX_STAGE_NORMAL: i32 = 0;
-#[cfg(unix)]
-const GIT_PATH_SEPARATOR: u8 = b'/';
 #[cfg(unix)]
 const QUARANTINE_RECORD_VERSION: u8 = 2;
 #[cfg(unix)]
@@ -173,9 +177,14 @@ pub(crate) mod cleanup_check {
     pub const REGISTRATION: &str = "cleanup checkout matches its worktree registration";
     pub const GITLINK: &str = "cleanup checkout gitlink matches its registered admin directory";
     pub const REGISTRATION_ABSENT: &str = "backup worktree registration was pruned";
-    pub const BACKUP_EMPTY: &str = "backup without a gitlink has no remaining entries";
     pub const BRANCH_IDENTITY: &str = "cleanup branch matches its registered checkout HEAD";
     pub const DETACH_PROVENANCE: &str = "detached HEAD transition names the recorded branch";
+    #[cfg(unix)]
+    pub const ORPHANED: &str =
+        "cleanup record names a checkout that is neither present nor registered";
+    #[cfg(unix)]
+    pub const SNAPSHOT_UNMATCHED: &str =
+        "prune snapshot matches a restored worktree admin directory";
     pub const SCOPE_DISCOVERY: &str = "pending cleanup ownership discovery";
     pub const SNAPSHOT_RECORDING: &str = "recorded checkout snapshot validation";
     pub const SNAPSHOT_REMOVAL: &str = "recorded backup snapshot removal";
@@ -192,6 +201,8 @@ pub(crate) mod cleanup_check {
     pub const STAGING_PREFIX: &str = "staging filename has the cleanup prefix";
     pub const STAGING_NONCE: &str = "staging filename has a valid cleanup nonce";
     pub const STAGING_IDENTITY: &str = "staging device and inode match the record";
+    pub const POINTER_JOURNAL_IDENTITY: &str = "pointer and journal staging identities match; restore the matching pointer and journal from a trusted copy before retrying";
+    pub const ARCHIVE_IDENTITY: &str = "archive and journal device and inode match; move the conflicting .abandoned archive aside before retrying";
     pub const ROOT: &str = "staging directory belongs to the recorded root";
     pub const SINGLE_LINK: &str = "temporary record has exactly one hard link";
     pub const BACKUP_PATH: &str = "backup path matches the recorded backup";
@@ -935,7 +946,19 @@ pub(crate) fn linked_worktree_has_changes(
     untracked: &'static str,
     submodules: SubmoduleStatus,
 ) -> Result<bool, Error> {
+    worktree_status_has_changes(linked, environment, untracked, submodules, TRUST_CTIME)
+}
+
+fn worktree_status_has_changes(
+    linked: &Repository,
+    environment: GitEnvironmentPolicy,
+    untracked: &'static str,
+    submodules: SubmoduleStatus,
+    ctime_config: &'static str,
+) -> Result<bool, Error> {
     let output = command(linked, environment)?
+        .arg(CONFIG)
+        .arg(ctime_config)
         .arg(CONFIG)
         .arg(STATUS_CONFIG)
         .arg(STATUS)
@@ -996,7 +1019,7 @@ fn check_cleanup_worktree(
         Some(blocker) => return Err(refuse_worktree_cleanup_blocker(path, blocker)),
         None => {}
     }
-    check_submodule_work(linked, path, environment)
+    check_submodule_work(linked, path, environment, &SUBMODULE_STATUS)
 }
 
 fn normalized_join(base: &std::path::Path, relative: &str) -> std::path::PathBuf {
@@ -1064,6 +1087,7 @@ fn check_submodule_work(
     linked: &Repository,
     original_path: &str,
     environment: GitEnvironmentPolicy,
+    status_arguments: &[&str],
 ) -> Result<(), Error> {
     let checkout = linked
         .workdir()
@@ -1084,7 +1108,7 @@ fn check_submodule_work(
             continue;
         };
         let work = Some(work_tree.as_path());
-        let status = submodule_output(&git_dir, work, environment, &SUBMODULE_STATUS)?;
+        let status = submodule_output(&git_dir, work, environment, status_arguments)?;
         let head = submodule_output(&git_dir, work, environment, &REV_PARSE_HEAD)?;
         let unpushed = submodule_output(&git_dir, work, environment, &UNPUSHED_WORK)?;
         if !status.is_empty()
@@ -1361,6 +1385,27 @@ fn backing_files_match(left: &std::path::Path, right: &std::path::Path) -> Resul
     Ok(left.len() == right.len() && modified(&left)? == modified(&right)?)
 }
 
+fn tracked_directory_paths(
+    index: &git2::Index,
+) -> Result<std::collections::BTreeSet<std::path::PathBuf>, Error> {
+    let mut directories = std::collections::BTreeSet::new();
+    for entry in index.iter() {
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt;
+
+            std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&entry.path))
+        };
+        #[cfg(not(unix))]
+        let path = std::path::PathBuf::from(
+            std::str::from_utf8(&entry.path)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?,
+        );
+        directories.extend(path.ancestors().map(std::path::Path::to_path_buf));
+    }
+    Ok(directories)
+}
+
 fn verify_snapshot_checkout(
     linked: &Repository,
     recovery: &std::path::Path,
@@ -1370,36 +1415,27 @@ fn verify_snapshot_checkout(
     allow_ignored: bool,
 ) -> Result<(), Error> {
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
+    let tracked_directories =
+        if allow_ignored { tracked_directory_paths(&index)? } else { Default::default() };
+    let cache = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let ignored = |relative: &std::path::Path, kind: SnapshotKind| -> Result<bool, Error> {
-        if !allow_ignored || relative == std::path::Path::new(WORKTREE_GIT_METADATA) {
+        if relative.file_name() == Some(std::ffi::OsStr::new(WORKTREE_GIT_METADATA))
+            || (!allow_ignored && matches!(kind, SnapshotKind::Directory))
+        {
             return Ok(false);
         }
+        if let Some(known) = cache.borrow().get(relative) {
+            return Ok(*known);
+        }
         let tracked = if matches!(kind, SnapshotKind::Directory) {
-            #[cfg(unix)]
-            {
-                use std::os::unix::ffi::OsStrExt;
-
-                let bytes = relative.as_os_str().as_bytes();
-                index.iter().any(|entry| {
-                    entry.path.as_slice() == bytes
-                        || (entry.path.starts_with(bytes)
-                            && entry.path.get(bytes.len()) == Some(&GIT_PATH_SEPARATOR))
-                })
-            }
-            #[cfg(not(unix))]
-            {
-                index.iter().any(|entry| match std::str::from_utf8(&entry.path) {
-                    Ok(path) => std::path::Path::new(path).starts_with(relative),
-                    Err(_) => true,
-                })
-            }
+            tracked_directories.contains(relative)
         } else {
             index.get_path(relative, INDEX_STAGE_NORMAL).is_some()
         };
-        if tracked {
-            return Ok(false);
-        }
-        linked.status_should_ignore(relative).map_err(|error| git_err(OPERATION, error))
+        let flagged = !tracked
+            && linked.status_should_ignore(relative).map_err(|error| git_err(OPERATION, error))?;
+        cache.borrow_mut().insert(relative.to_path_buf(), flagged);
+        Ok(flagged)
     };
     let mut expected: std::collections::BTreeMap<&std::path::Path, &SnapshotEntry> =
         std::collections::BTreeMap::new();
@@ -1410,6 +1446,8 @@ fn verify_snapshot_checkout(
         }
         if !ignored(&entry.relative, entry.kind)? {
             expected.insert(entry.relative.as_path(), entry);
+        } else if !allow_ignored {
+            return Err(refused(branch_name, SNAPSHOT_CHANGED));
         }
     }
     let mut directories = vec![recovery.to_path_buf()];
@@ -1436,7 +1474,7 @@ fn verify_snapshot_checkout(
             } else {
                 return Err(refused(branch_name, SNAPSHOT_CHANGED));
             };
-            if ignored(&relative, kind)? {
+            if allow_ignored && ignored(&relative, kind)? {
                 continue;
             }
             if matches!(kind, SnapshotKind::File)
@@ -1973,7 +2011,6 @@ fn validate_merge_cleanup_scope(
     record: &MergeCleanupQuarantineRecord,
 ) -> std::io::Result<PendingMergeCleanupScope> {
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::MetadataExt;
 
     let staging = record.staging.clone();
     let parent = root.parent().ok_or_else(|| invalid_cleanup(root, cleanup_check::PARENT))?;
@@ -1988,7 +2025,7 @@ fn validate_merge_cleanup_scope(
     validate_cleanup(
         record.staging_identity == pointer.staging_identity,
         journal,
-        cleanup_check::STAGING_IDENTITY,
+        cleanup_check::POINTER_JOURNAL_IDENTITY,
     )?;
     validate_cleanup(staging.parent() == Some(root), &staging, cleanup_check::ROOT)?;
     validate_cleanup(
@@ -2013,11 +2050,25 @@ fn validate_merge_cleanup_scope(
         journal,
         cleanup_check::LOCAL_BRANCH,
     )?;
-    if let Some(metadata) = merge_cleanup_metadata(&staging)? {
-        validate_cleanup(metadata.is_dir(), &staging, cleanup_check::DIRECTORY)?;
+    Ok(PendingMergeCleanupScope {
+        validated: true,
+        checkout: Some(record.checkout.clone()),
+        branch_ref: Some(record.branch_ref.clone()),
+        ..Default::default()
+    })
+}
+
+#[cfg(unix)]
+fn validate_merge_cleanup_directories(
+    record: &MergeCleanupQuarantineRecord,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    if let Some(metadata) = merge_cleanup_metadata(&record.staging)? {
+        validate_cleanup(metadata.is_dir(), &record.staging, cleanup_check::DIRECTORY)?;
         validate_cleanup(
             (metadata.dev(), metadata.ino()) == record.staging_identity,
-            &staging,
+            &record.staging,
             cleanup_check::STAGING_IDENTITY,
         )?;
     }
@@ -2031,12 +2082,7 @@ fn validate_merge_cleanup_scope(
             cleanup_check::CHECKOUT_IDENTITY,
         )?;
     }
-    Ok(PendingMergeCleanupScope {
-        validated: true,
-        checkout: Some(record.checkout.clone()),
-        branch_ref: Some(record.branch_ref.clone()),
-        claimed_branch_ref: None,
-    })
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -2107,6 +2153,7 @@ fn replay_merge_cleanup_record(
     let mut record = read_merge_cleanup_journal(journal)?;
     validate_cleanup(record.version == QUARANTINE_RECORD_VERSION, journal, cleanup_check::VERSION)?;
     let mut validated_scope = validate_merge_cleanup_scope(repo, root, journal, pointer, &record)?;
+    validate_merge_cleanup_directories(&record)?;
     let staging = record.staging.clone();
     if let Some(backup) = &record.backup {
         let backup_staging = backup
@@ -2212,7 +2259,10 @@ fn replay_merge_cleanup_record(
                 quarantine.quarantine
                     == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
             }
-            None => checkout_registered(repo, &record.checkout)?,
+            None => {
+                checkout_registered(repo, &record.checkout)?
+                    || cleanup_record_orphaned(repo, &record)?
+            }
         };
     if restores_checkout {
         bind_merge_cleanup_scope(repo, &record, &mut validated_scope)?;
@@ -2251,6 +2301,15 @@ fn replay_merge_cleanup_record(
         write_merge_cleanup_journal(&staging, &record, true)?;
     }
     *scope = validated_scope;
+    if record.quarantine.is_some()
+        && let Some(metadata) = merge_cleanup_metadata(&recovery)?
+    {
+        validate_cleanup(
+            metadata.is_dir() && (metadata.dev(), metadata.ino()) == record.checkout_identity,
+            &recovery,
+            cleanup_check::CHECKOUT_IDENTITY,
+        )?;
+    }
     if branch_exists && let (Some(backup), Some(_)) = (&record.backup, &record.quarantine) {
         let identity = backup
             .identity
@@ -2403,10 +2462,10 @@ fn replay_merge_cleanup_record(
     finish_merge_cleanup_stage(repo, &staging)
 }
 
-#[cfg(unix)]
 #[derive(Default)]
 pub(crate) struct MergeCleanupRecovery {
     pub outcomes: Vec<shared_types::MergeCleanupRecoveryOutcome>,
+    #[cfg(unix)]
     pending: Vec<(PendingMergeCleanupScope, Error)>,
 }
 
@@ -2414,9 +2473,17 @@ pub(crate) struct MergeCleanupRecovery {
 #[derive(Default)]
 struct PendingMergeCleanupScope {
     validated: bool,
+    named: bool,
     checkout: Option<std::path::PathBuf>,
     branch_ref: Option<String>,
     claimed_branch_ref: Option<String>,
+}
+
+#[cfg(unix)]
+impl PendingMergeCleanupScope {
+    fn names_only(&self) -> bool {
+        !self.validated && !self.named
+    }
 }
 
 #[cfg(unix)]
@@ -2433,7 +2500,7 @@ impl MergeCleanupRecovery {
     pub(crate) fn reserves_checkout(&self, checkout: &std::path::Path) -> bool {
         self.pending
             .iter()
-            .any(|(scope, _)| !scope.validated || scope.checkout.as_deref() == Some(checkout))
+            .any(|(scope, _)| scope.names_only() || scope.checkout.as_deref() == Some(checkout))
     }
 
     pub(crate) fn permits_unrelated_missing_detached_checkout(
@@ -2482,7 +2549,7 @@ impl MergeCleanupRecovery {
             if same_checkout || same_branch {
                 return Err(error.clone());
             }
-            if !scope.validated {
+            if scope.names_only() {
                 let target_live =
                     crate::worktrees::cleanup_target_is_live(repo, checkout, branch_name);
                 if !matches!(target_live, Ok(true)) {
@@ -2522,8 +2589,12 @@ impl MergeCleanupRecovery {
                 return Err(error.clone());
             }
             let intent = common.join(format!("{STAGING_INTENT_PREFIX}{suffix}"));
-            let discovered = discover_merge_cleanup_scope(repo, &common, &intent)
-                .map_err(|source| cleanup_recovery_error(&intent, source))?;
+            let DiscoveredCleanup::Scope(discovered) =
+                discover_merge_cleanup_scope(repo, &common, &intent)
+                    .map_err(|source| cleanup_recovery_error(&intent, source))?
+            else {
+                return Ok(false);
+            };
             return Ok(discovered.validated
                 && discovered.checkout.as_deref() == Some(checkout)
                 && discovered.branch_ref == scope.branch_ref
@@ -2549,6 +2620,7 @@ impl MergeCleanupRecovery {
             Ok(false) => return,
             Ok(true) => (StagedPathStatus::Completed, None, None, Vec::new()),
             Err(source) => {
+                let abandonable = cleanup_replay_requires_abandonment(&source);
                 let error = cleanup_recovery_error(path, source);
                 let code = error.code().to_owned();
                 let detail = error.to_string();
@@ -2557,13 +2629,19 @@ impl MergeCleanupRecovery {
                     Some(path) => path,
                     None => repo.commondir(),
                 };
-                let recovery_command = vec![
+                let mut recovery_command = vec![
                     RECOVERY_EXECUTABLE.to_owned(),
                     RECOVERY_REPOSITORY_FLAG.to_owned(),
                     repository_path.to_string_lossy().into_owned(),
                     RECOVERY_WORKTREE_COMMAND.to_owned(),
                     RECOVERY_PRUNE_COMMAND.to_owned(),
                 ];
+                if abandonable {
+                    recovery_command.extend([
+                        RECOVERY_ABANDON_FLAG.to_owned(),
+                        path.to_string_lossy().into_owned(),
+                    ]);
+                }
                 (StagedPathStatus::RequiresAttention, Some(code), Some(detail), recovery_command)
             }
         };
@@ -2586,6 +2664,13 @@ const RECOVERY_WORKTREE_COMMAND: &str = "worktree";
 #[cfg(unix)]
 const RECOVERY_PRUNE_COMMAND: &str = "prune";
 #[cfg(unix)]
+const RECOVERY_ABANDON_FLAG: &str = "--abandon-cleanup";
+#[cfg(unix)]
+const ABANDONED_EXTENSION: &str = "abandoned";
+#[cfg(unix)]
+const RECOVERY_RETAINED: &str = "Replay abandoned; recovery copies kept";
+const REGISTRATION_MISSING: &str = "cleanup checkout has no matching worktree registration";
+#[cfg(unix)]
 const CHECK_INTENT_PATH: &str = "intent path matches staging name";
 #[cfg(unix)]
 const CHECK_POINTER_PATH: &str = "pointer path matches staging name";
@@ -2593,6 +2678,29 @@ const CHECK_POINTER_PATH: &str = "pointer path matches staging name";
 const CHECK_STAGING_ROOT: &str = "staging root matches repository identity";
 #[cfg(unix)]
 const CHECK_ORPHAN_JOURNAL: &str = "journal has a published pointer";
+
+#[cfg(unix)]
+fn cleanup_replay_requires_abandonment(source: &std::io::Error) -> bool {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> =
+        source.get_ref().map(|error| error as _);
+    while let Some(error) = cause {
+        if matches!(
+            error.downcast_ref::<Error>(),
+            Some(Error::MergeCleanupEntryChanged { .. })
+                | Some(Error::MergeCleanupValidation {
+                    check: REGISTRATION_MISSING
+                        | cleanup_check::CHECKOUT_IDENTITY
+                        | cleanup_check::BACKUP_DIRECTORY_MATCH
+                        | cleanup_check::STAGING_IDENTITY,
+                    ..
+                })
+        ) {
+            return true;
+        }
+        cause = error.source();
+    }
+    false
+}
 
 #[cfg(unix)]
 fn cleanup_recovery_error(path: &std::path::Path, source: std::io::Error) -> Error {
@@ -2660,15 +2768,12 @@ fn replay_merge_cleanup_staging_intent(
 }
 
 #[cfg(unix)]
-fn replay_merge_cleanup_pointer(
+fn validate_merge_cleanup_pointer<'a>(
     repo: &Repository,
     common: &std::path::Path,
     path: &std::path::Path,
-    scope: &mut PendingMergeCleanupScope,
-) -> std::io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-
-    let pointer = read_merge_cleanup_pointer(path)?;
+    pointer: &'a MergeCleanupJournalPointer,
+) -> std::io::Result<&'a std::path::Path> {
     let staging = &pointer.staging;
     let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
     let parent = root.parent().ok_or_else(|| invalid_cleanup(root, cleanup_check::PARENT))?;
@@ -2685,10 +2790,30 @@ fn replay_merge_cleanup_pointer(
     )?;
     validate_cleanup(merge_cleanup_staging_root(repo, parent)? == root, root, CHECK_STAGING_ROOT)?;
     merge_cleanup_journal_temporary_prefix(staging)?;
+    Ok(root)
+}
+
+#[cfg(unix)]
+fn replay_merge_cleanup_pointer(
+    repo: &Repository,
+    common: &std::path::Path,
+    path: &std::path::Path,
+    scope: &mut PendingMergeCleanupScope,
+    outcomes: &mut Vec<shared_types::MergeCleanupRecoveryOutcome>,
+) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let pointer = read_merge_cleanup_pointer(path)?;
+    let staging = &pointer.staging;
+    let root = validate_merge_cleanup_pointer(repo, common, path, &pointer)?;
     if let Some(metadata) = merge_cleanup_metadata(root)? {
         validate_cleanup(metadata.is_dir(), root, cleanup_check::DIRECTORY)?;
     }
     let journal = merge_cleanup_journal_path(staging)?;
+    if merge_cleanup_metadata(&journal.with_extension(ABANDONED_EXTENSION))?.is_some() {
+        outcomes.push(abandon_merge_cleanup_record(repo, path)?);
+        return Ok(false);
+    }
     if merge_cleanup_metadata(&journal)?.is_some() {
         replay_merge_cleanup_record(repo, root, &journal, &pointer, scope)?;
         return Ok(true);
@@ -2738,14 +2863,12 @@ fn bind_merge_cleanup_scope(
         .checkout
         .to_str()
         .ok_or_else(|| invalid_cleanup(&record.checkout, cleanup_check::REGISTRATION))?;
-    let registration =
-        registered_worktree(repo, checkout, &record.branch_ref).map_err(|error| {
-            cleanup_step(
-                &record.checkout,
-                cleanup_check::REGISTRATION,
-                std::io::Error::other(error),
-            )
-        })?;
+    if cleanup_record_orphaned(repo, record)? {
+        return Err(invalid_cleanup(&record.checkout, cleanup_check::ORPHANED));
+    }
+    let registration = registered_worktree(repo, checkout).map_err(|error| {
+        cleanup_step(&record.checkout, cleanup_check::REGISTRATION, std::io::Error::other(error))
+    })?;
     let name = registration
         .name()
         .map_err(|error| {
@@ -2886,15 +3009,17 @@ fn validate_pruned_merge_cleanup_backup(
         &backup.path,
         cleanup_check::CHECKOUT_IDENTITY,
     )?;
-    let gitlink = backup.path.join(CHECKOUT_GITLINK);
+    validate_pruned_cleanup_gitlink(repo, &backup.path)
+}
+
+#[cfg(unix)]
+fn validate_pruned_cleanup_gitlink(
+    repo: &Repository,
+    checkout: &std::path::Path,
+) -> std::io::Result<()> {
+    let gitlink = checkout.join(CHECKOUT_GITLINK);
     if merge_cleanup_metadata(&gitlink)?.is_none() {
-        let mut entries = std::fs::read_dir(&backup.path)
-            .map_err(|error| cleanup_step(&backup.path, cleanup_check::DIRECTORY_READ, error))?;
-        let first = entries
-            .next()
-            .transpose()
-            .map_err(|error| cleanup_step(&backup.path, cleanup_check::DIRECTORY_READ, error))?;
-        return validate_cleanup(first.is_none(), &backup.path, cleanup_check::BACKUP_EMPTY);
+        return Ok(());
     }
     let bytes = read_merge_cleanup_bytes(&gitlink, MAX_GITLINK_BYTES)?;
     let text = std::str::from_utf8(&bytes).map_err(|error| {
@@ -2927,100 +3052,330 @@ fn validate_pruned_merge_cleanup_backup(
 }
 
 #[cfg(unix)]
+fn is_prune_snapshot_name(name: &[u8]) -> bool {
+    name.strip_prefix(STAGING_PREFIX.as_bytes()).is_some_and(|suffix| {
+        suffix.len() == SNAPSHOT_DIRECTORY_SUFFIX_LENGTH
+            && suffix.iter().all(u8::is_ascii_alphanumeric)
+    })
+}
+
+#[cfg(unix)]
+fn directories_match(left: &std::path::Path, right: &std::path::Path) -> std::io::Result<bool> {
+    let mut pending = vec![(left.to_path_buf(), right.to_path_buf())];
+    while let Some((left, right)) = pending.pop() {
+        let mut names = std::fs::read_dir(&left)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let mut other = std::fs::read_dir(&right)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        names.sort();
+        other.sort();
+        if names != other {
+            return Ok(false);
+        }
+        for name in names {
+            let (left, right) = (left.join(&name), right.join(&name));
+            let (left_metadata, right_metadata) =
+                (std::fs::symlink_metadata(&left)?, std::fs::symlink_metadata(&right)?);
+            if left_metadata.is_dir() && right_metadata.is_dir() {
+                pending.push((left, right));
+            } else if left_metadata.is_file() && right_metadata.is_file() {
+                if std::fs::read(&left)? != std::fs::read(&right)? {
+                    return Ok(false);
+                }
+            } else {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn sweep_restored_prune_snapshot(
+    common: &std::path::Path,
+    snapshot: &std::path::Path,
+) -> std::io::Result<bool> {
+    let Some(metadata) = merge_cleanup_metadata(snapshot)? else {
+        return Ok(true);
+    };
+    let saved = snapshot.join(ADMIN_SNAPSHOT);
+    let single_saved_admin = metadata.is_dir()
+        && std::fs::read_dir(snapshot)
+            .map_err(|error| cleanup_step(snapshot, cleanup_check::DIRECTORY_READ, error))?
+            .count()
+            == 1
+        && merge_cleanup_metadata(&saved)?.is_some_and(|saved| saved.is_dir());
+    if !single_saved_admin {
+        return Ok(false);
+    }
+    let admin_root = common.join(WORKTREE_ADMIN_DIRECTORY);
+    let registered = match std::fs::read_dir(&admin_root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(cleanup_step(&admin_root, cleanup_check::DIRECTORY_READ, error)),
+    };
+    for entry in registered {
+        let admin = entry
+            .map_err(|error| cleanup_step(&admin_root, cleanup_check::DIRECTORY_READ, error))?
+            .path();
+        let restored = std::fs::symlink_metadata(&admin).is_ok_and(|metadata| metadata.is_dir());
+        if restored && directories_match(&saved, &admin)? {
+            std::fs::remove_dir_all(snapshot)
+                .map_err(|error| cleanup_step(snapshot, cleanup_check::STAGING_REMOVAL, error))?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(unix)]
+enum DiscoveredCleanup {
+    Scope(PendingMergeCleanupScope),
+    Orphaned(Box<MergeCleanupQuarantineRecord>),
+    Blocked(PendingMergeCleanupScope, std::io::Error),
+}
+
+#[cfg(unix)]
+fn cleanup_record_orphaned(
+    repo: &Repository,
+    record: &MergeCleanupQuarantineRecord,
+) -> std::io::Result<bool> {
+    if checkout_registered(repo, &record.checkout)? {
+        return Ok(false);
+    }
+    let candidates = [
+        record.checkout.clone(),
+        record.staging.join(STAGED_CHECKOUT),
+        record.staging.join(RECOVERY_CHECKOUT),
+    ];
+    for candidate in
+        candidates.into_iter().chain(record.backup.iter().map(|backup| backup.path.clone()))
+    {
+        if merge_cleanup_metadata(&candidate)?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn discard_orphaned_cleanup(
+    common: &std::path::Path,
+    record: &MergeCleanupQuarantineRecord,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let staging = &record.staging;
+    let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
+    if let Some(metadata) = merge_cleanup_metadata(staging)? {
+        validate_cleanup(metadata.is_dir(), staging, cleanup_check::DIRECTORY)?;
+        remove_unrecorded_merge_cleanup_staging(staging, (metadata.dev(), metadata.ino()))?;
+    }
+    for path in [merge_cleanup_journal_path(staging)?, merge_cleanup_pointer_path(common, staging)?]
+    {
+        if merge_cleanup_metadata(&path)?.is_some() {
+            std::fs::remove_file(&path)
+                .map_err(|error| cleanup_step(&path, cleanup_check::FILE_REMOVAL, error))?;
+        }
+    }
+    if merge_cleanup_metadata(root)?.is_some() {
+        sync_cleanup_directory(root)?;
+        remove_merge_cleanup_staging_root_after_replay(root, staging)?;
+    }
+    sync_cleanup_directory(common)?;
+    remove_merge_cleanup_intent(common, staging)
+}
+
+#[cfg(unix)]
 fn discover_merge_cleanup_scope(
     repo: &Repository,
     common: &std::path::Path,
     intent_path: &std::path::Path,
-) -> std::io::Result<PendingMergeCleanupScope> {
-    use std::os::unix::fs::MetadataExt;
-
+) -> std::io::Result<DiscoveredCleanup> {
     if merge_cleanup_metadata(intent_path)?.is_none() {
-        return Ok(PendingMergeCleanupScope::default());
+        return Ok(DiscoveredCleanup::Scope(PendingMergeCleanupScope::default()));
     }
     let intent = read_validated_merge_cleanup_intent(repo, common, intent_path)?;
     let staging = &intent.staging;
     let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
-    let metadata = merge_cleanup_metadata(staging)?
-        .ok_or_else(|| invalid_cleanup(staging, cleanup_check::STAGING_IDENTITY))?;
-    validate_cleanup(metadata.is_dir(), staging, cleanup_check::DIRECTORY)?;
     let journal = merge_cleanup_journal_path(staging)?;
     let record = read_merge_cleanup_journal(&journal)?;
     let pointer = MergeCleanupJournalPointer {
         version: intent.version,
         repository_identity: intent.repository_identity,
         staging: staging.clone(),
-        staging_identity: (metadata.dev(), metadata.ino()),
+        staging_identity: record.staging_identity,
     };
     let mut scope = validate_merge_cleanup_scope(repo, root, &journal, &pointer, &record)?;
-    bind_merge_cleanup_scope(repo, &record, &mut scope)?;
-    Ok(scope)
+    if let Err(source) = validate_merge_cleanup_directories(&record) {
+        if !cleanup_replay_requires_abandonment(&source) {
+            return Err(source);
+        }
+        scope.validated = false;
+        scope.named = true;
+        return Ok(DiscoveredCleanup::Blocked(scope, source));
+    }
+    if cleanup_record_orphaned(repo, &record)? {
+        return Ok(DiscoveredCleanup::Orphaned(Box::new(record)));
+    }
+    if checkout_registered(repo, &record.checkout)? {
+        bind_merge_cleanup_scope(repo, &record, &mut scope)?;
+    } else {
+        for checkout in [
+            record.checkout.as_path(),
+            &staging.join(STAGED_CHECKOUT),
+            &staging.join(RECOVERY_CHECKOUT),
+        ]
+        .into_iter()
+        .chain(record.backup.iter().map(|backup| backup.path.as_path()))
+        {
+            validate_pruned_cleanup_gitlink(repo, checkout)?;
+        }
+    }
+    Ok(DiscoveredCleanup::Scope(scope))
+}
+
+#[cfg(unix)]
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct CleanupRecordPath {
+    path: std::path::PathBuf,
+    intent: Option<std::path::PathBuf>,
+}
+
+#[cfg(unix)]
+type CleanupRecordPaths = (Vec<CleanupRecordPath>, Vec<std::path::PathBuf>);
+
+#[cfg(unix)]
+fn scan_merge_cleanup_records(common: &std::path::Path) -> Result<CleanupRecordPaths, Error> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    let entries = std::fs::read_dir(common).map_err(|source| {
+        cleanup_recovery_error(common, cleanup_step(common, cleanup_check::DIRECTORY_READ, source))
+    })?;
+    let mut paths = Vec::new();
+    let mut stale_snapshots = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| {
+            cleanup_recovery_error(
+                common,
+                cleanup_step(common, cleanup_check::DIRECTORY_READ, source),
+            )
+        })?;
+        let name = entry.file_name();
+        let bytes = name.as_bytes();
+        if is_prune_snapshot_name(bytes) {
+            stale_snapshots.push(entry.path());
+            continue;
+        }
+        if bytes.ends_with(JOURNAL_SUFFIX.as_bytes()) {
+            if bytes.starts_with(JOURNAL_POINTER_PREFIX.as_bytes()) {
+                let suffix = &bytes[JOURNAL_POINTER_PREFIX.len()..];
+                let mut intent_name = std::ffi::OsString::from(STAGING_INTENT_PREFIX);
+                intent_name.push(std::ffi::OsString::from_vec(suffix.to_vec()));
+                paths.push(CleanupRecordPath {
+                    path: entry.path(),
+                    intent: Some(common.join(intent_name)),
+                });
+            } else if bytes.starts_with(STAGING_INTENT_PREFIX.as_bytes()) {
+                paths.push(CleanupRecordPath { path: entry.path(), intent: None });
+            }
+        }
+    }
+    let published_intents = paths
+        .iter()
+        .filter_map(|record| record.intent.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    paths.retain(|record| record.intent.is_some() || !published_intents.contains(&record.path));
+    paths.sort();
+    Ok((paths, stale_snapshots))
 }
 
 #[cfg(unix)]
 pub(crate) fn replay_merge_cleanup_quarantines(
     repo: &Repository,
 ) -> Result<MergeCleanupRecovery, Error> {
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    collect_merge_cleanup_recovery(repo, true)
+}
 
+#[cfg(unix)]
+fn collect_merge_cleanup_recovery(
+    repo: &Repository,
+    replay_records: bool,
+) -> Result<MergeCleanupRecovery, Error> {
     let common = merge_cleanup_identity(repo)
         .map_err(|source| cleanup_recovery_error(repo.commondir(), source))?;
-    let entries = std::fs::read_dir(&common).map_err(|source| {
-        cleanup_recovery_error(
-            &common,
-            cleanup_step(&common, cleanup_check::DIRECTORY_READ, source),
-        )
-    })?;
-    let mut paths = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| {
-            cleanup_recovery_error(
-                &common,
-                cleanup_step(&common, cleanup_check::DIRECTORY_READ, source),
-            )
-        })?;
-        let name = entry.file_name();
-        let bytes = name.as_bytes();
-        if bytes.ends_with(JOURNAL_SUFFIX.as_bytes()) {
-            if bytes.starts_with(JOURNAL_POINTER_PREFIX.as_bytes()) {
-                let suffix = &bytes[JOURNAL_POINTER_PREFIX.len()..];
-                let mut intent_name = std::ffi::OsString::from(STAGING_INTENT_PREFIX);
-                intent_name.push(std::ffi::OsString::from_vec(suffix.to_vec()));
-                paths.push((Some(common.join(intent_name)), entry.path()));
-            } else if bytes.starts_with(STAGING_INTENT_PREFIX.as_bytes()) {
-                paths.push((None, entry.path()));
-            }
-        }
-    }
-    paths.sort_by(|left, right| (left.0.is_none(), &left.1).cmp(&(right.0.is_none(), &right.1)));
+    let (paths, stale_snapshots) = scan_merge_cleanup_records(&common)?;
     let mut recovery = MergeCleanupRecovery::default();
-    for (companion_intent, path) in paths {
+    for snapshot in stale_snapshots {
+        let swept = match replay_records
+            .then(|| sweep_restored_prune_snapshot(&common, &snapshot))
+            .transpose()
+        {
+            Ok(Some(true)) => Ok(true),
+            Ok(None | Some(false)) => {
+                Err(invalid_cleanup(&snapshot, cleanup_check::SNAPSHOT_UNMATCHED))
+            }
+            Err(source) => Err(source),
+        };
+        let unblocking = PendingMergeCleanupScope { named: true, ..Default::default() };
+        recovery.record(repo, &snapshot, unblocking, swept);
+    }
+    for record in paths {
+        let path = &record.path;
+        let intent_path = match &record.intent {
+            Some(intent) => intent,
+            None => path,
+        };
         let mut scope = PendingMergeCleanupScope::default();
-        let replay = (|| {
-            if merge_cleanup_metadata(&path)?.is_none() {
+        let mut replay = (|| {
+            if !replay_records {
+                return Err(invalid_cleanup(path, cleanup_check::REPLAY));
+            }
+            if merge_cleanup_metadata(path)?.is_none() {
                 return Ok(false);
             }
-            if companion_intent.is_none() {
-                replay_merge_cleanup_staging_intent(repo, &common, &path)
-            } else {
-                replay_merge_cleanup_pointer(repo, &common, &path, &mut scope)
+            match &record.intent {
+                None => replay_merge_cleanup_staging_intent(repo, &common, path),
+                Some(_) => replay_merge_cleanup_pointer(
+                    repo,
+                    &common,
+                    path,
+                    &mut scope,
+                    &mut recovery.outcomes,
+                ),
             }
         })();
-        let discovery_error = if replay.is_err() && !scope.validated {
-            if let Some(intent_path) = companion_intent.as_deref() {
-                match discover_merge_cleanup_scope(repo, &common, intent_path) {
-                    Ok(discovered) => {
-                        scope = discovered;
-                        None
+        let mut discovery_error = None;
+        if replay.is_err() && !scope.validated {
+            match discover_merge_cleanup_scope(repo, &common, intent_path) {
+                Ok(DiscoveredCleanup::Scope(discovered)) => scope = discovered,
+                Ok(DiscoveredCleanup::Blocked(discovered, source)) => {
+                    scope = discovered;
+                    if !replay_records {
+                        replay = Err(source);
                     }
-                    Err(source) => Some((intent_path, source)),
                 }
-            } else {
-                None
+                Ok(DiscoveredCleanup::Orphaned(record)) => {
+                    replay = if replay_records {
+                        discard_orphaned_cleanup(&common, &record).map(|()| true)
+                    } else {
+                        scope.named = true;
+                        Err(invalid_cleanup(path, CHECK_ORPHAN_JOURNAL))
+                    };
+                }
+                Err(_) if !replay_records && record.intent.is_none() => continue,
+                Err(source) if !replay_records => {
+                    replay = Err(cleanup_step(intent_path, cleanup_check::SCOPE_DISCOVERY, source));
+                }
+                Err(source) if record.intent.is_some() => {
+                    discovery_error = Some((intent_path, source));
+                }
+                Err(_) => {}
             }
-        } else {
-            None
-        };
-        recovery.record(repo, &path, scope, replay);
+        }
+        recovery.record(repo, path, scope, replay);
         if let Some((intent_path, source)) = discovery_error {
             recovery.record(
                 repo,
@@ -3074,11 +3429,7 @@ struct PruneRecovery {
     snapshot: tempfile::TempDir,
 }
 
-fn registered_worktree(
-    repo: &Repository,
-    path: &str,
-    branch_name: &str,
-) -> Result<git2::Worktree, Error> {
+fn registered_worktree(repo: &Repository, path: &str) -> Result<git2::Worktree, Error> {
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
         let name = name.map_err(|error| git_err(OPERATION, error))?;
@@ -3088,7 +3439,10 @@ fn registered_worktree(
         }
         return Ok(registration);
     }
-    Err(refused(branch_name, OPERATION_ACTIVE))
+    Err(Error::MergeCleanupValidation {
+        path: std::path::PathBuf::from(path),
+        check: REGISTRATION_MISSING,
+    })
 }
 
 fn preflight_admin_directory(admin: &std::path::Path, branch_name: &str) -> Result<(), Error> {
@@ -3325,6 +3679,67 @@ pub fn cleanup_branch(
     cleanup_branch_inner(repo_path, candidate, condition, environment, |_, _| Ok(()))
 }
 
+pub struct BranchCleanupPreflight {
+    #[cfg(unix)]
+    repo: Repository,
+    worktrees: Vec<shared_types::Worktree>,
+    recovery: MergeCleanupRecovery,
+}
+
+impl BranchCleanupPreflight {
+    pub fn prepare(repo_path: &str) -> Result<Self, Error> {
+        #[cfg(unix)]
+        let repo = open_repository(repo_path)?;
+        let worktrees = list_worktrees(repo_path)?;
+        #[cfg(unix)]
+        let mut recovery = collect_merge_cleanup_recovery(&repo, false)?;
+        #[cfg(unix)]
+        recovery.pending.retain(|(scope, _)| !scope.validated);
+        #[cfg(not(unix))]
+        let recovery = MergeCleanupRecovery::default();
+        Ok(Self {
+            #[cfg(unix)]
+            repo,
+            worktrees,
+            recovery,
+        })
+    }
+
+    pub fn into_cleanup_recovery(self) -> Vec<shared_types::MergeCleanupRecoveryOutcome> {
+        self.recovery.outcomes
+    }
+
+    pub fn check(&self, branch_name: &str, include_ignored: bool) -> Result<Option<String>, Error> {
+        let bound = self
+            .worktrees
+            .iter()
+            .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
+        #[cfg(unix)]
+        self.recovery.check_target(
+            &self.repo,
+            bound.map(|worktree| std::path::Path::new(&worktree.path)),
+            Some(branch_name),
+        )?;
+        let Some(worktree) = bound else {
+            return Ok(None);
+        };
+        if worktree.prunable || worktree.unavailable_reason.is_some() {
+            return Ok(Some(worktree.path.clone()));
+        }
+        let linked = open_repository(&worktree.path)?;
+        for submodules in [SubmoduleStatus::Include, SubmoduleStatus::Ignore] {
+            check_cleanup_worktree(
+                &linked,
+                &worktree.path,
+                GitEnvironmentPolicy::HonourCaller,
+                include_ignored,
+                submodules,
+            )?;
+        }
+        Ok(Some(worktree.path.clone()))
+    }
+}
+
 pub fn cleanup_branch_with_recovery_move(
     repo_path: &str,
     candidate: &MergeCleanupCandidate,
@@ -3503,7 +3918,7 @@ fn cleanup_branch_inner(
         if reference_transaction_hook_exists(&repo, environment)? {
             return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
         }
-        let registration = registered_worktree(&repo, path, &candidate.branch_name)?;
+        let registration = registered_worktree(&repo, path)?;
         if *missing && !registration.is_prunable(None).map_err(|error| git_err(OPERATION, error))? {
             return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
         }
@@ -3616,13 +4031,16 @@ fn cleanup_branch_inner(
                 )?;
             }
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
-            check_cleanup_worktree(
+            if worktree_status_has_changes(
                 &linked,
-                path,
                 environment,
-                allow_ignored,
+                UNTRACKED_ALL,
                 SubmoduleStatus::Ignore,
-            )?;
+                IGNORE_CTIME,
+            )? {
+                return Err(Error::WorktreeRemoveDirty { worktree_path: path.to_owned() });
+            }
+            check_submodule_work(&linked, path, environment, &SUBMODULE_STATUS_IGNORING_CTIME)?;
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -3929,5 +4347,81 @@ fn cleanup_branch_inner(
         branch_deleted: true,
         worktree_removed: bound.map(|(path, _)| path),
         skipped_reason: None,
+    })
+}
+
+pub fn abandon_merge_cleanup(
+    repo_path: &str,
+    pointer: &std::path::Path,
+) -> Result<shared_types::MergeCleanupRecoveryOutcome, Error> {
+    #[cfg(unix)]
+    {
+        let repo = open_repository(repo_path)?;
+        let _lease = crate::checkout_reservations::lock(repo_path)?;
+        abandon_merge_cleanup_record(&repo, pointer)
+            .map_err(|source| cleanup_recovery_error(pointer, source))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (repo_path, pointer);
+        Err(Error::MergeCleanupAbandonUnsupported)
+    }
+}
+
+#[cfg(unix)]
+fn abandon_merge_cleanup_record(
+    repo: &Repository,
+    pointer_path: &std::path::Path,
+) -> std::io::Result<shared_types::MergeCleanupRecoveryOutcome> {
+    let common = merge_cleanup_identity(repo)?;
+    let pointer = read_merge_cleanup_pointer(pointer_path)?;
+    let staging = &pointer.staging;
+    let root = validate_merge_cleanup_pointer(repo, &common, pointer_path, &pointer)?;
+    let metadata = std::fs::symlink_metadata(root)
+        .map_err(|error| cleanup_step(root, cleanup_check::METADATA, error))?;
+    validate_cleanup(metadata.is_dir(), root, cleanup_check::DIRECTORY)?;
+    let journal = merge_cleanup_journal_path(staging)?;
+    let archive = journal.with_extension(ABANDONED_EXTENSION);
+    let source = if merge_cleanup_metadata(&archive)?.is_some() { &archive } else { &journal };
+    let record = read_merge_cleanup_journal(source)?;
+    validate_cleanup(record.version == QUARANTINE_RECORD_VERSION, source, cleanup_check::VERSION)?;
+    validate_merge_cleanup_scope(repo, root, &journal, &pointer, &record)?;
+    if source == &journal {
+        std::fs::hard_link(&journal, &archive)
+            .map_err(|error| cleanup_step(&archive, cleanup_check::RECORD_PUBLISH, error))?;
+        sync_cleanup_directory(root)?;
+    }
+    if merge_cleanup_metadata(&journal)?.is_some() {
+        use std::os::unix::fs::MetadataExt;
+        let active = std::fs::symlink_metadata(&journal)?;
+        let archived = std::fs::symlink_metadata(&archive)?;
+        validate_cleanup(
+            active.is_file() && (active.dev(), active.ino()) == (archived.dev(), archived.ino()),
+            &archive,
+            cleanup_check::ARCHIVE_IDENTITY,
+        )?;
+        std::fs::remove_file(&journal)
+            .map_err(|error| cleanup_step(&journal, cleanup_check::FILE_REMOVAL, error))?;
+        sync_cleanup_directory(root)?;
+    }
+    remove_merge_cleanup_intent(&common, staging)?;
+    std::fs::remove_file(pointer_path)
+        .map_err(|error| cleanup_step(pointer_path, cleanup_check::FILE_REMOVAL, error))?;
+    sync_cleanup_directory(&common)?;
+    let mut detail = format!(
+        "{RECOVERY_RETAINED}: {}; {}; {}",
+        staging.display(),
+        record.checkout.display(),
+        archive.display()
+    );
+    if let Some(backup) = &record.backup {
+        detail.push_str(&format!("; {}", backup.path.display()));
+    }
+    Ok(shared_types::MergeCleanupRecoveryOutcome {
+        path: pointer_path.to_string_lossy().into_owned(),
+        status: shared_types::StagedPathStatus::Completed,
+        error_code: None,
+        detail: Some(detail),
+        recovery_command: Vec::new(),
     })
 }

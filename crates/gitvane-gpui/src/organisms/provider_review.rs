@@ -26,8 +26,8 @@ use crate::element_ids::{
     REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewHeader,
-    ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer, ReviewVerdict,
+    DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
+    ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer, ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
@@ -77,15 +77,14 @@ pub enum ReviewAction {
     TypeBody(String),
     InsertSuggestion,
     SelectSideTab(ReviewSideTab),
-    OpenCheck(String),
+    OpenCheck(Box<ReviewCheck>),
     JumpToCheckError(String),
-    OpenCheckUrl(String),
+    OpenCheckUrl(Option<String>),
     RerunCheckJob(String),
     ConfirmRerunCheckJob,
     CancelRerunCheckJob,
     CloseCheckLog,
     CopyCheckLog,
-    OpenCheckLogUrl,
     OpenCheckLogFind,
     CloseCheckLogFind,
     NextCheckLogError,

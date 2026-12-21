@@ -189,6 +189,7 @@ pub struct ReviewView {
     stack_open: bool,
     ownership: OwnershipGapsModel,
     saving_marks: bool,
+    check_detail: Option<crate::model::ReviewCheck>,
     check_log: Option<CheckLog>,
     check_jump: CheckJump,
     check_log_scroll: ScrollHandle,
@@ -313,6 +314,7 @@ impl ReviewView {
             stack_open: false,
             ownership: OwnershipGapsModel::default(),
             saving_marks: false,
+            check_detail: None,
             check_log: None,
             check_jump: CheckJump::AtTop,
             check_log_scroll: ScrollHandle::new(),
@@ -1736,9 +1738,10 @@ impl ReviewView {
                 | ReviewAction::ConfirmRerunCheckJob
                 | ReviewAction::CancelRerunCheckJob
         );
-        let permitted = match self.check_log {
-            Some(_) => log_only,
-            None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
+        let permitted = if self.check_detail.is_some() {
+            self.check_log.is_some() && log_only
+        } else {
+            !log_only && (self.mode == ReviewMode::Constellation || !canvas_only)
         };
         let merge_bar_hidden = matches!(action, ReviewAction::Merge | ReviewAction::AutoMerge)
             && (self.mode != ReviewMode::Files || self.model.side_tab() != ReviewSideTab::Overview);
@@ -2418,16 +2421,9 @@ impl ReviewView {
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
         };
-        let job_id = job_id.to_owned();
-        let running = self.model.check_running(&job_id);
-        self.check_log = Some(CheckLog::new(
-            job_id,
-            check.name.clone(),
-            check.url.clone(),
-            running,
-            check.duration.label(),
-            check.attempt,
-        ));
+        self.check_detail = Some(check.clone());
+        let running = self.model.check_running(job_id);
+        self.check_log = Some(CheckLog::new(job_id.to_owned(), running));
         self.check_jump = jump;
         self.check_log_ticks = 0;
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
@@ -3076,27 +3072,34 @@ impl ReviewView {
                     self.load_ci(cx);
                 }
             }
-            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, CheckJump::AtTop, cx),
+            ReviewAction::OpenCheck(check) => {
+                if let Some(job_id) = &check.job_id {
+                    self.open_check(job_id, CheckJump::AtTop, cx);
+                } else {
+                    self.check_log_generation += 1;
+                    self.check_log = None;
+                    self.check_detail = Some(*check);
+                    self.check_log_focus_pending = true;
+                }
+            }
             ReviewAction::JumpToCheckError(job_id) => {
                 self.open_check(&job_id, CheckJump::FirstError, cx)
             }
             ReviewAction::CloseCheckLog => {
                 self.model.cancel_rerun_confirm();
+                self.check_log_generation += 1;
                 self.check_log = None;
+                self.check_detail = None;
                 self.check_jump = CheckJump::AtTop;
             }
             ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::OpenCheckUrl(url) => {
-                open_external(Ok(Some(url)), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, cx)
+                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, cx)
             }
             ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
             ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),
             ReviewAction::CancelRerunCheckJob => {
                 self.model.cancel_rerun_confirm();
-            }
-            ReviewAction::OpenCheckLogUrl => {
-                let url = self.check_log.as_ref().and_then(CheckLog::url).map(str::to_owned);
-                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, cx);
             }
             ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
             ReviewAction::CloseCheckLogFind => self.close_check_log_find(),
@@ -3491,15 +3494,30 @@ impl Render for ReviewView {
             ))
         });
         let preview_card = self.preview_card_host(cx);
-        let check_log_dialog = self.check_log.as_ref().map(|log| {
-            let check = self.model.check_by_job(log.job_id());
-            check_log_modal(
+        let check_log_dialog = self.check_detail.take().and_then(|selected| {
+            let check = match selected.job_id.as_deref() {
+                Some(id) => match self.model.check_by_job(id) {
+                    Some(check) => check,
+                    None => {
+                        self.check_log = None;
+                        self.check_log_generation += 1;
+                        let error =
+                            Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
+                        self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
+                        return None;
+                    }
+                },
+                None => &selected,
+            };
+            let dialog = check_log_modal(
                 &CheckLogModal {
-                    log,
-                    state: check.map(|check| check.state),
-                    outdated: check.is_some_and(|check| check.outdated),
+                    check,
+                    log: self.check_log.as_ref(),
                     rerun: RerunUi {
-                        in_flight: self.model.rerun_in_flight(log.job_id()),
+                        in_flight: selected
+                            .job_id
+                            .as_deref()
+                            .is_some_and(|id| self.model.rerun_in_flight(id)),
                         confirming: self.model.rerun_confirming(),
                     },
                     focus: &self.check_log_focus,
@@ -3507,7 +3525,9 @@ impl Render for ReviewView {
                     scroll: &self.check_log_scroll,
                 },
                 &on_action,
-            )
+            );
+            self.check_detail = Some(selected);
+            Some(dialog)
         });
         let repository = self.repository.as_ref().and_then(WeakEntity::upgrade);
         let comparison = repository.as_ref().and_then(|repository| {

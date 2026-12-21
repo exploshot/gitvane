@@ -2104,7 +2104,6 @@ const REVIEW_PENDING_BODY_PREFIX: &str = "review-pending-body-";
 const LOCAL_REVIEW_COMMENT_BODY_PREFIX: &str = "local-review-comment-body-";
 const LOCAL_REVIEW_SUGGESTION_BODY_PREFIX: &str = "local-review-suggestion-body-";
 const REVIEW_CHECK_PREFIX: &str = "review-check-";
-const REVIEW_CHECK_BROWSER_PREFIX: &str = "review-check-browser-";
 const REVIEW_CHECK_BAR_PREFIX: &str = "review-check-bar-";
 
 pub fn review_comment_body_id(thread: usize, comment: usize) -> SharedString {
@@ -2184,7 +2183,6 @@ prefixed_id!(review_pending_recovery_id, REVIEW_PENDING_RECOVERY_PREFIX, usize);
 prefixed_id!(review_group_id, REVIEW_GROUP_PREFIX, usize);
 prefixed_id!(review_group_file_id, REVIEW_GROUP_FILE_PREFIX, usize);
 prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX, usize);
-prefixed_id!(review_check_browser_id, REVIEW_CHECK_BROWSER_PREFIX, usize);
 prefixed_id!(review_check_bar_id, REVIEW_CHECK_BAR_PREFIX, usize);
 prefixed_id!(review_check_log_group_id, REVIEW_CHECK_LOG_GROUP_PREFIX, usize);
 prefixed_id!(review_check_id, REVIEW_CHECK_PREFIX, usize);

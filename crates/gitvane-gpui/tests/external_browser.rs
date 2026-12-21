@@ -4,7 +4,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
-use gitvane_gpui::model::ReviewPanes;
+use gitvane_gpui::model::{CheckDuration, ReviewCheck, ReviewCheckState, ReviewPanes};
 use gitvane_gpui::organisms::ReviewAction;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -16,7 +16,7 @@ use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteRe
 
 const UNSAFE_URL: &str = "file:///tmp/provider-entity";
 
-fn assert_refused(review: bool) {
+fn assert_refused(review: bool, detail: Option<ReviewCheck>) {
     let tokio = tokio::runtime::Runtime::new().expect("runtime");
     let data = tempfile::tempdir().expect("data");
     let store = Arc::new(store::open_app_sql_store(data.path()).expect("store"));
@@ -46,7 +46,18 @@ fn assert_refused(review: bool) {
         let view =
             cx.new(|cx| ReviewView::new(runtime, target, messages.clone(), jobs, None, panes, cx));
         view.update(&mut cx, |view, cx| {
-            view.handle(ReviewAction::OpenCheckUrl(UNSAFE_URL.to_owned()), cx)
+            if let Some(check) = detail {
+                let browser = ReviewAction::OpenCheckUrl(check.url.clone());
+                view.handle(ReviewAction::OpenCheck(Box::new(check)), cx);
+                assert!(!view.accepts(&ReviewAction::Refresh));
+                assert!(!view.accepts(&ReviewAction::OpenCheckLogFind));
+                assert_eq!(messages.read(cx).entries().len(), 0);
+                view.handle(browser, cx);
+                view.handle(ReviewAction::CloseCheckLog, cx);
+                assert!(view.accepts(&ReviewAction::Refresh));
+            } else {
+                view.handle(ReviewAction::OpenCheckUrl(Some(UNSAFE_URL.to_owned())), cx);
+            }
         });
         copy::REVIEW_CHECK_OPEN_FAILED
     } else {
@@ -71,10 +82,38 @@ fn assert_refused(review: bool) {
 
 #[test]
 fn pr_list_refuses_a_non_browsable_url_through_the_message_centre() {
-    assert_refused(false);
+    assert_refused(false, None);
 }
 
 #[test]
 fn review_refuses_a_non_browsable_url_through_the_message_centre() {
-    assert_refused(true);
+    assert_refused(true, None);
+}
+
+#[test]
+fn checks_without_jobs_open_details_before_the_guarded_browser_fallback() {
+    for state in [
+        ReviewCheckState::Failed,
+        ReviewCheckState::Running,
+        ReviewCheckState::Passed,
+        ReviewCheckState::Skipped,
+    ] {
+        assert_refused(
+            true,
+            Some(ReviewCheck {
+                job_id: None,
+                name: "External status".into(),
+                state,
+                workflow: None,
+                url: Some(UNSAFE_URL.to_owned()),
+                outdated: false,
+                duration: CheckDuration::Unavailable,
+                bar: None,
+                run_id: None,
+                run_number: None,
+                attempt: None,
+                failure_excerpt: Some("Provider summary".into()),
+            }),
+        );
+    }
 }

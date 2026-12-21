@@ -25,10 +25,10 @@ use crate::element_ids::{
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
     REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_COMPOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR,
-    SCROLL_FRAME_SUFFIX, review_check_bar_id, review_check_browser_id, review_check_id,
-    review_group_file_id, review_group_id, review_pending_body_id, review_pending_cancel_id,
-    review_pending_delete_id, review_pending_edit_id, review_pending_field_id,
-    review_pending_recovery_id, review_pending_save_id, review_stack_layer_id, review_thread_id,
+    SCROLL_FRAME_SUFFIX, review_check_bar_id, review_check_id, review_group_file_id,
+    review_group_id, review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
+    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
+    review_pending_save_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
@@ -394,25 +394,6 @@ pub(super) fn check_badge(state: ReviewCheckState) -> Div {
     }
 }
 
-fn check_actions(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> Vec<AnyElement> {
-    if check.job_id.is_some() {
-        return Vec::new();
-    }
-    check
-        .url
-        .clone()
-        .map(|url| {
-            text_action(
-                review_check_browser_id(index),
-                copy::REPO_PR_OPEN_BROWSER,
-                press(action_click(on_action, ReviewAction::OpenCheckUrl(url))),
-            )
-            .into_any_element()
-        })
-        .into_iter()
-        .collect()
-}
-
 fn check_bar_row(index: usize, check: &ReviewCheck) -> Option<AnyElement> {
     let bar = check.bar.as_ref()?;
     let palette = theme::palette();
@@ -450,27 +431,15 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
         .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
         .children(check.workflow.clone().map(meta_text))
         .children(check.duration.label().map(meta_text));
-    let skipped = check.state == ReviewCheckState::Skipped;
-    let head = match (&check.job_id, skipped) {
-        (Some(job_id), false) => {
-            let action = if failed {
-                ReviewAction::JumpToCheckError(job_id.clone())
-            } else {
-                ReviewAction::OpenCheck(job_id.clone())
-            };
-            pressable(head, review_check_id(index), press(action_click(on_action, action)))
-                .into_any_element()
-        }
-        _ => head.into_any_element(),
+    let action = match (&check.job_id, failed) {
+        (Some(job_id), true) => ReviewAction::JumpToCheckError(job_id.clone()),
+        _ => ReviewAction::OpenCheck(Box::new(check.clone())),
     };
-    let actions = check_actions(index, check, on_action);
+    let head = pressable(head, review_check_id(index), press(action_click(on_action, action)));
     let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1().px_3() };
     row.child(head)
         .children(check_bar_row(index, check))
         .children(check.failure_excerpt.clone().filter(|_| failed).map(failure_excerpt))
-        .children(
-            (!actions.is_empty()).then(|| div().flex().items_center().gap_3().children(actions)),
-        )
         .into_any_element()
 }
 

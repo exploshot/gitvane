@@ -471,8 +471,8 @@ class LaneWiring(unittest.TestCase):
         verify = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
         self.assertIn('selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)', verify)
         self.assertIn("touchesHookSources(await changedPaths.contents())", verify)
-        self.assertIn("['hookTests' as const]", verify)
-        self.assertIn('const clippyLane = (): Promise<string> => clippyLinted(rust).stdout()', verify)
+        self.assertIn('...(hookTestsTouched ? [HOOK_TESTS_LANE] : [])', verify)
+        self.assertIn('const clippyLane = (): Promise<string> => runCargo(() => clippyLinted(rust).stdout())', verify)
         self.assertNotIn('productionCheckRunner', self.text)
         self.assertNotIn('PRODUCTION_CHECK_LANE', self.text)
 

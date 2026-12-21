@@ -1386,7 +1386,8 @@ class GateSupervisorTests(unittest.TestCase):
             exporter.chmod(0o700)
             result = subprocess.run(
                 ['make', 'remote-live-testbin', 'DAGGER_ENGINE=tcp://fixture.invalid:1234'],
-                cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
+                cwd=root, env={**os.environ, 'DAGGER_ENGINE_SLOTS': '1',
+                               'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / 'dist/live-remote/live_remote').read_text(), 'fixture')
@@ -1852,7 +1853,8 @@ class GateSupervisorTests(unittest.TestCase):
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',
                  f'GATE_EVIDENCE_LOCK={evidence}',
                  'GATE_RAW_LOG=unused'],
-                cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
+                cwd=root, env={**os.environ, 'DAGGER_ENGINE_SLOTS': '1',
+                               'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             derived = gate_lock_run(gate_copy, root, 'tcp://fixture.invalid:1234')

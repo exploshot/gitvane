@@ -469,7 +469,7 @@ class DaemonBundleExport(unittest.TestCase):
             lock = fixture_gate_lock(directory, 'fixture')
             result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={MACOS_TARGET}',
                                      'DAGGER_ENGINE=fixture', f'MACOS_SDK={sdk}'],
-                                    cwd=directory, env={**os.environ,
+                                    cwd=directory, env={**os.environ, 'DAGGER_ENGINE_SLOTS': '1',
                                     'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -497,7 +497,7 @@ class DaemonBundleExport(unittest.TestCase):
                 lock = fixture_gate_lock(directory, 'fixture')
                 result = subprocess.run(['make',
                     'build-daemon', f'DAEMON_TARGET={TARGET}', 'DAGGER_ENGINE=fixture'], cwd=directory,
-                    env={**os.environ, 'EXPORT_MODE': mode,
+                    env={**os.environ, 'DAGGER_ENGINE_SLOTS': '1', 'EXPORT_MODE': mode,
                          'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                     capture_output=True, text=True)
                 self.assertEqual((directory / 'export-ran').read_text(), mode, result.stderr)
@@ -534,7 +534,7 @@ class DaemonBundleExport(unittest.TestCase):
                 lock = fixture_gate_lock(directory, 'fixture')
                 result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={TARGET}',
                     'DAGGER_ENGINE=fixture'],
-                    cwd=directory, env={**os.environ, 'PUBLISH_MODE': mode,
+                    cwd=directory, env={**os.environ, 'DAGGER_ENGINE_SLOTS': '1', 'PUBLISH_MODE': mode,
                     'PATH': str(executables) + os.pathsep + str(binary) + os.pathsep + os.environ['PATH']},
                     capture_output=True, text=True, timeout=15)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -573,7 +573,7 @@ class DaemonBundleExport(unittest.TestCase):
                     lock = fixture_gate_lock(directory, 'fixture')
                     result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={TARGET}',
                         'DAGGER_ENGINE=fixture'],
-                        cwd=directory, env={**os.environ, 'EXPORT_MODE': mode,
+                        cwd=directory, env={**os.environ, 'DAGGER_ENGINE_SLOTS': '1', 'EXPORT_MODE': mode,
                         'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                         capture_output=True, text=True, timeout=15)
                     self.assertEqual((directory / 'export-ran').read_text(), mode)

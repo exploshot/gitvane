@@ -63,7 +63,7 @@ const CLEANUP_UNREGISTERED_PRESENT: &str = "unregistered and present";
 const CLEANUP_UNREGISTERED_ABSENT: &str = "unregistered and absent";
 const CLEANUP_REGISTERED_UNKNOWN: &str = "registered; presence unavailable";
 const CLEANUP_UNREGISTERED_UNKNOWN: &str = "unregistered; presence unavailable";
-const CLEANUP_NO_WORKTREE: &str = "no linked worktree";
+const CLEANUP_WORKTREE_UNKNOWN: &str = "worktree location unavailable";
 const CLEANUP_STATE_READ_FAILED: &str = "State read failed";
 const CLEANUP_EMPTY: &str = "No branches to clean up\n";
 const CLEANUP_LOGICAL_BYTES: &str = "logical bytes estimated";
@@ -152,6 +152,7 @@ struct HygieneCleanupResult {
 
 impl HygieneCleanupResult {
     fn from_actions(
+        prepared_report: &shared_types::BranchHygieneReport,
         report: Option<shared_types::BranchHygieneReport>,
         report_error: Option<String>,
         actions: Vec<BranchCleanupAction>,
@@ -179,13 +180,28 @@ impl HygieneCleanupResult {
                         ) => Some(paths.clone()),
                         _ => None,
                     };
+                    let worktree_path = ignored_paths.as_ref().and_then(|_| {
+                        let entry = prepared_report
+                            .entries
+                            .iter()
+                            .find(|entry| entry.branch_name == branch_name)?;
+                        entry
+                            .worktrees
+                            .iter()
+                            .find(|worktree| {
+                                worktree.cleanliness
+                                    == shared_types::BranchWorktreeCleanliness::Ignored
+                            })
+                            .map(|worktree| worktree.path.clone())
+                            .or_else(|| entry.worktree_path.clone())
+                    });
                     result.skipped.push(CleanupSkip {
                         branch_name,
                         code: reason.code(),
                         reason: reason.to_string(),
                         skip_reason: reason,
                         ignored_paths,
-                        worktree_path: None,
+                        worktree_path,
                         blocker: None,
                     })
                 }
@@ -250,8 +266,14 @@ impl HygieneCleanupResult {
                 .blocker
                 .as_ref()
                 .map_or_else(String::new, |cause| format!(": {}", views::sanitize(cause)));
+            let ignored = skip.ignored_paths.as_ref().map_or_else(String::new, |paths| {
+                format!(
+                    ": {}",
+                    paths.iter().map(|path| views::sanitize(path)).collect::<Vec<_>>().join(", ")
+                )
+            });
             lines.push(format!(
-                "{CLEANUP_SKIPPED_BRANCH} {}: {CLEANUP_SKIPPED}: {}{location}{blocker}",
+                "{CLEANUP_SKIPPED_BRANCH} {}: {CLEANUP_SKIPPED}: {}{location}{ignored}{blocker}",
                 views::sanitize(&skip.branch_name),
                 views::sanitize(&skip.reason)
             ));
@@ -275,7 +297,7 @@ impl HygieneCleanupResult {
                 Some(path) => {
                     format!("{CLEANUP_WORKTREE} {} {worktree_state}", views::sanitize(path))
                 }
-                None => CLEANUP_NO_WORKTREE.to_owned(),
+                None => CLEANUP_WORKTREE_UNKNOWN.to_owned(),
             };
             lines.push(format!(
                 "{CLEANUP_FAILED_BRANCH} {}: {CLEANUP_BRANCH} {branch_state}; {worktree}; {CLEANUP_CAUSE}: {}",
@@ -652,6 +674,49 @@ fn lease_blocker(
     }
 }
 
+pub fn cleanup_failure_worktree_path(
+    failed: &workspace_runtime::branch_hygiene::BranchCleanupFailure<Failure>,
+    worktrees: Option<&[shared_types::Worktree]>,
+) -> Option<String> {
+    cleanup_error_worktree_path(&failed.error)
+        .map(str::to_owned)
+        .or_else(|| failed.worktree_path.clone())
+        .or_else(|| {
+            worktrees?
+                .iter()
+                .find(|worktree| worktree.branch_name.as_deref() == Some(&failed.branch_name))
+                .map(|worktree| worktree.path.clone())
+        })
+}
+
+fn cleanup_error_worktree_path(failure: &Failure) -> Option<&str> {
+    let error = match failure {
+        Failure::Local(error) => error,
+        Failure::LocalWithWarning { error, .. } | Failure::GitProcess { error, .. } => {
+            error.as_ref()
+        }
+        Failure::Settlement { primary, .. } => return cleanup_error_worktree_path(primary),
+        Failure::PartialActions { source, .. }
+        | Failure::MicroVmRefused { source, .. }
+        | Failure::PushUpstream { source } => return cleanup_error_worktree_path(source),
+        _ => return None,
+    };
+    match error {
+        shared_errors::Error::WorktreeRemoveIgnored { worktree_path, .. }
+        | shared_errors::Error::WorktreeRemoveDirty { worktree_path }
+        | shared_errors::Error::WorktreeRemoveDirtyCounts { worktree_path, .. }
+        | shared_errors::Error::WorktreeRemoveLocked { worktree_path }
+        | shared_errors::Error::WorktreeRemoveSymlink { worktree_path }
+        | shared_errors::Error::WorktreeNotAWorkingTree { worktree_path }
+        | shared_errors::Error::WorktreePathRegistered { worktree_path, .. }
+        | shared_errors::Error::WorktreeRemovalPartiallySucceeded { worktree_path, .. }
+        | shared_errors::Error::WorktreeBranchCheckedOut { worktree_path, .. } => {
+            Some(worktree_path)
+        }
+        _ => None,
+    }
+}
+
 async fn cleanup_branches(
     target: &Target,
     base_ref: String,
@@ -756,13 +821,13 @@ async fn cleanup_branches(
             }
             None => None,
         };
-        let failed_worktree_path = failed.worktree_path.clone().or_else(|| match &worktrees {
-            Some(Ok(ReadResult::Worktrees(worktrees))) => worktrees
-                .iter()
-                .find(|worktree| worktree.branch_name.as_deref() == Some(&failed.branch_name))
-                .map(|worktree| worktree.path.clone()),
-            _ => None,
-        });
+        let failed_worktree_path = cleanup_failure_worktree_path(
+            &failed,
+            match &worktrees {
+                Some(Ok(ReadResult::Worktrees(worktrees))) => Some(worktrees),
+                _ => None,
+            },
+        );
         let (worktree_registered, worktree_exists) = match (&worktrees, &failed_worktree_path) {
             (Some(Ok(ReadResult::Worktrees(worktrees))), Some(path)) => {
                 match worktrees.iter().find(|worktree| worktree.path == *path) {
@@ -801,9 +866,9 @@ async fn cleanup_branches(
             first_error = Some(failed.error);
         }
     }
-    let report = preparation.report;
+    let report = &preparation.report;
     let post_report = if dry_run {
-        Ok(report)
+        Ok(report.clone())
     } else {
         hygiene_report(
             target,
@@ -817,6 +882,7 @@ async fn cleanup_branches(
         Err(error) => (None, Some(error)),
     };
     let mut result = HygieneCleanupResult::from_actions(
+        report,
         post_report,
         report_error.as_ref().map(Failure::message),
         run.actions,

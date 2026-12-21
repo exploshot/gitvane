@@ -759,3 +759,94 @@ async fn ignored_only_landed_worktree_needs_opt_in_and_previews_secret_path() {
     assert!(!worktree_path.exists());
     assert!(repository.find_branch("topic", git2::BranchType::Local).is_err());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hygiene_reports_pending_journals_and_snapshots_once_when_every_candidate_is_skipped() {
+    let root = tempfile::tempdir().expect("fixture");
+    let repo = git2::Repository::init(root.path().join("repo")).expect("repository");
+    let repo_path = repo.workdir().expect("workdir").to_str().expect("path");
+    std::fs::write(repo.workdir().expect("workdir").join("tracked"), b"tracked").expect("file");
+    let tip = {
+        let mut index = repo.index().expect("index");
+        index.add_path(std::path::Path::new("tracked")).expect("stage");
+        let tree = repo.find_tree(index.write_tree().expect("tree id")).expect("tree");
+        let signature = git2::Signature::now("Test", "test@example.com").expect("signature");
+        repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).expect("commit")
+    };
+    let base = repo.head().expect("HEAD").name().expect("base").to_owned();
+    let commit = repo.find_commit(tip).expect("commit");
+    let branch = repo.branch("feature", &commit, false).expect("branch");
+    let checkout = root.path().join("linked");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    repo.worktree("feature", &checkout, Some(&options)).expect("worktree");
+    git_engine::stage_merge_cleanup_worktree_with(
+        &repo,
+        checkout.to_str().expect("path"),
+        "feature",
+        "refs/heads/feature",
+        |_, _| Ok(()),
+    )
+    .expect("pending journal");
+    for prefix in ["gitvane-merge-cleanup-journal-", "gitvane-merge-cleanup-intent-"] {
+        std::fs::write(repo.commondir().join(format!("{prefix}broken.json")), b"{")
+            .expect("unresolved cleanup blocks preflight");
+    }
+    let snapshot = repo.commondir().join("gitvane-merge-cleanup-Ab1234");
+    std::fs::create_dir(&snapshot).expect("stale snapshot");
+    std::fs::write(snapshot.join("keep"), b"snapshot data").expect("snapshot contents");
+    let mut cases = 0;
+    for leased in [false, true] {
+        let leases = if leased {
+            HashSet::from([checkout.to_str().expect("path").to_owned()])
+        } else {
+            HashSet::new()
+        };
+        let preparation = workspace_runtime::branch_hygiene::prepare_cleanup(
+            repo_path,
+            &base,
+            30,
+            false,
+            Duration::ZERO,
+            &leases,
+            false,
+        )
+        .expect("prepare");
+        assert!(preparation.decisions.len() >= 2);
+        assert!(
+            preparation
+                .decisions
+                .iter()
+                .all(|decision| matches!(decision, BranchCleanupDecision::Skip { .. }))
+        );
+        let run = workspace_runtime::branch_hygiene::execute_prepared_cleanup(
+            &preparation,
+            false,
+            false,
+            |_| -> std::future::Ready<Result<shared_types::MergeCleanup, ()>> {
+                panic!("skipped candidates cannot mutate")
+            },
+        )
+        .await;
+        assert_eq!(run.cleanup_recovery.len(), 3, "two journals and stale snapshot, once each");
+        assert_eq!(
+            run.cleanup_recovery
+                .iter()
+                .map(|outcome| &outcome.path)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            run.cleanup_recovery.len()
+        );
+        for outcome in &run.cleanup_recovery {
+            assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+            assert_eq!(&outcome.recovery_command[3..5], &["worktree", "prune"]);
+        }
+        assert_eq!(
+            std::fs::read(snapshot.join("keep")).expect("read-only preflight"),
+            b"snapshot data"
+        );
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
+}

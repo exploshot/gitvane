@@ -304,6 +304,8 @@ pub enum Error {
         #[source]
         source: MergeCleanupRecoveryCause,
     },
+    #[error("recorded cleanup entry changed at {path}")]
+    MergeCleanupEntryChanged { path: PathBuf },
     #[error("merge cleanup abandonment requires Unix")]
     MergeCleanupAbandonUnsupported,
     #[error("cleanup replay abandoned at {path}{}; worktree prune failed: {source}", cause_suffix(.detail))]

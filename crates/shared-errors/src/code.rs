@@ -566,6 +566,7 @@ define_error_codes! {
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,
     Error::MergeCleanupRecovery { .. } => "merge_cleanup_recovery", Refused,
+    Error::MergeCleanupEntryChanged { .. } => "merge_cleanup_entry_changed", Refused,
     Error::MergeCleanupAbandonUnsupported => "merge_cleanup_abandon_unsupported", Unavailable,
     Error::WorktreePruneAfterAbandon { .. } => "worktree_prune_after_abandon", Internal,
     Error::Git { .. } => "git", Internal,

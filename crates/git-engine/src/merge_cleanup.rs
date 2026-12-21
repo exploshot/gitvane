@@ -3028,7 +3028,7 @@ fn sweep_restored_prune_snapshot(
 #[cfg(unix)]
 enum DiscoveredCleanup {
     Scope(PendingMergeCleanupScope),
-    Orphaned(MergeCleanupQuarantineRecord),
+    Orphaned(Box<MergeCleanupQuarantineRecord>),
 }
 
 #[cfg(unix)]
@@ -3113,7 +3113,7 @@ fn discover_merge_cleanup_scope(
     };
     let mut scope = validate_merge_cleanup_scope(repo, root, &journal, &pointer, &record)?;
     if cleanup_record_orphaned(repo, &record)? {
-        return Ok(DiscoveredCleanup::Orphaned(record));
+        return Ok(DiscoveredCleanup::Orphaned(Box::new(record)));
     }
     bind_merge_cleanup_scope(repo, &record, &mut scope)?;
     Ok(DiscoveredCleanup::Scope(scope))

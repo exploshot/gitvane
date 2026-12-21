@@ -2,9 +2,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Duration;
 
-use shared_types::repository_insights::{GraphHeatMetric, GraphHeatRange};
+use shared_types::repository_insights::{GRAPH_HEAT_RANGE_LIMIT, GraphHeatMetric, GraphHeatRange};
 
-pub const GRAPH_HEAT_RANGE_LIMIT: u32 = 256;
 pub const GRAPH_HEAT_REQUEST_DELAY: Duration = Duration::from_millis(80);
 const CHURN_SATURATION: f32 = 500.0;
 const FILES_CHANGED_SATURATION: f32 = 50.0;
@@ -29,6 +28,7 @@ pub struct GraphHeat {
     snapshot: Option<String>,
     values: HashMap<u64, u64>,
     wanted: Option<HeatRequest>,
+    span: Range<u64>,
     failed: Option<(String, GraphHeatMetric)>,
 }
 
@@ -50,6 +50,9 @@ impl GraphHeat {
     }
 
     pub fn select(&mut self, metric: Option<GraphHeatMetric>) {
+        if self.metric == metric {
+            return;
+        }
         self.metric = metric;
         self.values.clear();
         self.wanted = None;
@@ -71,29 +74,21 @@ impl GraphHeat {
             self.values.clear();
             self.wanted = None;
         }
+        let same_span = self.span == span;
+        self.span = span.clone();
         let start = span.clone().find(|position| !self.values.contains_key(position))?;
         let count = (span.end - start).min(u64::from(GRAPH_HEAT_RANGE_LIMIT)) as u32;
-        let unchanged = self.wanted.as_ref().is_some_and(|wanted| {
-            wanted.snapshot == snapshot
-                && wanted.start == start
-                && wanted.count == count
-                && wanted.metric == metric
-        });
-        if unchanged {
+        let request = HeatRequest { snapshot: snapshot.to_owned(), start, count, metric };
+        if self.is_wanted(&request) && same_span {
             return None;
         }
-        let request = HeatRequest { snapshot: snapshot.to_owned(), start, count, metric };
         self.wanted = Some(request.clone());
         Some(request)
     }
 
     pub fn first_failure(&mut self, request: &HeatRequest) -> bool {
         let key = (request.snapshot.clone(), request.metric);
-        if self.failed.as_ref() == Some(&key) {
-            return false;
-        }
-        self.failed = Some(key);
-        true
+        self.failed.replace(key.clone()) != Some(key)
     }
 
     pub fn is_wanted(&self, request: &HeatRequest) -> bool {

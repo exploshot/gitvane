@@ -13,7 +13,8 @@ use crate::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_errors::{Error, HistoryIndexRetry, Result};
 use shared_types::repository_insights::{
-    ActivityCommit, ActivityQuery, ActivityUnavailableReason, RepositoryActivity,
+    ActivityCommit, ActivityQuery, ActivityUnavailableReason, GRAPH_HEAT_RANGE_LIMIT,
+    RepositoryActivity,
 };
 use shared_types::{
     CommitIndexStatus, CommitNode, CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric,
@@ -2509,8 +2510,7 @@ impl HistoryIndexService {
         metric: GraphHeatMetric,
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<GraphHeatRange> {
-        const MAX_HEAT_RANGE: u32 = 256;
-        if count == 0 || count > MAX_HEAT_RANGE {
+        if count == 0 || count > GRAPH_HEAT_RANGE_LIMIT {
             return Err(invalid("commit heat range size is invalid"));
         }
         let key = self.insights_key(admission, snapshot)?;

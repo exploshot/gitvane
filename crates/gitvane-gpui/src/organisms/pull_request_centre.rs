@@ -175,7 +175,7 @@ fn sort_dropdown(
         width_px: theme::MENU_WIDTH_PX,
         panel: open.then(|| {
             switcher_panel(SwitcherPanel {
-                title: PrFacet::Sort.title(),
+                title: Some(PrFacet::Sort.title()),
                 search: None,
                 rows: PrListSort::ORDERED
                     .iter()

@@ -3722,7 +3722,7 @@ impl RepositoryView {
             .collect();
         let search = self.search_field(SWITCHER_SEARCH_ID).into_any_element();
         SwitcherPanel {
-            title: spec.title,
+            title: Some(spec.title),
             search: Some(search),
             rows,
             empty: spec.empty,

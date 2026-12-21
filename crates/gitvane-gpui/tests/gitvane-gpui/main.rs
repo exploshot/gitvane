@@ -178,6 +178,8 @@ mod reviewer_suggestions;
 mod routine_jobs;
 #[path = "../scrollable.rs"]
 mod scrollable;
+#[path = "../triage_l3715.rs"]
+mod triage_l3715;
 #[path = "../selection_check.rs"]
 mod selection_check;
 #[path = "../settings_editors.rs"]

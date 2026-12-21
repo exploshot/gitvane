@@ -225,7 +225,9 @@ pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped:
     let skipped = match (skipped, remote) {
         (0, _) => String::new(),
         (skipped, None) => format!(", {skipped} skipped (checked out or in a worktree)"),
-        (skipped, Some(_)) => format!(", {skipped} skipped (remote HEAD or no commit)"),
+        (skipped, Some(_)) => {
+            format!(", {skipped} skipped (remote HEAD, unresolved row or no commit)")
+        }
     };
     format!("{} in {prefix}{location}{skipped}", plural(count, "branch", "branches"))
 }

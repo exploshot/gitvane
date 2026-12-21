@@ -2250,7 +2250,11 @@ fn assert_recovery_requires_attention(result: &shared_types::WorktreePruneResult
         .expect("pending recovery outcome");
     assert_eq!(outcome.error_code.as_deref(), Some("merge_cleanup_recovery"));
     assert!(!outcome.detail.as_deref().expect("full recovery cause").is_empty());
-    assert_eq!(outcome.recovery_command.len(), 5);
+    assert!(matches!(outcome.recovery_command.len(), 5 | 7));
+    if outcome.recovery_command.len() == 7 {
+        assert_eq!(outcome.recovery_command[5], "--abandon-cleanup");
+        assert_eq!(outcome.recovery_command[6], outcome.path);
+    }
 }
 
 #[cfg(unix)]
@@ -3574,4 +3578,122 @@ fn merge_cleanup_completes_when_checkout_registration_and_branch_are_gone_withou
     assert!(!fixture.staging.exists());
     assert!(!fixture.record.exists());
     assert!(!fixture.pointer.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_recovery_resolves_observed_stale_states_without_losing_copies() {
+    use std::os::unix::fs::MetadataExt;
+
+    let mut cases = 0;
+    for state in ["missing-registration", "gitlink-less-backup", "replaced-recovery"] {
+        let fixture = linked_replay_fixture_with_interruption(state == "replaced-recovery");
+        let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+        assert_eq!(fixture.repo.worktrees().expect("registrations").len(), 1);
+        fixture
+            .repo
+            .find_worktree("feature")
+            .expect("registration")
+            .prune(None)
+            .expect("prune missing checkout registration");
+        let backup = fixture.backup_staging.join("recovery");
+        if state != "missing-registration" {
+            fixture
+                .repo
+                .find_branch("feature", git2::BranchType::Local)
+                .expect("branch")
+                .delete()
+                .expect("delete landed branch");
+        }
+        if state == "gitlink-less-backup" {
+            std::fs::remove_file(backup.join(".git")).expect("gitlink already removed");
+        }
+        if state == "replaced-recovery" {
+            let displaced = fixture.staging.join("displaced");
+            std::fs::rename(&fixture.recovery, &displaced).expect("retain original inode");
+            std::fs::create_dir(&fixture.recovery).expect("replacement recovery");
+            std::fs::write(fixture.recovery.join("keep"), b"replacement data").expect("user data");
+            assert_ne!(
+                std::fs::metadata(&displaced).expect("original").ino(),
+                std::fs::metadata(&fixture.recovery).expect("replacement").ino()
+            );
+            std::fs::remove_dir(fixture.quarantine.as_ref().expect("quarantine"))
+                .expect("quarantine already gone");
+        }
+        let tip = fixture.repo.head().expect("HEAD").peel_to_commit().expect("commit");
+        fixture.repo.branch("unrelated", &tip, false).expect("unrelated branch");
+        let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+        assert_eq!(
+            preflight.check("unrelated", false).expect("unrelated branch is unblocked"),
+            None
+        );
+        let result = git_engine::prune_worktrees(repo_path).expect("independent recovery outcome");
+        assert_eq!(result.cleanup_recovery.len(), 1, "{state}: {result:?}");
+        if state == "gitlink-less-backup" {
+            assert_eq!(
+                result.cleanup_recovery[0].status,
+                shared_types::StagedPathStatus::Completed
+            );
+            assert!(!fixture.record.exists());
+            assert!(!backup.exists());
+        } else {
+            let outcome = &result.cleanup_recovery[0];
+            assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+            assert!(
+                !outcome.detail.as_ref().expect("typed cause").contains("operation in progress")
+            );
+            assert_eq!(
+                &outcome.recovery_command[5..],
+                &["--abandon-cleanup", fixture.pointer.to_str().expect("pointer")]
+            );
+            let retained = std::fs::read(backup.join("tracked")).expect("backup before abandon");
+            if state == "missing-registration" {
+                std::fs::hard_link(&fixture.record, fixture.record.with_extension("abandoned"))
+                    .expect("interrupted abandonment after archive publication");
+            }
+            let abandoned = git_engine::abandon_merge_cleanup(repo_path, &fixture.pointer)
+                .expect("explicit abandonment");
+            assert_eq!(abandoned.status, shared_types::StagedPathStatus::Completed);
+            assert!(
+                abandoned
+                    .detail
+                    .expect("retained paths")
+                    .contains(backup.to_str().expect("backup"))
+            );
+            assert_eq!(std::fs::read(backup.join("tracked")).expect("retained backup"), retained);
+            assert!(!fixture.record.exists());
+            assert!(!fixture.pointer.exists());
+            assert!(fixture.record.with_extension("abandoned").exists());
+            let retry = git_engine::prune_worktrees(repo_path).expect("journal no longer replayed");
+            assert_eq!(retry.cleanup_recovery.len(), 0);
+            if state == "replaced-recovery" {
+                assert_eq!(
+                    std::fs::read(fixture.recovery.join("keep")).expect("retained copy"),
+                    b"replacement data"
+                );
+            }
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_abandonment_refuses_symlinked_staging_root() {
+    let fixture = detached_replay_fixture();
+    let root = fixture.staging.parent().expect("staging root");
+    let relocated = root.with_extension("relocated");
+    let pointer = std::fs::read(&fixture.pointer).expect("pointer bytes");
+    let journal = std::fs::read(&fixture.record).expect("journal bytes");
+    std::fs::rename(root, &relocated).expect("relocate staging root");
+    std::os::unix::fs::symlink(&relocated, root).expect("replace staging root with symlink");
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let error = git_engine::abandon_merge_cleanup(repo_path, &fixture.pointer)
+        .expect_err("abandonment must not traverse symlinked root");
+    assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
+    assert_eq!(std::fs::read(&fixture.pointer).expect("retained pointer"), pointer);
+    assert_eq!(std::fs::read(&fixture.record).expect("retained journal"), journal);
+    assert!(!fixture.record.with_extension("abandoned").exists());
+    assert_eq!(std::fs::read(fixture.staged.join("tracked")).expect("retained data"), b"tracked");
 }

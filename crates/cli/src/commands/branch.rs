@@ -797,7 +797,7 @@ async fn cleanup_branches(
     .with_leased_skips(&leased_worktrees, busy);
     result.measurement_errors = preparation.measurement_errors;
     let text = result.text();
-    let output = Output::new(HYGIENE_COMMAND, &result, text.clone())?;
+    let output = Output::new(HYGIENE_COMMAND, &result, text)?;
     let output = match (first_error.is_some(), first_busy.is_some()) {
         (true, _) => {
             output.with_exit_status(crate::reply::exit_code(shared_errors::ErrorClass::Internal))
@@ -808,22 +808,9 @@ async fn cleanup_branches(
         (false, true) => output.with_exit_status(crate::reply::EXIT_PARTIAL_BUSY),
         (false, false) => output,
     };
-    match (first_error.or(first_busy), report_error) {
-        (None, None) => Ok(output),
-        (Some(error), None) => Ok(output.with_partial_failure(Failure::PartialActions {
-            source: Box::new(error),
-            actions: text,
-        })),
-        (None, Some(error)) => Ok(output.with_partial_failure(Failure::PartialActions {
-            source: Box::new(error),
-            actions: text,
-        })),
-        (Some(error), Some(report_error)) => {
-            Ok(output.with_partial_failure(Failure::PartialActions {
-                source: Box::new(error),
-                actions: format!("{text}{CLEANUP_REPORT_UNAVAILABLE}: {}", report_error.message()),
-            }))
-        }
+    match first_error.or(first_busy).or(report_error) {
+        None => Ok(output),
+        Some(error) => Ok(output.with_partial_failure(error)),
     }
 }
 

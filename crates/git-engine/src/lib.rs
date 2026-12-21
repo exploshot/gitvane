@@ -250,9 +250,9 @@ pub use merge::{
 };
 pub use merge_cleanup::{
     BranchCleanupCondition, BranchCleanupPreflight, MergeCleanupCandidate, MergeCleanupMovePhase,
-    cleanup_branch, cleanup_branch_with_recovery_move, cleanup_merged_branch,
-    clear_merge_cleanup_record, merge_cleanup_candidate, read_merge_cleanup_record,
-    record_merge_cleanup, validate_merge_cleanup_branch,
+    abandon_merge_cleanup, cleanup_branch, cleanup_branch_with_recovery_move,
+    cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
+    read_merge_cleanup_record, record_merge_cleanup, validate_merge_cleanup_branch,
 };
 #[cfg(unix)]
 pub use merge_cleanup::{

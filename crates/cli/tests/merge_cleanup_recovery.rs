@@ -849,3 +849,46 @@ fn worktree_prune_discards_a_cleanup_record_whose_checkout_registration_and_stag
         .count();
     assert_eq!(leftovers, 0);
 }
+
+#[test]
+fn worktree_prune_suggested_abandonment_keeps_recovery_and_unblocks_unrelated_branch() {
+    let fixture = common::repository();
+    let stale = vanished_quarantine(&fixture);
+    std::fs::write(stale.recovery.join(FOREIGN_FILE), FOREIGN_BYTES).unwrap();
+    let pending = json(&fixture, &fixture.path, &["worktree", "prune"]);
+    let outcomes = pending["result"]["data"]["cleanupRecovery"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 1, "{pending}");
+    let command = outcomes[0]["recoveryCommand"].as_array().unwrap();
+    assert_eq!(command.len(), 7);
+    assert_eq!(command[5], "--abandon-cleanup");
+    let pointer = command[6].as_str().unwrap();
+    let reply = json(&fixture, &fixture.path, &["worktree", "prune", "--abandon-cleanup", pointer]);
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    assert!(!stale.journal.exists());
+    assert!(!Path::new(pointer).exists());
+    assert_eq!(std::fs::read(stale.recovery.join(FOREIGN_FILE)).unwrap(), FOREIGN_BYTES);
+    create_contained_branch(&fixture, LANDED_BRANCH);
+    let cleanup = hygiene_cleanup(&fixture);
+    assert_eq!(cleanup["result"]["counts"]["removed"], 1, "{cleanup}");
+    assert!(fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_err());
+}
+
+#[test]
+fn branch_hygiene_partial_failure_prints_report_once_with_real_newlines() {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, LANDED_BRANCH);
+    let hook = fixture.repo.path().join("hooks/reference-transaction");
+    std::fs::write(&hook, "#!/bin/sh\n[ \"$1\" != prepared ] || exit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
+        .unwrap();
+    let output =
+        run(&fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"]);
+    assert!(!output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stdout.lines().count() > 1, "{stdout}");
+    assert_eq!(stdout.matches("Removed 0, skipped").count(), 1, "{stdout}");
+    assert!(!stderr.contains("applied actions:"), "{stderr}");
+    assert!(!stderr.contains("\\nRemoved "), "{stderr}");
+    assert_eq!(stderr.matches("Removed 0, skipped").count(), 0, "{stderr}");
+}

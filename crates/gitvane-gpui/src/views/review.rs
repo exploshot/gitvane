@@ -2158,7 +2158,9 @@ impl ReviewView {
 
     fn show_thread_in_side_pane(&mut self, index: usize) {
         self.model.set_side_tab(ReviewSideTab::Threads);
-        if let Some(slot) = thread_slot(self.model.threads(), index) {
+        if let Some(slot) =
+            thread_slot(self.model.threads(), index, self.model.pending_review().is_some())
+        {
             self.side_scroll.scroll_to_top_of_item(slot);
         }
     }

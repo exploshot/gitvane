@@ -554,7 +554,7 @@ fn rows_carry_their_parents_for_root_and_merge_commits() {
     let visible = model.visible(0..3);
     assert_eq!(visible.len(), 3);
     let parents: Vec<Vec<String>> =
-        visible.into_iter().map(|(row, _)| row.parents.clone()).collect();
+        visible.into_iter().map(|(row, _)| row.parents.to_vec()).collect();
     assert_eq!(parents, vec![Vec::new(), vec![sha(2), sha(9)], vec![sha(3)]]);
 }
 
@@ -1354,7 +1354,7 @@ fn chip_colours_are_distinct_for_each_of_the_five_tones() {
 fn ref_actions_follow_kind_head_and_worktree_occupancy() {
     let model = model_with_actions();
     let rows = model.visible(0..PAGE_ROWS);
-    let row = rows.iter().find(|(view, _)| view.sha == sha(3)).unwrap().0.clone();
+    let row = rows.iter().find(|(view, _)| *view.sha == sha(3)).unwrap().0.clone();
     let actions: Vec<(String, GraphRefAction)> =
         row.refs.iter().map(|entry| (entry.name.clone(), entry.action)).collect();
     assert_eq!(actions.len(), action_refs().len());
@@ -1417,7 +1417,7 @@ fn a_ref_menu_row_is_inert_and_only_its_button_acts() {
 #[test]
 fn a_ref_menu_row_shows_the_short_ref_name() {
     let rows = model_with_actions().visible(0..PAGE_ROWS);
-    let row = rows.iter().find(|(view, _)| view.sha == sha(3)).unwrap().0.clone();
+    let row = rows.iter().find(|(view, _)| *view.sha == sha(3)).unwrap().0.clone();
     let titles: Vec<String> =
         row.refs.iter().map(|entry| ref_menu_title(entry).to_string()).collect();
     assert_eq!(titles.len(), action_refs().len());

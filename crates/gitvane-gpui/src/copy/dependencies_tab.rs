@@ -140,9 +140,14 @@ pub fn dependency_delta_count(label: &str, count: usize) -> String {
     format!("{count} {label}")
 }
 
-pub fn dependency_releases_failed(failed: usize, unstable: usize) -> String {
+pub fn dependency_release_batch_failed(batch: (usize, usize)) -> String {
+    format!("{DEPENDENCY_RELEASES_FAILED} (batch {} of {})", batch.0, batch.1)
+}
+
+pub fn dependency_releases_failed(batch: (usize, usize), failed: usize, unstable: usize) -> String {
     format!(
-        "{DEPENDENCY_RELEASES_FAILED}: {failed} lookups failed, {unstable} without a stable release"
+        "{}: {failed} lookups failed, {unstable} without a stable release",
+        dependency_release_batch_failed(batch)
     )
 }
 

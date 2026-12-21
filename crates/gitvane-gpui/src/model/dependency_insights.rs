@@ -269,9 +269,10 @@ pub struct DependencyDetailRowView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DependencyOriginView {
-    pub line: Option<String>,
-    pub openable: bool,
+pub enum DependencyOriginView {
+    Loading,
+    Openable(String),
+    Unavailable(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2557,6 +2558,8 @@ impl DependencyInsightsModel {
     }
 
     pub fn selection_view(&self) -> Option<DependencyDetailView> {
+        use DependencyOriginView::{Loading, Openable, Unavailable};
+
         let selected = self.inventory.selected.as_ref()?;
         let detail = selected.detail.as_ref()?;
         let mut view =
@@ -2565,24 +2568,18 @@ impl DependencyInsightsModel {
         view.status = facts.status;
         view.row = Some(inventory_row_view(selected.key, node, facts, &self.inventory));
         view.facts = self.package_facts();
-        let (line, openable) = match &self.inventory.origin {
+        view.origin = Some(match &self.inventory.origin {
             OriginLoad::Idle => return Some(view),
-            OriginLoad::Loading => (None, false),
-            OriginLoad::Found(origin) => (
-                Some(copy::dependency_origin_found(
-                    &super::rebase::short_oid(&origin.commit_oid),
-                    &origin.summary,
-                    origin.truncated,
-                )),
-                true,
-            ),
-            OriginLoad::Absent => (Some(copy::DEPENDENCY_ORIGIN_ABSENT.to_owned()), false),
-            OriginLoad::Unknown => (Some(copy::DEPENDENCY_ORIGIN_UNKNOWN.to_owned()), false),
-            OriginLoad::Unavailable => {
-                (Some(copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned()), false)
-            }
-        };
-        view.origin = Some(DependencyOriginView { line, openable });
+            OriginLoad::Loading => Loading,
+            OriginLoad::Found(origin) => Openable(copy::dependency_origin_found(
+                &super::rebase::short_oid(&origin.commit_oid),
+                &origin.summary,
+                origin.truncated,
+            )),
+            OriginLoad::Absent => Unavailable(copy::DEPENDENCY_ORIGIN_ABSENT.to_owned()),
+            OriginLoad::Unknown => Unavailable(copy::DEPENDENCY_ORIGIN_UNKNOWN.to_owned()),
+            OriginLoad::Unavailable => Unavailable(copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned()),
+        });
         Some(view)
     }
 

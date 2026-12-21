@@ -3,7 +3,9 @@ use gitvane_core::dependency_local::{
     MatchedInventory, ReleaseFetch, ReleaseStatus, summarize_file,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::{DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID};
+use gitvane_gpui::element_ids::{
+    DEPENDENCIES_SCAN_MANIFESTS_ID, DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID,
+};
 use gitvane_gpui::model::{
     DependencyInsightsModel, DependencyInventoryBody, DependencyLineView, ExploreData, FacetGroup,
     RefSide, RepositorySubview, read_notices,
@@ -259,8 +261,7 @@ fn a_hover_card_names_the_latest_release_once_releases_are_fetched() {
     assert!(after.contains("1.0.9"));
 }
 
-#[test]
-fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
+fn offline_dependency_repository() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("root");
     let repository = repository_mount::init_repository(root.path());
     repository_mount::commit_files(
@@ -276,6 +277,12 @@ fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
         settings.dependency_insights.network_mode = DependencyNetworkMode::Offline;
         store::put_app_settings(&seeding, &settings).expect("offline settings");
     }
+    root
+}
+
+#[test]
+fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
+    let root = offline_dependency_repository();
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
@@ -587,4 +594,184 @@ async fn gui_dashboard_session_persists_inventory_and_reports_cache_open_failure
     let (session, failure) = open(&blocked);
     assert!(matches!(failure, Some(shared_errors::Error::Store { .. })));
     session.open_repository(canonical).await.expect("session works without cache");
+}
+
+#[test]
+fn sidebar_refresh_clears_the_scrollbar_and_stays_inside_the_bordered_parent() {
+    let root = offline_dependency_repository();
+    let tokio = Runtime::new().expect("runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let view =
+        shell.read_with(&*window, |shell, _| shell.repository_view().cloned()).expect("view");
+    view.update(window, |view, cx| view.show_subview(RepositorySubview::Dependencies, cx));
+    let started = |window: &mut VisualTestContext| {
+        dashboard.read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).started_count())
+    };
+    repository_mount::wait_until(window, "dependency loads never settled", |window| {
+        dashboard.read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).active_count()) == 0
+            && support::bounds(window, DEPENDENCIES_SCAN_MANIFESTS_ID.to_owned()).is_some()
+    });
+    let sidebar =
+        support::bounds(window, DEPENDENCIES_SIDEBAR_SELECTOR.to_owned()).expect("sidebar");
+    let refresh =
+        support::bounds(window, DEPENDENCIES_SCAN_MANIFESTS_ID.to_owned()).expect("refresh");
+    window.simulate_event(ScrollEvent {
+        position: sidebar.center(),
+        delta: ScrollDelta::Pixels(point(Pixels::ZERO, -refresh.bottom())),
+        ..ScrollEvent::default()
+    });
+    repository_mount::wait_until(window, "refresh never scrolled into view", |window| {
+        support::bounds(window, DEPENDENCIES_SCAN_MANIFESTS_ID.to_owned())
+            .is_some_and(|button| sidebar.contains(&button.center()))
+    });
+    let refresh =
+        support::bounds(window, DEPENDENCIES_SCAN_MANIFESTS_ID.to_owned()).expect("refresh");
+    let content_right = sidebar.right() - gpui::px(1.0);
+    assert!(refresh.left() >= sidebar.left());
+    assert!(refresh.right() <= content_right, "refresh overflows the bordered parent");
+    assert_eq!(sidebar.intersect(&refresh), refresh);
+    assert!(
+        refresh.right() <= content_right - gpui_base::Scrollbar::width(),
+        "refresh overlaps the scrollbar track"
+    );
+    let before = started(window);
+    window.simulate_click(
+        point(refresh.right() - gpui::px(1.0), refresh.center().y),
+        gpui::Modifiers::none(),
+    );
+    assert!(started(window) > before, "trailing-edge click started no scan");
+}
+
+#[test]
+fn skeleton_width_tokens_have_no_duplicate_fraction() {
+    let declarations: Vec<_> = include_str!("../src/theme.rs")
+        .lines()
+        .filter_map(|line| line.strip_prefix("pub const "))
+        .filter_map(|declaration| declaration.split_once(": f32 = "))
+        .filter(|(name, _)| name.ends_with("SKELETON_WIDTH"))
+        .map(|(name, value)| {
+            (
+                name,
+                value
+                    .strip_suffix(';')
+                    .expect("constant terminator")
+                    .parse::<f32>()
+                    .expect("width fraction"),
+            )
+        })
+        .collect();
+    assert!(!declarations.is_empty());
+    assert!(declarations.iter().any(|(name, _)| *name == "INSIGHTS_STAT_SKELETON_WIDTH"));
+    for (index, (name, width)) in declarations.iter().enumerate() {
+        assert!(
+            !declarations[..index].iter().any(|(_, earlier)| earlier == width),
+            "duplicate skeleton width: {name}"
+        );
+    }
+}
+
+#[test]
+fn origin_loading_cannot_carry_an_openable_commit() {
+    use gitvane_core::dependency_local::DependencyDetail;
+    use gitvane_gpui::model::DependencyOriginView;
+    use shared_types::{DependencyOrigin, DependencyOriginOutcome};
+
+    let insight = manifest_insight();
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(
+        load.generation,
+        MatchedInventory {
+            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+                inventory: DependencyInventory {
+                    revision_oid: HEAD.to_owned(),
+                    ecosystems: vec![Ecosystem::CratesIo],
+                    nodes: vec![DependencyNode {
+                        identity: insight.identity.clone(),
+                        resolved_version: "1.0.1".to_owned(),
+                        relation: DependencyRelation::Direct,
+                        manifest: MANIFEST.to_owned(),
+                        lockfile: Some("Cargo.lock".to_owned()),
+                        span: None,
+                        license: None,
+                    }],
+                    truncated: false,
+                },
+                direct: vec![insight.clone()],
+                incomplete: None,
+                notices: Vec::new(),
+            }),
+            transitive: Vec::new(),
+            online: false,
+        },
+    );
+    let DependencyInventoryBody::Rows { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("inventory rows");
+    };
+    let rows: Vec<_> = lines
+        .into_iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Row(row) => Some(row),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 1);
+    let selection = model.select_row(rows[0].key).expect("selection");
+    let _ = model.apply_selection_detail(
+        selection.generation,
+        false,
+        DependencyDetail {
+            path: MANIFEST.to_owned(),
+            online: false,
+            insights: vec![insight.clone()],
+            comparison: shared_types::DependencyComparison {
+                base_provenance: Vec::new(),
+                head_provenance: Vec::new(),
+                introduced: Vec::new(),
+                fixed: Vec::new(),
+                unchanged: Vec::new(),
+                added: Vec::new(),
+                removed: Vec::new(),
+                incomparable: Vec::new(),
+                incomplete: None,
+            },
+            corpus: shared_types::AdvisoryCorpusStatus {
+                provenance: AdvisoryProvenance::default(),
+                record_count: 0,
+                occupied_bytes: 0,
+                budget_bytes: 0,
+                counts_by_ecosystem: Vec::new(),
+            },
+        },
+    );
+    assert_eq!(model.selection_view().expect("detail").origin, Some(DependencyOriginView::Loading));
+    assert!(model.origin_commit().is_none());
+    model.apply_origin(
+        selection.origin_generation,
+        DependencyOriginOutcome::Found(DependencyOrigin {
+            identity: insight.identity,
+            commit_oid: HEAD.to_owned(),
+            summary: "introduce serde".to_owned(),
+            author_time: 0,
+            truncated: false,
+        }),
+    );
+    assert!(matches!(
+        model.selection_view().expect("detail").origin,
+        Some(DependencyOriginView::Openable(_))
+    ));
+    assert_eq!(model.origin_commit(), Some(HEAD));
+    let next = model.select_row(rows[0].key).expect("select again");
+    assert_eq!(
+        model.selection_view().expect("retained detail").origin,
+        Some(DependencyOriginView::Loading)
+    );
+    assert!(model.origin_commit().is_none());
+    model.apply_origin(next.origin_generation, DependencyOriginOutcome::Absent);
+    assert_eq!(
+        model.selection_view().expect("detail").origin,
+        Some(DependencyOriginView::Unavailable(copy::DEPENDENCY_ORIGIN_ABSENT.to_owned()))
+    );
 }

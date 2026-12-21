@@ -661,9 +661,7 @@ impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsights
             shared_errors::DependencyInsightsRejection::BumpPathNotAllowed { .. } => {
                 Self::BumpPathNotAllowed
             }
-            shared_errors::DependencyInsightsRejection::UsageScanOverCap { .. } => {
-                Self::UsageScanOverCap
-            }
+            shared_errors::DependencyInsightsRejection::UsageScanOverCap => Self::UsageScanOverCap,
             shared_errors::DependencyInsightsRejection::CooldownOutOfRange { .. } => {
                 Self::CooldownOutOfRange
             }

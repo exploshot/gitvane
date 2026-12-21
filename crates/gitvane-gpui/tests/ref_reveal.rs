@@ -19,9 +19,8 @@ use gpui::{
 };
 use providers::transport::SpendCaller;
 use shared_types::durable::DEFAULT_GRAPH_PAGE_SIZE;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::history_reveal::{RevealOutcome, open_index};
 use workspace_runtime::reads::ReadOperation;
 
@@ -330,17 +329,8 @@ fn index_position(
 }
 
 fn open_session(tokio: &Runtime, data: &Path) -> Arc<DashboardSession> {
-    let database = Arc::new(store::open_app_sql_store(data).expect("app store"));
-    let session = tokio
-        .block_on(async {
-            DashboardSession::open(
-                database,
-                RecentRepositoryProfile::Development,
-                Arc::new(UnsupportedRemoteReopener),
-            )
-        })
-        .expect("dashboard session");
-    Arc::new(session)
+    let store = Arc::new(store::open_app_sql_store(data).expect("app store"));
+    crate::support::open_session(tokio, store)
 }
 
 fn mount<'a>(

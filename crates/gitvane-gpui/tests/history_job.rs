@@ -16,9 +16,7 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, TestAppContext};
 use providers::transport::SpendCaller;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 use crate::support;
 
@@ -55,20 +53,6 @@ fn history_state(jobs: &BackgroundJobs) -> (bool, usize) {
     (running, finished)
 }
 
-fn open_session(tokio: &Runtime, data: &Path) -> Arc<DashboardSession> {
-    let database = Arc::new(store::open_app_sql_store(data).expect("app store"));
-    let session = tokio
-        .block_on(async {
-            DashboardSession::open(
-                database,
-                RecentRepositoryProfile::Development,
-                Arc::new(UnsupportedRemoteReopener),
-            )
-        })
-        .expect("dashboard session");
-    Arc::new(session)
-}
-
 #[test]
 fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows_no_loading_row() {
     let root = tempfile::tempdir().expect("directory");
@@ -79,7 +63,10 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
     }
     let tokio = Runtime::new().expect("tokio runtime");
     let data = tempfile::tempdir().expect("data");
-    let session = open_session(&tokio, data.path());
+    let session = crate::support::open_session(
+        &tokio,
+        Arc::new(store::open_app_sql_store(data.path()).expect("app store")),
+    );
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let environment = Arc::new(

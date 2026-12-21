@@ -5,7 +5,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::REVIEW_CHECK_LOG_MODAL_SELECTOR;
 use gitvane_gpui::jobs::BackgroundJobs;
-use gitvane_gpui::messages::MessageSeverity;
+use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::model::{CheckDuration, ReviewCheck, ReviewCheckState, ReviewPanes};
 use gitvane_gpui::organisms::ReviewAction;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
@@ -13,6 +13,10 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{PullRequestPanel, ReviewView};
 use gpui::{AppContext, TestAppContext};
 use providers::transport::SpendCaller;
+use store::SqlStore;
+use tempfile::TempDir;
+use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_session::DashboardSession;
 
 use crate::shell_support::{self, ShellParts};
 use crate::support;
@@ -22,14 +26,25 @@ const CHECK_NAME: &str = "External status";
 const CHECK_SUMMARY: &str = "Provider summary";
 const DETAIL_RENDERS: usize = 2;
 
+fn services() -> (Runtime, TempDir, Arc<SqlStore>, Arc<DashboardSession>) {
+    let tokio = Runtime::new().expect("runtime");
+    let data = tempfile::tempdir().expect("data");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("store"));
+    let session = support::open_session(&tokio, Arc::clone(&store));
+    (tokio, data, store, session)
+}
+
 fn assert_refused(review: bool, detail: Option<ReviewCheck>) {
-    let services = support::services();
-    let (mut cx, messages) = support::app();
+    let (tokio, _data, store, session) = services();
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    support::install_shortcuts(&mut cx);
+    let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let panes = cx.new(|_| ReviewPanes::default());
     let summary = if review {
-        let runtime =
-            RepositoryRuntime::new(services.tokio.handle().clone(), Arc::clone(&services.session));
+        let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
         let target = crate::review_verdict_before_status::target();
         let (view, window) = cx.add_window_view(|_, cx| {
             ReviewView::new(runtime, target, messages.clone(), jobs, None, panes, cx)
@@ -71,11 +86,10 @@ fn assert_refused(review: bool, detail: Option<ReviewCheck>) {
         copy::REVIEW_CHECK_OPEN_FAILED
     } else {
         let environment = Arc::new(
-            ProviderEnvironment::from_store(services.store, SpendCaller::ManualRefresh)
+            ProviderEnvironment::from_store(store, SpendCaller::ManualRefresh)
                 .expect("environment"),
         );
-        let runtime =
-            Arc::new(PullRequestRuntime::new(services.tokio.handle().clone(), environment));
+        let runtime = Arc::new(PullRequestRuntime::new(tokio.handle().clone(), environment));
         let panel = cx.new(|cx| PullRequestPanel::new(runtime, messages.clone(), cx));
         panel.update(&mut cx, |panel, cx| panel.open_in_browser(Some(UNSAFE_URL.to_owned()), cx));
         copy::REVIEW_OPEN_FAILED
@@ -140,11 +154,8 @@ fn skipped_checks_with_jobs_show_the_summary_and_no_log_notice() {
 
 #[test]
 fn markdown_browser_fallback_uses_the_shared_guard_and_reports_refusals() {
-    let services = support::services();
-    let runtime = DashboardRuntime::from_session(
-        services.tokio.handle().clone(),
-        Arc::clone(&services.session),
-    );
+    let (tokio, _data, _, session) = services();
+    let runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let mut cx = TestAppContext::single();
     cx.executor().allow_parking();
     let ShellParts { shell, messages, cx, .. } =

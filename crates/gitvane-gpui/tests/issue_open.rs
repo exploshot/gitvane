@@ -2,10 +2,8 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui::{AppContext, Context, Entity, TestAppContext};
 use shared_types::provider::ProviderReferenceOutcome;
-use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{IssueDetails, TrackerConnection, TrackerIssuePreview, TrackerSource};
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_gpui::jobs::BackgroundJobs;
@@ -34,14 +32,7 @@ pub(super) fn with_repository_app(
     let runtime = Runtime::new().expect("runtime");
     let _runtime_guard = runtime.enter();
     let database = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
-    let session = Arc::new(
-        DashboardSession::open(
-            Arc::clone(&database),
-            RecentRepositoryProfile::Development,
-            Arc::new(UnsupportedRemoteReopener),
-        )
-        .expect("session"),
-    );
+    let session = crate::support::open_session(&runtime, Arc::clone(&database));
     let tracker = TrackerConnection {
         connection_id: "yt".into(),
         base_url: "https://tracker.example.com/".into(),

@@ -76,6 +76,8 @@ mod idle_support;
 mod insights_view;
 #[path = "../issue_intake.rs"]
 mod issue_intake;
+#[path = "../issue_open.rs"]
+mod issue_open;
 #[path = "../issue_pill.rs"]
 mod issue_pill;
 #[path = "../issue_text.rs"]

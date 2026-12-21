@@ -86,7 +86,7 @@ fn population(category: Option<TrackerStateCategory>) -> usize {
         .count()
 }
 
-fn loaded(linked: bool) -> IssuesModel {
+pub(super) fn loaded(linked: bool) -> IssuesModel {
     let mut model = IssuesModel::default();
     let generation = model.begin_refresh();
     assert!(model.apply(generation, listing(linked), false));

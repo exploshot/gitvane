@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{App, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, avatar, badge, muted_text, secondary_button, skeleton_line, status_dot,
+    BadgeTone, ClickHandler, avatar, badge, muted_text, secondary_button, skeleton_line, status_dot,
 };
 use crate::copy;
 use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR, issue_source_row_id};
@@ -75,9 +75,9 @@ fn source_picker(picker: &SourcePicker) -> Div {
 pub fn issue_hovercard(
     card: &CardView,
     sources: Option<&SourcePicker>,
+    on_open: ClickHandler,
 ) -> impl IntoElement + use<> {
     let palette = theme::palette();
-    let web_url = card.web_url.clone();
     hovercard_frame(ISSUE_CARD_SELECTOR)
         .child(hovercard_header().child(card.heading.clone()))
         .child(
@@ -100,13 +100,7 @@ pub fn issue_hovercard(
                 }))
                 .children(sources.map(source_picker))
                 .child(card_sections(card))
-                .children(web_url.map(|url| {
-                    secondary_button(
-                        ISSUE_CARD_OPEN_ID,
-                        copy::PROVIDER_CARD_OPEN,
-                        move |_, _, cx| cx.open_url(&url),
-                    )
-                })),
+                .child(secondary_button(ISSUE_CARD_OPEN_ID, copy::PROVIDER_CARD_OPEN, on_open)),
         )
 }
 

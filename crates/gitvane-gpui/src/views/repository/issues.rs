@@ -97,7 +97,10 @@ impl RepositoryView {
                 self.refresh_issues(cx);
             }
             IssuesAction::SetSource(_) | IssuesAction::SetScope(_) => {}
-            IssuesAction::SelectIssue(index) => {
+            IssuesAction::OpenIssue(index) | IssuesAction::SelectIssue(index) => {
+                if matches!(action, IssuesAction::OpenIssue(_)) {
+                    self.issues.expand_detail();
+                }
                 self.issue_card.dismiss();
                 if let Some(target) = self.issues.target(index)
                     && self.issues.tracker_connection(&target.connection_id).is_some_and(
@@ -150,7 +153,9 @@ impl RepositoryView {
                     .map(|(url, title)| JiraIssueAction::RemotePrLink { url, title }),
                 cx,
             ),
-            IssuesAction::OpenIssue(index) => {
+            IssuesAction::SetDetailMenu(open) => self.issues.set_detail_menu(open),
+            IssuesAction::OpenInBrowser(index) => {
+                self.issues.set_detail_menu(false);
                 if let Some((repository, number)) = self.issues.provider_target(index) {
                     let resolving = self.runtime.provider_issue_url(repository, number);
                     self.spawn_issue_write(
@@ -507,6 +512,7 @@ impl RepositoryView {
         self.dismiss_issue_cards();
         self.show_subview(RepositorySubview::Issues, cx);
         self.issues.request(key);
+        self.issues.expand_detail();
         self.settle_requested_issue(cx);
     }
 
@@ -563,9 +569,7 @@ impl RepositoryView {
             self.runtime.issue_preview(self.path.clone(), target.issue_id, target.connection_id);
         self.spawn_tracked(copy::ISSUE_DESCRIPTION_JOB, working, cx, move |view, outcome, cx| {
             let (text, refusal) = match &outcome {
-                Ok(TrackerIssueOutcome::Found { issue }) => {
-                    (issue.description_excerpt.clone(), None)
-                }
+                Ok(TrackerIssueOutcome::Found { issue }) => (Some(issue.clone()), None),
                 Ok(refused) => (None, Some(refusal_line(refused))),
                 Err(_) => (None, None),
             };
@@ -719,7 +723,7 @@ impl RepositoryView {
         });
         let names = local_branch_names(branches);
         let indexed_view = |index: usize| {
-            let issue = *visible.get(index)?;
+            let issue = self.issues.detail_issue(visible.get(index)?);
             Some((index, self.issues.view_for(issue, &names), issue))
         };
         let rows = match &body {
@@ -769,7 +773,9 @@ impl RepositoryView {
                 issue,
                 transitions: self.issues.transitions(),
                 chosen_transition: self.issues.transition_choice(),
-                rich: view.jira.then(|| self.triage_detail(issue, cx)),
+                menu_open: self.issues.detail_menu_open(),
+                expanded: self.issues.detail_expanded(),
+                rich: Some(self.triage_detail(issue, cx)),
                 jira,
             }),
         };

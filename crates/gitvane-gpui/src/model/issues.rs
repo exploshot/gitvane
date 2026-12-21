@@ -168,6 +168,8 @@ pub enum IssuesAction {
     SetScope(IssueFilter),
     OpenAccounts,
     OpenIssue(usize),
+    OpenInBrowser(usize),
+    SetDetailMenu(bool),
     StartWork(usize),
     PrepareFlow(usize),
     Link(usize),
@@ -290,7 +292,7 @@ enum Description {
     #[default]
     Idle,
     Loading,
-    Loaded(String),
+    Loaded(Box<TrackerIssuePreview>),
 }
 
 fn append_new<T, K: Ord>(current: &mut Vec<T>, mut incoming: Vec<T>, key: impl Fn(&T) -> K) {
@@ -431,6 +433,8 @@ pub struct IssuesModel {
     transitions: Vec<IssueTransition>,
     transition_choice: usize,
     status_menu: bool,
+    detail_menu: bool,
+    detail_expanded: bool,
     comment: String,
     pull_request_url: String,
     pull_request_title: String,
@@ -1316,6 +1320,7 @@ impl IssuesModel {
                 None
             };
         }
+        self.detail_menu = false;
         self.selected = target;
         self.clear_transitions();
         self.comment.clear();
@@ -1325,6 +1330,8 @@ impl IssuesModel {
 
     pub fn deselect(&mut self) {
         self.selected = None;
+        self.detail_expanded = false;
+        self.detail_menu = false;
         self.status_menu = false;
         self.describe();
     }
@@ -1333,28 +1340,52 @@ impl IssuesModel {
         let generation = self.description_loads.begin();
         let target = self.selected.clone().filter(|target| {
             self.origins().any(|(issue, origin)| {
-                is_target(issue, target) && origin == Some(IssueOrigin::YouTrack)
+                is_target(issue, target)
+                    && matches!(origin, Some(IssueOrigin::YouTrack | IssueOrigin::Jira))
             })
         });
         self.description = if target.is_some() { Description::Loading } else { Description::Idle };
         target.map(|target| (generation, target))
     }
 
-    pub fn settle_description(&mut self, generation: u64, text: Option<String>) -> bool {
+    pub fn settle_description(
+        &mut self,
+        generation: u64,
+        issue: Option<Box<TrackerIssuePreview>>,
+    ) -> bool {
         let admitted = self.description_loads.admits(generation);
         if admitted {
-            self.description = text.map_or(Description::Idle, Description::Loaded);
+            self.description = issue.map_or(Description::Idle, Description::Loaded);
         }
         admitted
     }
 
-    fn description_of(&self, issue: &TrackerIssuePreview) -> Option<String> {
-        match (&self.description, &self.selected) {
-            (Description::Loaded(text), Some(target)) if is_target(issue, target) => {
-                Some(text.clone())
+    pub fn detail_issue<'a>(&'a self, issue: &'a TrackerIssuePreview) -> &'a TrackerIssuePreview {
+        match &self.description {
+            Description::Loaded(detail)
+                if detail.connection_id == issue.connection_id
+                    && detail.issue_id == issue.issue_id =>
+            {
+                detail
             }
-            _ => issue.description_excerpt.clone(),
+            _ => issue,
         }
+    }
+
+    pub fn detail_expanded(&self) -> bool {
+        self.detail_expanded
+    }
+
+    pub fn expand_detail(&mut self) {
+        self.detail_expanded = true;
+    }
+
+    pub fn detail_menu_open(&self) -> bool {
+        self.detail_menu
+    }
+
+    pub fn set_detail_menu(&mut self, open: bool) {
+        self.detail_menu = open;
     }
 
     pub fn index_of(&self, key: &str) -> Option<usize> {
@@ -1406,7 +1437,7 @@ impl IssuesModel {
 
     pub fn view_for(&self, issue: &TrackerIssuePreview, branches: &[String]) -> IssueView {
         IssueView {
-            description: self.description_of(issue),
+            description: self.detail_issue(issue).description_excerpt.clone(),
             branches: mentioning_branches(branches, &issue.issue_id),
             jira: self.origin_of(issue) == Some(IssueOrigin::Jira),
             ..IssueView::previewed(issue)

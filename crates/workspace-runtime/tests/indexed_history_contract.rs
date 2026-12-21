@@ -119,6 +119,7 @@ fn non_indexed_remote_reads_preserve_their_typed_results() {
             ReadResult::PrepareBranchCleanup(BranchCleanupPreparation {
                 report,
                 decisions: Vec::new(),
+                preflight_failures: Vec::new(),
                 worktree_logical_bytes: std::collections::HashMap::new(),
                 measurement_errors: std::collections::HashMap::new(),
                 cleanup_recovery: Vec::new(),

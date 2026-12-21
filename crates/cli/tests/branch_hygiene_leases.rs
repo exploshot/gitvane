@@ -1123,3 +1123,99 @@ async fn assert_remote_cleanup_uses_daemon_state(
     }
     serving.await.unwrap();
 }
+
+#[test]
+fn hygiene_preflight_separates_refusals_and_faults_and_continues() {
+    for inject_fault in [false, true] {
+        for json in [false, true] {
+            let fixture = common::repository();
+            let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+            let parent = fixture.repo.find_commit(fixture.head).unwrap();
+            let mut builder = fixture.repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+            builder.insert("submodule", fixture.head, 0o160000).unwrap();
+            let tree = fixture.repo.find_tree(builder.write().unwrap()).unwrap();
+            fixture
+                .repo
+                .commit(Some("HEAD"), &signature, &signature, "submodule", &tree, &[&parent])
+                .unwrap();
+            let mut paths = Vec::new();
+            for name in ["refused", "fault", "z-clean"] {
+                create_contained_branch(&fixture, name);
+                let branch = fixture.repo.find_branch(name, git2::BranchType::Local).unwrap();
+                let path = fixture.temp.path().join(name);
+                let mut options = git2::WorktreeAddOptions::new();
+                options.reference(Some(branch.get()));
+                fixture.repo.worktree(name, &path, Some(&options)).unwrap();
+                paths.push(path);
+            }
+            assert_eq!(
+                git_engine::list_worktrees(fixture.path.to_str().unwrap()).unwrap().len(),
+                4
+            );
+            let refused = git2::Repository::open(&paths[0]).unwrap();
+            let module =
+                git2::Repository::init_bare(refused.path().join("modules/submodule")).unwrap();
+            let empty =
+                module.find_tree(module.treebuilder(None).unwrap().write().unwrap()).unwrap();
+            module.commit(Some("HEAD"), &signature, &signature, "unpushed", &empty, &[]).unwrap();
+            let fault = git2::Repository::open(&paths[1]).unwrap();
+            std::fs::create_dir_all(fault.path().join("modules/submodule")).unwrap();
+            if !inject_fault {
+                fixture.repo.find_worktree("fault").unwrap().lock(Some("isolate refusal")).unwrap();
+            }
+            let data = directory(fixture.temp.path(), "preflight-data", PRIVATE_MODE);
+            let runtime = fixture.temp.path().join("absent-runtime");
+            let mut command = hygiene_command(&fixture.path, &data, &runtime, None);
+            if !json {
+                command = Command::new(env!("CARGO_BIN_EXE_gv"));
+                command
+                    .env(DATA_DIRECTORY_ENV, &data)
+                    .env(RUNTIME_BASE_ENV, &runtime)
+                    .env_remove(RUNTIME_DIRECTORY_ENV)
+                    .arg("--repo")
+                    .arg(&fixture.path)
+                    .args(["branch", "hygiene", "--cleanup", "--fresh-grace", FRESH_GRACE_OFF]);
+            }
+            let output = command.output().unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(if inject_fault { common::INTERNAL_EXIT } else { 0 }),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            if json {
+                let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+                let result = &reply["result"];
+                let skipped = result["skipped"].as_array().unwrap();
+                assert!(skipped.len() >= 2, "{reply}");
+                assert!(skipped.iter().any(|entry| entry["branchName"] == "refused" && entry["code"] == "refused"), "{reply}");
+                let failures = result["failures"].as_array().unwrap();
+                assert_eq!(failures.len(), usize::from(inject_fault), "{reply}");
+                if inject_fault {
+                    assert_eq!(failures[0]["branchName"], "fault");
+                    assert_eq!(failures[0]["branchPresent"], true);
+                    assert_eq!(failures[0]["worktreeRegistered"], true);
+                    assert_eq!(failures[0]["worktreeExists"], true);
+                }
+                let removed = result["removed"].as_array().unwrap();
+                assert_eq!(removed.len(), 2, "{reply}");
+                assert!(removed.iter().any(|entry| entry["branchName"] == "z-clean"), "{reply}");
+            } else {
+                let text = String::from_utf8(output.stdout).unwrap();
+                assert!(text.contains("refused"), "{text}");
+                assert!(text.contains("z-clean"), "{text}");
+                if inject_fault {
+                    assert!(text.contains("Failed branch fault"), "{text}");
+                }
+            }
+            for (name, path) in ["refused", "fault"].into_iter().zip(&paths) {
+                assert!(path.is_dir());
+                assert!(fixture.repo.find_branch(name, git2::BranchType::Local).is_ok());
+                assert!(fixture.repo.find_worktree(name).is_ok());
+            }
+            assert!(!paths[2].exists());
+            assert!(fixture.repo.find_branch("z-clean", git2::BranchType::Local).is_err());
+            assert!(fixture.repo.find_worktree("z-clean").is_err());
+        }
+    }
+}

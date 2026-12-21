@@ -304,7 +304,7 @@ class RustLaneWiringTests(unittest.TestCase):
         self.assertIn("const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'", self.source)
         self.assertRegex(self.source, r"const ciToolTests = [^\n]*\n\s*\.withFile\(CHANGED_PATHS_FILE, changedPaths \?\? emptyChangedPaths\(\)\)\n\s*\.withExec\(\['python3', "
                                       r"PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, "
-                                      r"'--jobs', String\(sizing\.cargoJobs\), '--changed-paths', CHANGED_PATHS_FILE\]\)")
+                                      r"'--jobs', String\(CI_TOOL_TEST_CONCURRENCY\), '--changed-paths', CHANGED_PATHS_FILE\]\)")
         lanes = re.search(r'const rustSubLanes = \[(.*?)\n\s*\]', self.source, re.S)
         self.assertIsNotNone(lanes)
         names = re.findall(r"name: '(\w+)'", lanes.group(1))

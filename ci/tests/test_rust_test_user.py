@@ -48,7 +48,7 @@ class RustTestUserTests(unittest.TestCase):
         test_lane = source.split('private async testBody(', 1)[1].split('  @func()', 1)[0]
         verify_lane = source.split('private async verifyBody(', 1)[1].split('  @func()', 1)[0]
         self.assertIn('this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, VERIFY_TIMEOUT_MS)', test_lane)
-        self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs)', verify_lane)
+        self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs, runCargo, sizing.cargoConcurrency)', verify_lane)
         self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated', RUST_TEST_MANIFEST])"), 2)
         self.assertNotIn('UNPRIVILEGED_WORKSPACE_TEST_ARGS', source)
         workspace_invocations = re.findall(r"\.withExec\(\[\.\.\.CARGO_SNAPSHOT, 'test', [^\n]*'--workspace'[^\n]*", source)
@@ -116,7 +116,7 @@ class RustTestUserTests(unittest.TestCase):
         self.assertNotIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', verify_lane)
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)", verify_lane)
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", verify_lane)
-        self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs)', verify_lane)
+        self.assertIn('this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs, runCargo, sizing.cargoConcurrency)', verify_lane)
         shard_runner = (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text()
         self.assertIn('command = rust_test_runner.unprivileged_command(command, shard_env)', shard_runner)
         self.assertIn("pwd.getpwnam(os.environ['RUST_TEST_USER'])", shard_runner)

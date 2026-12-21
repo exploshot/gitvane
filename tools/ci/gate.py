@@ -102,6 +102,10 @@ ENGINE_VERSION = re.compile(r'^\s*daggerVersion = "([^"]+)";\s*$', re.MULTILINE)
 PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE)
 CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
 CACHE_SLOT_OPTION = '--cache-slot='
+ENGINE_SLOTS_OPTION = '--engine-slots='
+ENGINE_SLOTS_VARIABLE = 'DAGGER_ENGINE_SLOTS'
+ENGINE_SLOTS_PATTERN = re.compile(r'[1-9][0-9]*')
+LOCAL_DOCKER_PREFIXES = ('docker-image://', 'docker-container://')
 VERIFY_MINUTES_OPTION = '--verify-minutes='
 DEFAULT_VERIFY_MINUTES = 30
 MAX_VERIFY_MINUTES = DEFAULT_VERIFY_MINUTES
@@ -324,6 +328,7 @@ def lease_config(environment=None, home=None):
 
 def lease_active():
     return (LEASE_ACTIVE_VARIABLE not in os.environ
+            and LEASE_ENGINE_ID_VARIABLE not in os.environ
             and lease_setting('DAGGER_LEASE', os.environ) != LEASE_OFF
             and lease_config() is not None)
 
@@ -1183,9 +1188,7 @@ def verify_wall_seconds(command):
     flags = [index for index, argument in enumerate(command) if argument in MODULE_FLAGS]
     if command[:2] != ['dagger', 'call'] or len(flags) != 1:
         return None
-    rest = command[flags[0] + 2:]
-    if rest and rest[0].startswith(CACHE_SLOT_OPTION):
-        rest = rest[1:]
+    rest = module_resource_options(command[flags[0] + 2:])
     if rest[:1] != ['verify']:
         return None
     minutes = next((int(option[len(VERIFY_MINUTES_OPTION):]) for option in rest
@@ -1228,7 +1231,9 @@ def run(args):
                 stderr = (subprocess.PIPE if getattr(args, 'preserve_stderr', False)
                           else subprocess.STDOUT)
                 pass_fds = getattr(args, 'pass_fds', ())
-                process = start_child(args.command, stdout=subprocess.PIPE,
+                environment = getattr(args, 'environment', None) or os.environ
+                command = module_command_slots(args.command, environment)
+                process = start_child(command, stdout=subprocess.PIPE,
                                       stderr=stderr, cwd=getattr(args, 'cwd', None),
                                       env=getattr(args, 'environment', None), pass_fds=pass_fds,
                                       record_session=getattr(args, 'record_session', True))
@@ -1600,14 +1605,56 @@ def command_with_source(command, source):
     return result
 
 
+def module_command_slots(command, environment):
+    if not command or command[0] != 'dagger' or 'call' not in command:
+        return command
+    modules = [index for index, value in enumerate(command) if value in MODULE_FLAGS]
+    if (len(modules) != 1 or modules[0] + 1 >= len(command)
+            or Path(command[modules[0] + 1]).name != GATE_MODULE):
+        raise ValueError('Dagger invocation requires exactly one CI module')
+    slots = environment.get(ENGINE_SLOTS_VARIABLE, '')
+    if ENGINE_SLOTS_VARIABLE not in environment and not environment.get(LEASE_ENGINE_ID_VARIABLE):
+        engine = environment.get('_EXPERIMENTAL_DAGGER_RUNNER_HOST', '')
+        docker_host = environment.get('DOCKER_HOST', '')
+        if (engine.startswith('unix:///') or (not engine or engine.startswith(LOCAL_DOCKER_PREFIXES))
+                and (not docker_host or docker_host.startswith('unix:///'))):
+            slots = '1'
+    if not ENGINE_SLOTS_PATTERN.fullmatch(slots):
+        raise ValueError('DAGGER_ENGINE_SLOTS must explicitly contain the capacity for an engine without a local Docker socket')
+    if any(value.startswith(ENGINE_SLOTS_OPTION) for value in command):
+        raise ValueError('Engine slots are derived from DAGGER_ENGINE_SLOTS')
+    index = max(modules[0] + 2, command.index('call') + 1)
+    if index < len(command) and command[index].startswith(CACHE_SLOT_OPTION):
+        index += 1
+    return [*command[:index], ENGINE_SLOTS_OPTION + slots, *command[index:]]
+
+
+def dagger_call(args):
+    command = args.command[1:] if args.command[:1] == ['--'] else args.command
+    try:
+        command = module_command_slots(command, os.environ)
+        os.execvpe(command[0], command, os.environ)
+    except (OSError, ValueError) as error:
+        print(f'gate-silence: Gate command could not start ({error})', file=sys.stderr)
+        return 1
+
+
+def module_resource_options(options):
+    if options and options[0].startswith(CACHE_SLOT_OPTION):
+        cache_slot(options[0][len(CACHE_SLOT_OPTION):])
+        options = options[1:]
+    if options and options[0].startswith(ENGINE_SLOTS_OPTION):
+        if not ENGINE_SLOTS_PATTERN.fullmatch(options[0][len(ENGINE_SLOTS_OPTION):]):
+            raise ValueError('Broker engine slots must be a positive integer')
+        options = options[1:]
+    return options
+
+
 def validate_verify_command(args):
     command = args.command
     if tuple(command[:len(PINNED_DAGGER)]) != PINNED_DAGGER:
         raise ValueError('Verification requires the pinned Dagger command')
-    options = command[len(PINNED_DAGGER):]
-    if options and options[0].startswith(CACHE_SLOT_OPTION):
-        cache_slot(options[0][len(CACHE_SLOT_OPTION):])
-        options = options[1:]
+    options = module_resource_options(command[len(PINNED_DAGGER):])
     if options[:1] != ['verify']:
         raise ValueError('Verification requires the pinned Dagger command')
     options = options[1:]
@@ -1640,10 +1687,7 @@ def canonical_verify_command(command, source=None, fast=False):
     expected = ['dagger', 'call', '--progress', 'plain', '-m', module]
     if command[:len(expected)] != expected:
         raise ValueError('verify requires the canonical Dagger command')
-    position = len(expected)
-    if command[position:position + 1] and command[position].startswith(CACHE_SLOT_OPTION):
-        cache_slot(command[position][len(CACHE_SLOT_OPTION):])
-        position += 1
+    position = len(command) - len(module_resource_options(command[len(expected):]))
     expected = ['verify', tree]
     if command[position:position + len(expected)] != expected:
         raise ValueError('verify requires the canonical Dagger command')
@@ -1822,6 +1866,8 @@ def verify_revision(args, finish_preparation):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='action', required=True)
+    invoke = commands.add_parser('dagger-call')
+    invoke.add_argument('command', nargs=argparse.REMAINDER)
     before = commands.add_parser('precommand')
     before.add_argument('--label', required=True)
     before.add_argument('--silence-seconds', required=True, type=silence_seconds)
@@ -1898,7 +1944,7 @@ def main():
                         parser.error(str(error))
     if args.action == 'run':
         args.nested_gate = nests_lane(args.command)
-    return {'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
+    return {'dagger-call': dagger_call, 'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
             'release': release, 'settings': settings,
             'gate-state': gate_state, 'lease-exec': lease_exec,
             'locked-shell': locked_shell,

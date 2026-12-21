@@ -169,23 +169,6 @@ fn repeated_retry_does_not_spawn_unbounded_keyring_workers() {
     release_new.send(()).expect("release new worker");
 }
 
-const SERVICE_MISSING_ACCOUNT: &str = "service-missing-account";
-const SESSION_MISSING_ACCOUNT: &str = "session-missing-account";
-const SYNC_SESSION_MISSING_ACCOUNT: &str = "sync-session-missing-account";
-const SOCKET_MISSING_ACCOUNT: &str = "socket-missing-account";
-const AUTOLAUNCH_MISSING_ACCOUNT: &str = "autolaunch-missing-account";
-const DISMISSED_PROMPT_ACCOUNT: &str = "dismissed-prompt-account";
-const UNRECOGNISED_ACCOUNT: &str = "unrecognised-account";
-const LOCKED_ACCOUNT: &str = "locked-account";
-const SERVICE_MISSING_MESSAGE: &str = "org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.secrets was not provided by any .service files";
-const SESSION_MISSING_MESSAGE: &str = "no secret service provider or dbus session found";
-const SYNC_SESSION_MISSING_MESSAGE: &str = "No DBus session or Secret Service provider found";
-const SOCKET_MISSING_MESSAGE: &str =
-    "Failed to connect to socket /run/user/1000/bus: No such file or directory";
-const AUTOLAUNCH_MISSING_MESSAGE: &str =
-    "Unable to autolaunch a dbus-daemon without a $DISPLAY for X11";
-const DISMISSED_PROMPT_MESSAGE: &str = "Secret Service: unlock prompt was dismissed";
-
 fn reason_of(result: shared_errors::Result<Option<Vec<u8>>>) -> CredentialStoreUnavailableReason {
     match result {
         Err(Error::CredentialStoreUnavailable { reason }) => reason,
@@ -193,75 +176,104 @@ fn reason_of(result: shared_errors::Result<Option<Vec<u8>>>) -> CredentialStoreU
     }
 }
 
-#[test]
-fn missing_secret_service_is_named_service_missing() {
-    let failure = std::io::Error::other(SERVICE_MISSING_MESSAGE);
-    let reason = reason_of(read_with(SERVICE, SERVICE_MISSING_ACCOUNT, move || {
-        Err(keyring::Error::PlatformFailure(Box::new(failure)))
-    }));
-    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
+fn assert_platform_reason(
+    account: &str,
+    failure: impl Fn() -> Box<dyn std::error::Error + Send + Sync>,
+    expected: CredentialStoreUnavailableReason,
+) {
+    for (index, wrap) in
+        [keyring::Error::PlatformFailure, keyring::Error::NoStorageAccess].into_iter().enumerate()
+    {
+        let error = wrap(failure());
+        let reason =
+            reason_of(read_with(SERVICE, &format!("{account}-{index}"), move || Err(error)));
+        assert_eq!(reason, expected, "{account}, wrapper {index}");
+    }
 }
 
 #[test]
-fn missing_dbus_session_is_named_service_missing() {
-    let failure = std::io::Error::other(SESSION_MISSING_MESSAGE);
-    let reason = reason_of(read_with(SERVICE, SESSION_MISSING_ACCOUNT, move || {
-        Err(keyring::Error::PlatformFailure(Box::new(failure)))
-    }));
-    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
-}
-
-#[test]
-fn missing_sync_dbus_session_is_named_service_missing() {
-    let failure = std::io::Error::other(SYNC_SESSION_MISSING_MESSAGE);
-    let reason = reason_of(read_with(SERVICE, SYNC_SESSION_MISSING_ACCOUNT, move || {
-        Err(keyring::Error::PlatformFailure(Box::new(failure)))
-    }));
-    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
-}
-
-#[test]
-fn missing_dbus_socket_is_named_service_missing() {
-    let failure = std::io::Error::other(SOCKET_MISSING_MESSAGE);
-    let reason = reason_of(read_with(SERVICE, SOCKET_MISSING_ACCOUNT, move || {
-        Err(keyring::Error::PlatformFailure(Box::new(failure)))
-    }));
-    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
-}
-
-#[test]
-fn unavailable_dbus_autolaunch_is_named_service_missing() {
-    let failure = std::io::Error::other(AUTOLAUNCH_MISSING_MESSAGE);
-    let reason = reason_of(read_with(SERVICE, AUTOLAUNCH_MISSING_ACCOUNT, move || {
-        Err(keyring::Error::PlatformFailure(Box::new(failure)))
-    }));
-    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
-}
-
-#[test]
-fn dismissed_unlock_prompt_is_named_denied() {
-    let failure = std::io::Error::other(DISMISSED_PROMPT_MESSAGE);
-    let reason = reason_of(read_with(SERVICE, DISMISSED_PROMPT_ACCOUNT, move || {
-        Err(keyring::Error::NoStorageAccess(Box::new(failure)))
-    }));
-    assert_eq!(reason, CredentialStoreUnavailableReason::Denied);
-}
-
-#[test]
-fn unrecognised_keyring_error_is_not_reported_as_locked() {
-    let reason = reason_of(read_with(SERVICE, UNRECOGNISED_ACCOUNT, || {
-        Err(keyring::Error::Invalid("attribute".to_owned(), "reason".to_owned()))
+fn error_messages_cannot_impersonate_platform_errors() {
+    for message in [
+        "locked",
+        "cancelled",
+        "denied",
+        "-128",
+        "-25308",
+        "approval",
+        "interaction",
+        "ServiceUnknown",
+        "prompt dismissed",
+    ] {
+        assert_platform_reason(
+            message,
+            || Box::new(std::io::Error::other(message)),
+            CredentialStoreUnavailableReason::Unrecognised,
+        );
+    }
+    let reason = reason_of(read_with(SERVICE, "invalid-with-platform-text", || {
+        Err(keyring::Error::Invalid("locked".into(), "cancelled".into()))
     }));
     assert_eq!(reason, CredentialStoreUnavailableReason::Unrecognised);
 }
 
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
 #[test]
-fn inaccessible_storage_is_named_locked() {
-    let failure = std::io::Error::other("locked");
-    let reason = reason_of(read_with(SERVICE, LOCKED_ACCOUNT, move || {
-        Err(keyring::Error::NoStorageAccess(Box::new(failure)))
-    }));
-    assert_eq!(reason, CredentialStoreUnavailableReason::Locked);
+fn secret_service_errors_have_typed_outcomes() {
+    use CredentialStoreUnavailableReason::{Denied, Locked, ServiceMissing, Unrecognised};
+    use dbus_secret_service::Error as Failure;
+
+    for (name, failure, expected) in [
+        ("typed-locked", (|| Failure::Locked) as fn() -> Failure, Locked),
+        ("typed-prompt-dismissed", || Failure::Prompt, Denied),
+        ("typed-unavailable", || Failure::Unavailable, ServiceMissing),
+        ("typed-no-result", || Failure::NoResult, Unrecognised),
+        ("typed-parse", || Failure::Parse, Unrecognised),
+        ("typed-path", || Failure::Path("locked cancelled -128".into()), Unrecognised),
+    ] {
+        assert_platform_reason(name, || Box::new(failure()), expected);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+#[test]
+fn dbus_service_failures_use_names_instead_of_localized_messages() {
+    for name in ["ServiceUnknown", "NameHasNoOwner", "NoServer", "FileNotFound", "NotSupported"] {
+        assert_platform_reason(
+            &format!("dbus-{name}"),
+            || {
+                Box::new(dbus_secret_service::Error::Dbus(dbus::Error::new_custom(
+                    format!("org.freedesktop.DBus.Error.{name}"),
+                    "Dienst nicht verfügbar",
+                )))
+            },
+            CredentialStoreUnavailableReason::ServiceMissing,
+        );
+    }
+    assert_platform_reason(
+        "dbus-unrecognised",
+        || {
+            Box::new(dbus_secret_service::Error::Dbus(dbus::Error::new_failed(
+                "ServiceUnknown locked cancelled",
+            )))
+        },
+        CredentialStoreUnavailableReason::Unrecognised,
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_status_codes_have_typed_outcomes() {
+    use CredentialStoreUnavailableReason::{Denied, Locked, PromptPending, Unrecognised};
+
+    for (code, expected) in
+        [(-128, Denied), (-25308, Locked), (-25315, PromptPending), (-50, Unrecognised)]
+    {
+        assert_platform_reason(
+            &format!("macos-status-{code}"),
+            || Box::new(security_framework::base::Error::from_code(code)),
+            expected,
+        );
+    }
 }
 
 #[derive(Default)]
@@ -428,8 +440,6 @@ fn jira_peer_mutations_change_revision_without_keychain_reads() {
 
 const SLOW_KEYCHAIN_ACCOUNT: &str = "slow-keychain-account";
 const SLOW_NO_COOLDOWN_ACCOUNT: &str = "slow-no-cooldown-account";
-const PROMPT_REQUIRED_ACCOUNT: &str = "prompt-required-account";
-const PROMPT_REQUIRED_MESSAGE: &str = "user interaction is required";
 const SLOW_READ_LATENCY: Duration = TEST_DEADLINE.saturating_add(WAIT_MARGIN);
 const SLOW_READ_SETTLE: Duration = Duration::from_millis(1_000);
 
@@ -457,13 +467,4 @@ fn slow_keyring_call_opens_no_cooldown_window() {
     let retried = read_with(SERVICE, SLOW_NO_COOLDOWN_ACCOUNT, || Ok(Some(vec![8])))
         .expect("retry after a slow read is not refused");
     assert_eq!(retried, Some(vec![7]));
-}
-
-#[test]
-fn platform_interaction_error_is_still_a_prompt() {
-    let failure = std::io::Error::other(PROMPT_REQUIRED_MESSAGE);
-    let reason = reason_of(read_with(SERVICE, PROMPT_REQUIRED_ACCOUNT, move || {
-        Err(keyring::Error::PlatformFailure(Box::new(failure)))
-    }));
-    assert_eq!(reason, CredentialStoreUnavailableReason::PromptPending);
 }

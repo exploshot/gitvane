@@ -880,6 +880,15 @@ pub trait MutationAdmission: Send + Sync {
     fn acquire(&self, admission: Arc<RepositoryAdmission>)
     -> Result<Box<dyn MutationGuard>, Error>;
 
+    fn acquire_for_transport(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        _operation: &crate::transport::TransportOperation,
+        _environment: GitEnvironmentPolicy,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.acquire(admission)
+    }
+
     fn acquire_for_operation(
         &self,
         admission: Arc<RepositoryAdmission>,

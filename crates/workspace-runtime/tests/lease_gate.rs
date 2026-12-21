@@ -509,7 +509,7 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
             INCUMBENT_OWNER,
             INCUMBENT_TASK,
         ),
-        Err(Error::RepositoryScopeBusy)
+        Err(Error::RepositoryCheckoutCoordinationBusy { .. })
     ));
     cleanup.release().unwrap();
     hold_repository_lease(scope, target_admission, INCUMBENT_OWNER, INCUMBENT_TASK)

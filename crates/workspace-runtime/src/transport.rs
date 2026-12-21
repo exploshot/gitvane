@@ -189,7 +189,8 @@ where
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
-            let publication = LazyPublication::new(gate.as_ref(), Arc::clone(&admission));
+            let publication = LazyPublication::new(gate.as_ref(), Arc::clone(&admission))
+                .for_transport(&operation, environment);
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;
@@ -229,13 +230,23 @@ pub(crate) struct LazyPublication<'a> {
     gate: &'a dyn MutationAdmission,
     admission: Arc<RepositoryAdmission>,
     held: std::cell::RefCell<Option<Box<dyn HeldPublication>>>,
+    transport: Option<(&'a TransportOperation, git_engine::GitEnvironmentPolicy)>,
 }
 impl<'a> LazyPublication<'a> {
     pub(crate) fn new(
         gate: &'a dyn MutationAdmission,
         admission: Arc<RepositoryAdmission>,
     ) -> Self {
-        Self { gate, admission, held: std::cell::RefCell::new(None) }
+        Self { gate, admission, held: std::cell::RefCell::new(None), transport: None }
+    }
+
+    fn for_transport(
+        mut self,
+        operation: &'a TransportOperation,
+        environment: git_engine::GitEnvironmentPolicy,
+    ) -> Self {
+        self.transport = Some((operation, environment));
+        self
     }
 
     pub(crate) fn enter_for(
@@ -249,7 +260,14 @@ impl<'a> LazyPublication<'a> {
         );
         let mut held = self.held.borrow_mut();
         if acquiring && held.is_none() {
-            let guard = self.gate.acquire(Arc::clone(&self.admission))?;
+            let guard = match self.transport {
+                Some((operation, environment)) => self.gate.acquire_for_transport(
+                    Arc::clone(&self.admission),
+                    operation,
+                    environment,
+                )?,
+                None => self.gate.acquire(Arc::clone(&self.admission))?,
+            };
             *held = Some(guard.enter_publication()?);
         }
         Ok(())

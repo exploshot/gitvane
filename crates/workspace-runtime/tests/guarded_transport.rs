@@ -125,6 +125,88 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn fetch_succeeds_while_another_worktree_cleanup_is_held() {
+    let fixture = Fixture::new();
+    let branch = "cleanup-target";
+    git_engine::add_worktree(
+        fixture.path.to_str().unwrap(),
+        branch,
+        branch,
+        branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let target = fixture.path.join(branch).canonicalize().unwrap();
+    fixture
+        .scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&target).unwrap(),
+            &target,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let cleanup = fixture
+        .gate
+        .acquire_for_operation(
+            Arc::new(fixture.scope.admit(&fixture.path).unwrap()),
+            &MutationOperation::CleanupBranch {
+                candidate: git_engine::MergeCleanupCandidate {
+                    branch_name: branch.into(),
+                    tip_oid: fixture.initial.to_string(),
+                },
+                condition: git_engine::BranchCleanupCondition::Head,
+            },
+        )
+        .unwrap();
+    execute_guarded_transport(
+        fixture.scope.clone(),
+        &fixture.scheduler,
+        fixture.credentials.clone(),
+        crate::memory_key_vault::memory_vault(),
+        fixture.gate.clone(),
+        workspace_runtime::transport::TransportRequest {
+            path: fixture.path.clone(),
+            operation: Fixture::fetch(),
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: fixture._root.path().join("data"),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), fixture.advanced);
+    let local_ref_fetch = TransportOperation::Fetch {
+        request: FetchRequest {
+            remote_name: "origin".into(),
+            refspecs: vec![format!("+refs/heads/main:refs/heads/{branch}")],
+            prune: false,
+            download_tags: false,
+        },
+    };
+    assert!(matches!(
+        fixture.gate.acquire_for_transport(
+            Arc::new(fixture.scope.admit(&fixture.path).unwrap()),
+            &local_ref_fetch,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+        Err(Error::RepositoryCheckoutCoordinationBusy { .. })
+    ));
+    assert_eq!(
+        fixture.local.refname_to_id(&format!("refs/heads/{branch}")).unwrap(),
+        fixture.initial
+    );
+    assert!(matches!(
+        fixture.gate.acquire_for_operation(
+            Arc::new(fixture.scope.admit(&target).unwrap()),
+            &MutationOperation::StageFile { path: "file.txt".into() },
+        ),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    cleanup.checkpoint().unwrap();
+    cleanup.release().unwrap();
+}
+
+#[tokio::test]
 async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain() {
     let fixture = Fixture::new();
     let worktree =
@@ -694,7 +776,7 @@ async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication()
     tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
     assert!(matches!(
         fixture.gate.acquire(admission.clone()),
-        Err(Error::WorktreeOccupiedByAgent { .. })
+        Err(Error::RepositoryCheckoutCoordinationBusy { .. })
     ));
     let identity = repository_identity_from_directory(&fixture.path).unwrap();
     assert!(fixture.scope.remove_repository_grant(identity.as_str()).unwrap());

@@ -1534,6 +1534,58 @@ pub(crate) fn push_commit_to_url(
     }
 }
 
+pub fn fetch_preserves_local_branches(
+    repo_path: &str,
+    request: Option<&FetchRequest>,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    let (remote_name, requested) = match request {
+        Some(request) => (
+            validated_remote_name(&request.remote_name)?,
+            validated_fetch_refspecs(&request.refspecs)?,
+        ),
+        None => {
+            let head = repo.head().map_err(|error| git_err(OP_FETCH, error))?;
+            let branch_ref = head.name().map_err(|error| git_err(OP_FETCH, error))?;
+            let Some(branch) = branch_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX) else {
+                return Ok(false);
+            };
+            let Some((remote, _)) = crate::pull::branch_upstream_config(
+                &repo,
+                branch_ref,
+                branch,
+                OP_FETCH,
+                environment,
+            )?
+            else {
+                return Ok(false);
+            };
+            let requested = configured_fetch_refspecs(repo_path, &remote, environment)?;
+            (remote, requested)
+        }
+    };
+    let configured = fetch_refspecs(&repo, &remote_name, environment)?;
+    if requested.is_empty() || configured.is_empty() {
+        return Ok(false);
+    }
+    for spec in requested.iter().chain(&configured) {
+        let spec = validated_fetch_refspec(spec)?;
+        if spec.starts_with(REFSPEC_NEGATIVE_PREFIX) {
+            continue;
+        }
+        let Some((_, destination)) = spec.split_once(REFSPEC_DESTINATION_SEPARATOR) else {
+            return Ok(false);
+        };
+        if !destination.starts_with(REMOTE_BRANCH_REF_PREFIX)
+            && !destination.starts_with(LOCAL_TAG_REF_PREFIX)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn fetch_refspecs(
     repo: &Repository,
     remote_name: &str,

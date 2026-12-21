@@ -63,10 +63,10 @@ const SECOND_REVIEW_FILE: &str = "notes/beta.md";
 const DELETED_PIPELINE_ID: u64 = 9;
 const DELETED_PIPELINE_JOBS_PATH: &str = "/pipelines/9/jobs";
 const CI_REPOSITORY_PATH: &str = "/repos/fixture/repository";
-const FETCH_HOST: &str = "127.0.0.1";
-const FETCH_API_ORIGIN: &str = "https://127.0.0.1/api/v3";
-const FETCH_WEB_ORIGIN: &str = "https://127.0.0.1";
-const FETCH_CONNECTION_ID: &str = "github|https://127.0.0.1:443/api/v3|1001";
+const FETCH_HOST: &str = "review.fixture.invalid";
+const FETCH_API_ORIGIN: &str = "https://review.fixture.invalid/api/v3";
+const FETCH_WEB_ORIGIN: &str = "https://review.fixture.invalid";
+const FETCH_CONNECTION_ID: &str = "github|https://review.fixture.invalid:443/api/v3|1001";
 const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const FETCH_HEAD_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const REMOTE_PULL_REQUEST_ID: &str = "900";
@@ -893,7 +893,7 @@ impl HttpTransport for LinkedFetchHttp {
         let body = match request.url().path() {
             "/api/v3/repos/fixture/repository" => json!({
                 "id": 42, "full_name": FULL_PATH, "fork": false,
-                "html_url": "https://127.0.0.1/fixture/repository",
+                "html_url": "https://review.fixture.invalid/fixture/repository",
             }),
             "/api/v3/repos/fixture/repository/pulls/7" => json!({
                 "id": 900, "number": 7, "title": "fixture review", "body": "",
@@ -902,7 +902,7 @@ impl HttpTransport for LinkedFetchHttp {
                     "ref": "feature", "sha": FETCH_HEAD_OID },
                 "base": { "repo": { "id": 42, "full_name": FULL_PATH },
                     "ref": "main", "sha": BASE_OID },
-                "html_url": "https://127.0.0.1/fixture/repository/pull/7",
+                "html_url": "https://review.fixture.invalid/fixture/repository/pull/7",
                 "created_at": FIXTURE_TIMESTAMP, "updated_at": FIXTURE_TIMESTAMP,
             }),
             path => panic!("unexpected review fetch request: {path}"),
@@ -993,9 +993,7 @@ async fn linked_review_fetch_uses_the_repository_remote_without_account_login() 
             .code(),
         git2::ErrorCode::NotFound,
     );
-    let listener = tokio::net::TcpListener::bind((FETCH_HOST, 0)).await.expect("SSH listener");
-    let remote_url =
-        format!("ssh://git@{}/{FULL_PATH}.git", listener.local_addr().expect("SSH address"));
+    let remote_url = format!("ssh://git@{FETCH_HOST}/{FULL_PATH}.git");
     checkout_repository.remote_set_url("origin", &remote_url).expect("SSH origin");
     let local = store::RepositoryRecord {
         id: store::RecordId::generate().expect("local repository id"),
@@ -1014,11 +1012,6 @@ async fn linked_review_fetch_uses_the_repository_remote_without_account_login() 
     };
     store.upsert_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
-    let ssh_listener = tokio::spawn(async move {
-        use tokio::io::AsyncWriteExt;
-        let (mut stream, _) = listener.accept().await.expect("SSH connection");
-        stream.write_all(b"SSH-2.0-fixture\r\n").await.expect("SSH banner");
-    });
 
     let admission_scope = Arc::new(RepositoryScope::default());
     let identity = repository_identity_from_directory(&checkout).expect("checkout identity");
@@ -1084,7 +1077,6 @@ async fn linked_review_fetch_uses_the_repository_remote_without_account_login() 
     )
     .await
     .expect("review fetch completed");
-    ssh_listener.abort();
     assert_eq!(transport.0.load(Ordering::SeqCst), 2);
     assert!(
         matches!(

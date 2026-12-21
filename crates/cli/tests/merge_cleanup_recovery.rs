@@ -918,12 +918,26 @@ fn worktree_prune_names_and_preserves_metadata_in_recovery_and_staging() {
     for in_recovery in [true, false] {
         let fixture = common::repository();
         let stale = vanished_quarantine(&fixture);
-        let parent = if in_recovery { &stale.recovery } else { &stale.staging };
+        let parent = if in_recovery {
+            stale.recovery.as_path()
+        } else {
+            stale.staging.parent().expect("staging root")
+        };
         let metadata = parent.join(APPLEDOUBLE_METADATA);
         std::fs::write(&metadata, REWRITTEN_FINDER_BYTES).unwrap();
         let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
         assert!(output.status.success(), "{output:?}");
         let text = String::from_utf8(output.stdout).unwrap();
+        if !in_recovery {
+            assert!(text.contains(COMPLETED_LABEL), "{text}");
+            assert!(!text.contains(ATTENTION_LABEL), "{text}");
+            assert_eq!(std::fs::read(&metadata).unwrap(), REWRITTEN_FINDER_BYTES);
+            assert!(!stale.journal.exists());
+            let retry = json(&fixture, &fixture.path, &["worktree", "prune"]);
+            assert_eq!(retry["result"]["data"]["cleanupRecovery"].as_array().unwrap().len(), 0);
+            cases += 1;
+            continue;
+        }
         assert!(text.contains(ATTENTION_LABEL), "{text}");
         assert!(text.contains(metadata.to_str().unwrap()), "{text}");
         assert!(text.contains("remove it manually"), "{text}");

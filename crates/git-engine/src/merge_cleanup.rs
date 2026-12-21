@@ -16,6 +16,7 @@ use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 #[cfg(unix)]
 use crate::repository::open_repository_path;
 use crate::repository::{git_err, open_repository};
+use crate::staged_directory_removal::{FINDER_FILE, SnapshotEntry, SnapshotKind};
 #[cfg(unix)]
 use crate::staged_directory_removal::{
     MAX_STAGED_TREE_DEPTH, QuarantineReconciliation, SNAPSHOT_ROOT_QUARANTINE_NAME,
@@ -24,7 +25,6 @@ use crate::staged_directory_removal::{
     remove_snapshot_directory_recorded_with, remove_staged_directory_until_done,
     remove_staged_directory_without_checkout,
 };
-use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind};
 #[cfg(not(unix))]
 use crate::staged_directory_removal::{record_snapshot_directory, remove_snapshot_directory};
 use crate::status::worktree_ignored_path_count;
@@ -114,7 +114,6 @@ const JOURNAL_SUFFIX: &str = ".json";
 const SNAPSHOT_DIRECTORY_SUFFIX_LENGTH: usize = 6;
 #[cfg(unix)]
 const STAGING_NONCE_BYTES: usize = 16;
-const FINDER_FILE: &str = ".DS_Store";
 const APPLEDOUBLE_PREFIX: &str = "._";
 const STAGED_CHECKOUT: &str = "checkout";
 const RECOVERY_CHECKOUT: &str = "recovery";
@@ -438,9 +437,17 @@ struct ForeignEntrySearch<'a> {
     quarantine: Option<&'a Path>,
 }
 
-fn is_finder_metadata_name(name: &std::ffi::OsStr) -> bool {
-    let bytes = name.as_encoded_bytes();
-    bytes == FINDER_FILE.as_bytes() || bytes.starts_with(APPLEDOUBLE_PREFIX.as_bytes())
+fn unrecorded_entry_requires_attention(
+    name: &std::ffi::OsStr,
+    regular: bool,
+    metadata_only: bool,
+) -> bool {
+    if regular && name == FINDER_FILE {
+        return false;
+    }
+    !metadata_only
+        || name == FINDER_FILE
+        || name.as_encoded_bytes().starts_with(APPLEDOUBLE_PREFIX.as_bytes())
 }
 
 fn finder_metadata_only_tree(directory: &Path) -> io::Result<bool> {
@@ -448,15 +455,13 @@ fn finder_metadata_only_tree(directory: &Path) -> io::Result<bool> {
     for entry in std::fs::read_dir(directory)? {
         let entry = entry?;
         let kind = entry.file_type()?;
-        if is_finder_metadata_name(&entry.file_name())
-            && (!kind.is_file() || entry.file_name() != FINDER_FILE)
-        {
+        if unrecorded_entry_requires_attention(&entry.file_name(), kind.is_file(), true) {
             return Err(invalid_cleanup(&entry.path(), CleanupCheck::ForeignEntry));
         }
         finder_only &= if kind.is_dir() {
             finder_metadata_only_tree(&entry.path())?
         } else {
-            kind.is_file() && is_finder_metadata_name(&entry.file_name())
+            kind.is_file() && entry.file_name() == FINDER_FILE
         };
     }
     Ok(finder_only)
@@ -469,21 +474,6 @@ fn clear_finder_metadata_destination(path: &Path) -> io::Result<bool> {
         Ok(metadata) if !metadata.is_dir() || !finder_metadata_only_tree(path)? => Ok(false),
         Ok(_) => std::fs::remove_dir_all(path).map(|()| true),
     }
-}
-
-#[cfg(unix)]
-fn validate_root_finder_metadata(root: &Path) -> io::Result<()> {
-    let Some(names) = sorted_directory_names(root)? else {
-        return Ok(());
-    };
-    for name in names {
-        if is_finder_metadata_name(&name)
-            && (name != FINDER_FILE || !std::fs::symlink_metadata(root.join(&name))?.is_file())
-        {
-            return Err(invalid_cleanup(&root.join(name), CleanupCheck::ForeignEntry));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -521,9 +511,8 @@ fn first_unrecorded_entry(
             .map_err(|error| cleanup_step(&path, CleanupCheck::Metadata, error))?;
         let name_relative = relative.join(&name);
         let unrecorded = !recorded.contains(name_relative.as_path());
-        let finder = is_finder_metadata_name(&name);
-        if (finder && (!metadata.is_file() || (unrecorded && name != FINDER_FILE)))
-            || (!metadata_only && unrecorded && !(finder && metadata.is_file()))
+        if unrecorded
+            && unrecorded_entry_requires_attention(&name, metadata.is_file(), metadata_only)
         {
             return Ok(Some(path));
         }
@@ -556,15 +545,6 @@ fn first_unrecorded_quarantine_entry(
         let path = quarantine.join(&name);
         let indexed = name.to_str().and_then(|name| recorded_indices.get(name));
         if let Some(entry) = indexed {
-            if entry.relative.file_name().is_some_and(is_finder_metadata_name)
-                && !std::fs::symlink_metadata(&path)?.is_file()
-            {
-                return Ok(Some(io::Error::other(Error::MergeCleanupQuarantinedEntry {
-                    path,
-                    relative: entry.relative.clone(),
-                    check: CleanupCheck::ForeignEntry,
-                })));
-            }
             if std::fs::symlink_metadata(&path)?.file_type().is_dir()
                 && let Some(found) = first_unrecorded_entry(
                     &path,
@@ -582,9 +562,8 @@ fn first_unrecorded_quarantine_entry(
                 })));
             }
         } else if name.to_str() != Some(SNAPSHOT_ROOT_QUARANTINE_NAME) {
-            let finder = is_finder_metadata_name(&name);
             let regular = std::fs::symlink_metadata(&path)?.is_file();
-            if (finder && (!regular || name != FINDER_FILE)) || (!metadata_only && !finder) {
+            if unrecorded_entry_requires_attention(&name, regular, metadata_only) {
                 return Ok(Some(invalid_cleanup(&path, CleanupCheck::ForeignEntry)));
             }
         }
@@ -747,7 +726,6 @@ fn remove_merge_cleanup_journal_temporaries(staging: &Path) -> io::Result<()> {
 
     let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, CleanupCheck::Parent))?;
     let prefix = merge_cleanup_journal_temporary_prefix(staging)?;
-    validate_root_finder_metadata(root)?;
     for entry in std::fs::read_dir(root)
         .map_err(|error| cleanup_step(root, CleanupCheck::DirectoryRead, error))?
     {
@@ -1328,10 +1306,8 @@ fn verify_snapshot_checkout(
             } else {
                 return Err(refused(branch_name, SNAPSHOT_CHANGED));
             };
-            if is_finder_metadata_name(&entry.file_name())
-                && (!metadata.is_file()
-                    || (entry.file_name() != FINDER_FILE
-                        && !recorded_paths.contains(relative.as_path())))
+            if !recorded_paths.contains(relative.as_path())
+                && unrecorded_entry_requires_attention(&entry.file_name(), metadata.is_file(), true)
             {
                 return Err(cleanup_git_error(invalid_cleanup(&path, CleanupCheck::ForeignEntry)));
             }
@@ -1339,7 +1315,7 @@ fn verify_snapshot_checkout(
                 continue;
             }
             if matches!(kind, SnapshotKind::File)
-                && is_finder_metadata_name(entry.file_name().as_os_str())
+                && entry.file_name() == FINDER_FILE
                 && !expected.contains_key(relative.as_path())
             {
                 continue;
@@ -1639,7 +1615,6 @@ fn finish_merge_cleanup_stage(repo: &Repository, staging: &Path) -> io::Result<(
     let common = merge_cleanup_identity(repo)?;
     validate_cleanup(record.repository_identity == common, &journal, CleanupCheck::Repository)?;
     validate_cleanup(record.staging == staging, &journal, CleanupCheck::Staging)?;
-    validate_root_finder_metadata(root)?;
     if let Some(backup) = &record.backup
         && backup.directory_identity.is_none()
     {
@@ -2246,13 +2221,16 @@ fn replay_merge_cleanup_record(
     }
     record_incomplete_merge_cleanup_backup(&mut record)?;
     if let Some(backup) = &record.backup {
-        remove_recorded_merge_cleanup_backup(backup)?;
+        remove_recorded_merge_cleanup_backup(backup, &record.checkout)?;
     }
     finish_merge_cleanup_stage(repo, &staging)
 }
 
 #[cfg(unix)]
-fn remove_recorded_merge_cleanup_backup(backup: &MergeCleanupBackupRecord) -> io::Result<()> {
+fn remove_recorded_merge_cleanup_backup(
+    backup: &MergeCleanupBackupRecord,
+    retained: &Path,
+) -> io::Result<()> {
     let backup_staging =
         backup.path.parent().ok_or_else(|| invalid_cleanup(&backup.path, CleanupCheck::Parent))?;
     if merge_cleanup_metadata(backup_staging)?.is_some()
@@ -2261,14 +2239,18 @@ fn remove_recorded_merge_cleanup_backup(backup: &MergeCleanupBackupRecord) -> io
         if merge_cleanup_metadata(&backup.path)?.is_some() {
             let snapshot = backup
                 .snapshot
-                .as_deref()
+                .as_ref()
                 .ok_or_else(|| invalid_cleanup(&backup.path, CleanupCheck::BackupSnapshot))?;
+            let mut snapshot = snapshot.clone();
+            for entry in &mut snapshot {
+                entry.refresh_retained_file(&backup.path, retained)?;
+            }
             remove_guarded_checkout(
                 &backup.path,
                 backup
                     .identity
                     .ok_or_else(|| invalid_cleanup(&backup.path, CleanupCheck::BackupIdentity))?,
-                snapshot,
+                &snapshot,
             )?;
         }
         remove_unrecorded_merge_cleanup_staging(backup_staging, directory_identity)?;
@@ -3164,9 +3146,7 @@ fn collect_merge_cleanup_recovery(
                 Ok(DiscoveredCleanup::Scope(discovered)) => scope = discovered,
                 Ok(DiscoveredCleanup::Blocked(discovered, source)) => {
                     scope = discovered;
-                    if !replay_records {
-                        replay = Err(source);
-                    }
+                    replay = Err(source);
                 }
                 Ok(DiscoveredCleanup::Orphaned(record)) => {
                     replay = if replay_records {
@@ -3213,7 +3193,7 @@ fn remove_backup_checkout(backup: &Path, staging: &Path) -> Result<(), Error> {
         })?;
         validate_cleanup(saved.path == backup, backup, CleanupCheck::BackupPath)
             .map_err(cleanup_git_error)?;
-        remove_recorded_merge_cleanup_backup(saved).map_err(cleanup_git_error)?;
+        remove_recorded_merge_cleanup_backup(saved, &record.checkout).map_err(cleanup_git_error)?;
     }
     #[cfg(not(unix))]
     {

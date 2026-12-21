@@ -17,6 +17,8 @@ fn remove_snapshot_directory(
     git_engine::staged_directory_removal::remove_snapshot_directory(root, entries)
 }
 
+#[cfg(unix)]
+const APPLEDOUBLE_METADATA: &str = "._notes";
 const CHANGED_MTIME_OFFSET: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(unix)]
 const TEST_QUARANTINE_RECORD: &str = "snapshot-quarantine-record";
@@ -4121,31 +4123,26 @@ fn merge_cleanup_lone_intent_advice_abandons_the_journal_without_a_pointer() {
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_staging_metadata_with_user_data_is_named_and_retained() {
-    let mut cases = 0;
-    for name in ["._notes"] {
-        let fixture = detached_replay_fixture();
-        let metadata = fixture.staging.join(name);
-        std::fs::write(&metadata, b"user data disguised as metadata").expect("metadata-named file");
-        let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
-        let result = git_engine::prune_worktrees(repo_path).expect("report metadata");
-        assert_eq!(result.cleanup_recovery.len(), 1);
-        let outcome = &result.cleanup_recovery[0];
-        assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
-        let detail = outcome.detail.as_deref().expect("metadata advice");
-        assert!(detail.contains(metadata.to_str().expect("metadata path")), "{detail}");
-        assert!(detail.contains("remove it manually"), "{detail}");
-        assert_eq!(
-            std::fs::read(&metadata).expect("retained metadata"),
-            b"user data disguised as metadata"
-        );
-        assert!(fixture.record.is_file());
-        std::fs::remove_file(&metadata).expect("follow advice");
-        let retry = git_engine::prune_worktrees(repo_path).expect("retry");
-        assert_eq!(retry.cleanup_recovery.len(), 1);
-        assert_eq!(retry.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
-        cases += 1;
-    }
-    assert_eq!(cases, 1);
+    let fixture = detached_replay_fixture();
+    let metadata = fixture.staging.join(APPLEDOUBLE_METADATA);
+    std::fs::write(&metadata, b"user data disguised as metadata").expect("metadata-named file");
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let result = git_engine::prune_worktrees(repo_path).expect("report metadata");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    let outcome = &result.cleanup_recovery[0];
+    assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+    let detail = outcome.detail.as_deref().expect("metadata advice");
+    assert!(detail.contains(metadata.to_str().expect("metadata path")), "{detail}");
+    assert!(detail.contains("remove it manually"), "{detail}");
+    assert_eq!(
+        std::fs::read(&metadata).expect("retained metadata"),
+        b"user data disguised as metadata"
+    );
+    assert!(fixture.record.is_file());
+    std::fs::remove_file(&metadata).expect("follow advice");
+    let retry = git_engine::prune_worktrees(repo_path).expect("retry");
+    assert_eq!(retry.cleanup_recovery.len(), 1);
+    assert_eq!(retry.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
 }
 
 #[cfg(unix)]
@@ -4193,110 +4190,121 @@ fn merge_cleanup_lone_intent_resumes_abandonment_after_journal_removal() {
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_snapshot_removal_refuses_unrecorded_appledouble_before_deleting_entries() {
-    let mut cases = 0;
-    for name in ["._notes"] {
-        let fixture = detached_replay_fixture();
-        let recovery = fixture.staging.join("recovery");
-        std::fs::rename(&fixture.staged, &recovery).expect("recovery copy");
-        let metadata = recovery.join(name);
-        std::fs::write(&metadata, b"user data").expect("metadata-named file");
-        let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
-        record_entries(&recovery, &mut entries);
-        let mut phases = 0;
-        let error =
-            git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |_, _| {
-                phases += 1;
-                Ok(())
-            })
-            .expect_err("metadata requires manual disposition");
-        assert_eq!(phases, 1);
-        assert!(error.to_string().contains(metadata.to_str().expect("metadata path")), "{error}");
-        assert!(error.to_string().contains("remove it manually"), "{error}");
-        assert!(fixture.record.is_file());
-        assert_eq!(std::fs::read(&metadata).expect("metadata retained"), b"user data");
-        assert_eq!(std::fs::read(recovery.join("tracked")).expect("checkout retained"), b"tracked");
-        cases += 1;
-    }
-    assert_eq!(cases, 1);
+    let fixture = detached_replay_fixture();
+    let recovery = fixture.staging.join("recovery");
+    std::fs::rename(&fixture.staged, &recovery).expect("recovery copy");
+    let metadata = recovery.join(APPLEDOUBLE_METADATA);
+    std::fs::write(&metadata, b"user data").expect("metadata-named file");
+    let mut entries = [SnapshotEntry::new("tracked".into(), SnapshotKind::File)];
+    record_entries(&recovery, &mut entries);
+    let mut phases = 0;
+    let error =
+        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |_, _| {
+            phases += 1;
+            Ok(())
+        })
+        .expect_err("metadata requires manual disposition");
+    assert_eq!(phases, 1);
+    assert!(error.to_string().contains(metadata.to_str().expect("metadata path")), "{error}");
+    assert!(error.to_string().contains("remove it manually"), "{error}");
+    assert!(fixture.record.is_file());
+    assert_eq!(std::fs::read(&metadata).expect("metadata retained"), b"user data");
+    assert_eq!(std::fs::read(recovery.join("tracked")).expect("checkout retained"), b"tracked");
 }
 
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_normal_teardown_preserves_metadata_added_to_the_backup() {
-    let mut cases = 0;
-    for name in ["._notes"] {
-        let root = tempfile::tempdir().expect("fixture root");
-        let repo = git2::Repository::init(root.path().join("repo")).expect("repository");
-        let checkout = root.path().join("checkout");
-        create_registered_cleanup_checkout(&repo, &checkout);
-        let tip =
-            repo.find_reference("refs/heads/feature").expect("feature").target().expect("tip");
-        let candidate = git_engine::MergeCleanupCandidate {
-            branch_name: "feature".to_owned(),
-            tip_oid: tip.to_string(),
-        };
-        let repo_path = repo.workdir().expect("workdir").to_str().expect("path");
-        let mut metadata = None;
-        let mut journal = None;
-        let error = git_engine::cleanup_branch_with_recovery_move(
-            repo_path,
-            &candidate,
-            &git_engine::BranchCleanupCondition::Head,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            |phase, staging| {
-                if phase == git_engine::MergeCleanupMovePhase::RecoveryMoved {
-                    let path = git_engine::merge_cleanup_journal_path(staging)?;
-                    let record: serde_json::Value =
-                        serde_json::from_slice(&std::fs::read(&path)?).expect("journal JSON");
-                    let backup = std::path::Path::new(
-                        record["backup"]["path"].as_str().expect("backup path"),
-                    );
-                    let file = backup.join(name);
-                    std::fs::write(&file, b"user data in backup metadata")?;
-                    metadata = Some(file);
-                    journal = Some(path);
-                }
-                Ok(())
-            },
-        )
-        .expect_err("backup metadata requires manual disposition");
-        let metadata = metadata.expect("callback wrote metadata");
-        assert_eq!(
-            std::fs::read(&metadata).expect("retained backup metadata"),
-            b"user data in backup metadata"
-        );
-        assert!(error.to_string().contains(metadata.to_str().expect("metadata path")), "{error}");
-        assert!(error.to_string().contains("remove it manually"), "{error}");
-        assert!(journal.expect("journal path").is_file());
-        cases += 1;
-    }
-    assert_eq!(cases, 1);
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo = git2::Repository::init(root.path().join("repo")).expect("repository");
+    let checkout = root.path().join("checkout");
+    create_registered_cleanup_checkout(&repo, &checkout);
+    let tip = repo.find_reference("refs/heads/feature").expect("feature").target().expect("tip");
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: "feature".to_owned(),
+        tip_oid: tip.to_string(),
+    };
+    let repo_path = repo.workdir().expect("workdir").to_str().expect("path");
+    let mut metadata = None;
+    let mut journal = None;
+    let error = git_engine::cleanup_branch_with_recovery_move(
+        repo_path,
+        &candidate,
+        &git_engine::BranchCleanupCondition::Head,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        |phase, staging| {
+            if phase == git_engine::MergeCleanupMovePhase::RecoveryMoved {
+                let path = git_engine::merge_cleanup_journal_path(staging)?;
+                let record: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path)?).expect("journal JSON");
+                let backup =
+                    std::path::Path::new(record["backup"]["path"].as_str().expect("backup path"));
+                let file = backup.join(APPLEDOUBLE_METADATA);
+                std::fs::write(&file, b"user data in backup metadata")?;
+                metadata = Some(file);
+                journal = Some(path);
+            }
+            Ok(())
+        },
+    )
+    .expect_err("backup metadata requires manual disposition");
+    let metadata = metadata.expect("callback wrote metadata");
+    assert_eq!(
+        std::fs::read(&metadata).expect("retained backup metadata"),
+        b"user data in backup metadata"
+    );
+    assert!(error.to_string().contains(metadata.to_str().expect("metadata path")), "{error}");
+    assert!(error.to_string().contains("remove it manually"), "{error}");
+    assert!(journal.expect("journal path").is_file());
 }
 
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_replay_tolerates_replaced_nested_recorded_ds_store() {
-    let fixture = vanished_quarantine_fixture_over(
-        &["vendor", "vendor/gpui-kit-assets", "vendor/gpui-kit-assets/assets"],
-        &[
-            (TRACKED_FILE, TRACKED_BYTES),
-            ("vendor/gpui-kit-assets/assets/.DS_Store", FINDER_RECORDED_BYTES),
-        ],
-    );
-    let finder = fixture.recovery.join("vendor/gpui-kit-assets/assets/.DS_Store");
-    let retained = fixture._root.path().join("old-finder-inode");
-    std::fs::rename(&finder, &retained).expect("keep recorded inode alive");
-    std::fs::write(&finder, FINDER_REWRITTEN_BYTES).expect("Finder replacement");
-    let result = git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
-        .expect("replay completes");
-    assert_eq!(result.cleanup_recovery.len(), 1);
-    assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
-    assert!(!fixture.record.exists());
-    assert!(!fixture.staging.exists());
-    assert_eq!(
-        std::fs::read(retained).expect("original retained outside staging"),
-        FINDER_RECORDED_BYTES
-    );
+    let mut cases = 0;
+    for quarantined in [false, true] {
+        let fixture = recorded_quarantine_fixture_over(
+            &["vendor", "vendor/gpui-kit-assets", "vendor/gpui-kit-assets/assets"],
+            &[
+                (TRACKED_FILE, TRACKED_BYTES),
+                ("vendor/gpui-kit-assets/assets/.DS_Store", FINDER_RECORDED_BYTES),
+            ],
+        );
+        let finder = fixture.recovery.join("vendor/gpui-kit-assets/assets/.DS_Store");
+        let retained = fixture._root.path().join("old-finder-inode");
+        if quarantined {
+            let record: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+                    .expect("JSON");
+            let entries = record["snapshot"].as_array().expect("snapshot");
+            assert!(!entries.is_empty());
+            let index = entries
+                .iter()
+                .position(|entry| entry["relative"] == "vendor/gpui-kit-assets/assets/.DS_Store")
+                .expect("recorded Finder index");
+            std::fs::rename(&finder, fixture.quarantine.join(index.to_string()))
+                .expect("crash after quarantining Finder file");
+        } else {
+            std::fs::remove_dir(&fixture.quarantine).expect("vanished quarantine");
+            std::fs::rename(&finder, &retained).expect("keep recorded inode alive");
+        }
+        std::fs::write(&finder, FINDER_REWRITTEN_BYTES).expect("Finder replacement");
+        let result =
+            git_engine::prune_worktrees(fixture.repo_path.to_str().expect("repository path"))
+                .expect("replay completes");
+        assert_eq!(result.cleanup_recovery.len(), 1);
+        assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+        assert!(!fixture.record.exists());
+        assert!(!fixture.staging.exists());
+        if !quarantined {
+            assert_eq!(
+                std::fs::read(retained).expect("original retained outside staging"),
+                FINDER_RECORDED_BYTES
+            );
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
 }
 
 #[cfg(unix)]
@@ -4343,7 +4351,7 @@ fn merge_cleanup_snapshot_accepts_recorded_finder_files() {
 
 #[cfg(unix)]
 #[test]
-fn merge_cleanup_finder_directory_and_symlink_are_refused_before_deleting_entries() {
+fn merge_cleanup_finder_directory_and_symlink_require_recording() {
     let mut cases = 0;
     for name in [FINDER_METADATA, "._notes"] {
         for directory in [false, true] {
@@ -4366,7 +4374,7 @@ fn merge_cleanup_finder_directory_and_symlink_are_refused_before_deleting_entrie
                 }
                 record_entries(&recovery, &mut entries);
                 let mut phases = 0;
-                let error = git_engine::remove_merge_cleanup_snapshot_with(
+                let result = git_engine::remove_merge_cleanup_snapshot_with(
                     &recovery,
                     None,
                     &entries,
@@ -4374,8 +4382,15 @@ fn merge_cleanup_finder_directory_and_symlink_are_refused_before_deleting_entrie
                         phases += 1;
                         Ok(())
                     },
-                )
-                .expect_err("Finder names only tolerate regular files");
+                );
+                cases += 1;
+                if recorded {
+                    result.expect("recorded Finder names are ordinary entries");
+                    assert_eq!(phases, 2);
+                    assert!(!recovery.exists());
+                    continue;
+                }
+                let error = result.expect_err("unrecorded Finder directory or symlink");
                 assert_eq!(phases, 1);
                 assert!(
                     error.to_string().contains(metadata.to_str().expect("metadata path")),
@@ -4387,7 +4402,6 @@ fn merge_cleanup_finder_directory_and_symlink_are_refused_before_deleting_entrie
                     std::fs::read(recovery.join("tracked")).expect("retained checkout"),
                     b"tracked"
                 );
-                cases += 1;
             }
         }
     }
@@ -4396,27 +4410,20 @@ fn merge_cleanup_finder_directory_and_symlink_are_refused_before_deleting_entrie
 
 #[cfg(unix)]
 #[test]
-fn merge_cleanup_root_appledouble_refusal_keeps_the_journal_and_pointer() {
+fn merge_cleanup_root_appledouble_survives_completed_replay() {
     let fixture = detached_replay_fixture();
     let root = fixture.staging.parent().expect("staging root");
     let metadata = root.join("._notes");
     std::fs::write(&metadata, b"resource fork").expect("root AppleDouble");
     let repository = fixture.repo.workdir().expect("workdir").to_str().expect("path");
-    let result = git_engine::prune_worktrees(repository).expect("report root AppleDouble");
+    let result = git_engine::prune_worktrees(repository).expect("retain root AppleDouble");
     assert_eq!(result.cleanup_recovery.len(), 1);
-    assert_eq!(
-        result.cleanup_recovery[0].status,
-        shared_types::StagedPathStatus::RequiresAttention
-    );
-    let detail = result.cleanup_recovery[0].detail.as_deref().expect("root advice");
-    assert!(detail.contains(metadata.to_str().expect("metadata path")), "{detail}");
-    assert!(fixture.record.is_file());
-    assert!(fixture.pointer.is_file());
+    assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
     assert_eq!(std::fs::read(&metadata).expect("resource fork retained"), b"resource fork");
-    std::fs::remove_file(metadata).expect("follow advice");
-    let retry = git_engine::prune_worktrees(repository).expect("retry root cleanup");
-    assert_eq!(retry.cleanup_recovery.len(), 1);
-    assert_eq!(retry.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    let retry = git_engine::prune_worktrees(repository).expect("no remaining cleanup");
+    assert_eq!(retry.cleanup_recovery.len(), 0);
 }
 
 #[cfg(unix)]

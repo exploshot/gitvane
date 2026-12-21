@@ -130,8 +130,6 @@ SERIAL_BUDGET_TESTS = {
         'clone_process::clone_process_cancel_terminates_the_child_and_removes_the_partial_destination',
         'clone_process::clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone',
         'clone_process::clone_process_cancel_racing_a_fast_exit_never_hangs_or_deletes_a_finished_clone',
-        'review_diff_scale::measures_review_diff_lookup_scale_budget',
-        'review_diff_scale::measures_small_card_diff_budget_without_traversing_unrelated_large_subtrees',
         'ssh_transport::stalled_ssh_fetch_times_out_and_kills_its_process_group',
         'ssh_transport::ssh_pull_cancellation_stops_an_active_transfer',
         'ssh_transport::stopped_ssh_group_returns_without_hanging',
@@ -179,12 +177,8 @@ SERIAL_BUDGET_TESTS = {
         'inherited_pipes_are_bounded_after_the_direct_child_exits',
     ),
     'review-analysis/analysis_scale': (
-        'measures_analysis_scale_phase_budgets',
         'records_authoritative_diff_for_bounded_review_inventory',
         'bounded_authoritative_diff_stays_within_recorded_ceiling',
-    ),
-    'review-analysis/reconciliation_scale': (
-        'measures_reconciliation_scale_budgets',
     ),
     'store/store_integration': (
         'engine::synced_writes_commit_without_lingering',

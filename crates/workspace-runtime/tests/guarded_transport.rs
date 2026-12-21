@@ -187,9 +187,8 @@ async fn fetch_succeeds_while_another_worktree_cleanup_is_held() {
         fixture.gate.acquire_for_transport(
             Arc::new(fixture.scope.admit(&fixture.path).unwrap()),
             &local_ref_fetch,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
         ),
-        Err(Error::RepositoryCheckoutCoordinationBusy { .. })
+        Err(Error::RepositoryScopeBusy)
     ));
     assert_eq!(
         fixture.local.refname_to_id(&format!("refs/heads/{branch}")).unwrap(),
@@ -774,10 +773,7 @@ async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication()
         .await
     });
     tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
-    assert!(matches!(
-        fixture.gate.acquire(admission.clone()),
-        Err(Error::RepositoryCheckoutCoordinationBusy { .. })
-    ));
+    assert!(matches!(fixture.gate.acquire(admission.clone()), Err(Error::RepositoryScopeBusy)));
     let identity = repository_identity_from_directory(&fixture.path).unwrap();
     assert!(fixture.scope.remove_repository_grant(identity.as_str()).unwrap());
     release.send(()).unwrap();

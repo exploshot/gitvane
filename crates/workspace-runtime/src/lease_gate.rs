@@ -277,7 +277,7 @@ impl MutationAdmission for LeaseMutationAdmission {
                 (None, MutationLeaseScope::Repository) => None,
             };
             return self
-                .acquire_repository(Arc::clone(&admission), reservation, scope, Vec::new())
+                .acquire_repository(Arc::clone(&admission), reservation, scope)
                 .map_err(|error| sibling_occupant_as_repository_busy(error, own));
         };
         self.scope.validate_repository_admission(&admission)?;
@@ -306,31 +306,18 @@ impl MutationAdmission for LeaseMutationAdmission {
         &self,
         admission: Arc<RepositoryAdmission>,
         operation: &crate::transport::TransportOperation,
-        environment: git_engine::GitEnvironmentPolicy,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         use crate::transport::TransportOperation;
-        let fetch = match operation {
-            TransportOperation::Fetch { request } => Some(request),
-            TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => {
-                None
-            }
-            _ => return self.acquire(admission),
+        let TransportOperation::Fetch { request } = operation else {
+            return self.acquire(admission);
         };
-        if !git_engine::fetch_preserves_local_branches(
-            repository_str(&admission)?,
-            fetch,
-            environment,
-        )? {
+        if !git_engine::fetch_preserves_local_branches(&request.refspecs)? {
             return self.acquire(admission);
         }
-        let backend =
-            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
-        let lock = backend.transport_lock().map_err(lease_error(&admission))?;
         self.acquire_repository(
             Arc::clone(&admission),
             RepositoryReservation::Cleanup(admission.canonical()),
             MutationLeaseScope::Worktree,
-            vec![lock],
         )
     }
 
@@ -342,7 +329,6 @@ impl MutationAdmission for LeaseMutationAdmission {
             admission,
             RepositoryReservation::Shared,
             MutationLeaseScope::Repository,
-            Vec::new(),
         )
     }
 }
@@ -503,7 +489,6 @@ impl LeaseMutationAdmission {
             admission,
             RepositoryReservation::Shared,
             MutationLeaseScope::Repository,
-            Vec::new(),
         )
         .map_err(|error| sibling_occupant_as_repository_busy(error, own_worktree))
     }
@@ -579,7 +564,11 @@ impl LeaseMutationAdmission {
             });
         }
         self.scope.validate_repository_admission(&admission)?;
-        let permit = local_backend
+        let cleanup_backend = match run_backend.as_ref() {
+            Some(backend) => backend,
+            None => &local_backend,
+        };
+        let permit = cleanup_backend
             .try_acquire_with_barrier(
                 repository_lease_request_at(
                     &admission,
@@ -645,7 +634,6 @@ impl LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
         reservation_mode: RepositoryReservation<'_>,
         lease_scope: MutationLeaseScope,
-        locks: Vec<File>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.scope.validate_repository_admission(&admission)?;
         let worktree = self.admit_worktree(Arc::clone(&admission))?;
@@ -707,7 +695,7 @@ impl LeaseMutationAdmission {
                 }
             }
         };
-        Ok(Box::new(Guard { admission, reservation, permit, locks }))
+        Ok(Box::new(Guard { admission, reservation, permit, locks: Vec::new() }))
     }
 }
 // see NGG-3020: a lease on a sibling worktree is repository-level busy
@@ -793,9 +781,8 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
                 task_id,
             }
         }
-        LeaseError::Occupied => Error::RepositoryScopeBusy,
-        LeaseError::CheckoutCoordinationOccupied => {
-            Error::RepositoryCheckoutCoordinationBusy { run_id: None }
+        LeaseError::Occupied | LeaseError::CheckoutCoordinationOccupied => {
+            Error::RepositoryScopeBusy
         }
         LeaseError::AuthorityRefused => {
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }

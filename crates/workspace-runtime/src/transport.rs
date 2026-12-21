@@ -190,7 +190,7 @@ where
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
             let publication = LazyPublication::new(gate.as_ref(), Arc::clone(&admission))
-                .for_transport(&operation, environment);
+                .for_transport(&operation);
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;
@@ -230,7 +230,7 @@ pub(crate) struct LazyPublication<'a> {
     gate: &'a dyn MutationAdmission,
     admission: Arc<RepositoryAdmission>,
     held: std::cell::RefCell<Option<Box<dyn HeldPublication>>>,
-    transport: Option<(&'a TransportOperation, git_engine::GitEnvironmentPolicy)>,
+    transport: Option<&'a TransportOperation>,
 }
 impl<'a> LazyPublication<'a> {
     pub(crate) fn new(
@@ -240,12 +240,8 @@ impl<'a> LazyPublication<'a> {
         Self { gate, admission, held: std::cell::RefCell::new(None), transport: None }
     }
 
-    fn for_transport(
-        mut self,
-        operation: &'a TransportOperation,
-        environment: git_engine::GitEnvironmentPolicy,
-    ) -> Self {
-        self.transport = Some((operation, environment));
+    fn for_transport(mut self, operation: &'a TransportOperation) -> Self {
+        self.transport = Some(operation);
         self
     }
 
@@ -256,17 +252,19 @@ impl<'a> LazyPublication<'a> {
         let acquiring = matches!(
             phase,
             git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate
+                | git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate
                 | git_engine::TransportCheckpointPhase::PushBeforeUpload
         );
         let mut held = self.held.borrow_mut();
         if acquiring && held.is_none() {
             let guard = match self.transport {
-                Some((operation, environment)) => self.gate.acquire_for_transport(
-                    Arc::clone(&self.admission),
-                    operation,
-                    environment,
-                )?,
-                None => self.gate.acquire(Arc::clone(&self.admission))?,
+                Some(operation)
+                    if phase
+                        != git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate =>
+                {
+                    self.gate.acquire_for_transport(Arc::clone(&self.admission), operation)?
+                }
+                _ => self.gate.acquire(Arc::clone(&self.admission))?,
             };
             *held = Some(guard.enter_publication()?);
         }

@@ -401,6 +401,7 @@ pub(crate) enum RemoteEndpoint {
 pub enum TransportCheckpointPhase {
     BeforeDispatch,
     FetchBeforeTipUpdate,
+    FetchBeforeLocalBranchUpdate,
     PushBeforeUpload,
 }
 
@@ -910,8 +911,20 @@ fn fetch_remote_inner(
         return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
     }
     if let Some(checkpoint) = checkpoint {
-        checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
-        checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
+        let loaded: Vec<String> = remote
+            .refspecs()
+            .filter(|spec| spec.direction() == Direction::Fetch)
+            .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_FETCH, error)))
+            .collect::<Result<_, _>>()?;
+        let phase = if fetch_preserves_local_branches(&refspecs)?
+            && (loaded.is_empty() || fetch_preserves_local_branches(&loaded)?)
+        {
+            TransportCheckpointPhase::FetchBeforeTipUpdate
+        } else {
+            TransportCheckpointPhase::FetchBeforeLocalBranchUpdate
+        };
+        checkpoint(phase)?;
+        checkpoint(phase)?;
     }
     let followed_tags = match tag_policy {
         AutotagOption::Auto => followed_tags(&repo, &remote, &refspecs)?,
@@ -1534,42 +1547,11 @@ pub(crate) fn push_commit_to_url(
     }
 }
 
-pub fn fetch_preserves_local_branches(
-    repo_path: &str,
-    request: Option<&FetchRequest>,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<bool, Error> {
-    let repo = open_repository(repo_path)?;
-    let (remote_name, requested) = match request {
-        Some(request) => (
-            validated_remote_name(&request.remote_name)?,
-            validated_fetch_refspecs(&request.refspecs)?,
-        ),
-        None => {
-            let head = repo.head().map_err(|error| git_err(OP_FETCH, error))?;
-            let branch_ref = head.name().map_err(|error| git_err(OP_FETCH, error))?;
-            let Some(branch) = branch_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX) else {
-                return Ok(false);
-            };
-            let Some((remote, _)) = crate::pull::branch_upstream_config(
-                &repo,
-                branch_ref,
-                branch,
-                OP_FETCH,
-                environment,
-            )?
-            else {
-                return Ok(false);
-            };
-            let requested = configured_fetch_refspecs(repo_path, &remote, environment)?;
-            (remote, requested)
-        }
-    };
-    let configured = fetch_refspecs(&repo, &remote_name, environment)?;
-    if requested.is_empty() || configured.is_empty() {
+pub fn fetch_preserves_local_branches(refspecs: &[String]) -> Result<bool, Error> {
+    if refspecs.is_empty() {
         return Ok(false);
     }
-    for spec in requested.iter().chain(&configured) {
+    for spec in refspecs {
         let spec = validated_fetch_refspec(spec)?;
         if spec.starts_with(REFSPEC_NEGATIVE_PREFIX) {
             continue;

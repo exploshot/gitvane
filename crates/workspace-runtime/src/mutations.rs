@@ -884,7 +884,6 @@ pub trait MutationAdmission: Send + Sync {
         &self,
         admission: Arc<RepositoryAdmission>,
         _operation: &crate::transport::TransportOperation,
-        _environment: GitEnvironmentPolicy,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.acquire(admission)
     }

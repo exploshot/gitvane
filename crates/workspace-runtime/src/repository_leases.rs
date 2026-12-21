@@ -23,7 +23,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const LOCK: &str = "gitvane-lease.lock";
 const ARBITER: &str = "gitvane-lease-arbiter";
-const TRANSPORT_LOCK: &str = "gitvane-lease-transport";
 const CHECKOUT_COORDINATION: &str = "gitvane-lease-checkout-coordination";
 pub const BACKUP_RETENTION: usize = 5;
 const BACKUP_SUFFIX_BYTES: usize = 8;
@@ -401,24 +400,6 @@ impl RepositoryLocalLeaseBackend {
         let _arbiter = arbiter(self)?;
         self.live_record_under_arbiter()
     }
-    pub(crate) fn transport_lock(&self) -> LeaseResult<File> {
-        self.validate()?;
-        let file: File = openat(
-            &*self.directory,
-            TRANSPORT_LOCK,
-            OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-            mode(),
-        )
-        .map_err(io)?
-        .into();
-        regular(&file)?;
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(file),
-            Err(Errno::WOULDBLOCK) => Err(LeaseError::Occupied),
-            Err(error) => Err(io(error)),
-        }
-    }
-
     pub(crate) fn acquisition_barrier(&self) -> LeaseResult<RepositoryLeaseAcquisitionBarrier> {
         self.validate()?;
         Ok(RepositoryLeaseAcquisitionBarrier {

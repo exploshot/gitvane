@@ -39,6 +39,7 @@ use workspace_runtime::operational_settings::app_settings;
 const EXIT_STARTUP_FAILURE: i32 = 1;
 const APP_ID: &str = "dev.gitvane.app";
 const STAGE_LOGGING: &str = "logging initialisation failed";
+const STAGE_NETWORK: &str = "Git network timeout configuration failed";
 const STAGE_RUNTIME: &str = "tokio runtime failed";
 const STAGE_DATA_DIR: &str = "application data directory unavailable";
 const STAGE_STORE: &str = "application store failed";
@@ -65,6 +66,9 @@ fn fail(stage: &str, error: impl Display) -> ! {
 }
 
 fn main() {
+    if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+        fail(STAGE_NETWORK, error);
+    }
     let clock = StartupClock::start();
     if let Err(error) = gitvane_core::feedback_log::initialize() {
         fail(STAGE_LOGGING, error);

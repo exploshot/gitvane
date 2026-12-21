@@ -11,7 +11,7 @@ const typescriptPath = process.env.NGG_CI_TYPESCRIPT_FIXTURE ?? require.resolve(
 const graphqlPath = process.env.NGG_CI_GRAPHQL_FIXTURE ?? require.resolve('graphql')
 const typescript = require(typescriptPath)
 const { parse } = require(graphqlPath)
-const { CacheVolume, Container, Directory } = await import(pathToFileURL(join(sdkRoot, 'dist/src/api/client.gen.js')).href)
+const { CacheVolume, Container, Directory, File } = await import(pathToFileURL(join(sdkRoot, 'dist/src/api/client.gen.js')).href)
 const { Context } = await import(pathToFileURL(join(sdkRoot, 'dist/src/common/context.js')).href)
 const source = readFileSync(process.env.NGG_CI_SOURCE_FIXTURE ?? new URL('../src/index.ts', import.meta.url), 'utf8')
 const compiled = typescript.transpileModule(source, {
@@ -46,7 +46,7 @@ const dag = {
   defaultPlatform: async () => 'linux/arm64',
 }
 const modules = {
-  '@dagger.io/dagger': { CacheSharingMode: { Locked: 'LOCKED' }, Container, Directory, dag, argument: noopDecorator, func: noopDecorator, object: noopDecorator },
+  '@dagger.io/dagger': { CacheSharingMode: { Locked: 'LOCKED' }, Container, Directory, File, dag, argument: noopDecorator, func: noopDecorator, object: noopDecorator },
   './failure-probe.js': {},
   './guest_image.js': {},
   './nix_package.js': {},
@@ -62,9 +62,9 @@ new Function('require', 'exports', compiled)((name) => {
   return modules[name]
 }, exports)
 
-const build = async target => {
+const build = async (target, devGuestPins) => {
   queries.length = 0
-  const bundle = await new exports.Ci().cliBuildLinux(new Directory(context().select('directory')), target)
+  const bundle = await new exports.Ci().cliBuildLinux(new Directory(context().select('directory')), target, '', devGuestPins)
   assert.ok(bundle instanceof Directory)
   const probeQueries = queries.length
   await bundle.id()
@@ -105,4 +105,25 @@ test('arm64 engine retains the native GNU gv and helper build path', async () =>
   assert.ok(has('"/cli-output/gv"'))
   assert.ok(has('"/cli-output/gitvane-structural-helper"'))
   assert.ok(recorded.every(query => !query.includes('"zigbuild"')))
+})
+
+
+test('CLI builders mount and forward optional guest pins for musl and GNU only when supplied', async () => {
+  const pins = new File(context().select('file', { path: 'fixture-guest-pins.txt' }))
+  for (const target of ['x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl', 'aarch64-unknown-linux-gnu']) {
+    const normal = await build(target)
+    assert.ok(normal.length > 0)
+    assert.ok(normal.every(query => !query.includes('/opt/gitvane-dev-guest-pins.txt')))
+    const dev = await build(target, pins)
+    assert.ok(dev.length > 0)
+    assert.ok(dev.some(query => query.includes('withMountedFile (path: "/opt/gitvane-dev-guest-pins.txt",source: ')))
+    assert.ok(dev.some(query => query.includes('name: "GITVANE_DEV_GUEST_IMAGE_PINS",value: "/opt/gitvane-dev-guest-pins.txt"')))
+  }
+})
+
+test('GNU CLI export records a nonempty probed schema beside gv', async () => {
+  const recorded = await build('aarch64-unknown-linux-gnu')
+  assert.ok(recorded.length > 0)
+  assert.ok(recorded.some(query => query.includes('/cli-output/gv --version | sed')
+    && query.includes('> /cli-output/schema && test -s /cli-output/schema')))
 })

@@ -55,7 +55,7 @@ fn report() -> CiInsightsReport {
 }
 
 fn ready(source: &CiInsightsReport) -> CiCard {
-    match CiInsightsBody::from_insights(CiInsights::Ready(source.clone())).expect("ci body") {
+    match CiInsightsBody::from_insights(&CiInsights::Ready(source.clone())).expect("ci body") {
         CiInsightsBody::Ready(view) => view,
         other => panic!("expected a ready body, got {other:?}"),
     }
@@ -88,4 +88,15 @@ fn a_check_without_samples_has_no_trend_and_no_flaky_label() {
     let view = ready(&report());
     assert_eq!(view.checks[1].flaky, None);
     assert!(view.checks[1].runs.is_empty());
+}
+
+#[test]
+fn ci_body_borrows_a_report_that_remains_available_to_the_job() {
+    let insights = CiInsights::Ready(report());
+    let build: fn(&CiInsights) -> shared_errors::Result<CiInsightsBody> =
+        CiInsightsBody::from_insights;
+    assert!(matches!(build(&insights).expect("ci body"), CiInsightsBody::Ready(_)));
+    let CiInsights::Ready(source) = &insights else { panic!("ready report") };
+    assert!(!source.checks.is_empty());
+    assert_eq!(ready(source).checks.len(), source.checks.len());
 }

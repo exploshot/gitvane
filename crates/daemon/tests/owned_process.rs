@@ -648,8 +648,17 @@ async fn flooded_hook_stderr_preserves_git_exit_through_daemon() {
 #[tokio::test]
 async fn owner_eof_during_startup_cleans_the_claimed_runtime() {
     let fixture = Fixture::new();
-    let mut daemon = fixture.spawn(true);
-    drop(daemon.0.stdin.take().unwrap());
+    let (owner, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(writer);
+    let daemon = Running(
+        fixture
+            .command(true)
+            .stdin(Stdio::from(std::os::fd::OwnedFd::from(owner)))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
     let output = finish(daemon).await;
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(output.stdout.is_empty());

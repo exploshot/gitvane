@@ -8,8 +8,7 @@ certificate=/run/secrets/apple-certificate-base64
 password=/run/secrets/apple-certificate-password
 api_key=/run/secrets/app-store-connect-api-key
 tools=/tools
-macos_target=aarch64-apple-darwin
-daemon="$app/Contents/Resources/daemon-bundles/$macos_target"
+daemon="$app/$(PYTHONPATH="$tools" python3 -c 'from daemon_bundle import DAEMON_BUNDLES, MACOS_TARGET; print(f"{DAEMON_BUNDLES}/{MACOS_TARGET}")')"
 manifest=$tools/Cargo.toml
 
 mode=adhoc

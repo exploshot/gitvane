@@ -110,6 +110,27 @@ class GuestCommandPathTests(unittest.TestCase):
 
 LEASE = '          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.arch }}" --require -- '
 
+def local_flake_sources(flake, root, follow=True):
+    required = {'flake.nix', 'flake.lock'}
+    pending = [flake]
+    scanned = set()
+    while pending:
+        definition = pending.pop()
+        if definition in scanned:
+            continue
+        scanned.add(definition)
+        for prefix, reference in re.findall(r'(?<![.\w/])((?:\.\./)+|\./)([a-zA-Z0-9_./-]*)', definition.read_text()):
+            path = (definition.parent / prefix / reference).resolve()
+            if not path.is_file():
+                raise ValueError(f'not a file: {path}')
+            required.add(path.relative_to(root).as_posix())
+            if follow and path.suffix == '.nix':
+                pending.append(path)
+    if not scanned:
+        raise ValueError('no Nix definitions scanned')
+    return required
+
+
 class GuestImageDefinitionTests(unittest.TestCase):
     def test_session_frames_match_c_service_and_handshake_ack(self):
         hello = SESSION_HELLO.read_bytes()
@@ -268,22 +289,26 @@ class GuestImageDefinitionTests(unittest.TestCase):
             'preview /bin/gitvane-preview-proxy',
         ])
 
+    def test_local_flake_sources_reject_whole_tree_references(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            definition = root / 'nix' / 'guest.nix'
+            definition.parent.mkdir()
+            flake = root / 'flake.nix'
+            flake.write_text('import ./nix/guest.nix')
+            definition.write_text('{}')
+            self.assertEqual(local_flake_sources(flake, root),
+                             {'flake.nix', 'flake.lock', 'nix/guest.nix'})
+            for reference in ('../.', '../', './.', './..'):
+                with self.subTest(reference=reference):
+                    definition.write_text(reference)
+                    with self.assertRaisesRegex(ValueError, 'not a file'):
+                        local_flake_sources(flake, root)
+
     def test_nix_source_mounts_cover_local_flake_references(self):
-        required = {'flake.nix', 'flake.lock'}
-        pending = [FLAKE]
-        scanned = set()
-        while pending:
-            definition = pending.pop()
-            if definition in scanned:
-                continue
-            scanned.add(definition)
-            for prefix, reference in re.findall(r'(?<![.\w])((?:\.\./)+|\./)([a-zA-Z0-9_][a-zA-Z0-9_./-]*)', definition.read_text()):
-                path = (definition.parent / prefix / reference).resolve()
-                self.assertTrue(path.is_file(), path)
-                required.add(path.relative_to(ROOT).as_posix())
-                if path.suffix == '.nix':
-                    pending.append(path)
-        self.assertGreater(len(scanned), 0)
+        required = local_flake_sources(FLAKE, ROOT, follow=False)
+        for definition in (DEFINITION, ROOT / 'nix/agent-sidecars.nix'):
+            required.update(local_flake_sources(definition, ROOT))
         self.assertGreater(len(required), 2)
         self.assertIn('rust-toolchain.toml', required)
         for module, source_name in ((DAGGER, 'GUEST_SOURCE'), (SIDECAR_DAGGER, 'SIDECAR_SOURCE')):

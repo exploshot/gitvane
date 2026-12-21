@@ -1443,8 +1443,8 @@ def exchange_paths(source, target):
 def explain_engine_cache(raw, engine):
     try:
         message = probe_command([sys.executable, str(GATE_SUMMARY), 'engine-cache', str(raw),
-                                 '--engine', engine or ''], check=True).stdout
-    except (OSError, subprocess.SubprocessError) as error:
+                                 '--engine', engine], check=True).stdout
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
         message = f'Cannot classify lane failure ({error})\n'.encode()
     sys.stderr.buffer.write(message)
 
@@ -1568,9 +1568,9 @@ def extract_archive(archive, source):
                 destination.symlink_to(member.linkname)
 
 
-def summarize_failure(log, raw, retain_raw=False):
+def summarize_failure(log, raw, engine, retain_raw=False):
     try:
-        summary = probe_command([sys.executable, str(GATE_SUMMARY), 'summary', str(raw)],
+        summary = probe_command([sys.executable, str(GATE_SUMMARY), 'summary', str(raw), '--engine', engine],
                                 check=True).stdout
         log.write_bytes(summary + b'---\n' + raw.read_bytes())
         if not retain_raw:
@@ -1782,7 +1782,7 @@ def verify_revision(args, finish_preparation):
             record_cache_state(raw, status)
     except KeyboardInterrupt:
         if raw_cleared and raw.exists():
-            summarize_failure(log, raw, retain_raw=True)
+            summarize_failure(log, raw, args.engine, retain_raw=True)
         else:
             verdict(log, RED, 'Gate verification interrupted before command output was created')
         raise
@@ -1793,7 +1793,7 @@ def verify_revision(args, finish_preparation):
     if status:
         if getattr(gated, 'timed_out', False):
             return status
-        summarize_failure(log, raw)
+        summarize_failure(log, raw, args.engine)
         print(RED)
         return status
 

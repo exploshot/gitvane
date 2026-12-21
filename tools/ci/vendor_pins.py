@@ -80,7 +80,7 @@ def archive_hashes(data, crate):
 
 def tree_hashes(tree):
     paths = list(tree.rglob('*'))
-    links = [path for path in paths if path.is_symlink()]
+    links = [path for path in paths if path.is_symlink() or path.is_file() and path.stat().st_nlink != 1]
     if links:
         raise ValueError(f'{tree} contains links: {sorted(path.as_posix() for path in links)}')
     return {path.relative_to(tree).as_posix(): sha256(path.read_bytes())

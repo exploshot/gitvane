@@ -14,12 +14,17 @@ const MANIFEST_PATH: &str = "Cargo.toml";
 const TRACKED_FILES: usize = 3;
 
 fn repository(source: &str) -> (tempfile::TempDir, String) {
+    repository_at(source, "")
+}
+
+fn repository_at(source: &str, directory: &str) -> (tempfile::TempDir, String) {
     let root = tempfile::tempdir().expect("tempdir");
     let repo = git2::Repository::init(root.path()).expect("init");
-    std::fs::create_dir(root.path().join("src")).expect("src");
-    std::fs::write(root.path().join(MANIFEST_PATH), MANIFEST).expect("manifest");
-    std::fs::write(root.path().join("Cargo.lock"), LOCK).expect("lock");
-    std::fs::write(root.path().join("src/main.rs"), source).expect("source");
+    let package = root.path().join(directory);
+    std::fs::create_dir_all(package.join("src")).expect("src");
+    std::fs::write(package.join(MANIFEST_PATH), MANIFEST).expect("manifest");
+    std::fs::write(package.join("Cargo.lock"), LOCK).expect("lock");
+    std::fs::write(package.join("src/main.rs"), source).expect("source");
     let mut index = repo.index().expect("index");
     index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("add");
     index.write().expect("write index");
@@ -159,4 +164,59 @@ fn reopened_inventory_cache_reuses_the_tree_without_reading_blobs() {
     )
     .expect("cached inventory without blobs");
     assert_eq!(cached, DependencyInventoryOutcome::Ready(expected));
+}
+
+#[test]
+fn saturated_usage_scan_reports_a_resource_limit_without_inventing_a_line_count() {
+    let source = format!(
+        "{}log::info!(\"last\");\n",
+        "use serde::Serialize;\n".repeat(4 * git_engine::MAX_GREP_MATCHES + 1)
+    );
+    let (_root, path) = repository(&source);
+    let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
+    let index = DependencyIndex::default();
+    let direct = ready(&path, &revision, &index);
+    assert_eq!(direct.len(), 2);
+    let identity = direct.into_iter().find(|identity| identity.name == "log").expect("log");
+    let query = DependencyUsageQuery {
+        revision: Some(revision.as_str().to_owned()),
+        identity,
+        roots: Vec::new(),
+    };
+    let error = read_usages(&path, &query, None, &index, &|| Ok(())).expect_err("scan capped");
+    assert_eq!(
+        error.to_string(),
+        "dependency insights rejected: dependency usage scan reached a resource limit"
+    );
+    assert!(matches!(error, shared_errors::Error::DependencyInsights { .. }));
+}
+
+#[test]
+fn nested_packages_past_the_shared_cap_scan_no_blob_again() {
+    let source = format!(
+        "log::info!(\"first\");\n{}",
+        "use serde::Serialize;\n".repeat(4 * git_engine::MAX_GREP_MATCHES + 1)
+    );
+    let (_root, path) = repository_at(&source, "nested");
+    let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
+    let index = DependencyIndex::default();
+    let direct = ready(&path, &revision, &index);
+    assert_eq!(direct.len(), 2);
+    let usages = |name| {
+        let identity = direct.iter().find(|identity| identity.name == name).expect("package");
+        assert_eq!(identity.manifest_path, "nested/Cargo.toml");
+        let query = DependencyUsageQuery {
+            revision: Some(revision.as_str().to_owned()),
+            identity: identity.clone(),
+            roots: Vec::new(),
+        };
+        let report = read_usages(&path, &query, None, &index, &|| Ok(())).expect("cached usages");
+        assert!(!report.usages.is_empty());
+        assert!(report.truncated);
+        assert!(report.usages.iter().all(|hit| hit.path.starts_with("nested/")));
+    };
+    usages("serde");
+    assert_eq!(delete_blobs(&path), TRACKED_FILES);
+    usages("log");
+    usages("serde");
 }

@@ -407,12 +407,12 @@ pub fn dependency_sidebar(
     props: DependencySidebar,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Scrollable<Div> {
-    gpui_base::v_flex()
+    layout::column(layout::WIDE)
         .flex_none()
-        .gap_4()
-        .w(px(theme::DEPENDENCY_SIDEBAR_WIDTH_PX))
+        .w_full()
         .h_full()
         .p(px(theme::SPACE_12_PX))
+        .pr(gpui_base::Scrollbar::width())
         .scroll_y(DEPENDENCIES_SIDEBAR_SELECTOR)
         .child(view_section(&props, on_action))
         .children(

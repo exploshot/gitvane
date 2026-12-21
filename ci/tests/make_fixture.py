@@ -45,5 +45,7 @@ def install_dagger_fixture(binary, exporter):
         '#!/bin/sh\n'
         '[ "$1" = call ] && [ "$2" = --progress ] && [ "$3" = plain ] || exit 99\n'
         'shift 3\n'
-        f'exec {shlex.quote(str(exporter))} "$@"\n')
+        '[ "$1" = -m ] && [ "$2" = ci ] && [ "$3" = --engine-slots=1 ] || exit 99\n'
+        'shift 3\n'
+        f'exec {shlex.quote(str(exporter))} -m ci "$@"\n')
     dagger.chmod(0o700)

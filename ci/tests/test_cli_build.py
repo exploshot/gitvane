@@ -111,7 +111,7 @@ class CliBuildMakeTests(unittest.TestCase):
         if pins is not None:
             command.append(f'CLI_DEV_GUEST_PINS={pins}')
         result = subprocess.run(command,
-                                cwd=root, env={**os.environ, 'CAPTURE': str(capture),
+                                cwd=root, env={**os.environ, 'DAGGER_ENGINE_SLOTS': '1', 'CAPTURE': str(capture),
                                                'RESULT': str(status), 'LOCK': str(lock),
                                                'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                                 capture_output=True, text=True)

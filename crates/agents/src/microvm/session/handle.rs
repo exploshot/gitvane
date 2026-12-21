@@ -1018,17 +1018,25 @@ impl MicroVmSession {
     ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
         let acknowledgment_timeout = cli_ack_timeout(bundle_descriptor.as_ref(), runtime)?;
+        let deadline = Instant::now() + acknowledgment_timeout;
         let backend = Arc::clone(&self.inner.backend);
         let id = self.inner.description.session_id.clone();
-        let (mut stream, mut protocol) = tokio::time::timeout(
-            acknowledgment_timeout,
+        let (mut stream, mut protocol) = tokio::time::timeout_at(
+            tokio::time::Instant::from_std(deadline),
             tokio::task::spawn_blocking(move || {
-                let mut stream = connect_worker_stream(&backend, &id)?;
+                let mut stream = connect_guest_stream(
+                    &backend,
+                    &id,
+                    deadline.saturating_duration_since(Instant::now()),
+                )?;
+                if Instant::now() >= deadline {
+                    return Err(failed(MicroVmStage::Stream, &id));
+                }
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 let mut protocol =
                     GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?
                         .with_bundle_descriptor(bundle_descriptor);
-                protocol.acknowledge_until(&mut stream, Instant::now() + acknowledgment_timeout)?;
+                protocol.acknowledge_until(&mut stream, deadline)?;
                 Ok::<_, Error>((stream, protocol))
             }),
         )

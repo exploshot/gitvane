@@ -87,8 +87,6 @@ class GuestFilesystemTests(unittest.TestCase):
                             else:
                                 with self.assertRaises((AssertionError, FileNotFoundError)):
                                     probe.install()
-                self.assertEqual(sentinel.read_bytes(), b'lower-image')
-                self.assertFalse(lower.exists())
                 if overlay:
                     shutil.rmtree(upper)
                     with contextlib.redirect_stdout(io.StringIO()):

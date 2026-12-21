@@ -12,6 +12,7 @@ import package_test
 from fake_child import FakeChild
 
 HOST_RUNNER = package_test.host_runner
+GIT_ENGINE_LIB_PINS = package_test.lane_population.SERIAL_BUDGET_TESTS['git-engine/git_engine']
 
 
 def section(name, passed):
@@ -451,6 +452,32 @@ class PackageTestLaneTests(unittest.TestCase):
         self.listed['store/store_integration'] = ['m::case', 'm::case_two']
         with self.assertRaises(ValueError):
             self.run_package(['m'], consolidated({'m': 2}))
+
+    def test_the_git_engine_lib_pins_resolve_to_the_lib_binary_and_run_once_serially(self):
+        key = 'git-engine/git_engine'
+        names = GIT_ENGINE_LIB_PINS
+        self.assertEqual(len(names), 3)
+        self.pin({key: names})
+        self.binaries['git-engine/lib'] = binary('git_engine', 'src/lib.rs', '/work/crates/git-engine')
+        self.listed['git-engine/lib'] = list(names)
+        passed = ''.join(f'test {name} ... ok\n' for name in names)
+        outputs = iter([section('git_engine', 0), passed])
+        with mock.patch.object(package_test.subprocess, 'Popen',
+                               side_effect=lambda *a, **k: FakeChild(next(outputs))) as run, \
+                mock.patch.object(package_test.sys.stdout, 'write'):
+            self.assertEqual(package_test.run('git-engine', ['lib']), 0)
+        pool, serial = (call.args[0] for call in run.call_args_list)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(pool[0], serial[0])
+        self.assertEqual([pool[index + 1] for index, argument in enumerate(pool)
+                          if argument == '--skip'], list(names))
+        self.assertEqual(serial[1:], [*names, '--test-threads=1', '--exact'])
+
+    def test_a_lib_pin_without_a_recorded_lib_binary_still_fails(self):
+        key = 'git-engine/git_engine'
+        self.pin({key: GIT_ENGINE_LIB_PINS})
+        with self.assertRaises(ValueError):
+            package_test.serial_budget(self.binaries, 'git-engine', {}, [])
 
     def test_a_pin_on_an_unbuilt_binary_of_the_package_fails(self):
         self.pin({'store/absent': ('x_one',)})

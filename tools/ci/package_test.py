@@ -64,6 +64,9 @@ COPY_ROOT_VARIABLE = 'NGG_PACKAGE_TEST_COPY_ROOT'
 NO_COPY_ROOT_MESSAGE = f'{COPY_ROOT_VARIABLE} is not set'
 OUTSIDE_TARGET_MESSAGE = '{path} is outside {target}'
 HELPER_DIRECTORY = 'debug'
+KEY_SEPARATOR = '/'
+MODULE_SEPARATOR = '::'
+LIB_NAME_TRANSLATION = str.maketrans('-', '_')
 
 
 def binaries_path():
@@ -226,9 +229,17 @@ def listed_names(key, record, package, runner):
     return LISTED_TEST.findall(listing.stdout)
 
 
+def resolved_pin_key(key, package, binaries):
+    lib_key = f'{package}{KEY_SEPARATOR}{package.translate(LIB_NAME_TRANSLATION)}'
+    if key == lib_key and key not in binaries:
+        return f'{package}{KEY_SEPARATOR}{lane_targets.LIB_TARGET}'
+    return key
+
+
 def serial_budget(binaries, package, invocations, runner):
-    pins = {key: names for key, names in lane_population.SERIAL_BUDGET_TESTS.items()
-            if key.split('/', 1)[0] == package}
+    pins = {resolved_pin_key(key, package, binaries): names
+            for key, names in lane_population.SERIAL_BUDGET_TESTS.items()
+            if key.split(KEY_SEPARATOR, 1)[0] == package}
     for key, names in pins.items():
         if key not in binaries:
             raise ValueError(UNBUILT_PIN_MESSAGE.format(key=key))
@@ -251,7 +262,7 @@ def run(package, targets, root_skips=()):
     runner = host_runner()
     budget = serial_budget(binaries, package, binary_filters(binaries, package, targets), runner)
     pinned = [name for names in budget.values() for name in names]
-    if {name.rsplit('::', 1)[-1] for name in pinned} & set(root_skips):
+    if {name.rsplit(MODULE_SEPARATOR, 1)[-1] for name in pinned} & set(root_skips):
         raise ValueError(OVERLAP_MESSAGE)
     covered = {target for target in targets for key, names in budget.items() if names
                and (key == f'{package}/{target}'

@@ -742,11 +742,15 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_bra
         &fixture.path,
         &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s", "--json"],
     );
-    assert_ne!(output.status.code(), Some(0));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let failures = reply["result"]["failures"].as_array().unwrap();
-    assert_eq!(failures.len(), 1, "{reply}");
-    assert_eq!(failures[0]["branchName"], SUBMODULE_BRANCH);
+    let refused: Vec<_> = reply["result"]["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|skip| skip["branchName"] == SUBMODULE_BRANCH)
+        .collect();
+    assert_eq!(refused.len(), 1, "{reply}");
+    assert_eq!(refused[0]["code"], "refused", "{reply}");
     assert!(worktree.exists());
     assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_ok());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population);

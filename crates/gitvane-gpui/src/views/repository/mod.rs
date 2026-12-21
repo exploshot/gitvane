@@ -722,11 +722,11 @@ impl RepositoryView {
         view.restore_pane_layout(cx);
         view.restore_graph_view(cx);
         view.restore_sidebar_layout(cx);
+        view.resolve_picture_origin(cx);
         if remote {
             view.open_loads(cx);
             return view;
         }
-        view.resolve_picture_origin(cx);
         let watching = view.runtime.watch(view.path.clone());
         let generation = view.loads.current();
         view._watching = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

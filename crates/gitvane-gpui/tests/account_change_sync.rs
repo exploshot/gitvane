@@ -454,6 +454,34 @@ fn signing_out_clears_the_repository_list_and_the_dashboard_panel() {
 }
 
 #[test]
+fn unknown_markdown_commit_opens_browser_without_changing_subview() {
+    let tokio = Runtime::new().expect("tokio");
+    let (data, repository) = repository_with_github_remote();
+    let url = format!("{WEB_ORIGIN}/octo/widgets/commit/{HEAD_OID}");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
+    sign_in(&mut mounted);
+    wait_until(mounted.window, &mounted.view, |body| !linked_titles(body).is_empty());
+    crate::repository_mount::wait_until(mounted.window, "markdown provider", |cx| {
+        mounted.view.read_with(&*cx, |view, _| view.markdown_link_target(&url).is_some())
+    });
+    mounted
+        .view
+        .update(mounted.window, |view, cx| view.show_subview(RepositorySubview::PullRequests, cx));
+    mounted.shell.update(mounted.window, |shell, cx| shell.open_markdown_link(&url, cx));
+    crate::repository_mount::wait_until(mounted.window, "browser fallback", |cx| {
+        mounted.view.read_with(&*cx, |view, _| {
+            assert_eq!(view.subview(), RepositorySubview::PullRequests);
+        });
+        cx.opened_url().is_some()
+    });
+    assert_eq!(mounted.window.opened_url().as_deref(), Some(url.as_str()));
+    mounted.view.read_with(&*mounted.window, |view, _| {
+        assert_eq!(view.subview(), RepositorySubview::PullRequests);
+    });
+}
+
+#[test]
 fn clicking_markdown_commit_and_pull_request_links_keeps_the_clicked_worktree_tab() {
     use crate::{git_fixture, repository_mount, support};
     use gitvane_gpui::element_ids::{DETAIL_BODY_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR};

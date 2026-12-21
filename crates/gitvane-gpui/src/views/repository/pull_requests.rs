@@ -218,9 +218,7 @@ impl RepositoryView {
     }
 
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
-        if !crate::runtime::is_remote_path(&self.path) {
-            self.resolve_picture_origin(cx);
-        }
+        self.resolve_picture_origin(cx);
         self.load_repository_pull_requests(self.subview == RepositorySubview::PullRequests, cx);
         if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
             self.load_integrations(cx);

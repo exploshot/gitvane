@@ -2628,7 +2628,7 @@ impl AppShell {
             });
         match resolved {
             Some((index, view, target)) => {
-                view.update(cx, |view, cx| view.open_markdown_target(target, cx));
+                view.update(cx, |view, cx| view.open_markdown_link(target, url.to_owned(), cx));
                 self.select_tab(index, cx);
             }
             None => super::open_external(

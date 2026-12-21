@@ -473,9 +473,9 @@ fn preflight_decision(
     else {
         return Ok(decision);
     };
-    let failure = |error: Error| BranchCleanupFailure {
+    let failure = |error: Error, worktree_path| BranchCleanupFailure {
         branch_name: branch_name.clone(),
-        worktree_path: worktree_path.clone(),
+        worktree_path,
         error: error.to_string(),
     };
     Ok(match preflight.check(&branch_name, include_ignored) {
@@ -491,13 +491,8 @@ fn preflight_decision(
             {
                 entry.worktree_path = Some(path.clone());
             }
-            let paths = git_engine::ignored_worktree_top_level_paths(&path).map_err(|error| {
-                BranchCleanupFailure {
-                    branch_name: branch_name.clone(),
-                    worktree_path: Some(path),
-                    error: error.to_string(),
-                }
-            })?;
+            let paths = git_engine::ignored_worktree_top_level_paths(&path)
+                .map_err(|error| failure(error, Some(path)))?;
             BranchCleanupDecision::Skip {
                 branch_name,
                 reason: BranchCleanupSkipReason::Ignored(paths),
@@ -507,7 +502,7 @@ fn preflight_decision(
             branch_name,
             reason: BranchCleanupSkipReason::Refused(error.to_string()),
         },
-        Err(error) => return Err(failure(error)),
+        Err(error) => return Err(failure(error, worktree_path)),
     })
 }
 

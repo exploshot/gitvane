@@ -2045,7 +2045,6 @@ fn validate_merge_cleanup_scope(
         checkout: Some(record.checkout.clone()),
         branch_ref: Some(record.branch_ref.clone()),
         claimed_branch_ref: None,
-        cause: None,
     })
 }
 
@@ -2217,13 +2216,9 @@ fn replay_merge_cleanup_record(
         }
     };
     let restores_checkout = branch_exists
-        || match &record.quarantine {
-            Some(quarantine) => {
-                quarantine.quarantine
-                    == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
-            }
-            None => checkout_registered(repo, &record.checkout)?,
-        };
+        || record.quarantine.as_ref().is_none_or(|quarantine| {
+            quarantine.quarantine == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+        });
     if restores_checkout {
         bind_merge_cleanup_scope(repo, &record, &mut validated_scope)?;
         validate_cleanup(
@@ -2428,7 +2423,6 @@ struct PendingMergeCleanupScope {
     checkout: Option<std::path::PathBuf>,
     branch_ref: Option<String>,
     claimed_branch_ref: Option<String>,
-    cause: Option<Error>,
 }
 
 #[cfg(unix)]
@@ -2499,10 +2493,7 @@ impl MergeCleanupRecovery {
                     .any(|reference| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == Some(name))
             });
             if same_checkout || same_branch {
-                return Err(match &scope.cause {
-                    Some(cause) => cause.clone(),
-                    None => error.clone(),
-                });
+                return Err(error.clone());
             }
             if scope.names_only() {
                 let target_live =
@@ -3124,16 +3115,7 @@ fn discover_merge_cleanup_scope(
     if cleanup_record_orphaned(repo, &record)? {
         return Ok(DiscoveredCleanup::Orphaned(record));
     }
-    if let Err(source) = bind_merge_cleanup_scope(repo, &record, &mut scope) {
-        scope = PendingMergeCleanupScope {
-            validated: false,
-            named: true,
-            checkout: Some(record.checkout.clone()),
-            branch_ref: Some(record.branch_ref.clone()),
-            claimed_branch_ref: None,
-            cause: Some(cleanup_recovery_error(intent_path, source)),
-        };
-    }
+    bind_merge_cleanup_scope(repo, &record, &mut scope)?;
     Ok(DiscoveredCleanup::Scope(scope))
 }
 
@@ -3589,15 +3571,25 @@ fn preflight_recovery(repo: &Repository) -> Result<MergeCleanupRecovery, Error> 
     let mut recovery = MergeCleanupRecovery::default();
     for (companion_intent, path) in paths {
         let intent_path = companion_intent.as_deref().unwrap_or(&path);
-        let unresolved = match discover_merge_cleanup_scope(repo, &common, intent_path) {
+        let (unresolved, error) = match discover_merge_cleanup_scope(repo, &common, intent_path) {
             Ok(DiscoveredCleanup::Scope(scope)) if scope.validated => continue,
             Ok(DiscoveredCleanup::Orphaned(_)) => continue,
-            Ok(DiscoveredCleanup::Scope(scope)) => scope,
+            Ok(DiscoveredCleanup::Scope(scope)) => (
+                scope,
+                cleanup_recovery_error(
+                    &path,
+                    invalid_cleanup(&path, cleanup_check::SCOPE_DISCOVERY),
+                ),
+            ),
             Err(_) if companion_intent.is_none() => continue,
-            Err(_) => PendingMergeCleanupScope::default(),
+            Err(source) => (
+                PendingMergeCleanupScope::default(),
+                cleanup_recovery_error(
+                    &path,
+                    cleanup_step(intent_path, cleanup_check::SCOPE_DISCOVERY, source),
+                ),
+            ),
         };
-        let error =
-            cleanup_recovery_error(&path, invalid_cleanup(&path, cleanup_check::SCOPE_DISCOVERY));
         recovery.pending.push((unresolved, error));
     }
     Ok(recovery)

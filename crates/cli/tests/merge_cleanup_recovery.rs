@@ -768,7 +768,11 @@ fn branch_hygiene_dry_run_and_real_run_agree_for_a_worktree_with_ignored_files()
     std::fs::write(exclude, IGNORED_PATTERN).unwrap();
     std::fs::write(worktree.join(IGNORED_FILE), IGNORED_BYTES).unwrap();
     assert!(worktree.join(IGNORED_FILE).is_file());
-    let dry = json(&fixture, &fixture.path, &["branch", "hygiene", "--fresh-grace", "0s"]);
+    let dry = json(
+        &fixture,
+        &fixture.path,
+        &["branch", "hygiene", "--cleanup", "--dry-run", "--fresh-grace", "0s"],
+    );
     let dry_skipped = dry["result"]["skipped"].as_array().unwrap();
     assert!(dry_skipped.iter().any(|skip| skip["branchName"] == LANDED_BRANCH), "{dry}");
     let real = hygiene_cleanup(&fixture);

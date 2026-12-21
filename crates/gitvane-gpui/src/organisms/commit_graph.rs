@@ -125,7 +125,7 @@ fn card_panel(
     handlers: &CommitGraphHandlers,
 ) -> Option<Deferred> {
     let card = props.card.filter(|card| {
-        card.sha == view.sha && props.branch_card.is_none() && props.issue_card.is_none()
+        card.sha == *view.sha && props.branch_card.is_none() && props.issue_card.is_none()
     })?;
     let dismiss = Rc::clone(handlers.on_card_dismiss);
     let panel = commit_hovercard(CommitHovercard {
@@ -164,7 +164,7 @@ fn commit_item(
     rail: RowRail,
     hover: Option<&GraphHover>,
 ) -> AnyElement {
-    let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view, props, handlers));
+    let menu = (props.menu == Some(view.sha.as_ref())).then(|| ref_menu(&view, props, handlers));
     let select = Rc::clone(handlers.on_select);
     let overflow = Rc::clone(handlers.on_menu);
     let request = Rc::clone(handlers.on_context);
@@ -173,23 +173,23 @@ fn commit_item(
     let name_field = props
         .branch_draft
         .as_ref()
-        .filter(|(sha, _)| *sha == view.sha)
+        .filter(|(sha, _)| *sha == view.sha.as_ref())
         .map(|(_, draft)| branch_name_field(draft));
     let card_hover = Rc::clone(handlers.on_card);
     let card_move = Rc::clone(handlers.on_card);
-    let sha: Rc<str> = Rc::from(view.sha.as_str());
+    let sha = Rc::clone(&view.sha);
     let (move_sha, select_sha, overflow_sha, context_sha, focus_sha, target_sha) =
         (Rc::clone(&sha), Rc::clone(&sha), Rc::clone(&sha), Rc::clone(&sha), Rc::clone(&sha), sha);
-    let select_parents = view.parents.clone();
+    let select_parents = Rc::clone(&view.parents);
     let reorder = Rc::clone(handlers.on_reorder);
     commit_row(
         &view,
         rail,
         CommitRowState {
             hover,
-            selected: props.selected == Some(view.sha.as_str()),
+            selected: props.selected == Some(view.sha.as_ref()),
             member: props.members.contains(&view.sha),
-            cursor: props.cursor == Some(view.sha.as_str()),
+            cursor: props.cursor == Some(view.sha.as_ref()),
             now: props.now,
             issue_binding: props.issue_binding,
             reorder: props.reorder.refusal(&view.sha),

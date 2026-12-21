@@ -176,7 +176,7 @@ fn head_outcome(repo: &Repository) -> Result<CommitOutcome, Error> {
 
 fn require_clean_worktree(repo: &Repository) -> Result<(), Error> {
     let mut options = StatusOptions::new();
-    options.include_untracked(false).include_ignored(false);
+    options.include_untracked(false).include_ignored(false).update_index(false);
     let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
     if statuses.iter().any(|entry| entry.status() != Status::CURRENT) {
         return Err(validation_error(DIRTY_WORKTREE));

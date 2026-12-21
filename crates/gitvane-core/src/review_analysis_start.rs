@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -65,7 +65,7 @@ pub struct ReviewObservers {
     pub pages: Option<ReviewPageSink>,
 }
 
-struct ReviewTarget {
+struct AnalysisTarget {
     account: store::ProviderAccountRecord,
     repository: store::ProviderRepositoryRecord,
     pull_request: store::PullRequestRecord,
@@ -120,7 +120,7 @@ fn progress(sink: &ReviewProgressSink, phase: ReviewRepositoryPhase) -> Result<(
     })
 }
 
-fn selector(target: &ReviewTarget) -> store::ReviewPublicationSelector {
+fn selector(target: &AnalysisTarget) -> store::ReviewPublicationSelector {
     store::ReviewPublicationSelector {
         provider_account_id: target.account.id.as_str().to_owned(),
         provider_repository_id: target.repository.id.as_str().to_owned(),
@@ -132,13 +132,13 @@ async fn resolve_target(
     review: &WorkspaceReview,
     store: &store::SqlStore,
     provider: &ProviderService,
-) -> Result<ReviewTarget, Error> {
+) -> Result<AnalysisTarget, Error> {
     let (account, repository, pull_request) =
         resolve_review_record(review, store, provider).await?;
-    Ok(ReviewTarget { account, repository, pull_request })
+    Ok(AnalysisTarget { account, repository, pull_request })
 }
 
-fn same_target(previous: &ReviewTarget, current: &ReviewTarget) -> Result<(), Error> {
+fn same_target(previous: &AnalysisTarget, current: &AnalysisTarget) -> Result<(), Error> {
     if previous.account.id != current.account.id {
         return Err(rejected(ReviewCaptureRejection::ConnectionAccountChanged));
     }
@@ -159,7 +159,7 @@ fn captured_oids(captured: &CapturedReview) -> Result<(store::CommitOid, store::
 }
 
 fn captured_identity(
-    target: &ReviewTarget,
+    target: &AnalysisTarget,
     connection: &Connection,
     captured: &CapturedReview,
 ) -> Result<(), Error> {
@@ -234,13 +234,13 @@ fn accepted_capture(outcome: ReviewCaptureOutcome) -> Result<CapturedReview, Err
 
 async fn capture(
     review: &WorkspaceReview,
-    mut target: ReviewTarget,
+    mut target: AnalysisTarget,
     store: &store::SqlStore,
     provider: &ProviderService,
     connection: &Connection,
     cancellation: Option<&ReviewPrecomputeCancellation>,
     local_inventory: bool,
-) -> Result<(ReviewTarget, CapturedReview), Error> {
+) -> Result<(AnalysisTarget, CapturedReview), Error> {
     let repository = identity::RepositoryIdentity::new(
         connection.adapter.scope().clone(),
         identity::RemoteRepositoryId::new(&target.repository.remote_repository_id)?,
@@ -448,7 +448,7 @@ pub fn map_review_capture(
 }
 
 fn review_capture(
-    target: &ReviewTarget,
+    target: &AnalysisTarget,
     connection: &Connection,
     captured: &CapturedReview,
     prefer_local: bool,
@@ -469,7 +469,7 @@ fn review_capture(
 
 struct ReviewPublication<'a> {
     review: &'a WorkspaceReview,
-    target: &'a ReviewTarget,
+    target: &'a AnalysisTarget,
     captured: &'a CapturedReview,
     connection: &'a Connection,
     table: &'a ReviewOrderRuleTable,
@@ -737,7 +737,7 @@ fn inventory_fence(captured: &CapturedReview) -> ReviewInventoryFence {
 async fn prepare_repository(
     app_data_dir: PathBuf,
     store: &Arc<store::SqlStore>,
-    target: &ReviewTarget,
+    target: &AnalysisTarget,
     scope: &ReviewAnalysisScope,
     connection: &Connection,
     cancellation: Option<&ReviewPrecomputeCancellation>,
@@ -834,7 +834,7 @@ async fn mark_analyzed(
 
 async fn revalidate_link(
     repository: &PreparedRepository,
-    target: &ReviewTarget,
+    target: &AnalysisTarget,
     store: &store::SqlStore,
 ) -> Result<(), Error> {
     if let PreparedRepository::Linked(linked) = repository {
@@ -885,19 +885,18 @@ async fn probe_linked_head(
     .map_err(|_| interrupted())?
 }
 
+// see NGG-4270: fetch over the repo's own remote (ssh/https/scp), never the
+// HTTPS-only managed review clone remote, which an ssh origin always fails.
 async fn fetch_linked_head(
     admission: RepositoryAdmission,
     scope: Arc<RepositoryScope>,
     connection: &Connection,
-    target: &ReviewTarget,
+    target: &AnalysisTarget,
+    store: &Arc<store::SqlStore>,
     commit_oids: Vec<String>,
 ) -> Result<ReviewCommitFetchOutcome, Error> {
     let identity =
         managed_review_identity(&connection.adapter, &target.account, &target.repository)?;
-    let login = target.account.login.as_deref().ok_or(Error::ReviewRepository {
-        reason: ReviewRepositoryRejection::CredentialUnavailable,
-    })?;
-    let credentials = connection.adapter.review_repository_credentials(&identity, login).await?;
     let number = u64::try_from(target.pull_request.number)
         .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
     let source_ref = providers::review_capture::change_request_head_ref(
@@ -905,6 +904,8 @@ async fn fetch_linked_head(
         number,
     );
     let remote_url = identity.remote().url().to_owned();
+    let account_scope = connection.adapter.scope().clone();
+    let store = Arc::clone(store);
     tokio::task::spawn_blocking(move || {
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
@@ -912,8 +913,20 @@ async fn fetch_linked_head(
                 .canonical()
                 .to_str()
                 .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
-            let outcome =
-                fetch_review_commits(path, &remote_url, &source_ref, &commit_oids, &credentials)?;
+            let credentials =
+                crate::stack_submission_session::provider_first_credentials_for_account(
+                    &store,
+                    Path::new(path),
+                    Some(account_scope),
+                )
+                .for_repository(Path::new(path));
+            let outcome = fetch_review_commits(
+                path,
+                &remote_url,
+                &source_ref,
+                &commit_oids,
+                credentials.as_ref(),
+            )?;
             scope.validate_repository_admission(&admission)?;
             Ok(outcome)
         })
@@ -975,6 +988,7 @@ pub async fn start_review_analysis(
                 Arc::clone(&repository_scope),
                 &connection,
                 &initial_target,
+                store,
                 commit_oids,
             )
             .await?;

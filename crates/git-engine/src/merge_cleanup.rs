@@ -94,7 +94,11 @@ const REV_PARSE_HEAD: [&str; 2] = ["rev-parse", "HEAD"];
 const UNPUSHED_WORK: [&str; 6] =
     ["rev-list", "-n1", "--exclude=refs/tags/*", "--all", "--not", "--remotes"];
 const SUBMODULE_STATUS: [&str; 4] = ["status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
+const SUBMODULE_STATUS_IGNORING_CTIME: [&str; 6] =
+    [CONFIG, IGNORE_CTIME, "status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
+const TRUST_CTIME: &str = "core.trustctime=true";
+const IGNORE_CTIME: &str = "core.trustctime=false";
 const CONFIG: &str = "-c";
 const HOOK_NAME: &str = "reference-transaction";
 const HOOKS_DIRECTORY: &str = "hooks";
@@ -118,8 +122,6 @@ const STAGED_CHECKOUT: &str = "checkout";
 const RECOVERY_CHECKOUT: &str = "recovery";
 const WORKTREE_GIT_METADATA: &str = ".git";
 const INDEX_STAGE_NORMAL: i32 = 0;
-#[cfg(unix)]
-const GIT_PATH_SEPARATOR: u8 = b'/';
 #[cfg(unix)]
 const QUARANTINE_RECORD_VERSION: u8 = 2;
 #[cfg(unix)]
@@ -943,7 +945,19 @@ pub(crate) fn linked_worktree_has_changes(
     untracked: &'static str,
     submodules: SubmoduleStatus,
 ) -> Result<bool, Error> {
+    worktree_status_has_changes(linked, environment, untracked, submodules, TRUST_CTIME)
+}
+
+fn worktree_status_has_changes(
+    linked: &Repository,
+    environment: GitEnvironmentPolicy,
+    untracked: &'static str,
+    submodules: SubmoduleStatus,
+    ctime_config: &'static str,
+) -> Result<bool, Error> {
     let output = command(linked, environment)?
+        .arg(CONFIG)
+        .arg(ctime_config)
         .arg(CONFIG)
         .arg(STATUS_CONFIG)
         .arg(STATUS)
@@ -1004,7 +1018,7 @@ fn check_cleanup_worktree(
         Some(blocker) => return Err(refuse_worktree_cleanup_blocker(path, blocker)),
         None => {}
     }
-    check_submodule_work(linked, path, environment)
+    check_submodule_work(linked, path, environment, &SUBMODULE_STATUS)
 }
 
 fn normalized_join(base: &std::path::Path, relative: &str) -> std::path::PathBuf {
@@ -1072,6 +1086,7 @@ fn check_submodule_work(
     linked: &Repository,
     original_path: &str,
     environment: GitEnvironmentPolicy,
+    status_arguments: &[&str],
 ) -> Result<(), Error> {
     let checkout = linked
         .workdir()
@@ -1092,7 +1107,7 @@ fn check_submodule_work(
             continue;
         };
         let work = Some(work_tree.as_path());
-        let status = submodule_output(&git_dir, work, environment, &SUBMODULE_STATUS)?;
+        let status = submodule_output(&git_dir, work, environment, status_arguments)?;
         let head = submodule_output(&git_dir, work, environment, &REV_PARSE_HEAD)?;
         let unpushed = submodule_output(&git_dir, work, environment, &UNPUSHED_WORK)?;
         if !status.is_empty()
@@ -1369,6 +1384,27 @@ fn backing_files_match(left: &std::path::Path, right: &std::path::Path) -> Resul
     Ok(left.len() == right.len() && modified(&left)? == modified(&right)?)
 }
 
+fn tracked_directory_paths(
+    index: &git2::Index,
+) -> Result<std::collections::BTreeSet<std::path::PathBuf>, Error> {
+    let mut directories = std::collections::BTreeSet::new();
+    for entry in index.iter() {
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt;
+
+            std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&entry.path))
+        };
+        #[cfg(not(unix))]
+        let path = std::path::PathBuf::from(
+            std::str::from_utf8(&entry.path)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?,
+        );
+        directories.extend(path.ancestors().map(std::path::Path::to_path_buf));
+    }
+    Ok(directories)
+}
+
 fn verify_snapshot_checkout(
     linked: &Repository,
     recovery: &std::path::Path,
@@ -1378,36 +1414,27 @@ fn verify_snapshot_checkout(
     allow_ignored: bool,
 ) -> Result<(), Error> {
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
+    let tracked_directories =
+        if allow_ignored { tracked_directory_paths(&index)? } else { Default::default() };
+    let cache = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let ignored = |relative: &std::path::Path, kind: SnapshotKind| -> Result<bool, Error> {
-        if !allow_ignored || relative == std::path::Path::new(WORKTREE_GIT_METADATA) {
+        if relative == std::path::Path::new(WORKTREE_GIT_METADATA)
+            || (!allow_ignored && matches!(kind, SnapshotKind::Directory))
+        {
             return Ok(false);
         }
+        if let Some(known) = cache.borrow().get(relative) {
+            return Ok(*known);
+        }
         let tracked = if matches!(kind, SnapshotKind::Directory) {
-            #[cfg(unix)]
-            {
-                use std::os::unix::ffi::OsStrExt;
-
-                let bytes = relative.as_os_str().as_bytes();
-                index.iter().any(|entry| {
-                    entry.path.as_slice() == bytes
-                        || (entry.path.starts_with(bytes)
-                            && entry.path.get(bytes.len()) == Some(&GIT_PATH_SEPARATOR))
-                })
-            }
-            #[cfg(not(unix))]
-            {
-                index.iter().any(|entry| match std::str::from_utf8(&entry.path) {
-                    Ok(path) => std::path::Path::new(path).starts_with(relative),
-                    Err(_) => true,
-                })
-            }
+            tracked_directories.contains(relative)
         } else {
             index.get_path(relative, INDEX_STAGE_NORMAL).is_some()
         };
-        if tracked {
-            return Ok(false);
-        }
-        linked.status_should_ignore(relative).map_err(|error| git_err(OPERATION, error))
+        let flagged = !tracked
+            && linked.status_should_ignore(relative).map_err(|error| git_err(OPERATION, error))?;
+        cache.borrow_mut().insert(relative.to_path_buf(), flagged);
+        Ok(flagged)
     };
     let mut expected: std::collections::BTreeMap<&std::path::Path, &SnapshotEntry> =
         std::collections::BTreeMap::new();
@@ -1418,6 +1445,8 @@ fn verify_snapshot_checkout(
         }
         if !ignored(&entry.relative, entry.kind)? {
             expected.insert(entry.relative.as_path(), entry);
+        } else if !allow_ignored {
+            return Err(refused(branch_name, SNAPSHOT_CHANGED));
         }
     }
     let mut directories = vec![recovery.to_path_buf()];
@@ -1444,7 +1473,7 @@ fn verify_snapshot_checkout(
             } else {
                 return Err(refused(branch_name, SNAPSHOT_CHANGED));
             };
-            if ignored(&relative, kind)? {
+            if allow_ignored && ignored(&relative, kind)? {
                 continue;
             }
             if matches!(kind, SnapshotKind::File)
@@ -3893,13 +3922,16 @@ fn cleanup_branch_inner(
                 )?;
             }
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
-            check_cleanup_worktree(
+            if worktree_status_has_changes(
                 &linked,
-                path,
                 environment,
-                allow_ignored,
+                UNTRACKED_ALL,
                 SubmoduleStatus::Ignore,
-            )?;
+                IGNORE_CTIME,
+            )? {
+                return Err(Error::WorktreeRemoveDirty { worktree_path: path.to_owned() });
+            }
+            check_submodule_work(&linked, path, environment, &SUBMODULE_STATUS_IGNORING_CTIME)?;
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

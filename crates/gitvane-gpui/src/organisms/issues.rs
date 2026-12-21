@@ -10,15 +10,15 @@ use shared_types::{IssueTransition, TrackerIssuePreview};
 use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, action_click, button,
-    icon_button, markdown_text, muted_text, press, press_if, refresh_button, scrolled_rows,
-    secondary_button, section_title, text_action, virtual_list,
+    icon_button, muted_text, press, press_if, refresh_button, scrolled_rows, secondary_button,
+    section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID,
-    ISSUE_DETAIL_OVERFLOW_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
-    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
-    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
+    ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_OVERFLOW_ID,
+    ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID,
+    ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID,
+    ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
     JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, issues_scope_id,
     issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
 };
@@ -27,7 +27,7 @@ use crate::model::{
     IssueView, IssuesAction, IssuesBody,
 };
 use crate::molecules::{
-    IssueMenu, IssueRowStyle, OverflowItem, OverflowMenu, StatusOptions, action_row, card_sections,
+    IssueMenu, IssueRowStyle, OverflowItem, OverflowMenu, StatusOptions, action_row,
     centred_empty_state, choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings,
     issue_hovercard, issue_row, keyed_hover, overflow_menu, panel_frame,
 };
@@ -58,11 +58,10 @@ pub struct JiraInputs {
 pub struct IssueDetail<'a> {
     pub index: usize,
     pub view: &'a IssueView,
-    pub issue: &'a TrackerIssuePreview,
     pub transitions: &'a [IssueTransition],
     pub chosen_transition: usize,
     pub jira: JiraInputs,
-    pub rich: Option<Div>,
+    pub rich: Div,
     pub menu_open: bool,
     pub expanded: bool,
 }
@@ -238,7 +237,6 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
     let IssueDetail {
         index,
         view,
-        issue,
         transitions,
         chosen_transition,
         jira,
@@ -247,7 +245,6 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
         expanded,
     } = detail;
     let palette = theme::palette();
-    let card = CardView::tracker(view, issue);
     v_flex()
         .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
         .when(expanded, |pane| pane.flex_1().min_w_0())
@@ -263,15 +260,12 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                 .items_start()
                 .justify_between()
                 .child(
-                    v_flex()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .type_secondary()
-                                .text_color(rgb(palette.accent))
-                                .child(SharedString::from(view.id.clone())),
-                        )
-                        .child(section_title(view.summary.clone())),
+                    v_flex().min_w_0().child(
+                        div()
+                            .type_secondary()
+                            .text_color(rgb(palette.accent))
+                            .child(SharedString::from(view.id.clone())),
+                    ),
                 )
                 .child(icon_button(
                     ISSUE_DETAIL_CLOSE_ID,
@@ -321,13 +315,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                     press(action_click(on_action, IssuesAction::StartWork(index))),
                 )),
         )
-        .children(view.description.as_ref().filter(|_| rich.is_none()).map(|text| {
-            div().type_primary().child(markdown_text(ISSUE_DESCRIPTION_ID, text.clone()))
-        }))
-        .child(match rich {
-            Some(rich) => rich,
-            None => card_sections(&card),
-        })
+        .child(rich)
         .children(
             view.jira.then(|| jira_section(index, transitions, chosen_transition, jira, on_action)),
         )

@@ -33,7 +33,13 @@ fn click_card(url: Option<&str>, browser: bool) -> Option<String> {
         let host = Host { repository: repository.clone(), row };
         let (_, window) = cx.add_window_view(move |_, _| host);
         support::redraw(window);
-        assert!(support::bounds(window, PR_HOVERCARD_OPEN_ID.into()).is_some());
+        let primary = support::bounds(window, PR_HOVERCARD_OPEN_ID.into()).expect("primary");
+        if let Some(browser) = support::bounds(window, PR_HOVERCARD_BROWSER_ID.into()) {
+            assert!(primary.origin.y <= browser.origin.y);
+            if primary.origin.y == browser.origin.y {
+                assert!(primary.origin.x < browser.origin.x);
+            }
+        }
         assert_eq!(
             support::bounds(window, PR_HOVERCARD_BROWSER_ID.into()).is_some(),
             url.is_some()

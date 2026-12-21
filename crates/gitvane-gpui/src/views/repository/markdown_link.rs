@@ -60,6 +60,7 @@ impl RepositoryView {
                 Ok(Some(url)),
                 copy::MARKDOWN_LINK_OPEN_FAILED,
                 &view.messages,
+                None,
                 cx,
             );
         });

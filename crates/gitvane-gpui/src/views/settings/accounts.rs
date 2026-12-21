@@ -224,6 +224,7 @@ impl SettingsView {
                 Ok(self.gitvane_enrollment().map(|enrollment| enrollment.verification_url.clone())),
                 copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
                 &self.messages,
+                Some(copy::ACCOUNT_GITVANE_GROUP),
                 cx,
             ),
             AccountAction::CopyGitVaneCode => {
@@ -612,7 +613,10 @@ impl SettingsView {
             _ => JobOutcome::Failed,
         };
         self.settle_gitvane(job, outcome, cx);
-        if outcome == JobOutcome::Failed {
+        if outcome != JobOutcome::Failed {
+            self.messages
+                .update(cx, |messages, cx| messages.dismiss_group(copy::ACCOUNT_GITVANE_GROUP, cx));
+        } else {
             self.report_account(
                 copy::ACCOUNT_GITVANE_GROUP,
                 None,

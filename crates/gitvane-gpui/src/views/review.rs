@@ -2871,7 +2871,7 @@ impl ReviewView {
 
     fn open_provider(&self, cx: &mut Context<Self>) {
         let url = self.model.request().map(|request| request.web_url.clone());
-        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, cx);
+        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, None, cx);
     }
 
     fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
@@ -3124,7 +3124,7 @@ impl ReviewView {
             }
             ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::OpenCheckUrl(url) => {
-                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, cx)
+                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, None, cx)
             }
             ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
             ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),

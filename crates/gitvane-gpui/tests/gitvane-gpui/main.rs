@@ -70,6 +70,8 @@ mod history_job;
 mod history_load_work;
 #[path = "../history_scroll_scope.rs"]
 mod history_scroll_scope;
+#[path = "../hovercard_footer.rs"]
+mod hovercard_footer;
 #[path = "../icons.rs"]
 mod icons;
 #[path = "../idle_support/mod.rs"]

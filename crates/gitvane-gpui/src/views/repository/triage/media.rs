@@ -74,6 +74,7 @@ impl RepositoryView {
                             url.map(Some),
                             copy::ATTACHMENT_OPEN_FAILED,
                             &this.messages,
+                            None,
                             cx,
                         );
                     }),

@@ -2635,6 +2635,7 @@ impl AppShell {
                 Ok(Some(url.to_owned())),
                 copy::MARKDOWN_LINK_OPEN_FAILED,
                 &self.messages,
+                None,
                 cx,
             ),
         }

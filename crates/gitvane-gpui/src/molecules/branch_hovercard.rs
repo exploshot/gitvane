@@ -1,25 +1,13 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{SharedString, div, px, rgb};
 
 use crate::atoms::ref_chip;
 use crate::copy;
 use crate::element_ids::BRANCH_CARD_ID;
 use crate::model::BranchCardView;
-use crate::molecules::{hovercard_frame, hovercard_header};
+use crate::molecules::{hovercard_field, hovercard_frame, hovercard_header};
 use crate::theme;
 use gpui_base::v_flex;
-
-fn section(label: &'static str, body: impl IntoElement) -> Div {
-    v_flex()
-        .gap(px(theme::SPACE_4_PX))
-        .child(
-            div()
-                .text_size(px(theme::TEXT_10_PX))
-                .text_color(rgb(theme::palette().text_muted))
-                .child(label),
-        )
-        .child(body)
-}
 
 pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
     let palette = theme::palette();
@@ -54,11 +42,11 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
                 .child(card.tip_short.clone()),
         )
         .child(div().flex_1().min_w_0().truncate().child(card.tip_summary.clone()));
-    hovercard_frame(BRANCH_CARD_ID).child(header).child(
-        v_flex()
-            .gap(px(theme::SPACE_12_PX))
-            .p(px(theme::SPACE_14_PX))
-            .children(relation)
-            .child(section(copy::BRANCH_CARD_TIP, tip)),
+    hovercard_frame(
+        BRANCH_CARD_ID,
+        header,
+        v_flex().children(relation).child(hovercard_field(copy::BRANCH_CARD_TIP).child(tip)),
+        [],
+        None,
     )
 }

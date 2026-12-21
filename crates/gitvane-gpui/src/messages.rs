@@ -84,6 +84,7 @@ pub enum MessageKind {
     WindowBoundsSaveFailed,
     SettingsInvalid,
     SettingsFailed,
+    ExternalOpenFailed,
     RepositoryTagsFailed,
     RepositoryWorktreesFailed,
     RepositorySubmodulesFailed,
@@ -130,6 +131,7 @@ impl MessageKind {
                 | Self::ToastUnavailable
                 | Self::WindowBoundsSaveFailed
                 | Self::SettingsInvalid
+                | Self::ExternalOpenFailed
                 | Self::SettingsFailed
         ) {
             copy::MESSAGE_SOURCE_APPLICATION

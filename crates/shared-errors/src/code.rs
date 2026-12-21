@@ -13,6 +13,7 @@ pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 pub const PEER_DATABASE_NEWER_CODE: &str = "peer_database_newer";
 pub const JOB_CANCELLED_CODE: &str = "job_cancelled";
+pub const JOB_SUPERSEDED_CODE: &str = "job_superseded";
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
 const MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE: &str = "multiplan_repository_unavailable";
@@ -653,7 +654,7 @@ define_error_codes! {
     Error::WorkdirFileReplaced { .. } => "workdir_file_replaced", Refused,
     Error::GraphCursorRejected { .. } => "graph_cursor_rejected", InvalidInput,
     Error::GraphCursorExpired { .. } => "graph_cursor_expired", Unavailable,
-    Error::JobCancelled { cause: crate::JobCancellationCause::SupersededByNewerRequest, .. } => "job_superseded", Refused,
+    Error::JobCancelled { cause: crate::JobCancellationCause::SupersededByNewerRequest, .. } => JOB_SUPERSEDED_CODE, Refused,
     Error::JobCancelled { .. } => JOB_CANCELLED_CODE, Refused,
     Error::ReviewAnalysisCancelled => "review_analysis_cancelled", Refused,
     Error::ReviewAnalysisStale { .. } => "review_analysis_stale", Conflict,

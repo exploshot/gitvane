@@ -103,7 +103,7 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut runs = AgentRunsModel::default();
-        runs.set_unavailable(true);
+        runs.set_repository(None);
         Self::start_polling(cx);
         Self {
             backend,
@@ -142,7 +142,7 @@ impl AgentsView {
 
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
         if !self.runs.loaded() {
-            if self.runs.unavailable() { SourceState::Failed } else { SourceState::Idle }
+            SourceState::Idle
         } else {
             SourceState::Ready(self.runs.rows(epoch_seconds(SystemTime::now())))
         }
@@ -168,7 +168,7 @@ impl AgentsView {
             self.rerun_pending = false;
             self.reload = ReloadState::default();
             self.runs.reset();
-            self.runs.set_unavailable(self.repository_key().is_none());
+            self.runs.set_repository(self.repository.as_deref());
             self.environment = AgentEnvironmentModel::default();
             self.channels.model = AgentChannelsModel::default();
             self.map = AgentMapSession::default();
@@ -193,6 +193,9 @@ impl AgentsView {
     }
 
     fn repository_key(&self) -> Option<String> {
+        if self.runs.unavailable() {
+            return None;
+        }
         self.repository.as_deref().and_then(Path::to_str).map(str::to_owned)
     }
 
@@ -279,20 +282,16 @@ impl AgentsView {
     }
 
     fn reload_runs(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.repository.clone() else {
+        let Some(key) = self.repository_key() else {
             return;
         };
+        let path = PathBuf::from(&key);
         if self.reload.in_flight() {
             return;
         }
         let ticket = self.runs.next_metrics_ticket();
         let backend = self.runs_backend.clone();
         let work: RuntimeFuture<_> = Box::pin(async move {
-            let key = path.to_str().map(str::to_owned).ok_or_else(|| {
-                shared_errors::Error::invalid_agent_run(
-                    shared_errors::InvalidRequestSite::PathNotUtf8,
-                )
-            })?;
             let page = backend.list(key.clone()).await?;
             let run_ids = page.rows().iter().map(|run| run.run_id).collect();
             let metrics = backend.metrics(key.clone(), run_ids).await?;
@@ -566,7 +565,7 @@ impl AgentsView {
             }
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
             AgentRunAction::NewTask => {
-                if !self.task_pending() {
+                if !self.runs.unavailable() && !self.task_pending() {
                     self.task = Some(AgentTaskDraft::default());
                     self.load_task_branches(cx);
                 }

@@ -144,6 +144,9 @@ pub const AGENT_RUN_DETAIL_OVERVIEW: &str = "Overview";
 pub const AGENT_RUN_DETAIL_CONSOLE: &str = "Console";
 pub const AGENT_RUNS_NO_REPOSITORY_TITLE: &str = "No repository open";
 pub const AGENT_RUNS_NO_REPOSITORY: &str = "Open a repository to see its agent runs.";
+pub const AGENT_RUNS_REMOTE_UNAVAILABLE_TITLE: &str = "Agent runs unavailable";
+pub const AGENT_RUNS_REMOTE_UNAVAILABLE: &str =
+    "Agent runs for SSH repositories are unavailable in this view.";
 pub const AGENT_RUNS_SELECTION_MISSING: &str = "No run selected";
 pub const AGENT_RUNS_SELECT_RUN: &str =
     "The run is no longer listed. Pick another run on the left.";

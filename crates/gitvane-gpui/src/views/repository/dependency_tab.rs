@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gitvane_core::dependency_local::{MatchedInventory, ReleaseFetch};
+use gitvane_core::dependency_local::{MatchedInventory, ReleaseFetch, ReleaseScan};
 use gpui::{
     App, ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
     MouseDownEvent, Stateful, div, point, px,
@@ -34,13 +34,6 @@ use gitvane_core::dependency_policy::{PolicyChange, PolicyOutcome};
 
 const DEPENDENCY_NOTICE_GROUP: &str = "repository-dependency-notice";
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
-const RELEASE_LOOKUP_BATCH_ROWS: usize = 50;
-
-#[derive(Debug, Clone, Copy, Default)]
-struct ReleaseCursor {
-    next: usize,
-    reported: bool,
-}
 
 impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
@@ -118,23 +111,13 @@ impl RepositoryView {
         rows: Vec<DependencyInsight>,
         cx: &mut Context<Self>,
     ) {
-        self.apply_cached_releases(generation, Rc::new(rows), ReleaseCursor::default(), cx);
-    }
-
-    fn apply_cached_releases(
-        &mut self,
-        generation: u64,
-        rows: Rc<Vec<DependencyInsight>>,
-        cursor: ReleaseCursor,
-        cx: &mut Context<Self>,
-    ) {
         if !self.history_deps_mut().inventory_admits(generation) {
             return;
         }
         let latest = self.history_deps_mut().inventory_latest();
         let reading = self.runtime.dependency_releases(
             &self.path,
-            rows.to_vec(),
+            rows,
             latest,
             generation,
             ReleaseSource::Cache,
@@ -148,18 +131,17 @@ impl RepositoryView {
                     return;
                 }
                 match outcome {
-                    Ok(fetch) => {
-                        let policy_failure = match &fetch {
-                            ReleaseFetch::Fetched(fetched) if cursor.next == 0 => {
-                                fetched.policy_failure.clone()
-                            }
-                            _ => None,
-                        };
-                        view.history_deps_mut().apply_releases(generation, fetch);
+                    Ok(ReleaseFetch::Fetched(fetched)) => {
+                        let policy_failure = fetched.policy_failure.clone();
+                        let scan = ReleaseScan::begin(*fetched);
+                        view.history_deps_mut().apply_releases(generation, scan.snapshot());
                         if let Some(error) = policy_failure {
                             view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
                         }
-                        view.fetch_dependency_release_batch(generation, rows, cursor, cx);
+                        view.fetch_dependency_release_batch(generation, scan, cx);
+                    }
+                    Ok(ReleaseFetch::Offline) => {
+                        view.history_deps_mut().apply_releases(generation, ReleaseFetch::Offline);
                     }
                     Err(error) => {
                         view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
@@ -172,21 +154,20 @@ impl RepositoryView {
     fn fetch_dependency_release_batch(
         &mut self,
         generation: u64,
-        rows: Rc<Vec<DependencyInsight>>,
-        cursor: ReleaseCursor,
+        mut scan: ReleaseScan,
         cx: &mut Context<Self>,
     ) {
-        let end = rows.len().min(cursor.next.saturating_add(RELEASE_LOOKUP_BATCH_ROWS));
-        let Some(batch) = rows.get(cursor.next..end).filter(|batch| !batch.is_empty()) else {
+        let Some(batch) = scan.next_batch() else {
             return;
         };
         if !self.history_deps_mut().inventory_admits(generation) {
             return;
         }
+        let position = scan.position();
         let latest = self.history_deps_mut().inventory_latest();
         let fetching = self.runtime.dependency_releases(
             &self.path,
-            batch.to_vec(),
+            batch,
             latest,
             generation,
             ReleaseSource::Registry,
@@ -204,22 +185,21 @@ impl RepositoryView {
                         view.history_deps_mut().apply_releases(generation, ReleaseFetch::Offline);
                     }
                     Ok(ReleaseFetch::Fetched(fetched)) => {
-                        let incident = fetched.incident().filter(|_| !cursor.reported);
-                        if let Some(error) = &incident {
+                        if let Some(error) = fetched.incident() {
                             let summary = copy::dependency_releases_failed(
+                                position,
                                 fetched.failures(),
                                 fetched.no_stable_release,
                             );
-                            view.report_operation_error(summary, error, cx);
+                            view.report_operation_error(summary, &error, cx);
                         }
-                        let next = ReleaseCursor {
-                            next: end,
-                            reported: cursor.reported || incident.is_some(),
-                        };
-                        view.apply_cached_releases(generation, rows, next, cx);
+                        scan.absorb(*fetched);
+                        view.history_deps_mut().apply_releases(generation, scan.snapshot());
+                        view.fetch_dependency_release_batch(generation, scan, cx);
                     }
                     Err(error) => {
-                        view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
+                        let summary = copy::dependency_release_batch_failed(position);
+                        view.report_operation_error(summary, &error, cx);
                     }
                 }
             },

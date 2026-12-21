@@ -7,7 +7,7 @@ mod writes;
 
 const REQUEST_CAPACITY_UNAVAILABLE: &str = "issue tracker request capacity unavailable";
 
-pub use assets::TrackerAssets;
+pub use assets::{TrackerAssets, attachment_image_url};
 pub(crate) use assets::normalize as normalize_tracker_image;
 
 pub use cache::{

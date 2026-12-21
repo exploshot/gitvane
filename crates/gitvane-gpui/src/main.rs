@@ -173,6 +173,10 @@ fn main() {
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
     let image_providers = Arc::clone(environment.provider());
+    let image_issues = match repository_runtime.issue_intake() {
+        Ok(issues) => issues,
+        Err(error) => fail(STAGE_PROVIDERS, error),
+    };
     let pull_requests = Arc::new(
         PullRequestRuntime::new(handle.clone(), environment)
             .with_repositories(repository_runtime.clone()),
@@ -203,6 +207,7 @@ fn main() {
         let messages = cx.new(|_| MessageCentre::new());
         gitvane_gpui::description_images::install(
             image_providers,
+            image_issues,
             handle.clone(),
             messages.clone(),
             cx,

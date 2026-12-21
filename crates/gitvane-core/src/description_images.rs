@@ -1,52 +1,76 @@
 use providers::contract::identity::{RemoteRepositoryId, RepositoryIdentity, RepositoryLocator};
-pub use providers::github_blob::DescriptionImage;
+use providers::github_blob;
 use shared_errors::Error;
 
-use crate::{provider_adapter::Adapter, provider_service::ProviderService};
+use crate::{
+    issue_intake::IssueIntake, provider_adapter::Adapter, provider_service::ProviderService,
+};
 
 const UNSUPPORTED_CONNECTION: &str = "Description images load only through a GitHub connection";
+const NOT_A_BARE_NAME: [char; 3] = ['/', '\\', ':'];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct DescriptionImageScope {
-    connection: String,
-    remote_id: String,
-    full_path: String,
-    head_branch: Option<String>,
+pub enum DescriptionImage {
+    Provider(github_blob::DescriptionImage),
+    TrackerAttachment(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum DescriptionImageScope {
+    Repository {
+        connection: String,
+        remote_id: String,
+        full_path: String,
+        head_branch: Option<String>,
+    },
+    Issue {
+        connection: String,
+        issue_id: String,
+    },
 }
 
 impl DescriptionImageScope {
-    pub fn new(
-        connection: &str,
-        remote_id: &str,
-        full_path: &str,
-        head_branch: Option<&str>,
-    ) -> Self {
-        Self {
-            connection: connection.to_owned(),
-            remote_id: remote_id.to_owned(),
-            full_path: full_path.to_owned(),
-            head_branch: head_branch.map(str::to_owned),
-        }
-    }
-
     pub fn classify(&self, uri: &str) -> Option<DescriptionImage> {
-        DescriptionImage::parse(uri, self.head_branch.as_deref())
+        match self {
+            Self::Repository { head_branch, .. } => {
+                github_blob::DescriptionImage::parse(uri, head_branch.as_deref())
+                    .map(DescriptionImage::Provider)
+            }
+            Self::Issue { .. } => (!uri.is_empty() && !uri.contains(NOT_A_BARE_NAME))
+                .then(|| DescriptionImage::TrackerAttachment(uri.to_owned())),
+        }
     }
 
     pub async fn load(
         &self,
         providers: &ProviderService,
+        issues: &IssueIntake,
         image: &DescriptionImage,
     ) -> Result<Vec<u8>, Error> {
-        let connection = providers.connection(&self.connection).await?;
-        let Adapter::GitHub(github) = &connection.adapter else {
-            return Err(Error::Validation { reason: UNSUPPORTED_CONNECTION.to_owned() });
-        };
-        let repository = RepositoryIdentity::new(
-            github.scope().clone(),
-            RemoteRepositoryId::new(&self.remote_id)?,
-            RepositoryLocator::parse(&self.full_path)?,
-        );
-        github.description_image(&repository, image).await
+        match (self, image) {
+            (
+                Self::Repository { connection, remote_id, full_path, .. },
+                DescriptionImage::Provider(image),
+            ) => {
+                let connection = providers.connection(connection).await?;
+                let Adapter::GitHub(github) = &connection.adapter else {
+                    return Err(unsupported());
+                };
+                let repository = RepositoryIdentity::new(
+                    github.scope().clone(),
+                    RemoteRepositoryId::new(remote_id)?,
+                    RepositoryLocator::parse(full_path)?,
+                );
+                github.description_image(&repository, image).await
+            }
+            (Self::Issue { connection, issue_id }, DescriptionImage::TrackerAttachment(name)) => {
+                issues.attachment_image(connection, issue_id, name).await
+            }
+            _ => Err(unsupported()),
+        }
     }
+}
+
+fn unsupported() -> Error {
+    Error::Validation { reason: UNSUPPORTED_CONNECTION.to_owned() }
 }

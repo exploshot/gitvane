@@ -989,14 +989,22 @@ impl RepositoryView {
             .issues
             .provider_repository()
             .filter(|repository| repository.connection_id == issue.connection_id)
-            .map_or_else(crate::description_images::DescriptionImages::default, |repository| {
-                crate::description_images::DescriptionImages::new(
-                    &repository.connection_id,
-                    &repository.remote_id,
-                    &repository.full_path,
-                    None,
-                )
-            });
+            .map_or_else(
+                || {
+                    crate::description_images::DescriptionImages::issue(
+                        &issue.connection_id,
+                        &issue.issue_id,
+                    )
+                },
+                |repository| {
+                    crate::description_images::DescriptionImages::new(
+                        &repository.connection_id,
+                        &repository.remote_id,
+                        &repository.full_path,
+                        None,
+                    )
+                },
+            );
         let attachments = issue
             .details
             .as_ref()

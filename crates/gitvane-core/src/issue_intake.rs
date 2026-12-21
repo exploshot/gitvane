@@ -203,6 +203,15 @@ impl IssueIntake {
         self.service.jira_attachment(connection, id, limit).await
     }
 
+    pub async fn attachment_image(
+        &self,
+        connection_id: &str,
+        issue_id: &str,
+        name: &str,
+    ) -> Result<Vec<u8>> {
+        self.service.attachment_image(connection_id, issue_id, name).await
+    }
+
     pub async fn list(
         &self,
         repo_path: &str,

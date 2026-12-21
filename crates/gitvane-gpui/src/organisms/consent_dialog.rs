@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClipboardItem, Div, SharedString, div, px};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
@@ -13,7 +14,6 @@ use crate::element_ids::{
     CONSENT_RESOURCE_DIGEST_ID, consent_detail_selector,
 };
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
 
 fn detail_row(label: &str, value: Div) -> Div {
     let selector = consent_detail_selector(label);
@@ -32,12 +32,11 @@ fn detail_row(label: &str, value: Div) -> Div {
 }
 
 fn detail(label: &str, value: String) -> Div {
-    detail_row(label, div().flex_1().min_w_0().type_primary().child(SharedString::from(value)))
+    detail_row(label, layout::flexible().type_primary().child(SharedString::from(value)))
 }
 
 fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(detail(copy::CONSENT_HOST, request.host().to_owned()))
         .children(request.user().map(|user| detail(copy::CONSENT_USER, user.to_owned())))
         .child(detail(copy::CONSENT_PORT, request.port().to_string()))
@@ -83,12 +82,7 @@ fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
     let digest = sha256.to_owned();
     detail_row(
         copy::CONSENT_DIGEST,
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .type_primary()
-            .child(SharedString::from(sha256.to_owned())),
+        layout::flexible().truncate().type_primary().child(SharedString::from(sha256.to_owned())),
     )
     .child(
         text_action(

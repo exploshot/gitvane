@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 use gpui_base::v_flex;
@@ -28,7 +29,7 @@ fn issue_line(issue: Option<&'static str>) -> Option<Div> {
 }
 
 fn source_tabs(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {
-    div().flex().items_center().gap_1().children(PlanSourceKind::ALL.into_iter().map(|kind| {
+    layout::inline(layout::COMPACT).children(PlanSourceKind::ALL.into_iter().map(|kind| {
         pressable(
             compact_tab(div().child(kind.label()), layer.kind == kind),
             stack_plan_layer_id(layer.id, kind.label()),
@@ -42,17 +43,14 @@ fn branch_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -
         true => copy::STACK_PLAN_PICK_BRANCH,
         false => layer.picked_branch.as_str(),
     };
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(pressable(
             compact_tab(div().child(SharedString::from(label.to_owned())), layer.picker_open),
             stack_plan_layer_id(layer.id, STACK_PLAN_PART_PICKER),
             press(action_click(on_action, Action::TogglePicker(index))),
         ))
         .children(layer.picker_open.then(|| {
-            div()
-                .flex()
-                .flex_col()
+            gpui_base::v_flex()
                 .max_h(px(theme::STACK_PLAN_PICKER_MAX_HEIGHT_PX))
                 .scroll_y_fit(SharedString::from(stack_plan_layer_id(
                     layer.id,
@@ -71,10 +69,8 @@ fn branch_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -
 }
 
 fn commit_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {
-    v_flex().gap_1().child(meta_text(copy::STACK_PLAN_PICK_COMMITS)).child(
-        div()
-            .flex()
-            .flex_col()
+    layout::column(layout::COMPACT).child(meta_text(copy::STACK_PLAN_PICK_COMMITS)).child(
+        gpui_base::v_flex()
             .max_h(px(theme::STACK_PLAN_PICKER_MAX_HEIGHT_PX))
             .scroll_y_fit(SharedString::from(stack_plan_layer_id(
                 layer.id,
@@ -100,10 +96,7 @@ fn layer_header(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) ->
         false => (copy::STACK_PLAN_READY, BadgeTone::Success),
         true => (copy::STACK_PLAN_NEEDS_ATTENTION, BadgeTone::Warning),
     };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(caps_title(&copy::stack_plan_layer_label(layer.number)))
         .child(badge(status, tone))
         .child(div().flex_1())
@@ -174,10 +167,7 @@ fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
 }
 
 fn plan_header(view: &StackPlanView, on_action: &PlanHandler) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(secondary_button(
             STACK_PLAN_BACK_ID,
             copy::STACK_PLAN_BACK,

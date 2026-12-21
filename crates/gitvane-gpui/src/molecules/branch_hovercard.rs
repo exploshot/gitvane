@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{SharedString, div, px, rgb};
 
@@ -41,7 +42,7 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
                 .text_color(rgb(palette.text_muted))
                 .child(card.tip_short.clone()),
         )
-        .child(div().flex_1().min_w_0().truncate().child(card.tip_summary.clone()));
+        .child(layout::flexible().truncate().child(card.tip_summary.clone()));
     hovercard_frame(
         BRANCH_CARD_ID,
         header,

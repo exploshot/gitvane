@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -67,13 +68,15 @@ fn link(
 type Pill = (&'static str, &'static str, bool, SavedAction);
 
 fn pills(options: [Pill; 2], on_action: &SavedHandler) -> Div {
-    div().flex().gap_2().children(options.into_iter().map(|(id, label, selected, action)| {
-        tagged(mode_pill(id, label, selected, action_click(on_action, action)), id)
-    }))
+    layout::row(layout::NORMAL).children(options.into_iter().map(
+        |(id, label, selected, action)| {
+            tagged(mode_pill(id, label, selected, action_click(on_action, action)), id)
+        },
+    ))
 }
 
 fn button_row(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
-    div().flex().gap_2().children(buttons)
+    layout::row(layout::NORMAL).children(buttons)
 }
 
 fn field(
@@ -122,10 +125,7 @@ fn clause_row(index: usize, clause: &Clause, editor: &ViewEditor, on_action: &Sa
         clause.field.label(),
         action_click(on_action, SavedAction::OpenMenu(index)),
     );
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(dropdown_host(
             saved_clause_id(index, SAVED_CLAUSE_FIELD_PART),
             trigger,
@@ -178,8 +178,7 @@ fn builder(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
             on_action,
         )
     });
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .children(combine)
         .children(
             editor
@@ -203,15 +202,11 @@ fn invalid_clause_row(index: usize, clause: &InvalidClause, on_action: &SavedHan
         InvalidLabel::Unnamed => copy::SAVED_INVALID_CLAUSE,
     };
     let value_id = saved_invalid_clause_id(index, INVALID_CLAUSE_VALUE_PART);
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(
-            div()
-                .flex()
-                .items_center()
+            layout::inline(layout::NORMAL)
                 .justify_between()
-                .gap_2()
-                .child(div().flex_1().min_w_0().truncate().child(muted_text(label.to_owned())))
+                .child(layout::flexible().truncate().child(muted_text(label.to_owned())))
                 .child(link(
                     saved_invalid_clause_id(index, INVALID_CLAUSE_REPAIR_PART),
                     copy::SAVED_REPAIR_INVALID,
@@ -331,10 +326,7 @@ pub fn filter_popover(
             .min_h(px(FILTER_POPOVER_MIN_HEIGHT_PX))
             .child(builder(draft, on_action))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                layout::inline(layout::NORMAL)
                     .child(tagged(
                         toggle(
                             PR_FILTER_DRAFTS_ID,

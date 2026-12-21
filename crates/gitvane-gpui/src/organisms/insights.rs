@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
@@ -27,7 +28,6 @@ use crate::molecules::{
 };
 use crate::organisms::dependency_row;
 use crate::theme;
-use gpui_base::v_flex;
 
 pub struct InsightsDashboard<'a> {
     pub preset: Option<InsightsPreset>,
@@ -336,8 +336,7 @@ fn dependencies_panel(frame: &Frame, rows: &[DependencyRowView]) -> Div {
         PanelState::Empty(copy::INSIGHTS_DEPENDENCIES_EMPTY)
     } else {
         PanelState::Ready(
-            v_flex()
-                .gap_1()
+            layout::column(layout::COMPACT)
                 .children(rows.iter().take(theme::INSIGHTS_DEPENDENCY_ROWS).map(dependency_row))
                 .children((rows.len() > theme::INSIGHTS_DEPENDENCY_ROWS).then(|| {
                     meta_text(copy::insights_more_rows(

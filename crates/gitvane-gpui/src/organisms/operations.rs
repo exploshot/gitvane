@@ -1,4 +1,5 @@
 use super::discard_confirmation;
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, ScrollHandle, SharedString, div, px};
 use shared_types::RebaseAction;
@@ -82,10 +83,7 @@ pub fn integration_dialog(
             let slug = integration_slug(option.operation);
             let chosen = dialog.chosen() == Some(option.operation);
             let reason = dialog.disabled_reason(option.operation);
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
+            layout::inline(layout::LOOSE)
                 .child(text_action(
                     integration_choice_id(slug),
                     if chosen {
@@ -105,9 +103,7 @@ pub fn integration_dialog(
         }))
         .child(moved_commits(dialog, on_action))
         .child(
-            div()
-                .flex()
-                .gap_3()
+            layout::row(layout::LOOSE)
                 .child(button(
                     ButtonKind::Secondary,
                     INTEGRATION_CONFIRM_ID,
@@ -126,12 +122,9 @@ pub fn integration_dialog(
 }
 fn moved_commits(dialog: &IntegrationDialog, on_action: &ActionHandler<OperationAction>) -> Div {
     let remaining = dialog.remaining_commits();
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(
-            div()
-                .flex()
-                .flex_col()
+            gpui_base::v_flex()
                 .max_h(px(theme::INTEGRATION_COMMITS_MAX_HEIGHT_PX))
                 .scroll_y_fit(INTEGRATION_COMMITS_ID)
                 .children(
@@ -252,10 +245,7 @@ fn hunk_rows(
     (0..editor.hunks()).filter_map(move |index| {
         let state = editor.hunk_state(index)?;
         Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
+            layout::inline(layout::LOOSE)
                 .when_some(file_row_fill(index == cursor), |row, fill| row.bg(fill.rgba()))
                 .child(muted_text(SharedString::from(copy::conflict_hunk_label(
                     index,
@@ -355,7 +345,7 @@ pub fn integration_undo(offer: &UndoOffer, on_action: &ActionHandler<OperationAc
         ));
     }
     panel_frame(UNDO_PANEL_SELECTOR).child(
-        div().flex().items_center().gap_3().child(muted_text(copy::INTEGRATION_APPLIED)).child(
+        layout::inline(layout::LOOSE).child(muted_text(copy::INTEGRATION_APPLIED)).child(
             text_action(
                 UNDO_INTEGRATION_ID,
                 copy::OPS_UNDO,
@@ -371,16 +361,13 @@ pub fn conflicts_panel(
     result_field: Option<TextInput>,
     hunk_scroll: &ScrollHandle,
 ) -> Div {
-    let header =
-        div().flex().items_center().gap_3().child(section_title(copy::CONFLICTS_TITLE)).child(
-            muted_text(SharedString::from(copy::conflict_progress(
-                model.resolved(),
-                model.files().len(),
-            ))),
-        );
-    let footer = div()
-        .flex()
-        .gap_3()
+    let header = layout::inline(layout::LOOSE).child(section_title(copy::CONFLICTS_TITLE)).child(
+        muted_text(SharedString::from(copy::conflict_progress(
+            model.resolved(),
+            model.files().len(),
+        ))),
+    );
+    let footer = layout::row(layout::LOOSE)
         .child(button(
             ButtonKind::Secondary,
             CONFLICTS_SUBMIT_ID,
@@ -464,7 +451,7 @@ pub fn conflicts_panel(
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
         .child(case_notice(selected))
-        .child(div().flex().gap_2().child(files).child(panes))
+        .child(layout::row(layout::NORMAL).child(files).child(panes))
         .child(hunk_navigation(selected, on_action))
         .children(selected.editor.as_ref().map(|editor| {
             scrollbar_frame(
@@ -480,9 +467,7 @@ pub fn conflicts_panel(
             .flex_none()
         }))
         .child(
-            div()
-                .flex()
-                .gap_3()
+            layout::row(layout::LOOSE)
                 .child(secondary_button(
                     CONFLICT_OURS_ID,
                     copy::CONFLICT_TAKE_OURS,
@@ -551,10 +536,7 @@ fn replacement_bar(on_action: &ActionHandler<OperationAction>) -> Div {
         ))
 }
 fn step_pager(draft: &RebaseDraft, on_action: &ActionHandler<OperationAction>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
+    layout::inline(layout::LOOSE)
         .child(text_action(
             REBASE_PREVIOUS_ID,
             copy::REBASE_PREVIOUS_STEPS,
@@ -581,10 +563,7 @@ pub fn rebase_panel(
 ) -> Div {
     panel_frame(REBASE_PANEL_SELECTOR)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(section_title(copy::REBASE_TITLE))
                 .children((!replacing).then(|| muted_text(SharedString::from(draft.summary())))),
         )
@@ -660,9 +639,7 @@ pub fn rebase_panel(
         }))
         .child(rebase_preview(draft))
         .child(
-            div()
-                .flex()
-                .gap_3()
+            layout::row(layout::LOOSE)
                 .child(
                     button(
                         ButtonKind::Primary,

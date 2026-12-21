@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -63,18 +64,12 @@ pub fn jobs_trigger(
         return None;
     }
     let content = match jobs.current() {
-        Some(job) => div()
-            .flex()
-            .items_center()
-            .gap_1()
+        Some(job) => layout::inline(layout::COMPACT)
             .child(icon(stage_icon(job.stage), theme::palette().text_muted))
             .child(div().truncate().child(job.label.clone()))
             .child(job_bar(job))
             .children((jobs.others() > 0).then(|| div().child(copy::more_jobs(jobs.others())))),
-        None => div()
-            .flex()
-            .items_center()
-            .gap_1()
+        None => layout::inline(layout::COMPACT)
             .child(icon(IconName::Check, theme::palette().success))
             .child(copy::JOBS_DONE_MARK),
     };
@@ -109,7 +104,7 @@ fn job_row(
         .gap_2()
         .py_1()
         .child(mark)
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(layout::flexible().truncate().child(label))
         .children(bar)
         .children(
             status.map(|status| div().text_color(rgb(theme::palette().text_muted)).child(status)),

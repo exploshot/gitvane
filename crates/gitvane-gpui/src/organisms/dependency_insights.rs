@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
@@ -67,7 +68,7 @@ fn toolbar(search: Div, sidebar_open: bool, on_action: &ActionHandler<Dependency
             IconButtonKind::Toggle { pressed: sidebar_open },
             press(action_click(on_action, DependencyAction::ToggleSidebar)),
         ))
-        .child(div().flex_1().min_w_0().child(search))
+        .child(layout::flexible().child(search))
 }
 
 fn empty(line: &'static str, detail: &'static str) -> Div {
@@ -152,10 +153,7 @@ fn footer(view: &DependencyInventoryView) -> Div {
         _ => 0,
     };
     let palette = theme::palette();
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
+    layout::inline(layout::LOOSE)
         .py_1p5()
         .px(px(theme::SPACE_12_PX))
         .border_t_1()
@@ -215,7 +213,7 @@ pub fn dependency_inventory_panel(
                     .border_r_1()
                     .child(sidebar)
                 }))
-                .child(div().flex().flex_col().flex_1().min_w_0().child(table))
+                .child(gpui_base::v_flex().flex_1().min_w_0().child(table))
                 .child(
                     column(div().w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX)).border_l_1())
                         .child(detail),

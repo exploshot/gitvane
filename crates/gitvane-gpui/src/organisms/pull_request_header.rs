@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -13,7 +14,7 @@ use crate::molecules::{
     dropdown_host, overflow_menu, segmented_control, switcher_panel,
 };
 use crate::theme;
-use gpui_base::{h_flex, v_flex};
+use gpui_base::h_flex;
 
 pub struct MenuActions<A> {
     pub open: A,
@@ -83,8 +84,7 @@ fn dismiss<A: Clone + 'static>(
 
 fn dropdown<A: Clone + 'static>(spec: HeaderDropdown<A>, on_action: &ActionHandler<A>) -> Div {
     let HeaderDropdown { id, label, badge, align, width_px, panel, actions } = spec;
-    let trigger = h_flex()
-        .gap_1()
+    let trigger = layout::inline(layout::COMPACT)
         .child(button(
             ButtonKind::Secondary,
             id,
@@ -170,24 +170,20 @@ pub fn pull_request_header<A: Clone + 'static>(
         filters,
         sort,
     } = header;
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(
-            h_flex()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(
-                    h_flex()
-                        .gap_2()
+                    layout::inline(layout::NORMAL)
                         .child(section_title(title))
                         .children(count.map(|count| count_badge(count.to_string()))),
                 )
-                .child(div().flex_1().min_w_0().child(search))
+                .child(layout::flexible().child(search))
                 .child(sync)
                 .children(overflow(more, on_action)),
         )
         .child(
-            h_flex()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(scope(scope_spec, on_action))
                 .children(states.map(segmented_control))
                 .child(dropdown(filters, on_action))

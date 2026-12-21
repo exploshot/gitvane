@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gitvane_core::remote_workers::{RemoteWorkerProfile, RemoteWorkerStream};
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
@@ -14,7 +15,7 @@ use crate::element_ids::{
 use crate::model::{WorkerRun, outcome_label};
 use crate::molecules::{LogLine, SelectState, empty_state, log_box, muted_row, select_row};
 use crate::theme;
-use gpui_base::v_flex;
+
 use gpui_component::scroll::Scrollable;
 
 const INPUT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -60,8 +61,7 @@ fn log_view(run: &WorkerRun) -> Scrollable<Stateful<Div>> {
 }
 
 fn run_view(run: &WorkerRun, blocked: bool) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .children(
             run.outcome
                 .filter(|_| run.succeeded())
@@ -82,8 +82,7 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
     let editable = !panel.pending && !panel.blocked;
     let empty = !panel.loading && !panel.load_failed && panel.profiles.is_empty();
     let form = (!panel.profiles.is_empty()).then(|| {
-        v_flex()
-            .gap_2()
+        layout::column(layout::NORMAL)
             .children(selected_label.map(|label| {
                 select_row(
                     WORKER_PROFILE_SELECTOR,

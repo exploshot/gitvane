@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, Div, ElementId, ObjectFit, SharedString, Window, div, img, px, relative, rgb};
 
@@ -108,8 +109,7 @@ impl ImageCompare {
             cx,
         );
         let percent = slider_value(&state, cx);
-        v_flex()
-            .gap_1()
+        layout::column(layout::COMPACT)
             .flex_1()
             .min_h_0()
             .child(clipped_box().child(picture(before)).children(reveal(after, percent)))
@@ -119,9 +119,7 @@ impl ImageCompare {
                 cx,
             )))
             .child(
-                div()
-                    .flex()
-                    .gap_3()
+                layout::row(layout::LOOSE)
                     .children(info_line(self.before.as_ref()))
                     .children(info_line(self.after.as_ref())),
             )
@@ -133,16 +131,13 @@ impl RenderOnce for ImageCompare {
         let swipeable = self.layout == DiffLayout::Unified;
         let body = match both_ready(self.before.as_ref(), self.after.as_ref()) {
             Some((before, after)) if swipeable => self.swipe(before, after, window, cx),
-            _ => div()
-                .flex()
-                .gap_3()
+            _ => layout::row(layout::LOOSE)
                 .flex_1()
                 .min_h_0()
                 .child(side(copy::IMAGE_BEFORE, self.before.as_ref()))
                 .child(side(copy::IMAGE_AFTER, self.after.as_ref())),
         };
-        v_flex()
-            .gap_1()
+        layout::column(layout::COMPACT)
             .w_full()
             .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::ROW_H_DENSE_PX))
             .overflow_hidden()

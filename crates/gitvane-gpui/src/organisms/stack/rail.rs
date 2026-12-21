@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use gpui_component::scroll::Scrollable;
@@ -19,10 +20,7 @@ use crate::molecules::{RailRowView, flow_rail_row, flow_rail_row_with_footer};
 use crate::theme;
 
 fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
+    layout::inline(px(theme::SPACE_6_PX))
         .child(
             stack_button(
                 STACK_PLAN_ENTRY_ID,
@@ -61,9 +59,7 @@ fn rail_list(
     cards: &StackCards,
     on_action: &StackHandler,
 ) -> Scrollable<Div> {
-    div()
-        .flex()
-        .flex_col()
+    gpui_base::v_flex()
         .flex_1()
         .min_h_0()
         .scroll_y(STACK_RAIL_COLUMN_ID)
@@ -85,10 +81,7 @@ fn stack_row(
 ) -> Stateful<Div> {
     let shown = card.pull_requests.iter().take(theme::STACK_RAIL_BADGE_LIMIT);
     let rest = card.pull_requests.len().saturating_sub(theme::STACK_RAIL_BADGE_LIMIT);
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let footer = layout::inline(layout::NORMAL)
         .children(card.sync.as_ref().map(status_word))
         .children(shown.map(|row| pull_request_trigger(row, cards)))
         .children((rest > 0).then(|| meta_text(copy::stack_more_pull_requests(rest))))
@@ -126,10 +119,7 @@ pub fn stack_rail(
         .border_color(rgb(theme::palette().border))
         .pr_2()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(caps_title(copy::STACK_RAIL_TITLE))
                 .child(div().flex_1())
                 .child(count_badge(sections.stacks.len().to_string()))

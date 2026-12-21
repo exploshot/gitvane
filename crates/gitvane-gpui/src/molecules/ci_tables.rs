@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, relative, rgb};
 
@@ -18,16 +19,13 @@ fn duration_cell(text: impl Into<SharedString>) -> Div {
 }
 
 fn name_cell(text: impl Into<SharedString>) -> Div {
-    div().flex_1().min_w_0().truncate().type_primary().child(text.into())
+    layout::flexible().truncate().type_primary().child(text.into())
 }
 
 fn run_row(run: &CiRunPoint) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(status_dot(run.tone.color()).flex_none())
-        .child(div().flex_1().min_w_0().child(meta_text(run.completed.clone())))
+        .child(layout::flexible().child(meta_text(run.completed.clone())))
         .child(duration_cell(run.duration.clone()))
 }
 
@@ -98,9 +96,7 @@ fn slow_row(row: &CiSlowRow) -> Div {
 
 fn axis_row(ticks: &[String]) -> Div {
     let palette = theme::palette();
-    div()
-        .flex()
-        .gap_2()
+    layout::row(layout::NORMAL)
         .child(div().w(px(theme::CI_NAME_WIDTH_PX)).flex_none())
         .child(
             div()
@@ -116,13 +112,14 @@ pub fn ci_slow_rows(card: &CiCard) -> Div {
     if card.slow.is_empty() {
         v_flex().child(muted_text(copy::CI_NO_DURATIONS))
     } else {
-        v_flex().gap_1().children(card.slow.iter().map(slow_row)).child(axis_row(&card.axis))
+        layout::column(layout::COMPACT)
+            .children(card.slow.iter().map(slow_row))
+            .child(axis_row(&card.axis))
     }
 }
 
 pub fn ci_slow_table(card: &CiCard) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .pt_2()
         .border_t_1()
         .border_color(rgb(theme::palette().panel_border))

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 use shared_types::PolicyKind;
@@ -15,10 +16,7 @@ fn card_actions(card: &PolicyCardView, on_action: &ActionHandler<DependencyActio
     if card.kind == PolicyKind::Waiver {
         return div().child(meta_text(copy::DEPENDENCY_POLICY_WAIVER_BOUND));
     }
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(button(
             ButtonKind::Secondary,
             dependency_policy_extend_id(card.index),

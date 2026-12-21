@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 
@@ -11,11 +12,9 @@ use crate::element_ids::{
 };
 use crate::model::{LayerAction, LayerField, LayerForm};
 use crate::molecules::{cycle_row, labeled_input, settings_group, settings_groups};
-use gpui_base::v_flex;
 
 fn field_row(form: &LayerForm, field: LayerField, on_action: &ActionHandler<LayerAction>) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(labeled_input(
             field.label(),
             text_input(

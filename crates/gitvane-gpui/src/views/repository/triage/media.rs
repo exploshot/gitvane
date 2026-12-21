@@ -4,6 +4,7 @@ use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::MessageCentre;
 use crate::molecules::FocusTrap;
+use crate::molecules::content_layout as layout;
 use crate::runtime::{RepositoryRuntime, jira_media::previewable};
 use crate::views::open_external;
 use crate::{copy, theme};
@@ -36,9 +37,9 @@ impl RepositoryView {
             .find(|c| c.connection_id == issue.connection_id)
             .or_else(|| self.issues.tracker_connection(&issue.connection_id));
         let mut automatic = AUTO_IMAGES;
-        let mut files = v_flex().gap_2();
+        let mut files = layout::column(layout::NORMAL);
         for (i, file) in attachments.iter().enumerate() {
-            let mut card = v_flex().gap_1().w_full();
+            let mut card = layout::column(layout::COMPACT).w_full();
             let label = copy::attachment_label(&file.filename, file.size);
             if let Some(connection) = connection {
                 if previewable(&file.filename, file.size) {
@@ -211,7 +212,7 @@ impl Player {
     }
 
     fn controls(&self, cx: &mut Context<Self>) -> Div {
-        let mut panel = h_flex().flex_wrap().gap_2().items_center().flex_none();
+        let mut panel = layout::wrap(layout::NORMAL).items_center().items_center().flex_none();
         if self.task.is_none() && (self.failed || self.image.is_none()) {
             let label = if self.failed { copy::RETRY } else { copy::MEDIA_SHOW };
             panel = panel.child(secondary_button(

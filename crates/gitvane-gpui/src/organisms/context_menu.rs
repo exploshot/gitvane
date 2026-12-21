@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -175,9 +176,7 @@ fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
         .p_2()
         .child(field)
         .child(
-            div()
-                .flex()
-                .gap_3()
+            layout::row(layout::LOOSE)
                 .child(secondary_button(
                     CONTEXT_PROMPT_SUBMIT_ID,
                     copy::PROMPT_SUBMIT,

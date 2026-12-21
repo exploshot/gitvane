@@ -1,7 +1,8 @@
+use crate::molecules::content_layout as layout;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{div, px, rgb};
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 
 use crate::atoms::{AvatarSource, ClickHandler};
 use crate::copy;
@@ -27,8 +28,7 @@ pub fn blame_hovercard(
         issue_key(&commit.summary, issue_binding)
             .map(|key| issue_pill(key, on_copy, on_issue, on_issue_hover)),
     );
-    let sha_line = h_flex()
-        .gap(px(theme::SPACE_4_PX))
+    let sha_line = layout::inline(px(theme::SPACE_4_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .child(commit.short.clone())
         .child(copy_target(BLAME_CARD_COPY_SELECTOR.to_owned(), &commit.sha, on_copy));

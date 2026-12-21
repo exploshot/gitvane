@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, WeakEntity,
     Window, canvas, point, px,
 };
-use gpui_base::v_flex;
+
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use workspace_runtime::pull_request_snapshot::SnapshotPriority;
@@ -3345,8 +3346,7 @@ impl Render for ReviewView {
             let busy = composer.saving();
             let new_side = composer.target().side == DiffSide::New;
             Rc::new(move || {
-                v_flex()
-                    .gap_1()
+                layout::column(layout::COMPACT)
                     .px(px(theme::SPACE_16_PX))
                     .child(muted_text(title.clone()))
                     .child(draft_editor(

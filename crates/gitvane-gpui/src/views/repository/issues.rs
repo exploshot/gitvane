@@ -822,11 +822,13 @@ impl RepositoryView {
             detail: detail_view.as_ref().map(|(index, view, issue)| IssueDetail {
                 index: *index,
                 view,
+                issue,
                 transitions: self.issues.transitions(),
                 chosen_transition: self.issues.transition_choice(),
                 menu_open: self.issues.detail_menu_open(),
                 expanded: self.issues.detail_expanded(),
-                rich: self.triage_detail(self.issues.detail_issue(issue), cx),
+                rich: (self.issues.detail_expanded() || view.jira)
+                    .then(|| self.triage_detail(self.issues.detail_issue(issue), cx)),
                 jira,
             }),
         };

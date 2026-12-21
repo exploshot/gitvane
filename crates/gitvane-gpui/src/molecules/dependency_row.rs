@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -344,10 +345,7 @@ pub fn dependency_group_row(
 }
 
 pub fn advisory_chips(introduced: Vec<String>, fixed: Vec<String>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
+    layout::inline(layout::COMPACT)
         .children(
             introduced
                 .into_iter()

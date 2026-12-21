@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
@@ -19,14 +20,13 @@ pub(super) fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static
     let palette = theme::palette();
     let fallback =
         empty.filter(|_| body.is_empty()).map(|text| muted_text(text).into_any_element());
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .mt(px(theme::SPACE_16_PX))
         .pt(px(theme::SPACE_12_PX))
         .border_t_1()
         .border_color(rgb(palette.panel_border))
         .child(caps_title(title).text_color(rgb(palette.text_faint)))
-        .child(v_flex().gap_1().children(body).children(fallback))
+        .child(layout::column(layout::COMPACT).children(body).children(fallback))
 }
 
 pub(super) fn listed_section(title: &str, body: Vec<AnyElement>) -> Option<Div> {
@@ -47,8 +47,7 @@ pub(super) fn comparison_section(blocks: &[(&'static str, Vec<String>)]) -> Opti
         blocks
             .iter()
             .map(|(label, entries)| {
-                v_flex()
-                    .gap_1()
+                layout::column(layout::COMPACT)
                     .child(meta_text(*label))
                     .children(entries.iter().map(|entry| div().pl_2().child(line(entry))))
                     .into_any_element()
@@ -59,10 +58,7 @@ pub(super) fn comparison_section(blocks: &[(&'static str, Vec<String>)]) -> Opti
 
 fn version_row(row: &VersionRowView) -> AnyElement {
     let palette = theme::palette();
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .child(
             div()
@@ -105,8 +101,7 @@ fn timeline_entry(entry: &TimelineEntryView) -> AnyElement {
 
 fn advisory_card(card: &AdvisoryCardView) -> AnyElement {
     let palette = theme::palette();
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .px_2()
         .py_1()
         .rounded(px(theme::RADIUS_MD_PX))
@@ -114,10 +109,7 @@ fn advisory_card(card: &AdvisoryCardView) -> AnyElement {
         .border_color(rgb(palette.border))
         .bg(rgb(palette.surface_sunken))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .children(severity_badge(card.band, None))
                 .child(mono_text(SharedString::from(card.id.clone()), palette.text)),
         )

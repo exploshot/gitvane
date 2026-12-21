@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
@@ -22,10 +23,7 @@ pub fn dependency_facet_row(
     } else {
         (IconName::Square, palette.text_muted)
     };
-    let body = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let body = layout::inline(layout::NORMAL)
         .type_primary()
         .child(icon_sized(glyph, IconSize::Tiny, colour))
         .child(

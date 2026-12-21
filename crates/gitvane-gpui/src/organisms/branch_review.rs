@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div};
+use gpui::{Div, Stateful};
 use workspace_runtime::branch_review::{BranchReviewSnapshot, BranchReviewThread};
 
 use crate::atoms::{
@@ -18,7 +19,6 @@ use crate::model::{
 };
 use crate::molecules::{labeled_input, muted_row, panel_frame};
 use crate::organisms::review_thread;
-use gpui_base::v_flex;
 
 pub type BranchReviewHandler = ActionHandler<BranchReviewAction>;
 
@@ -73,8 +73,7 @@ fn snapshot_sections(
     selected: Option<&str>,
     on_action: &BranchReviewHandler,
 ) -> Div {
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(muted_row(copy::branch_review_head_line(&snapshot.branch, &snapshot.head)))
         .child(section_title(copy::BRANCH_REVIEW_VERDICTS))
         .children(snapshot.verdicts.is_empty().then(|| muted_row(copy::BRANCH_REVIEW_NO_VERDICTS)))
@@ -107,9 +106,7 @@ pub fn branch_review_panel(
     panel_frame(BRANCH_REVIEW_PANEL_SELECTOR)
         .id(BRANCH_REVIEW_PANEL_SELECTOR)
         .child(
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .justify_between()
                 .child(section_title(copy::BRANCH_REVIEW_TITLE))
                 .child(text_action(
@@ -136,8 +133,7 @@ pub fn branch_review_panel(
                 .map(|snapshot| snapshot_sections(snapshot, model.selected(), on_action)),
         )
         .children(model.snapshot().map(|_| {
-            v_flex()
-                .gap_2()
+            layout::column(layout::NORMAL)
                 .child(field(
                     model,
                     BranchReviewField::Path,
@@ -160,9 +156,7 @@ pub fn branch_review_panel(
                     on_action,
                 ))
                 .child(
-                    div()
-                        .flex()
-                        .gap_2()
+                    layout::row(layout::NORMAL)
                         .child(secondary_button(
                             BRANCH_REVIEW_OPEN_THREAD_ID,
                             copy::BRANCH_REVIEW_OPEN_THREAD,
@@ -174,7 +168,7 @@ pub fn branch_review_panel(
                             action_click(on_action, BranchReviewAction::Reply),
                         )),
                 )
-                .child(div().flex().gap_2().children(ReviewVerdict::ALL.into_iter().map(
+                .child(layout::row(layout::NORMAL).children(ReviewVerdict::ALL.into_iter().map(
                     |verdict| {
                         secondary_button(
                             branch_review_verdict_id(verdict.slug()),

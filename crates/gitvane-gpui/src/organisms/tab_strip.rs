@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -222,10 +223,7 @@ fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<An
 fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction>) -> Div {
     let palette = theme::palette();
     let primary = pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        layout::inline(layout::NORMAL)
             .px_3()
             .h(px(theme::CONTROL_H_LG_PX))
             .bg(rgb(palette.surface_raised))
@@ -237,9 +235,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
     )
     .debug_selector(|| SOURCE_OPEN_ID.to_owned());
     let chevron = pressable(
-        div()
-            .flex()
-            .items_center()
+        gpui_base::h_flex()
             .justify_center()
             .w(px(theme::SPLIT_CHEVRON_WIDTH_PX))
             .h(px(theme::CONTROL_H_LG_PX))
@@ -266,10 +262,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
     let shortcut = hint.clone();
     named(
         pressable(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .px_3()
                 .flex_shrink_1()
                 .min_w_0()
@@ -280,7 +273,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
                 .type_primary()
                 .text_color(rgb(palette.text_secondary))
                 .child(icon(IconName::Search, palette.text_secondary))
-                .child(div().flex_1().min_w_0().truncate().child(copy::SEARCH_TRIGGER))
+                .child(layout::flexible().truncate().child(copy::SEARCH_TRIGGER))
                 .children(hint.map(|hint| {
                     div().flex_none().font_family(theme::MONO_FONT_FAMILY).child(hint)
                 })),
@@ -329,10 +322,7 @@ pub fn tab_strip(
                 },
             )
         }));
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_10_PX))
+    layout::inline(px(theme::SPACE_10_PX))
         .flex_none()
         .w_full()
         .min_w_0()

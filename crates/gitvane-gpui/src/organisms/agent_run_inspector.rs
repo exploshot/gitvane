@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, div, px, rgb};
 use shared_types::AgentRun;
@@ -27,7 +28,7 @@ use crate::molecules::{
 };
 use crate::organisms::{discard_confirmation, scrim_modal};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::{h_flex, v_flex};
+use gpui_base::h_flex;
 
 type Handler = ActionHandler<AgentRunAction>;
 
@@ -67,11 +68,7 @@ fn toolbar(run: &AgentRun, on_action: &Handler) -> Div {
         .border_b_1()
         .border_color(rgb(palette.border))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(section_title(SharedString::from(run_title(run)))),
+            layout::flexible().truncate().child(section_title(SharedString::from(run_title(run)))),
         )
         .child(badge(run_state_label(run.state), run_state_tone(run.state)))
         .children(run_controls(run.state, run.kind).into_iter().map(|control| {
@@ -85,7 +82,7 @@ fn toolbar(run: &AgentRun, on_action: &Handler) -> Div {
 }
 
 fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
-    v_flex().gap_2().child(section_title(copy::AGENT_RUNS_FACTS_TITLE)).children(
+    layout::column(layout::NORMAL).child(section_title(copy::AGENT_RUNS_FACTS_TITLE)).children(
         model.facts(now_seconds).into_iter().map(|(label, value)| match label {
             copy::AGENT_RUN_FACT_WORKTREE => inspector_mono_field_row(label, value),
             copy::AGENT_RUN_FACT_FLOW => {
@@ -100,8 +97,7 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
             }
             copy::AGENT_RUN_FACT_PROGRESS => labelled_row(
                 label,
-                h_flex()
-                    .gap_2()
+                layout::inline(layout::NORMAL)
                     .child(div().min_w_0().truncate().child(SharedString::from(value)))
                     .children(
                         model
@@ -184,8 +180,7 @@ fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> D
     let cursor = model.console().artifact.as_ref();
     let more = cursor.is_some_and(|cursor| !cursor.eof);
     let open = cursor.map(|cursor| cursor.artifact_id.as_str());
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .children(rows.is_empty().then(|| muted_text(copy::AGENT_RUNS_ARTIFACTS_EMPTY)))
         .children(rows.iter().map(|artifact| {
             let selected = open == Some(artifact.id.as_str());
@@ -215,9 +210,8 @@ fn console(
             action_click(on_action, AgentRunAction::SetTab(tab)),
         )
     });
-    v_flex()
-        .gap_2()
-        .child(h_flex().justify_between().child(div().flex().gap_1().children(tabs)).child(
+    layout::column(layout::NORMAL)
+        .child(h_flex().justify_between().child(layout::row(layout::COMPACT).children(tabs)).child(
             selectable_tab(
                 SharedString::from(AGENT_RUN_FOLLOW_ID),
                 copy::AGENT_RUN_FOLLOW,
@@ -270,9 +264,7 @@ pub fn agent_run_inspector(
             action_click(on_action, AgentRunAction::SetDetailTab(id)),
         )
     };
-    let tabs = div()
-        .flex()
-        .gap_1()
+    let tabs = layout::row(layout::COMPACT)
         .child(tab(DETAIL_TAB_OVERVIEW, copy::AGENT_RUN_DETAIL_OVERVIEW))
         .child(tab(DETAIL_TAB_CONSOLE, copy::AGENT_RUN_DETAIL_CONSOLE))
         .children(panels.iter().map(|&(id, label, _)| tab(id, label)));
@@ -282,13 +274,11 @@ pub fn agent_run_inspector(
         body
     } else {
         let rows = model.timeline(now_seconds);
-        v_flex()
-            .gap(px(theme::SPACE_16_PX))
+        layout::column(px(theme::SPACE_16_PX))
             .child(facts(model, now_seconds, on_action))
             .when(!rows.is_empty(), |body| {
                 body.child(
-                    v_flex()
-                        .gap_2()
+                    layout::column(layout::NORMAL)
                         .child(section_title(copy::AGENT_RUNS_STEPS_TITLE))
                         .child(timeline_rows(&rows)),
                 )
@@ -301,7 +291,7 @@ pub fn agent_run_inspector(
             .min_h_0()
             .scroll_y(AGENT_RUN_INSPECTOR_ID)
             .p(px(theme::SPACE_16_PX))
-            .child(v_flex().gap(px(theme::SPACE_16_PX)).child(tabs).child(body)),
+            .child(layout::column(px(theme::SPACE_16_PX)).child(tabs).child(body)),
     )
 }
 

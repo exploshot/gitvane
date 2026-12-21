@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString};
 
@@ -10,7 +11,6 @@ use crate::element_ids::{
 use crate::model::{ComparisonAction, ComparisonView, PreviewSide, RepositoryPullRequestsAction};
 use crate::molecules::ruled_section;
 use crate::organisms::RepositoryPullRequestsHandler;
-use gpui_base::h_flex;
 
 pub fn preview_comparison_panel(
     view: &ComparisonView,
@@ -23,8 +23,7 @@ pub fn preview_comparison_panel(
     ruled_section(PR_PREVIEW_COMPARISON_SELECTOR)
         .child(section_title(copy::PREVIEW_COMPARE_TITLE))
         .child(
-            h_flex()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .children(view.can_pin.then(|| {
                     let label = if view.can_close {
                         copy::PREVIEW_COMPARE_REFRESH

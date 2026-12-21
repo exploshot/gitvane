@@ -1,8 +1,9 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AsyncApp, Context, Entity, EventEmitter, ScrollHandle, Task, WeakEntity, Window, px};
-use gpui_base::{h_flex, v_flex};
+use gpui_base::h_flex;
 use shared_errors::Error;
 use shared_types::remote_clone::RemoteCloneRequest;
 
@@ -208,12 +209,10 @@ impl ForgeCloneView {
 
     fn wizard_body(&self, step: WizardStep, on_action: &ActionHandler<ForgeAction>) -> gpui::Div {
         match step {
-            WizardStep::Welcome => v_flex()
-                .gap_2()
+            WizardStep::Welcome => layout::column(layout::NORMAL)
                 .child(heading(copy::WIZARD_WELCOME_TITLE))
                 .child(muted_text(copy::WIZARD_WELCOME_BODY)),
-            WizardStep::Connect => v_flex()
-                .gap_2()
+            WizardStep::Connect => layout::column(layout::NORMAL)
                 .child(heading(copy::WIZARD_CONNECT_TITLE))
                 .child(muted_text(copy::WIZARD_CONNECT_BODY))
                 .child(forge_repositories(
@@ -222,16 +221,15 @@ impl ForgeCloneView {
                     &self.scroll,
                     on_action,
                 )),
-            WizardStep::Choose => v_flex().gap_2().child(heading(copy::WIZARD_CHOOSE_TITLE)).child(
-                forge_repositories(
+            WizardStep::Choose => layout::column(layout::NORMAL)
+                .child(heading(copy::WIZARD_CHOOSE_TITLE))
+                .child(forge_repositories(
                     &self.browser,
                     ForgeRowMode::SelectMany,
                     &self.scroll,
                     on_action,
-                ),
-            ),
-            WizardStep::Destination => v_flex()
-                .gap_2()
+                )),
+            WizardStep::Destination => layout::column(layout::NORMAL)
                 .child(heading(copy::WIZARD_DESTINATION_TITLE))
                 .child(muted_text(format!("{} {}", copy::FORGE_FOLDER, self.folder)))
                 .child(h_flex().child(button(
@@ -277,8 +275,7 @@ impl ForgeCloneView {
                         press(action_click(on_action, ForgeAction::Skip)),
                     ))
                     .child(
-                        h_flex()
-                            .gap_2()
+                        layout::inline(layout::NORMAL)
                             .children(step.previous().map(|_| {
                                 button(
                                     ButtonKind::Secondary,

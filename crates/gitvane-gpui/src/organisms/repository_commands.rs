@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -339,7 +340,7 @@ fn command_panel(
         )],
         CommandKind::Push => vec![
             remote_group(panel, chosen, state, handlers),
-            div().flex().flex_col().child(toggle_row(
+            gpui_base::v_flex().child(toggle_row(
                 copy::COMMAND_NO_VERIFY_LABEL,
                 COMMAND_NO_VERIFY_ID,
                 panel.no_verify,
@@ -358,11 +359,8 @@ fn command_panel(
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_12_PX))
         .child(
-            div()
-                .flex()
-                .items_center()
+            layout::inline(px(theme::SPACE_12_PX))
                 .justify_between()
-                .gap(px(theme::SPACE_12_PX))
                 .child(section_title(kind.label()))
                 .children(ref_pair(panel, chosen)),
         )
@@ -436,7 +434,7 @@ fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
 }
 
 fn option_group(title: &'static str, rows: impl Iterator<Item = Stateful<Div>>) -> Div {
-    v_flex().gap(px(theme::SPACE_4_PX)).child(caps_title(title)).children(rows)
+    layout::column(px(theme::SPACE_4_PX)).child(caps_title(title)).children(rows)
 }
 
 fn remote_group(

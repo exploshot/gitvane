@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 mod media;
 mod outbox;
 use super::{RepositoryEvent, RepositoryView};
@@ -558,7 +559,7 @@ impl RepositoryView {
                 cx.listener(move |this, _, window, cx| this.triage_command(key, window, cx)),
             )
         };
-        let mut bar = h_flex().flex_wrap().gap_2().items_center();
+        let mut bar = layout::wrap(layout::NORMAL).items_center().items_center();
         if let Some(connection) = state.connections.first() {
             bar = bar
                 .child(command(cx, "triage-connection", connection.label.clone(), "t"))
@@ -619,8 +620,7 @@ impl RepositoryView {
                 },
             ));
             panel = panel.child(
-                h_flex()
-                    .gap_2()
+                layout::inline(layout::NORMAL)
                     .items_center()
                     .child(muted_text(label))
                     .child(input)
@@ -693,7 +693,7 @@ impl RepositoryView {
                 el.child(muted_text(copy::TRIAGE_EMPTY))
             }));
         };
-        let mut limits = h_flex().flex_wrap().gap_2().items_center();
+        let mut limits = layout::wrap(layout::NORMAL).items_center().items_center();
         if view.window.has_more {
             limits = limits.child(muted_text(copy::triage_limited(view.issues.len())));
         }
@@ -797,9 +797,8 @@ impl RepositoryView {
                     command(cx, "mark", copy::TRIAGE_MARK.into(), KEY_SPACE)
                 }));
             side = side.child(header).child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_1()
+                layout::wrap(layout::COMPACT)
+                    .items_center()
                     .px_3()
                     .child(command(cx, "jira-status", copy::ISSUES_COLUMN_STATE.into(), "s"))
                     .child(command(cx, "jira-assign", copy::ISSUES_COLUMN_ASSIGNEE.into(), "a"))
@@ -830,7 +829,7 @@ impl RepositoryView {
         panel
             .child(limits.child(muted_text(format!("{}    {}", view.jql, inbox.query))))
             .child(body)
-            .child(h_flex().gap_2().child(muted_text(match view.freshness {
+            .child(layout::inline(layout::NORMAL).child(muted_text(match view.freshness {
                 store::jira_triage::Freshness::Fresh => {
                     copy::triage_progress(inbox.reviewed_count, view.issues.len(), age)
                 }
@@ -843,7 +842,7 @@ impl RepositoryView {
 impl RepositoryView {
     fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
         let filters = &self.triage.filters;
-        let mut bar = h_flex().flex_wrap().gap_1();
+        let mut bar = layout::wrap(layout::COMPACT).items_center();
         for (facet, label) in Facet::ALL.into_iter().zip(copy::TRIAGE_FILTER_NAMES) {
             let selected = filters.selected.get(&facet).map_or(label, |item| item.label.as_str());
             let trigger = secondary_button(
@@ -978,8 +977,7 @@ impl RepositoryView {
                 window.focus(&this.issues_list_focus, cx);
                 cx.notify();
             }));
-        v_flex()
-            .gap_2()
+        layout::column(layout::NORMAL)
             .py_2()
             .border_t_1()
             .border_color(rgb(theme::palette().border))
@@ -1010,7 +1008,7 @@ impl RepositoryView {
             && let Some(links) = &self.triage.links
             && let Some(numbers) = links.links.get(&issue.issue_id)
         {
-            let mut prs = v_flex().gap_1();
+            let mut prs = layout::column(layout::COMPACT);
             for &number in numbers {
                 let repo = &links.repository;
                 let title =
@@ -1052,13 +1050,11 @@ impl RepositoryView {
         } else {
             None
         };
-        let mut development = v_flex()
-            .gap_1()
+        let mut development = layout::column(layout::COMPACT)
             .children(self.issues.branches_mentioning(&issue.issue_id).into_iter().map(muted_text));
         development = development.when(self.triage.open, |development| {
             development.child(
-                h_flex()
-                    .gap_1()
+                layout::inline(layout::COMPACT)
                     .flex_wrap()
                     .child(secondary_button(
                         "jira-start",
@@ -1093,7 +1089,7 @@ impl RepositoryView {
         });
         crate::molecules::issue_detail_content(
             issue,
-            images,
+            move |id, text| images.clone().wrap(id, text).into_any_element(),
             attachments,
             pull_requests,
             development,

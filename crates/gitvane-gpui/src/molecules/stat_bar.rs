@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
@@ -51,10 +52,7 @@ pub fn stat_summary(file_count: usize, counts: Option<LineCounts>) -> Div {
             .py(px(theme::SPACE_8_PX))
             .child(summary_text(copy::detail_files(file_count), palette.text_muted));
     };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::INLINE_GROUP_GAP_PX))
+    layout::inline(px(theme::INLINE_GROUP_GAP_PX))
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_12_PX))
         .border_y_1()

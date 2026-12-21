@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 
@@ -15,7 +16,6 @@ use crate::model::{FlowAction, FlowField, FlowLibraryModel, RunField};
 use crate::molecules::labeled_input;
 use crate::organisms::scrim_modal;
 use crate::theme;
-use gpui_base::v_flex;
 
 struct RunFieldSpec {
     id: &'static str,
@@ -93,10 +93,9 @@ fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAc
                 .into_any_element()
         }
     });
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(muted_text(copy::FLOW_RUN_REPOSITORY_LABEL))
-        .child(div().flex().flex_wrap().gap_2().children(buttons))
+        .child(layout::wrap(layout::NORMAL).children(buttons))
 }
 
 fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {

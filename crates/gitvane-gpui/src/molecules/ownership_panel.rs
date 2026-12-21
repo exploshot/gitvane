@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
@@ -7,16 +8,12 @@ use crate::copy;
 use crate::element_ids::{OWNERSHIP_LIST_ID, OWNERSHIP_NOTICE_SELECTOR, OWNERSHIP_PANEL_SELECTOR};
 use crate::model::{OwnershipLine, OwnershipRows};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
 
 fn ownership_line(line: &OwnershipLine) -> Div {
-    div()
-        .flex()
-        .items_center()
+    layout::inline(layout::NORMAL)
         .justify_between()
-        .gap_2()
         .type_primary()
-        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(line.path.clone())))
+        .child(layout::flexible().truncate().child(SharedString::from(line.path.clone())))
         .child(muted_text(SharedString::from(line.detail.clone())))
 }
 
@@ -39,7 +36,7 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
             .children(lines.iter().map(ownership_line))
             .into_any_element(),
     };
-    Some(v_flex().gap_1().child(section_title(copy::OWNERSHIP_TITLE)).child(body))
+    Some(layout::column(layout::COMPACT).child(section_title(copy::OWNERSHIP_TITLE)).child(body))
 }
 
 pub fn ownership_panel(rows: &OwnershipRows) -> Option<Div> {

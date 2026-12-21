@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
 
@@ -62,9 +63,7 @@ pub fn section_header(
         .pr(px(theme::SPACE_4_PX))
         .child(icon_sized(chevron, IconSize::Branch, theme::palette().text_muted))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
+            layout::flexible()
                 .truncate()
                 .text_size(px(theme::TYPE_CAPTION_PX))
                 .font_weight(FontWeight::SEMIBOLD)

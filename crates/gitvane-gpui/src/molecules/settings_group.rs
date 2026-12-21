@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
@@ -13,11 +14,8 @@ fn group_card(
     rows: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
     let palette = theme::palette();
-    let header = div()
-        .flex()
-        .items_center()
+    let header = layout::inline(layout::LOOSE)
         .justify_between()
-        .gap_3()
         .py_3()
         .child(v_flex().min_w_0().child(title).children(description.map(muted_text)))
         .children(action);
@@ -48,11 +46,8 @@ pub fn settings_group(
     rows: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
     let title: SharedString = title.into();
-    let header = div()
-        .flex()
-        .items_center()
+    let header = layout::inline(layout::LOOSE)
         .justify_between()
-        .gap_3()
         .h(px(theme::ROW_H_PX))
         .child(caps_title(&title))
         .children(action);
@@ -69,5 +64,5 @@ pub fn danger_group(
 }
 
 pub fn settings_groups(groups: impl IntoIterator<Item = AnyElement>) -> Div {
-    v_flex().gap(px(theme::SPACE_16_PX)).children(groups)
+    layout::column(px(theme::SPACE_16_PX)).children(groups)
 }

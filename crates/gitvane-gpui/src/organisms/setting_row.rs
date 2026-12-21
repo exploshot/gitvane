@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -220,10 +221,7 @@ fn number_control(
         ))
     });
     pending_edit(
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
+        layout::inline(layout::LOOSE)
             .child(stepper(
                 key,
                 div().w(px(field_width)).whitespace_nowrap().overflow_hidden().child(
@@ -263,7 +261,7 @@ fn unset_toggle_control(
         }
         None => (copy::VALUE_UNSET.to_owned(), copy::ACTION_ENABLE, SETTING_CONTROL_ENABLE, true),
     };
-    div().flex().items_center().gap_2().child(muted_text(value)).child(text_action(
+    layout::inline(layout::NORMAL).child(muted_text(value)).child(text_action(
         setting_control_id(key, slug),
         label,
         press(set_click(&handlers.edit, key, SettingValue::Toggle(on))),

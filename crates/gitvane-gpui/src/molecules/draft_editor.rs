@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, KeyDownEvent, div};
+use gpui::{Div, ElementId, KeyDownEvent};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ConfirmHint, TooltipExt, action_click, button, edit_action,
@@ -7,7 +8,6 @@ use crate::atoms::{
 };
 use crate::element_ids::KEY_ESCAPE;
 use crate::shortcuts::{ConfirmDialog, DIALOG_CONTEXT};
-use gpui_base::v_flex;
 
 pub struct DraftEditor<'a, A> {
     pub field: ElementId,
@@ -44,8 +44,7 @@ pub fn draft_editor<A: Clone + 'static>(
     let submit = std::rc::Rc::clone(on_action);
     let submission = editor.save.clone();
     let submittable = editor.blocked.is_none() && !busy;
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .key_context(DIALOG_CONTEXT)
         .on_action(move |_: &ConfirmDialog, _, cx| {
             if submittable {
@@ -72,9 +71,7 @@ pub fn draft_editor<A: Clone + 'static>(
             .invalid(editor.blocked.is_some() && !editor.buffer.trim().is_empty()),
         )
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .child(
                     button(
                         ButtonKind::Primary,

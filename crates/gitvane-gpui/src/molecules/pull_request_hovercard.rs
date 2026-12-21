@@ -1,6 +1,7 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px, rgb};
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 
 use crate::atoms::{ClickHandler, badge, meta_text};
 use crate::copy;
@@ -11,8 +12,7 @@ use crate::theme;
 
 fn review_status(row: &PullRequestRowView) -> Option<Div> {
     row.detail.decision.as_ref().map(|decision| {
-        h_flex()
-            .gap(px(theme::SPACE_4_PX))
+        layout::inline(px(theme::SPACE_4_PX))
             .child(meta_text(copy::PR_HOVERCARD_REVIEW))
             .child(badge(decision.label.clone(), decision.tone))
     })
@@ -27,8 +27,7 @@ pub fn pull_request_hovercard(
         PR_HOVERCARD_ID,
         hovercard_header().child(div().truncate().child(row.repository.clone())),
         v_flex().child(pull_request_summary(row)).child(
-            h_flex()
-                .gap(px(theme::SPACE_12_PX))
+            layout::inline(px(theme::SPACE_12_PX))
                 .text_color(rgb(theme::palette().text_secondary))
                 .children(row.detail.ci.as_ref().map(|ci| ci_status(&row.key, ci)))
                 .children(review_status(row)),

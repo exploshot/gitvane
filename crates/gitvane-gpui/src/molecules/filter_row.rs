@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, Role, SharedString, Stateful, div};
+use gpui::{Div, Role, SharedString, Stateful};
 
 use crate::atoms::{ActionHandler, action_click, count_badge, named, press, pressable, tab_pill};
 use crate::theme::ThemeStyle;
@@ -22,9 +23,7 @@ pub fn filter_tabs<'a, T: Copy + 'a, A: Clone + 'static, L: Into<SharedString> +
         named(
             pressable(
                 tab_pill(
-                    div()
-                        .flex()
-                        .gap_1()
+                    layout::row(layout::COMPACT)
                         .type_secondary()
                         .child(label.clone())
                         .children(count.map(count_badge)),

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent, Rgba, SharedString, Stateful,
@@ -89,9 +90,7 @@ pub fn ref_row(
         })
         .child(icon_sized(ref_glyph(row.kind), IconSize::Nav, label_color))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
+            layout::flexible()
                 .truncate()
                 .text_color(rgb(label_color))
                 .child(SharedString::from(row.label.clone())),

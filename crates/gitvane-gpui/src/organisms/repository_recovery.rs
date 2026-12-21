@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
@@ -48,9 +49,7 @@ pub fn repository_recovery(
         .children(location.map(meta_text))
         .child(state)
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .child(recovery_button(
                     REPOSITORY_RECOVERY_REOPEN_SELECTOR,
                     copy::REOPEN,

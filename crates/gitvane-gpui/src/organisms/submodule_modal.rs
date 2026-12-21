@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -109,8 +110,8 @@ fn header(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
                 .text_color(rgb(theme::palette().text_muted))
                 .child(reason.clone())
         }))
-        .child(v_flex().gap_1().px_3().pb_2().children(view.fields.iter().enumerate().map(
-            |(index, field)| {
+        .child(layout::column(layout::COMPACT).px_3().pb_2().children(
+            view.fields.iter().enumerate().map(|(index, field)| {
                 let copier = field.copy.as_ref().map(|oid| {
                     hash_copy_button(
                         submodule_modal_copy_id(index),
@@ -123,8 +124,8 @@ fn header(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
                     )
                 });
                 inspector_field_row(field.label, field.value.clone(), copier)
-            },
-        )))
+            }),
+        ))
 }
 
 fn toolbar(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
@@ -201,13 +202,10 @@ fn commit_row(
     let palette = theme::palette();
     let selected = props.history.selected() == Some(node.sha.as_str());
     let pinned = |pin: &Option<String>| pin.as_deref() == Some(node.sha.as_str());
-    let row = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let row = layout::inline(layout::NORMAL)
         .h(px(theme::SUBMODULE_ROW_HEIGHT_PX))
         .px_3()
-        .child(subject_text(div().flex_1().min_w_0(), node.summary.clone(), selected))
+        .child(subject_text(layout::flexible(), node.summary.clone(), selected))
         .children(
             pinned(&props.view.checked_out)
                 .then(|| badge(copy::SUBMODULE_BADGE_CHECKED_OUT, BadgeTone::Accent)),

@@ -1,10 +1,11 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, Stateful, div, px, rgb};
 
 use crate::atoms::{ClickHandler, text_action};
 use crate::copy;
+use crate::element_ids::HOVERCARD_FOOTER_SELECTOR;
 use crate::theme;
-use gpui_base::{h_flex, v_flex};
 
 pub fn hovercard_frame(
     id: &'static str,
@@ -33,7 +34,7 @@ pub fn hovercard_header() -> Div {
 }
 
 pub fn hovercard_field(label: &'static str) -> Div {
-    v_flex().gap(px(theme::SPACE_4_PX)).child(
+    layout::column(px(theme::SPACE_4_PX)).child(
         div()
             .text_size(px(theme::TEXT_10_PX))
             .text_color(rgb(theme::palette().text_muted))
@@ -41,18 +42,18 @@ pub fn hovercard_field(label: &'static str) -> Div {
     )
 }
 
-pub type HovercardAction = (&'static str, &'static str, Option<ClickHandler>);
+type HovercardAction = (&'static str, &'static str, Option<ClickHandler>);
 
-pub fn hovercard_footer(
+fn hovercard_footer(
     actions: impl IntoIterator<Item = HovercardAction>,
     browser: Option<(&'static str, ClickHandler)>,
 ) -> Option<Div> {
     let browser = browser.map(|(id, handler)| (id, copy::REPO_PR_OPEN_BROWSER, Some(handler)));
     let actions: Vec<_> = actions.into_iter().chain(browser).collect();
     (!actions.is_empty()).then(|| {
-        h_flex()
-            .flex_wrap()
-            .gap(px(theme::SPACE_12_PX))
+        layout::wrap(px(theme::SPACE_12_PX))
+            .debug_selector(|| HOVERCARD_FOOTER_SELECTOR.to_owned())
+            .items_center()
             .px(px(theme::SPACE_14_PX))
             .py(px(theme::SPACE_10_PX))
             .border_t_1()

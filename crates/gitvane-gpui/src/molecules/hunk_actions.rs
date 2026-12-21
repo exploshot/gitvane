@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window, div};
+use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window};
 
 use crate::atoms::{ButtonKind, ClickHandler, button, press};
 
@@ -18,10 +19,7 @@ pub fn hunk_actions(
     on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     discard: Option<(ElementId, &'static str, ClickHandler)>,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(hunk_button(ButtonKind::Ghost, primary_id.into(), primary_label, on_primary))
         .children(discard.map(|(id, label, on_discard)| {
             hunk_button(ButtonKind::Danger, id, label, move |event, window, cx| {

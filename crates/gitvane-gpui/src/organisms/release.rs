@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div};
 use shared_types::{ChangelogEntry, ChangelogReport};
@@ -25,8 +26,8 @@ fn tag_picker(
     tags: &[String],
     on_action: &ReleaseHandler,
 ) -> Div {
-    v_flex().gap_1().child(section_title(title)).children(tags.iter().enumerate().map(
-        |(index, tag)| {
+    layout::column(layout::COMPACT).child(section_title(title)).children(
+        tags.iter().enumerate().map(|(index, tag)| {
             option_row(
                 tag.clone(),
                 toggle(
@@ -35,8 +36,8 @@ fn tag_picker(
                     press(action_click(on_action, ReleaseAction::Pick(end, tag.clone()))),
                 ),
             )
-        },
-    ))
+        }),
+    )
 }
 
 fn entry_row(
@@ -60,8 +61,7 @@ fn entry_row(
 }
 
 fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div {
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .children(report.groups.is_empty().then(|| {
             icon_empty_state(IconName::Clock, copy::RELEASE_EMPTY, RELEASE_EMPTY_SELECTOR)
         }))
@@ -87,9 +87,7 @@ fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div 
                 )
         }))
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .child(secondary_button(
                     RELEASE_COPY_ID,
                     copy::RELEASE_COPY,
@@ -108,16 +106,13 @@ pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Statef
     panel_frame(RELEASE_PANEL_SELECTOR)
         .id(RELEASE_PANEL_SELECTOR)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(section_title(copy::RELEASE_TITLE))
-                .child(text_action(
+            gpui_base::h_flex().justify_between().child(section_title(copy::RELEASE_TITLE)).child(
+                text_action(
                     RELEASE_CLOSE_ID,
                     copy::RELEASE_CLOSE,
                     press(action_click(on_action, ReleaseAction::Close)),
-                )),
+                ),
+            ),
         )
         .children(model.tags().filter(|tags| tags.len() < RELEASE_MINIMUM_TAGS).map(|_| {
             icon_empty_state(

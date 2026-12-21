@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
@@ -23,14 +24,8 @@ pub fn flow_stepper_row(
         Some(value) => SharedString::from(value.to_string()),
         None => SharedString::from(copy::FLOW_STEPPER_UNSET),
     };
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .type_primary()
-        .child(muted_text(label))
-        .child(stepper(
+    layout::inline(layout::NORMAL).justify_between().type_primary().child(muted_text(label)).child(
+        stepper(
             key,
             div().child(value),
             None,
@@ -38,5 +33,6 @@ pub fn flow_stepper_row(
                 press_if(state.can_decrease, adjust(false)),
                 press_if(state.can_increase, adjust(true)),
             ),
-        ))
+        ),
+    )
 }

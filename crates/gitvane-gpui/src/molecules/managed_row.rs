@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -124,10 +125,7 @@ pub fn managed_row(
                 .into_any_element(),
         }
     });
-    let title = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let title = layout::inline(layout::NORMAL)
         .child(section_title(row.title.clone()))
         .children(row.badge.map(|(label, tone)| badge(label, tone)));
     let detail = match &row.hint {
@@ -139,13 +137,10 @@ pub fn managed_row(
         None => muted_text(detail).into_any_element(),
     };
     let text = [title.into_any_element(), detail];
-    let details = [div()
-        .flex()
-        .items_center()
-        .gap_3()
+    let details = [layout::inline(layout::LOOSE)
         .min_w_0()
         .children(row.provider.map(provider_icon))
-        .child(v_flex().gap_1().min_w_0().children(text))
+        .child(layout::column(layout::COMPACT).min_w_0().children(text))
         .into_any_element()];
     let menu =
         row.menu.then(|| menu_control(row, on_command, busy, open_menu == Some(row.id.as_str())));

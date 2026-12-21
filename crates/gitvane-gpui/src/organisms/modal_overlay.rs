@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, FocusHandle, IntoElement, KeyDownEvent, SharedString, Window, deferred,
@@ -70,10 +71,7 @@ pub fn modal_shell(
 }
 
 pub fn modal_bar() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .px_3()
         .py_2()
         .border_b_1()
@@ -114,10 +112,7 @@ pub fn modal_empty(line: impl Into<SharedString>, selector: &'static str) -> Div
 
 pub fn modal_footer() -> Div {
     let palette = theme::palette();
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
+    layout::inline(layout::LOOSE)
         .px_3()
         .py_1()
         .border_t_1()

@@ -1,14 +1,13 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{ClickHandler, muted_text, pressable};
 use crate::copy;
 use crate::model::LocalRowView;
-use gpui_base::v_flex;
 
 fn local_row_body(row: &LocalRowView) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .py_1()
         .child(div().child(SharedString::from(row.title.clone())))
         .child(muted_text(SharedString::from(row.reference.clone())))

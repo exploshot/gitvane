@@ -1014,9 +1014,7 @@ impl Render for MessageCentre {
             .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                gpui_base::v_flex()
                     .gap(px(theme::SPACE_8_PX))
                     .max_h(px(height - theme::TOAST_BOTTOM_OFFSET_PX - theme::SPACE_32_PX))
                     .scroll_y_fit(TOAST_SCROLL_ID)

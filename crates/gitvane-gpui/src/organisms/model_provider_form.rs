@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 
@@ -15,7 +16,6 @@ use crate::model::{ModelField, ModelForm, ModelFormAction, ModelLane};
 use crate::molecules::{cycle_row, label_actions_row, settings_row_frame};
 use crate::organisms::discard_confirmation;
 use crate::theme;
-use gpui_base::v_flex;
 
 fn field_row(
     form: &ModelForm,
@@ -31,7 +31,7 @@ fn field_row(
     )
     .autofocus(field == ModelField::Label)
     .on_enter_action(on_action, ModelFormAction::Submit);
-    v_flex().gap_1().child(section_title(label)).child(input)
+    layout::column(layout::COMPACT).child(section_title(label)).child(input)
 }
 
 fn rename_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
@@ -42,9 +42,7 @@ fn rename_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> 
         .gap_3()
         .child(field_row(form, ModelField::Label, on_action))
         .child(
-            div()
-                .flex()
-                .gap_3()
+            layout::row(layout::LOOSE)
                 .child(text_action(
                     MODEL_RENAME_SAVE_ID,
                     copy::MODEL_RENAME_SUBMIT,
@@ -135,8 +133,7 @@ pub fn model_provider_form(form: &ModelForm, on_action: &ActionHandler<ModelForm
         },
         press_if(!form.account_scoped(), action_click(on_action, ModelFormAction::Toggle)),
     );
-    v_flex()
-        .gap_3()
+    layout::column(layout::LOOSE)
         .pb_4()
         .child(label_actions_row(copy::MODEL_ADD_TITLE, [toggle.into_any_element()]))
         .children(body)

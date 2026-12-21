@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Window, div, rgb};
 
@@ -36,9 +37,7 @@ pub fn preview_runtime_hovercard(
         body.child(div().child(copy::REVIEW_PREVIEW_BUILD_UNAVAILABLE_DETAIL))
     } else {
         body.child(
-            div()
-                .flex()
-                .gap_1()
+            layout::row(layout::COMPACT)
                 .child(muted_text(copy::REVIEW_PREVIEW_CARD_MISSING_LABEL))
                 .child(div().child(copy::REVIEW_PREVIEW_CARD_MISSING)),
         )

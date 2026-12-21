@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -42,9 +43,7 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
                 .radius_md()
                 .bg(background)
                 .child(
-                    div()
-                        .flex()
-                        .gap_2()
+                    layout::row(layout::NORMAL)
                         .child(entry.label.clone())
                         .children(entry.detail.clone().map(muted_text))
                         .children(entry.disabled_reason.map(disabled_reason)),

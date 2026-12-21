@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -134,7 +135,7 @@ use crate::theme;
 use crate::views::BlameHost;
 use crate::views::diff_images::load_diff_images;
 use crate::views::scoped_view::ScopedView;
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
@@ -5397,10 +5398,7 @@ impl RepositoryView {
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_views_menu(cx))),
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.dismiss_views_menu(cx)),
         );
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE_8_PX))
+        layout::inline(px(theme::SPACE_8_PX))
             .min_w_0()
             .children((!active.is_empty()).then(|| segmented_control(active)))
             .children(menu)
@@ -5547,8 +5545,7 @@ impl RepositoryView {
                     })
                     .on_key_down(on_find_key)
                 },
-                h_flex()
-                    .gap_1()
+                layout::inline(layout::COMPACT)
                     .child(
                         mode_pill(
                             COMMIT_SEARCH_SCOPE_ID,

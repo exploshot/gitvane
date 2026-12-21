@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -24,10 +25,7 @@ fn cell(width_px: f32) -> Div {
 }
 
 fn row_frame() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .px_2()
         .h(px(theme::COMMIT_ROW_HEIGHT_PX))
         .flex_none()
@@ -35,10 +33,7 @@ fn row_frame() -> Div {
 }
 
 fn table_header() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .px_2()
         .child(cell(theme::STACK_NUMBER_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_NUMBER)))
         .child(cell(theme::GRAPH_RAIL_WIDTH_PX).child(muted_text(copy::STACK_COLUMN_LANE)))
@@ -98,7 +93,7 @@ fn pull_request_cell(
     cards: &StackCards,
     on_action: &StackHandler,
 ) -> Div {
-    let cell = div().flex().items_center();
+    let cell = gpui_base::h_flex();
     match (&row.linked, row.preview_submission) {
         (Some(linked), _) => cell.child(pull_request_trigger(linked, cards)),
         (None, Some(action)) => cell.child(text_action(

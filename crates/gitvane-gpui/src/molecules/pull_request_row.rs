@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::ops::Range;
 
 use gpui::prelude::*;
@@ -172,10 +173,7 @@ pub fn pull_request_row(
         (false, false) => transparent_black(),
     };
     let compact = options.density == PrDensity::Compact;
-    let headline = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let headline = layout::inline(layout::NORMAL)
         .children(options.stack.take().map(|disclosure| stack_toggle(&row.key, disclosure)))
         .children(
             row.detail.state.as_ref().map(|state| pull_request_state_icon(state, row.detail.draft)),
@@ -187,9 +185,7 @@ pub fn pull_request_row(
                 .text_color(rgb(palette.text_muted))
                 .child(copy::pr_number(row.number)),
         )
-        .child(
-            div().flex_1().min_w_0().truncate().child(title_text(&row.title, &options.title_marks)),
-        )
+        .child(layout::flexible().truncate().child(title_text(&row.title, &options.title_marks)))
         .child(reviewer_stack(&row.key, row.detail.reviewers.as_deref()))
         .child(
             div().flex().flex_none().items_center().gap_1().children(

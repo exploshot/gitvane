@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -35,7 +36,7 @@ pub fn settings_row_frame(
                 .min_w_0()
                 .children(details),
         )
-        .child(div().flex().items_center().gap_3().children(controls))
+        .child(layout::inline(layout::LOOSE).children(controls))
 }
 
 pub struct SettingRowMeta {
@@ -52,13 +53,10 @@ pub fn setting_row_frame(
     control: AnyElement,
     reset: Option<AnyElement>,
 ) -> Div {
-    let title = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let title = layout::inline(layout::NORMAL)
         .child(section_title(meta.label))
         .children(meta.tag.map(|tag| badge(tag, BadgeTone::Neutral)));
-    let column = div().flex().items_center().gap_2().child(control).children(reset);
+    let column = layout::inline(layout::NORMAL).child(control).children(reset);
     let mut details = vec![title.into_any_element(), muted_text(meta.help).into_any_element()];
     let mut controls = Vec::new();
     if meta.stacked {
@@ -81,13 +79,10 @@ pub fn label_actions_row(
     label: impl Into<SharedString>,
     actions: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
+    layout::inline(layout::LOOSE)
         .justify_between()
-        .gap_3()
         .child(section_title(label))
-        .child(div().flex().items_center().gap_3().children(actions))
+        .child(layout::inline(layout::LOOSE).children(actions))
 }
 
 pub fn cycle_row(
@@ -168,9 +163,9 @@ pub fn field_row(id: SharedString, label: &'static str, input: TextInput) -> Div
     div()
         .debug_selector(move || selector)
         .min_w_0()
-        .child(v_flex().gap_1().child(section_title(label)).child(input))
+        .child(layout::column(layout::COMPACT).child(section_title(label)).child(input))
 }
 
 pub fn labeled_input(label: &'static str, input: TextInput) -> Div {
-    v_flex().gap_1().child(section_title(label)).child(input)
+    layout::column(layout::COMPACT).child(section_title(label)).child(input)
 }

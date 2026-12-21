@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
@@ -78,8 +79,8 @@ fn candidate_card(
                 }))
                 .children((!row.detail.is_empty()).then(|| muted_text(row.detail.clone()))),
         )
-        .child(div().flex().flex_wrap().gap(px(theme::SPACE_8_PX)).children(
-            row.actions.iter().enumerate().map(|(position, (action, label))| {
+        .child(layout::wrap(px(theme::SPACE_8_PX)).children(row.actions.iter().enumerate().map(
+            |(position, (action, label))| {
                 let kind = match position {
                     0 => ButtonKind::Primary,
                     _ => ButtonKind::Secondary,
@@ -90,8 +91,8 @@ fn candidate_card(
                     *label,
                     press(action_click(on_action, *action)),
                 )
-            }),
-        ))
+            },
+        )))
 }
 
 pub fn candidate_section(
@@ -105,8 +106,7 @@ pub fn candidate_section(
         return None;
     }
     Some(
-        v_flex()
-            .gap_2()
+        layout::column(layout::NORMAL)
             .child(section_caption(copy::STACK_CANDIDATES, Some(total)))
             .children(
                 rows.iter()
@@ -127,13 +127,11 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
     if rows.is_empty() {
         return None;
     }
-    Some(v_flex().gap_1().child(section_title(copy::STACK_BUILT_ON)).children(
+    Some(layout::column(layout::COMPACT).child(section_title(copy::STACK_BUILT_ON)).children(
         rows.iter().enumerate().map(|(index, row)| {
             v_flex()
                 .child(pressable(
-                    div()
-                        .flex()
-                        .items_center()
+                    gpui_base::h_flex()
                         .when(row.focused, |element| element.bg(theme::palette().accent_bg.rgba()))
                         .child(lane_canvas(
                             row.rail.clone(),
@@ -162,9 +160,7 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                                         .child(row.label.clone()),
                                 )
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
+                                    layout::flexible()
                                         .truncate()
                                         .children(row.detail.clone().map(muted_text)),
                                 )
@@ -184,27 +180,17 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                     stack_branch_row_id(index),
                     press(action_click(on_action, row.select)),
                 ))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
-                        .children(row.chips.iter().enumerate().map(|(position, chip)| {
-                            let id = stack_chip_id(index, position);
-                            div()
-                                .debug_selector(move || id)
-                                .child(badge(chip.label.clone(), chip.tone))
-                        })),
-                )
+                .child(layout::inline(layout::COMPACT).pl(px(theme::GRAPH_RAIL_WIDTH_PX)).children(
+                    row.chips.iter().enumerate().map(|(position, chip)| {
+                        let id = stack_chip_id(index, position);
+                        div().debug_selector(move || id).child(badge(chip.label.clone(), chip.tone))
+                    }),
+                ))
                 .children(row.commits.iter().enumerate().map(|(position, commit)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
+                    layout::inline(layout::NORMAL)
                         .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
                         .child(muted_text(commit.short_oid.clone()))
-                        .child(div().flex_1().min_w_0().truncate().child(commit.subject.clone()))
+                        .child(layout::flexible().truncate().child(commit.subject.clone()))
                         .child(text_action(
                             stack_commit_action_id(index, position),
                             copy::STACK_ACTION_HISTORY,
@@ -228,12 +214,9 @@ pub fn overview_section(groups: &[StackOverviewGroup]) -> Option<Div> {
     if groups.is_empty() {
         return None;
     }
-    Some(v_flex().gap_3().children(groups.iter().map(|group| {
-        v_flex().gap_1().child(section_title(group.title)).child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
+    Some(layout::column(layout::LOOSE).children(groups.iter().map(|group| {
+        layout::column(layout::COMPACT).child(section_title(group.title)).child(
+            layout::wrap(layout::COMPACT)
                 .children(group.chips.iter().map(|chip| badge(chip.label.clone(), chip.tone))),
         )
     })))
@@ -257,14 +240,14 @@ fn graph_block(graphs: &[StackPreviewGraph]) -> Option<Div> {
             .gap_1()
             .child(section_title(copy::STACK_GRAPH_TITLE))
             .children(graphs.iter().map(|graph| {
-                v_flex().gap_1().child(muted_text(graph.heading)).children(graph.rows.iter().map(
-                    |row| {
+                layout::column(layout::COMPACT).child(muted_text(graph.heading)).children(
+                    graph.rows.iter().map(|row| {
                         div()
                             .flex()
                             .pl(px(row.depth as f32 * theme::STACK_GRAPH_INDENT_PX))
                             .child(badge(row.label.clone(), row.tone))
-                    },
-                ))
+                    }),
+                )
             }))
             .child(muted_text(copy::STACK_GRAPH_UNRESOLVED_LEGEND))
             .child(muted_text(copy::STACK_GRAPH_JOIN_LEGEND))
@@ -272,7 +255,7 @@ fn graph_block(graphs: &[StackPreviewGraph]) -> Option<Div> {
 }
 
 pub fn titled(title: &'static str, body: Option<Div>) -> Option<Div> {
-    body.map(|grid| v_flex().gap_1().child(section_title(title)).child(grid))
+    body.map(|grid| layout::column(layout::COMPACT).child(section_title(title)).child(grid))
 }
 
 pub fn preview_section(sections: &StackSections) -> Option<Div> {
@@ -287,8 +270,7 @@ pub fn preview_section(sections: &StackSections) -> Option<Div> {
             false => sections.next_steps.iter().map(|step| muted_text(step.clone())).collect(),
         });
     Some(
-        v_flex()
-            .gap_1()
+        layout::column(layout::COMPACT)
             .child(section_title(copy::STACK_PREVIEW_TITLE))
             .child(
                 div()

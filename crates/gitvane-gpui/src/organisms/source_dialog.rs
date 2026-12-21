@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
 use gpui_component::scroll::Scrollable;
@@ -54,9 +55,7 @@ fn list_row(
 }
 
 fn list(rows: Vec<AnyElement>) -> Scrollable<Div> {
-    div()
-        .flex()
-        .flex_col()
+    gpui_base::v_flex()
         .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
         .scroll_y_fit(SOURCE_LIST_ID)
         .children(rows)
@@ -97,9 +96,7 @@ fn hosts_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     vec![
         source_field(form, SourceField::Search, on_action).into_any_element(),
         listing,
-        div()
-            .flex()
-            .gap_2()
+        layout::row(layout::NORMAL)
             .child(secondary_button(
                 SOURCE_MANUAL_ID,
                 copy::REMOTE_MANUAL_ENTRY,
@@ -172,10 +169,7 @@ fn path_browser(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
 
 fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     vec![
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        layout::inline(layout::NORMAL)
             .child(section_title(form.text(SourceField::Host).to_owned()))
             .child(secondary_button(
                 SOURCE_BACK_ID,
@@ -218,9 +212,7 @@ fn submit_row(form: &SourceForm, extra: Option<Stateful<Div>>, on_action: &Handl
             action_click(on_action, SourceDialogAction::BrowseForge),
         )
     });
-    div()
-        .flex()
-        .gap_2()
+    layout::row(layout::NORMAL)
         .child(secondary_button(
             SOURCE_SUBMIT_ID,
             kind.submit_label(),
@@ -253,9 +245,7 @@ fn connect_body(on_action: &Handler) -> Vec<AnyElement> {
     vec![
         empty_state(copy::CLONE_REMOTE_NO_SESSION, None, SOURCE_NO_SESSION_SELECTOR)
             .into_any_element(),
-        div()
-            .flex()
-            .gap_2()
+        layout::row(layout::NORMAL)
             .child(secondary_button(
                 SOURCE_CONNECT_ID,
                 copy::CLONE_REMOTE_CONNECT,

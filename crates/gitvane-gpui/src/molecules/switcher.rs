@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, ElementId, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString,
@@ -127,10 +128,7 @@ pub fn switcher_button(
     let button = control_chrome(
         named(
             pressable(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_4_PX))
+                layout::inline(px(theme::SPACE_4_PX))
                     .h(px(theme::CENTRE_TAB_HEIGHT_PX))
                     .px(px(theme::SPACE_8_PX))
                     .rounded(px(theme::RADIUS_SM_PX))
@@ -223,9 +221,7 @@ pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
         )
         .children(search.map(|field| div().px_2().py_1().child(field)))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            gpui_base::v_flex()
                 .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
                 .scroll_y_fit(SWITCHER_ROWS_ID)
                 .children(body),

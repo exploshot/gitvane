@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
@@ -16,9 +17,7 @@ fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
         .w(px(theme::AGENT_TIMELINE_RAIL_PX))
         .min_h(px(theme::SPACE_8_PX))
         .when(!last, |rail| rail.bg(rgb(palette.border)));
-    div()
-        .flex()
-        .gap(px(theme::SPACE_8_PX))
+    layout::row(px(theme::SPACE_8_PX))
         .child(v_flex().flex_none().items_center().child(node).child(rail))
         .child(
             div()

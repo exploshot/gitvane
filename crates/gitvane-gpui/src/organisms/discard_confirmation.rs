@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
 
@@ -11,7 +12,6 @@ use crate::copy;
 use crate::element_ids::ConfirmationIds;
 use crate::model::{ConsequenceView, ManagementConfirmation};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
 
 pub fn danger_panel() -> Div {
     danger_surface().border_1().border_color(rgb(theme::palette().danger))
@@ -22,7 +22,7 @@ pub fn danger_tint_panel() -> Div {
 }
 
 fn danger_surface() -> Div {
-    v_flex().gap_2().p_3().radius_md()
+    layout::column(layout::NORMAL).p_3().radius_md()
 }
 
 pub fn discard_confirmation(
@@ -93,9 +93,7 @@ pub fn labelled_confirmation(
                 .map(|blocker| muted_text(blocker).text_color(danger)),
         )
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .child(
                     button(
                         ButtonKind::Secondary,

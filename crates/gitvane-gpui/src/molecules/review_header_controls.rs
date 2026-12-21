@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px};
+use gpui::{Div, SharedString, px};
 
 use crate::atoms::{TooltipExt, meta_text};
 use crate::copy;
@@ -12,15 +13,9 @@ pub struct ReviewHeaderControls<'a> {
 }
 
 pub fn review_header_controls(props: &ReviewHeaderControls<'_>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_8_PX))
+    layout::inline(px(theme::SPACE_8_PX))
         .children((!props.issues.is_empty()).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8_PX))
+            layout::inline(px(theme::SPACE_8_PX))
                 .id(REVIEW_ISSUES_SELECTOR)
                 .hint(copy::REVIEW_REFERENCED_ISSUE)
                 .debug_selector(|| REVIEW_ISSUES_SELECTOR.to_owned())

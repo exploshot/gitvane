@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -70,7 +71,7 @@ fn node(spec: Node, on_click: Option<ClickHandler>) -> Stateful<Div> {
         .when(cursor, |frame| frame.bg(rgb(palette.wash_hover)));
     let frame = selected_row(frame, selected)
         .children(leading)
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(layout::flexible().truncate().child(label))
         .children(count.map(count_badge));
     let enabled = on_click.is_some();
     control_chrome(pressable(frame, id, on_click), enabled).debug_selector(move || selector)
@@ -240,10 +241,7 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
         .w(px(view.width_px))
         .debug_selector(|| PR_NAV_SELECTOR.to_owned())
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
+            layout::column(layout::LOOSE)
                 .p_2()
                 .size_full()
                 .scroll_y(PR_SAVED_SCROLL_ID)

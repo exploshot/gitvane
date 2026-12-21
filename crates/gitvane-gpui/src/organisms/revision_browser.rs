@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -188,16 +189,13 @@ fn list(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div 
 fn row(position: usize, entry: &BrowserRow, on_action: &RevisionBrowserHandler) -> AnyElement {
     let palette = theme::palette();
     pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE_12_PX))
+        layout::inline(px(theme::SPACE_12_PX))
             .h(px(theme::REVISION_BROWSER_ROW_HEIGHT_PX))
             .px(px(theme::SPACE_12_PX))
             .type_secondary()
             .child(div().flex_none().child(mono_text(entry.path.clone(), palette.text)))
             .children(entry.line.zip(entry.text.as_ref()).map(|(line, text)| {
-                div().flex_1().min_w_0().truncate().child(mono_text(
+                layout::flexible().truncate().child(mono_text(
                     copy::revision_browser_hit(line, text.trim()),
                     palette.text_muted,
                 ))

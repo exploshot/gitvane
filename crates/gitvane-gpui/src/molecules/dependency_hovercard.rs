@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, rgb};
 
@@ -39,10 +40,7 @@ fn finding(view: &DependencyFindingView) -> Div {
 }
 
 pub fn dependency_entry(row: &DependencyDetailRowView) -> Div {
-    let mut head = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let mut head = layout::inline(layout::NORMAL)
         .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
         .child(muted_text(SharedString::from(row.versions.clone())));
     if row.major_upgrade {
@@ -51,10 +49,9 @@ pub fn dependency_entry(row: &DependencyDetailRowView) -> Div {
     let findings = if row.findings.is_empty() {
         div().child(muted_text(copy::DEPENDENCY_NO_FINDINGS))
     } else {
-        v_flex().gap_1().children(row.findings.iter().map(finding))
+        layout::column(layout::COMPACT).children(row.findings.iter().map(finding))
     };
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(head)
         .child(muted_text(SharedString::from(row.release.clone())))
         .child(findings)
@@ -68,10 +65,7 @@ pub fn dependency_hovercard(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_details: Option<DetailsAction>,
 ) -> impl IntoElement {
-    let mut title = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let mut title = layout::inline(layout::NORMAL)
         .min_w_0()
         .child(dependency_status_icon(DEPENDENCY_SURFACE_CARD, &view.row.name, view.status))
         .child(div().truncate().child(SharedString::from(view.row.name.clone())))

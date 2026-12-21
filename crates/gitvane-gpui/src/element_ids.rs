@@ -2821,3 +2821,7 @@ const PR_DEFER_PRESET_PREFIX: &str = "pull-request-defer-preset-";
 pub fn pr_defer_preset_id(minutes: u64) -> String {
     format!("{PR_DEFER_PRESET_PREFIX}{minutes}")
 }
+
+pub const HOVERCARD_FOOTER_SELECTOR: &str = "hovercard-footer";
+pub const ISSUE_RICH_CONTENT_SELECTOR: &str = "issue-rich-content";
+pub const ISSUE_CARD_SECTIONS_SELECTOR: &str = "issue-card-sections";

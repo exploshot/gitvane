@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 
 use gpui::{ClickEvent, Div, SharedString, Stateful, div, px, rgb};
@@ -135,10 +136,7 @@ fn title_line(row: &RowView, blocked: bool) -> Div {
     let primary = (row.actions.primary != RecentAction::Relocate)
         .then(|| repository_action_selector(&row.path, row.actions.primary));
     let current = repository_current_selector(&row.path);
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .when_some(primary, |line, selector| line.debug_selector(move || selector))
         .when(blocked, |line| line.opacity(theme::DISABLED_OPACITY))
         .child(

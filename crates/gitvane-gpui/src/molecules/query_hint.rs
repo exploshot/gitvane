@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::ops::Range;
 
 use gpui::prelude::*;
@@ -21,18 +22,15 @@ pub fn query_hint<A: Clone + 'static>(
 ) -> Div {
     let token_color = theme::query_invalid_color();
     let problem = match &hint.problem {
-        HintProblem::UnknownQualifier(name) => h_flex()
-            .gap(px(theme::SPACE_6_PX))
+        HintProblem::UnknownQualifier(name) => layout::inline(px(theme::SPACE_6_PX))
             .child(hint_text(copy::PR_QUERY_HINT_UNKNOWN))
             .child(mono_text(name.clone(), token_color)),
-        HintProblem::InvalidValue(value) => h_flex()
-            .gap(px(theme::SPACE_6_PX))
+        HintProblem::InvalidValue(value) => layout::inline(px(theme::SPACE_6_PX))
             .child(mono_text(value.clone(), token_color))
             .child(hint_text(copy::PR_QUERY_HINT_INVALID)),
     };
     let suggestion = hint.fix.as_ref().map(|fix| {
-        h_flex()
-            .gap(px(theme::SPACE_6_PX))
+        layout::inline(px(theme::SPACE_6_PX))
             .child(hint_text(copy::PR_QUERY_HINT_DID_YOU_MEAN))
             .child(text_action(
                 REPO_PR_QUERY_FIX_ID,

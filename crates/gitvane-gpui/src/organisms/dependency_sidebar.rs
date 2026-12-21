@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -69,7 +70,7 @@ fn data_row(
 ) -> Div {
     labelled_row(
         label,
-        div().flex().items_center().gap_2().children(status).child(icon_button(
+        layout::inline(layout::NORMAL).children(status).child(icon_button(
             id,
             IconName::RefreshCw,
             tooltip,
@@ -98,9 +99,7 @@ fn advisories_status(
         return view.advisories_status.clone().map(|status| muted_text(status).into_any_element());
     }
     Some(
-        div()
-            .flex()
-            .flex_col()
+        gpui_base::v_flex()
             .items_end()
             .gap_1()
             .child(muted_text(copy::DEPENDENCY_DATA_LOOKUPS_OFF))
@@ -185,17 +184,20 @@ fn ref_row(
         footer: Vec::new(),
     });
     let dismiss = Rc::clone(on_action);
-    v_flex().gap_1().debug_selector(|| selector.to_owned()).child(section_title(label)).child(
-        switcher_dropdown(
-            selector,
-            trigger,
-            panel,
-            DropdownAlign::Start,
-            theme::MENU_WIDTH_PX,
-            move |_, _, cx| dismiss(DependencyAction::SetRefMenu(None), cx),
+    layout::column(layout::COMPACT)
+        .debug_selector(|| selector.to_owned())
+        .child(section_title(label))
+        .child(
+            switcher_dropdown(
+                selector,
+                trigger,
+                panel,
+                DropdownAlign::Start,
+                theme::MENU_WIDTH_PX,
+                move |_, _, cx| dismiss(DependencyAction::SetRefMenu(None), cx),
+            )
+            .w_full(),
         )
-        .w_full(),
-    )
 }
 
 fn refs_section(
@@ -314,10 +316,7 @@ fn cooldown_stepper(
     );
     labelled_row(
         label,
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
+        layout::inline(layout::COMPACT)
             .child(step(0, IconName::Minus, copy::DEPENDENCY_COOLDOWN_DECREASE, -1, effective > 0))
             .child(muted_text(value))
             .child(step(
@@ -409,9 +408,7 @@ pub fn dependency_sidebar(
     props: DependencySidebar,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Scrollable<Div> {
-    div()
-        .flex()
-        .flex_col()
+    gpui_base::v_flex()
         .flex_none()
         .gap_4()
         .w(px(theme::DEPENDENCY_SIDEBAR_WIDTH_PX))

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
@@ -37,6 +37,7 @@ const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
 const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
+pub const ONLINE_BATCH_ROWS: usize = 50;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
@@ -985,9 +986,50 @@ pub struct FetchedReleases {
     pub first_failure: Option<Error>,
     pub no_stable_release: usize,
     pub unchecked: usize,
+    pub uncached: Vec<DependencyInsight>,
     pub policy_failure: Option<Error>,
     pub today: i64,
     pub fetched_at_millis: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReleaseScan {
+    aggregate: FetchedReleases,
+    pending: VecDeque<Vec<DependencyInsight>>,
+    total: usize,
+}
+
+impl ReleaseScan {
+    pub fn begin(mut aggregate: FetchedReleases) -> Self {
+        let uncached = std::mem::take(&mut aggregate.uncached);
+        let pending: VecDeque<_> =
+            uncached.chunks(ONLINE_BATCH_ROWS).map(<[DependencyInsight]>::to_vec).collect();
+        Self { total: pending.len(), aggregate, pending }
+    }
+
+    pub fn next_batch(&mut self) -> Option<Vec<DependencyInsight>> {
+        self.pending.pop_front()
+    }
+
+    pub fn position(&self) -> (usize, usize) {
+        (self.total - self.pending.len(), self.total)
+    }
+
+    pub fn absorb(&mut self, batch: FetchedReleases) {
+        let settled = batch.rows.len() + batch.failures() + batch.no_stable_release;
+        let aggregate = &mut self.aggregate;
+        aggregate.unchecked = aggregate.unchecked.saturating_sub(settled);
+        aggregate.no_stable_release += batch.no_stable_release;
+        aggregate.fetched_at_millis = batch.fetched_at_millis;
+        for (ecosystem, count) in batch.failed {
+            *aggregate.failed.entry(ecosystem).or_default() += count;
+        }
+        aggregate.rows.extend(batch.rows);
+    }
+
+    pub fn snapshot(&self) -> ReleaseFetch {
+        ReleaseFetch::Fetched(Box::new(self.aggregate.clone()))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1086,6 +1128,7 @@ where
         first_failure: None,
         no_stable_release: 0,
         unchecked,
+        uncached: Vec::new(),
         policy_failure: None,
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,
@@ -1101,6 +1144,7 @@ where
             (Some(availability), _) => availability,
             (None, None) => {
                 fetch.unchecked += 1;
+                fetch.uncached.push(row.clone());
                 continue;
             }
             (None, Some(transport)) => {

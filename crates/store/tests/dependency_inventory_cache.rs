@@ -1,8 +1,9 @@
 use shared_types::{
-    DependencyIdentity, DependencyInventory, DependencyInventoryRead, DependencyNode,
-    DependencyNotice, DependencyRelation, Ecosystem, PackageSource,
+    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_RESOLVER_VERSION, DependencyIdentity,
+    DependencyInventory, DependencyInventoryRead, DependencyNode, DependencyNotice,
+    DependencyRelation, Ecosystem, PackageSource,
 };
-use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
+use store::engine::{DEFAULT_COMMIT_LIMITS, DEPENDENCY_INVENTORY, Engine, RecordKey, WriteSet};
 use store::{get_dependency_inventory, put_dependency_inventory};
 
 const REPOSITORY: &str = "/repo/one/.git";
@@ -59,17 +60,46 @@ fn non_empty_inventory_with_tagged_enums_round_trips_across_a_second_put() {
     let first = read(FIRST_COMMIT);
     let second = read(SECOND_COMMIT);
 
-    put_dependency_inventory(&engine, REPOSITORY, FIRST_COMMIT, &ecosystems, &first)
-        .expect("first put");
+    let legacy_key = RecordKey::new()
+        .text(REPOSITORY)
+        .text(FIRST_COMMIT)
+        .u32(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)
+        .u32(DEPENDENCY_RESOLVER_VERSION)
+        .text(Ecosystem::CratesIo.name());
+    let encoded = serde_json::to_vec(&first).expect("encode legacy inventory");
+    let legacy = serde_json::from_value(serde_json::json!(encoded)).expect("legacy record");
+    let mut write = WriteSet::new();
+    write.put(&DEPENDENCY_INVENTORY, &legacy_key, &legacy).expect("legacy put");
+    engine.submit(write).expect("submit").wait().expect("persist");
+    assert_eq!(
+        get_dependency_inventory(&engine, REPOSITORY, FIRST_COMMIT, FIRST_COMMIT, &ecosystems)
+            .expect("migrate legacy commit key"),
+        Some(first.clone())
+    );
+    let mut delete = WriteSet::new();
+    delete.delete(&DEPENDENCY_INVENTORY, &legacy_key).expect("remove legacy key");
+    engine.submit(delete).expect("submit").wait().expect("persist");
     put_dependency_inventory(&engine, REPOSITORY, SECOND_COMMIT, &ecosystems, &second)
         .expect("second put scans the first");
 
+    engine.close().expect("close");
+    let engine =
+        Engine::open(&directory.path().join("engine.redb"), DEFAULT_COMMIT_LIMITS).expect("reopen");
     assert_eq!(
-        get_dependency_inventory(&engine, REPOSITORY, FIRST_COMMIT, &ecosystems).expect("get"),
-        Some(first)
+        get_dependency_inventory(&engine, REPOSITORY, FIRST_COMMIT, FIRST_COMMIT, &ecosystems)
+            .expect("get"),
+        Some(first.clone())
     );
     assert_eq!(
-        get_dependency_inventory(&engine, REPOSITORY, SECOND_COMMIT, &ecosystems).expect("get"),
+        get_dependency_inventory(&engine, REPOSITORY, SECOND_COMMIT, SECOND_COMMIT, &ecosystems)
+            .expect("get"),
         Some(second)
+    );
+    let mut reused = first;
+    reused.inventory.revision_oid = SECOND_COMMIT.to_owned();
+    assert_eq!(
+        get_dependency_inventory(&engine, REPOSITORY, FIRST_COMMIT, SECOND_COMMIT, &ecosystems)
+            .expect("same tree at another revision"),
+        Some(reused)
     );
 }

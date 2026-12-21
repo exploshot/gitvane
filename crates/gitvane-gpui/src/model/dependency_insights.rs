@@ -34,8 +34,8 @@ use super::dependency_compare::{
 };
 use super::dependency_explore::{ExploreData, ExploreState, LocationKind};
 use super::dependency_facets::{
-    DependencyPolicyView, FacetFilter, FacetGroupView, FacetSubject, FacetValue, PackageId,
-    RelationFacet, StatusFacet, policy_applies, policy_views,
+    DependencyPolicyView, FacetFilter, FacetGroup, FacetGroupView, FacetSubject, FacetValue,
+    PackageId, RelationFacet, StatusFacet, policy_applies, policy_views,
 };
 use super::dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField, PolicyTarget,
@@ -1251,7 +1251,7 @@ impl InventoryData {
         view.syncing = state.syncing;
         view.manifests = self.manifests.len();
         view.online = self.online_scan_available;
-        view.advisories_status = if state.syncing {
+        view.advisories_status = if state.syncing || state.matching {
             Some(copy::DEPENDENCY_DATA_SYNCING.to_owned())
         } else if self.advisories_offline {
             Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
@@ -1352,6 +1352,7 @@ struct TabDetail {
 #[derive(Debug, Default)]
 struct InventoryState {
     loads: LoadGate,
+    matching: bool,
     policy_loads: LoadGate,
     compares: LoadGate,
     details: LoadGate,
@@ -2117,6 +2118,7 @@ impl DependencyInsightsModel {
         state.drop_selection();
         state.menu = None;
         state.loaded_head = head.clone();
+        state.matching = true;
         DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
 
@@ -2187,6 +2189,7 @@ impl DependencyInsightsModel {
                 (InventoryLoad::Unavailable(reason), None)
             }
         };
+        self.inventory.matching = false;
         self.inventory.load = load;
         self.reorder_compare();
         direct
@@ -2208,7 +2211,11 @@ impl DependencyInsightsModel {
 
     pub fn fail_inventory(&mut self, generation: u64) -> bool {
         let state = &mut self.inventory;
-        settle(&state.loads, generation, &mut state.load, InventoryLoad::Failed)
+        let admitted = settle(&state.loads, generation, &mut state.load, InventoryLoad::Failed);
+        if admitted {
+            state.matching = false;
+        }
+        admitted
     }
 
     pub fn begin_compare(&mut self) -> Option<DependencyCompareLoad> {
@@ -2562,6 +2569,10 @@ impl DependencyInsightsModel {
         };
         if state.compare {
             self.apply_delta_view(&mut view, &query, window);
+            if state.matching {
+                view.facets.retain(|group| group.group != FacetGroup::Status);
+                view.summary = None;
+            }
             return view;
         }
         match &state.load {
@@ -2600,11 +2611,15 @@ impl DependencyInsightsModel {
                             Line::Group { group, count, collapsed } => {
                                 Some(DependencyLineView::Group(DependencyGroupView {
                                     group,
-                                    label: risk_label(
-                                        group,
-                                        data.advisories_offline && data.releases_offline,
-                                        state.syncing,
-                                    ),
+                                    label: if state.matching {
+                                        copy::DEPENDENCY_FACET_SYNCING
+                                    } else {
+                                        risk_label(
+                                            group,
+                                            data.advisories_offline && data.releases_offline,
+                                            state.syncing,
+                                        )
+                                    },
                                     count,
                                     collapsed,
                                 }))
@@ -2622,6 +2637,10 @@ impl DependencyInsightsModel {
                     DependencyInventoryBody::Rows { lines, total, first, shown }
                 };
             }
+        }
+        if state.matching {
+            view.facets.retain(|group| group.group != FacetGroup::Status);
+            view.summary = None;
         }
         view
     }

@@ -5,7 +5,8 @@ use gitvane_core::dependency_local::{
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID};
 use gitvane_gpui::model::{
-    DependencyInsightsModel, DependencyInventoryBody, ExploreData, RepositorySubview, read_notices,
+    DependencyInsightsModel, DependencyInventoryBody, ExploreData, FacetGroup, RepositorySubview,
+    read_notices,
 };
 use gpui::{Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point};
 use shared_types::{
@@ -424,6 +425,11 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
         matches!(view.body, DependencyInventoryBody::Rows { .. }),
         "a reload should keep painting the cached rows instead of the loading skeleton"
     );
+
+    assert!(!view.facets.is_empty());
+    assert!(view.facets.iter().all(|group| group.group != FacetGroup::Status));
+    assert!(view.summary.is_none());
+    assert_eq!(view.advisories_status.as_deref(), Some(copy::DEPENDENCY_DATA_SYNCING));
 
     let explore_generation = model.explore_mut().begin(root.clone());
     let tree = DependencyTreeView {

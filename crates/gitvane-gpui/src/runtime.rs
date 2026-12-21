@@ -25,7 +25,7 @@ use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
     LoadedRows, MatchedInventory, ReleaseFetch, ReleaseLookup, compare_inventories,
     configured_settings, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
-    raw_inventory, require_online, working_tree_summary,
+    require_online, working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, PolicyChange, PolicyOutcome, read as read_policies};
 use gitvane_core::flow_start;
@@ -3917,21 +3917,6 @@ impl RepositoryRuntime {
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let read = |operation| session.load(path.clone(), operation);
             matched_inventory(&read, &source.store, &source.directory, head).await
-        })
-    }
-
-    pub fn dependency_inventory_raw(
-        &self,
-        path: PathBuf,
-        head: String,
-    ) -> RuntimeFuture<MatchedInventory> {
-        let source = self.dependencies.clone();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let source = source
-                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
-            let read = |operation| session.load(path.clone(), operation);
-            raw_inventory(&read, &source.store, head).await
         })
     }
 

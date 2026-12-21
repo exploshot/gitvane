@@ -748,14 +748,15 @@ fn inventory_of(
     cache: Option<&Engine>,
 ) -> Result<DependencyInventoryRead> {
     let ecosystems = &DEPENDENCY_ECOSYSTEMS;
+    let source = RevisionBlobSource::open(path)?;
+    let reader = source.revision(oid)?;
+    let identity = reader.tree_identity();
     if let Some(engine) = cache
         && let Some(cached) =
-            store::get_dependency_inventory(engine, repository_id, oid, ecosystems)?
+            store::get_dependency_inventory(engine, repository_id, &identity, oid, ecosystems)?
     {
         return Ok(cached);
     }
-    let source = RevisionBlobSource::open(path)?;
-    let reader = source.revision(oid)?;
     let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(|name| (*name).to_owned());
     let listing = reader.list_blob_paths_by_name(&names.collect())?;
     let (documents, read_truncated) = read_documents(&reader, listing.paths)?;
@@ -771,7 +772,7 @@ fn inventory_of(
     computed.truncated |= incomplete.is_some();
     let read = DependencyInventoryRead { inventory: computed, direct, incomplete, notices };
     if let Some(engine) = cache {
-        store::put_dependency_inventory(engine, repository_id, oid, ecosystems, &read)?;
+        store::put_dependency_inventory(engine, repository_id, &identity, ecosystems, &read)?;
     }
     Ok(read)
 }

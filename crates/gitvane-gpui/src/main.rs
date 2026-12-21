@@ -110,12 +110,17 @@ fn main() {
         Ok(remote) => Arc::new(remote),
         Err(error) => fail(STAGE_REMOTE, error),
     };
+    let cache_engine = match store::open_cache_engine(&data_dir) {
+        Ok(engine) => Arc::new(engine),
+        Err(error) => fail(STAGE_CACHE, error),
+    };
     let session = match DashboardSession::open_with_cache(
         Arc::clone(&store),
         startup_profile(),
         remote.reopener(),
         remote.sessions_provider(),
         Arc::clone(&cache),
+        Some(cache_engine),
     ) {
         Ok(session) => Arc::new(session),
         Err(error) => fail(STAGE_SESSION, error),

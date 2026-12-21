@@ -1,6 +1,7 @@
 use crate::copy;
 use crate::model::mermaid_flowchart::{
-    DiagramShape, Direction, Flowchart, MermaidError, QUOTE, content_lines, is_id_char, split_while,
+    DiagramShape, Direction, EdgeSpec, Flowchart, MermaidError, Node, QUOTE, body_lines,
+    is_id_char, split_while,
 };
 
 const HEADERS: [&str; 2] = ["stateDiagram", "stateDiagram-v2"];
@@ -34,10 +35,7 @@ fn endpoint(chart: &mut Flowchart, token: &str, side: Side) -> Result<usize, Mer
     if token.is_empty() || !token.chars().all(is_id_char) {
         return Err(MermaidError::Malformed);
     }
-    match chart.known_state(token) {
-        Some(index) => Ok(index),
-        None => chart.state(token, token, DiagramShape::Rounded),
-    }
+    chart.node_index(Node::plain(token, DiagramShape::Rounded))
 }
 
 fn describe(chart: &mut Flowchart, id: &str, text: &str) -> Result<(), MermaidError> {
@@ -76,7 +74,7 @@ fn transition(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
     }
     let from = endpoint(chart, source, Side::Source)?;
     let to = endpoint(chart, target, Side::Target)?;
-    chart.connect(from, to, label, true)
+    chart.link(from, to, EdgeSpec { label, arrow: true, visible: true })
 }
 
 fn describe_line(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
@@ -86,15 +84,11 @@ fn describe_line(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> 
     }
 }
 
-fn statement(
-    chart: &mut Flowchart,
-    direction: &mut Direction,
-    line: &str,
-) -> Result<(), MermaidError> {
+fn statement(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
     let (word, rest) = split_while(line, is_id_char);
     let spaced = rest.starts_with(char::is_whitespace);
     if word == DIRECTION_KEYWORD && spaced {
-        *direction = Direction::parse(rest.trim()).ok_or(MermaidError::Unsupported)?;
+        chart.direction = Direction::parse(rest.trim()).ok_or(MermaidError::Unsupported)?;
         return Ok(());
     }
     if word == STATE_KEYWORD && spaced && line.ends_with(COMPOSITE_OPEN) {
@@ -113,12 +107,8 @@ fn statement(
 }
 
 pub fn parse_state_diagram(source: &str) -> Result<Flowchart, MermaidError> {
-    let mut lines = content_lines(source);
-    if !lines.next().is_some_and(|header| HEADERS.contains(&header)) {
-        return Err(MermaidError::WrongKind);
-    }
-    let mut direction = Direction::TopDown;
-    let mut chart = Flowchart::empty(direction);
+    let lines = body_lines(source, &HEADERS)?;
+    let mut chart = Flowchart::empty(Direction::TopDown);
     let mut in_note = false;
     for line in lines {
         if in_note {
@@ -133,11 +123,7 @@ pub fn parse_state_diagram(source: &str) -> Result<Flowchart, MermaidError> {
         if line == COMPOSITE_CLOSE {
             continue;
         }
-        statement(&mut chart, &mut direction, line)?;
+        statement(&mut chart, line)?;
     }
-    if chart.is_empty() {
-        return Err(MermaidError::Malformed);
-    }
-    chart.set_direction(direction);
-    Ok(chart)
+    chart.populated()
 }

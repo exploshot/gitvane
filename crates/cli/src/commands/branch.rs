@@ -381,8 +381,8 @@ pub enum BranchCommand {
         #[arg(help = "Delete the branch even when it is not merged", short = 'D', long)]
         force: bool,
         #[arg(help = REMOTE_HELP, long, value_parser = crate::parse_text)]
-        remote: Option<String>,
-        #[arg(help = INTO_HELP, long, requires = "remote", value_parser = crate::parse_text)]
+        on_remote: Option<String>,
+        #[arg(help = INTO_HELP, long, requires = "on_remote", value_parser = crate::parse_text)]
         into: Option<String>,
         #[command(flatten)]
         token: super::transport::TokenArgs,
@@ -514,10 +514,10 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
         BranchCommand::Create { name, start, checkout } => {
             create(target, name, start, checkout).await
         }
-        BranchCommand::Delete { names, force, remote: Some(remote), into, token } => {
+        BranchCommand::Delete { names, force, on_remote: Some(remote), into, token } => {
             super::branch_safety::delete(target, remote, names, into, force, &token).await
         }
-        BranchCommand::Delete { names, force, remote: None, .. } => match names.as_slice() {
+        BranchCommand::Delete { names, force, on_remote: None, .. } => match names.as_slice() {
             [name] => delete(target, name.clone(), force).await,
             _ => {
                 Err(shared_errors::Error::Validation { reason: LOCAL_DELETE_SINGLE.to_owned() }

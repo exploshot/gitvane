@@ -1399,8 +1399,16 @@ fn branch_remote_delete_batches_guarded_results_and_force() {
     let (exit, reply) = json_in(
         &fixture.path,
         [
-            "branch", "delete", "--remote", "origin", "--into", "HEAD", "ahead", "missing",
-            "stale", "landed",
+            "branch",
+            "delete",
+            "--on-remote",
+            "origin",
+            "--into",
+            "HEAD",
+            "ahead",
+            "missing",
+            "stale",
+            "landed",
         ],
     );
     assert_ne!(exit, 0, "{reply}");
@@ -1414,7 +1422,7 @@ fn branch_remote_delete_batches_guarded_results_and_force() {
     assert!(bare.find_reference("refs/heads/landed").is_err());
     assert_eq!(bare.branches(Some(git2::BranchType::Local)).unwrap().count(), population - 1);
     let (exit, reply) =
-        json_in(&fixture.path, ["branch", "delete", "--remote", "origin", "--force", "ahead"]);
+        json_in(&fixture.path, ["branch", "delete", "--on-remote", "origin", "--force", "ahead"]);
     assert_eq!(exit, 0, "{reply}");
     assert!(bare.find_reference("refs/heads/ahead").is_err());
     assert!(bare.find_reference("refs/heads/stale").is_ok());

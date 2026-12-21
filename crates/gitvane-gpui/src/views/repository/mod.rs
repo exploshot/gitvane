@@ -63,8 +63,8 @@ use crate::instrumentation::{
     RepositoryOpenProbe,
 };
 use crate::jobs::{
-    BackgroundJobs, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled, is_scheduler_shutdown,
-    is_superseded, track, track_read,
+    BackgroundJobs, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled, is_live_duplicate,
+    is_scheduler_shutdown, is_superseded, track, track_read,
 };
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
@@ -2047,6 +2047,7 @@ impl RepositoryView {
 
     fn scroll_to_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
         self.supersede_reveal();
+        self.reveal_retries = 0;
         if self.show_revealed(sha, cx) {
             return;
         }
@@ -4795,17 +4796,17 @@ impl RepositoryView {
                 push_note(&self.messages, copy::COMMIT_UNREACHABLE, Some(revision.to_owned()), cx);
                 self.load_page(cx);
             }
+            Err(error) if is_live_duplicate(&error) && !is_scheduler_shutdown(&error) => {
+                self.reveal_window(revision, None, cx);
+            }
             Err(error) if is_superseded(&error) && self.reveal_retries < REVEAL_RETRY_LIMIT => {
                 self.reveal_retries += 1;
                 self.reveal_window(revision, None, cx);
             }
-            Err(error) if is_superseded(&error) => {
-                self.load_page(cx);
-                self.verify_selection(cx);
-            }
             Err(error) => {
                 self.report_history_failure(error.to_string(), cx);
                 self.load_page(cx);
+                self.verify_selection(cx);
             }
         }
         self.sync_history_job(cx);

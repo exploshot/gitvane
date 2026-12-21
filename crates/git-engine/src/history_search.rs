@@ -45,6 +45,9 @@ pub fn search_history(
         && let Some(commit) = commit_by_oid_prefix(&repo, &request.pattern)?
     {
         hits.push(search_hit(&commit)?);
+        if request.pattern.len() == commit.id().to_string().len() {
+            return Ok(HistorySearchOutcome { hits, examined: 1, truncated: false });
+        }
     }
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)

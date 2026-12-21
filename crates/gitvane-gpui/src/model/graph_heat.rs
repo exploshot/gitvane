@@ -28,6 +28,7 @@ pub struct GraphHeat {
     snapshot: Option<String>,
     values: HashMap<u64, u64>,
     wanted: Option<HeatRequest>,
+    span: Range<u64>,
     failed: Option<(String, GraphHeatMetric)>,
 }
 
@@ -73,10 +74,12 @@ impl GraphHeat {
             self.values.clear();
             self.wanted = None;
         }
+        let same_span = self.span == span;
+        self.span = span.clone();
         let start = span.clone().find(|position| !self.values.contains_key(position))?;
         let count = (span.end - start).min(u64::from(GRAPH_HEAT_RANGE_LIMIT)) as u32;
         let request = HeatRequest { snapshot: snapshot.to_owned(), start, count, metric };
-        if self.is_wanted(&request) {
+        if self.is_wanted(&request) && same_span {
             return None;
         }
         self.wanted = Some(request.clone());
@@ -84,15 +87,8 @@ impl GraphHeat {
     }
 
     pub fn first_failure(&mut self, request: &HeatRequest) -> bool {
-        if self.is_wanted(request) {
-            self.wanted = None;
-        }
         let key = (request.snapshot.clone(), request.metric);
-        if self.failed.as_ref() == Some(&key) {
-            return false;
-        }
-        self.failed = Some(key);
-        true
+        self.failed.replace(key.clone()) != Some(key)
     }
 
     pub fn is_wanted(&self, request: &HeatRequest) -> bool {

@@ -356,12 +356,12 @@ fn progress_callback_cancels_before_scanning_more_commits() {
 }
 
 #[test]
-fn oid_lookup_keeps_the_direct_hit_before_content_hits() {
+fn oid_lookup_returns_full_ids_immediately_and_keeps_prefix_content_hits() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
     let direct = commit(&repo, directory.path(), None, "direct", "base\n");
     let prefix = &direct.to_string()[..12];
-    let content = commit(&repo, directory.path(), Some(direct), "content", prefix);
+    let content = commit(&repo, directory.path(), Some(direct), "content", &direct.to_string());
     for mode in [HistorySearchMode::Occurrences, HistorySearchMode::ChangedLines] {
         let result = search_history(
             directory.path().to_str().unwrap(),
@@ -374,6 +374,16 @@ fn oid_lookup_keeps_the_direct_hit_before_content_hits() {
         assert_eq!(result.hits[0].sha, direct.to_string());
         assert_eq!(result.hits[1].sha, content.to_string());
         assert!(!result.truncated);
+        let full = search_history(
+            directory.path().to_str().unwrap(),
+            &HistorySearchRequest { mode, pattern: direct.to_string(), path: None },
+            |_| panic!("a resolved full ID must not start a content walk"),
+        )
+        .unwrap();
+        assert_eq!(full.examined, 1);
+        assert_eq!(full.hits.len(), 1);
+        assert_eq!(full.hits[0].sha, direct.to_string());
+        assert!(!full.truncated);
     }
 }
 

@@ -110,18 +110,38 @@ fn starting_another_pull_clears_success_even_when_it_never_completes() {
 }
 
 #[test]
-fn failed_heat_ranges_retry_without_repeating_the_failure_notice() {
+fn failed_heat_ranges_wait_for_a_changed_span_without_repeating_the_failure_notice() {
     let mut heat = GraphHeat::default();
     heat.select(Some(GraphHeatMetric::Churn));
     let request = heat.plan(SNAPSHOT, 0..10).unwrap();
     assert!(heat.is_wanted(&request));
     assert!(heat.first_failure(&request));
-    assert_eq!(heat.plan(SNAPSHOT, 0..10), Some(request.clone()));
-    assert!(!heat.first_failure(&request));
-    assert_eq!(heat.plan(SNAPSHOT, 0..10), Some(request.clone()));
+    for _ in 0..GRAPH_HEAT_RANGE_LIMIT {
+        assert_eq!(heat.plan(SNAPSHOT, 0..10), None);
+        assert!(!heat.first_failure(&request));
+    }
     let newer = heat.plan(SNAPSHOT, 10..20).unwrap();
     assert!(!heat.first_failure(&request));
     assert!(heat.is_wanted(&newer));
+    assert!(!heat.first_failure(&newer));
+    assert_eq!(heat.plan(SNAPSHOT, 10..20), None);
+    let returned = heat.plan(SNAPSHOT, 0..10).unwrap();
+    assert_eq!(returned, request);
+    assert!(!heat.first_failure(&returned));
+    let capped_span = 0..u64::from(GRAPH_HEAT_RANGE_LIMIT);
+    let capped = heat.plan(SNAPSHOT, capped_span.clone()).unwrap();
+    assert!(!heat.first_failure(&capped));
+    assert_eq!(heat.plan(SNAPSHOT, capped_span), None);
+    assert_eq!(heat.plan(SNAPSHOT, 0..u64::from(GRAPH_HEAT_RANGE_LIMIT) + 1), Some(capped));
+    let refreshed = heat.plan("new snapshot", 0..10).unwrap();
+    assert!(heat.first_failure(&refreshed));
+    assert_eq!(heat.plan("new snapshot", 0..10), None);
+    heat.select(Some(GraphHeatMetric::FilesChanged));
+    let changed_metric = heat.plan("new snapshot", 0..10).unwrap();
+    assert!(heat.first_failure(&changed_metric));
+    assert_eq!(heat.plan("new snapshot", 0..10), None);
+    assert_eq!(heat.plan("empty snapshot", 0..0), None);
+    assert!(!heat.is_wanted(&changed_metric));
 }
 
 struct HeatHost {
@@ -182,13 +202,4 @@ fn reselecting_the_active_heat_metric_keeps_cached_values() {
     heat.select(Some(GraphHeatMetric::Churn));
     assert_eq!(heat.percent(SNAPSHOT, 0), Some(before));
     assert!(heat.plan(SNAPSHOT, 0..1).is_none());
-}
-
-#[test]
-fn heat_requests_use_the_shared_runtime_range_limit() {
-    let mut heat = GraphHeat::default();
-    heat.select(Some(GraphHeatMetric::FilesChanged));
-    let request = heat.plan(SNAPSHOT, 0..u64::from(GRAPH_HEAT_RANGE_LIMIT) + 1).unwrap();
-    assert!(request.count > 0);
-    assert_eq!(request.count, GRAPH_HEAT_RANGE_LIMIT);
 }

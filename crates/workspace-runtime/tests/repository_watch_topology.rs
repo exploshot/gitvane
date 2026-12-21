@@ -281,6 +281,38 @@ fn create_linked_worktree(path: &Path, destination: &Path) {
 }
 
 #[test]
+fn linked_worktree_index_lock_is_ignored_but_rename_to_index_invalidates() {
+    const QUIET_WINDOW: Duration = Duration::from_secs(1);
+    const SETTLE_WINDOW: Duration = Duration::from_millis(300);
+
+    // see NGG-4296
+    let directory = fixture();
+    let linked_directory = tempfile::tempdir().unwrap();
+    create_linked_worktree(directory.path(), &linked_directory.path().join("linked"));
+    let metadata: Vec<_> = std::fs::read_dir(directory.path().join(".git/worktrees"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(metadata.len(), 1);
+    let index = metadata[0].join("index");
+    let lock = metadata[0].join("index.lock");
+    assert!(index.is_file());
+    let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
+    while let Ok(event) = receiver.recv_timeout(SETTLE_WINDOW) {
+        assert!(event.error.is_none(), "{:?}", event.error);
+    }
+    std::fs::copy(&index, &lock).unwrap();
+    assert!(lock.is_file());
+    assert!(matches!(receiver.recv_timeout(QUIET_WINDOW), Err(mpsc::RecvTimeoutError::Timeout)));
+    std::fs::rename(&lock, &index).unwrap();
+    let event = receiver.recv_timeout(WATCH_DEADLINE).unwrap();
+    assert!(event.error.is_none(), "{:?}", event.error);
+    assert_eq!(event.generation, 17);
+    assert!(event.sequence > 0);
+    service.shutdown().unwrap();
+}
+
+#[test]
 fn remote_ref_classifier_distinguishes_ref_locks_and_full_scan_paths() {
     let cases = [
         ("packed-refs", None, true),

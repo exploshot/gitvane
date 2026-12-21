@@ -119,7 +119,7 @@ class LaneOptionTests(unittest.TestCase):
         body = verify_body[verify_body.index('const clippyWithPackageTests'):]
         body = body[:body.index('const runRust')]
         self.assertIn("{ name: 'clippy', run: clippyLane }", body)
-        self.assertIn("{ name: 'packageTests', run: () => this.laneGateRun(built, laneGates, packageTestJobs, timeoutMs) }", body)
+        self.assertIn("{ name: 'packageTests', run: () => runCargo(() => this.laneGateRun(built, laneGates, packageTestJobs, timeoutMs)) }", body)
         self.assertIn('maxConcurrent: 2', body)
         self.assertNotIn('built.sync()', body)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
@@ -127,7 +127,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn('maxConcurrent: concurrentGates, reportAll: true, timeoutMs', run)
         self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
         self.assertIn('tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME', verify_body)
-        self.assertIn("concurrentPackageTestBuild = new Map(laneGates.length === 0 ? [] : [[RUST_LANE, 1]])", verify_body)
+        self.assertIn("concurrentRustProcesses = new Map([[RUST_LANE, (tests ? MAX_CONCURRENT_TEST_SHARDS : Number(laneGates.length > 0)) + CI_TOOL_TEST_CONCURRENCY]])", verify_body)
         self.assertNotIn('laneGateSteps', source)
         self.assertNotIn('laneOnlyBody', source)
         self.assertIn('withinFastBudget(gate())', source)

@@ -31,17 +31,21 @@ Environment (nothing secret on the command line):
 Engine identity (NGG-4131): the wrapped command gets the leased engine's stable name and id in its environment:
   DAGGER_ENGINE_NAME        e.g. macbook, engine-broker, dagger-engine (absent without a lease)
   DAGGER_ENGINE_ID          the broker's stable engine id (equals the name unless the broker configures another)
+  DAGGER_ENGINE_SLOTS       positive engine capacity: /lease reply overrides an operator value.
+                            No lease: remote engines (ssh Docker, tcp fallback) require an explicit
+                            environment or .env.dagger value. Only a local Docker socket with no
+                            DOCKER_HOST or a local unix DOCKER_HOST implies 1.
   DAGGER_ENGINE_PLATFORM    e.g. linux/arm64 (when the broker reports it)
-  DAGGER_CACHE_SLOT         integer slot index of this lease on its engine (0 = lowest free at grant time, unique
-                            among the broker's live leases, reused after release; a slot of an EXPIRED lease is
-                            withheld for max_lease_age, but still flock() your <engine>/<slot>
-                            directory): key per-engine gate locks and cache directories on
+  DAGGER_CACHE_SLOT         integer slot index of this lease on its engine, 0 <= slot < slots (lowest
+                            free at grant time, unique per engine among the broker's live leases, reused
+                            after release; a slot of an EXPIRED lease is withheld for max_lease_age, but
+                            still flock() your <engine>/<slot> directory); a reply outside that range is
+                            refused: key per-engine gate locks and cache directories on
                             <engine>/<slot>, not on the engine URL (concurrent leases share an
                             engine). An inherited value is kept unless the lease supplies a slot.
   DAGGER_LEASE_ID is NOT exported (a lease id is the holder's capability). The wrapper also prints one line to stderr:
-  "dagger-lease: engine <name> (id <id>, <platform>)". With the DAGGER_FALLBACK_URL engine none of these is set
-  (no lease, identity unknown) and inherited values of the others are removed. Values are checked against a strict
-  character set before export.
+  "dagger-lease: engine <name> (id <id>, <platform>)". Fallback removes inherited identity;
+  an explicitly set DAGGER_ENGINE_SLOTS survives. Identity values are validated before export.
 
 Flow: POST /lease (long poll) -> export _EXPERIMENTAL_DAGGER_RUNNER_HOST=<engine_url> -> check the engine is
 reachable from THIS host (TCP connect) -> run the command -> DELETE /lease on every way out (exit, failure,
@@ -381,7 +385,8 @@ def ident(v):
 
 
 SLOT_VAR = "DAGGER_CACHE_SLOT"
-IDENT_VARS = ("DAGGER_ENGINE_NAME", "DAGGER_ENGINE_ID", "DAGGER_ENGINE_PLATFORM", "DAGGER_CACHE_SLOT")
+ENGINE_SLOTS_VAR = "DAGGER_ENGINE_SLOTS"
+IDENT_VARS = ("DAGGER_ENGINE_NAME", "DAGGER_ENGINE_ID", "DAGGER_ENGINE_PLATFORM", SLOT_VAR)
 LIVE = []  # leases not yet released/consumed: every way out of main() releases them
 
 
@@ -398,6 +403,7 @@ class Lease:
         self.broker, self.id, self.engine = broker, d["lease_id"], d["engine"]
         self.engine_id = ident(d.get("engine_id")) or ident(d["engine"])
         self.engine_platform = ident(d.get("platform"))
+        self.engine_slots = d.get("slots")
         s = d.get("slot")
         self.slot = s if isinstance(s, int) and not isinstance(s, bool) and 0 <= s < 1024 else None
         self.url, self.ttl = d["engine_url"], d.get("ttl", 120)
@@ -407,6 +413,12 @@ class Lease:
         LIVE.append(self)  # N-C6: only after every attribute release() needs exists
         self.thread = threading.Thread(target=self._beat, daemon=True)
         self.thread.start()
+
+    def slots(self):
+        slots = self.engine_slots
+        if type(slots) is not int or slots <= 0 or self.slot is None or self.slot >= slots:
+            raise ValueError("broker engine slot count or lease slot invalid")
+        return slots
 
     def _beat(self):
         warned = False
@@ -652,6 +664,11 @@ def main(argv, env=os.environ):
         if engine_url:
             child_env[RUNNER_VAR] = engine_url
         if lease and engine_url and ident(lease.engine):
+            try:
+                child_env[ENGINE_SLOTS_VAR] = str(lease.slots())
+            except ValueError as error:
+                log(str(error))
+                return EX_TEMPFAIL
             child_env["DAGGER_ENGINE_NAME"] = lease.engine
             child_env["DAGGER_ENGINE_ID"] = lease.engine_id
             if lease.engine_platform:

@@ -57,14 +57,16 @@ class ProductionFeatureSet(unittest.TestCase):
 
     def test_release_pins_compile_runs_after_shards_off_the_volume_chain(self):
         verify = verify_body(SOURCE.read_text())
-        volume = verify[verify.index('const volumeLanes'):verify.index('const guestPinsRelease')]
+        volume = verify[verify.index('const volumeLanes'):verify.index('const volumeChain')]
         names = re.findall(r"\{ name: '(\w+)', run:", volume)
         self.assertGreaterEqual(len(names), 4)
         self.assertIn('guestPins', names)
         self.assertNotIn("'--release'", volume)
-        release = verify[verify.index('const guestPinsRelease'):verify.index('const volumeChain')]
+        release = verify[verify.index('const guestPinsRelease'):verify.index('const ciToolTests')]
         self.assertEqual(release.count("'--release'"), 1)
-        self.assertIn("name: 'guestPinsRelease'", release)
+        phases = verify[verify.index('const output = await verifyLanes(['):]
+        self.assertIn("...timedTasks(tests && laneNames.includes(RUST_LANE) ? [{ name: 'guestPinsRelease', run: guestPinsRelease }]", phases)
+        self.assertIn('], { maxConcurrent: 1, reportAll, timeoutMs })', phases)
         self.assertNotIn('CARGO_SHARDED_TEST_VOLUME', release)
 
 

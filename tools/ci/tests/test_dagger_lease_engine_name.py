@@ -34,6 +34,9 @@ class FakeLease:
         self.okayed = False
         self.released = False
 
+    def slots(self):
+        return 4
+
     def ok(self):
         self.okayed = True
 

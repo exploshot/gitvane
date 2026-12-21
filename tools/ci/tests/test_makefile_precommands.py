@@ -11,12 +11,12 @@ ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z_0-9]*=')
 MAKE_ASSIGNMENT = re.compile(
     r'^(?:(?:override|export) )?([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|\?=|\+=|=)\s*(.*)$')
 KNOWN_SITES = (
-    (186, 'build-cli', 'xcrun'),
-    (335, 'guest-image-dev-publish', 'python3'),
-    (338, 'guest-image-dev-install', 'python3'),
-    (464, 'build-daemon', 'xcrun'),
-    (525, 'microvm-measurement-macos-testbin', 'xcrun'),
-    (586, 'GPUI_MACOS_PREPARE', 'xcrun'),
+    ('build-cli', 'xcrun'),
+    ('guest-image-dev-publish', 'python3'),
+    ('guest-image-dev-install', 'python3'),
+    ('build-daemon', 'xcrun'),
+    ('microvm-measurement-macos-testbin', 'xcrun'),
+    ('GPUI_MACOS_PREPARE', 'xcrun'),
 )
 BUILTINS = {
     ':', '.', '[', 'break', 'cd', 'command', 'continue', 'echo', 'eval',
@@ -442,11 +442,10 @@ class MakefilePrecommandTests(unittest.TestCase):
         invocations = invocations_in(source)
         self.assertGreaterEqual(len(invocations), len(KNOWN_SITES))
         self.assertTrue(invocations)
-        for original_line, target, command in KNOWN_SITES:
+        for target, command in KNOWN_SITES:
             matches = [call for call in invocations
-                       if call.target == target and call.command == command
-                       and abs(call.line - original_line) < len(KNOWN_SITES) * 3]
-            self.assertTrue(matches, f'{target}:{original_line} {command}')
+                       if call.target == target and call.command == command]
+            self.assertTrue(matches, f'{target}: {command}')
         unwrapped = [call for call in invocations
                      if not call.wrapped and call.command != 'MAKE']
         self.assertEqual(unwrapped, [])

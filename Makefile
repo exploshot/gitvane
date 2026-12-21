@@ -15,7 +15,7 @@ override parse-silence = $(if $(filter file,$(origin GATE_SILENCE_SECONDS)),$(va
 override GATE_PRECOMMAND := python3 tools/ci/gate.py precommand --label make-recipe --silence-seconds $(call shell-quote,$(parse-silence)) --
 
 override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES GATE_VERIFY_MINUTES VERIFY_REPORT_ALL GITVANE_ACCOUNT_RELAY_URL_BUILD
+override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST DAGGER_ENGINE_SLOTS LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES GATE_VERIFY_MINUTES VERIFY_REPORT_ALL GITVANE_ACCOUNT_RELAY_URL_BUILD
 override SPACE_MARK := @SP@
 override FACT_PREFIX := FACT.
 override GATE_SETTINGS := $(shell python3 $(GATE_SCRIPT) settings --silence-seconds $(call shell-quote,$(parse-silence)) --space-mark $(SPACE_MARK) $(if $(wildcard .git $(DAGGER_ENV_FILES)),--dagger-names $(DAGGER_SETTING_NAMES)) $(if $(wildcard .git),--git-paths))
@@ -28,7 +28,15 @@ override read-dagger-var = $(patsubst $(1)=%,%,$(filter $(1)=%,$(DAGGER_SETTINGS
 
 DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
 DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
+DAGGER_ENGINE_SLOTS := $(if $(filter environment command line,$(origin DAGGER_ENGINE_SLOTS)),$(DAGGER_ENGINE_SLOTS),$(call read-dagger-var,DAGGER_ENGINE_SLOTS))
+ifneq ($(DAGGER_ENGINE_SLOTS),)
+export DAGGER_ENGINE_SLOTS
+endif
 DAGGER_CACHE_SLOT ?=
+ifneq ($(DAGGER_ENGINE_ID),)
+override DAGGER_ENGINE := $(_EXPERIMENTAL_DAGGER_RUNNER_HOST)
+endif
+override BROKER_RELEASE_TARGETS := gpui-macos-binary gpui-linux-binary gpui-bundle
 
 override DAGGER_ENGINE_OPTIONAL :=
 override DAGGER_LOCAL_DEFAULT :=
@@ -74,7 +82,7 @@ override WATCH_DAGGER_CALL := python3 $(GATE_SCRIPT) lane --managed --engine "$(
 override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci$(DAGGER_CACHE_SLOT_ARG)
 override LANE_CACHE_BUST := $(call read-dagger-var,LANE_CACHE_BUST)
 override LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell $(GATE_PRECOMMAND) python3 -c 'import uuid; print(uuid.uuid4())'),)
-override GATE_STATE = $(shell python3 $(GATE_SCRIPT) gate-state --silence-seconds $(call shell-quote,$(parse-silence)) --space-mark $(SPACE_MARK) --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST)) --cache-slot $(call shell-quote,$(DAGGER_CACHE_SLOT)) $(if $(filter command line,$(origin DAGGER_ENGINE)),,--lease))
+override GATE_STATE = $(shell python3 $(GATE_SCRIPT) gate-state --silence-seconds $(call shell-quote,$(parse-silence)) --space-mark $(SPACE_MARK) --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST)) --cache-slot $(call shell-quote,$(DAGGER_CACHE_SLOT)) $(if $(filter $(BROKER_RELEASE_TARGETS),$(MAKECMDGOALS)),--lease,$(if $(filter command line,$(origin DAGGER_ENGINE)),,--lease)))
 override gate-state = $(subst $(SPACE_MARK), ,$(patsubst $(FACT_PREFIX)$(1)=%,%,$(filter $(FACT_PREFIX)$(1)=%,$(GATE_STATE))))
 override GATE_LOCK = $(call gate-state,LOCK)
 override GATE_EVIDENCE_LOCK = $(or $(call gate-fact,EVIDENCE_LOCK),$(error Cannot resolve Git path gate.evidence.lock))

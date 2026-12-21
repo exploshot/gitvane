@@ -11,6 +11,7 @@ EXPECTED_NETWORK_JOBS = 5
 AGGREGATE_JOB = ('verify.yml', 'verify')
 AGGREGATE_RUN = 'test "$SHARD_RESULT" = success'
 EXPECTED_DAGGER_INSTALLS = 3
+EXPECTED_LEASED_STEPS = 3
 EXPECTED_REGISTRY_PROXY_STEPS = 2
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
 TAILNET_ACTION_NAME = 'tailscale/github-action'
@@ -120,11 +121,25 @@ class CiTailnetRoutingTests(unittest.TestCase):
                 self.assertIn('--max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS"',
                               step['run'])
 
+    def test_leased_workflow_calls_use_the_capacity_aware_entry_point(self):
+        calls = [(path, step['run']) for path, workflow in self.workflows.items()
+                 for job in workflow['jobs'].values() for step in job['steps']
+                 if 'dagger-lease --repo' in step.get('run', '')]
+        self.assertEqual(len(calls), EXPECTED_LEASED_STEPS)
+        for path, script in calls:
+            with self.subTest(path=path):
+                invocations = [line for line in script.splitlines() if 'dagger --mod ci call' in line]
+                self.assertGreater(len(invocations), 0)
+                for invocation in invocations:
+                    self.assertIn('python3 tools/ci/gate.py dagger-call -- dagger --mod ci call',
+                                  invocation)
+
     def test_ci_and_guest_use_clean_cache_slot(self):
         verify = self.workflows['verify.yml']['jobs']['verify-shard']
         gate = next(step for step in verify['steps']
                     if step.get('name') == 'Run verification gate')
-        self.assertIn('call --cache-slot=b verify', gate['run'])
+        self.assertIn('python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b verify',
+                      gate['run'])
         guest = self.workflows['guest-image.yml']['jobs']['guest-image']
         build = next(step for step in guest['steps']
                      if step.get('name') == 'Build native guest image')

@@ -87,6 +87,9 @@ class ReleaseHeader(unittest.TestCase):
             relay = None
             state_file = None
 
+            def slots(self):
+                return 4
+
             def ok(self):
                 return None
 

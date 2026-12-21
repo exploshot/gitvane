@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 
+
 ROOT = Path(__file__).resolve().parents[2]
 FLAKE = ROOT / 'flake.nix'
 DEFINITION = ROOT / 'nix/agent-guest-image.nix'
@@ -591,24 +592,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('return guestImage(source, arch)', entrypoint)
         self.assertNotIn('--rebuild', source)
         self.assertNotIn('GUEST_IMAGE_REBUILD', makefile + workflow)
-        publish = workflow.split('\n  publish:', 1)[1]
-        publish_conditions = re.findall(r'^    if: (.+)$', publish, re.MULTILINE)
-        build_steps = re.findall(r'^' + re.escape(LEASE) + r'make -f Makefile -f "\$RUNNER_TEMP/guest-image\.override\.mk" guest-image (.+)$', workflow, re.MULTILINE)
-        self.assertEqual(len(publish_conditions), 1)
-        self.assertEqual(len(build_steps), 1)
-        dagger_run = 'dagger --mod ci call --cache-slot=b --progress plain'
-        self.assertIn(f"DAGGER_RUN='{dagger_run}'", build_steps[0])
-        override_lines = [line for line in workflow.splitlines()
-                          if line.lstrip().startswith("printf '%s\\n'") and 'guest-image.override.mk' in line]
-        self.assertEqual(len(override_lines), 1)
-        self.assertIn(f"'override DAGGER_RUN := {dagger_run}'", override_lines[0])
-        self.assertIn("'override MAKE := make -f Makefile -f \"$(RUNNER_TEMP)/guest-image.override.mk\"'", override_lines[0])
-        self.assertTrue(override_lines[0].endswith('> "$RUNNER_TEMP/guest-image.override.mk"'))
         self.assertIn('override MAKE := make', makefile)
         self.assertIn("'$(MAKE) --no-print-directory $(MAKECMDGOALS)'", makefile)
-        make_lines = [line for line in workflow.splitlines() if line.startswith(LEASE + 'make -f Makefile ')]
-        self.assertEqual(len(make_lines), 1)
-        self.assertTrue(all(f"DAGGER_RUN='{dagger_run}'" in line for line in make_lines))
 
     def test_ptrace_smoke_runs_on_both_native_builds(self):
         flake = FLAKE.read_text()

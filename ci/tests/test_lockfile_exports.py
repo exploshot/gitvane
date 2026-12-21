@@ -69,7 +69,7 @@ class LockfileExports(unittest.TestCase):
         result = subprocess.run(
             ["make", target, "DAGGER_ENGINE=fixture"],
             cwd=directory,
-            env={**os.environ, "EXPORT_MODE": mode, "VALIDATED_LOCKFILE": original + "\n",
+            env={**os.environ, "DAGGER_ENGINE_SLOTS": "1", "EXPORT_MODE": mode, "VALIDATED_LOCKFILE": original + "\n",
                  "PATH": str(binary) + os.pathsep + os.environ['PATH']},
             capture_output=True,
             text=True,

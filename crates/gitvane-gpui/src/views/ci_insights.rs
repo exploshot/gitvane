@@ -51,6 +51,6 @@ async fn convert(
     loading: impl Future<Output = Result<CiInsights>>,
 ) -> Result<(CiInsights, CiInsightsBody)> {
     let insights = loading.await?;
-    let body = CiInsightsBody::from_insights(insights.clone())?;
+    let body = CiInsightsBody::from_insights(&insights)?;
     Ok((insights, body))
 }

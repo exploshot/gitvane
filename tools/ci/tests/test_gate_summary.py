@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import io
 from pathlib import Path
@@ -49,6 +50,34 @@ class GateSummaryTests(unittest.TestCase):
         self.assertIn('via runner ssh-runner-7', message)
         for record in records:
             self.assertIn(record, message)
+
+    def test_invalid_probe_budget_preserves_failed_lane_status(self):
+        with mock.patch.dict('os.environ', {'GATE_PROBE_SECONDS': 'invalid'}):
+            message = self.lane_stderr(FIXTURE.read_text(), 7)
+        self.assertIn('Cannot classify lane failure', message)
+        self.assertIn('invalid', message)
+
+    def test_verify_failure_summary_preserves_runner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            raw = Path(temporary) / 'raw.log'
+            raw.write_text(FIXTURE.read_text())
+            log = Path(temporary) / 'gate.log'
+            gate.summarize_failure(log, raw, 'ssh-runner-7')
+            self.assertIn('via runner ssh-runner-7', log.read_text())
+            self.assertFalse(raw.exists())
+
+    def test_engine_cache_probe_passes_engine_directly(self):
+        with mock.patch.object(gate, 'probe_command', return_value=SimpleNamespace(stdout=b'')) as probe:
+            self.lane_stderr(FIXTURE.read_text(), 1)
+        tree = ast.parse(Path(gate.__file__).read_text())
+        function = next(node for node in tree.body
+                        if isinstance(node, ast.FunctionDef) and node.name == 'explain_engine_cache')
+        call = next(node for node in ast.walk(function)
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == 'probe_command')
+        self.assertIsInstance(call.args[0].elts[-1], ast.Name)
+        self.assertEqual(call.args[0].elts[-1].id, 'engine')
+        self.assertEqual(probe.call_args.args[0][-2:], ['--engine', 'ssh-runner-7'])
 
     def test_silence_timeout_while_classifying_propagates(self):
         timeout = gate.GateSilenceTimeout('Gate silence bound expired during preflight')

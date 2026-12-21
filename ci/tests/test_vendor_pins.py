@@ -120,6 +120,15 @@ class VendorPinTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'contains links'):
             fixture.run()
 
+    def test_vendored_hard_link_fails(self):
+        fixture = Fixture()
+        self.assertEqual(fixture.run(), (1, 2, []))
+        source = fixture.vendor / CRATE / 'src/lib.rs'
+        external = fixture.vendor.parent / 'external.rs'
+        external.hardlink_to(source)
+        with self.assertRaisesRegex(ValueError, 'contains links'):
+            fixture.run()
+
     def test_archive_symlink_fails(self):
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode='w:gz') as archive:

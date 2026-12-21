@@ -31,7 +31,7 @@ FORMAT_PATH = re.compile(r'^\[warn\]\s+\S+\.(?:[cm]?[jt]sx?|vue|json|css|md|yaml
 ENGINE_SPAN_ERROR = re.compile(r'^\w+\.\w+ ERROR\b')
 ENGINE_CACHE_MISS = re.compile(r'^! ([a-z0-9]{25}): not found$')
 ENGINE_STALE_REFERENCE = re.compile(r'^engine stale reference: ([a-z0-9]{25})$')
-ENGINE_IDENTITY = re.compile(r'\bconnected name=(\S+) client-version=\S+ server-version=(\S+)')
+ENGINE_IDENTITY = re.compile(r'\bconnected (?:name=(\S+) )?client-version=\S+ server-version=(\S+)')
 ENGINE_CACHE_SLOT = re.compile(r'\bci\(cacheSlot: "([a-z0-9]{1,8})"\)')
 ENGINE_CACHE_RECOVERY = ('if it recurs on a rerun, drain every slot on that engine and '
                          'prune its local cache; see NGG-2096')
@@ -103,7 +103,7 @@ class _Evidence:
     def observe_engine(self, line):
         identity = ENGINE_IDENTITY.search(line)
         if identity:
-            self.engine = f'{identity.group(1)} {identity.group(2)}'
+            self.engine = ' '.join(filter(None, identity.groups()))
         slot = ENGINE_CACHE_SLOT.search(line)
         if slot:
             self.cache_slot = slot.group(1)

@@ -3,7 +3,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from daemon_bundle import BUNDLE_FILES, MACOS_TARGET, MAX_BINARY_BYTES, TARGETS, verify_elf, verify_exported_macos
+from daemon_bundle import DAEMON_BUNDLES, MACOS_TARGET, TARGETS, verify_exported
 
 REQUIRED_KEYS = (
     'CFBundleIdentifier',
@@ -13,7 +13,6 @@ REQUIRED_KEYS = (
     'LSMinimumSystemVersion',
     'GitVaneSourceRevision',
 )
-DAEMON_BUNDLES = 'Contents/Resources/daemon-bundles'
 SEAL = 'Contents/_CodeSignature/CodeResources'
 
 
@@ -30,13 +29,7 @@ def validate(app: Path, cargo_manifest: Path) -> None:
     if not icon.is_file() or icon.stat().st_size == 0:
         raise ValueError('bundle icon is missing')
     for target in (MACOS_TARGET, *TARGETS):
-        directory = app / DAEMON_BUNDLES / target
-        if not directory.is_dir() or {path.name for path in directory.iterdir()} != set(BUNDLE_FILES):
-            raise ValueError(f'daemon bundle {target} is missing or has unexpected entries')
-        if target in TARGETS:
-            with (directory / 'gitvane-daemon').open('rb') as stream:
-                verify_elf(stream.read(MAX_BINARY_BYTES + 1), target)
-    verify_exported_macos(app / DAEMON_BUNDLES / MACOS_TARGET, version)
+        verify_exported(app / DAEMON_BUNDLES / target, version, target)
     seal = app / SEAL
     if not seal.is_file() or seal.stat().st_size == 0:
         raise ValueError('bundle signature seal is missing')

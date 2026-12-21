@@ -38,24 +38,10 @@ pub fn get_dependency_inventory(
         inventory_key(repository_id, &format!("{TREE_IDENTITY_PREFIX}{tree_oid}"), ecosystems);
     let snapshot = engine.snapshot()?;
     let cached = snapshot.get(&DEPENDENCY_INVENTORY, &key)?;
-    let (cached, legacy) = match cached {
-        Some(record) => (Some(record), false),
-        None => (
-            snapshot.get(
-                &DEPENDENCY_INVENTORY,
-                &inventory_key(repository_id, commit_oid, ecosystems),
-            )?,
-            true,
-        ),
-    };
-    drop(snapshot);
     let Some(record) = cached else { return Ok(None) };
     let mut read: DependencyInventoryRead =
         serde_json::from_slice(&record.value.0).map_err(store_err("decode", INVENTORY_SUBJECT))?;
     read.inventory.revision_oid = commit_oid.to_owned();
-    if legacy {
-        put_dependency_inventory(engine, repository_id, tree_oid, ecosystems, &read)?;
-    }
     Ok(Some(read))
 }
 

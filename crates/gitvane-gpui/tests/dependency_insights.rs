@@ -5,8 +5,8 @@ use gitvane_core::dependency_local::{
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID};
 use gitvane_gpui::model::{
-    DependencyInsightsModel, DependencyInventoryBody, ExploreData, FacetGroup, RepositorySubview,
-    read_notices,
+    DependencyInsightsModel, DependencyInventoryBody, DependencyLineView, ExploreData, FacetGroup,
+    RefSide, RepositorySubview, read_notices,
 };
 use gpui::{Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point};
 use shared_types::{
@@ -396,13 +396,14 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
     };
 
     let mut model = DependencyInsightsModel::default();
+    model.toggle_group_by_risk();
     let first = model.begin_inventory();
-    let matched = MatchedInventory {
+    let matched = || MatchedInventory {
         outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
             inventory: DependencyInventory {
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
-                nodes: vec![root_node, child_node],
+                nodes: vec![root_node.clone(), child_node.clone()],
                 truncated: false,
             },
             direct: vec![matched_insight(root.clone(), "2.0.0", DependencyInsightStatus::Clear)],
@@ -416,21 +417,34 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
         )],
         online: false,
     };
-    let _ = model.apply_inventory(first.generation, matched);
+    let _ = model.apply_inventory(first.generation, matched());
 
     let second = model.begin_inventory();
     assert!(model.inventory_admits(second.generation));
     let view = model.inventory_view(|total| 0..total);
-    assert!(
-        matches!(view.body, DependencyInventoryBody::Rows { .. }),
-        "a reload should keep painting the cached rows instead of the loading skeleton"
-    );
+    let DependencyInventoryBody::Rows { lines, .. } = &view.body else {
+        panic!("a reload should retain rows while matching");
+    };
+    let rows: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Row(row) => Some(row),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row.status.text, copy::DEPENDENCY_FACET_SYNCING);
+        assert!(row.status_unreported);
+        assert_eq!(row.status_note, gitvane_gpui::model::StatusNote::None);
+    }
 
     assert!(!view.facets.is_empty());
     assert!(view.facets.iter().all(|group| group.group != FacetGroup::Status));
     assert!(view.summary.is_none());
     assert_eq!(view.advisories_status.as_deref(), Some(copy::DEPENDENCY_DATA_SYNCING));
 
+    let _ = model.apply_inventory(second.generation, matched());
     let explore_generation = model.explore_mut().begin(root.clone());
     let tree = DependencyTreeView {
         manifest: MANIFEST.to_owned(),
@@ -457,7 +471,7 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
         roots: vec![0],
         truncated: false,
     };
-    let _ = model.apply_explore(explore_generation, ExploreData::Tree(tree));
+    let _ = model.apply_explore(explore_generation, ExploreData::Tree(tree.clone()));
     let rows = model.explore().view(true).tree;
     let child_row = rows.iter().find(|row| row.name == "arbitrary").expect("child row");
     assert_eq!(
@@ -465,4 +479,115 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
         copy::DEPENDENCY_FILTER_VULNERABLE,
         "a tree child should resolve its status from the matched inventory row"
     );
+
+    let mut missing = tree;
+    missing.nodes[1].identity.name = "not-in-inventory".to_owned();
+    let missing_generation = model.explore_mut().begin(root.clone());
+    let failures = model
+        .apply_explore(missing_generation, ExploreData::Tree(missing))
+        .expect("a missing identity is reported");
+    assert_eq!(failures.len(), 1);
+    assert!(failures[0].contains("not-in-inventory"));
+    assert!(model.explore().view(true).tree.is_empty());
+
+    model.set_ref_menu(Some((RefSide::Head, vec!["another-ref".to_owned()])));
+    assert_eq!(model.pick_ref(0), Some(RefSide::Head));
+    let picked = model.begin_inventory();
+    assert!(matches!(
+        model.inventory_view(|total| 0..total).body,
+        DependencyInventoryBody::Loading
+    ));
+    let _ = model.apply_inventory(picked.generation, matched());
+    let _ = model.toggle_compare();
+    model.set_ref_menu(Some((RefSide::Base, vec!["base-ref".to_owned()])));
+    assert_eq!(model.pick_ref(0), Some(RefSide::Base));
+    assert!(model.swap_refs());
+    let _ = model.begin_inventory();
+    assert!(matches!(
+        model.inventory_view(|total| 0..total).body,
+        DependencyInventoryBody::Loading
+    ));
+    let _ = model.toggle_compare();
+    assert!(matches!(
+        model.inventory_view(|total| 0..total).body,
+        DependencyInventoryBody::Loading
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gui_dashboard_session_persists_inventory_and_reports_cache_open_failure() {
+    use gitvane_gpui::runtime::dashboard_startup::open_dashboard_session;
+    use shared_types::recent_repositories::RecentRepositoryProfile;
+    use shared_types::{DEPENDENCY_ECOSYSTEMS, DependencyRevision};
+    use std::sync::Arc;
+    use workspace_runtime::dashboard_session::UnsupportedRemoteReopener;
+    use workspace_runtime::reads::ReadOperation;
+    use workspace_runtime::recent_repositories::{LiveLocations, RemoteSessions};
+
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    repository_mount::commit_files(
+        &repository,
+        &[
+            (MANIFEST.to_owned(), "[package]\nname = \"app\"\nversion = \"1.0.0\"\n[dependencies]\nserde = \"1\"\n".to_owned()),
+            ("Cargo.lock".to_owned(), "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"1.0.0\"\ndependencies = [\"serde\"]\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.100\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n".to_owned()),
+        ],
+        "manifest",
+    );
+    let state = root.path().join("session-state");
+    let cache_dir = root.path().join("inventory-cache");
+    let store = Arc::new(store::open_app_sql_store(&state).expect("store"));
+    let cache = Arc::new(store::open_in_memory().expect("cache"));
+    let open = |directory: &std::path::Path| {
+        open_dashboard_session(
+            Arc::clone(&store),
+            RecentRepositoryProfile::Development,
+            Arc::new(UnsupportedRemoteReopener),
+            Arc::new(|| Ok((RemoteSessions::process_without_sessions(), LiveLocations::new()))),
+            Arc::clone(&cache),
+            directory,
+        )
+        .expect("GUI dashboard session")
+    };
+    let (session, failure) = open(&cache_dir);
+    assert!(failure.is_none());
+    let canonical = session.open_repository(repository).await.expect("open repository");
+    let read = session
+        .read(
+            canonical.clone(),
+            ReadOperation::DependencyInventory {
+                revision: DependencyRevision::try_new("HEAD".to_owned()).expect("revision"),
+                ecosystems: DEPENDENCY_ECOSYSTEMS.to_vec(),
+            },
+        )
+        .await
+        .expect("inventory")
+        .into_dependency_inventory()
+        .expect("inventory result");
+    let DependencyInventoryOutcome::Ready(expected) = read else { panic!("inventory unavailable") };
+    assert_eq!(expected.inventory.nodes.len(), 1);
+    drop(session);
+    let repo = git2::Repository::open(&canonical).expect("repository");
+    let commit = repo.head().expect("HEAD").peel_to_commit().expect("commit");
+    let identity =
+        git_engine::repository_identity(canonical.to_str().expect("path")).expect("identity");
+    let engine = store::open_cache_engine(&cache_dir).expect("reopen cache");
+    assert_eq!(
+        store::get_dependency_inventory(
+            &engine,
+            identity.to_str().expect("identity path"),
+            &commit.tree_id().to_string(),
+            &commit.id().to_string(),
+            &DEPENDENCY_ECOSYSTEMS,
+        )
+        .expect("persisted inventory"),
+        Some(expected)
+    );
+    engine.close().expect("close cache");
+
+    let blocked = root.path().join("cache-is-a-file");
+    std::fs::write(&blocked, "blocked").expect("block cache directory");
+    let (session, failure) = open(&blocked);
+    assert!(matches!(failure, Some(shared_errors::Error::Store { .. })));
+    session.open_repository(canonical).await.expect("session works without cache");
 }

@@ -1233,15 +1233,24 @@ impl InventoryData {
         })
     }
 
-    fn node_status(&self, identity: &DependencyIdentity) -> Option<(DependencyStatus, u32)> {
+    fn node_status(&self, identity: &DependencyIdentity) -> Result<(DependencyStatus, u32)> {
+        use shared_errors::DependencyInsightsRejection as Rejection;
+        let missing = || Error::DependencyInsights {
+            reason: Rejection::InventoryIdentityMissing { package: identity.name.clone() },
+        };
+        let invalid = || Error::DependencyInsights {
+            reason: Rejection::InventoryStatusInvalid { package: identity.name.clone() },
+        };
         let key = *self
             .by_name
-            .get(&identity.name)?
+            .get(&identity.name)
+            .ok_or_else(missing)?
             .iter()
-            .find(|&&key| self.nodes.get(key).is_some_and(|node| node.identity == *identity))?;
-        let facts = self.facts.get(key)?;
-        let advisories = u32::try_from(facts.findings.len()).ok()?;
-        Some((facts.status, advisories))
+            .find(|&&key| self.nodes.get(key).is_some_and(|node| node.identity == *identity))
+            .ok_or_else(missing)?;
+        let facts = self.facts.get(key).ok_or_else(invalid)?;
+        let advisories = u32::try_from(facts.findings.len()).map_err(|_| invalid())?;
+        Ok((facts.status, advisories))
     }
 
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
@@ -1610,10 +1619,14 @@ fn inventory_row_view(
         advisories: facts.findings.len(),
         severity: facts.severity,
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
-        status: facts.status,
-        advisories_unchecked: facts.unchecked,
-        status_unreported: facts.status_unreported(),
-        status_note: facts.note.clone(),
+        status: if state.matching {
+            status_badge(copy::DEPENDENCY_FACET_SYNCING, BadgeTone::Neutral, IconName::Clock)
+        } else {
+            facts.status
+        },
+        advisories_unchecked: state.matching || facts.unchecked,
+        status_unreported: state.matching || facts.status_unreported(),
+        status_note: if state.matching { StatusNote::None } else { facts.note.clone() },
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
         menu_open: state.menu == Some(key),
     }
@@ -2112,7 +2125,7 @@ impl DependencyInsightsModel {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
         state.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
-        if !matches!(state.load, InventoryLoad::Ready(_)) {
+        if state.loaded_head != head || !matches!(state.load, InventoryLoad::Ready(_)) {
             state.load = InventoryLoad::Loading;
         }
         state.drop_selection();
@@ -2314,18 +2327,27 @@ impl DependencyInsightsModel {
     }
 
     pub fn apply_explore(&mut self, generation: u64, data: ExploreData) -> Option<Vec<String>> {
+        if self.inventory.matching {
+            return None;
+        }
         let resolved = match &data {
             ExploreData::Tree(tree) => tree
                 .nodes
                 .iter()
                 .map(|node| {
-                    match self.inventory.data().and_then(|data| data.node_status(&node.identity)) {
-                        Some(pair) => pair,
-                        None => (status_copy(Some(node.status)), node.advisory_count),
-                    }
+                    self.inventory
+                        .data()
+                        .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID))?
+                        .node_status(&node.identity)
                 })
-                .collect(),
-            _ => Vec::new(),
+                .collect::<Result<Vec<_>>>(),
+            _ => Ok(Vec::new()),
+        };
+        let resolved = match resolved {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                return self.inventory.explore.fail(generation).then(|| vec![error.to_string()]);
+            }
         };
         self.inventory.explore.apply(generation, data, resolved)
     }
@@ -2567,12 +2589,12 @@ impl DependencyInsightsModel {
             sort: state.sort,
             ..DependencyInventoryView::default()
         };
+        if state.compare && state.matching {
+            view.body = DependencyInventoryBody::Loading;
+            return view;
+        }
         if state.compare {
             self.apply_delta_view(&mut view, &query, window);
-            if state.matching {
-                view.facets.retain(|group| group.group != FacetGroup::Status);
-                view.summary = None;
-            }
             return view;
         }
         match &state.load {

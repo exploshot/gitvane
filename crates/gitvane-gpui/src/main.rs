@@ -5,8 +5,8 @@ use std::sync::Arc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
-    DESCRIPTOR_LIMIT_RAISE_FAILED, ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED,
-    LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
+    CACHE_ENGINE_UNAVAILABLE, DESCRIPTOR_LIMIT_RAISE_FAILED, ISSUE_CACHE_RECONCILE_FAILED,
+    LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
@@ -19,6 +19,7 @@ use gitvane_gpui::molecules::requested_decorations;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
+use gitvane_gpui::runtime::dashboard_startup::open_dashboard_session;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
@@ -32,7 +33,6 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::open_app_sql_store;
 use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
 use workspace_runtime::app_data::app_data_dir;
-use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
 use workspace_runtime::operational_settings::app_settings;
 
@@ -110,19 +110,15 @@ fn main() {
         Ok(remote) => Arc::new(remote),
         Err(error) => fail(STAGE_REMOTE, error),
     };
-    let cache_engine = match store::open_cache_engine(&data_dir) {
-        Ok(engine) => Arc::new(engine),
-        Err(error) => fail(STAGE_CACHE, error),
-    };
-    let session = match DashboardSession::open_with_cache(
+    let (session, cache_failure) = match open_dashboard_session(
         Arc::clone(&store),
         startup_profile(),
         remote.reopener(),
         remote.sessions_provider(),
         Arc::clone(&cache),
-        Some(cache_engine),
+        &data_dir,
     ) {
-        Ok(session) => Arc::new(session),
+        Ok((session, failure)) => (Arc::new(session), failure),
         Err(error) => fail(STAGE_SESSION, error),
     };
     let environment =
@@ -281,6 +277,11 @@ fn main() {
                 let detail = failure.to_owned();
                 messages.update(cx, |messages, cx| {
                     messages.push(REMOTE_KNOWN_HOSTS_UNAVAILABLE, Some(detail), cx)
+                });
+            }
+            if let Some(failure) = cache_failure {
+                messages.update(cx, |messages, cx| {
+                    messages.push(CACHE_ENGINE_UNAVAILABLE, Some(failure.to_string()), cx)
                 });
             }
             if let Some(failure) = reconcile_failure {

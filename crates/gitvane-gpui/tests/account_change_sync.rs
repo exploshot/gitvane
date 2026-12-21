@@ -518,7 +518,9 @@ fn unreachable_markdown_commit_opens_browser_without_changing_subview() {
 #[test]
 fn clicking_markdown_commit_and_pull_request_links_keeps_the_clicked_worktree_tab() {
     use crate::{git_fixture, repository_mount, support};
-    use gitvane_gpui::element_ids::{DETAIL_BODY_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR};
+    use gitvane_gpui::element_ids::{
+        DETAIL_BODY_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR, commit_row_selector,
+    };
     use gitvane_gpui::model::MarkdownTarget;
 
     for pull_request in [false, true] {
@@ -539,6 +541,7 @@ fn clicking_markdown_commit_and_pull_request_links_keeps_the_clicked_worktree_ta
         let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
         sign_in(&mut mounted);
         wait_until(mounted.window, &mounted.view, |body| !linked_titles(body).is_empty());
+        mounted.settings.update(mounted.window, |settings, cx| settings.close(cx));
         repository_mount::wait_until(mounted.window, "first tab provider", |cx| {
             mounted.view.read_with(&*cx, |view, _| view.markdown_link_target(&url).is_some())
         });
@@ -552,6 +555,10 @@ fn clicking_markdown_commit_and_pull_request_links_keeps_the_clicked_worktree_ta
         });
         let clicked = mounted.shell.read_with(&*mounted.window, |shell, _| {
             shell.repository_view().cloned().expect("clicked tab")
+        });
+        repository_mount::wait_until(mounted.window, "source history", |cx| {
+            clicked.read_with(&*cx, |view, _| view.history_settled())
+                && support::bounds(cx, commit_row_selector(&source)).is_some()
         });
         clicked.update(mounted.window, |view, cx| {
             view.open_markdown_target(MarkdownTarget::Commit(source.clone()), cx)

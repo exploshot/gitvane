@@ -235,12 +235,22 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
             for name in elapsed_budget_names(source.read_text(), parser,
                                              features[crate]):
                 found.append((packages[crate], name))
-        pinned = {(key.split('/')[0], name.rsplit('::', 1)[-1])
+        pinned = {(key, name)
                   for key, names in module.SERIAL_BUDGET_TESTS.items()
                   for name in names}
+        ignored = {(key, name)
+                   for key, names in module.EXPECTED_IGNORED_TESTS.items()
+                   for name in names}
+        self.assertGreater(len(pinned), 0)
+        self.assertGreater(len(ignored), 0)
+        self.assertEqual(pinned & ignored, set())
+        pinned = {(key.split('/')[0], name.rsplit('::', 1)[-1])
+                  for key, name in pinned}
+        ignored = {(key.split('/')[0], name.rsplit('::', 1)[-1])
+                   for key, name in ignored}
         self.assertGreater(len(found), 0)
         self.assertEqual(len(found), len(set(found)))
-        self.assertEqual(set(found) - pinned, set())
+        self.assertEqual(set(found) - ignored - pinned, set())
 
     def test_repin_check_fails_on_a_stale_aarch64_lane_pin(self):
         repin = self.repin

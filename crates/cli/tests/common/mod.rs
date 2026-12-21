@@ -358,8 +358,8 @@ pub fn close_broken_and_wait(held: Held) -> Value {
     failed
 }
 
-const GITHUB_HOST: &str = "github.com";
-const GITHUB_ORIGIN: &str = "https://github.com:443";
+pub const GITHUB_HOST: &str = "github.com";
+pub const GITHUB_ORIGIN: &str = "https://github.com:443";
 
 pub fn github_cache_registration(
     remote_account_id: &str,

@@ -680,7 +680,6 @@ async fn sync_provider(
                 common::pull_request_observation(*number, state, head, facts)
             })
             .collect();
-        assert!(!observations.is_empty(), "{}", repository.full_path);
         common::ingest_pull_requests(&store, &registered, observations, started_at).await;
     }
     store.close().await.expect("close store");

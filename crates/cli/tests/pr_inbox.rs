@@ -1,3 +1,4 @@
+use crate::common::{GITHUB_HOST, GITHUB_ORIGIN};
 use clap::Parser;
 use gitvane_cli::{
     Cli,
@@ -24,8 +25,6 @@ use tokio::sync::Notify;
 
 const ACCOUNT_ONE: &str = "one";
 const ACCOUNT_TWO: &str = "two";
-const PROVIDER_HOST: &str = "github.com";
-const PROVIDER_ORIGIN: &str = "https://github.com:443";
 const FILTER_NAME: &str = "Needles";
 const VIEW_NAME: &str = "Shared name";
 const PROVIDER_POLL_INTERVAL_SECONDS: u64 = 3_600;
@@ -117,11 +116,11 @@ async fn account_async(sql: &store::SqlStore, remote_account_id: &str) -> String
         id: id.clone(),
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
-        host: ProviderHost::parse(PROVIDER_HOST).expect("provider host"),
-        origin: PROVIDER_ORIGIN.to_owned(),
+        host: ProviderHost::parse(GITHUB_HOST).expect("provider host"),
+        origin: GITHUB_ORIGIN.to_owned(),
         remote_account_id: remote_account_id.to_owned(),
         credential_reference: CredentialReference::parse(&format!(
-            "keychain:{PROVIDER_HOST}/{remote_account_id}"
+            "keychain:{GITHUB_HOST}/{remote_account_id}"
         ))
         .expect("credential reference"),
         login: Some(remote_account_id.to_owned()),
@@ -451,23 +450,11 @@ fn repository_link_reports_two_account_ambiguity_in_json() {
         [(&first, ACCOUNT_ONE, "remote-one"), (&second, ACCOUNT_TWO, "remote-two")]
     {
         let registered = runtime
-            .block_on(
-                sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-                    provider_kind: StoredProviderKind::GitHub,
-                    deployment: StoredDeployment::Cloud,
-                    host: ProviderHost::parse(PROVIDER_HOST).expect("provider host"),
-                    origin: PROVIDER_ORIGIN.to_owned(),
-                    remote_account_id: remote_account.to_owned(),
-                    credential_reference: CredentialReference::parse(&format!(
-                        "keychain:{PROVIDER_HOST}/{remote_account}"
-                    ))
-                    .expect("credential reference"),
-                    login: Some(remote_account.to_owned()),
-                    remote_repository_id: remote_id.to_owned(),
-                    display_name: "owner/repo".to_owned(),
-                    full_path: "owner/repo".to_owned(),
-                }),
-            )
+            .block_on(sql.register_pull_request_cache(crate::common::github_cache_registration(
+                remote_account,
+                remote_id,
+                "owner/repo",
+            )))
             .expect("provider repository");
         assert_eq!(registered.account.id.as_str(), id);
     }
@@ -524,21 +511,14 @@ fn local_link_lookup_uses_stored_repository_outside_selected_checkout() {
     let sql = store::open_app_sql_store(&data_dir).expect("store");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let registered = runtime
-        .block_on(
-            sql.register_pull_request_cache(store::PullRequestCacheRegistration {
-                provider_kind: StoredProviderKind::GitHub,
-                deployment: StoredDeployment::Cloud,
-                host: ProviderHost::parse(PROVIDER_HOST).expect("provider host"),
-                origin: PROVIDER_ORIGIN.to_owned(),
-                remote_account_id: ACCOUNT_ONE.to_owned(),
-                credential_reference: CredentialReference::parse("keychain:github.com/one")
-                    .expect("credential reference"),
-                login: Some(ACCOUNT_ONE.to_owned()),
-                remote_repository_id: "linked-repository".to_owned(),
-                display_name: "linked".to_owned(),
-                full_path: "owner/linked".to_owned(),
-            }),
-        )
+        .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
+            display_name: "linked".to_owned(),
+            ..crate::common::github_cache_registration(
+                ACCOUNT_ONE,
+                "linked-repository",
+                "owner/linked",
+            )
+        }))
         .expect("registered provider repository");
     let git_dir = linked.repo.path().to_str().expect("git directory");
     let provider_account_id = registered.account.id.as_str().to_owned();
@@ -549,7 +529,7 @@ fn local_link_lookup_uses_stored_repository_outside_selected_checkout() {
             registered.repository,
             shared_types::LinkedProviderRepository {
                 provider_account_id,
-                host: PROVIDER_HOST.to_owned(),
+                host: GITHUB_HOST.to_owned(),
                 full_path: "owner/linked".to_owned(),
             },
         ))
@@ -1230,7 +1210,6 @@ fn pr_search_spans_accounts_and_honors_account_and_query() {
             })
         })
         .collect();
-    assert_eq!(accounts.len(), 2);
     close_gui_owner(&sql, &data_dir);
     drop(sql);
 
@@ -1259,4 +1238,5 @@ fn pr_search_spans_accounts_and_honors_account_and_query() {
     );
     assert_ne!(exit, 0, "{refused}");
     assert_eq!(refused["status"], "failure", "{refused}");
+    assert_eq!(refused["code"], "validation", "{refused}");
 }

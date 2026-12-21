@@ -2047,6 +2047,7 @@ impl RepositoryView {
 
     fn scroll_to_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
         self.supersede_reveal();
+        self.reveal_retries = 0;
         if self.show_revealed(sha, cx) {
             return;
         }

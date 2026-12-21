@@ -176,6 +176,8 @@ mod review_verdict_before_status;
 mod reviewer_suggestions;
 #[path = "../routine_jobs.rs"]
 mod routine_jobs;
+#[path = "../scrollable.rs"]
+mod scrollable;
 #[path = "../selection_check.rs"]
 mod selection_check;
 #[path = "../settings_editors.rs"]

@@ -3,7 +3,7 @@ use git2::{ErrorCode, ObjectFormat, Repository, RepositoryInitOptions, Repositor
 use shared_errors::{Error, Result};
 use std::path::{Path, PathBuf};
 
-const INIT_OPERATION: &str = "init_repository";
+pub const INIT_OPERATION: &str = "init_repository";
 const INVALID_BRANCH: &str = "initial branch must be a valid local branch name";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,10 +45,11 @@ pub fn init_repository(path: &Path, options: &InitRepositoryOptions) -> Result<P
             init_error(error)
         }
     })?;
-    Ok(match repository.workdir() {
-        Some(workdir) => workdir.to_path_buf(),
-        None => repository.path().to_path_buf(),
-    })
+    let path = match repository.workdir() {
+        Some(workdir) => workdir,
+        None => repository.path(),
+    };
+    Ok(path.components().collect())
 }
 
 fn init_error(error: git2::Error) -> Error {

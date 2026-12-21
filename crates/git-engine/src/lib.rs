@@ -74,7 +74,7 @@ mod ref_prefixes;
 mod remote_guard;
 mod remotes;
 mod repository;
-pub use init::{InitRepositoryOptions, RepositoryObjectFormat, init_repository};
+pub use init::{INIT_OPERATION, InitRepositoryOptions, RepositoryObjectFormat, init_repository};
 mod repository_insights;
 mod repository_unavailable;
 mod reset;

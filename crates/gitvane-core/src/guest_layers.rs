@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures_util::{StreamExt, stream};
@@ -9,6 +10,8 @@ use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{SpendCaller, origin::InstanceOrigin};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderDeployment, ProviderKind};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::preview_guest_layers::ScheduledGuestLayers;
 
 use crate::provider_adapter::{AdapterCredential, restore_adapter};
 use crate::provider_commands::profile_scope;
@@ -53,4 +56,16 @@ impl GuestRegistryCredentials for ConnectedGitHubCredential {
 
 pub fn fetcher(store: Arc<store::SqlStore>) -> Result<GuestLayerFetcher> {
     Ok(GuestLayerFetcher::new()?.with_credentials(Arc::new(ConnectedGitHubCredential(store))))
+}
+
+pub fn preview_layers(
+    store: Arc<store::SqlStore>,
+    scheduler: GitScheduler,
+    data_dir: PathBuf,
+) -> ScheduledGuestLayers {
+    ScheduledGuestLayers {
+        scheduler,
+        data_dir,
+        fetcher: Box::new(move || Ok(Arc::new(fetcher(Arc::clone(&store))?))),
+    }
 }

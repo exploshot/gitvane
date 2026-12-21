@@ -11,7 +11,8 @@ use store::guest_layer_cache::GuestLayerStaging;
 use crate::guest_layers::{self, BASE_LAYER_NAME, RUST_TOOLCHAIN_LAYER_NAME};
 use crate::jobs::{GitScheduler, named_job};
 
-pub type PreviewLayerFetcher = Arc<dyn GuestLayerFetch<GuestLayerStaging>>;
+pub type PreviewFetcherFactory =
+    Box<dyn Fn() -> Result<Arc<dyn GuestLayerFetch<GuestLayerStaging>>> + Send + Sync>;
 
 const FETCH_JOB: &str = "guest-layer-fetch";
 const BASE_EXECUTABLES: [&str; 4] = ["node", "npm", "npx", "python3"];
@@ -49,7 +50,7 @@ pub trait PreviewGuestLayers: Send + Sync {
 pub struct ScheduledGuestLayers {
     pub scheduler: GitScheduler,
     pub data_dir: PathBuf,
-    pub fetcher: PreviewLayerFetcher,
+    pub fetcher: PreviewFetcherFactory,
 }
 
 impl PreviewGuestLayers for ScheduledGuestLayers {
@@ -69,7 +70,7 @@ impl PreviewGuestLayers for ScheduledGuestLayers {
                     self.data_dir.clone(),
                     (*layer).to_owned(),
                     named_job(FETCH_JOB)?,
-                    Arc::clone(&self.fetcher),
+                    (self.fetcher)()?,
                 )
                 .await?;
             }

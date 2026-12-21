@@ -160,7 +160,7 @@ fn package_script_fallbacks_use_preview_then_start() {
 }
 
 #[test]
-fn detects_python_and_rust_dependency_manifests() {
+fn detects_python_manifests_and_refuses_unshipped_rust_tools() {
     let cases = [
         ("pyproject.toml", "[project]\nname = 'web'\ndependencies = ['Django>=5']\n", "django"),
         ("pyproject.toml", "[project]\nname = 'web'\ndependencies = ['flask']\n", "flask"),

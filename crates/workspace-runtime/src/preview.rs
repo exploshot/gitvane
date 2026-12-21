@@ -2169,6 +2169,15 @@ impl PreviewService {
         }
     }
 
+    pub fn cancel_start(&self, identity: PreviewIdentity) -> Result<bool> {
+        if !self.live.lock().map_err(|_| state_error())?.contains_key(&identity) {
+            return Ok(false);
+        }
+        let session = self.store.get_preview_session(identity.clone())?.ok_or_else(state_error)?;
+        self.stop(identity, session.generation)?;
+        Ok(true)
+    }
+
     pub fn stop(
         &self,
         identity: PreviewIdentity,

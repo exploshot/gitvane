@@ -1895,3 +1895,20 @@ fn mcp_advertises_preview_verbs_and_returns_typed_unavailable_status() {
     drop(input);
     child.wait().expect("mcp exit");
 }
+
+#[test]
+fn preview_export_ignores_an_unparsable_proxy_when_nothing_is_fetched() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let pull_id = store::RecordId::generate().expect("pull id");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data.path())
+        .env("HTTPS_PROXY", "proxy.corp:3128")
+        .arg("--repo")
+        .arg(&fixture.path)
+        .args(["--json", "preview", "export", pull_id.as_str()])
+        .output()
+        .expect("gv preview export");
+    let reply: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(reply["result"], json!({"kind":"unavailable","value":"pullRequest"}), "{reply}");
+}

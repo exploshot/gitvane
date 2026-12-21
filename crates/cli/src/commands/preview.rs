@@ -25,7 +25,7 @@ use workspace_runtime::preview::{
     cleanup_pending,
 };
 use workspace_runtime::preview_adapter::PreviewAdapterState;
-use workspace_runtime::preview_guest_layers::{PreviewGuestLayers, ScheduledGuestLayers};
+use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -98,6 +98,8 @@ const SIGNAL_UNAVAILABLE: &str = "preview signal handler is unavailable";
 const ENDPOINT_UNAVAILABLE: &str = "endpoint unavailable";
 const PREVIEW_STREAM_INTERVAL: Duration = Duration::from_secs(1);
 const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+const EXIT_INTERRUPTED: i32 = 130;
+const EXIT_TERMINATED: i32 = 143;
 
 struct LiveComparison {
     service: Arc<PreviewService>,
@@ -124,11 +126,11 @@ fn guest_layers(
     store: &Arc<store::SqlStore>,
     directory: &Path,
 ) -> Result<Arc<dyn PreviewGuestLayers>, Error> {
-    Ok(Arc::new(ScheduledGuestLayers {
-        scheduler: GitScheduler::new(Default::default())?,
-        data_dir: directory.to_path_buf(),
-        fetcher: Arc::new(gitvane_core::guest_layers::fetcher(Arc::clone(store))?),
-    }))
+    Ok(Arc::new(gitvane_core::guest_layers::preview_layers(
+        Arc::clone(store),
+        GitScheduler::new(Default::default())?,
+        directory.to_path_buf(),
+    )))
 }
 
 pub struct ComparisonSessionGuard {
@@ -349,10 +351,7 @@ pub async fn run_foreground_start(
         emit(output)?;
         return Ok(code);
     };
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
+    let (mut interrupt, mut terminate) = preview_signals()?;
     let service = PreviewService::from_resources(
         Arc::clone(&store),
         &directory,
@@ -360,8 +359,33 @@ pub async fn run_foreground_start(
         guest_layers(&store, &directory)?,
     )
     .with_repository_scope(scoped_repository(&repository_path)?);
-    let outcome =
-        service.start(StartPreviewRequest { repository_path, identity: identity.clone() }).await?;
+    let mut cancelled = false;
+    let outcome = {
+        let request = StartPreviewRequest { repository_path, identity: identity.clone() };
+        let mut start = std::pin::pin!(service.start(request));
+        loop {
+            let exit_status = tokio::select! {
+                outcome = &mut start => break outcome?,
+                _ = interrupt.recv() => EXIT_INTERRUPTED,
+                _ = terminate.recv() => EXIT_TERMINATED,
+            };
+            match service.cancel_start(identity.clone()) {
+                Ok(true) => {}
+                Ok(false) => std::process::exit(exit_status),
+                Err(error) => eprintln!("{error}"),
+            }
+            cancelled = true;
+        }
+    };
+    if cancelled {
+        if let PreviewStartOutcome::Session(session) = &outcome {
+            service.stop(identity.clone(), session.generation)?;
+        }
+        let output = session_output(START, service.session(identity)?, false)?;
+        let code = output.exit_code();
+        emit(output)?;
+        return Ok(code);
+    }
     let session = match outcome {
         PreviewStartOutcome::Session(session) => session,
         PreviewStartOutcome::Unavailable(reason) => {

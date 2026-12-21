@@ -924,10 +924,9 @@ impl HttpTransport for LinkedFetchHttp {
     }
 }
 
-// see NGG-4270: a missing PR head must reach the clone's SSH transport
-// without requiring the managed HTTPS credential source or an account login.
+// see NGG-4270: a failed linked SSH fetch falls back to managed preparation.
 #[tokio::test]
-async fn failed_linked_fetch_reaches_managed_preparation_and_names_missing_credentials() {
+async fn failed_linked_fetch_falls_back_to_managed_preparation_without_account_login() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let app_dir = directory.path().join(STORE_DIRECTORY);
     let store = Arc::new(store::open_app_sql_store(&app_dir).expect("sql store"));

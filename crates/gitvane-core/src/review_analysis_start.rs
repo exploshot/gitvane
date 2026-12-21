@@ -902,10 +902,12 @@ async fn fetch_linked_commits(
         connection.adapter.scope().instance().kind(),
         number,
     );
-    let source_refs =
-        [source_ref, format!("{REVIEW_BRANCH_REF_PREFIX}{}", current.target.ref_name)];
-    let mut commit_oids = vec![current.head_oid];
-    commit_oids.extend(current.base_oid);
+    let mut commit_sources = vec![(source_ref, current.head_oid)];
+    commit_sources.extend(
+        current
+            .base_oid
+            .map(|oid| (format!("{REVIEW_BRANCH_REF_PREFIX}{}", current.target.ref_name), oid)),
+    );
     let remote_url = identity.remote().url().to_owned();
     let account_scope = connection.adapter.scope().clone();
     let store = Arc::clone(store);
@@ -923,13 +925,8 @@ async fn fetch_linked_commits(
                     Some(account_scope),
                 )
                 .for_repository(Path::new(path));
-            let outcome = fetch_review_commits(
-                path,
-                &remote_url,
-                &source_refs,
-                &commit_oids,
-                credentials.as_ref(),
-            );
+            let outcome =
+                fetch_review_commits(path, &remote_url, &commit_sources, credentials.as_ref());
             scope.validate_repository_admission(&admission)?;
             outcome
         })

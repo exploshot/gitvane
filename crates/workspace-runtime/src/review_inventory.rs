@@ -156,16 +156,16 @@ fn matching_remote_name(path: &str, remote_url: &str) -> Result<Option<String>> 
 pub fn fetch_review_commits(
     path: &str,
     remote_url: &str,
-    source_refs: &[String],
-    commit_oids: &[String],
+    commit_sources: &[(String, String)],
     credentials: &dyn CredentialSource,
 ) -> Result<ReviewCommitFetchOutcome> {
-    if missing_review_commits(path, commit_oids)?.is_empty() {
+    let commit_oids: Vec<_> = commit_sources.iter().map(|(_, oid)| oid.clone()).collect();
+    if missing_review_commits(path, &commit_oids)?.is_empty() {
         return Ok(ReviewCommitFetchOutcome::AlreadyPresent);
     }
     match matching_remote_name(path, remote_url)? {
         Some(remote_name) => {
-            fetch_review_commits_from(path, &remote_name, source_refs, commit_oids, credentials)
+            fetch_review_commits_from(path, &remote_name, commit_sources, credentials)
         }
         None => Ok(ReviewCommitFetchOutcome::NoMatchingRemote),
     }
@@ -174,12 +174,18 @@ pub fn fetch_review_commits(
 pub fn fetch_review_commits_from(
     path: &str,
     remote_name: &str,
-    source_refs: &[String],
-    commit_oids: &[String],
+    commit_sources: &[(String, String)],
     credentials: &dyn CredentialSource,
 ) -> Result<ReviewCommitFetchOutcome> {
-    let mut outstanding = commit_oids.to_vec();
-    for source_ref in source_refs {
+    let commit_oids: Vec<_> = commit_sources.iter().map(|(_, oid)| oid.clone()).collect();
+    let mut outstanding = missing_review_commits(path, &commit_oids)?;
+    if outstanding.is_empty() {
+        return Ok(ReviewCommitFetchOutcome::AlreadyPresent);
+    }
+    for (source_ref, commit_oid) in commit_sources {
+        if !outstanding.contains(commit_oid) {
+            continue;
+        }
         outstanding = fetch_missing_review_commits(
             path,
             &ReviewCommitFetch {

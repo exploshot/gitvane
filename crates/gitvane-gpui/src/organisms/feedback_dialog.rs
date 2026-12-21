@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
 use shared_types::{FeedbackAttachment, FeedbackAttachmentKind};
@@ -61,10 +62,7 @@ fn feedback_field_row(
 }
 
 fn anonymous_row(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(toggle(
             FEEDBACK_ANONYMOUS_ID,
             form.anonymous(),
@@ -94,22 +92,18 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
             )
         })
         .collect();
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(section_title(copy::FEEDBACK_TYPE))
-                .child(text_action(
+            gpui_base::h_flex().justify_between().child(section_title(copy::FEEDBACK_TYPE)).child(
+                text_action(
                     FEEDBACK_RELOAD_ID,
                     copy::FEEDBACK_RELOAD,
                     press_if(
                         form.pending() == FeedbackPending::Idle,
                         action_click(props.on_action, FeedbackAction::Reload),
                     ),
-                )),
+                ),
+            ),
         )
         .child(segmented_control(segments))
 }
@@ -130,11 +124,8 @@ fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyE
         .iter()
         .enumerate()
         .map(|(index, attachment)| {
-            div()
-                .flex()
-                .items_center()
+            layout::inline(layout::NORMAL)
                 .justify_between()
-                .gap_2()
                 .child(muted_text(attachment_label(attachment)))
                 .child(text_action(
                     feedback_remove_id(index),
@@ -156,7 +147,7 @@ fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
         .iter()
         .map(|line| log_row(SharedString::from(line.clone())).into_any_element())
         .collect();
-    v_flex().gap_1().child(meta_text(copy::FEEDBACK_LOG_PREVIEW)).child(
+    layout::column(layout::COMPACT).child(meta_text(copy::FEEDBACK_LOG_PREVIEW)).child(
         v_flex()
             .h(px(theme::FEEDBACK_LOG_VIEWPORT_PX))
             .px_2()
@@ -178,14 +169,10 @@ fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
 fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
     let idle = form.pending() == FeedbackPending::Idle;
     let can_add = idle && form.attachment_slots() > 0;
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(section_title(copy::FEEDBACK_ATTACHMENTS))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(text_action(
                     FEEDBACK_IMAGES_ID,
                     copy::FEEDBACK_ADD_IMAGES,
@@ -194,10 +181,7 @@ fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div 
                 .child(meta_text(copy::FEEDBACK_IMAGE_HINT)),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(toggle(
                     FEEDBACK_LOGS_ID,
                     form.has_logs(),
@@ -226,8 +210,9 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
     let identity = if form.anonymous() {
         muted_text(copy::FEEDBACK_ANONYMOUS_HINT)
     } else {
-        v_flex().gap_1().child(feedback_field_row(form, FeedbackField::Email, &props)).children(
-            form.has_remembered_email().then(|| {
+        layout::column(layout::COMPACT)
+            .child(feedback_field_row(form, FeedbackField::Email, &props))
+            .children(form.has_remembered_email().then(|| {
                 div().flex().justify_end().child(text_action(
                     FEEDBACK_FORGET_EMAIL_ID,
                     copy::FEEDBACK_FORGET_EMAIL,
@@ -236,8 +221,7 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
                         action_click(props.on_action, FeedbackAction::ForgetEmail),
                     ),
                 ))
-            }),
-        )
+            }))
     };
     dialog_panel(palette.border)
         .debug_selector(|| FEEDBACK_DIALOG_SELECTOR.to_owned())
@@ -245,16 +229,13 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
         .max_h_full()
         .overflow_hidden()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(section_title(copy::FEEDBACK_TITLE))
-                .child(text_action(
+            gpui_base::h_flex().justify_between().child(section_title(copy::FEEDBACK_TITLE)).child(
+                text_action(
                     FEEDBACK_CLOSE_ID,
                     copy::FEEDBACK_CLOSE,
                     press_if(!form.locked(), action_click(props.on_action, FeedbackAction::Close)),
-                )),
+                ),
+            ),
         )
         .child(muted_text(copy::FEEDBACK_PRIVACY))
         .child(anonymous_row(form, &props))

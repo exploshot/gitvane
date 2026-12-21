@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -210,10 +211,7 @@ pub fn commit_row(
         .take(theme::REF_CHIP_LIMIT)
         .map(|row| chip(&view.sha, row, &handlers.branch_drop, &handlers.branch));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
-    let refs = div()
-        .flex()
-        .items_center()
-        .gap_1()
+    let refs = layout::inline(layout::COMPACT)
         .min_w_0()
         .overflow_hidden()
         .children(shown)

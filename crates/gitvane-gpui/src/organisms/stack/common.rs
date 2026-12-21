@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px};
 
@@ -11,17 +12,13 @@ use crate::molecules::{
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
-use gpui_base::v_flex;
 
 pub fn pill(chip: &StackChip) -> Div {
     badge(chip.label.clone(), chip.tone)
 }
 
 pub fn status_word(chip: &StackChip) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
+    layout::inline(layout::COMPACT)
         .min_w_0()
         .child(status_dot(chip.tone.color()).flex_none())
         .child(div().min_w_0().truncate().child(SharedString::from(chip.label.clone())))
@@ -73,7 +70,7 @@ pub fn loading_body() -> Div {
                 .w(px(theme::PANE_NAV_DEFAULT_PX))
                 .child(skeleton_rows(theme::STACK_RAIL_SKELETON_ROWS)),
         )
-        .child(div().flex_1().min_w_0().child(skeleton_rows(theme::STACK_SKELETON_ROWS)))
+        .child(layout::flexible().child(skeleton_rows(theme::STACK_SKELETON_ROWS)))
 }
 
 pub fn entry_rows(
@@ -85,17 +82,19 @@ pub fn entry_rows(
     if entries.is_empty() {
         return None;
     }
-    Some(v_flex().gap_1().children(entries.iter().enumerate().map(|(index, entry)| {
-        action_row(
-            row_id(index),
-            &entry.label,
-            &entry.detail,
-            &entry.actions,
-            |label| action_id(index, label),
-            on_action,
-            true,
-        )
-    })))
+    Some(layout::column(layout::COMPACT).children(entries.iter().enumerate().map(
+        |(index, entry)| {
+            action_row(
+                row_id(index),
+                &entry.label,
+                &entry.detail,
+                &entry.actions,
+                |label| action_id(index, label),
+                on_action,
+                true,
+            )
+        },
+    )))
 }
 
 pub fn entry_section(
@@ -106,5 +105,5 @@ pub fn entry_section(
     on_action: &StackHandler,
 ) -> Option<Div> {
     let rows = entry_rows(entries, row_id, action_id, on_action)?;
-    Some(v_flex().gap_1().child(section_title(title)).child(rows))
+    Some(layout::column(layout::COMPACT).child(section_title(title)).child(rows))
 }

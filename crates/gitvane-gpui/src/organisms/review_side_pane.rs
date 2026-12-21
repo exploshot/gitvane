@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,10 +26,10 @@ use crate::element_ids::{
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
     REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_COMPOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR,
-    SCROLL_FRAME_SUFFIX, review_check_bar_id, review_check_browser_id, review_check_id,
-    review_group_file_id, review_group_id, review_pending_body_id, review_pending_cancel_id,
-    review_pending_delete_id, review_pending_edit_id, review_pending_field_id,
-    review_pending_recovery_id, review_pending_save_id, review_stack_layer_id, review_thread_id,
+    SCROLL_FRAME_SUFFIX, review_check_bar_id, review_check_id, review_group_file_id,
+    review_group_id, review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
+    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
+    review_pending_save_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
@@ -167,10 +168,7 @@ fn thread_location(
     let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
     let preview = (!open).then(|| thread.last_preview()).flatten();
     pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
+        layout::inline(layout::COMPACT)
             .child(icon(chevron, theme::palette().text_muted))
             .child(thread_header(thread).flex_1().min_w_0())
             .children(preview.map(|text| meta_text(text).min_w_0().truncate())),
@@ -270,9 +268,7 @@ fn provider_pending_card(
                 press_if(!busy, action_click(on_action, ReviewAction::CancelDeleteProviderPending)),
             ))
     } else {
-        div()
-            .flex()
-            .gap_2()
+        layout::row(layout::NORMAL)
             .child(button(
                 ButtonKind::Secondary,
                 REVIEW_PROVIDER_PENDING_EDIT_ID,
@@ -291,7 +287,7 @@ fn provider_pending_card(
         .p_2()
         .child(section_title(copy::PENDING_REVIEW_TITLE))
         .child(body)
-        .child(div().flex().flex_wrap().gap_2().children(submits))
+        .child(layout::wrap(layout::NORMAL).children(submits))
         .child(danger)
         .into_any_element()
 }
@@ -394,25 +390,6 @@ pub(super) fn check_badge(state: ReviewCheckState) -> Div {
     }
 }
 
-fn check_actions(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> Vec<AnyElement> {
-    if check.job_id.is_some() {
-        return Vec::new();
-    }
-    check
-        .url
-        .clone()
-        .map(|url| {
-            text_action(
-                review_check_browser_id(index),
-                copy::REPO_PR_OPEN_BROWSER,
-                press(action_click(on_action, ReviewAction::OpenCheckUrl(url))),
-            )
-            .into_any_element()
-        })
-        .into_iter()
-        .collect()
-}
-
 fn check_bar_row(index: usize, check: &ReviewCheck) -> Option<AnyElement> {
     let bar = check.bar.as_ref()?;
     let palette = theme::palette();
@@ -435,49 +412,35 @@ fn failure_excerpt(excerpt: SharedString) -> Div {
 
 fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> AnyElement {
     let failed = check.state == ReviewCheckState::Failed;
-    let name = div()
-        .flex_1()
-        .min_w_0()
+    let name = layout::flexible()
         .truncate()
         .child(check.name.clone())
         .when(failed, |name| name.text_color(rgb(theme::palette().danger)));
-    let head = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let head = layout::inline(layout::NORMAL)
         .child(check_badge(check.state))
         .child(name)
         .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
         .children(check.workflow.clone().map(meta_text))
         .children(check.duration.label().map(meta_text));
-    let skipped = check.state == ReviewCheckState::Skipped;
-    let head = match (&check.job_id, skipped) {
-        (Some(job_id), false) => {
-            let action = if failed {
-                ReviewAction::JumpToCheckError(job_id.clone())
-            } else {
-                ReviewAction::OpenCheck(job_id.clone())
-            };
-            pressable(head, review_check_id(index), press(action_click(on_action, action)))
-                .into_any_element()
-        }
-        _ => head.into_any_element(),
+    let action = match (&check.job_id, failed) {
+        (Some(job_id), true) => ReviewAction::JumpToCheckError(job_id.clone()),
+        _ => ReviewAction::OpenCheck(Box::new(check.clone())),
     };
-    let actions = check_actions(index, check, on_action);
-    let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1().px_3() };
+    let head = pressable(head, review_check_id(index), press(action_click(on_action, action)));
+    let row =
+        if failed { danger_tint_panel().gap_1() } else { layout::column(layout::COMPACT).px_3() };
     row.child(head)
         .children(check_bar_row(index, check))
         .children(check.failure_excerpt.clone().filter(|_| failed).map(failure_excerpt))
-        .children(
-            (!actions.is_empty()).then(|| div().flex().items_center().gap_3().children(actions)),
-        )
         .into_any_element()
 }
 
 fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let body = v_flex().gap_3().p_3();
+    let body = layout::column(layout::LOOSE).p_3();
     let trends = props.ci.map(|ci| {
-        v_flex().gap_2().child(section_title(copy::CI_TITLE)).child(ci_insights_content(ci))
+        layout::column(layout::NORMAL)
+            .child(section_title(copy::CI_TITLE))
+            .child(ci_insights_content(ci))
     });
     if props.checks.is_empty() {
         return body
@@ -512,30 +475,30 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
         .skip(run.rows.start)
         .take(run.rows.len())
         .map(|(index, check)| check_row(index, check, on_action));
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(section_title(run_title(run, props.now_seconds)))
                 .child(count_pill(run.rows.len().to_string(), CountStyle::Pill)),
         )
-        .child(v_flex().gap_2().children(rows))
+        .child(layout::column(layout::NORMAL).children(rows))
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {
-    v_flex().gap_1().child(section_caption(copy::REVIEW_ANALYSIS_INTENT, None)).child(
-        highlight_card()
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(SharedString::from(intent.intent.clone())),
-            )
-            .child(muted_text(SharedString::from(intent.summary.clone())))
-            .children(intent.confidence.map(|percent| meta_text(copy::review_confidence(percent)))),
-    )
+    layout::column(layout::COMPACT)
+        .child(section_caption(copy::REVIEW_ANALYSIS_INTENT, None))
+        .child(
+            highlight_card()
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(SharedString::from(intent.intent.clone())),
+                )
+                .child(muted_text(SharedString::from(intent.summary.clone())))
+                .children(
+                    intent.confidence.map(|percent| meta_text(copy::review_confidence(percent))),
+                ),
+        )
 }
 
 fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
@@ -555,14 +518,11 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
                     action_click(on_action, ReviewAction::SelectFile(*index)),
                 ))
                 .into_any_element(),
-            GroupFile::Unloaded(path) => div()
-                .flex()
-                .items_center()
-                .gap_2()
+            GroupFile::Unloaded(path) => layout::inline(layout::NORMAL)
                 .h(px(theme::ROW_H_PX))
                 .px(px(theme::SPACE_16_PX))
                 .type_primary()
-                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(*path)))
+                .child(layout::flexible().truncate().child(SharedString::from(*path)))
                 .child(meta_text(copy::REVIEW_GROUP_FILE_UNLOADED))
                 .into_any_element(),
         })
@@ -583,15 +543,10 @@ fn group_card(
             .min_w_0()
             .gap_1()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                layout::inline(layout::NORMAL)
                     .type_primary()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
+                        layout::flexible()
                             .truncate()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(SharedString::from(group.title.clone())),
@@ -618,8 +573,7 @@ fn groups_section(
     on_action: &ReviewHandler,
 ) -> Option<Div> {
     (!intent.groups.is_empty()).then(|| {
-        v_flex()
-            .gap_2()
+        layout::column(layout::NORMAL)
             .child(section_caption(copy::REVIEW_ANALYSIS_GROUPS, Some(intent.groups.len())))
             .children(intent.visible_groups().iter().enumerate().map(|(index, group)| {
                 let selected = intent.selected_group() == Some(index);
@@ -640,16 +594,11 @@ fn stack_layer_row(
     layer: &ReviewStackLayer,
     on_action: &ReviewHandler,
 ) -> AnyElement {
-    let title = div()
-        .flex_1()
-        .min_w_0()
+    let title = layout::flexible()
         .truncate()
         .when(layer.current, |title| title.font_weight(FontWeight::SEMIBOLD))
         .child(layer.branch.clone());
-    let row = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let row = layout::inline(layout::NORMAL)
         .child(title)
         .children(layer.number.map(|number| meta_text(copy::pr_number(number))))
         .children(layer.number.is_none().then(|| meta_text(copy::REVIEW_STACK_UNBOUND)))
@@ -691,7 +640,7 @@ pub fn stack_modal(layers: &[ReviewStackLayer], on_action: &ReviewHandler) -> An
 }
 
 fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let body = v_flex().gap_3().p_3();
+    let body = layout::column(layout::LOOSE).p_3();
     let body = match (props.analysis, props.analysis_state) {
         (Some(intent), _) => {
             body.child(intent_section(intent)).children(groups_section(intent, props, on_action))
@@ -739,9 +688,7 @@ fn pending_editor(
 }
 
 fn pending_actions(index: usize, enabled: bool, on_action: &ReviewHandler) -> Div {
-    div()
-        .flex()
-        .gap_2()
+    layout::row(layout::NORMAL)
         .child(button(
             ButtonKind::Secondary,
             review_pending_edit_id(index),
@@ -767,11 +714,8 @@ fn pending_card(
         && props.pending_edit.is_none();
     let editing = props.pending_edit.as_ref().filter(|edit| edit.index == index);
     let card = side_card().gap_2().p_2().child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().flex_1().min_w_0().truncate().child(row.location.clone()))
+        layout::inline(layout::NORMAL)
+            .child(layout::flexible().truncate().child(row.location.clone()))
             .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
     );
     match editing {
@@ -854,8 +798,8 @@ fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Opti
         }
     };
     Some(
-        v_flex().gap_2().child(div().type_primary().child(notice)).child(
-            div().flex().flex_wrap().gap_2().children(
+        layout::column(layout::NORMAL).child(div().type_primary().child(notice)).child(
+            layout::wrap(layout::NORMAL).children(
                 actions
                     .iter()
                     .enumerate()
@@ -866,7 +810,7 @@ fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Opti
 }
 
 fn pending_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let body = v_flex().gap_3().p_3();
+    let body = layout::column(layout::LOOSE).p_3();
     let line = match props.pending_phase {
         DraftPhase::Loading => {
             return super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES);

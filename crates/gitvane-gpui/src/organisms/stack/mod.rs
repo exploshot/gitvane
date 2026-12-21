@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 mod centre;
 mod common;
 mod plan;
@@ -117,10 +118,7 @@ fn stack_form(view: StackFormView, on_action: &StackHandler) -> Div {
         .child(section_title(copy::STACK_ACTION_RENAME))
         .children(subject.map(muted_text))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(div().flex_1().child(input))
                 .child(secondary_button(
                     STACK_FORM_SUBMIT_ID,

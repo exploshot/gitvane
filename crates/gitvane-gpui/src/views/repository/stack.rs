@@ -609,7 +609,7 @@ impl RepositoryView {
         let messages = self.messages.clone();
         let on_browser = row.web_url.clone().map(|url| -> crate::atoms::ClickHandler {
             Box::new(move |_, _, cx| {
-                open_external(Ok(Some(url.clone())), copy::REVIEW_OPEN_FAILED, &messages, cx)
+                open_external(Ok(Some(url.clone())), copy::REVIEW_OPEN_FAILED, &messages, None, cx)
             })
         });
         pull_request_hovercard(row, on_open, on_browser)

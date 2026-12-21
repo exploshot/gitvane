@@ -1,7 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb,
-};
+use gpui::{AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, px, rgb};
 
 use crate::atoms::{
     IconName, IconSize, ScrollRegion, icon_sized, press, pressable, secondary_button,
@@ -65,10 +64,7 @@ fn technical_details(
         .text_color(rgb(color))
         .child(
             pressable(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_4_PX))
+                layout::inline(px(theme::SPACE_4_PX))
                     .child(icon_sized(IconName::ChevronRight, IconSize::Tiny, color))
                     .child(copy::TOAST_DETAILS),
                 toast_details_id(props.id),

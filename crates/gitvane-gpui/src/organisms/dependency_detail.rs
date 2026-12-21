@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 use gpui_component::scroll::Scrollable;
@@ -40,10 +41,7 @@ fn origin_row(
         .into_any_element(),
         Some(line) => muted_text(line).into_any_element(),
     };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(meta_text(copy::DEPENDENCY_ORIGIN_TITLE))
         .child(body)
         .into_any_element()
@@ -115,10 +113,7 @@ pub fn dependency_delta_pane(
     view: &DependencyDeltaDetailView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Scrollable<Div> {
-    let heading = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let heading = layout::inline(layout::NORMAL)
         .child(title(&view.name, view.version.as_deref()))
         .child(badge(view.kind.label(), view.kind.tone()))
         .child(div().ml_auto().child(close_button(on_action)));
@@ -134,10 +129,7 @@ pub fn dependency_detail_pane(
 ) -> Scrollable<Div> {
     let version = view.row.as_ref().map(|row| row.version.as_str());
     let closable = host.is_none();
-    let heading = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let heading = layout::inline(layout::NORMAL)
         .child(title(&view.name, version))
         .when(closable, |heading| heading.child(div().ml_auto().child(close_button(on_action))));
     let pills = div().mt(px(theme::SPACE_10_PX)).child(dependency_status_pills(

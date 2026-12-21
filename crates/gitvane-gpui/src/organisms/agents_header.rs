@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 use gpui_base::v_flex;
@@ -25,7 +26,7 @@ fn mode_id(mode: AgentsMode) -> &'static str {
 
 pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<AgentRunAction>) -> Div {
     let mode = model.mode();
-    let tabs = AgentsMode::EVERY.into_iter().fold(div().flex().gap_1(), |row, target| {
+    let tabs = AgentsMode::EVERY.into_iter().fold(layout::row(layout::COMPACT), |row, target| {
         row.child(selectable_tab(
             SharedString::from(mode_id(target)),
             target.label(),
@@ -33,10 +34,7 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
             action_click(on_action, AgentRunAction::SetMode(target)),
         ))
     });
-    let toolbar = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let toolbar = layout::inline(layout::NORMAL)
         .child(caps_title(copy::AGENT_RUNS_TITLE))
         .child(meta_text(copy::agent_runs_active_count(model.active_count())))
         .children(model.usage_text().map(meta_text))

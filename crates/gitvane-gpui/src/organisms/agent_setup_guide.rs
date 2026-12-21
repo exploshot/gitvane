@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 use gpui_base::v_flex;
@@ -17,7 +18,7 @@ fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetu
     } else {
         (copy::AGENT_SETUP_STEP_TODO, BadgeTone::Warning)
     };
-    let actions = step.pages.iter().fold(div().flex().gap_2(), |row, (page, text, id)| {
+    let actions = step.pages.iter().fold(layout::row(layout::NORMAL), |row, (page, text, id)| {
         row.child(button(
             ButtonKind::Secondary,
             *id,
@@ -25,13 +26,9 @@ fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetu
             press_if(true, action_click(on_action, AgentSetupAction::OpenSettings(*page))),
         ))
     });
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(section_title(SharedString::from(format!("{number}. {}", step.title))))
                 .child(badge(label, tone)),
         )
@@ -48,7 +45,7 @@ fn readiness_row(model: &AgentSetupModel) -> Div {
     } else {
         missing.into_iter().fold(v_flex(), |lines, line| lines.child(meta_text(line)))
     };
-    v_flex().gap_2().child(section_title(copy::AGENT_SETUP_STEP_READY)).child(body)
+    layout::column(layout::NORMAL).child(section_title(copy::AGENT_SETUP_STEP_READY)).child(body)
 }
 
 pub fn agent_setup_guide(
@@ -56,13 +53,10 @@ pub fn agent_setup_guide(
     on_action: &ActionHandler<AgentSetupAction>,
 ) -> Div {
     let steps = model.steps().into_iter().flatten().enumerate();
-    let explanations = v_flex()
-        .gap_1()
+    let explanations = layout::column(layout::COMPACT)
         .child(meta_text(copy::GUEST_IMAGE_EXPLANATION))
         .child(meta_text(copy::GUEST_LAYER_EXPLANATION));
-    let controls = div()
-        .flex()
-        .gap_2()
+    let controls = layout::row(layout::NORMAL)
         .child(button(
             ButtonKind::Primary,
             AGENT_SETUP_CHECK_ID,
@@ -77,8 +71,7 @@ pub fn agent_setup_guide(
         ));
     let content = steps
         .fold(
-            v_flex()
-                .gap_4()
+            layout::column(layout::WIDE)
                 .max_w(px(theme::AGENT_SETUP_MAX_WIDTH_PX))
                 .child(section_title(copy::AGENT_SETUP_TITLE))
                 .child(meta_text(copy::AGENT_SETUP_INTRO)),

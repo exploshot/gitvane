@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, KeyDownEvent, SharedString, Stateful, Window, div, px, rgb};
 
@@ -126,7 +127,7 @@ impl DashboardView {
                 .child(count_badge(SharedString::from(count.to_string())));
             tab_pill(chip, self.queue_group == group)
         });
-        div().flex().flex_wrap().gap_2().px(px(theme::SPACE_16_PX)).pb_3().children(chips)
+        layout::wrap(layout::NORMAL).px(px(theme::SPACE_16_PX)).pb_3().children(chips)
     }
 
     fn render_queue_row(
@@ -160,17 +161,12 @@ impl DashboardView {
                     .child(icon(item.kind.icon(), item.kind.tone().color())),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
+                layout::flexible()
                     .flex()
                     .flex_col()
                     .gap_1()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
+                        layout::inline(layout::NORMAL)
                             .child(badge(item.kind.label(), item.kind.tone()))
                             .child(
                                 div()

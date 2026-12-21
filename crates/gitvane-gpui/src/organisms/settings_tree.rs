@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, IntoElement, div, px, rgb};
 use shared_types::settings_schema::{SettingCategory, SettingGroup};
@@ -13,7 +14,6 @@ use crate::element_ids::{
 use crate::model::{ManagedPage, category_group, page_group};
 use crate::molecules::{empty_state, group_heading};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
 
 fn category_icon(category: SettingCategory) -> IconName {
     match category {
@@ -43,10 +43,7 @@ fn page_icon(page: ManagedPage) -> IconName {
 }
 
 pub fn settings_tree_row(label: &'static str, active: bool, icon: Option<IconName>) -> Div {
-    let row = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let row = layout::inline(layout::NORMAL)
         .px(px(theme::SPACE_16_PX))
         .py_1()
         .radius_md()
@@ -79,7 +76,7 @@ pub fn settings_nav_group(
     caption: &'static str,
     rows: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
-    v_flex().gap_1().child(group_heading(caption, None)).children(rows)
+    layout::column(layout::COMPACT).child(group_heading(caption, None)).children(rows)
 }
 
 pub fn settings_tree(

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 mod accounts;
 mod danger;
 mod engine;
@@ -1337,9 +1338,7 @@ impl SettingsView {
     }
 
     fn scope_switch(&self, cx: &Context<Self>) -> AnyElement {
-        div()
-            .flex()
-            .gap_2()
+        layout::row(layout::NORMAL)
             .w_full()
             .children(
                 [

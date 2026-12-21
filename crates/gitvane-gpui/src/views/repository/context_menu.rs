@@ -478,7 +478,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.spawn_tracked(label, work, cx, move |view, outcome, cx| {
-            open_external(outcome.map(Some), failure, &view.messages, cx)
+            open_external(outcome.map(Some), failure, &view.messages, None, cx)
         });
     }
 

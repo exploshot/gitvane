@@ -1,20 +1,37 @@
 use gpui::{App, Entity};
 use shared_errors::Result;
 
-use crate::messages::MessageCentre;
+use crate::jobs::is_superseded;
+use crate::messages::{MessageCentre, MessageKey, MessageKind, failure_detail};
 use crate::model::is_browsable;
 
-pub(crate) fn open_external(
+pub fn open_external(
     url: Result<Option<String>>,
     failure_copy: &'static str,
     messages: &Entity<MessageCentre>,
+    group: Option<&str>,
     cx: &mut App,
 ) {
-    match url {
-        Ok(Some(url)) if is_browsable(&url) => cx.open_url(&url),
-        Ok(_) => messages.update(cx, |messages, cx| messages.push(failure_copy, None, cx)),
-        Err(error) => {
-            messages.update(cx, |messages, cx| messages.push_error(failure_copy, &error, cx))
+    let detail = match url {
+        Ok(Some(url)) if is_browsable(&url) => {
+            cx.open_url(&url);
+            return;
         }
-    }
+        Ok(_) => None,
+        Err(error) if is_superseded(&error) => return,
+        Err(error) => Some(failure_detail(&error)),
+    };
+    messages.update(cx, |messages, cx| match group {
+        Some(group) => messages.push_keyed(
+            MessageKey {
+                group: group.to_owned(),
+                kind: MessageKind::ExternalOpenFailed,
+                code: Some(failure_copy.to_owned()),
+            },
+            failure_copy,
+            detail,
+            cx,
+        ),
+        None => messages.push(failure_copy, detail, cx),
+    });
 }

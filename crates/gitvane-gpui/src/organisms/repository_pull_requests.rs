@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
@@ -29,7 +30,7 @@ use crate::molecules::{
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 
 pub type RepositoryPullRequestsHandler = ActionHandler<RepositoryPullRequestsAction>;
 
@@ -207,8 +208,7 @@ fn local_form(
             .on_enter_action(on_action, RepositoryPullRequestsAction::CreateLocal),
         ))
         .child(
-            h_flex()
-                .gap_3()
+            layout::inline(layout::LOOSE)
                 .child(text_action(
                     REPO_PR_LOCAL_CREATE_ID,
                     copy::REPO_PR_LOCAL_CREATE,
@@ -243,7 +243,7 @@ fn local_list(
         .child(if rows.is_empty() {
             empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
         } else {
-            v_flex().gap_1().children(
+            layout::column(layout::COMPACT).children(
                 rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)),
             )
         })
@@ -257,8 +257,7 @@ fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHa
                 .then(|| mono_text(filter.query.clone(), theme::palette().text_secondary)),
         )
         .child(
-            h_flex()
-                .gap_3()
+            layout::inline(layout::LOOSE)
                 .child(text_action(
                     REPO_PR_CLEAR_FILTERS_ID,
                     copy::REPO_PR_CLEAR_FILTERS,
@@ -316,7 +315,7 @@ fn linked(
 }
 
 fn unloaded() -> Div {
-    v_flex().gap_1().child(skeleton_rows(theme::PR_SKELETON_ROWS))
+    layout::column(layout::COMPACT).child(skeleton_rows(theme::PR_SKELETON_ROWS))
 }
 
 fn body_content(
@@ -353,7 +352,7 @@ pub(super) fn sync_control(
         Some(fetched) => copy::repo_pr_synced(&updated_ago(now_seconds, fetched)),
         None => copy::REPO_PR_NEVER_SYNCED.to_owned(),
     };
-    h_flex().gap_1().children(dot).child(
+    layout::inline(layout::COMPACT).children(dot).child(
         button(
             ButtonKind::Secondary,
             REPO_PR_SYNC_ID,

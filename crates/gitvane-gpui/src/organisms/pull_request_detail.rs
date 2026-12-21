@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -61,11 +62,8 @@ fn section_with_action(
     action: Option<AnyElement>,
     body: impl IntoElement,
 ) -> Div {
-    v_flex()
-        .gap_1()
-        .child(
-            div().flex().items_center().justify_between().child(caps_title(title)).children(action),
-        )
+    layout::column(layout::COMPACT)
+        .child(gpui_base::h_flex().justify_between().child(caps_title(title)).children(action))
         .child(div().min_w_0().child(body))
 }
 
@@ -73,7 +71,7 @@ fn outbox_section(conflicts: &OutboxConflicts<'_>) -> Option<Div> {
     (!conflicts.views.is_empty()).then(|| {
         section(
             copy::OUTBOX_SECTION,
-            v_flex().gap_2().children(
+            layout::column(layout::NORMAL).children(
                 conflicts.views.iter().map(|view| outbox_conflict_row(view, conflicts.on_action)),
             ),
         )
@@ -84,7 +82,7 @@ fn conversation_section(comments: &[ConversationComment]) -> Option<Div> {
     (!comments.is_empty()).then(|| {
         section(
             copy::REPO_PR_SECTION_CONVERSATION,
-            v_flex().gap_2().children(
+            layout::column(layout::NORMAL).children(
                 comments
                     .iter()
                     .enumerate()
@@ -186,7 +184,7 @@ fn reviewer_input(bar: &PullRequestBarView, on_action: &RepositoryPullRequestsHa
 }
 
 fn add_row(input: impl IntoElement, button: impl IntoElement) -> Div {
-    div().flex().items_center().gap_2().child(div().flex_1().min_w_0().child(input)).child(button)
+    layout::inline(layout::NORMAL).child(layout::flexible().child(input)).child(button)
 }
 
 fn labels_section(
@@ -200,13 +198,9 @@ fn labels_section(
     let blocked = control_block(control, row, bar);
     section(
         copy::REPO_PR_SECTION_LABELS,
-        v_flex()
-            .gap_1()
-            .child(div().flex().flex_wrap().gap_2().children(labels.iter().map(|label| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
+        layout::column(layout::COMPACT)
+            .child(layout::wrap(layout::NORMAL).children(labels.iter().map(|label| {
+                layout::inline(layout::COMPACT)
                     .child(label_badge(label.name.clone(), label.color))
                     .when(editable, |chip| {
                         chip.child(icon_button(
@@ -265,20 +259,13 @@ fn reviewers_section(
     let blocked = control_block(control, row, bar);
     section(
         copy::REPO_PR_SECTION_REVIEWERS,
-        v_flex()
-            .gap_1()
+        layout::column(layout::COMPACT)
             .children(reviewers.iter().map(|reviewer| {
-                div()
-                    .flex()
-                    .items_center()
+                layout::inline(layout::NORMAL)
                     .justify_between()
-                    .gap_2()
                     .child(muted_text(reviewer.login.clone()))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
+                        layout::inline(layout::NORMAL)
                             .children(
                                 reviewer
                                     .state

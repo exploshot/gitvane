@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px};
 
@@ -53,14 +54,11 @@ pub fn review_thread(
     let resolve_label = if view.resolved { copy::REOPEN } else { copy::LOCAL_REVIEW_RESOLVE };
     let id = local_review_thread_id(index);
     let selector_id = id.clone();
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .py_1()
         .when(view.selected, |row| row.bg(theme::palette().accent_bg.rgba()))
         .child(
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .justify_between()
                 .child(
                     pressable(
@@ -71,10 +69,7 @@ pub fn review_thread(
                     .debug_selector(move || selector_id.to_string()),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
+                    layout::inline(layout::NORMAL)
                         .children(
                             view.resolved.then(|| muted_text(copy::LOCAL_REVIEW_RESOLVED_TAG)),
                         )
@@ -148,11 +143,8 @@ fn suggestion(
 ) -> Div {
     let accept_id = local_review_accept_id(index);
     let reject_id = local_review_reject_id(index);
-    div()
-        .flex()
-        .items_center()
+    layout::inline(layout::NORMAL)
         .justify_between()
-        .gap_2()
         .py_1()
         .child(
             v_flex()
@@ -240,7 +232,7 @@ fn agent_history(history: &[String]) -> Div {
 type ActionButton = (SharedString, &'static str, LocalReviewAction);
 
 fn button_row(buttons: Vec<ActionButton>, busy: bool, on_action: &LocalReviewHandler) -> Div {
-    div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
+    layout::inline(layout::NORMAL).children(buttons.into_iter().map(|(id, label, action)| {
         let enabled = !busy || matches!(action, LocalReviewAction::CancelAgentRun);
         let selector = id.clone();
         button(ButtonKind::Secondary, id, label, press_if(enabled, action_click(on_action, action)))
@@ -269,7 +261,7 @@ fn tab_id(tab: LocalReviewTab) -> &'static str {
 }
 
 fn check_rows(checks: &[CheckRowView]) -> Div {
-    v_flex().gap_1().children(checks.iter().enumerate().map(|(index, check)| {
+    layout::column(layout::COMPACT).children(checks.iter().enumerate().map(|(index, check)| {
         let id = local_review_check_row_id(index);
         div()
             .debug_selector(move || id.to_string())
@@ -283,8 +275,7 @@ fn check_rows(checks: &[CheckRowView]) -> Div {
 }
 
 fn checks(view: &LocalReviewView<'_>) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(
             div()
                 .debug_selector(|| LOCAL_REVIEW_CHECK_SELECTOR.to_owned())
@@ -294,8 +285,7 @@ fn checks(view: &LocalReviewView<'_>) -> Div {
 }
 
 fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
         .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))
         .children(view.threads.iter().enumerate().map(|(index, view)| {

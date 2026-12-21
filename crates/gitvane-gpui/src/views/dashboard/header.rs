@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, div, px};
 
@@ -27,10 +28,7 @@ impl DashboardView {
             .gap_3()
             .child(heading(copy::TAB_DASHBOARD))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
+                layout::inline(layout::LOOSE)
                     .child(self.render_search())
                     .child(button(
                         ButtonKind::Secondary,

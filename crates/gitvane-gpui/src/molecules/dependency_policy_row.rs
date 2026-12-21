@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, rgb};
 use shared_types::PolicyKind;
@@ -30,10 +31,7 @@ fn expiry_line(expiry: PolicyExpiry) -> (String, u32) {
 
 pub(super) fn policy_header(kind: PolicyKind, label: &str, expiry: PolicyExpiry) -> Div {
     let (expiry, colour) = expiry_line(expiry);
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .type_primary()
         .child(kind_badge(kind))
         .child(div().min_w_0().truncate().child(SharedString::from(label.to_owned())))

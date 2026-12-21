@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px};
 
@@ -18,7 +19,6 @@ use crate::model::{
 };
 use crate::molecules::dependency_status_pills;
 use crate::theme;
-use gpui_base::v_flex;
 
 fn tree_row(
     position: usize,
@@ -32,10 +32,7 @@ fn tree_row(
     } else {
         div().size(px(IconSize::Chip.px())).into_any_element()
     };
-    let content = div()
-        .flex()
-        .items_center()
-        .gap_2()
+    let content = layout::inline(layout::NORMAL)
         .pl(px(theme::DEPENDENCY_TREE_INDENT_PX * row.depth as f32))
         .child(chevron)
         .child(mono_text(SharedString::from(row.name.clone()), palette.text))
@@ -63,8 +60,7 @@ fn tree_row(
 
 fn usage_group(group: &UsageGroupView, on_action: &ActionHandler<DependencyAction>) -> AnyElement {
     let palette = theme::palette();
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(meta_text(group.title))
         .children(group.rows.iter().map(|row| {
             let id = dependencies_part_id(DEPENDENCIES_PART_USAGE, row.index);
@@ -83,8 +79,7 @@ fn usage_group(group: &UsageGroupView, on_action: &ActionHandler<DependencyActio
 
 fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
     let palette = theme::palette();
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(mono_text(SharedString::from(plan.range.clone()), palette.text))
         .children(plan.diff.iter().map(|line| {
             let color = if line.added { palette.success } else { palette.danger };
@@ -92,9 +87,7 @@ fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<Dependen
         }))
         .child(muted_text(plan.lockfile_note))
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .child(button(
                     ButtonKind::Primary,
                     dependencies_part_id(DEPENDENCIES_PART_FIX, "apply"),

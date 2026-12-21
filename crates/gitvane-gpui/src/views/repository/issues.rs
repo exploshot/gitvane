@@ -173,6 +173,7 @@ impl RepositoryView {
                                 Ok(Some(url)),
                                 copy::ISSUE_OPEN_FAILED,
                                 &view.messages,
+                                None,
                                 cx,
                             )
                         },

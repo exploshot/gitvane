@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, div};
 
@@ -45,11 +46,8 @@ pub fn device_code_panel(
     let cancel = actions
         .cancel
         .map(|on_click| text_action(ids.cancel, copy::MODEL_ACTION_CANCEL, Some(on_click)));
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .children(code)
         .children(expires)
-        .child(div().flex().gap_3().children(copy_code).children(open).children(cancel))
+        .child(layout::row(layout::LOOSE).children(copy_code).children(open).children(cancel))
 }

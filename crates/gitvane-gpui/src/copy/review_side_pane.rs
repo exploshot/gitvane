@@ -128,7 +128,8 @@ pub fn review_confidence(percent: u8) -> String {
 }
 pub const JOB_LOADING_CHECK_LOG: &str = "Loading the check log";
 pub const REVIEW_CHECK_LOG_FAILED: &str = "Could not load the check log";
-pub const REVIEW_CHECK_LOG_CLOSE: &str = "Close the check log";
+pub const REVIEW_CHECK_LOG_CLOSE: &str = "Close check details";
+pub const REVIEW_CHECK_NO_LOG: &str = "No job log is available for this check";
 pub const REVIEW_CHECK_LOG_PREVIOUS_ERROR: &str = "Previous error";
 pub const REVIEW_CHECK_LOG_NEXT_ERROR: &str = "Next error";
 pub const REVIEW_CHECK_LOG_TIMESTAMPS: &str = "Timestamps";

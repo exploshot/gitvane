@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
@@ -41,19 +42,14 @@ pub fn head_chip(
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_CAPTION_PX))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::CHIP_GAP_PX))
+            layout::inline(px(theme::CHIP_GAP_PX))
                 .min_w_0()
                 .text_color(rgb(palette.teal))
                 .child(icon_sized(IconName::GitBranch, IconSize::Branch, palette.teal))
                 .child(div().truncate().child(SharedString::from(chip.name.clone()))),
         )
         .children(chip.tracking.map(|(ahead, behind)| {
-            div()
-                .flex()
-                .gap(px(theme::SPACE_4_PX))
+            layout::row(px(theme::SPACE_4_PX))
                 .children((ahead > 0).then(|| counter(copy::AHEAD_PREFIX, ahead, palette.success)))
                 .children((behind > 0).then(|| counter(copy::BEHIND_PREFIX, behind, palette.blue)))
         }))

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -27,7 +28,6 @@ use crate::molecules::{
 };
 use crate::organisms::consequence_confirmation;
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
 
@@ -72,7 +72,7 @@ pub fn management_panel(
 ) -> Div {
     panel_frame(MANAGEMENT_PANEL_SELECTOR)
         .child(
-            div().flex().items_center().justify_between().child(section_title(tab.label())).child(
+            gpui_base::h_flex().justify_between().child(section_title(tab.label())).child(
                 div()
                     .flex()
                     .flex_shrink_0()
@@ -112,7 +112,7 @@ fn section_action(
 
 fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &ManagementHandler) -> Div {
     let scope = tab.slug();
-    v_flex().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
+    layout::column(layout::COMPACT).children(rows.iter().enumerate().map(|(index, entry)| {
         action_row(
             management_row_id(scope, index),
             &entry.label,
@@ -132,11 +132,8 @@ fn health_cell(width: f32, text: SharedString) -> Div {
 }
 
 fn health_line(label: SharedString, status: SharedString, numbers: [SharedString; 4]) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().flex_1().min_w_0().truncate().child(label))
+    layout::inline(layout::NORMAL)
+        .child(layout::flexible().truncate().child(label))
         .child(health_cell(theme::HEALTH_STATUS_WIDTH_PX, status))
         .children(
             numbers
@@ -187,7 +184,7 @@ fn health_table_row(
                 row.debt.clone().into(),
             ],
         ))
-        .children((!cells.is_empty()).then(|| div().flex().flex_wrap().gap_3().children(cells)))
+        .children((!cells.is_empty()).then(|| layout::wrap(layout::LOOSE).children(cells)))
 }
 
 fn health_table(
@@ -197,8 +194,7 @@ fn health_table(
     on_action: &ManagementHandler,
 ) -> Div {
     let scope = tab.slug();
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(action_rows(tab, std::slice::from_ref(controls), on_action))
         .child(health_header())
         .children(
@@ -221,8 +217,7 @@ fn management_rows(
         }
         ManagementBody::Rows(rows) => action_rows(tab, rows, on_action),
         ManagementBody::Health { controls, rows } => health_table(tab, controls, rows, on_action),
-        ManagementBody::Incomplete(rows) => v_flex()
-            .gap_1()
+        ManagementBody::Incomplete(rows) => layout::column(layout::COMPACT)
             .child(
                 div().flex().child(
                     badge(copy::SUBTREE_INCOMPLETE_BADGE, BadgeTone::Warning)
@@ -248,9 +243,7 @@ pub fn health_base_picker(
     )
     .truncate();
     let panel = choices.map(|choices| {
-        div()
-            .flex()
-            .flex_col()
+        gpui_base::v_flex()
             .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
             .scroll_y_fit(MANAGEMENT_HEALTH_BASE_ROWS_ID)
             .children(choices.iter().enumerate().map(|(index, (name, _))| {

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -46,9 +47,7 @@ pub fn source_editor(props: SourceEditor) -> Div {
     };
     let actions = props.actions.map(|handlers| {
         let can_save = props.dirty && !props.saving;
-        div()
-            .flex()
-            .gap_3()
+        layout::row(layout::LOOSE)
             .children(
                 props.stale.then(|| {
                     action(SOURCE_RELOAD_ID, copy::SOURCE_RELOAD, true, handlers.on_reload)
@@ -79,9 +78,7 @@ pub fn source_editor(props: SourceEditor) -> Div {
                 .child(props.input),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .justify_between()
                 .text_color(rgb(theme::palette().text_muted))
                 .child(div().children(note))

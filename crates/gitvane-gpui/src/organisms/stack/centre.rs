@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, div, px};
 use gpui_component::scroll::Scrollable;
@@ -46,10 +47,7 @@ fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandle
                 .min_w_0()
                 .gap_1()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
+                    layout::inline(layout::NORMAL)
                         .child(
                             div()
                                 .min_w_0()
@@ -141,10 +139,7 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
                 .child(muted_text(copy::STACK_EMPTY_EXPLAINER)),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(kind_button(
                     ButtonKind::Primary,
                     STACK_PLAN_ENTRY_ID,
@@ -229,7 +224,7 @@ fn restack_alert(sections: &StackSections, on_action: &StackHandler) -> Option<D
             .py_1()
             .rounded(px(theme::RADIUS_MD_PX))
             .bg(theme::palette().running_bg.rgba())
-            .child(div().flex_1().min_w_0().child(copy::stack_restack_alert(sections.out_of_sync)))
+            .child(layout::flexible().child(copy::stack_restack_alert(sections.out_of_sync)))
             .child(stack_button(
                 STACK_ALERT_PREVIEW_ID,
                 copy::STACK_ACTION_PREVIEW,

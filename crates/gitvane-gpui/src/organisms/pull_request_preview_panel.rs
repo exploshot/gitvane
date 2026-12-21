@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, div};
 
@@ -11,7 +12,6 @@ use crate::element_ids::{
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
 use crate::molecules::ruled_section;
 use crate::organisms::RepositoryPullRequestsHandler;
-use gpui_base::h_flex;
 
 pub(super) fn lines(rows: &[String]) -> impl Iterator<Item = Div> {
     rows.iter().map(|row| div().child(muted_text(SharedString::from(row.clone()))))
@@ -41,8 +41,7 @@ pub fn pr_preview_panel(
     ruled_section(selector)
         .child(section_title(title))
         .child(
-            h_flex()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .children(view.can_open.then(|| {
                     control(
                         PR_PREVIEW_OPEN_ID,

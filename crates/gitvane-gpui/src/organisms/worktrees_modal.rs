@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -237,7 +238,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             )
         }))
         .children(props.derived_path.as_ref().map(|path| {
-            div().flex_1().min_w_0().truncate().child(mono_text(
+            layout::flexible().truncate().child(mono_text(
                 format!(
                     "{} {}",
                     copy::WORKTREES_CREATE_PATH_LABEL,
@@ -271,10 +272,7 @@ fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
 }
 
 fn grid_row() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_12_PX))
+    layout::inline(px(theme::SPACE_12_PX))
         .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
         .px(px(theme::SPACE_12_PX))
         .type_secondary()
@@ -290,7 +288,7 @@ fn column_header() -> Div {
         .child(
             fixed_column(theme::WORKTREES_NAME_WIDTH_PX).child(label(copy::WORKTREES_COLUMN_NAME)),
         )
-        .child(div().flex_1().min_w_0().child(label(copy::WORKTREES_COLUMN_PATH)))
+        .child(layout::flexible().child(label(copy::WORKTREES_COLUMN_PATH)))
         .child(
             fixed_column(theme::WORKTREES_BRANCH_WIDTH_PX)
                 .child(label(copy::WORKTREES_COLUMN_BRANCH)),

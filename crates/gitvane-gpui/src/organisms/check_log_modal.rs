@@ -24,7 +24,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
-    GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState, group_thousands,
+    GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheck, ReviewCheckState, group_thousands,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::{RerunUi, check_badge};
@@ -35,9 +35,8 @@ use crate::organisms::{
 use crate::theme;
 
 pub struct CheckLogModal<'a> {
-    pub log: &'a CheckLog,
-    pub state: Option<ReviewCheckState>,
-    pub outdated: bool,
+    pub check: &'a ReviewCheck,
+    pub log: Option<&'a CheckLog>,
     pub rerun: RerunUi<'a>,
     pub focus: &'a FocusHandle,
     pub find: &'a Entity<InputState>,
@@ -46,8 +45,9 @@ pub struct CheckLogModal<'a> {
 
 pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> AnyElement {
     let close = Rc::clone(on_action);
-    let query_empty = props.log.find().query().is_empty();
-    let confirming = props.rerun.confirming == Some(props.log.job_id());
+    let query_empty = props.log.is_none_or(|log| log.find().query().is_empty());
+    let confirming =
+        props.check.job_id.as_deref().is_some_and(|id| props.rerun.confirming == Some(id));
     modal_shell(
         &ModalShell {
             selector: REVIEW_CHECK_LOG_MODAL_SELECTOR,
@@ -57,9 +57,24 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
         },
         ModalSections {
             header: header(props, on_action),
-            toolbar: toolbar(props, on_action),
-            body: body(props, on_action),
-            footer: footer(props.log),
+            toolbar: match props.log {
+                Some(log) => toolbar(props, log, on_action),
+                None => div(),
+            },
+            body: v_flex()
+                .flex_1()
+                .min_h_0()
+                .children(props.check.failure_excerpt.clone().map(|excerpt| {
+                    div().debug_selector(|| excerpt.to_string()).p_3().child(excerpt)
+                }))
+                .child(match props.log {
+                    Some(log) => body(props, log, on_action),
+                    None => notice(copy::REVIEW_CHECK_NO_LOG),
+                }),
+            footer: match props.log {
+                Some(log) => footer(log),
+                None => div(),
+            },
         },
         move |_: &KeyDownEvent, _, cx| {
             close(
@@ -76,56 +91,68 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
     )
 }
 
-fn state_color(state: Option<ReviewCheckState>) -> u32 {
+fn state_color(state: ReviewCheckState) -> u32 {
     let palette = theme::palette();
     match state {
-        Some(ReviewCheckState::Failed) => palette.danger,
-        Some(ReviewCheckState::Running) => palette.blue,
-        Some(ReviewCheckState::Passed) => palette.success,
-        Some(ReviewCheckState::Skipped) | None => palette.text_muted,
+        ReviewCheckState::Failed => palette.danger,
+        ReviewCheckState::Running => palette.blue,
+        ReviewCheckState::Passed => palette.success,
+        ReviewCheckState::Skipped => palette.text_muted,
     }
 }
 
 fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
-    let log = props.log;
+    let check = props.check;
+    let duration = check.duration.label();
     let facts = copy::review_check_log_facts(
-        log.attempt(),
-        log.duration().map(|duration| &**duration),
-        log.runner().map(|runner| &**runner),
+        check.attempt,
+        duration.as_deref(),
+        props.log.and_then(CheckLog::runner).map(|runner| &**runner),
     );
-    let rerunnable =
-        matches!(props.state, Some(ReviewCheckState::Failed | ReviewCheckState::Running))
-            && !props.outdated;
-    let rerun_ready = props.state == Some(ReviewCheckState::Failed) && !props.rerun.in_flight;
-    let confirming = props.rerun.confirming == Some(log.job_id());
+    let rerunnable = matches!(check.state, ReviewCheckState::Failed | ReviewCheckState::Running)
+        && !check.outdated;
+    let rerun_ready = check.state == ReviewCheckState::Failed && !props.rerun.in_flight;
+    let confirming = check.job_id.as_deref().is_some_and(|id| props.rerun.confirming == Some(id));
     let bar = modal_bar()
-        .child(div().flex_none().child(status_dot(state_color(props.state))))
-        .child(section_title(log.name().clone()).flex_1().min_w_0().truncate())
-        .children(props.state.map(|state| div().flex_none().child(check_badge(state))))
+        .child(div().flex_none().child(status_dot(state_color(check.state))))
+        .child(
+            section_title(check.name.clone())
+                .debug_selector(|| check.name.to_string())
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+        )
+        .child(div().flex_none().child(check_badge(check.state)))
+        .children(check.workflow.clone().map(crate::atoms::meta_text))
         .children((!facts.is_empty()).then(|| mono_text(facts, palette.text_muted).flex_none()))
-        .children(rerunnable.then(|| {
+        .children(check.job_id.as_ref().filter(|_| rerunnable).map(|job_id| {
             div().flex_none().child(button(
                 ButtonKind::Secondary,
                 REVIEW_CHECK_LOG_RERUN_ID,
                 copy::REVIEW_CHECK_RERUN,
                 press_if(
                     rerun_ready,
-                    action_click(on_action, ReviewAction::RerunCheckJob(log.job_id().to_owned())),
+                    action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
                 ),
+            ))
+        }))
+        .children(props.log.map(|_| {
+            div().flex_none().child(button(
+                ButtonKind::Secondary,
+                REVIEW_CHECK_LOG_COPY_ID,
+                copy::REVIEW_CHECK_LOG_COPY,
+                press(action_click(on_action, ReviewAction::CopyCheckLog)),
             ))
         }))
         .child(div().flex_none().child(button(
             ButtonKind::Secondary,
-            REVIEW_CHECK_LOG_COPY_ID,
-            copy::REVIEW_CHECK_LOG_COPY,
-            press(action_click(on_action, ReviewAction::CopyCheckLog)),
-        )))
-        .child(div().flex_none().child(button(
-            ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
             copy::REPO_PR_OPEN_BROWSER,
-            press_if(log.url().is_some(), action_click(on_action, ReviewAction::OpenCheckLogUrl)),
+            press_if(
+                check.url.is_some(),
+                action_click(on_action, ReviewAction::OpenCheckUrl(check.url.clone())),
+            ),
         )))
         .child(div().flex_none().child(icon_button(
             REVIEW_CHECK_LOG_CLOSE_ID,
@@ -138,7 +165,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         discard_confirmation(
             REVIEW_CHECK_RERUN_CONFIRMATION,
             copy::REVIEW_CHECK_RERUN_TITLE,
-            log.name(),
+            &check.name,
             copy::REVIEW_CHECK_RERUN_WARNING,
             copy::REVIEW_CHECK_RERUN,
             Box::new(action_click(on_action, ReviewAction::ConfirmRerunCheckJob)),
@@ -187,8 +214,7 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
         ))
 }
 
-fn find_control(props: &CheckLogModal<'_>) -> Div {
-    let log = props.log;
+fn find_control(props: &CheckLogModal<'_>, log: &CheckLog) -> Div {
     let counter: SharedString = if log.query_pending() {
         SharedString::default()
     } else {
@@ -200,8 +226,7 @@ fn find_control(props: &CheckLogModal<'_>) -> Div {
         .min_w_0()
 }
 
-fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
-    let log = props.log;
+fn toolbar(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler) -> Div {
     let fold_label = if log.all_collapsed() {
         copy::REVIEW_CHECK_LOG_EXPAND_ALL
     } else {
@@ -209,7 +234,7 @@ fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     };
     modal_bar()
         .child(error_navigator(log, on_action))
-        .child(find_control(props))
+        .child(find_control(props, log))
         .child(div().flex_1())
         .child(toggle(
             REVIEW_CHECK_LOG_TIMESTAMPS_ID,
@@ -230,8 +255,7 @@ fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         ))
 }
 
-fn body(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
-    let log = props.log;
+fn body(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler) -> Div {
     match log.phase() {
         CheckLogPhase::Loading => v_flex()
             .flex_1()
@@ -240,12 +264,12 @@ fn body(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         CheckLogPhase::Failed => v_flex().flex_1().min_h_0(),
         CheckLogPhase::Pending => notice(copy::REVIEW_CHECK_LOG_PENDING),
         CheckLogPhase::Ready if log.line_count() == 0 => notice(copy::REVIEW_CHECK_LOG_EMPTY),
-        CheckLogPhase::Ready => v_flex().flex_1().min_h_0().child(log_view(props, on_action)),
+        CheckLogPhase::Ready => v_flex().flex_1().min_h_0().child(log_view(props, log, on_action)),
     }
 }
 
 fn notice(line: &'static str) -> Div {
-    modal_empty(line, REVIEW_CHECK_LOG_EMPTY_SELECTOR)
+    modal_empty(line, REVIEW_CHECK_LOG_EMPTY_SELECTOR).debug_selector(|| line.to_owned())
 }
 
 fn tone_color(tone: CheckLogTone) -> u32 {
@@ -319,14 +343,13 @@ fn group_rail() -> Div {
 }
 
 fn log_row(
-    props: &CheckLogModal<'_>,
+    log: &CheckLog,
     row: usize,
     line: &CheckLogLine,
     flow: LineFlow,
     on_action: &ReviewHandler,
 ) -> AnyElement {
     let palette = theme::palette();
-    let log = props.log;
     let current = log.current_error_row() == Some(row);
     let background = match line.kind {
         CheckLogLineKind::Error => Some(palette.danger_soft.rgba()),
@@ -387,9 +410,8 @@ fn log_row(
     }
 }
 
-fn log_view(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
+fn log_view(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
-    let log = props.log;
     let list_px = flow_width_px(props.scroll);
     let heights = log.row_heights(list_px);
     let window = flow_window(props.scroll, &heights);
@@ -402,7 +424,7 @@ fn log_view(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let rows: Vec<AnyElement> = window
         .clone()
         .filter_map(|position| log.visible_line(position))
-        .map(|(row, line)| log_row(props, row, line, flow, on_action))
+        .map(|(row, line)| log_row(log, row, line, flow, on_action))
         .collect();
     let hscroll = (!log.flow().wrap()).then(|| HScroll { offset: log.flow().hscroll(), max_px });
     let scrollbar = hscroll.as_ref().and_then(|hscroll| hscrollbar(props.scroll, hscroll));

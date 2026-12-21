@@ -1,6 +1,7 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 use shared_types::agent_tooling::{
     McpServerActivation, McpServerStatus, ToolCallRecord, ToolDecision, ToolGrantPreviewDecision,
 };
@@ -84,9 +85,8 @@ fn server_row(server: &McpServerStatus, on_action: &Handler) -> Div {
         digest: digest.to_owned(),
         active: !active,
     };
-    h_flex()
-        .gap_2()
-        .child(div().flex_1().min_w_0().truncate().child(escape_control(&server.server_id)))
+    layout::inline(layout::NORMAL)
+        .child(layout::flexible().truncate().child(escape_control(&server.server_id)))
         .child(badge(state, tone))
         .child(toggle(
             agent_tooling_server_id(&server.server_id),
@@ -130,9 +130,7 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
     titled_section(copy::AGENT_TOOLING_GRANT, [], rows, empty)
         .child(muted_text(copy::AGENT_TOOLING_NEXT_LAUNCH))
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .child(button(
                     ButtonKind::Secondary,
                     AGENT_TOOLING_PREVIEW_ID,

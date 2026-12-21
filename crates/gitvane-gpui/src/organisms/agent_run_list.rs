@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Entity, ScrollHandle, Stateful, div, px, rgb};
 use gpui_component::input::InputState;
@@ -18,7 +19,6 @@ use crate::model::{
 };
 use crate::molecules::{agent_run_row, empty_state, searched_empty_state, section_header};
 use crate::theme;
-use gpui_base::v_flex;
 
 const SKELETON_ROWS: usize = 4;
 const SKELETON_WIDTH: f32 = 0.7;
@@ -105,8 +105,7 @@ fn entry_row(
 }
 
 fn skeleton() -> Div {
-    v_flex()
-        .gap_3()
+    layout::column(layout::LOOSE)
         .p(px(theme::SPACE_8_PX))
         .children((0..SKELETON_ROWS).map(|_| skeleton_line(SKELETON_WIDTH)))
 }
@@ -169,9 +168,7 @@ pub fn agent_run_list(
                 .child(input_field(search).id(AGENT_RUNS_SEARCH_ID)),
         )
         .child(
-            div()
-                .flex()
-                .flex_col()
+            gpui_base::v_flex()
                 .flex_1()
                 .min_h_0()
                 .border_t_1()

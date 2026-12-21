@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -26,8 +27,8 @@ use crate::element_ids::{
     REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewHeader,
-    ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer, ReviewVerdict,
+    DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
+    ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer, ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
@@ -77,15 +78,14 @@ pub enum ReviewAction {
     TypeBody(String),
     InsertSuggestion,
     SelectSideTab(ReviewSideTab),
-    OpenCheck(String),
+    OpenCheck(Box<ReviewCheck>),
     JumpToCheckError(String),
-    OpenCheckUrl(String),
+    OpenCheckUrl(Option<String>),
     RerunCheckJob(String),
     ConfirmRerunCheckJob,
     CancelRerunCheckJob,
     CloseCheckLog,
     CopyCheckLog,
-    OpenCheckLogUrl,
     OpenCheckLogFind,
     CloseCheckLogFind,
     NextCheckLogError,
@@ -194,7 +194,7 @@ pub(super) fn action_button(
 }
 
 pub(super) fn action_group(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
-    div().flex().items_center().gap(px(theme::SPACE_8_PX)).children(buttons)
+    layout::inline(px(theme::SPACE_8_PX)).children(buttons)
 }
 
 fn hairline() -> Div {
@@ -422,10 +422,7 @@ fn mode_switch(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         )
         .debug_selector(|| id.to_owned())
     };
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
+    layout::inline(layout::COMPACT)
         .child(pill(REVIEW_MODE_FILES_ID, copy::REVIEW_MODE_FILES, ReviewMode::Files))
         .child(pill(
             REVIEW_MODE_CONSTELLATION_ID,
@@ -471,10 +468,7 @@ fn stack_strip(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyEle
 }
 
 fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
-    let row = div()
-        .flex()
-        .items_center()
-        .gap_3()
+    let row = layout::inline(layout::LOOSE)
         .h(px(theme::REVIEW_HEADER_META_HEIGHT_PX))
         .child(muted_text(SharedString::from(props.repository.to_owned())));
     match props.header {
@@ -544,10 +538,7 @@ pub(super) fn review_header(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
+            layout::inline(layout::LOOSE)
                 .h(px(theme::REVIEW_HEADER_TITLE_HEIGHT_PX))
                 .child(back_action(REVIEW_BACK_ID, copy::REPO_PR_OPEN, press(on_back)))
                 .child(heading(title).text_base().flex_1().min_w_0().truncate())
@@ -645,10 +636,7 @@ fn tree_header(props: &ReviewWorkspace<'_>, toggle: Stateful<Div>) -> Div {
                 .child(copy::REVIEW_TAB_FILES),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(meta_text(copy::review_tree_progress(props.file_count, props.changed_total)))
                 .child(toggle),
         )
@@ -675,7 +663,7 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 pub(super) fn skeleton_column(lines: usize) -> Div {
-    (0..lines).fold(v_flex().gap_2().p_3(), |column, index| {
+    (0..lines).fold(layout::column(layout::NORMAL).p_3(), |column, index| {
         column.child(skeleton_line(
             theme::REVIEW_SKELETON_WIDTHS[index % theme::REVIEW_SKELETON_WIDTHS.len()],
         ))

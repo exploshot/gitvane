@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use gpui_base::v_flex;
@@ -30,10 +31,7 @@ fn command_button(
 }
 
 fn drop_confirmation(reference: &str, on_command: &ActionHandler<StashCommand>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(section_title(copy::stash_drop_question(reference)))
         .child(muted_text(copy::DROP_STASH_WARNING).flex_1().min_w_0().truncate())
         .child(command_button(ButtonKind::Ghost, StashCommand::CancelDrop, on_command))
@@ -41,10 +39,7 @@ fn drop_confirmation(reference: &str, on_command: &ActionHandler<StashCommand>) 
 }
 
 fn action_row(on_command: &ActionHandler<StashCommand>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(command_button(ButtonKind::Primary, StashCommand::Apply, on_command))
         .child(command_button(ButtonKind::Secondary, StashCommand::Pop, on_command))
         .child(command_button(ButtonKind::Secondary, StashCommand::CopyPatch, on_command))

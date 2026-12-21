@@ -19,6 +19,7 @@ mod commit_identity;
 mod commit_row;
 mod conflict_pane;
 mod constellation_card;
+pub mod content_layout;
 mod context_gap;
 mod conversation_comment_row;
 mod dashboard_panel;
@@ -190,7 +191,7 @@ pub use graph_column_header::{
     ColumnGesture, ColumnGestureHandler, InsightsToggle, InsightsToggleAction, graph_column_header,
 };
 pub use head_chip::head_chip;
-pub use hovercard_frame::{hovercard_frame, hovercard_header};
+pub use hovercard_frame::{hovercard_field, hovercard_frame, hovercard_header};
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::{hunk_band, hunk_header};
 pub use hunk_stepper::{HunkStep, HunkStepper, hunk_stepper};
@@ -203,7 +204,8 @@ pub use insight_charts::{
 pub use inspection_row::inspection_row;
 pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row, labelled_row};
 pub use issue_hovercard::{
-    SourcePick, SourcePicker, card_sections, issue_hovercard, issue_hovercard_loading,
+    SourcePick, SourcePicker, card_sections, issue_detail_content, issue_hovercard,
+    issue_hovercard_loading,
 };
 pub use issue_row::{
     IssueMenu, IssueRowStyle, StatusOptions, issue_cells, issue_headings, issue_icon, issue_row,

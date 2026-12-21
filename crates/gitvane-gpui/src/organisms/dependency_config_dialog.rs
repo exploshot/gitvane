@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gitvane_core::dependency_config::{ConfigFile, Unavailable};
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
@@ -18,11 +19,11 @@ use crate::model::{
 };
 use crate::molecules::empty_state;
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+
 use gpui_component::scroll::Scrollable;
 
 fn tabs(dialog: &DependencyConfigDialog, on_action: &ActionHandler<DependencyAction>) -> Div {
-    div().flex().flex_wrap().gap_2().children(dialog.sections().iter().enumerate().map(
+    layout::wrap(layout::NORMAL).children(dialog.sections().iter().enumerate().map(
         |(index, section)| {
             pressable(
                 tab_pill(div().child(config_tool_label(section.tool)), index == dialog.tab()),
@@ -35,12 +36,9 @@ fn tabs(dialog: &DependencyConfigDialog, on_action: &ActionHandler<DependencyAct
 
 fn file_block(dialog: &DependencyConfigDialog, file: &ConfigFile) -> Div {
     let path = file.path.as_str();
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .justify_between()
                 .child(section_title(SharedString::from(path.to_owned())))
                 .children(
@@ -73,10 +71,7 @@ fn unavailable_copy(reason: &Unavailable) -> String {
 }
 
 fn body(dialog: &DependencyConfigDialog) -> Scrollable<Div> {
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap_3()
+    let body = layout::column(layout::LOOSE)
         .max_h(px(theme::DEPENDENCY_CONFIG_BODY_MAX_HEIGHT_PX))
         .scroll_y_fit(DEPENDENCIES_CONFIG_BODY_ID);
     let empty =
@@ -103,10 +98,7 @@ pub fn dependency_config_dialog(
         .debug_selector(|| DEPENDENCIES_CONFIG_SELECTOR.to_owned())
         .p_3()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(div().child(copy::DEPENDENCY_CONFIG_TITLE))
                 .child(badge(copy::DEPENDENCY_CONFIG_PREVIEW_PILL, BadgeTone::Warning)),
         )

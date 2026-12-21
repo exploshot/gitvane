@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -134,7 +135,7 @@ use crate::theme;
 use crate::views::BlameHost;
 use crate::views::diff_images::load_diff_images;
 use crate::views::scoped_view::ScopedView;
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
@@ -172,6 +173,7 @@ mod issue_pill;
 mod issues;
 mod local_review;
 mod management;
+mod markdown_link;
 mod modal_focus;
 mod operations;
 mod ownership;
@@ -361,6 +363,8 @@ pub struct RepositoryView {
     pill_card: CommitCard,
     branch_card: CommitCard,
     issue_pill: IssuePill,
+    markdown_provider:
+        Option<(shared_types::provider::ProviderRepository, shared_types::provider::ProviderKind)>,
     dependency_card: CommitCard,
     blame_card: CommitCard,
     stack_pr_card: CommitCard,
@@ -574,6 +578,7 @@ impl RepositoryView {
             pill_card: CommitCard::default(),
             branch_card: CommitCard::default(),
             issue_pill: IssuePill::default(),
+            markdown_provider: None,
             dependency_card: CommitCard::default(),
             blame_card: CommitCard::default(),
             stack_pr_card: CommitCard::default(),
@@ -718,11 +723,11 @@ impl RepositoryView {
         view.restore_pane_layout(cx);
         view.restore_graph_view(cx);
         view.restore_sidebar_layout(cx);
+        view.resolve_picture_origin(cx);
         if remote {
             view.open_loads(cx);
             return view;
         }
-        view.resolve_picture_origin(cx);
         let watching = view.runtime.watch(view.path.clone());
         let generation = view.loads.current();
         view._watching = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -5393,10 +5398,7 @@ impl RepositoryView {
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_views_menu(cx))),
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.dismiss_views_menu(cx)),
         );
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE_8_PX))
+        layout::inline(px(theme::SPACE_8_PX))
             .min_w_0()
             .children((!active.is_empty()).then(|| segmented_control(active)))
             .children(menu)
@@ -5543,8 +5545,7 @@ impl RepositoryView {
                     })
                     .on_key_down(on_find_key)
                 },
-                h_flex()
-                    .gap_1()
+                layout::inline(layout::COMPACT)
                     .child(
                         mode_pill(
                             COMMIT_SEARCH_SCOPE_ID,

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, rgb};
 use shared_types::HistorySearchHit;
@@ -28,9 +29,7 @@ pub fn code_search_hit(
                     .text_color(rgb(theme::palette().text_muted))
                     .child(SharedString::from(short)),
             )
-            .child(
-                div().flex_1().min_w_0().truncate().child(SharedString::from(hit.summary.clone())),
-            ),
+            .child(layout::flexible().truncate().child(SharedString::from(hit.summary.clone()))),
         code_search_hit_id(&hit.sha),
         press(on_click),
     )

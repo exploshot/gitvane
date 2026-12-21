@@ -926,7 +926,7 @@ impl PullRequestPanel {
     }
 
     pub fn open_in_browser(&self, url: Option<String>, cx: &mut Context<Self>) {
-        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, cx);
+        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, None, cx);
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {

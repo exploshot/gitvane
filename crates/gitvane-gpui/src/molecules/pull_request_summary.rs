@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 use gpui_base::v_flex;
@@ -9,8 +10,7 @@ use crate::theme;
 
 fn header(row: &PullRequestRowView) -> Div {
     let state = row.detail.state.as_ref().map(state_pill);
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(
             div()
                 .flex()
@@ -49,10 +49,7 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
     .collect::<Vec<_>>()
     .join(copy::REPO_PR_META_SEPARATOR);
     Some(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::INLINE_GROUP_GAP_PX))
+        layout::inline(px(theme::INLINE_GROUP_GAP_PX))
             .child(
                 avatar(initials(author), theme::AVATAR_DETAIL_PX).image(row.author_picture.clone()),
             )
@@ -79,5 +76,5 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
 }
 
 pub fn pull_request_summary(row: &PullRequestRowView) -> Div {
-    v_flex().gap_3().child(header(row)).children(person_row(row))
+    layout::column(layout::LOOSE).child(header(row)).children(person_row(row))
 }

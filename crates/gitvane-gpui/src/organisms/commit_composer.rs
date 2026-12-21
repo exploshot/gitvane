@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
@@ -54,16 +55,13 @@ fn message_box(summary: TextInput, description: TextInput, counter: Div) -> Div 
         .min_w_0()
         .gap(px(theme::SPACE_8_PX))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8_PX))
+            layout::inline(px(theme::SPACE_8_PX))
                 .pr(px(theme::SPACE_8_PX))
                 .rounded(px(theme::RADIUS_MD_PX))
                 .border_1()
                 .border_color(rgb(palette.control_border))
                 .bg(rgb(palette.surface))
-                .child(div().flex_1().min_w_0().child(summary))
+                .child(layout::flexible().child(summary))
                 .child(counter),
         )
         .child(description)
@@ -133,8 +131,7 @@ pub fn commit_composer(
             (false, false, 0) => SharedString::from(copy::COMPOSER_STAGE_TO_COMMIT),
             (false, false, staged) => SharedString::from(copy::composer_commit_label(staged)),
         };
-        let options = v_flex()
-            .gap(px(theme::SPACE_8_PX))
+        let options = layout::column(px(theme::SPACE_8_PX))
             .child(chevron_action(
                 COMPOSER_OPTIONS_ID,
                 copy::COMPOSER_OPTIONS,
@@ -146,8 +143,7 @@ pub fn commit_composer(
                 press(move |event, window, cx| on_options(event, window, cx)),
             ))
             .children(props.options_open.then(|| {
-                v_flex()
-                    .gap(px(theme::SPACE_8_PX))
+                layout::column(px(theme::SPACE_8_PX))
                     .child(toggle_row(
                         COMPOSER_PUSH_AFTER_ID,
                         copy::COMPOSER_PUSH_AFTER,
@@ -166,11 +162,7 @@ pub fn commit_composer(
                         props.identity.clone().filter(|_| !props.author_editing).map(muted_text),
                     )
                     .children(props.author_editing.then(|| {
-                        div()
-                            .flex()
-                            .gap(px(theme::SPACE_8_PX))
-                            .child(author.name)
-                            .child(author.email)
+                        layout::row(px(theme::SPACE_8_PX)).child(author.name).child(author.email)
                     }))
                     .child(text_action(
                         COMPOSER_AUTHOR_TOGGLE_ID,
@@ -180,8 +172,7 @@ pub fn commit_composer(
                         }),
                     ))
             }));
-        v_flex()
-            .gap(px(theme::SPACE_8_PX))
+        layout::column(px(theme::SPACE_8_PX))
             .child(toggle_row(
                 COMPOSER_AMEND_ID,
                 copy::COMPOSER_AMEND,
@@ -200,11 +191,8 @@ pub fn commit_composer(
                 )
             }))
             .children(props.suggestion.clone().map(|line| {
-                div()
-                    .flex()
-                    .items_center()
+                layout::inline(px(theme::SPACE_8_PX))
                     .justify_between()
-                    .gap(px(theme::SPACE_8_PX))
                     .child(muted_text(line).min_w_0())
                     .child(div().flex_shrink_0().child(text_action(
                         COMPOSER_SUGGESTION_ID,

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
@@ -34,8 +35,7 @@ pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement)
         .p_4()
         .scroll_y(SETTINGS_PAGE_ID)
         .child(
-            v_flex()
-                .gap_4()
+            layout::column(layout::WIDE)
                 .w_full()
                 .max_w(px(theme::PAGE_MAX_FORM_PX))
                 .children(heading_block)
@@ -53,22 +53,17 @@ pub fn settings_shell(
     page: impl IntoElement,
     aside: Option<impl IntoElement>,
 ) -> Div {
-    let header = div()
-        .flex()
-        .items_center()
+    let header = gpui_base::h_flex()
         .justify_between()
         .p_3()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
+            layout::inline(layout::LOOSE)
                 .child(close)
                 .child(v_flex().child(heading(title)).children(subtitle.map(muted_text))),
         )
-        .child(div().flex().items_center().gap_2().children(controls.into_iter().flatten()));
+        .child(layout::inline(layout::NORMAL).children(controls.into_iter().flatten()));
     v_flex().size_full().child(header).child(
         div().flex().flex_1().min_h_0().child(tree).child(page).child(match aside {
             Some(aside) => aside.into_any_element(),

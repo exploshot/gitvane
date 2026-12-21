@@ -65,7 +65,7 @@ pub use input_field::{
 pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
 pub use lane_canvas::{EdgeTone, Stroke, edge_layer, lane_canvas};
 pub use log_row::log_row;
-pub use markdown_text::markdown_text;
+pub use markdown_text::{OpenMarkdownLink, markdown_text};
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,
     SharedClickHandler, action_click, control_chrome, focus_ring, named, press, press_if,

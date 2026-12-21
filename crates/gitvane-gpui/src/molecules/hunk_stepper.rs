@@ -1,5 +1,6 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{Div, SharedString};
 
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, muted_text};
 
@@ -18,10 +19,7 @@ pub fn hunk_stepper(
     props: HunkStepper,
     (on_previous, on_next): (Option<ClickHandler>, Option<ClickHandler>),
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
+    layout::inline(layout::COMPACT)
         .child(icon_button(
             props.previous.id,
             IconName::ChevronUp,

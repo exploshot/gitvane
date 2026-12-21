@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 use shared_types::history_purge::{PurgeManifest, PurgeReport};
@@ -20,7 +21,6 @@ use crate::model::{
 };
 use crate::molecules::{muted_row, option_row, panel_frame};
 use crate::theme;
-use gpui_base::v_flex;
 
 pub type PurgeHandler = ActionHandler<PurgeAction>;
 
@@ -48,8 +48,7 @@ fn labelled_field(
     help: &'static str,
     on_action: &PurgeHandler,
 ) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(section_title(title))
         .child(
             text_input(
@@ -80,8 +79,7 @@ fn size_audit(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
         SizeAudit::Unavailable => muted_row(copy::HISTORY_PURGE_SIZE_AUDIT_UNAVAILABLE),
         SizeAudit::Ready(report) => size_report(model, report, on_action),
     };
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(button(
             ButtonKind::Secondary,
             PURGE_AUDIT_ID,
@@ -99,8 +97,7 @@ fn size_report(
     if report.blobs.is_empty() {
         return muted_row(copy::HISTORY_PURGE_SIZE_AUDIT_EMPTY);
     }
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(section_title(copy::HISTORY_PURGE_SIZE_AUDIT_TITLE))
         .child(muted_text(copy::history_purge_size_estimate(report.estimated_reclaimable_bytes)))
         .children(report.blobs.iter().enumerate().map(|(index, blob)| {
@@ -141,8 +138,7 @@ fn size_report(
 }
 
 fn select_step(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(muted_text(copy::HISTORY_PURGE_ROTATION))
         .child(labelled_field(
             model,
@@ -202,8 +198,7 @@ fn select_step(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
 }
 
 fn report_rows(report: &PurgeReport) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(option_row(copy::HISTORY_PURGE_SCANNED, report.commits_scanned.to_string()))
         .child(option_row(copy::HISTORY_PURGE_REWRITTEN, report.commits_rewritten.to_string()))
         .child(option_row(copy::HISTORY_PURGE_DROPPED, report.commits_dropped.to_string()))
@@ -257,8 +252,7 @@ fn preview_step(
     can_run: bool,
     on_action: &PurgeHandler,
 ) -> Div {
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(report_rows(report))
         .child(muted_text(copy::HISTORY_PURGE_BACKUP))
         .child(muted_text(copy::HISTORY_PURGE_LFS))
@@ -272,9 +266,7 @@ fn preview_step(
         ))
         .children(model.busy().then(|| muted_text(copy::HISTORY_PURGE_RUNNING)))
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .child(button(
                     ButtonKind::Secondary,
                     PURGE_BACK_ID,
@@ -296,9 +288,7 @@ fn housekeeping_buttons(
     on_action: &PurgeHandler,
 ) -> Div {
     let slug = target_slug(target);
-    div()
-        .flex()
-        .gap_2()
+    layout::row(layout::NORMAL)
         .child(button(
             ButtonKind::Secondary,
             purge_undo_id(&slug),
@@ -317,8 +307,7 @@ fn housekeeping_buttons(
 }
 
 fn result_step(model: &HistoryPurgeModel, report: &PurgeReport, on_action: &PurgeHandler) -> Div {
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(muted_text(copy::HISTORY_PURGE_DONE))
         .child(option_row(copy::HISTORY_PURGE_RESULT_ID, report.purge_id.clone()))
         .child(report_rows(report))
@@ -330,13 +319,15 @@ fn result_step(model: &HistoryPurgeModel, report: &PurgeReport, on_action: &Purg
 }
 
 fn finalize_confirmation(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
-    v_flex().gap_1().child(muted_text(copy::HISTORY_PURGE_FINALIZE_WARNING)).child(switch(
-        PURGE_FINALIZE_CONFIRM_ID,
-        copy::HISTORY_PURGE_FINALIZE_CONFIRM,
-        model.finalize_confirmed(),
-        PurgeAction::ToggleFinalizeConfirmed,
-        on_action,
-    ))
+    layout::column(layout::COMPACT).child(muted_text(copy::HISTORY_PURGE_FINALIZE_WARNING)).child(
+        switch(
+            PURGE_FINALIZE_CONFIRM_ID,
+            copy::HISTORY_PURGE_FINALIZE_CONFIRM,
+            model.finalize_confirmed(),
+            PurgeAction::ToggleFinalizeConfirmed,
+            on_action,
+        ),
+    )
 }
 
 fn previous_row(
@@ -345,9 +336,7 @@ fn previous_row(
     manifest: &PurgeManifest,
     on_action: &PurgeHandler,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
+    gpui_base::h_flex()
         .justify_between()
         .child(muted_text(copy::history_purge_previous_row(
             &manifest.purge_id,
@@ -367,7 +356,7 @@ fn previous_section(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div 
         )),
         Some([]) => muted_row(copy::HISTORY_PURGE_PREVIOUS_EMPTY),
         Some(manifests) => {
-            v_flex().gap_1().child(finalize_confirmation(model, on_action)).children(
+            layout::column(layout::COMPACT).child(finalize_confirmation(model, on_action)).children(
                 manifests
                     .iter()
                     .enumerate()
@@ -375,7 +364,7 @@ fn previous_section(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div 
             )
         }
     };
-    v_flex().gap_1().child(section_title(copy::HISTORY_PURGE_PREVIOUS)).child(body)
+    layout::column(layout::COMPACT).child(section_title(copy::HISTORY_PURGE_PREVIOUS)).child(body)
 }
 
 pub fn history_purge_panel(
@@ -394,9 +383,7 @@ pub fn history_purge_panel(
     panel_frame(PURGE_PANEL_SELECTOR)
         .id(PURGE_PANEL_SELECTOR)
         .child(
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .justify_between()
                 .child(section_title(copy::HISTORY_PURGE_TITLE))
                 .child(text_action(

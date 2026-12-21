@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use chrono::Local;
 use gpui::prelude::*;
 use gpui::{Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, div, px, rgb};
@@ -18,7 +19,6 @@ use crate::molecules::{
     message_text, repeat_badge,
 };
 use crate::theme;
-use gpui_base::v_flex;
 
 fn severity_color(severity: MessageSeverity) -> u32 {
     match severity {
@@ -57,21 +57,15 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                 && detail.as_ref() != bare_source
         })
         .map(|detail| message_detail(detail).into_any_element());
-    let footer = div()
-        .flex()
-        .items_center()
+    let footer = layout::inline(px(theme::SPACE_6_PX))
         .justify_between()
-        .gap(px(theme::SPACE_6_PX))
         .text_size(px(theme::TYPE_CAPTION_PX))
         .text_color(rgb(palette.text_muted))
         .child(
             div().debug_selector(move || time_selector).child(message_label(row.head.at, &Local)),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_6_PX))
+            layout::inline(px(theme::SPACE_6_PX))
                 .children(row.head.action.clone().map(|action| {
                     div().debug_selector(move || message_action_selector(id)).child(button(
                         ButtonKind::Secondary,
@@ -130,9 +124,7 @@ pub fn message_list(
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(palette.text))
         .child(
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .justify_between()
                 .px(px(theme::SPACE_4_PX))
                 .pb(px(theme::SPACE_6_PX))
@@ -165,8 +157,7 @@ pub fn message_list(
                     )
                 }))
                 .child(
-                    v_flex()
-                        .gap(px(theme::SPACE_HAIRLINE_PX))
+                    layout::column(px(theme::SPACE_HAIRLINE_PX))
                         .children(rows.iter().map(|row| entry_row(row, centre))),
                 ),
         )

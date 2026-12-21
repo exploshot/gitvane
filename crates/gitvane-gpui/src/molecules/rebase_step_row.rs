@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -110,10 +111,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
         })
         .on_drop::<RebaseDrag>(on_drop)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
+            layout::inline(layout::LOOSE)
                 .h(gpui::px(theme::ROW_H_PX))
                 .child(div().w(px(theme::REBASE_ACTION_WIDTH_PX)).flex_shrink_0().child(
                     dropdown_host(
@@ -182,10 +180,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
 
 pub fn rebase_preview_row(row: &RebasePreviewRow) -> Div {
     let columns = GraphColumns::default();
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
+    layout::inline(layout::LOOSE)
         .child(
             div()
                 .w(px(theme::REBASE_ACTION_WIDTH_PX))

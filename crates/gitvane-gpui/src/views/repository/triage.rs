@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 mod media;
 mod outbox;
 use super::{RepositoryEvent, RepositoryView};
@@ -11,13 +12,11 @@ use crate::element_ids::{
 };
 use crate::model::{
     ReviewTarget,
-    times::absolute_label,
-    triage::{Facet, Filters, story_points},
+    triage::{Facet, Filters},
 };
 use crate::model::{
-    assignee_label,
     times::{epoch_seconds, relative_short},
-    triage::{Inbox, field, reviewed},
+    triage::{Inbox, reviewed},
 };
 use crate::molecules::{DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row};
 use crate::views::open_external;
@@ -560,7 +559,7 @@ impl RepositoryView {
                 cx.listener(move |this, _, window, cx| this.triage_command(key, window, cx)),
             )
         };
-        let mut bar = h_flex().flex_wrap().gap_2().items_center();
+        let mut bar = layout::wrap(layout::NORMAL).items_center();
         if let Some(connection) = state.connections.first() {
             bar = bar
                 .child(command(cx, "triage-connection", connection.label.clone(), "t"))
@@ -621,9 +620,7 @@ impl RepositoryView {
                 },
             ));
             panel = panel.child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
+                layout::inline(layout::NORMAL)
                     .child(muted_text(label))
                     .child(input)
                     .when(
@@ -695,7 +692,7 @@ impl RepositoryView {
                 el.child(muted_text(copy::TRIAGE_EMPTY))
             }));
         };
-        let mut limits = h_flex().flex_wrap().gap_2().items_center();
+        let mut limits = layout::wrap(layout::NORMAL).items_center();
         if view.window.has_more {
             limits = limits.child(muted_text(copy::triage_limited(view.issues.len())));
         }
@@ -784,7 +781,13 @@ impl RepositoryView {
                         let url =
                             providers::issue_tracker::ValidatedTrackerConnection::new(connection)
                                 .and_then(|validated| validated.issue_url(&issue.issue_id));
-                        open_external(url.map(Some), copy::ISSUE_OPEN_FAILED, &this.messages, cx);
+                        open_external(
+                            url.map(Some),
+                            copy::ISSUE_OPEN_FAILED,
+                            &this.messages,
+                            None,
+                            cx,
+                        );
                     }),
                 ))
                 .child(div().ml_auto().child(if reviewed(view, issue) {
@@ -793,9 +796,8 @@ impl RepositoryView {
                     command(cx, "mark", copy::TRIAGE_MARK.into(), KEY_SPACE)
                 }));
             side = side.child(header).child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_1()
+                layout::wrap(layout::COMPACT)
+                    .items_center()
                     .px_3()
                     .child(command(cx, "jira-status", copy::ISSUES_COLUMN_STATE.into(), "s"))
                     .child(command(cx, "jira-assign", copy::ISSUES_COLUMN_ASSIGNEE.into(), "a"))
@@ -826,7 +828,7 @@ impl RepositoryView {
         panel
             .child(limits.child(muted_text(format!("{}    {}", view.jql, inbox.query))))
             .child(body)
-            .child(h_flex().gap_2().child(muted_text(match view.freshness {
+            .child(layout::inline(layout::NORMAL).child(muted_text(match view.freshness {
                 store::jira_triage::Freshness::Fresh => {
                     copy::triage_progress(inbox.reviewed_count, view.issues.len(), age)
                 }
@@ -839,7 +841,7 @@ impl RepositoryView {
 impl RepositoryView {
     fn filter_bar(&self, cx: &mut Context<Self>) -> Div {
         let filters = &self.triage.filters;
-        let mut bar = h_flex().flex_wrap().gap_1();
+        let mut bar = layout::wrap(layout::COMPACT).items_center();
         for (facet, label) in Facet::ALL.into_iter().zip(copy::TRIAGE_FILTER_NAMES) {
             let selected = filters.selected.get(&facet).map_or(label, |item| item.label.as_str());
             let trigger = secondary_button(
@@ -913,14 +915,6 @@ impl RepositoryView {
     }
 }
 
-fn property(label: impl Into<gpui::SharedString>, value: impl Into<gpui::SharedString>) -> Div {
-    h_flex()
-        .items_start()
-        .gap_2()
-        .child(muted_text(label).w(relative(0.42)))
-        .child(div().min_w_0().flex_1().child(value.into()))
-}
-
 impl RepositoryView {
     fn load_triage_links(&mut self, cx: &mut Context<Self>) {
         let Some(connection) = self.triage.connections.first() else { return };
@@ -982,8 +976,7 @@ impl RepositoryView {
                 window.focus(&this.issues_list_focus, cx);
                 cx.notify();
             }));
-        v_flex()
-            .gap_2()
+        layout::column(layout::NORMAL)
             .py_2()
             .border_t_1()
             .border_color(rgb(theme::palette().border))
@@ -992,35 +985,6 @@ impl RepositoryView {
     }
 
     pub(super) fn triage_detail(&self, issue: &TrackerIssuePreview, cx: &mut Context<Self>) -> Div {
-        let mut pane = v_flex()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(issue.summary.clone()),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .items_center()
-                    .child(crate::molecules::state_pill(issue))
-                    .child(muted_text(field(&issue.issue_type).to_owned()))
-                    .children(
-                        [
-                            (copy::TRIAGE_CREATED, issue.created_at_millis),
-                            (copy::TRIAGE_UPDATED, issue.updated_at_millis),
-                        ]
-                        .into_iter()
-                        .filter_map(|(label, stamp)| {
-                            let date = absolute_label(stamp?)?;
-                            Some(muted_text(format!("{label} {date}")))
-                        }),
-                    ),
-            );
         let images = self
             .issues
             .provider_repository()
@@ -1033,40 +997,17 @@ impl RepositoryView {
                     None,
                 )
             });
-        let details = issue.details.as_ref();
-        if let Some(description) =
-            details.and_then(|d| d.description.as_ref()).or(issue.description_excerpt.as_ref())
-        {
-            pane = pane.child(self.triage_section(
-                copy::TRIAGE_DESCRIPTION,
-                div().child(images.clone().wrap("triage-description", description.clone())),
-                cx,
-            ));
-        }
-        let jira = details.and_then(|d| d.jira.as_ref());
-        if let Some(data) = jira.filter(|data| !data.attachments.is_empty()) {
-            let files = self.attachment_list(issue, &data.attachments, cx);
-            pane = pane.child(self.triage_section(copy::TRIAGE_FILES, files, cx));
-        }
-        if let Some(progress) = &issue.subtask_progress
-            && progress.total > 0
-        {
-            pane = pane.child(property(
-                copy::TRIAGE_SUBTASKS,
-                format!("{} / {}", progress.resolved, progress.total),
-            ));
-        }
-        if !issue.linked_issues.is_empty() {
-            let links = v_flex().gap_1().children(issue.linked_issues.iter().map(|link| {
-                muted_text(format!("{}  {}  {}", link.link_type, link.issue_id, link.summary))
-            }));
-            pane = pane.child(self.triage_section(copy::TRIAGE_LINKS, links, cx));
-        }
-        if self.triage.links_connection.as_ref() == Some(&issue.connection_id)
+        let attachments = issue
+            .details
+            .as_ref()
+            .and_then(|details| details.jira.as_ref())
+            .filter(|data| !data.attachments.is_empty())
+            .map(|data| self.attachment_list(issue, &data.attachments, cx));
+        let pull_requests = if self.triage.links_connection.as_ref() == Some(&issue.connection_id)
             && let Some(links) = &self.triage.links
             && let Some(numbers) = links.links.get(&issue.issue_id)
         {
-            let mut prs = v_flex().gap_1();
+            let mut prs = layout::column(layout::COMPACT);
             for &number in numbers {
                 let repo = &links.repository;
                 let title =
@@ -1104,75 +1045,15 @@ impl RepositoryView {
                     }),
                 ));
             }
-            pane = pane.child(self.triage_section(copy::ISSUE_LINKED_PULL_REQUESTS, prs, cx));
-        }
-        if let Some(details) = details {
-            if let Some(links) = &details.linked_pull_requests {
-                let links = v_flex().gap_1().children(
-                    links.iter().map(|link| muted_text(format!("{} {}", link.id, link.title))),
-                );
-                pane = pane.child(self.triage_section(copy::ISSUE_LINKED_PULL_REQUESTS, links, cx));
-            }
-            if details.partial {
-                pane = pane.child(muted_text(copy::TRIAGE_PARTIAL));
-            }
-            if let Some(comments) =
-                details.comments.as_ref().filter(|comments| !comments.is_empty())
-            {
-                let thread =
-                    v_flex().gap_3().children(comments.iter().enumerate().map(|(i, comment)| {
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                h_flex()
-                                    .flex_wrap()
-                                    .gap_2()
-                                    .children(comment.author.clone().map(section_title))
-                                    .children(
-                                        absolute_label(comment.created_at_millis).map(muted_text),
-                                    ),
-                            )
-                            .child(
-                                images
-                                    .clone()
-                                    .wrap(format!("triage-comment-{i}"), comment.body.clone()),
-                            )
-                    }));
-                pane = pane.child(self.triage_section(copy::TRIAGE_COMMENTS, thread, cx));
-            }
-        }
-        let people = issue.assignees.iter().map(assignee_label).collect::<Vec<_>>().join(", ");
-        let mut fields = v_flex()
-            .gap_2()
-            .child(property(
-                copy::ISSUES_COLUMN_ASSIGNEE,
-                if people.is_empty() { copy::ISSUE_UNASSIGNED.to_owned() } else { people },
-            ))
-            .child(property(
-                copy::ISSUE_FIELD_REPORTER,
-                issue.reporter.as_ref().map_or("–", assignee_label).to_owned(),
-            ))
-            .child(property(copy::ISSUES_COLUMN_PRIORITY, field(&issue.priority).to_owned()))
-            .child(property(copy::TRIAGE_POINTS, story_points(issue).to_owned()));
-        if !issue.labels.is_empty() {
-            fields = fields.child(property(copy::ISSUE_LABELS, issue.labels.join(", ")));
-        }
-        pane = pane.child(self.triage_section(copy::TRIAGE_DETAILS, fields, cx));
-        if let Some(data) = jira.filter(|data| !data.more_fields.is_empty()) {
-            let fields = v_flex().gap_2().children(
-                data.more_fields
-                    .iter()
-                    .map(|(kind, value)| property(copy::jira_field_label(*kind), value.clone())),
-            );
-            pane = pane.child(self.triage_section(copy::TRIAGE_MORE, fields, cx));
-        }
-        let mut development = v_flex()
-            .gap_1()
+            Some(prs)
+        } else {
+            None
+        };
+        let mut development = layout::column(layout::COMPACT)
             .children(self.issues.branches_mentioning(&issue.issue_id).into_iter().map(muted_text));
         development = development.when(self.triage.open, |development| {
             development.child(
-                h_flex()
-                    .gap_1()
+                layout::inline(layout::COMPACT)
                     .flex_wrap()
                     .child(secondary_button(
                         "jira-start",
@@ -1205,7 +1086,13 @@ impl RepositoryView {
                     )),
             )
         });
-        pane = pane.child(self.triage_section(copy::JIRA_DEVELOPMENT, development, cx));
-        pane
+        crate::molecules::issue_detail_content(
+            issue,
+            move |id, text| images.clone().wrap(id, text).into_any_element(),
+            attachments,
+            pull_requests,
+            development,
+            |label, content| self.triage_section(label, content, cx),
+        )
     }
 }

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, WeakEntity,
     Window, canvas, point, px,
 };
-use gpui_base::v_flex;
+
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use workspace_runtime::pull_request_snapshot::SnapshotPriority;
@@ -44,10 +45,10 @@ use crate::model::{
     DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction, InspectionRequest, LineAnchor,
     LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
     ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts,
-    ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav,
-    ReviewTarget, ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
-    ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
+    PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheckState,
+    ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab,
+    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute,
+    ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
     files_failure_reportable, node_file, ownership_window_start, patch_download_name,
     prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
 };
@@ -189,6 +190,7 @@ pub struct ReviewView {
     stack_open: bool,
     ownership: OwnershipGapsModel,
     saving_marks: bool,
+    check_detail: Option<crate::model::ReviewCheck>,
     check_log: Option<CheckLog>,
     check_jump: CheckJump,
     check_log_scroll: ScrollHandle,
@@ -313,6 +315,7 @@ impl ReviewView {
             stack_open: false,
             ownership: OwnershipGapsModel::default(),
             saving_marks: false,
+            check_detail: None,
             check_log: None,
             check_jump: CheckJump::AtTop,
             check_log_scroll: ScrollHandle::new(),
@@ -475,6 +478,7 @@ impl ReviewView {
 
     fn apply_checks(&mut self, status: &ProviderReviewStatus, cx: &mut Context<Self>) {
         self.model.refresh_checks(status);
+        self.refresh_check_detail(cx);
         self.report_checks_failure(&split_status_diagnostics(status).0, cx);
     }
 
@@ -512,6 +516,7 @@ impl ReviewView {
                     }
                     match applied {
                         Ok(true) => {
+                            view.refresh_check_detail(cx);
                             view.select(0, cx);
                             view.sync_blame(cx);
                             view.constellation.set_drawable(HashSet::new());
@@ -552,6 +557,7 @@ impl ReviewView {
                     let (checks_failures, diagnostics) = split_status_diagnostics(&status);
                     match view.model.apply_status(generation, status) {
                         StatusEffect::Applied => {
+                            view.refresh_check_detail(cx);
                             view.report_checks_failure(&checks_failures, cx);
                             view.report_review_diagnostics(
                                 REVIEW_STATUS_DIAGNOSTICS_GROUP,
@@ -1736,9 +1742,10 @@ impl ReviewView {
                 | ReviewAction::ConfirmRerunCheckJob
                 | ReviewAction::CancelRerunCheckJob
         );
-        let permitted = match self.check_log {
-            Some(_) => log_only,
-            None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
+        let permitted = if self.check_detail.is_some() {
+            self.check_log.is_some() && log_only
+        } else {
+            !log_only && (self.mode == ReviewMode::Constellation || !canvas_only)
         };
         let merge_bar_hidden = matches!(action, ReviewAction::Merge | ReviewAction::AutoMerge)
             && (self.mode != ReviewMode::Files || self.model.side_tab() != ReviewSideTab::Overview);
@@ -2411,6 +2418,26 @@ impl ReviewView {
         );
     }
 
+    fn refresh_check_detail(&mut self, cx: &mut Context<Self>) {
+        let Some(job_id) = self.check_detail.as_ref().and_then(|check| check.job_id.as_deref())
+        else {
+            return;
+        };
+        self.check_detail = self.model.check_by_job(job_id).cloned();
+        match &self.check_detail {
+            None => {
+                self.handle(ReviewAction::CloseCheckLog, cx);
+                let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
+                self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
+            }
+            Some(check) if check.state == ReviewCheckState::Skipped => {
+                self.check_log_generation += 1;
+                self.check_log = None;
+            }
+            Some(_) => {}
+        }
+    }
+
     fn open_check(&mut self, job_id: &str, jump: CheckJump, cx: &mut Context<Self>) {
         let Some(check) = self.model.check_by_job(job_id) else {
             self.check_jump = CheckJump::AtTop;
@@ -2418,21 +2445,18 @@ impl ReviewView {
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
         };
-        let job_id = job_id.to_owned();
-        let running = self.model.check_running(&job_id);
-        self.check_log = Some(CheckLog::new(
-            job_id,
-            check.name.clone(),
-            check.url.clone(),
-            running,
-            check.duration.label(),
-            check.attempt,
-        ));
+        self.check_detail = Some(check.clone());
+        let running = self.model.check_running(job_id);
+        self.check_log_generation += 1;
+        self.check_log = (check.state != ReviewCheckState::Skipped)
+            .then(|| CheckLog::new(job_id.to_owned(), running));
         self.check_jump = jump;
         self.check_log_ticks = 0;
         self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
         self.check_log_focus_pending = true;
-        self.reload_check_log(None, cx);
+        if self.check_log.is_some() {
+            self.reload_check_log(None, cx);
+        }
     }
 
     fn rerun_check_job(&mut self, cx: &mut Context<Self>) {
@@ -2558,6 +2582,7 @@ impl ReviewView {
 
     fn apply_snapshot_checks(&mut self, checks: &[ProviderCheck], cx: &mut Context<Self>) {
         self.model.refresh_snapshot_checks(checks);
+        self.refresh_check_detail(cx);
         let finished = self.check_log.as_mut().is_some_and(|log| {
             let running = self.model.check_running(log.job_id());
             let finished = log.running() && !running;
@@ -2847,7 +2872,7 @@ impl ReviewView {
 
     fn open_provider(&self, cx: &mut Context<Self>) {
         let url = self.model.request().map(|request| request.web_url.clone());
-        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, cx);
+        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, None, cx);
     }
 
     fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
@@ -3076,27 +3101,36 @@ impl ReviewView {
                     self.load_ci(cx);
                 }
             }
-            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, CheckJump::AtTop, cx),
+            ReviewAction::OpenCheck(check) => {
+                if let Some(job_id) =
+                    check.job_id.as_deref().filter(|_| check.state != ReviewCheckState::Skipped)
+                {
+                    self.open_check(job_id, CheckJump::AtTop, cx);
+                } else {
+                    self.check_log_generation += 1;
+                    self.check_log = None;
+                    self.check_detail = Some(*check);
+                    self.check_log_focus_pending = true;
+                }
+            }
             ReviewAction::JumpToCheckError(job_id) => {
                 self.open_check(&job_id, CheckJump::FirstError, cx)
             }
             ReviewAction::CloseCheckLog => {
                 self.model.cancel_rerun_confirm();
+                self.check_log_generation += 1;
                 self.check_log = None;
+                self.check_detail = None;
                 self.check_jump = CheckJump::AtTop;
             }
             ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::OpenCheckUrl(url) => {
-                open_external(Ok(Some(url)), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, cx)
+                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, None, cx)
             }
             ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
             ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),
             ReviewAction::CancelRerunCheckJob => {
                 self.model.cancel_rerun_confirm();
-            }
-            ReviewAction::OpenCheckLogUrl => {
-                let url = self.check_log.as_ref().and_then(CheckLog::url).map(str::to_owned);
-                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, cx);
             }
             ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
             ReviewAction::CloseCheckLogFind => self.close_check_log_find(),
@@ -3312,8 +3346,7 @@ impl Render for ReviewView {
             let busy = composer.saving();
             let new_side = composer.target().side == DiffSide::New;
             Rc::new(move || {
-                v_flex()
-                    .gap_1()
+                layout::column(layout::COMPACT)
                     .px(px(theme::SPACE_16_PX))
                     .child(muted_text(title.clone()))
                     .child(draft_editor(
@@ -3491,15 +3524,16 @@ impl Render for ReviewView {
             ))
         });
         let preview_card = self.preview_card_host(cx);
-        let check_log_dialog = self.check_log.as_ref().map(|log| {
-            let check = self.model.check_by_job(log.job_id());
+        let check_log_dialog = self.check_detail.as_ref().map(|check| {
             check_log_modal(
                 &CheckLogModal {
-                    log,
-                    state: check.map(|check| check.state),
-                    outdated: check.is_some_and(|check| check.outdated),
+                    check,
+                    log: self.check_log.as_ref(),
                     rerun: RerunUi {
-                        in_flight: self.model.rerun_in_flight(log.job_id()),
+                        in_flight: check
+                            .job_id
+                            .as_deref()
+                            .is_some_and(|id| self.model.rerun_in_flight(id)),
                         confirming: self.model.rerun_confirming(),
                     },
                     focus: &self.check_log_focus,

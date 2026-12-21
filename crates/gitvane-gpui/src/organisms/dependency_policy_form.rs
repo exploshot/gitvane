@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
 
@@ -20,7 +21,6 @@ use crate::model::{
 };
 use crate::molecules::{Segment, focus_segment, segmented_control};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
 
 pub struct PolicyHost<'a> {
     pub element: Stateful<Div>,
@@ -60,7 +60,7 @@ pub(super) fn kind_segments(
 }
 
 fn field(label: &'static str, control: impl IntoElement) -> Div {
-    v_flex().gap_1().child(caps_title(label)).child(control)
+    layout::column(layout::COMPACT).child(caps_title(label)).child(control)
 }
 
 fn reason_input(
@@ -80,8 +80,7 @@ fn waiver_fieldset(
     ((ring, app), typed): (FocusWire<'_>, &PolicyTyped),
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .p_2()
         .radius_md()
         .border_1()
@@ -101,10 +100,7 @@ fn waiver_fieldset(
             typed,
         ))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(ring.wrap_static(
                     toggle(
                         DEPENDENCY_POLICY_ACK_ID,
@@ -145,7 +141,7 @@ fn duration_field(
         .children(form.until.as_ref().map(|until| meta_text(SharedString::from(until.clone()))));
     field(
         copy::DEPENDENCY_POLICY_DURATION_LABEL,
-        v_flex().gap_1().child(segmented_control(durations)).child(stepper(
+        layout::column(layout::COMPACT).child(segmented_control(durations)).child(stepper(
             DEPENDENCY_POLICY_DAYS_STEPPER_ID,
             until,
             Some(focus),

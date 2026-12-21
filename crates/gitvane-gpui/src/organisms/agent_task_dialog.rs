@@ -1,9 +1,9 @@
+use crate::molecules::content_layout as layout;
 use std::path::Path;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, deferred};
-use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, SurfaceVariant, action_click, button, dialog_actions, edit_action,
@@ -88,8 +88,7 @@ fn review_target_picker(
         ReviewTargetKind::Branch => &[TaskField::ReviewBranch],
         ReviewTargetKind::CommitRange => &[TaskField::ReviewBase, TaskField::ReviewHead],
     };
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(section_title(copy::AGENT_TASK_TARGET_LABEL))
         .children(REVIEW_TARGET_KINDS.iter().map(|option| {
             radio_row(

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
@@ -27,9 +28,7 @@ pub fn directory_row(
             .type_primary()
             .child(muted_text(marker))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
+                layout::flexible()
                     .truncate()
                     .text_color(rgb(theme::palette().text_muted))
                     .child(label),

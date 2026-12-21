@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -34,19 +35,16 @@ fn metric_label(metric: Option<GraphHeatMetric>) -> &'static str {
 }
 
 fn metric_select(props: &GraphInsightsProps) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
-        .child(SharedString::from(copy::GRAPH_HEAT_OVERLAY))
-        .child(choice_segments(
+    layout::inline(px(theme::SPACE_6_PX)).child(SharedString::from(copy::GRAPH_HEAT_OVERLAY)).child(
+        choice_segments(
             GRAPH_HEAT_CHOICES,
             props.heat.metric(),
             graph_heat_metric_id,
             metric_label,
             |metric| metric,
             props.on_metric,
-        ))
+        ),
+    )
 }
 
 fn bar(

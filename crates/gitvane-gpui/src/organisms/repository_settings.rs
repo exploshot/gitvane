@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 
@@ -49,10 +50,7 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
     let control = if valued {
         muted_text(entry.detail.clone()).into_any_element()
     } else {
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
+        layout::inline(layout::LOOSE)
             .children(entry.actions.iter().map(|(action, label)| {
                 let id = repo_settings_action_id(index, label);
                 let click = action_click(on_action, action.clone());
@@ -108,10 +106,7 @@ fn grant_row(
             section_title(grant.path.clone())
                 .font_family(theme::MONO_FONT_FAMILY)
                 .into_any_element(),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(badge(status, tone))
                 .child(muted_text(grant.granted.clone()))
                 .into_any_element(),

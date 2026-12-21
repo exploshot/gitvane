@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Div, SharedString, Window, div, px};
 
@@ -49,14 +50,11 @@ pub struct MultiplanDetailHandlers<'a> {
 type QuestionBuild = fn(String) -> QuestionAction;
 
 fn verify_check(view: &MultiplanVerifyCheckView) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(
             inline_row()
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
+                    layout::flexible()
                         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
                         .child(view.label.clone()),
                 )
@@ -85,8 +83,7 @@ fn question(
         (resolve, MULTIPLAN_ACCEPT_ID, copy::MULTIPLAN_ACCEPT_ACTION, QuestionAction::Accept),
         (resolve, MULTIPLAN_DISMISS_ID, copy::MULTIPLAN_DISMISS_ACTION, QuestionAction::Dismiss),
     ];
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(
             inline_row()
                 .child(meta_text(view.prompt.clone()))
@@ -127,8 +124,11 @@ fn question(
 }
 
 fn group<T>(title: &'static str, items: &[T], render: impl Fn(&T) -> Div) -> Option<Div> {
-    (!items.is_empty())
-        .then(|| v_flex().gap_2().child(section_title(title)).children(items.iter().map(render)))
+    (!items.is_empty()).then(|| {
+        layout::column(layout::NORMAL)
+            .child(section_title(title))
+            .children(items.iter().map(render))
+    })
 }
 
 fn ask_form(
@@ -139,8 +139,7 @@ fn ask_form(
 ) -> Div {
     let field =
         |id, text: &str, placeholder, which| text_input(id, text, placeholder, on_edit(which));
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(field(
             MULTIPLAN_ASK_PROMPT_ID,
             &ask.prompt,
@@ -243,7 +242,7 @@ fn state_body(
         on_copy_hash,
     } = handlers;
     let state = panel.state;
-    let column = v_flex().gap_2();
+    let column = layout::column(layout::NORMAL);
     let body = match state {
         MultiplanDetailState::Question => {
             column.children(panel.open.iter().map(|item| question(item, on_action, on_note)))
@@ -328,7 +327,7 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
     };
     let render_question = |item: &MultiplanQuestionView| question(item, on_action, on_note);
     let toolbar = inline_row()
-        .child(div().flex_1().min_w_0().child(section_title(panel.heading.clone())))
+        .child(layout::flexible().child(section_title(panel.heading.clone())))
         .child(badge(panel.read.label.clone(), panel.read.tone))
         .child(nav(
             MULTIPLAN_PREVIOUS_ID,

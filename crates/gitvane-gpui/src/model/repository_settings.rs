@@ -329,6 +329,10 @@ impl RepositorySettingsModel {
         self.bindings.iter().find(|binding| binding.connection_id == connection_id)
     }
 
+    pub fn markdown_link_target(&self, url: &str) -> Option<super::MarkdownTarget> {
+        self.trackers.iter().find_map(|connection| super::tracker_markdown_target(url, connection))
+    }
+
     pub fn tracker(&self, connection_id: &str) -> Option<&TrackerConnection> {
         self.trackers.iter().find(|tracker| tracker.connection_id == connection_id)
     }

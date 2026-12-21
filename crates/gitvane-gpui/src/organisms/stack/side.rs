@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px};
 use gpui_component::scroll::Scrollable;
@@ -25,8 +26,7 @@ use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn inspector_header(inspector: &StackInspector, pull_request: Option<AnyElement>) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(
             div()
                 .type_primary()
@@ -35,10 +35,7 @@ fn inspector_header(inspector: &StackInspector, pull_request: Option<AnyElement>
                 .child(SharedString::from(inspector.title.clone())),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(meta_text(inspector.branch.clone()).min_w_0().truncate())
                 .children(inspector.gate.as_ref().map(|gate| {
                     div().debug_selector(|| STACK_JOIN_GATE_SELECTOR.to_owned()).child(pill(gate))
@@ -51,12 +48,9 @@ fn inspector_header(inspector: &StackInspector, pull_request: Option<AnyElement>
 }
 
 fn inspector_actions(inspector: &StackInspector, on_action: &StackHandler) -> Div {
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .children(inspector.checkout.map(|action| {
                     stack_button(
                         STACK_INSPECTOR_CHECKOUT_ID,
@@ -134,8 +128,7 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
             )
         },
     ));
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(
             div()
                 .debug_selector(move || selector.clone())
@@ -169,8 +162,7 @@ fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
         };
         return div().child(empty_state(line, None, STACK_RESTORE_EMPTY_SELECTOR));
     }
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .children(
             sections
                 .restore_points

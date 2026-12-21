@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px};
 
@@ -28,10 +29,7 @@ pub fn facet_option_row<A: Clone + 'static>(
     choice_row(SwitcherChoice {
         id,
         leading: Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            layout::inline(layout::NORMAL)
                 .child(check_slot(selected))
                 .children(leading)
                 .into_any_element(),

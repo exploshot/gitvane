@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 use shared_types::ReviewDerivationRule;
@@ -6,7 +7,6 @@ use workspace_runtime::settings_document::{ListEdit, SettingChange, SettingEdit}
 use crate::atoms::{ActionHandler, action_click, muted_text, press_if, text_action};
 use crate::copy;
 use crate::element_ids::setting_control_id;
-use gpui_base::v_flex;
 
 const CONTROL_ID_SEPARATOR: &str = "-";
 
@@ -29,11 +29,11 @@ fn rule_action(
 }
 
 fn rule_cell(text: impl Into<SharedString>) -> Div {
-    div().flex_1().min_w_0().truncate().child(muted_text(text))
+    layout::flexible().truncate().child(muted_text(text))
 }
 
 fn rule_columns(cells: [SharedString; 3], trailing: Option<Div>) -> Div {
-    div().flex().items_center().gap_3().children(cells.map(rule_cell)).children(trailing)
+    layout::inline(layout::LOOSE).children(cells.map(rule_cell)).children(trailing)
 }
 
 fn rule_row(
@@ -50,7 +50,7 @@ fn rule_row(
             rule.source_glob.clone().into(),
             rule.derived_glob.clone().into(),
         ],
-        Some(div().flex().items_center().gap_3().children([
+        Some(layout::inline(layout::LOOSE).children([
             rule_action(
                 key,
                 index,
@@ -80,10 +80,9 @@ pub fn derivation_editor(
     edit: &ActionHandler<SettingEdit>,
 ) -> Div {
     let list = if rules.is_empty() {
-        v_flex().gap_1().child(muted_text(copy::SETTINGS_RULE_NONE))
+        layout::column(layout::COMPACT).child(muted_text(copy::SETTINGS_RULE_NONE))
     } else {
-        v_flex()
-            .gap_2()
+        layout::column(layout::NORMAL)
             .child(rule_columns(
                 [
                     copy::SETTINGS_RULE_KIND.into(),
@@ -94,16 +93,12 @@ pub fn derivation_editor(
             ))
             .children((0..rules.len()).map(|index| rule_row(key, rules, index, edit)))
     };
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .min_w_0()
         .child(list)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(add_field))
+            layout::inline(layout::NORMAL)
+                .child(layout::flexible().child(add_field))
                 .child(div().flex_shrink_0().child(add_button)),
         )
         .child(muted_text(copy::SETTINGS_RULE_EXAMPLE))

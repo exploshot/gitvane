@@ -335,3 +335,5 @@ pub const ISSUES_PRIORITY_SHORT: &str = "Pri";
 pub const MEDIA_SHOW: &str = "Show image";
 pub const MEDIA_FULLSCREEN: &str = "Fullscreen";
 pub const MEDIA_CLOSE: &str = "Close · Esc";
+
+pub const ISSUE_NO_REPORTER: &str = "–";

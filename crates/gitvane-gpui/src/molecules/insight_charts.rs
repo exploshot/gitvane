@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
@@ -16,7 +17,6 @@ use crate::model::{
     group_thousands,
 };
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
 
 pub type InsightsHandler = ActionHandler<InsightsAction>;
 
@@ -36,10 +36,7 @@ fn swatch(color: u32, opacity: f32) -> Div {
 }
 
 pub fn heat_legend() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
+    layout::inline(layout::COMPACT)
         .child(meta_text(copy::INSIGHTS_LESS))
         .children(
             theme::INSIGHTS_HEAT_OPACITY
@@ -56,10 +53,7 @@ pub fn churn_legend() -> Div {
             .text_color(rgb(color))
             .child(SharedString::from(format!("{}{label}", copy::INSIGHTS_LEGEND_BULLET)))
     };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .child(key(copy::INSIGHTS_ADDITIONS, theme::palette().success))
         .child(key(copy::INSIGHTS_DELETIONS, theme::palette().danger))
 }
@@ -75,19 +69,17 @@ fn slot_labels(
         .w_full()
         .h(px(theme::INSIGHTS_X_LABEL_HEIGHT_PX))
         .child(div().w(px(left_gutter_px)).flex_none())
-        .child(div().flex_1().min_w_0().flex().gap(px(gap_px)).children((0..count).map(
-            move |index| {
-                div().flex_1().min_w_0().relative().children(label(index).map(|text| {
-                    div()
-                        .absolute()
-                        .left_0()
-                        .whitespace_nowrap()
-                        .type_secondary()
-                        .text_color(rgb(theme::palette().text_muted))
-                        .child(text)
-                }))
-            },
-        )))
+        .child(layout::flexible().flex().gap(px(gap_px)).children((0..count).map(move |index| {
+            layout::flexible().relative().children(label(index).map(|text| {
+                div()
+                    .absolute()
+                    .left_0()
+                    .whitespace_nowrap()
+                    .type_secondary()
+                    .text_color(rgb(theme::palette().text_muted))
+                    .child(text)
+            }))
+        })))
 }
 
 fn weekday_gutter(row_labels: impl Fn(usize) -> Option<&'static str>) -> Div {
@@ -186,37 +178,36 @@ pub fn heat_calendar(
 }
 
 pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler) -> Div {
-    let grid =
-        div().flex_1().min_w_0().flex().flex_col().gap(px(theme::SPACE_HAIRLINE_PX)).children(
-            cells.chunks(hours).map(|row| {
-                div().w_full().flex().gap(px(theme::SPACE_HAIRLINE_PX)).children(row.iter().map(
-                    |cell| {
-                        div().flex_1().min_w_0().child(
-                            pressable(
-                                heat_fill(cell.selected, cell.opacity, theme::palette().accent),
-                                insights_punch_id(cell.weekday, cell.hour),
-                                press_if(
-                                    cell.commits > 0,
-                                    action_click(
-                                        on_action,
-                                        InsightsAction::Pick(InsightsPick::Punch {
-                                            weekday: cell.weekday,
-                                            hour: cell.hour,
-                                        }),
-                                    ),
+    let grid = layout::flexible().flex().flex_col().gap(px(theme::SPACE_HAIRLINE_PX)).children(
+        cells.chunks(hours).map(|row| {
+            div().w_full().flex().gap(px(theme::SPACE_HAIRLINE_PX)).children(row.iter().map(
+                |cell| {
+                    layout::flexible().child(
+                        pressable(
+                            heat_fill(cell.selected, cell.opacity, theme::palette().accent),
+                            insights_punch_id(cell.weekday, cell.hour),
+                            press_if(
+                                cell.commits > 0,
+                                action_click(
+                                    on_action,
+                                    InsightsAction::Pick(InsightsPick::Punch {
+                                        weekday: cell.weekday,
+                                        hour: cell.hour,
+                                    }),
                                 ),
-                            )
-                            .hint(copy::insights_slot_tooltip(
-                                copy::INSIGHTS_WEEKDAYS
-                                    [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()],
-                                cell.hour,
-                                &group_thousands(cell.commits),
-                            )),
+                            ),
                         )
-                    },
-                ))
-            }),
-        );
+                        .hint(copy::insights_slot_tooltip(
+                            copy::INSIGHTS_WEEKDAYS
+                                [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()],
+                            cell.hour,
+                            &group_thousands(cell.commits),
+                        )),
+                    )
+                },
+            ))
+        }),
+    );
     div()
         .w_full()
         .flex()
@@ -305,7 +296,7 @@ fn bar_column(
 ) -> Div {
     let stack = bar_segments(kind, bar);
     let filled: f32 = stack.iter().map(|(fraction, _)| fraction).sum();
-    div().flex_1().min_w_0().flex().justify_center().child(
+    layout::flexible().flex().justify_center().child(
         pressable(
             div()
                 .debug_selector(move || insights_bar_selector(selector, index))
@@ -388,10 +379,7 @@ fn commit_row(
     on_action: &InsightsHandler,
 ) -> Stateful<Div> {
     pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        layout::inline(layout::NORMAL)
             .type_primary()
             .child(
                 div()
@@ -399,9 +387,7 @@ fn commit_row(
                     .text_color(rgb(theme::palette().teal))
                     .child(SharedString::from(line.sha.clone())),
             )
-            .child(
-                div().flex_1().min_w_0().truncate().child(SharedString::from(line.summary.clone())),
-            )
+            .child(layout::flexible().truncate().child(SharedString::from(line.summary.clone())))
             .child(muted_text(line.byline.clone()))
             .child(div().text_color(rgb(theme::palette().success)).child(format!(
                 "{}{}",
@@ -424,8 +410,7 @@ pub fn commit_lines(
     more_id: &'static str,
     on_action: &InsightsHandler,
 ) -> Div {
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .children(lines.iter().map(|line| commit_row(line, more_id, on_action)))
         .children(more.map(|(label, action)| {
             text_action(more_id, label, press(action_click(on_action, action)))

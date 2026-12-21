@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
@@ -25,7 +26,6 @@ use crate::molecules::{
     labeled_input, select_row, settings_group,
 };
 use crate::theme;
-use gpui_base::v_flex;
 
 const SIGN_IN_CODE_IDS: DeviceCodeIds = DeviceCodeIds {
     code_selector: ACCOUNT_SIGN_IN_CODE_SELECTOR,
@@ -76,14 +76,11 @@ fn menu_action(open: bool, menu: AccountMenu) -> AccountAction {
 }
 
 fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) -> Div {
-    v_flex()
-        .gap_2()
+    layout::column(layout::NORMAL)
         .child(field_row(form, AccountField::Prefixes, on_action))
         .child(muted_text(copy::ACCOUNT_PREFIXES_HINT))
         .child(
-            div()
-                .flex()
-                .gap_3()
+            layout::row(layout::LOOSE)
                 .child(text_action(
                     ACCOUNT_BIND_PREFIXES_ID,
                     copy::ACCOUNT_BIND_PREFIXES,
@@ -136,7 +133,7 @@ fn sign_in_panel(
                 action_click(on_action, AccountAction::CycleScope),
             ))
             .children(note)
-            .child(div().flex().gap_3().children(buttons));
+            .child(layout::row(layout::LOOSE).children(buttons));
     };
     let actions = DeviceCodeActions {
         open: press_if(
@@ -244,9 +241,7 @@ fn connection_form(
         )
         .child(muted_text(help))
         .child(
-            div()
-                .flex()
-                .gap_3()
+            layout::row(layout::LOOSE)
                 .child(text_action(
                     ACCOUNT_SUBMIT_ID,
                     submit_label,

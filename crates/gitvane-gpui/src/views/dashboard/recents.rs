@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, Stateful, div, px};
 use workspace_runtime::dashboard::RowFailureSource;
@@ -61,10 +62,7 @@ impl DashboardView {
                 ),
             )
         };
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        layout::inline(layout::NORMAL)
             .child(toggle(SORT_ACTIVITY_ID, copy::SORT_ACTIVITY, RepositorySort::Activity, cx))
             .child(toggle(SORT_NAME_ID, copy::SORT_NAME, RepositorySort::Name, cx))
     }

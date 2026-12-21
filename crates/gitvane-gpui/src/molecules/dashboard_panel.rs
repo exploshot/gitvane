@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 
@@ -44,10 +45,7 @@ pub fn dashboard_panel(selector: &'static str, header: PanelHeader, state: Panel
 }
 
 pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .w_full()
         .child(
             div()
@@ -67,9 +65,7 @@ pub fn panel(selector: &'static str, header: AnyElement, body: Option<AnyElement
         .debug_selector(move || selector.to_owned())
         .size_full()
         .child(
-            div()
-                .flex()
-                .items_center()
+            gpui_base::h_flex()
                 .flex_none()
                 .h(px(theme::PANEL_HEADER_H_PX))
                 .px(px(theme::SPACE_8_PX))
@@ -79,7 +75,7 @@ pub fn panel(selector: &'static str, header: AnyElement, body: Option<AnyElement
                 .child(header),
         )
         .children(body.map(|body| {
-            div().flex_1().min_w_0().flex().flex_col().gap_2().p(px(theme::SPACE_8_PX)).child(body)
+            layout::flexible().flex().flex_col().gap_2().p(px(theme::SPACE_8_PX)).child(body)
         }))
 }
 

@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
 
@@ -101,7 +102,7 @@ fn notice(icon: IconName, title: &'static str, detail: impl Into<SharedString>) 
 }
 
 fn connection_rows(rows: &[IssueRow], on_action: &IssuesHandler) -> Div {
-    v_flex().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
+    layout::column(layout::COMPACT).children(rows.iter().enumerate().map(|(index, entry)| {
         action_row(
             issue_row_id(index),
             &entry.label,
@@ -167,8 +168,7 @@ fn issue_table(
             div().child(row).children(panel).into_any_element()
         })
         .collect();
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .flex_1()
         .min_h_0()
         .child(issue_headings(style.show_source))
@@ -184,8 +184,7 @@ fn jira_section(
 ) -> Div {
     let JiraInputs { comment, pull_request_url, pull_request_title, busy, can_comment, can_link } =
         inputs;
-    v_flex()
-        .gap_1()
+    layout::column(layout::COMPACT)
         .child(section_title(copy::JIRA_ACTIONS))
         .child(text_action(
             JIRA_PREPARE_FLOW_ID,
@@ -198,9 +197,8 @@ fn jira_section(
             press_if(!busy, action_click(on_action, IssuesAction::LoadTransitions)),
         ))
         .child(
-            h_flex()
-                .flex_wrap()
-                .gap_1()
+            layout::wrap(layout::COMPACT)
+                .items_center()
                 .children(filter_tabs(
                     transitions.iter().enumerate(),
                     |(position, _)| position == chosen,
@@ -282,9 +280,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                 )),
         )
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .children((!expanded).then(|| {
                     secondary_button(
                         ISSUE_DETAIL_OPEN_ID,
@@ -344,9 +340,7 @@ pub fn issue_sources(
         .map(IssuesAction::SetSource)
         .chain([IssuesAction::SavedQueries]);
     let current = if saved { IssuesAction::SavedQueries } else { IssuesAction::SetSource(source) };
-    let bar = h_flex()
-        .gap_2()
-        .items_center()
+    let bar = layout::inline(layout::NORMAL)
         .flex_wrap()
         .child(muted_text(copy::ISSUES_SOURCE_HEADING))
         .child(choice_segments(
@@ -365,10 +359,8 @@ pub fn issue_sources(
 
 fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler) -> Div {
     let IssuesPanel { states, state, sort, scope, .. } = *props;
-    h_flex()
-        .gap_2()
+    layout::inline(layout::NORMAL)
         .flex_wrap()
-        .items_center()
         .children(count.map(|total| muted_text(copy::issues_shown(total))))
         .child(choice_segments(
             states.iter().copied(),
@@ -492,15 +484,11 @@ pub fn issues_panel(
         .child(toolbar)
         .child(input)
         .child(
-            div()
-                .flex()
-                .gap_2()
+            layout::row(layout::NORMAL)
                 .flex_1()
                 .min_h_0()
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    gpui_base::v_flex()
                         .flex_1()
                         .min_w_0()
                         .min_h_0()

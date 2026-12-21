@@ -37,11 +37,7 @@ pub struct GroupHeader {
 #[derive(Debug)]
 pub struct CheckLog {
     job_id: String,
-    name: SharedString,
-    url: Option<String>,
     running: bool,
-    duration: Option<SharedString>,
-    attempt: Option<u32>,
     phase: CheckLogPhase,
     parsed: ParsedCheckLog,
     raw: String,
@@ -62,21 +58,10 @@ pub struct CheckLog {
 }
 
 impl CheckLog {
-    pub fn new(
-        job_id: String,
-        name: SharedString,
-        url: Option<String>,
-        running: bool,
-        duration: Option<SharedString>,
-        attempt: Option<u32>,
-    ) -> Self {
+    pub fn new(job_id: String, running: bool) -> Self {
         Self {
             job_id,
-            name,
-            url,
             running,
-            duration,
-            attempt,
             phase: CheckLogPhase::Loading,
             parsed: ParsedCheckLog::default(),
             raw: String::new(),
@@ -101,24 +86,8 @@ impl CheckLog {
         &self.job_id
     }
 
-    pub fn name(&self) -> &SharedString {
-        &self.name
-    }
-
-    pub fn url(&self) -> Option<&str> {
-        self.url.as_deref()
-    }
-
     pub fn phase(&self) -> CheckLogPhase {
         self.phase
-    }
-
-    pub fn duration(&self) -> Option<&SharedString> {
-        self.duration.as_ref()
-    }
-
-    pub fn attempt(&self) -> Option<u32> {
-        self.attempt
     }
 
     pub fn runner(&self) -> Option<&SharedString> {

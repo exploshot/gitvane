@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -105,7 +106,7 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
             press_if(!busy, tap(on, MultiplanAction::ToggleGoal)),
         ));
     }
-    row.child(div().flex_1().min_w_0().child(text_input(
+    row.child(layout::flexible().child(text_input(
         MULTIPLAN_GOAL_ID,
         tab.goal(),
         copy::MULTIPLAN_GOAL_PLACEHOLDER,
@@ -293,9 +294,7 @@ fn legend(path_line: Option<&str>) -> Div {
         div().w(px(width)).h(px(theme::CANVAS_EDGE_WIDTH_PX)).bg(rgb(colour))
     };
     let (dash, gap) = theme::MULTIPLAN_RELATES_DASH_PX;
-    let dashed = div()
-        .flex()
-        .gap(px(gap))
+    let dashed = layout::row(px(gap))
         .children((0..theme::MULTIPLAN_LEGEND_DASHES).map(|_| stroke(dash, palette.text_faint)));
     let entry =
         |swatch: Div, label: SharedString| inline_row().child(swatch).child(meta_text(label));
@@ -413,8 +412,7 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div
         }))
         .child(v_flex().flex_1().gap_3().scroll_y(MULTIPLAN_QUEUE_LIST_ID).children(
             queue.groups.into_iter().map(|group| {
-                v_flex()
-                    .gap_1()
+                layout::column(layout::COMPACT)
                     .child(section_caption(&group.heading, Some(group.rows.len())))
                     .children(group.rows.iter().map(|row| {
                         queue_row(
@@ -510,11 +508,13 @@ fn empty_programme(actions: Option<Div>) -> Div {
 }
 
 fn guide() -> Div {
-    v_flex().gap_2().children((1..).zip(copy::MULTIPLAN_GUIDE).map(|(number, (title, detail))| {
-        inline_row()
-            .child(step_circle(number))
-            .child(v_flex().child(title).child(meta_text(detail)))
-    }))
+    layout::column(layout::NORMAL).children((1..).zip(copy::MULTIPLAN_GUIDE).map(
+        |(number, (title, detail))| {
+            inline_row()
+                .child(step_circle(number))
+                .child(v_flex().child(title).child(meta_text(detail)))
+        },
+    ))
 }
 
 fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
@@ -674,8 +674,7 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
                 })
             }))
             .child(
-                v_flex()
-                    .gap_2()
+                layout::column(layout::NORMAL)
                     .max_h(px(theme::MULTIPLAN_NEARBY_MAX_HEIGHT_PX))
                     .scroll_y(MULTIPLAN_NEARBY_LIST_ID)
                     .children(rows.iter().map(|(pr, repository)| {
@@ -691,9 +690,7 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
                             ))
                             .child(meta_text(pr.key.clone()))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
+                                layout::flexible()
                                     .truncate()
                                     .child(SharedString::from(pr.title.clone())),
                             )
@@ -746,7 +743,7 @@ pub fn multiplan(tab: &MultiplanTab, mut handlers: MultiplanHandlers<'_>) -> Div
                 tap(on, MultiplanAction::Retry),
             ))
         }
-        MultiplanLoad::Loading => v_flex().gap_2().children(
+        MultiplanLoad::Loading => layout::column(layout::NORMAL).children(
             (0..theme::MULTIPLAN_SKELETON_ROWS)
                 .map(|_| skeleton_line(theme::MULTIPLAN_SKELETON_WIDTH_FRACTION)),
         ),

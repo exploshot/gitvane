@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, SharedString, Window, div, px, rgb,
@@ -26,15 +27,10 @@ pub fn message_card(props: MessageCardProps) -> Div {
         .gap(px(theme::SPACE_4_PX))
         .whitespace_normal()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_6_PX))
+            layout::inline(px(theme::SPACE_6_PX))
                 .child(icon_sized(props.icon, IconSize::Tiny, props.severity_color))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
+                    layout::flexible()
                         .font_weight(props.headline_weight)
                         .line_clamp(theme::MESSAGE_HEADLINE_MAX_LINES)
                         .child(props.headline),

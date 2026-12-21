@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -38,7 +39,7 @@ use crate::molecules::{
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 
 pub type ChoiceAction<T> = Rc<dyn Fn(T, &mut App)>;
 pub type LayoutAction = ChoiceAction<DiffLayout>;
@@ -247,7 +248,7 @@ fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
 }
 
 fn thread_columns(column: ThreadColumn, content: Div) -> Div {
-    let half = || div().flex_1().min_w_0().h_full();
+    let half = || layout::flexible().h_full();
     match column {
         ThreadColumn::Full => content,
         ThreadColumn::Old => div().flex().h_full().child(half().child(content)).child(half()),
@@ -434,9 +435,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             None => div().into_any_element(),
         },
         DiffRow::Composer { .. } => div().into_any_element(),
-        DiffRow::OutdatedHeading { count } => div()
-            .flex()
-            .items_center()
+        DiffRow::OutdatedHeading { count } => gpui_base::h_flex()
             .px(px(theme::SPACE_16_PX))
             .child(muted_text(copy::diff_outdated_heading(*count)))
             .into_any_element(),
@@ -627,7 +626,7 @@ fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {
 }
 
 fn inspect_toggles(props: &DiffViewer) -> Div {
-    h_flex().gap(px(theme::SPACE_8_PX)).children(props.blame.map(blame_toggle)).children(
+    layout::inline(px(theme::SPACE_8_PX)).children(props.blame.map(blame_toggle)).children(
         props.tools.map(|tools| {
             toggle(
                 DIFF_HISTORY_ID,
@@ -673,11 +672,8 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
         true => (IconName::Minimize2, copy::DIFF_RESTORE),
         false => (IconName::Maximize2, copy::DIFF_FOCUS),
     };
-    div()
-        .flex()
-        .items_center()
+    layout::inline(px(theme::SPACE_8_PX))
         .justify_between()
-        .gap(px(theme::SPACE_8_PX))
         .px(px(theme::SPACE_16_PX))
         .py_1()
         .border_b_1()
@@ -699,10 +695,7 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
         }))
         .child(view_switch(props, model.layout(), on_layout))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8_PX))
+            layout::inline(px(theme::SPACE_8_PX))
                 .children(diff_mode.then(|| hunk_navigation(props, top)).flatten())
                 .children((diff_mode && model.has_expanded_context()).then(|| {
                     let less = Rc::clone(props.on_less_all);

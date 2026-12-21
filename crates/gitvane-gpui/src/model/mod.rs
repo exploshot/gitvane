@@ -80,6 +80,7 @@ mod local_pull_requests;
 mod local_review;
 mod managed;
 mod management;
+mod markdown_link;
 mod menu_highlight;
 mod mermaid_class;
 mod mermaid_flowchart;
@@ -390,6 +391,7 @@ pub use management::{
     SubtreePushPlan, SubtreeSubmission, TeamDocumentCreatePlan, TeamDocumentSyncPlan,
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
+pub use markdown_link::{MarkdownTarget, markdown_target, tracker_markdown_target};
 pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use mermaid_class::class_layout;
 pub use mermaid_flowchart::{
@@ -447,8 +449,8 @@ pub use provider_card::{
     CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,
 };
 pub use provider_review::{
-    CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability, ReviewCheck,
-    ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
+    CheckDuration, CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability,
+    ReviewCheck, ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
     ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
     StatusEffect, files_failure_reportable, patch_download_name, prepare_files, read_files,
     split_status_diagnostics,

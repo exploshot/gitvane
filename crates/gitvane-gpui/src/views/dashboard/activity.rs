@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, SharedString, div, px};
 
@@ -8,7 +9,6 @@ use crate::element_ids::{ACTIVITY_PANEL_SELECTOR, DASHBOARD_ACTIVITY_SCROLL_ID};
 use crate::model::{MultiplanChoice, QueueTarget, RunRow, SourceState};
 use crate::molecules::{activity_row, panel_header};
 use crate::theme;
-use gpui_base::v_flex;
 
 const PROGRAMME_SLUG: &str = "programme";
 const RUN_SLUG: &str = "run";
@@ -25,8 +25,7 @@ impl DashboardView {
             .enumerate()
             .map(|(index, choice)| {
                 let detail = match choice.steps {
-                    Some((done, total)) if total > 0 => v_flex()
-                        .gap_1()
+                    Some((done, total)) if total > 0 => layout::column(layout::COMPACT)
                         .child(meta_text(SharedString::from(copy::plan_steps(done, total))))
                         .child(progress_bar(
                             (done as f32 * theme::PROGRESS_FULL_PERCENT / total as f32) as u8,
@@ -54,10 +53,7 @@ impl DashboardView {
             .enumerate()
             .map(|(index, run)| {
                 let run_id = run.id;
-                let detail = div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                let detail = layout::inline(layout::NORMAL)
                     .child(badge(run.state_label, run.tone))
                     .children(run.progress.percent().map(progress_bar))
                     .child(meta_text(SharedString::from(run.age.clone())));

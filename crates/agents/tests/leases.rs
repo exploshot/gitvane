@@ -428,8 +428,6 @@ fn failed_release_write_restores_capacity_after_mutation_drain_without_losing_fe
     let old_id = worker.id();
     let permit = worker.begin_mutation().unwrap();
     let ledger = LeaseLedgerStore::open(worktree.common_repository_path()).unwrap();
-    let original = ledger.read().unwrap();
-    assert_eq!(original.value.leases.len(), 1);
     drop(worker);
     assert!(matches!(service.acquire(&owner, &spare, "early", ttl()), Err(LeaseError::Capacity)));
     assert!(matches!(
@@ -437,6 +435,8 @@ fn failed_release_write_restores_capacity_after_mutation_drain_without_losing_fe
         Err(LeaseError::OccupiedByAgent { .. })
     ));
     permit.checkpoint().unwrap();
+    let original = ledger.read().unwrap();
+    assert_eq!(original.value.leases.len(), 1);
     store::lease_ledger::FAIL_NEXT_LEASE_LEDGER_WRITE.set(true);
     drop(permit);
     assert!(!store::lease_ledger::FAIL_NEXT_LEASE_LEDGER_WRITE.get());

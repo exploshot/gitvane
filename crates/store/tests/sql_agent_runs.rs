@@ -39,6 +39,54 @@ const AUTHOR_ADMISSION_CASES: [(RunKind, RunKind, usize, bool); 4] = [
 ];
 
 #[tokio::test]
+async fn metrics_list_and_history_agree_with_paginated_steps() {
+    use shared_types::agent_run_metrics::AgentRunMetrics;
+
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut expected = Vec::new();
+    for seed in ADMISSION_ORDER_SEEDS {
+        let initial = record(seed, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+        let run_id = initial.run.run_id;
+        store.insert_agent_run(initial.clone()).await.expect("insert run");
+        let (preparing, step) = advance(
+            &initial,
+            RunState::Preparing,
+            RunStepKind::Admission,
+            FIRST_TRANSITION_SEQUENCE,
+        );
+        store
+            .transition_agent_run(run_id, initial.run.revision, preparing, step)
+            .await
+            .expect("prepare run");
+        let usage = AgentRunUsage {
+            input_tokens: Some(u64::from(seed)),
+            output_tokens: None,
+            cached_input_tokens: None,
+            cache_creation_input_tokens: None,
+            cost_micros_usd: None,
+        };
+        store.record_agent_run_usage(run_id, usage).await.expect("record usage");
+        let detail = store
+            .get_agent_run_detail(run_id, None, None, HISTORY_PAGE_LIMIT)
+            .await
+            .expect("history metrics");
+        assert_eq!(detail.steps.len(), FIRST_TRANSITION_SEQUENCE as usize);
+        assert!(detail.next_step_sequence.is_none());
+        let observed = AgentRunMetrics::observe(detail.run.state, &detail.steps, Some(usage));
+        assert_eq!(detail.metrics, observed);
+        expected.push((run_id, observed));
+    }
+    assert!(expected.len() >= PAGE_FIXTURE_FLOOR as usize);
+    let rows = store
+        .list_agent_run_metrics(REPOSITORY.to_owned(), expected.iter().map(|(id, _)| *id).collect())
+        .await
+        .expect("listed metrics");
+    assert_eq!(rows.len(), expected.len());
+    assert_eq!(rows, expected);
+}
+
+#[tokio::test]
 async fn agent_run_usage_accumulates_and_stays_in_repository() {
     let directory = scratch();
     let store = store::open_app_sql_store(directory.path()).expect("store");

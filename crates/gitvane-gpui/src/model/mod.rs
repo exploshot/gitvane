@@ -397,7 +397,7 @@ pub use mermaid_flowchart::{
 };
 pub use mermaid_gantt::gantt_layout;
 pub use mermaid_pie::pie_layout;
-pub use mermaid_sequence::{DiagramLayout, SequenceDiagram};
+pub use mermaid_sequence::{DiagramLayout, SequenceDiagram, label_size};
 pub use mermaid_state::parse_state_diagram;
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};

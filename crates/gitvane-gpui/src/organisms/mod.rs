@@ -100,6 +100,7 @@ mod tab_strip;
 mod working_tree;
 mod worktrees_modal;
 
+pub use crate::molecules::{FocusTrap, dismissable_overlay};
 pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
 pub use agent_bus_panel::agent_bus_panel;
 pub use agent_environment_panel::{agent_environment_confirmation, agent_environment_panel};
@@ -181,9 +182,8 @@ pub use management::{
 };
 pub use message_list::message_list;
 pub use modal_overlay::{
-    FocusTrap, ModalSections, ModalShell, dismissable_overlay, modal_bar, modal_confirmation,
-    modal_empty, modal_find_bar, modal_footer, modal_frame, modal_frame_sized, modal_shell,
-    scrim_modal,
+    ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
+    modal_footer, modal_frame, modal_frame_sized, modal_shell, scrim_modal,
 };
 pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};

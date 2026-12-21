@@ -1418,7 +1418,7 @@ fn verify_snapshot_checkout(
         if allow_ignored { tracked_directory_paths(&index)? } else { Default::default() };
     let cache = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let ignored = |relative: &std::path::Path, kind: SnapshotKind| -> Result<bool, Error> {
-        if relative == std::path::Path::new(WORKTREE_GIT_METADATA)
+        if relative.file_name() == Some(std::ffi::OsStr::new(WORKTREE_GIT_METADATA))
             || (!allow_ignored && matches!(kind, SnapshotKind::Directory))
         {
             return Ok(false);

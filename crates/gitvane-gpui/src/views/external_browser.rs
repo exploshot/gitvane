@@ -1,6 +1,7 @@
 use gpui::{App, Entity};
 use shared_errors::Result;
 
+use crate::jobs::is_superseded;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, failure_detail};
 use crate::model::is_browsable;
 
@@ -17,6 +18,7 @@ pub fn open_external(
             return;
         }
         Ok(_) => None,
+        Err(error) if is_superseded(&error) => return,
         Err(error) => Some(failure_detail(&error)),
     };
     messages.update(cx, |messages, cx| match group {

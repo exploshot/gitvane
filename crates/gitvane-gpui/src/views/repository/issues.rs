@@ -827,8 +827,11 @@ impl RepositoryView {
                 chosen_transition: self.issues.transition_choice(),
                 menu_open: self.issues.detail_menu_open(),
                 expanded: self.issues.detail_expanded(),
-                rich: (self.issues.detail_expanded() || view.jira)
-                    .then(|| self.triage_detail(self.issues.detail_issue(issue), cx)),
+                rich: if self.issues.detail_expanded() {
+                    Some(self.triage_detail(self.issues.detail_issue(issue), cx))
+                } else {
+                    view.jira.then(|| self.triage_detail(issue, cx))
+                },
                 jira,
             }),
         };

@@ -42,6 +42,30 @@ fn grouped_browser_refusals_deduplicate_and_dismiss_without_clearing_other_messa
     }
 }
 
+#[test]
+fn superseded_browser_errors_post_nothing() {
+    for group in [None, Some(copy::ACCOUNT_GITVANE_GROUP)] {
+        let mut cx = TestAppContext::single();
+        let messages = cx.new(|_| MessageCentre::new());
+        cx.update(|cx| {
+            open_external(
+                Err(shared_errors::Error::JobCancelled {
+                    query_key: "pull-request-url".into(),
+                    sequence: 1,
+                    reason: "superseded".into(),
+                    cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+                }),
+                copy::PULL_REQUEST_START_FAILED,
+                &messages,
+                group,
+                cx,
+            );
+        });
+        messages.read_with(&cx, |messages, _| assert_eq!(messages.entries().len(), 0));
+        assert_eq!(cx.opened_url(), None);
+    }
+}
+
 use std::{cell::RefCell, rc::Rc};
 
 use gitvane_core::issue_references::ReferenceBinding;
@@ -55,7 +79,9 @@ use gitvane_gpui::{
     },
     molecules::{self, CommitHovercard, HovercardActions},
 };
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Render, Window, div};
+use gpui::{
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Render, Window, div,
+};
 
 use crate::{click_support, pull_request_support, support};
 
@@ -349,48 +375,81 @@ fn pull_request_footer_orders_primary_before_guarded_browser_and_reports_refusal
 
 #[test]
 fn issue_detail_content_preserves_description_id_and_rich_sections() {
-    let issue = serde_json::from_value(serde_json::json!({
-        "connectionId": "yt", "issueId": "NGG-4286", "summary": "Issue",
-        "project": {"key": "NGG", "name": "NGG"}, "stateCategory": "open",
-        "assignees": [], "labels": [], "linkedIssues": [],
-        "descriptionExcerpt": "Excerpt",
-        "details": {"description": "Full **description**", "comments": [{"body": "Reply", "createdAtMillis": 0}]}
-    }))
-    .expect("issue");
-    let mut markdown = Vec::new();
-    let mut sections = Vec::new();
-    let _ = molecules::issue_detail_content(
-        &issue,
-        |id, text| {
-            markdown.push((id.to_string(), text.to_string()));
-            div().child(text).into_any_element()
-        },
-        Some(div()),
-        Some(div()),
-        div(),
-        |label, content| {
-            sections.push(label);
-            content
-        },
-    );
-    assert_eq!(
-        markdown,
-        [
-            (ISSUE_DESCRIPTION_ID.into(), "Full **description**".into()),
-            ("triage-comment-0".into(), "Reply".into())
-        ]
-    );
-    assert_eq!(
-        sections,
-        [
-            copy::TRIAGE_DESCRIPTION,
-            copy::TRIAGE_FILES,
-            copy::ISSUE_LINKED_PULL_REQUESTS,
-            copy::TRIAGE_COMMENTS,
-            copy::TRIAGE_DETAILS,
-            copy::JIRA_DEVELOPMENT
-        ]
-    );
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (_, window) = cx.add_window_view(|_, _| {
+        Host(Box::new(|_, _| {
+            let issue = serde_json::from_value(serde_json::json!({
+                "connectionId": "yt", "issueId": "NGG-4286", "summary": "Issue",
+                "project": {"key": "NGG", "name": "NGG"}, "stateCategory": "open",
+                "assignees": [], "labels": [],
+                "linkedIssues": [{"linkType": "relates", "issueId": "NGG-1", "summary": "Linked"}],
+                "subtaskProgress": {"resolved": 1, "total": 2},
+                "descriptionExcerpt": "Excerpt",
+                "details": {"partial": true, "linkedPullRequests": [], "description": "Full **description**", "comments": [{"body": "Reply", "createdAtMillis": 0}]}
+            }))
+            .expect("issue");
+            let mut markdown = Vec::new();
+            let mut sections = Vec::new();
+            let pane = molecules::issue_detail_content(
+                &issue,
+                |id, text| {
+                    markdown.push((id.to_string(), text.to_string()));
+                    div().child(text).into_any_element()
+                },
+                Some(div().child("Attachment")),
+                Some(div().debug_selector(|| "local-prs".into()).child("PR")),
+                div(),
+                |label, content| {
+                    let selector = if sections.last() == Some(&label) { "detail-prs" } else { label };
+                    sections.push(label);
+                    div().debug_selector(move || selector.to_owned()).child(label).child(content)
+                },
+            );
+            assert_eq!(
+                markdown,
+                [
+                    ("triage-description".into(), "Full **description**".into()),
+                    ("triage-comment-0".into(), "Reply".into())
+                ]
+            );
+            assert_eq!(
+                sections,
+                [
+                    copy::TRIAGE_DESCRIPTION,
+                    copy::TRIAGE_FILES,
+                    copy::TRIAGE_LINKS,
+                    copy::ISSUE_LINKED_PULL_REQUESTS,
+                    copy::ISSUE_LINKED_PULL_REQUESTS,
+                    copy::TRIAGE_COMMENTS,
+                    copy::TRIAGE_DETAILS,
+                    copy::JIRA_DEVELOPMENT
+                ]
+            );
+            pane.into_any_element()
+        }))
+    });
+    support::redraw(window);
+    let selectors = [
+        copy::TRIAGE_DESCRIPTION,
+        copy::TRIAGE_FILES,
+        copy::TRIAGE_SUBTASKS,
+        copy::TRIAGE_LINKS,
+        "local-prs",
+        "detail-prs",
+        copy::TRIAGE_PARTIAL,
+        copy::TRIAGE_COMMENTS,
+        copy::TRIAGE_DETAILS,
+        copy::JIRA_DEVELOPMENT,
+    ];
+    let sections: Vec<_> = selectors
+        .iter()
+        .filter_map(|selector| support::bounds(window, (*selector).into()))
+        .collect();
+    assert_eq!(sections.len(), selectors.len());
+    for pair in sections.windows(2) {
+        assert!(pair[0].bottom() <= pair[1].top(), "{pair:?}");
+    }
 }
 
 #[test]
@@ -439,6 +498,13 @@ fn issue_pane_builds_rich_content_only_when_expanded_or_jira() {
     use shared_types::{TrackerConnection, TrackerSource};
 
     crate::issue_open::with_repository_app(|repository, _, cx| {
+        cx.update(|cx| {
+            let registry = gitvane_gpui::shortcuts::ShortcutRegistry::defaults(
+                gitvane_gpui::shortcuts::Platform::current(),
+            );
+            registry.bind(cx).expect("bind defaults");
+            cx.set_global(registry);
+        });
         let shown = repository.clone();
         let (_, window) = cx.add_window_view(move |_, _| {
             Host(Box::new(move |_, _| shown.clone().into_any_element()))

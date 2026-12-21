@@ -559,7 +559,7 @@ impl RepositoryView {
                 cx.listener(move |this, _, window, cx| this.triage_command(key, window, cx)),
             )
         };
-        let mut bar = layout::wrap(layout::NORMAL).items_center().items_center();
+        let mut bar = layout::wrap(layout::NORMAL).items_center();
         if let Some(connection) = state.connections.first() {
             bar = bar
                 .child(command(cx, "triage-connection", connection.label.clone(), "t"))
@@ -621,7 +621,6 @@ impl RepositoryView {
             ));
             panel = panel.child(
                 layout::inline(layout::NORMAL)
-                    .items_center()
                     .child(muted_text(label))
                     .child(input)
                     .when(
@@ -693,7 +692,7 @@ impl RepositoryView {
                 el.child(muted_text(copy::TRIAGE_EMPTY))
             }));
         };
-        let mut limits = layout::wrap(layout::NORMAL).items_center().items_center();
+        let mut limits = layout::wrap(layout::NORMAL).items_center();
         if view.window.has_more {
             limits = limits.child(muted_text(copy::triage_limited(view.issues.len())));
         }

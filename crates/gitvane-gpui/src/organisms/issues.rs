@@ -341,7 +341,6 @@ pub fn issue_sources(
         .chain([IssuesAction::SavedQueries]);
     let current = if saved { IssuesAction::SavedQueries } else { IssuesAction::SetSource(source) };
     let bar = layout::inline(layout::NORMAL)
-        .items_center()
         .flex_wrap()
         .child(muted_text(copy::ISSUES_SOURCE_HEADING))
         .child(choice_segments(
@@ -362,7 +361,6 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
     let IssuesPanel { states, state, sort, scope, .. } = *props;
     layout::inline(layout::NORMAL)
         .flex_wrap()
-        .items_center()
         .children(count.map(|total| muted_text(copy::issues_shown(total))))
         .child(choice_segments(
             states.iter().copied(),

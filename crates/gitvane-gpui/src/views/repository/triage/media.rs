@@ -212,7 +212,7 @@ impl Player {
     }
 
     fn controls(&self, cx: &mut Context<Self>) -> Div {
-        let mut panel = layout::wrap(layout::NORMAL).items_center().items_center().flex_none();
+        let mut panel = layout::wrap(layout::NORMAL).items_center().flex_none();
         if self.task.is_none() && (self.failed || self.image.is_none()) {
             let label = if self.failed { copy::RETRY } else { copy::MEDIA_SHOW };
             panel = panel.child(secondary_button(

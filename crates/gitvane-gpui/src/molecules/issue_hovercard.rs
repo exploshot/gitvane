@@ -7,9 +7,9 @@ use gpui::{App, Div, SharedString, div, px, rgb};
 use crate::atoms::{
     BadgeTone, ClickHandler, avatar, badge, muted_text, section_title, skeleton_line, status_dot,
 };
-use crate::copy;
+use crate::copy::{self, TRIAGE_PARTIAL, TRIAGE_SUBTASKS};
 use crate::element_ids::{
-    ISSUE_CARD_OPEN_ID, ISSUE_CARD_SECTIONS_SELECTOR, ISSUE_CARD_SELECTOR, ISSUE_DESCRIPTION_ID,
+    ISSUE_CARD_OPEN_ID, ISSUE_CARD_SECTIONS_SELECTOR, ISSUE_CARD_SELECTOR,
     ISSUE_RICH_CONTENT_SELECTOR, issue_source_row_id,
 };
 use crate::model::{
@@ -152,10 +152,10 @@ pub fn issue_detail_content(
             (copy::TRIAGE_POINTS, story_points(issue).to_owned()),
         ]
         .into_iter()
-        .map(|(label, value)| issue_property(label, value)),
+        .map(|(label, value)| property(label, value)),
     );
     if !issue.labels.is_empty() {
-        fields = fields.child(issue_property(copy::ISSUE_LABELS, issue.labels.join(", ")));
+        fields = fields.child(property(copy::ISSUE_LABELS, issue.labels.join(", ")));
     }
     let description = details
         .and_then(|details| details.description.as_ref())
@@ -167,10 +167,16 @@ pub fn issue_detail_content(
         (
             copy::TRIAGE_DESCRIPTION,
             description.map(|text| {
-                div().child(markdown(ISSUE_DESCRIPTION_ID.into(), text.clone().into()))
+                div().child(markdown("triage-description".into(), text.clone().into()))
             }),
         ),
         (copy::TRIAGE_FILES, attachments),
+        (
+            copy::TRIAGE_SUBTASKS,
+            issue.subtask_progress.as_ref().filter(|count| count.total > 0).map(|count| {
+                property(copy::TRIAGE_SUBTASKS, format!("{} / {}", count.resolved, count.total))
+            }),
+        ),
         (
             copy::TRIAGE_LINKS,
             (!issue.linked_issues.is_empty()).then(|| {
@@ -187,6 +193,10 @@ pub fn issue_detail_content(
                     links.iter().map(|link| muted_text(format!("{} {}", link.id, link.title))),
                 )
             }),
+        ),
+        (
+            copy::TRIAGE_PARTIAL,
+            details.filter(|details| details.partial).map(|_| muted_text(copy::TRIAGE_PARTIAL)),
         ),
         (
             copy::TRIAGE_COMMENTS,
@@ -214,9 +224,11 @@ pub fn issue_detail_content(
         (
             copy::TRIAGE_MORE,
             jira.filter(|data| !data.more_fields.is_empty()).map(|data| {
-                layout::column(layout::NORMAL).children(data.more_fields.iter().map(
-                    |(kind, value)| issue_property(copy::jira_field_label(*kind), value.clone()),
-                ))
+                layout::column(layout::NORMAL).children(
+                    data.more_fields.iter().map(|(kind, value)| {
+                        property(copy::jira_field_label(*kind), value.clone())
+                    }),
+                )
             }),
         ),
         (copy::JIRA_DEVELOPMENT, Some(development)),
@@ -228,7 +240,6 @@ pub fn issue_detail_content(
         .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(issue.summary.clone()))
         .child(
             layout::wrap(layout::NORMAL)
-                .items_center()
                 .items_center()
                 .child(state_pill(issue))
                 .child(muted_text(crate::model::triage::field(&issue.issue_type).to_owned()))
@@ -242,24 +253,16 @@ pub fn issue_detail_content(
                         Some(muted_text(format!("{label} {}", absolute_label(stamp?)?)))
                     }),
                 ),
-        )
-        .children(
-            details.filter(|details| details.partial).map(|_| muted_text(copy::TRIAGE_PARTIAL)),
-        )
-        .children(issue.subtask_progress.as_ref().filter(|progress| progress.total > 0).map(
-            |progress| {
-                issue_property(
-                    copy::TRIAGE_SUBTASKS,
-                    format!("{} / {}", progress.resolved, progress.total),
-                )
-            },
-        ));
-    sections
-        .into_iter()
-        .fold(header, |pane, (label, body)| pane.children(body.map(|body| section(label, body))))
+        );
+    sections.into_iter().fold(header, |pane, (key, body)| {
+        pane.children(body.map(|body| match key {
+            TRIAGE_SUBTASKS | TRIAGE_PARTIAL => body.debug_selector(move || key.to_owned()),
+            _ => section(key, body),
+        }))
+    })
 }
 
-fn issue_property(label: &'static str, value: impl Into<SharedString>) -> Div {
+fn property(label: &'static str, value: impl Into<SharedString>) -> Div {
     let value: SharedString = value.into();
     let selector = format!("{label}:{value}");
     h_flex()

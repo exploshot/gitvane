@@ -159,3 +159,58 @@ fn cards_follow_the_drawn_order_within_a_step() {
     let rows: Vec<f32> = scene.scene.nodes.iter().map(|rect| rect.y).collect();
     assert!(rows[0] < rows[1] && rows[1] < rows[2]);
 }
+
+#[test]
+fn nearby_search_discards_hidden_selection_before_adding_visible_pull_requests() {
+    use gitvane_gpui::model::MultiplanTab;
+    use shared_types::multiplan::ProviderPrIdentity;
+
+    let analysis = analysis();
+    let mut tab = MultiplanTab::default();
+    tab.set_list(vec![analysis.snapshot.multiplan.clone()]);
+    tab.set_analysis(&analysis).unwrap();
+    let mut hidden = pr("hidden", API, MultiplanPrStatus::NotStarted, MultiplanCiStatus::Green);
+    let mut visible = pr("visible", WEB, MultiplanPrStatus::NotStarted, MultiplanCiStatus::Green);
+    let identity = |repository: &str, number: &str| ProviderPrIdentity {
+        provider_account_id: "account".to_owned(),
+        repository_remote_id: repository.to_owned(),
+        remote_pull_request_id: number.to_owned(),
+    };
+    hidden.source = MultiplanPrSource::Provider { identity: identity(API, "1") };
+    let expected = identity(WEB, "2");
+    visible.source = MultiplanPrSource::Provider { identity: expected.clone() };
+    tab.set_nearby(vec![hidden.clone(), visible.clone()]);
+    assert_eq!(tab.nearby().len(), 2);
+    tab.toggle_nearby(hidden.id.clone());
+    tab.toggle_nearby(visible.id.clone());
+    assert_eq!(tab.nearby_selected_count(), 2);
+    tab.set_nearby_query(" ".to_owned());
+    assert_eq!(tab.nearby().len(), 2);
+    assert_eq!(tab.nearby_selected_count(), 2);
+    assert!(tab.nearby_checked(&hidden.id));
+    assert!(tab.nearby_checked(&visible.id));
+    tab.set_nearby_query("vis".to_owned());
+    assert_eq!(tab.nearby().len(), 1);
+    assert_eq!(tab.nearby_selected_count(), 1);
+    assert!(tab.nearby_checked(&visible.id));
+    assert!(!tab.nearby_checked(&hidden.id));
+    tab.set_nearby_query(visible.title.clone());
+    let filtered = tab.nearby();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].0.id, visible.id);
+    assert_eq!(tab.nearby_selected_count(), 1);
+    assert!(tab.nearby_checked(&visible.id));
+    tab.set_nearby_query(format!("{} ", visible.title));
+    assert_eq!(tab.nearby().len(), 1);
+    assert_eq!(tab.nearby_selected_count(), 1);
+    assert!(tab.nearby_checked(&visible.id));
+    let (plan_id, identities, revision) = tab.add_selected_request().unwrap();
+    assert_eq!(plan_id, analysis.snapshot.multiplan.id);
+    assert_eq!(revision, analysis.snapshot.multiplan.revision);
+    assert_eq!(identities, vec![expected]);
+    tab.set_nearby_query(String::new());
+    assert_eq!(tab.nearby().len(), 2);
+    assert_eq!(tab.nearby_selected_count(), 1);
+    assert!(tab.nearby_checked(&visible.id));
+    assert!(!tab.nearby_checked(&hidden.id));
+}

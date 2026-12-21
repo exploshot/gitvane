@@ -1304,6 +1304,7 @@ impl MultiplanTab {
 
     pub fn set_nearby_query(&mut self, query: String) {
         self.nearby_query = query;
+        self.prune_nearby();
     }
 
     pub fn set_nearby(&mut self, nearby: Vec<MultiplanPr>) {
@@ -1316,7 +1317,8 @@ impl MultiplanTab {
         if let Some(snapshot) = &self.snapshot {
             self.nearby.retain(|pr| !snapshot.prs.iter().any(|included| included.id == pr.id));
         }
-        self.nearby_selected.retain(|id| self.nearby.iter().any(|pr| &pr.id == id));
+        let visible: BTreeSet<String> = self.nearby().iter().map(|(pr, _)| pr.id.clone()).collect();
+        self.nearby_selected.retain(|id| visible.contains(id));
     }
 
     pub fn nearby_checked(&self, pr_id: &str) -> bool {

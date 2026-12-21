@@ -324,7 +324,7 @@ fn stored_step(step: &AgentRunStep) -> Result<StoredAgentRunStep> {
     })
 }
 
-fn run_step(stored: StoredAgentRunStep) -> Result<AgentRunStep> {
+pub(crate) fn run_step(stored: StoredAgentRunStep) -> Result<AgentRunStep> {
     Ok(AgentRunStep {
         run_id: AgentRunId::try_from(stored.run_id).map_err(|_| persistence())?,
         sequence: positive_u64(stored.sequence)?,
@@ -480,7 +480,7 @@ fn step_by_event(snapshot: &Snapshot, event_sequence: u64) -> Result<StoredAgent
         .ok_or_else(persistence)
 }
 
-fn run_steps(snapshot: &Snapshot, run_id: &str) -> Result<Vec<StoredAgentRunStep>> {
+pub(crate) fn run_steps(snapshot: &Snapshot, run_id: &str) -> Result<Vec<StoredAgentRunStep>> {
     snapshot
         .scan_prefix(&AGENT_RUN_STEPS_BY_RUN, &run_key(run_id))?
         .into_iter()

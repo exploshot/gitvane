@@ -1,31 +1,18 @@
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_run_metrics::AgentRunMetrics;
-use shared_types::agent_runtime::{AgentRunId, RunState};
+use shared_types::agent_runtime::{AgentRun, AgentRunId};
 
 use crate::engine::Snapshot;
 use crate::sql::agent_run_usage::run_usage;
-use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, get_record, steps_since};
+use crate::sql::agent_runs::{get_record, run_step, run_steps};
 use crate::sql::worker::SqlStore;
 
-pub(crate) fn run_metrics(snapshot: &Snapshot, run_id: AgentRunId) -> Result<AgentRunMetrics> {
-    let state = get_record(snapshot, run_id)?.run.state;
-    observe_run(snapshot, run_id, state)
-}
-
-fn observe_run(
-    snapshot: &Snapshot,
-    run_id: AgentRunId,
-    state: RunState,
-) -> Result<AgentRunMetrics> {
-    let mut steps = Vec::new();
-    let mut after_sequence = None;
-    loop {
-        let page = steps_since(snapshot, run_id, after_sequence, AGENT_RUN_PAGE_LIMIT)?;
-        let Some(last) = page.last() else { break };
-        after_sequence = Some(last.sequence);
-        steps.extend(page);
-    }
-    Ok(AgentRunMetrics::observe(state, &steps, run_usage(snapshot, run_id)?))
+pub(crate) fn run_metrics(snapshot: &Snapshot, run: &AgentRun) -> Result<AgentRunMetrics> {
+    let steps = run_steps(snapshot, &run.run_id.to_hex())?
+        .into_iter()
+        .map(run_step)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(AgentRunMetrics::observe(run.state, &steps, run_usage(snapshot, run.run_id)?))
 }
 
 fn scoped_run_metrics(
@@ -39,7 +26,7 @@ fn scoped_run_metrics(
             reason: AgentRunError::NotFound { run_id: run_id.to_hex() },
         });
     }
-    observe_run(snapshot, run_id, run.state)
+    run_metrics(snapshot, &run)
 }
 
 impl SqlStore {

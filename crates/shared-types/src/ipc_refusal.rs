@@ -507,6 +507,8 @@ impl From<&shared_errors::AgentToolingRejection> for IpcAgentToolingRefusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcDependencyInsightsRefusal {
+    InventoryIdentityMissing,
+    InventoryStatusInvalid,
     BundleOverBudget,
     BundleOriginRejected,
     BundleDigestMismatch,
@@ -553,6 +555,12 @@ pub enum IpcDependencyInsightsRefusal {
 impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsightsRefusal {
     fn from(reason: &shared_errors::DependencyInsightsRejection) -> Self {
         match reason {
+            shared_errors::DependencyInsightsRejection::InventoryIdentityMissing { .. } => {
+                Self::InventoryIdentityMissing
+            }
+            shared_errors::DependencyInsightsRejection::InventoryStatusInvalid { .. } => {
+                Self::InventoryStatusInvalid
+            }
             shared_errors::DependencyInsightsRejection::BundleOverBudget { .. } => {
                 Self::BundleOverBudget
             }

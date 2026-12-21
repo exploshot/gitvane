@@ -1,5 +1,9 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DependencyInsightsRejection {
+    #[error("dependency inventory has no matched status for {package}")]
+    InventoryIdentityMissing { package: String },
+    #[error("dependency inventory status is inconsistent for {package}")]
+    InventoryStatusInvalid { package: String },
     #[error("advisory bundle of {bytes} bytes exceeds the corpus budget of {limit} bytes")]
     BundleOverBudget { bytes: u64, limit: u64 },
     #[error("advisory bundle origin '{origin}' is not an allowed bulk export origin")]

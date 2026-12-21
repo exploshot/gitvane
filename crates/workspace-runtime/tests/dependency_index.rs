@@ -114,3 +114,49 @@ fn root_packages_past_the_shared_cap_scan_no_blob_again() {
     usages(&direct[0]);
     usages(&direct[1]);
 }
+
+#[test]
+fn reopened_inventory_cache_reuses_the_tree_without_reading_blobs() {
+    let (_root, path) = repository(SOURCE);
+    let directory = tempfile::tempdir().expect("cache directory");
+    let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
+    let cache = store::open_cache_engine(directory.path()).expect("cache");
+    let DependencyInventoryOutcome::Ready(mut expected) = read_inventory(
+        &path,
+        &revision,
+        &DEPENDENCY_ECOSYSTEMS,
+        Some(&cache),
+        &DependencyIndex::default(),
+    )
+    .expect("inventory") else {
+        panic!("inventory unavailable")
+    };
+    assert_eq!(expected.direct.len(), 2);
+    assert!(!expected.inventory.nodes.is_empty());
+    cache.close().expect("close cache");
+    let repo = git2::Repository::open(&path).expect("repository");
+    let parent = repo.head().expect("head").peel_to_commit().expect("commit");
+    let signature = git2::Signature::now("test", "test@example.com").expect("signature");
+    let next = repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "same dependency tree",
+            &parent.tree().expect("tree"),
+            &[&parent],
+        )
+        .expect("commit");
+    expected.inventory.revision_oid = next.to_string();
+    assert_eq!(delete_blobs(&path), TRACKED_FILES);
+    let cache = store::open_cache_engine(directory.path()).expect("reopen cache");
+    let cached = read_inventory(
+        &path,
+        &revision,
+        &DEPENDENCY_ECOSYSTEMS,
+        Some(&cache),
+        &DependencyIndex::default(),
+    )
+    .expect("cached inventory without blobs");
+    assert_eq!(cached, DependencyInventoryOutcome::Ready(expected));
+}

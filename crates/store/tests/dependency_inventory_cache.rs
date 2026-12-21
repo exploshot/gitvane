@@ -64,12 +64,24 @@ fn non_empty_inventory_with_tagged_enums_round_trips_across_a_second_put() {
     put_dependency_inventory(&engine, REPOSITORY, SECOND_COMMIT, &ecosystems, &second)
         .expect("second put scans the first");
 
+    engine.close().expect("close");
+    let engine =
+        Engine::open(&directory.path().join("engine.redb"), DEFAULT_COMMIT_LIMITS).expect("reopen");
     assert_eq!(
-        get_dependency_inventory(&engine, REPOSITORY, FIRST_COMMIT, &ecosystems).expect("get"),
-        Some(first)
+        get_dependency_inventory(&engine, REPOSITORY, FIRST_COMMIT, FIRST_COMMIT, &ecosystems)
+            .expect("get"),
+        Some(first.clone())
     );
     assert_eq!(
-        get_dependency_inventory(&engine, REPOSITORY, SECOND_COMMIT, &ecosystems).expect("get"),
+        get_dependency_inventory(&engine, REPOSITORY, SECOND_COMMIT, SECOND_COMMIT, &ecosystems)
+            .expect("get"),
         Some(second)
+    );
+    let mut reused = first;
+    reused.inventory.revision_oid = SECOND_COMMIT.to_owned();
+    assert_eq!(
+        get_dependency_inventory(&engine, REPOSITORY, FIRST_COMMIT, SECOND_COMMIT, &ecosystems)
+            .expect("same tree at another revision"),
+        Some(reused)
     );
 }

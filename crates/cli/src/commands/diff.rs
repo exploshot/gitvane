@@ -26,8 +26,6 @@ const AMBIGUOUS_REVISION_PATH: &str =
 const REVISION_NOT_FOUND_CODE: &str = "revision_not_found";
 const REVISION_NOT_COMMIT_CODE: &str = "revision_not_commit";
 const REVISION_INVALID_CODE: &str = "revision_invalid";
-const REVISION_VALIDATION_CODE: &str = "validation";
-const INVALID_REVISION_MESSAGE: &str = "revision is invalid";
 
 #[derive(Serialize)]
 struct HunkListing {
@@ -312,8 +310,7 @@ async fn classify_revision(target: &Target, revision: &str) -> Result<Option<Str
             if matches!(
                 failure.code(),
                 REVISION_NOT_FOUND_CODE | REVISION_NOT_COMMIT_CODE | REVISION_INVALID_CODE
-            ) || (failure.code() == REVISION_VALIDATION_CODE
-                && failure.message().contains(INVALID_REVISION_MESSAGE)) =>
+            ) =>
         {
             Ok(None)
         }

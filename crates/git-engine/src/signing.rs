@@ -162,7 +162,8 @@ fn valid_program(value: &str) -> bool {
 pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
     let global = global_level()?;
     let reset = matches!(key, KEY_KEY | PROGRAM_KEY | SSH_PROGRAM_KEY) && value.is_empty();
-    loop {
+    let mut removed = Vec::new();
+    (|| loop {
         let level = match global.get_entry(key) {
             Ok(entry) => entry.level(),
             Err(error) if error.code() == ErrorCode::NotFound && reset => return Ok(()),
@@ -182,5 +183,15 @@ pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
         if !reset {
             return Ok(());
         }
-    }
+        removed.push(level);
+    })()
+    .map_err(|error| {
+        if removed.is_empty() {
+            error
+        } else {
+            invalid(&format!(
+                "reset {key} removed definitions at {removed:?} before failing: {error}"
+            ))
+        }
+    })
 }

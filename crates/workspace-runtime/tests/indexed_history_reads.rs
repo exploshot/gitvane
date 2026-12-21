@@ -1515,3 +1515,25 @@ async fn revealing_a_canonical_commit_outside_the_snapshot_looks_up_position_onc
     assert!(counts[1] > 0);
     assert_eq!(counts[0], counts[1]);
 }
+
+#[tokio::test]
+async fn revealing_an_annotated_tag_object_id_finds_its_indexed_commit() {
+    let fixture = Fixture::build();
+    let read = |operation| fixture.read(operation);
+    let snapshot = open_index(&read, None).await.unwrap();
+    let completed = local_completed(&fixture, &snapshot).await;
+    assert_eq!(completed.indexed_count, COMMITS as u64);
+    git(&fixture.path, &["tag", "-a", "reveal-tag", "-m", "annotation"]);
+    let tag = revision_at(&fixture.path, "reveal-tag");
+    let commit = revision_at(&fixture.path, "HEAD");
+    assert_ne!(tag, commit);
+    let result = read(ReadOperation::RevealCommit { snapshot, revision: tag })
+        .await
+        .unwrap()
+        .into_reveal_commit()
+        .unwrap();
+    assert_eq!(result.sha, commit);
+    let nodes = result.range.expect("indexed window").nodes;
+    assert!(!nodes.is_empty());
+    assert!(nodes.iter().any(|node| node.sha == commit));
+}

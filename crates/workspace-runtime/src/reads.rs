@@ -1560,10 +1560,17 @@ fn dispatch_read(
             let history = authority.history_admission();
             let (sha, position) = if git_engine::is_canonical_oid(&revision) {
                 let position = index.position(&history, &snapshot, &revision, checkpoint)?;
-                if position.is_none() {
-                    git_engine::resolve_revision(path, &revision)?;
-                }
-                (revision.clone(), position)
+                let sha = if position.is_none() {
+                    git_engine::resolve_revision(path, &revision)?
+                } else {
+                    revision.clone()
+                };
+                let position = if sha != revision {
+                    index.position(&history, &snapshot, &sha, checkpoint)?
+                } else {
+                    position
+                };
+                (sha, position)
             } else {
                 let sha = git_engine::resolve_revision(path, &revision)?;
                 let position = index.position(&history, &snapshot, &sha, checkpoint)?;

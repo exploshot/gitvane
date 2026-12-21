@@ -731,3 +731,45 @@ async fn resumed_thread_mark_keeps_the_overlap_behind_the_stored_server_date() {
     let marks = source.thread_marks.lock().expect("thread marks lock").clone();
     assert_eq!(marks, [None, Some(SYNCED_AT - CURSOR_OVERLAP_SECONDS)]);
 }
+
+#[tokio::test]
+async fn push_keeps_older_comments_readable_after_incremental_thread_refresh() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    let source = FixtureSource::new(None);
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT).await.expect("first sync");
+    let older = comment("older");
+    store
+        .commit_snapshot_delta(
+            key.clone(),
+            snapshot_delta(FIRST_HEAD, vec![older.clone()], mark(), false),
+            None,
+        )
+        .await
+        .expect("older comment");
+    let before = store
+        .read_pull_request_snapshot_bodies::<ProviderReviewComment>(key.clone())
+        .await
+        .expect("comments before push");
+    assert_eq!(before.len(), 2);
+    assert!(before.iter().any(|comment| comment.id == older.id && comment.body == older.body));
+    sync_at_head(&store, &key, &source, MOVED_HEAD, SYNCED_AT + 1)
+        .await
+        .expect("push and incremental refresh");
+    let after = store
+        .read_pull_request_snapshot_bodies::<ProviderReviewComment>(key)
+        .await
+        .expect("comments after push");
+    assert_eq!(
+        serde_json::to_value(after).expect("after"),
+        serde_json::to_value(before).expect("before")
+    );
+    assert_eq!(
+        *source.thread_marks.lock().expect("thread marks"),
+        [None, Some(SYNCED_AT - CURSOR_OVERLAP_SECONDS)]
+    );
+}

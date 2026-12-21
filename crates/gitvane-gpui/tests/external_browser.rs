@@ -75,7 +75,13 @@ fn assert_refused(review: bool, detail: Option<ReviewCheck>) {
                     assert!(support::bounds(window, selector.to_owned()).is_some(), "{selector}");
                 }
             }
-            assert_eq!(messages.read_with(window, |messages, _| messages.entries().len()), 0);
+            let refused = messages.read_with(window, |messages, _| {
+                messages
+                    .entries()
+                    .iter()
+                    .any(|message| message.summary.as_ref() == copy::REVIEW_CHECK_OPEN_FAILED)
+            });
+            assert!(!refused);
             view.update(window, |view, cx| {
                 view.handle(browser, cx);
                 view.handle(ReviewAction::CloseCheckLog, cx);

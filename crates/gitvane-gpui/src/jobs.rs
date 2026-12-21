@@ -12,6 +12,9 @@ use crate::messages::{MessageCentre, deliver_from_task};
 use crate::runtime::{ReadStart, RuntimeFuture};
 use crate::theme;
 
+use workspace_runtime::jobs::is_live_duplicate;
+pub use workspace_runtime::jobs::is_superseded;
+
 pub const SUPERSEDED_RETRY_LIMIT: u32 = 4;
 
 const PERCENT_SCALE: u64 = 100;
@@ -468,8 +471,7 @@ pub async fn track_read<T>(
 ) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| jobs.enqueue(label, cx));
     let result = run_started(jobs, messages, id, work, cx).await;
-    let outcome = result.as_ref().map_or_else(failure_outcome, |_| JobOutcome::Finished);
-    settle(jobs, messages, id, outcome, cx);
+    settle_result(jobs, messages, id, &result, |_| JobOutcome::Finished, cx);
     result
 }
 
@@ -527,12 +529,27 @@ async fn settle_work<T>(
     cx: &mut AsyncApp,
 ) -> Result<T> {
     let result = work.await;
-    let outcome = match &result {
+    settle_result(jobs, messages, id, &result, classify, cx);
+    result
+}
+
+fn settle_result<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    id: u64,
+    result: &Result<T>,
+    classify: impl Fn(&T) -> JobOutcome,
+    cx: &mut AsyncApp,
+) {
+    if result.as_ref().is_err_and(is_superseded) {
+        discard(jobs, messages, id, cx);
+        return;
+    }
+    let outcome = match result {
         Ok(value) => classify(value),
         Err(error) => failure_outcome(error),
     };
     settle(jobs, messages, id, outcome, cx);
-    result
 }
 
 pub fn failure_outcome(error: &Error) -> JobOutcome {
@@ -553,29 +570,6 @@ pub fn is_endpoint_unsupported(error: &Error) -> bool {
 
 pub fn is_scheduler_shutdown(error: &Error) -> bool {
     matches!(error, Error::JobCancelled { cause: JobCancellationCause::SchedulerShutdown, .. })
-}
-
-pub fn is_superseded(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::JobCancelled {
-            cause: JobCancellationCause::SupersededByNewerRequest
-                | JobCancellationCause::SchedulerShutdown,
-            ..
-        } | Error::HistorySnapshotExpired
-            | Error::HistoryIndexCancelled
-    )
-}
-
-fn is_live_duplicate(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::JobCancelled {
-            cause: JobCancellationCause::SupersededByNewerRequest
-                | JobCancellationCause::SchedulerShutdown,
-            ..
-        }
-    )
 }
 
 pub async fn retry_superseded<T>(mut read: impl FnMut() -> RuntimeFuture<T>) -> Result<T> {

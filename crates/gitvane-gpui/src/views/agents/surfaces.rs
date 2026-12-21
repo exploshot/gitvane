@@ -72,8 +72,8 @@ impl AgentsView {
     }
 
     pub(super) fn map_surface(&mut self, cx: &mut Context<Self>) -> Div {
-        if self.runs.unavailable() {
-            agent_no_repository().flex_1()
+        if let Some(reason) = self.runs.unavailable_reason() {
+            agent_no_repository(reason).flex_1()
         } else if !self.runs.loaded() {
             div().flex_1()
         } else {

@@ -32,3 +32,65 @@ fn a_failed_routine_job_stays_listed_even_when_quick(cx: &mut TestAppContext) {
     assert!(finished.is_ok());
     assert_eq!(jobs.read_with(cx, |jobs, _| jobs.finished().len()), 1);
 }
+
+#[gpui::test]
+fn superseded_local_and_remote_jobs_disappear_without_messages_or_toasts(cx: &mut TestAppContext) {
+    use gitvane_core::remote_routing::settle_response;
+    use gitvane_gpui::jobs::{is_superseded, track};
+    use gitvane_gpui::messages::MessageCentre;
+    use shared_errors::{Error, JobCancellationCause};
+    use shared_types::remote_protocol::{
+        JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+        RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcResponse,
+        RpcTypedFailure,
+    };
+
+    let local = Error::JobCancelled {
+        query_key: LABEL.to_owned(),
+        sequence: 1,
+        reason: "superseded by a newer request".to_owned(),
+        cause: JobCancellationCause::SupersededByNewerRequest,
+    };
+    let remote = settle_response(RpcResponse::Failure(RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::new("session-00000001".to_owned()).expect("session"),
+        incarnation: RemoteIncarnationId::new("incarnation-00001".to_owned()).expect("incarnation"),
+        id: RequestId::new(1).expect("request"),
+        grant_id: RemoteGrantId::new("grant-0000000001".to_owned()).expect("grant"),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::new("refused error (job_superseded)".to_owned())
+                .expect("diagnostic"),
+            data: None,
+            typed: Some(Box::new(RpcTypedFailure::from_error(&local).expect("typed cancellation"))),
+            git_exit: None,
+        },
+    }))
+    .expect_err("remote cancellation");
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let messages = cx.new(|_| MessageCentre::new());
+    for error in [local, remote] {
+        let before = jobs.read_with(cx, |jobs, _| jobs.started_count());
+        let app = cx.to_async();
+        let mut tracking_app = app.clone();
+        let result = cx.foreground_executor().block_test(track(
+            &jobs,
+            &messages,
+            LABEL,
+            async {
+                assert_eq!(jobs.read_with(&app, |jobs, _| jobs.active_count()), 1);
+                Err::<(), _>(error)
+            },
+            &mut tracking_app,
+        ));
+        let error = result.expect_err("cancelled job");
+        assert!(is_superseded(&error));
+        messages.update(cx, |messages, cx| messages.push_error(LABEL, &error, cx));
+        assert_eq!(jobs.read_with(cx, |jobs, _| jobs.started_count()), before + 1);
+        assert_eq!(jobs.read_with(cx, |jobs, _| jobs.active_count()), 0);
+        assert_eq!(jobs.read_with(cx, |jobs, _| jobs.finished().len()), 0);
+        assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 0);
+        assert_eq!(messages.read_with(cx, |messages, _| messages.toast_summaries().len()), 0);
+    }
+}

@@ -9,6 +9,10 @@ use crate::repository::{git_err, open_repository};
 
 const LOCK_SUFFIX: &str = ".lock";
 const INDEX_LOCK_FILE_NAME: &str = "index.lock";
+const WORKTREE_METADATA_DIRECTORY: &str = "worktrees";
+const STATUS_REFRESH_FILE_NAME: &str = "gitvane-status-refresh";
+const LEASE_FILE_PREFIX: &str = "gitvane-lease";
+const LEASE_TEMP_PREFIX: &str = ".gitvane-lease-";
 const BULK_GIT_STORES: [&str; 5] = ["objects", "logs", "lfs", "modules", "rr-cache"];
 const INDEX_PATH_SEPARATOR: u8 = b'/';
 const OPERATION: &str = "repository_watch_paths";
@@ -113,14 +117,33 @@ impl RepositoryWatchRelevance {
             (Some(directory), _) => path
                 .strip_prefix(directory)
                 .map(|relative| {
-                    is_git_state_path(relative)
-                        || (self.unknown_metadata_relevant && !is_bulk_git_store(relative))
+                    !is_read_artifact(relative)
+                        && (is_git_state_path(relative)
+                            || (self.unknown_metadata_relevant && !is_bulk_git_store(relative)))
                 })
                 .map_err(|_| invalid("watch event escaped its git directory")),
             (None, Some(worktree)) => worktree.affects_repository(path),
             (None, None) => Ok(true),
         }
     }
+}
+
+fn is_read_artifact(relative: &Path) -> bool {
+    let metadata = if relative.starts_with(WORKTREE_METADATA_DIRECTORY) {
+        let mut components = relative.components();
+        if components.nth(1).is_none() {
+            return false;
+        }
+        components.as_path()
+    } else {
+        relative
+    };
+    metadata.to_str().is_some_and(|name| {
+        name == INDEX_LOCK_FILE_NAME
+            || name == STATUS_REFRESH_FILE_NAME
+            || name.starts_with(LEASE_FILE_PREFIX)
+            || name.starts_with(LEASE_TEMP_PREFIX)
+    })
 }
 
 fn is_bulk_git_store(relative: &Path) -> bool {

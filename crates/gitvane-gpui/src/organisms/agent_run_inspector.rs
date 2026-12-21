@@ -34,8 +34,8 @@ type Handler = ActionHandler<AgentRunAction>;
 pub type DetailPanel = (&'static str, &'static str, AnyElement);
 
 fn idle_state(model: &AgentRunsModel) -> Div {
-    if model.unavailable() {
-        return agent_no_repository();
+    if let Some(reason) = model.unavailable_reason() {
+        return agent_no_repository(reason);
     }
     if !model.loaded() {
         return div();

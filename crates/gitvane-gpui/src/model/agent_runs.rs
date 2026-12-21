@@ -14,6 +14,7 @@ use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RunFailure, RunKind,
     RunState, RunStepKind, RunStepState,
 };
+use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
 
 use super::agent_task_draft::{TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
@@ -490,7 +491,7 @@ pub struct AgentRunsModel {
     metrics: HashMap<AgentRunId, (u64, AgentRunMetrics)>,
     metrics_ticket: u64,
     loaded: bool,
-    unavailable: bool,
+    unavailable: Option<AgentRunsUnavailableReason>,
 }
 
 impl Default for AgentRunsModel {
@@ -515,7 +516,7 @@ impl Default for AgentRunsModel {
             metrics: HashMap::new(),
             metrics_ticket: 0,
             loaded: false,
-            unavailable: false,
+            unavailable: None,
         }
     }
 }
@@ -596,11 +597,15 @@ impl AgentRunsModel {
     }
 
     pub fn unavailable(&self) -> bool {
+        self.unavailable.is_some()
+    }
+
+    pub fn unavailable_reason(&self) -> Option<AgentRunsUnavailableReason> {
         self.unavailable
     }
 
-    pub fn set_unavailable(&mut self, unavailable: bool) {
-        self.unavailable = unavailable;
+    pub fn set_repository(&mut self, repository: Option<&std::path::Path>) {
+        self.unavailable = repository_unavailable_reason(repository);
     }
 
     pub fn reset(&mut self) {
@@ -770,7 +775,7 @@ impl AgentRunsModel {
         self.runs = page.into_parts().0;
         self.sort();
         self.loaded = true;
-        self.unavailable = false;
+        self.unavailable = None;
         let listed = self.selected.is_some_and(|run_id| self.run(run_id).is_some());
         let first = self
             .visible_groups()

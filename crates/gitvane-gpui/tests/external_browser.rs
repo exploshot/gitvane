@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::REVIEW_CHECK_LOG_MODAL_SELECTOR;
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::model::{CheckDuration, ReviewCheck, ReviewCheckState, ReviewPanes};
@@ -15,6 +16,9 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 const UNSAFE_URL: &str = "file:///tmp/provider-entity";
+const CHECK_NAME: &str = "External status";
+const CHECK_SUMMARY: &str = "Provider summary";
+const DETAIL_RENDERS: usize = 2;
 
 fn assert_refused(review: bool, detail: Option<ReviewCheck>) {
     let tokio = tokio::runtime::Runtime::new().expect("runtime");
@@ -37,28 +41,44 @@ fn assert_refused(review: bool, detail: Option<ReviewCheck>) {
     );
     let mut cx = TestAppContext::single();
     cx.executor().allow_parking();
+    cx.update(gpui_component::init);
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let panes = cx.new(|_| ReviewPanes::default());
     let summary = if review {
         let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
         let target = crate::review_verdict_before_status::target();
-        let view =
-            cx.new(|cx| ReviewView::new(runtime, target, messages.clone(), jobs, None, panes, cx));
-        view.update(&mut cx, |view, cx| {
-            if let Some(check) = detail {
-                let browser = ReviewAction::OpenCheckUrl(check.url.clone());
-                view.handle(ReviewAction::OpenCheck(Box::new(check)), cx);
-                assert!(!view.accepts(&ReviewAction::Refresh));
-                assert!(!view.accepts(&ReviewAction::OpenCheckLogFind));
-                assert_eq!(messages.read(cx).entries().len(), 0);
-                view.handle(browser, cx);
-                view.handle(ReviewAction::CloseCheckLog, cx);
-                assert!(view.accepts(&ReviewAction::Refresh));
-            } else {
-                view.handle(ReviewAction::OpenCheckUrl(Some(UNSAFE_URL.to_owned())), cx);
-            }
+        let window = cx.add_window(|_, cx| {
+            ReviewView::new(runtime, target, messages.clone(), jobs, None, panes, cx)
         });
+        window
+            .update(&mut cx, |view, window, cx| {
+                if let Some(check) = detail {
+                    let browser = ReviewAction::OpenCheckUrl(check.url.clone());
+                    view.update(cx, |view, cx| {
+                        view.handle(ReviewAction::OpenCheck(Box::new(check)), cx)
+                    });
+                    for _ in 0..DETAIL_RENDERS {
+                        window.draw(cx).clear(cx);
+                        assert!(window.debug_bounds(REVIEW_CHECK_LOG_MODAL_SELECTOR).is_some());
+                        assert!(window.debug_bounds(CHECK_NAME).is_some());
+                        assert!(window.debug_bounds(CHECK_SUMMARY).is_some());
+                        assert!(window.debug_bounds(copy::REVIEW_CHECK_NO_LOG).is_some());
+                    }
+                    view.update(cx, |view, cx| {
+                        assert_eq!(messages.read(cx).entries().len(), 0);
+                        view.handle(browser, cx);
+                        view.handle(ReviewAction::CloseCheckLog, cx);
+                    });
+                    window.draw(cx).clear(cx);
+                    assert!(window.debug_bounds(REVIEW_CHECK_LOG_MODAL_SELECTOR).is_none());
+                } else {
+                    view.update(cx, |view, cx| {
+                        view.handle(ReviewAction::OpenCheckUrl(Some(UNSAFE_URL.to_owned())), cx);
+                    });
+                }
+            })
+            .expect("review window");
         copy::REVIEW_CHECK_OPEN_FAILED
     } else {
         let runtime = Arc::new(PullRequestRuntime::new(tokio.handle().clone(), environment));
@@ -90,30 +110,36 @@ fn review_refuses_a_non_browsable_url_through_the_message_centre() {
     assert_refused(true, None);
 }
 
+fn check(state: ReviewCheckState, job_id: Option<String>) -> ReviewCheck {
+    ReviewCheck {
+        job_id,
+        name: CHECK_NAME.into(),
+        state,
+        workflow: None,
+        url: Some(UNSAFE_URL.to_owned()),
+        outdated: false,
+        duration: CheckDuration::Unavailable,
+        bar: None,
+        run_id: None,
+        run_number: None,
+        attempt: None,
+        failure_excerpt: Some(CHECK_SUMMARY.into()),
+    }
+}
+
 #[test]
-fn checks_without_jobs_open_details_before_the_guarded_browser_fallback() {
+fn checks_without_jobs_show_the_summary_and_no_log_notice() {
     for state in [
         ReviewCheckState::Failed,
         ReviewCheckState::Running,
         ReviewCheckState::Passed,
         ReviewCheckState::Skipped,
     ] {
-        assert_refused(
-            true,
-            Some(ReviewCheck {
-                job_id: None,
-                name: "External status".into(),
-                state,
-                workflow: None,
-                url: Some(UNSAFE_URL.to_owned()),
-                outdated: false,
-                duration: CheckDuration::Unavailable,
-                bar: None,
-                run_id: None,
-                run_number: None,
-                attempt: None,
-                failure_excerpt: Some("Provider summary".into()),
-            }),
-        );
+        assert_refused(true, Some(check(state, None)));
     }
+}
+
+#[test]
+fn skipped_checks_with_jobs_show_the_summary_and_no_log_notice() {
+    assert_refused(true, Some(check(ReviewCheckState::Skipped, Some("skipped-job".into()))));
 }

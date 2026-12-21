@@ -64,9 +64,9 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
             body: v_flex()
                 .flex_1()
                 .min_h_0()
-                .children(
-                    props.check.failure_excerpt.clone().map(|excerpt| div().p_3().child(excerpt)),
-                )
+                .children(props.check.failure_excerpt.clone().map(|excerpt| {
+                    div().debug_selector(|| excerpt.to_string()).p_3().child(excerpt)
+                }))
                 .child(match props.log {
                     Some(log) => body(props, log, on_action),
                     None => notice(copy::REVIEW_CHECK_NO_LOG),
@@ -116,7 +116,13 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let confirming = check.job_id.as_deref().is_some_and(|id| props.rerun.confirming == Some(id));
     let bar = modal_bar()
         .child(div().flex_none().child(status_dot(state_color(check.state))))
-        .child(section_title(check.name.clone()).flex_1().min_w_0().truncate())
+        .child(
+            section_title(check.name.clone())
+                .debug_selector(|| check.name.to_string())
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+        )
         .child(div().flex_none().child(check_badge(check.state)))
         .children(check.workflow.clone().map(crate::atoms::meta_text))
         .children((!facts.is_empty()).then(|| mono_text(facts, palette.text_muted).flex_none()))
@@ -263,7 +269,7 @@ fn body(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler) ->
 }
 
 fn notice(line: &'static str) -> Div {
-    modal_empty(line, REVIEW_CHECK_LOG_EMPTY_SELECTOR)
+    modal_empty(line, REVIEW_CHECK_LOG_EMPTY_SELECTOR).debug_selector(|| line.to_owned())
 }
 
 fn tone_color(tone: CheckLogTone) -> u32 {

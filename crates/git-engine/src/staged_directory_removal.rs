@@ -234,7 +234,9 @@ impl SnapshotEntry {
         let Some(current) = observe(root)? else {
             return Ok(());
         };
-        validate_snapshot_kind(self.kind, FileType::from_raw_mode(current.st_mode))?;
+        if FileType::from_raw_mode(current.st_mode) != FileType::RegularFile {
+            return Ok(());
+        }
         let metadata = SnapshotMetadata::try_from(&current)?;
         if metadata == recorded
             || (metadata.device, metadata.inode) != (recorded.device, recorded.inode)
@@ -2240,7 +2242,12 @@ fn snapshot_parent_if_present(root: &OwnedFd, relative: &Path) -> io::Result<Opt
                 Ok(directory) => directory,
                 Err(Errno::NOENT) => return Ok(None),
                 Err(Errno::NOTDIR | Errno::LOOP) => {
-                    return Err(io::ErrorKind::InvalidData.into());
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        shared_errors::Error::MergeCleanupEntryChanged {
+                            path: relative.to_path_buf(),
+                        },
+                    ));
                 }
                 Err(error) => return Err(error.into()),
             };

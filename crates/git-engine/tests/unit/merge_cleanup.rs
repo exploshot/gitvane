@@ -3518,7 +3518,18 @@ fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_changed_backup_with_missing_or_changed_retained_file_has_typed_cause() {
-    for state in ["missing-parent", "missing-file", "directory", "symlink"] {
+    for state in [
+        "missing-parent",
+        "missing-file",
+        "directory",
+        "symlink",
+        "parent-file",
+        "parent-symlink",
+        "backup-directory",
+        "backup-symlink",
+        "backup-parent-file",
+        "backup-parent-symlink",
+    ] {
         let fixture = linked_replay_fixture_with_interruption(true);
         let backup = fixture.backup_staging.join("recovery");
         std::fs::rename(&fixture.recovery, &fixture.checkout).expect("restore checkout");
@@ -3540,7 +3551,7 @@ fn merge_cleanup_changed_backup_with_missing_or_changed_retained_file_has_typed_
         std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("JSON"))
             .expect("journal");
         std::fs::write(&changed, b"changed backup data").expect("change recorded metadata");
-        if state != "missing-parent" {
+        if !matches!(state, "missing-parent" | "parent-file" | "parent-symlink") {
             std::fs::create_dir(fixture.checkout.join("nested")).expect("retained parent");
         }
         let retained = fixture.checkout.join("nested/file");
@@ -3548,6 +3559,35 @@ fn merge_cleanup_changed_backup_with_missing_or_changed_retained_file_has_typed_
             std::fs::create_dir(&retained).expect("retained directory");
         } else if state == "symlink" {
             std::os::unix::fs::symlink("../tracked", &retained).expect("retained symlink");
+        }
+        match state {
+            "parent-file" => {
+                std::fs::write(fixture.checkout.join("nested"), b"parent file")
+                    .expect("retained parent file");
+            }
+            "parent-symlink" => {
+                std::os::unix::fs::symlink(".", fixture.checkout.join("nested"))
+                    .expect("retained parent symlink");
+            }
+            "backup-directory" | "backup-symlink" => {
+                std::fs::remove_file(&changed).expect("remove backup file");
+                if state == "backup-directory" {
+                    std::fs::create_dir(&changed).expect("backup directory");
+                } else {
+                    std::os::unix::fs::symlink("../tracked", &changed).expect("backup symlink");
+                }
+            }
+            "backup-parent-file" | "backup-parent-symlink" => {
+                std::fs::remove_dir_all(backup.join("nested")).expect("remove backup parent");
+                if state == "backup-parent-file" {
+                    std::fs::write(backup.join("nested"), b"parent file")
+                        .expect("backup parent file");
+                } else {
+                    std::os::unix::fs::symlink(".", backup.join("nested"))
+                        .expect("backup parent symlink");
+                }
+            }
+            _ => {}
         }
         let error = git_engine::remove_worktree(
             fixture.repo.workdir().expect("workdir").to_str().expect("path"),
@@ -3567,7 +3607,45 @@ fn merge_cleanup_changed_backup_with_missing_or_changed_retained_file_has_typed_
             cause = error.source();
         }
         assert!(typed, "{state}: {error}");
-        assert_eq!(std::fs::read(changed).expect("retained backup"), b"changed backup data");
+        let result = git_engine::prune_worktrees(
+            fixture.repo.workdir().expect("workdir").to_str().expect("path"),
+        )
+        .expect("reported replay failure");
+        assert_eq!(result.cleanup_recovery.len(), 1);
+        let outcome = &result.cleanup_recovery[0];
+        assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+        assert_eq!(
+            &outcome.recovery_command[5..],
+            &["--abandon-cleanup", fixture.pointer.to_str().expect("pointer")]
+        );
+        match state {
+            "backup-directory" => assert!(changed.is_dir()),
+            "backup-symlink" => {
+                assert_eq!(
+                    std::fs::read_link(changed).expect("backup symlink"),
+                    std::path::Path::new("../tracked")
+                );
+            }
+            "backup-parent-file" => {
+                assert_eq!(
+                    std::fs::read(backup.join("nested")).expect("backup parent file"),
+                    b"parent file"
+                );
+            }
+            "backup-parent-symlink" => {
+                assert_eq!(
+                    std::fs::read_link(backup.join("nested")).expect("backup parent symlink"),
+                    std::path::Path::new(".")
+                );
+            }
+            _ => {
+                assert_eq!(std::fs::read(changed).expect("retained backup"), b"changed backup data")
+            }
+        }
+        assert_eq!(
+            std::fs::read(backup.join("tracked")).expect("retained backup data"),
+            b"tracked"
+        );
         assert!(fixture.record.is_file());
         assert!(fixture.pointer.is_file());
     }

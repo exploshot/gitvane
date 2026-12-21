@@ -124,7 +124,7 @@ fn scope<A: Clone + 'static>(spec: HeaderScope<A>, on_action: &ActionHandler<A>)
             width_px: theme::MENU_WIDTH_PX,
             panel: open.then(|| {
                 switcher_panel(SwitcherPanel {
-                    title: copy::PR_HEADER_SCOPE_TITLE,
+                    title: Some(copy::PR_HEADER_SCOPE_TITLE),
                     search: None,
                     rows: rows.into_iter().map(|row| scope_row(row, on_action)).collect(),
                     empty: copy::PR_FACET_EMPTY,

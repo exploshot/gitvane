@@ -354,3 +354,54 @@ fn progress_callback_cancels_before_scanning_more_commits() {
     assert!(matches!(result, Err(Error::Validation { .. })));
     assert_eq!(checkpoints.get(), 1);
 }
+
+#[test]
+fn oid_lookup_keeps_the_direct_hit_before_content_hits() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let direct = commit(&repo, directory.path(), None, "direct", "base\n");
+    let prefix = &direct.to_string()[..12];
+    let content = commit(&repo, directory.path(), Some(direct), "content", prefix);
+    for mode in [HistorySearchMode::Occurrences, HistorySearchMode::ChangedLines] {
+        let result = search_history(
+            directory.path().to_str().unwrap(),
+            &HistorySearchRequest { mode, pattern: prefix.into(), path: None },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(result.examined, 2);
+        assert_eq!(result.hits.len(), 2);
+        assert_eq!(result.hits[0].sha, direct.to_string());
+        assert_eq!(result.hits[1].sha, content.to_string());
+        assert!(!result.truncated);
+    }
+}
+
+#[test]
+fn oversized_delta_preserves_later_content_hits_and_truncation() {
+    const OVERSIZED_BYTES: usize = 8 * 1024 * 1024 + 1;
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let mut builder = repo.treebuilder(None).unwrap();
+    builder
+        .insert("a-large.txt", repo.blob(&vec![b'x'; OVERSIZED_BYTES]).unwrap(), BLOB_FILE_MODE)
+        .unwrap();
+    builder.insert("z-match.txt", repo.blob(b"needle\n").unwrap(), BLOB_FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    assert_eq!(tree.len(), 2);
+    let signature = Signature::now("Search", "search@example.test").unwrap();
+    let matching =
+        repo.commit(Some("HEAD"), &signature, &signature, "large and small", &tree, &[]).unwrap();
+    for mode in [HistorySearchMode::Occurrences, HistorySearchMode::ChangedLines] {
+        let result = search_history(
+            directory.path().to_str().unwrap(),
+            &HistorySearchRequest { mode, pattern: NEEDLE.into(), path: None },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(result.examined, 1);
+        assert_eq!(result.hits.len(), 1);
+        assert_eq!(result.hits[0].sha, matching.to_string());
+        assert!(result.truncated);
+    }
+}

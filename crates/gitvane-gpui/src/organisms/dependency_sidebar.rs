@@ -164,7 +164,7 @@ fn ref_row(
         opener(DependencyAction::SetRefMenu(Some(side)), cx);
     });
     let panel = filter.filter(|_| open).map(|filter| SwitcherPanel {
-        title: label,
+        title: None,
         search: Some(input_field(filter).into_any_element()),
         rows: refs
             .choices

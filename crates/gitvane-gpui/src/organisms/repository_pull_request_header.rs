@@ -167,7 +167,7 @@ fn filters_dropdown(
             let filter = facet.filterable().then_some(filter_input);
             let tabs = v_flex().gap_1().child(facet_tabs(model, on_action)).children(filter);
             switcher_panel(SwitcherPanel {
-                title: copy::PR_NAV_FILTERS,
+                title: Some(copy::PR_NAV_FILTERS),
                 search: Some(tabs.into_any_element()),
                 rows: facet_rows(model, index, on_action),
                 empty: copy::PR_FACET_EMPTY,
@@ -192,7 +192,7 @@ fn sort_dropdown(
         width_px: theme::MENU_WIDTH_PX,
         panel: open.filter(|(_, facet)| matches!(facet, PrFacet::Sort)).map(|(index, facet)| {
             switcher_panel(SwitcherPanel {
-                title: facet.title(),
+                title: Some(facet.title()),
                 search: None,
                 rows: facet_rows(model, index, on_action),
                 empty: copy::PR_FACET_EMPTY,

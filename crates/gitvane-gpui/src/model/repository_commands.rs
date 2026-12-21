@@ -686,6 +686,9 @@ impl CommandsModel {
         }
         let plan = build_plan(kind, options, no_verify, remotes, branch)?;
         self.running = Some(kind);
+        if kind == CommandKind::Pull {
+            self.clear_pull_outcome();
+        }
         Ok(plan)
     }
 }

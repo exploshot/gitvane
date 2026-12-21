@@ -44,7 +44,7 @@ pub struct SwitcherChoice {
 }
 
 pub struct SwitcherPanel {
-    pub title: &'static str,
+    pub title: Option<&'static str>,
     pub search: Option<AnyElement>,
     pub rows: Vec<AnyElement>,
     pub empty: &'static str,
@@ -210,15 +210,15 @@ pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
     };
     v_flex()
         .p(px(theme::MENU_PADDING_PX))
-        .child(
+        .children(title.map(|title| {
             div()
                 .debug_selector(|| SWITCHER_TITLE_SELECTOR.to_owned())
                 .px_3()
                 .py_1()
                 .border_b_1()
                 .border_color(rgb(theme::palette().border))
-                .child(section_title(title)),
-        )
+                .child(section_title(title))
+        }))
         .children(search.map(|field| div().px_2().py_1().child(field)))
         .child(
             gpui_base::v_flex()

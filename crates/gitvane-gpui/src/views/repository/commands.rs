@@ -303,9 +303,6 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
-                if plan.kind == CommandKind::Pull {
-                    self.commands.clear_pull_outcome();
-                }
                 let remote = plan.remote().filter(|_| plan.kind == CommandKind::Fetch);
                 self.report_command_failure(plan.kind.failure(&error), remote, &error, cx);
                 false

@@ -509,6 +509,9 @@ fn issue_pane_builds_rich_content_only_when_expanded_or_jira() {
         let (_, window) = cx.add_window_view(move |_, _| {
             Host(Box::new(move |_, _| shown.clone().into_any_element()))
         });
+        repository.update(window, |view, cx| {
+            view.show_subview(gitvane_gpui::model::RepositorySubview::Issues, cx)
+        });
         for jira in [false, true] {
             repository.update(window, |view, cx| {
                 let mut issue = view.issues.visible()[0].clone();

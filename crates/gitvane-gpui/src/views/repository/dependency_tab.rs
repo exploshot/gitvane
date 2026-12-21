@@ -60,8 +60,9 @@ impl RepositoryView {
                     outcome,
                     copy::DEPENDENCY_INVENTORY_FAILED,
                     |model, outcome| {
-                        rows = model.apply_inventory(generation, outcome);
-                        None
+                        let (matched, failures) = model.apply_inventory(generation, outcome);
+                        rows = matched;
+                        failures
                     },
                     move |model| model.fail_inventory(generation),
                     cx,

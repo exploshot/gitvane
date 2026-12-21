@@ -98,6 +98,7 @@ pub struct ExploreState {
     plan_gate: LoadGate,
     identity: Option<DependencyIdentity>,
     tree: Option<DependencyTreeView>,
+    pending_tree: Option<DependencyTreeView>,
     resolved: Vec<(DependencyStatus, u32)>,
     paths: Option<Vec<DependencyPath>>,
     locations: Option<DependencyLocations>,
@@ -162,6 +163,16 @@ impl ExploreState {
 
     pub fn reset(&mut self) {
         self.restart(None);
+    }
+
+    pub(super) fn defer_tree(&mut self, generation: u64, tree: DependencyTreeView) {
+        if self.gate.admits(generation) {
+            self.pending_tree = Some(tree);
+        }
+    }
+
+    pub(super) fn take_pending_tree(&mut self) -> Option<(u64, ExploreData)> {
+        self.pending_tree.take().map(|tree| (self.gate.current(), ExploreData::Tree(tree)))
     }
 
     pub fn apply(

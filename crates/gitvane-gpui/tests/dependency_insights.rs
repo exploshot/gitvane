@@ -373,7 +373,7 @@ fn matched_insight(
 }
 
 #[test]
-fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
+fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     let root = root_identity();
     let child = child_identity();
     let root_node = DependencyNode {
@@ -398,7 +398,7 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
     let mut model = DependencyInsightsModel::default();
     model.toggle_group_by_risk();
     let first = model.begin_inventory();
-    let matched = || MatchedInventory {
+    let matched = |child_status| MatchedInventory {
         outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
             inventory: DependencyInventory {
                 revision_oid: HEAD.to_owned(),
@@ -410,14 +410,10 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
             incomplete: None,
             notices: Vec::new(),
         }),
-        transitive: vec![matched_insight(
-            child.clone(),
-            "1.4.2",
-            DependencyInsightStatus::Vulnerable,
-        )],
+        transitive: vec![matched_insight(child.clone(), "1.4.2", child_status)],
         online: false,
     };
-    let _ = model.apply_inventory(first.generation, matched());
+    let _ = model.apply_inventory(first.generation, matched(DependencyInsightStatus::Clear));
 
     let second = model.begin_inventory();
     assert!(model.inventory_admits(second.generation));
@@ -444,7 +440,6 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
     assert!(view.summary.is_none());
     assert_eq!(view.advisories_status.as_deref(), Some(copy::DEPENDENCY_DATA_SYNCING));
 
-    let _ = model.apply_inventory(second.generation, matched());
     let explore_generation = model.explore_mut().begin(root.clone());
     let tree = DependencyTreeView {
         manifest: MANIFEST.to_owned(),
@@ -472,6 +467,8 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
         truncated: false,
     };
     let _ = model.apply_explore(explore_generation, ExploreData::Tree(tree.clone()));
+    assert!(model.explore().view(true).tree.is_empty());
+    let _ = model.apply_inventory(second.generation, matched(DependencyInsightStatus::Vulnerable));
     let rows = model.explore().view(true).tree;
     let child_row = rows.iter().find(|row| row.name == "arbitrary").expect("child row");
     assert_eq!(
@@ -497,7 +494,7 @@ fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
         model.inventory_view(|total| 0..total).body,
         DependencyInventoryBody::Loading
     ));
-    let _ = model.apply_inventory(picked.generation, matched());
+    let _ = model.apply_inventory(picked.generation, matched(DependencyInsightStatus::Vulnerable));
     let _ = model.toggle_compare();
     model.set_ref_menu(Some((RefSide::Base, vec!["base-ref".to_owned()])));
     assert_eq!(model.pick_ref(0), Some(RefSide::Base));

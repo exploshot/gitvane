@@ -2143,9 +2143,9 @@ impl DependencyInsightsModel {
         &mut self,
         generation: u64,
         matched: MatchedInventory,
-    ) -> Option<Vec<DependencyInsight>> {
+    ) -> (Option<Vec<DependencyInsight>>, Option<Vec<String>>) {
         if !self.inventory.loads.admits(generation) {
-            return None;
+            return (None, None);
         }
         let MatchedInventory { outcome, transitive, online } = matched;
         let (load, direct) = match outcome {
@@ -2205,7 +2205,12 @@ impl DependencyInsightsModel {
         self.inventory.matching = false;
         self.inventory.load = load;
         self.reorder_compare();
-        direct
+        let failures = self
+            .inventory
+            .explore
+            .take_pending_tree()
+            .and_then(|(generation, data)| self.apply_explore(generation, data));
+        (direct, failures)
     }
 
     pub fn inventory_admits(&self, generation: u64) -> bool {
@@ -2327,7 +2332,10 @@ impl DependencyInsightsModel {
     }
 
     pub fn apply_explore(&mut self, generation: u64, data: ExploreData) -> Option<Vec<String>> {
-        if self.inventory.matching {
+        if self.inventory.matching
+            && let ExploreData::Tree(tree) = data
+        {
+            self.inventory.explore.defer_tree(generation, tree);
             return None;
         }
         let resolved = match &data {

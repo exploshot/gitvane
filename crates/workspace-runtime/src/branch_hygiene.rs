@@ -423,6 +423,10 @@ pub fn prepare_cleanup(
         Some(leased_paths),
         &protected_branches,
     );
+    let decisions = decisions
+        .into_iter()
+        .map(|decision| preflight_decision(repo_path, include_ignored, decision))
+        .collect::<Vec<_>>();
     let mut worktree_logical_bytes = HashMap::new();
     let mut measurement_errors = HashMap::new();
     for decision in &decisions {
@@ -440,6 +444,36 @@ pub fn prepare_cleanup(
         }
     }
     Ok(BranchCleanupPreparation { report, decisions, worktree_logical_bytes, measurement_errors })
+}
+
+fn preflight_decision(
+    repo_path: &str,
+    include_ignored: bool,
+    decision: BranchCleanupDecision,
+) -> BranchCleanupDecision {
+    let BranchCleanupDecision::Remove { branch_name, tip_oid, verdict, worktree_path } = decision
+    else {
+        return decision;
+    };
+    match git_engine::preflight_branch_cleanup(repo_path, &branch_name, include_ignored) {
+        Ok(resolved) => BranchCleanupDecision::Remove {
+            branch_name,
+            tip_oid,
+            verdict,
+            worktree_path: worktree_path.or(resolved),
+        },
+        Err(Error::WorktreeRemoveIgnored { worktree_path, .. }) => {
+            let reason = match git_engine::ignored_worktree_top_level_paths(&worktree_path) {
+                Ok(paths) => BranchCleanupSkipReason::Ignored(paths),
+                Err(_) => BranchCleanupSkipReason::StatusUnavailable,
+            };
+            BranchCleanupDecision::Skip { branch_name, reason }
+        }
+        Err(error) => BranchCleanupDecision::Skip {
+            branch_name,
+            reason: BranchCleanupSkipReason::Refused(error.to_string()),
+        },
+    }
 }
 
 pub async fn execute_prepared_cleanup<F, Fut, E>(

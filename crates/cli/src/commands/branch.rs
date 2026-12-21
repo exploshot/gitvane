@@ -726,7 +726,14 @@ async fn cleanup_branches(
             }
             None => None,
         };
-        let (worktree_registered, worktree_exists) = match (&worktrees, &failed.worktree_path) {
+        let failed_worktree_path = failed.worktree_path.clone().or_else(|| match &worktrees {
+            Some(Ok(ReadResult::Worktrees(worktrees))) => worktrees
+                .iter()
+                .find(|worktree| worktree.branch_name.as_deref() == Some(&failed.branch_name))
+                .map(|worktree| worktree.path.clone()),
+            _ => None,
+        });
+        let (worktree_registered, worktree_exists) = match (&worktrees, &failed_worktree_path) {
             (Some(Ok(ReadResult::Worktrees(worktrees))), Some(path)) => {
                 match worktrees.iter().find(|worktree| worktree.path == *path) {
                     Some(worktree) => {
@@ -753,7 +760,7 @@ async fn cleanup_branches(
         };
         failures.push(CleanupFailure {
             branch_name: failed.branch_name,
-            worktree_path: failed.worktree_path,
+            worktree_path: failed_worktree_path,
             branch_present,
             worktree_registered,
             worktree_exists,

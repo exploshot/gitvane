@@ -38,6 +38,10 @@ const UNPUSHED_BRANCH: &str = "unpushed-work";
 const SUBMODULE_PATH: &str = "vendor-sub";
 const GIT_IDENTITY: [&str; 4] = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 const ALLOW_FILE_PROTOCOL: [&str; 2] = ["-c", "protocol.file.allow=always"];
+const EXCLUDE_FILE: &str = "info/exclude";
+const IGNORED_PATTERN: &[u8] = b"*.secret\n";
+const IGNORED_FILE: &str = "token.secret";
+const IGNORED_BYTES: &[u8] = b"ignored";
 const FOREIGN_FILE: &str = "foreign-file";
 const FOREIGN_BYTES: &[u8] = b"user data";
 const RECOVERY_COMMAND_LABEL: &str = "Recovery command";
@@ -731,4 +735,39 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_bra
     assert!(worktree.exists());
     assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_ok());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population);
+}
+
+#[test]
+fn unrelated_vanished_cleanup_record_does_not_block_landed_branch_removal() {
+    let fixture = common::repository();
+    let stale = vanished_quarantine(&fixture);
+    create_contained_branch(&fixture, LANDED_BRANCH);
+    let worktree = add_worktree(&fixture, LANDED_BRANCH);
+    assert!(stale.journal.is_file());
+    let reply = hygiene_cleanup(&fixture);
+    assert_eq!(reply["status"], "success");
+    let failures = reply["result"]["failures"].as_array().map_or(0, Vec::len);
+    assert_eq!(failures, 0, "{reply}");
+    assert!(!worktree.exists());
+    assert!(fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_err());
+}
+
+#[test]
+fn branch_hygiene_dry_run_and_real_run_agree_for_a_worktree_with_ignored_files() {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, LANDED_BRANCH);
+    let worktree = add_worktree(&fixture, LANDED_BRANCH);
+    std::fs::write(fixture.repo.path().join(EXCLUDE_FILE), IGNORED_PATTERN).unwrap();
+    std::fs::write(worktree.join(IGNORED_FILE), IGNORED_BYTES).unwrap();
+    assert!(worktree.join(IGNORED_FILE).is_file());
+    let dry = json(&fixture, &fixture.path, &["branch", "hygiene", "--fresh-grace", "0s"]);
+    let dry_skipped = dry["result"]["skipped"].as_array().unwrap();
+    assert!(dry_skipped.iter().any(|skip| skip["branchName"] == LANDED_BRANCH), "{dry}");
+    let real = hygiene_cleanup(&fixture);
+    let real_skipped = real["result"]["skipped"].as_array().unwrap();
+    assert!(real_skipped.iter().any(|skip| skip["branchName"] == LANDED_BRANCH), "{real}");
+    let failures = real["result"]["failures"].as_array().map_or(0, Vec::len);
+    assert_eq!(failures, 0, "{real}");
+    assert!(worktree.join(IGNORED_FILE).is_file());
+    assert!(fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_ok());
 }

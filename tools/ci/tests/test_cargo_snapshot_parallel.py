@@ -2,6 +2,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 import importlib.util
+import os
 import subprocess
 import threading
 import unittest
@@ -33,7 +34,15 @@ class CargoSnapshotParallelTests(unittest.TestCase):
             barrier.wait()
             return name
 
-        self.assertEqual(RUNNER.run_names(names, invoke), names)
+        with patch.dict(os.environ, CARGO_BUILD_JOBS=str(RUNNER.ACCEPTANCE_WORKERS)):
+            self.assertEqual(RUNNER.run_names(names, invoke), names)
+
+    def test_one_job_lease_queues_acceptance_compiles(self):
+        with patch.dict(os.environ, CARGO_BUILD_JOBS='1'), \
+                patch.object(RUNNER, 'ThreadPoolExecutor') as executor:
+            executor.return_value.__enter__.return_value.map.return_value = ['case']
+            self.assertEqual(RUNNER.run_names(['case'], str), ['case'])
+        executor.assert_called_once_with(max_workers=1)
 
     def test_a_failed_case_fails_the_combined_result(self):
         names = ['first', 'second']

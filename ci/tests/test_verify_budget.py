@@ -20,8 +20,8 @@ class VerifyBudgetTests(unittest.TestCase):
 
     def test_shard_runner_requires_a_budget_from_every_caller(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
-        self.assertIn('cargoJobs: number, timeoutMs: number): Promise<string> {\n    const inventory', source)
+        self.assertIn('cargoJobs: number, timeoutMs: number, runCargo:', source)
         callers = re.findall(r'this\.runPreparedTestShards\(([^\n]*)\)', source)
         self.assertGreaterEqual(len(callers), MIN_SHARD_CALLERS)
         for arguments in callers:
-            self.assertRegex(arguments, r'(timeoutMs|VERIFY_TIMEOUT_MS)\)?\s*(\}|$)')
+            self.assertRegex(arguments, r'(timeoutMs|VERIFY_TIMEOUT_MS)(?:, runCargo, sizing\.cargoConcurrency)?\)?\s*(\}|$)')

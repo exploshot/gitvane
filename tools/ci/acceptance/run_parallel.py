@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from pathlib import Path
+import os
 import subprocess
 import sys
 import unittest
@@ -31,7 +32,8 @@ def test_names():
 def run_names(names, invoke):
     if not names or len(set(names)) != len(names):
         raise ValueError('Cargo snapshot acceptance requires distinct tests')
-    with ThreadPoolExecutor(max_workers=ACCEPTANCE_WORKERS) as executor:
+    workers = min(ACCEPTANCE_WORKERS, int(os.environ.get('CARGO_BUILD_JOBS', str(ACCEPTANCE_WORKERS))))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
         return list(executor.map(invoke, names))
 
 

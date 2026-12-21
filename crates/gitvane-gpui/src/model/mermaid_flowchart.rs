@@ -382,7 +382,7 @@ impl Flowchart {
         let mut items = Items::default();
         for (index, size) in sizes.iter().enumerate() {
             let (main, cross) = axes(*size);
-            items.push(rank[index] * RANK_STEP, main, cross);
+            items.push(rank[index] * theme::DIAGRAM_RANK_STEP, main, cross);
         }
         let mut chains = Vec::new();
         let mut loops = Vec::new();
@@ -483,6 +483,18 @@ impl Flowchart {
             })
             .collect();
         let mut edges = Vec::new();
+        let mut route = |edge: &Edge, points: &[Axes], label: Option<(usize, Axes)>| {
+            for (step, pair) in points.windows(2).enumerate() {
+                let tail = screen(pair[0].0, pair[0].1);
+                edges.push(PlacedEdge {
+                    tail,
+                    tip: screen(pair[1].0, pair[1].1),
+                    label: edge.label.clone().filter(|_| label.is_some_and(|(at, _)| at == step)),
+                    label_center: label.map_or(tail, |(_, at)| screen(at.0, at.1)),
+                    arrow: edge.arrow && step + 2 == points.len(),
+                });
+            }
+        };
         for chain in &chains {
             let edge = &self.edges[chain.edge];
             let mut points: Vec<Axes> = Vec::new();
@@ -503,20 +515,7 @@ impl Flowchart {
             if chain.flipped {
                 points.reverse();
             }
-            let segments = points.len() - 1;
-            for (step, pair) in points.windows(2).enumerate() {
-                let tail = screen(pair[0].0, pair[0].1);
-                let carries = step == 0 && chain.label.is_some();
-                edges.push(PlacedEdge {
-                    tail,
-                    tip: screen(pair[1].0, pair[1].1),
-                    label: edge.label.clone().filter(|_| carries),
-                    label_center: chain
-                        .label
-                        .map_or(tail, |item| screen(middle(item), center[item])),
-                    arrow: edge.arrow && step + 1 == segments,
-                });
-            }
+            route(edge, &points, chain.label.map(|item| (0, (middle(item), center[item]))));
         }
         for self_loop in &loops {
             let edge = &self.edges[self_loop.edge];
@@ -530,24 +529,13 @@ impl Flowchart {
                 (main + quarter, rail),
                 (main + quarter, base),
             ];
-            let label_center = screen(main, rail + self_loop.label_cross / 2.0);
-            for (step, pair) in corners.windows(2).enumerate() {
-                edges.push(PlacedEdge {
-                    tail: screen(pair[0].0, pair[0].1),
-                    tip: screen(pair[1].0, pair[1].1),
-                    label: edge.label.clone().filter(|_| step == 1),
-                    label_center,
-                    arrow: edge.arrow && step == 2,
-                });
-            }
+            route(edge, &corners, Some((1, (main, rail + self_loop.label_cross / 2.0))));
         }
         let (width, height) =
             if horizontal { (total_main, total_cross) } else { (total_cross, total_main) };
         FlowchartLayout { size: (width + margin * 2.0, height + margin * 2.0), nodes, edges }
     }
 }
-
-const RANK_STEP: usize = 2;
 
 type Axes = (f32, f32);
 

@@ -38,11 +38,11 @@ use crate::model::{
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, ThreadAction, ThreadFace, ThreadIntent, changed_file_row,
-    draft_editor, empty_state, icon_empty_state, ownership_section, plain_comment_body,
-    section_caption, thread_header,
+    dismissable_overlay, draft_editor, empty_state, icon_empty_state, ownership_section,
+    plain_comment_body, section_caption, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::organisms::{ci_insights_content, danger_tint_panel, dismissable_overlay};
+use crate::organisms::{ci_insights_content, danger_tint_panel};
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;

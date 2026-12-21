@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, FocusHandle, deferred, div};
 
-use super::{FocusTrap, modal_frame};
+use super::modal_frame;
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, dialog_actions, dialog_panel, edit_action,
     muted_text, press, secondary_button, section_title, text_input,
@@ -16,7 +16,7 @@ use crate::element_ids::{
     pr_defer_preset_id,
 };
 use crate::model::{DEFER_PRESET_MINUTES, DeferAction, DeferPrompt};
-use crate::molecules::labeled_input;
+use crate::molecules::{FocusTrap, labeled_input};
 use crate::theme;
 
 pub fn defer_pull_request_modal(

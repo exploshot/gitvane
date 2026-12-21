@@ -37,11 +37,14 @@ use crate::model::{
     TabRect, TabStatus, TaskBase, WizardStep, default_clone_folder, not_linked_line,
     palette_entries, repository_display, shell_entries, unavailable_line, unavailable_reason,
 };
-use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
+use crate::molecules::{
+    FocusTrap, WindowControlHandler, dismissable_overlay, perform_window_control,
+    window_resize_edges,
+};
 use crate::organisms::{
-    FocusTrap, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction,
-    TabPressHandler, TabScroll, TabStrip, command_palette, dismissable_overlay, icon_rail,
-    palette_child_index, repository_recovery, shortcuts_modal, source_dialog, tab_strip,
+    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
+    TabScroll, TabStrip, command_palette, icon_rail, palette_child_index, repository_recovery,
+    shortcuts_modal, source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;

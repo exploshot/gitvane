@@ -90,6 +90,8 @@ mod mermaid_layout;
 mod mermaid_segments;
 #[path = "../mermaid_state.rs"]
 mod mermaid_state;
+#[path = "../mermaid_viewer.rs"]
+mod mermaid_viewer;
 #[path = "../messages_tracing.rs"]
 mod messages_tracing;
 #[path = "../multiplan_scene.rs"]

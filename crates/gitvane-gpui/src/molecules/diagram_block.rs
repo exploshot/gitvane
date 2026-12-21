@@ -7,7 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    EdgeTone, IconButtonKind, IconName, ScrollRegion, Stroke, edge_layer, icon_button, press,
+    ClickHandler, EdgeTone, IconButtonKind, IconName, ScrollRegion, Stroke, edge_layer,
+    icon_button, press,
 };
 use crate::copy;
 use crate::model::{
@@ -138,25 +139,44 @@ struct DiagramView {
     canvas: Canvas,
 }
 
-fn close_viewer(state: &gpui::Entity<Option<FocusHandle>>, window: &mut Window, cx: &mut App) {
+type ViewerFocus = Option<(FocusHandle, Option<FocusHandle>)>;
+
+fn close_viewer(state: &gpui::Entity<ViewerFocus>, window: &mut Window, cx: &mut App) {
     state.update(cx, |focus, cx| {
-        *focus = None;
+        match focus.take().and_then(|(_, previous)| previous) {
+            Some(previous) => window.focus(&previous, cx),
+            None => window.blur(cx),
+        }
         cx.notify();
     });
     window.refresh();
+}
+
+fn corner_button(
+    id: SharedString,
+    icon: IconName,
+    label: &'static str,
+    on_click: Option<ClickHandler>,
+) -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
+        .right(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
+        .child(icon_button(id, icon, label, IconButtonKind::Compact, on_click))
 }
 
 impl RenderOnce for DiagramView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = theme::palette();
         let state =
-            window.use_keyed_state((self.id.clone(), "viewer"), cx, |_, _| None::<FocusHandle>);
+            window.use_keyed_state((self.id.clone(), "viewer"), cx, |_, _| ViewerFocus::None);
         let open = state.clone();
         let show = Rc::new(move |window: &mut Window, cx: &mut App| {
             open.update(cx, |focus, cx| {
                 let handle = cx.focus_handle();
+                let previous = window.focused(cx);
                 window.focus(&handle, cx);
-                *focus = Some(handle);
+                *focus = Some((handle, previous));
                 cx.notify();
             });
         });
@@ -173,20 +193,16 @@ impl RenderOnce for DiagramView {
                     .child(self.canvas.content())
                     .into_any_element(),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-                    .right(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-                    .child(icon_button(
-                        expand,
-                        IconName::Maximize2,
-                        copy::DIAGRAM_EXPAND,
-                        IconButtonKind::Compact,
-                        press(move |_, window, cx| show(window, cx)),
-                    )),
-            );
-        let Some(focus) = state.read(cx).clone() else { return inline.into_any_element() };
+            .child(corner_button(
+                expand,
+                IconName::Maximize2,
+                copy::DIAGRAM_EXPAND,
+                press(move |_, window, cx| {
+                    cx.stop_propagation();
+                    show(window, cx);
+                }),
+            ));
+        let Some((focus, _)) = state.read(cx).clone() else { return inline.into_any_element() };
         let viewport = window.viewport_size();
         let inset = px(theme::DIAGRAM_VIEWER_INSET_PX);
         let dismiss = state.clone();
@@ -204,19 +220,12 @@ impl RenderOnce for DiagramView {
             .child(div().flex_1().min_h_0().child(
                 v_flex().scroll_xy((self.id.clone(), "viewer-scroll")).child(self.canvas.content()),
             ))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-                    .right(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
-                    .child(icon_button(
-                        close_id,
-                        IconName::X,
-                        copy::DIAGRAM_CLOSE,
-                        IconButtonKind::Compact,
-                        press(move |_, window, cx| close_viewer(&close, window, cx)),
-                    )),
-            );
+            .child(corner_button(
+                close_id,
+                IconName::X,
+                copy::DIAGRAM_CLOSE,
+                press(move |_, window, cx| close_viewer(&close, window, cx)),
+            ));
         let overlay =
             dismissable_overlay(panel, move |_, window, cx| close_viewer(&dismiss, window, cx))
                 .relative()

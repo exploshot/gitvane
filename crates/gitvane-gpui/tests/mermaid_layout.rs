@@ -1,5 +1,6 @@
 use gitvane_gpui::model::{
-    DiagramLayout, PlacedNode, SequenceDiagram, Vertex, label_size, parse_state_diagram,
+    DiagramLayout, Flowchart, MermaidError, PlacedNode, SequenceDiagram, Vertex, label_size,
+    parse_state_diagram,
 };
 use gitvane_gpui::theme;
 
@@ -36,6 +37,60 @@ const NODE_SHRINK_PX: f32 = 2.0;
 const MIN_POPULATION: usize = 2;
 
 type Rect = (f32, f32, f32, f32);
+
+#[test]
+fn flowchart_directions_preserve_bounds_and_edge_routing() {
+    for direction in ["LR", "BT", "RL", "TD"] {
+        let layout = Flowchart::parse(&format!(
+            "graph {direction}\n A -->|out| B\n B -->|back| A\n B -->|loop| B"
+        ))
+        .expect("supported direction")
+        .layout();
+        assert_nodes_are_sound(&layout.nodes, layout.size);
+        assert_eq!(layout.nodes.len(), 2);
+        let (a, b) = (layout.nodes[0].center, layout.nodes[1].center);
+        match direction {
+            "LR" => assert!(a.0 < b.0),
+            "RL" => assert!(a.0 > b.0),
+            "BT" => assert!(a.1 > b.1),
+            _ => assert!(a.1 < b.1),
+        }
+        assert_eq!(layout.edges.iter().filter(|edge| edge.arrow).count(), 3);
+        for edge in &layout.edges {
+            assert!(layout.nodes.iter().all(|node| !crosses(node_rect(node), edge.tail, edge.tip)));
+            if let Some(label) = &edge.label {
+                let (w, h) = label_size(label);
+                assert!(inside(
+                    label_rect(
+                        (edge.label_center.0 - w / 2.0, edge.label_center.1 - h / 2.0),
+                        label
+                    ),
+                    layout.size
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn flowchart_node_and_edge_caps_bound_large_graphs() {
+    let mut source = String::from("graph LR\n");
+    for node in 0..theme::DIAGRAM_MAX_NODES {
+        source.push_str(&format!(" N{node}\n"));
+    }
+    let layout = Flowchart::parse(&source).expect("node cap is inclusive").layout();
+    assert_eq!(layout.nodes.len(), theme::DIAGRAM_MAX_NODES);
+    assert_nodes_are_sound(&layout.nodes, layout.size);
+    source.push_str(" Overflow\n");
+    assert_eq!(Flowchart::parse(&source).err(), Some(MermaidError::TooLarge));
+    let mut source = String::from("graph BT\n");
+    source.push_str(&" A -->|label| B\n".repeat(theme::DIAGRAM_MAX_EDGES));
+    let layout = Flowchart::parse(&source).expect("edge cap is inclusive").layout();
+    assert_eq!(layout.edges.iter().filter(|edge| edge.arrow).count(), theme::DIAGRAM_MAX_EDGES);
+    assert_nodes_are_sound(&layout.nodes, layout.size);
+    source.push_str(&" B --> C\n".repeat(theme::DIAGRAM_MAX_SOURCE_BYTES));
+    assert_eq!(Flowchart::parse(&source).err(), Some(MermaidError::TooLarge));
+}
 
 fn node_rect(node: &PlacedNode) -> Rect {
     let (width, height) = node.size;

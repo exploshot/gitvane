@@ -16,14 +16,14 @@ pub fn modal_frame(content: Div) -> Div {
 }
 
 pub fn scrim_modal(content: Div) -> AnyElement {
-    deferred(modal_frame(content).bg(theme::MODAL_SCRIM.rgba())).with_priority(1).into_any_element()
+    deferred(modal_frame(content).bg(theme::MODAL_SCRIM.rgba()))
+        .with_priority(theme::MODAL_SHELL_PRIORITY)
+        .into_any_element()
 }
 
 pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
     backdrop().child(div().w(px(width_px)).child(content))
 }
-
-const SHELL_PRIORITY: usize = 1;
 
 pub struct ModalShell<'a> {
     pub selector: &'static str,
@@ -65,7 +65,7 @@ pub fn modal_shell(
             .trap_focus(shell.focus)
             .on_escape(on_escape),
     )
-    .with_priority(SHELL_PRIORITY)
+    .with_priority(theme::MODAL_SHELL_PRIORITY)
     .into_any_element()
 }
 

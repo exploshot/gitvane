@@ -6,9 +6,9 @@ use crate::copy;
 use crate::element_ids::{
     REVIEW_SUBMIT_BODY_ID, REVIEW_SUBMIT_CANCEL_ID, REVIEW_SUBMIT_CONFIRM_ID,
 };
-use crate::molecules::{DraftEditor, draft_editor};
+use crate::molecules::{DraftEditor, FocusTrap, draft_editor};
+use crate::organisms::modal_frame;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::organisms::{FocusTrap, modal_frame};
 use crate::theme;
 
 const DIALOG_PRIORITY: usize = 1;

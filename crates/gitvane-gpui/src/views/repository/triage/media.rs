@@ -3,7 +3,7 @@ use crate::atoms::{muted_text, secondary_button};
 use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::MessageCentre;
-use crate::organisms::FocusTrap;
+use crate::molecules::FocusTrap;
 use crate::runtime::{RepositoryRuntime, jira_media::previewable};
 use crate::{copy, theme};
 use gpui::{

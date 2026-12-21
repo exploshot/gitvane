@@ -497,64 +497,68 @@ fn issue_pane_builds_rich_content_only_when_expanded_or_jira() {
     use gitvane_gpui::model::IssuesAction;
     use shared_types::{TrackerConnection, TrackerSource};
 
-    crate::issue_open::with_repository_app(|repository, _, cx| {
-        cx.update(|cx| {
-            let registry = gitvane_gpui::shortcuts::ShortcutRegistry::defaults(
-                gitvane_gpui::shortcuts::Platform::current(),
-            );
-            registry.bind(cx).expect("bind defaults");
-            cx.set_global(registry);
-        });
-        let shown = repository.clone();
-        let (_, window) = cx.add_window_view(move |_, _| {
-            Host(Box::new(move |_, _| shown.clone().into_any_element()))
-        });
-        repository.update(window, |view, cx| {
-            view.show_subview(gitvane_gpui::model::RepositorySubview::Issues, cx)
-        });
-        for jira in [false, true] {
-            repository.update(window, |view, cx| {
-                let mut issue = view.issues.visible()[0].clone();
-                issue.description_excerpt = Some("A **description**".into());
-                let generation = view.issues.begin_refresh();
-                assert!(view.issues.apply(
-                    generation,
-                    IssueListing {
-                        issues: vec![issue],
-                        connections: vec![TrackerConnection {
-                            connection_id: "yt".into(),
-                            base_url: "https://tracker.example.com/".into(),
-                            label: "Tracker".into(),
-                            source: if jira {
-                                TrackerSource::Jira
-                            } else {
-                                TrackerSource::YouTrack
-                            }
-                        }],
-                        linked: true,
-                        failures: vec![],
-                        stale: false,
-                        cursor: IssueCursor::new(),
-                    },
-                    false
-                ));
-                view.issues_action(IssuesAction::SelectIssue(0), cx);
-            });
-            support::redraw(window);
-            assert!(support::bounds(window, ISSUE_DETAIL_SELECTOR.into()).is_some());
-            assert_eq!(support::bounds(window, ISSUE_RICH_CONTENT_SELECTOR.into()).is_some(), jira);
-            assert_eq!(
-                support::bounds(window, ISSUE_CARD_SECTIONS_SELECTOR.into()).is_some(),
-                !jira
-            );
-            repository
-                .update(window, |view, cx| view.issues_action(IssuesAction::OpenIssue(0), cx));
-            support::redraw(window);
-            assert!(support::bounds(window, ISSUE_RICH_CONTENT_SELECTOR.into()).is_some());
-            assert!(support::bounds(window, ISSUE_CARD_SECTIONS_SELECTOR.into()).is_none());
-            repository.update(window, |view, cx| view.issues_action(IssuesAction::CloseDetail, cx));
-        }
+    let root = tempfile::tempdir().expect("temporary directory");
+    let path = crate::repository_mount::init_repository(root.path());
+    crate::repository_mount::commit_files(
+        &path,
+        &[("issue.txt".into(), "Issue fixture".into())],
+        "Initial commit",
+    );
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, dashboard, window) = crate::repository_mount::mount(&mut cx, &runtime, root.path());
+    let repository = shell
+        .read_with(&*window, |shell, _| shell.repository_view().cloned())
+        .expect("repository view");
+    repository.update(window, |view, cx| {
+        view.show_subview(gitvane_gpui::model::RepositorySubview::Issues, cx)
     });
+    let jobs = dashboard.read_with(&*window, |dashboard, _| dashboard.jobs().clone());
+    crate::repository_mount::wait_until(window, "Issues panel ready with settled jobs", |window| {
+        jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0)
+            && support::bounds(window, ISSUES_PANEL_SELECTOR.into()).is_some()
+    });
+    for jira in [false, true] {
+        repository.update(window, |view, cx| {
+            let issue = serde_json::from_value(serde_json::json!({
+                "connectionId": "yt", "issueId": "NGG-4283", "summary": "Open issue",
+                "project": {"key": "NGG", "name": "NGG"}, "stateCategory": "open",
+                "assignees": [], "labels": [], "linkedIssues": [],
+                "descriptionExcerpt": "A **description**"
+            }))
+            .expect("issue fixture");
+            let generation = view.issues.begin_refresh();
+            assert!(view.issues.apply(
+                generation,
+                IssueListing {
+                    issues: vec![issue],
+                    connections: vec![TrackerConnection {
+                        connection_id: "yt".into(),
+                        base_url: "https://tracker.example.com/".into(),
+                        label: "Tracker".into(),
+                        source: if jira { TrackerSource::Jira } else { TrackerSource::YouTrack }
+                    }],
+                    linked: true,
+                    failures: vec![],
+                    stale: false,
+                    cursor: IssueCursor::new(),
+                },
+                false
+            ));
+            assert_eq!(view.issues.visible().len(), 1);
+            view.issues_action(IssuesAction::SelectIssue(0), cx);
+            assert_eq!(view.issues.selected_index(), Some(0));
+        });
+        support::redraw(window);
+        assert!(support::bounds(window, ISSUE_DETAIL_SELECTOR.into()).is_some());
+        assert_eq!(support::bounds(window, ISSUE_RICH_CONTENT_SELECTOR.into()).is_some(), jira);
+        assert_eq!(support::bounds(window, ISSUE_CARD_SECTIONS_SELECTOR.into()).is_some(), !jira);
+        repository.update(window, |view, cx| view.issues_action(IssuesAction::OpenIssue(0), cx));
+        support::redraw(window);
+        assert!(support::bounds(window, ISSUE_RICH_CONTENT_SELECTOR.into()).is_some());
+        assert!(support::bounds(window, ISSUE_CARD_SECTIONS_SELECTOR.into()).is_none());
+        repository.update(window, |view, cx| view.issues_action(IssuesAction::CloseDetail, cx));
+    }
 }
 
 #[test]

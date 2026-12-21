@@ -4,9 +4,11 @@ use std::rc::Rc;
 use gpui::{Context, Entity, Pixels, Point};
 use shared_errors::Error;
 use shared_types::TrackerIssueOutcome;
+use workspace_runtime::history_reveal::RevealOutcome;
 
 use super::RepositoryView;
 use crate::copy;
+use crate::jobs::{is_superseded, retry_superseded};
 use crate::model::{CardTarget, CardView, PillCardBody, RepositorySubview};
 use crate::molecules::{IssueClick, SourcePick, SourcePicker};
 use crate::views::CardOpened;
@@ -20,6 +22,10 @@ enum IssueCardOrigin {
 }
 
 impl RepositoryView {
+    pub fn markdown_link_target(&self, url: &str) -> Option<CardTarget> {
+        self.settings.markdown_link_target(url)
+    }
+
     pub fn open_issue(
         &mut self,
         key: &str,
@@ -81,7 +87,64 @@ impl RepositoryView {
                 async move { Ok(url) },
                 cx,
             ),
+            IssueClick::OpenCard(CardTarget::Reference(key)) => {
+                self.open_issue(&key, IssueClick::Navigate, pointer, cx)
+            }
+            IssueClick::OpenCard(CardTarget::Commit { oid, url }) => {
+                self.open_linked_commit(oid, url, cx)
+            }
         }
+    }
+
+    fn open_linked_commit(&mut self, oid: String, url: String, cx: &mut Context<Self>) {
+        let prefix = oid.to_ascii_lowercase();
+        if self.graph.locate(&prefix).is_some() {
+            self.show_subview(RepositorySubview::History, cx);
+            self.reveal_commit(&prefix, cx);
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let pinned_sha = self.graph.pinned_sha().map(str::to_owned);
+        let seed_filter = self.graph.seed_filter();
+        let resolving = retry_superseded(move || {
+            runtime.reveal_commit(
+                path.clone(),
+                oid.clone(),
+                None,
+                pinned_sha.clone(),
+                seed_filter.clone(),
+            )
+        });
+        self.spawn_tracked(copy::JOB_REVEALING_COMMIT, resolving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok((oid, reveal @ RevealOutcome::Window(_))) if oid.starts_with(&prefix) => {
+                    view.show_subview(RepositorySubview::History, cx);
+                    view.begin_reveal(cx);
+                    view.history_job_id(cx);
+                    view.apply_reveal(view.reveal_generation, &oid, Ok((oid.clone(), reveal)), cx);
+                    return;
+                }
+                Ok(_) => {}
+                Err(error) if is_superseded(&error) => return,
+                Err(
+                    Error::RevisionNotFound { .. }
+                    | Error::RevisionAmbiguous { .. }
+                    | Error::RevisionNotCommit { .. }
+                    | Error::RevisionInvalid { .. },
+                ) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::MARKDOWN_LINK_OPEN_FAILED, &error, cx)
+                }
+            }
+            crate::views::open_external(
+                Ok(Some(url)),
+                copy::MARKDOWN_LINK_OPEN_FAILED,
+                &view.messages,
+                None,
+                cx,
+            );
+        });
     }
 
     fn open_issue_card(&mut self, key: &str, pointer: Point<Pixels>, cx: &mut Context<Self>) {

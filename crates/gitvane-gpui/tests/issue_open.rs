@@ -208,7 +208,7 @@ fn markdown_tracker_link_opens_the_issue_in_app_without_opening_a_browser() {
                 "https://tracker.example.com/issue/ngg-4283/Open-issue?tab=comments#reply",
             )
             .expect("connected tracker target");
-        view.open_markdown_target(target, cx);
+        view.open_issue("", IssueClick::OpenCard(target), Default::default(), cx);
         assert_eq!(view.subview(), RepositorySubview::Issues);
         assert!(view.issues.detail_expanded());
         let selected = view.issues.selected().expect("selected issue");
@@ -217,7 +217,7 @@ fn markdown_tracker_link_opens_the_issue_in_app_without_opening_a_browser() {
         assert_eq!(view.issues.visible().len(), 0);
         assert_eq!(
             view.markdown_link_target("https://tracker.example.com/issue/ngg-4283/Open-issue"),
-            Some(gitvane_gpui::model::MarkdownTarget::Reference(ISSUE.into()))
+            Some(CardTarget::Reference(ISSUE.into()))
         );
         assert_eq!(view.markdown_link_target("https://unconnected.example/issue/NGG-4283"), None);
     });

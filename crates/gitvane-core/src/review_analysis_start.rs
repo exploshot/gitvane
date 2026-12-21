@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -65,10 +65,12 @@ pub struct ReviewObservers {
     pub pages: Option<ReviewPageSink>,
 }
 
-struct ReviewTarget {
-    account: store::ProviderAccountRecord,
-    repository: store::ProviderRepositoryRecord,
-    pull_request: store::PullRequestRecord,
+// see NGG-4270: pub so tests/review_analysis.rs can drive fetch_linked_head
+// directly, without rebuilding the whole start_review_analysis capture flow.
+pub struct ReviewTarget {
+    pub account: store::ProviderAccountRecord,
+    pub repository: store::ProviderRepositoryRecord,
+    pub pull_request: store::PullRequestRecord,
 }
 
 enum PreparedRepository {
@@ -885,19 +887,18 @@ async fn probe_linked_head(
     .map_err(|_| interrupted())?
 }
 
-async fn fetch_linked_head(
+// see NGG-4270: fetch over the repo's own remote (ssh/https/scp), never the
+// HTTPS-only managed review clone remote, which an ssh origin always fails.
+pub async fn fetch_linked_head(
     admission: RepositoryAdmission,
     scope: Arc<RepositoryScope>,
     connection: &Connection,
     target: &ReviewTarget,
+    store: &Arc<store::SqlStore>,
     commit_oids: Vec<String>,
 ) -> Result<ReviewCommitFetchOutcome, Error> {
     let identity =
         managed_review_identity(&connection.adapter, &target.account, &target.repository)?;
-    let login = target.account.login.as_deref().ok_or(Error::ReviewRepository {
-        reason: ReviewRepositoryRejection::CredentialUnavailable,
-    })?;
-    let credentials = connection.adapter.review_repository_credentials(&identity, login).await?;
     let number = u64::try_from(target.pull_request.number)
         .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
     let source_ref = providers::review_capture::change_request_head_ref(
@@ -905,6 +906,7 @@ async fn fetch_linked_head(
         number,
     );
     let remote_url = identity.remote().url().to_owned();
+    let store = Arc::clone(store);
     tokio::task::spawn_blocking(move || {
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
@@ -912,8 +914,18 @@ async fn fetch_linked_head(
                 .canonical()
                 .to_str()
                 .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
-            let outcome =
-                fetch_review_commits(path, &remote_url, &source_ref, &commit_oids, &credentials)?;
+            let credentials = crate::stack_submission_session::provider_first_credentials(
+                &store,
+                Path::new(path),
+            )
+            .for_repository(Path::new(path));
+            let outcome = fetch_review_commits(
+                path,
+                &remote_url,
+                &source_ref,
+                &commit_oids,
+                credentials.as_ref(),
+            )?;
             scope.validate_repository_admission(&admission)?;
             Ok(outcome)
         })
@@ -975,6 +987,7 @@ pub async fn start_review_analysis(
                 Arc::clone(&repository_scope),
                 &connection,
                 &initial_target,
+                store,
                 commit_oids,
             )
             .await?;

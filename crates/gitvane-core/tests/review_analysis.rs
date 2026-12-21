@@ -9,6 +9,7 @@ use gitvane_core::review_analysis::{
     get_review_analysis_page, get_review_precompute_progress, project_review_file,
     rank_pull_request_inbox, resolve_review_file_repository, resolve_review_pull_request_id,
 };
+use gitvane_core::review_analysis_start::{ReviewTarget, fetch_linked_head};
 use gitvane_core::review_hotspots::{ReviewHotspotWindow, analyze_with_repository_hotspots};
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
@@ -39,6 +40,7 @@ use shared_types::{
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
+use workspace_runtime::review_inventory::ReviewCommitFetchOutcome;
 use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
 
 const STORE_DIRECTORY: &str = "app";
@@ -874,6 +876,123 @@ async fn linked_repository_fixture()
     store.upsert_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
     (directory, store, repository_id, git_dir)
+}
+
+// see NGG-4270: fetch_linked_head used to build a managed-review-only,
+// HTTPS-bound credential source that required an account login, refusing
+// before it ever checked whether a fetch was even needed locally.
+#[tokio::test]
+async fn fetch_linked_head_skips_managed_credentials_when_commits_are_local() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let app_dir = directory.path().join(STORE_DIRECTORY);
+    let store = Arc::new(store::open_app_sql_store(&app_dir).expect("sql store"));
+    let account_id = store::RecordId::generate().expect("account id");
+    let repository_id = store::RecordId::generate().expect("repository id");
+    let pull_request_id = store::RecordId::generate().expect("pull request id");
+    let account = store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse(HOST).expect("host"),
+        origin: InstanceOrigin::parse(WEB_ORIGIN).expect("origin").canonical(),
+        remote_account_id: REMOTE_ACCOUNT_ID.to_owned(),
+        credential_reference: store::CredentialReference::parse(CREDENTIAL_REFERENCE)
+            .expect("credential reference"),
+        login: None,
+    };
+    store.upsert_provider_account(account.clone()).await.expect("account stored");
+    let repository = store::ProviderRepositoryRecord {
+        id: repository_id.clone(),
+        provider_account_id: account_id.clone(),
+        remote_repository_id: REMOTE_ID.to_owned(),
+        display_name: FULL_PATH.to_owned(),
+        full_path: FULL_PATH.to_owned(),
+    };
+    store.upsert_provider_repository(repository.clone()).await.expect("repository stored");
+    let pull_request = store::PullRequestRecord {
+        id: pull_request_id.clone(),
+        provider_repository_id: repository_id.clone(),
+        remote_pull_request_id: "901".to_owned(),
+        number: 9,
+        title: "fixture review".to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(HEAD_OID).expect("head"),
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+        display: Default::default(),
+    };
+    let checkout = directory.path().join("checkout");
+    let checkout_repository = git2::Repository::init(&checkout).expect("local repository");
+    let tree_id = checkout_repository
+        .treebuilder(None)
+        .expect("tree builder")
+        .write()
+        .expect("empty tree written");
+    let tree = checkout_repository.find_tree(tree_id).expect("tree found");
+    let signature = git2::Signature::now("fixture", "fixture@example.invalid").expect("signature");
+    let present_head = checkout_repository
+        .commit(Some("HEAD"), &signature, &signature, "already present", &tree, &[])
+        .expect("present commit")
+        .to_string();
+
+    let admission_scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&checkout).expect("checkout identity");
+    admission_scope
+        .grant_repository_identity(identity, &checkout, GrantSource::UserDialog)
+        .expect("checkout granted");
+    let admission = admission_scope.admit(&checkout).expect("checkout admitted");
+
+    let kind = providers::contract::identity::ProviderKind::GitHub;
+    let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
+    let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
+    let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
+    let provider_scope =
+        AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("remote account"));
+    let credential = BoundCredential::new(
+        provider_scope,
+        api,
+        AuthScheme::default_for(kind),
+        ApiToken::new("fixture-token").expect("token"),
+    )
+    .expect("bound credential");
+    let adapter = Adapter::GitHub(Box::new(
+        GithubAdapter::new(
+            ApiClient::new(credential, Arc::new(NoHttp), SpendCaller::ManualRefresh)
+                .expect("client"),
+        )
+        .expect("adapter"),
+    ));
+    let connection = Connection::new(
+        shared_types::provider::ProviderAccount {
+            connection_id: CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: shared_types::provider::ProviderDeployment::Cloud,
+            account_id: REMOTE_ACCOUNT_ID.to_owned(),
+            login: String::new(),
+            api_origin: API_ORIGIN.to_owned(),
+            web_origin: WEB_ORIGIN.to_owned(),
+            server_version: None,
+        },
+        adapter,
+        true,
+    );
+    let target = ReviewTarget { account, repository, pull_request };
+    let outcome = fetch_linked_head(
+        admission,
+        Arc::clone(&admission_scope),
+        &connection,
+        &target,
+        &store,
+        vec![present_head],
+    )
+    .await
+    .expect("local-only fetch resolves without a managed-review credential");
+    assert!(matches!(outcome, ReviewCommitFetchOutcome::AlreadyPresent));
 }
 
 #[tokio::test]

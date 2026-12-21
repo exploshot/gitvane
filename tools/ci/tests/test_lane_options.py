@@ -127,7 +127,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn('maxConcurrent: concurrentGates, reportAll: true, timeoutMs', run)
         self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
         self.assertIn('tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME', verify_body)
-        self.assertIn("concurrentPackageTestBuild = new Map(laneGates.length === 0 ? [] : [[RUST_LANE, Math.min(laneGates.length, MAX_CONCURRENT_TEST_SHARDS)]])", verify_body)
+        self.assertIn("concurrentPackageTestBuild = new Map(laneGates.length === 0 ? [] : [[RUST_LANE, 1]])", verify_body)
         self.assertNotIn('laneGateSteps', source)
         self.assertNotIn('laneOnlyBody', source)
         self.assertIn('withinFastBudget(gate())', source)

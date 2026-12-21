@@ -65,7 +65,7 @@ new Function('require', 'exports', compiled)((name) => {
 }, exports)
 
 test('arm64 to x86_64 daemon build serializes native builder, cross builder, runtime, and validator', async () => {
-  const bundle = await new exports.Ci().daemonBuild(new Directory(context().select('directory')), 'x86_64-unknown-linux-musl')
+  const bundle = await new exports.Ci('', 1).daemonBuild(new Directory(context().select('directory')), 'x86_64-unknown-linux-musl')
   assert.ok(bundle instanceof Directory)
   assert.ok(queries.length > 0)
   const has = fragment => queries.some(query => query.includes(fragment))

@@ -524,7 +524,10 @@ pub(super) fn connect_guest_stream(
                 if started.elapsed() >= wait {
                     return Err(error);
                 }
-                std::thread::sleep(TASK_CONNECT_POLL);
+                std::thread::sleep(TASK_CONNECT_POLL.min(wait.saturating_sub(started.elapsed())));
+                if started.elapsed() >= wait {
+                    return Err(error);
+                }
             }
             Err(error) => return Err(error),
         }

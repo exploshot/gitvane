@@ -969,6 +969,8 @@ fn discard_retains_a_replaced_session_directory() {
 #[test]
 #[ignore]
 fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded() {
+    let base = PathBuf::from(std::env::var("NGG_MICROVM_BENCH_ROOTFS").expect("guest base"));
+    let base_digest = guest_base_digest(&base);
     let worktree = temp();
     live_guest::install_fixture(worktree.path());
     let root = live_guest::external_scratch_root();
@@ -981,6 +983,7 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
     assert!(first_scratch.is_file());
     assert!(first.scratch_used_bytes().expect("scratch usage") > 0);
     let first_scratch = first.stop();
+    assert_eq!(guest_base_digest(&base), base_digest);
     assert!(!first_scratch.exists());
     let second =
         live_guest::LiveGuest::start(worktree.path(), &root, &live_guest::fresh_session_id())
@@ -990,6 +993,7 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
         b"gitvane_guest_fixture:absent\n"
     );
     let second_scratch = second.stop();
+    assert_eq!(guest_base_digest(&base), base_digest);
     assert!(!second_scratch.exists());
     let mut checked = 0;
     for path in [first_scratch, second_scratch] {
@@ -997,6 +1001,19 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
         assert!(!path.parent().expect("layer directory").exists());
     }
     assert!(checked > 0);
+}
+
+fn guest_base_digest(path: &Path) -> Vec<u8> {
+    let mut image = fs::File::open(path).expect("base image");
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = image.read(&mut buffer).expect("base image bytes");
+        if count == 0 {
+            return hash.finalize().to_vec();
+        }
+        hash.update(&buffer[..count]);
+    }
 }
 
 #[test]

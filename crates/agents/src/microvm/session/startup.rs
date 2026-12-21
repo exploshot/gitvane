@@ -18,26 +18,24 @@ pub(super) struct StartupGuard {
 
 impl StartupGuard {
     pub(super) fn new(
-        id: MicroVmSessionId,
+        spec: &SessionSpec,
         services: SessionServices,
         runtime: tokio::runtime::Handle,
         share: WorktreeShare,
-        scratch: ScratchLayer,
-        base_view_lease: Option<BaseViewLease>,
     ) -> Self {
         Self {
-            id,
+            id: spec.description.session_id.clone(),
             services,
             runtime,
             share: Some(share),
             challenge: None,
-            scratch: Some(scratch),
+            scratch: None,
             backend: None,
             profile_cli: None,
             profile_nonce: None,
             gateway_issued: false,
             pending: None,
-            base_view_lease,
+            base_view_lease: spec.artifacts.base_view_lease(),
             armed: true,
         }
     }
@@ -125,8 +123,13 @@ impl StartupGuard {
             self.challenge.take().and_then(|mut challenge| challenge.remove().err());
         let gateway_error =
             if self.gateway_issued { self.services.gateway.revoke(&self.id).err() } else { None };
-        let scratch =
-            self.scratch.take().ok_or_else(|| failed(MicroVmStage::Reconcile, &self.id))?;
+        let Some(scratch) = self.scratch.take() else {
+            return self
+                .share
+                .as_mut()
+                .ok_or_else(|| failed(MicroVmStage::Reconcile, &self.id))?
+                .discard_unstarted();
+        };
         let backend = self.backend.take();
         let mut share = self.share.take();
         let (mut state, mut lookup_error) = match self.services.records.unsettled().await {

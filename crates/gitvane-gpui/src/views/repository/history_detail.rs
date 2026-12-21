@@ -122,7 +122,7 @@ impl RepositoryView {
             }
             HistoryDetailEvent::Intent(intent) => self.detail_intent(intent.clone(), cx),
             HistoryDetailEvent::IssueOpen(key, click, position) => {
-                self.open_issue(key, *click, *position, cx)
+                self.open_issue(key, click.clone(), *position, cx)
             }
             HistoryDetailEvent::IssueHover(key, entered, position) => {
                 self.hover_pill_card(key, *entered, *position, cx)

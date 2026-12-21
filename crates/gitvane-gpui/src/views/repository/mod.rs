@@ -471,7 +471,7 @@ pub struct RepositoryView {
     branch_review: BranchReviewModel,
     stack: StackModel,
     stack_plan: StackPlanModel,
-    issues: Revised<IssuesModel>,
+    pub issues: Revised<IssuesModel>,
     triage: Revised<triage::Triage>,
     issues_list_focus: FocusHandle,
     issues_scroll: ScrollHandle,

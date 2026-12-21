@@ -10,10 +10,11 @@ use gpui::{
 use crate::model::issue_ranges;
 use crate::theme;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum IssueClick {
     Card,
     Navigate,
+    OpenCard(crate::model::CardTarget),
 }
 
 pub fn issue_click(window: &Window, cx: &App) -> IssueClick {

@@ -5,11 +5,11 @@ const MINIMUM_KEYS: usize = 3;
 
 fn body() -> PillCardBody {
     PillCardBody::Provider(CardView {
+        target: gitvane_gpui::model::CardTarget::Issue,
         heading: String::new(),
         description: None,
         badges: Vec::new(),
         sections: Vec::new(),
-        web_url: None,
     })
 }
 

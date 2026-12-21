@@ -15,21 +15,21 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SCROLL_ID,
-    ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR,
-    ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID,
-    JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID,
-    JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, issues_scope_id, issues_sort_id,
-    issues_source_id, issues_state_id, jira_transition_id,
+    ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID,
+    ISSUE_DETAIL_OVERFLOW_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
+    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
+    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
+    JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, issues_scope_id,
+    issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
     IssueView, IssuesAction, IssuesBody,
 };
 use crate::molecules::{
-    IssueMenu, IssueRowStyle, StatusOptions, action_row, card_sections, centred_empty_state,
-    choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard,
-    issue_row, keyed_hover, panel_frame,
+    IssueMenu, IssueRowStyle, OverflowItem, OverflowMenu, StatusOptions, action_row, card_sections,
+    centred_empty_state, choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings,
+    issue_hovercard, issue_row, keyed_hover, overflow_menu, panel_frame,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme::{self, ThemeStyle};
@@ -63,6 +63,8 @@ pub struct IssueDetail<'a> {
     pub chosen_transition: usize,
     pub jira: JiraInputs,
     pub rich: Option<Div>,
+    pub menu_open: bool,
+    pub expanded: bool,
 }
 
 pub struct IssuesPanel<'a> {
@@ -149,7 +151,11 @@ fn issue_table(
                     })
                     .on_hover(keyed_hover(on_hover, &entry.hover_key));
             let panel = card.filter(|card| card.index == index).map(|card| {
-                let content = issue_hovercard(&CardView::tracker(card.view, card.issue), None);
+                let content = issue_hovercard(
+                    &CardView::tracker(card.view, card.issue),
+                    None,
+                    Box::new(action_click(on_action, IssuesAction::OpenIssue(index))),
+                );
                 hovercard_host(
                     content.into_any_element(),
                     theme::COMMIT_CARD_WIDTH_PX,
@@ -229,16 +235,25 @@ fn jira_section(
 }
 
 fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Div> {
-    let IssueDetail { index, view, issue, transitions, chosen_transition, jira, rich } = detail;
+    let IssueDetail {
+        index,
+        view,
+        issue,
+        transitions,
+        chosen_transition,
+        jira,
+        rich,
+        menu_open,
+        expanded,
+    } = detail;
     let palette = theme::palette();
     let card = CardView::tracker(view, issue);
     v_flex()
         .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
-        .flex_none()
-        .h_auto()
+        .when(expanded, |pane| pane.flex_1().min_w_0())
+        .when(!expanded, |pane| pane.flex_none().h_auto().w(px(theme::PANE_ASIDE_DEFAULT_PX)))
         .min_h_0()
         .scroll_y(ISSUE_DETAIL_SCROLL_ID)
-        .w(px(theme::PANE_ASIDE_DEFAULT_PX))
         .gap_2()
         .pl_2()
         .border_l_1()
@@ -270,10 +285,34 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
             div()
                 .flex()
                 .gap_2()
-                .child(secondary_button(
-                    ISSUE_DETAIL_OPEN_ID,
-                    copy::ISSUE_OPEN,
-                    action_click(on_action, IssuesAction::OpenIssue(index)),
+                .children((!expanded).then(|| {
+                    secondary_button(
+                        ISSUE_DETAIL_OPEN_ID,
+                        copy::ISSUE_OPEN,
+                        action_click(on_action, IssuesAction::OpenIssue(index)),
+                    )
+                }))
+                .children(overflow_menu(
+                    OverflowMenu {
+                        trigger_id: ISSUE_DETAIL_OVERFLOW_ID,
+                        tooltip: copy::ISSUE_MORE_ACTIONS,
+                        items: vec![OverflowItem {
+                            id: ISSUE_DETAIL_BROWSER_ID.into(),
+                            label: copy::REPO_PR_OPEN_BROWSER.into(),
+                            selected: None,
+                            on_click: Box::new(action_click(
+                                on_action,
+                                IssuesAction::OpenInBrowser(index),
+                            )),
+                        }],
+                        open: menu_open,
+                        focus: None,
+                    },
+                    Box::new(action_click(on_action, IssuesAction::SetDetailMenu(!menu_open))),
+                    {
+                        let on_action = Rc::clone(on_action);
+                        move |_, _, cx| on_action(IssuesAction::SetDetailMenu(false), cx)
+                    },
                 ))
                 .child(button(
                     ButtonKind::Primary,
@@ -377,11 +416,16 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
 }
 
 pub fn issues_panel(
-    props: IssuesPanel,
+    mut props: IssuesPanel,
     on_action: &IssuesHandler,
     on_hover: &CardHover,
     on_context: &IssueContext,
 ) -> Div {
+    if props.detail.as_ref().is_some_and(|detail| detail.expanded)
+        && let Some(detail) = props.detail.take()
+    {
+        return v_flex().flex_1().min_h_0().child(issue_detail(detail, on_action));
+    }
     let rows_shown = matches!(props.body, IssuesBody::Rows(_));
     let toolbar = toolbar(&props, rows_shown.then_some(props.previews.len()), on_action);
     let IssuesPanel {

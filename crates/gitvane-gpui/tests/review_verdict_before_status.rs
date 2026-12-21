@@ -10,7 +10,7 @@ const HEAD: &str = "head-0";
 const MOVED_HEAD: &str = "head-1";
 const NUMBER: u64 = 7;
 
-fn target() -> ReviewTarget {
+pub(super) fn target() -> ReviewTarget {
     ReviewTarget {
         connection_id: "connection".to_owned(),
         remote_id: "remote".to_owned(),
@@ -34,7 +34,7 @@ fn check_page() -> ProviderCheckPage {
     ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
 }
 
-fn files_stage() -> ProviderReviewDetail {
+pub(super) fn files_stage() -> ProviderReviewDetail {
     ProviderReviewDetail {
         request: ProviderChangeRequest {
             id: "id".to_owned(),

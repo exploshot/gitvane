@@ -50,6 +50,8 @@ mod diff_reload_keeps_view;
 mod diff_scope;
 #[path = "../diff_viewer.rs"]
 mod diff_viewer;
+#[path = "../external_browser.rs"]
+mod external_browser;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
 #[path = "../flow_runs.rs"]

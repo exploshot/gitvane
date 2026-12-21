@@ -1,17 +1,11 @@
-use gitvane_core::repository_pull_requests::{
-    LinkedPullRequests, LocalListing, RepositoryPullRequests,
-};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCommand,
-    PullRequestHead, PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
-    ReviewTarget, ReviewerPool, ReviewerSearchOutcome,
+    PullRequestHead, PullRequestRowView, ReviewTarget, ReviewerPool, ReviewerSearchOutcome,
 };
-use pull_request_support::{NOW, pull_request, repository};
+use pull_request_support::pull_request;
 use shared_types::provider::{ProviderPullRequestAction, ProviderReviewerCandidate};
-use shared_types::pull_request_ipc::{
-    PrCacheFreshness, PrPageResponse, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
-};
+use shared_types::pull_request_ipc::{PullRequestReviewerDisplay, PullRequestReviewerDisplayKind};
 
 use crate::pull_request_support;
 
@@ -33,29 +27,7 @@ fn listed_rows() -> Vec<PullRequestRowView> {
         avatar_url: None,
         state: None,
     }]);
-    let listing = RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
-        repository: repository(),
-        stale_remote_url: None,
-        page: PrPageResponse {
-            items: vec![current, past],
-            page: 0,
-            limit: 50,
-            returned: LISTED_ROWS,
-            truncated: false,
-            freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
-            provider_account_id: "account".to_owned(),
-            needs_fact_refresh: false,
-        },
-        open_pull_requests: Vec::new(),
-        local: LocalListing::Listed(Vec::new()),
-    }));
-    let mut model = RepositoryPullRequestsModel::default();
-    let generation = model.begin_load();
-    model.apply_loaded(generation, &listing, NOW).expect("listing applies");
-    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
-        panic!("linked listing");
-    };
-    view.rows.clone()
+    pull_request_support::listed_rows(vec![current, past])
 }
 
 #[test]

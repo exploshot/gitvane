@@ -26,6 +26,7 @@ use crate::organisms::{
     account_connect, confirmation_card, gitvane_account_row, tracker_connect, tracker_empty_line,
 };
 use crate::runtime::RuntimeFuture;
+use crate::views::open_external;
 
 const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -219,11 +220,12 @@ impl SettingsView {
             AccountAction::ConnectGitVane => self.begin_gitvane(cx),
             AccountAction::CancelGitVane => self.cancel_gitvane(cx),
             AccountAction::DisconnectGitVane => self.disconnect_gitvane(cx),
-            AccountAction::OpenGitVaneVerification => {
-                if let Some(enrollment) = self.gitvane_enrollment() {
-                    cx.open_url(&enrollment.verification_url);
-                }
-            }
+            AccountAction::OpenGitVaneVerification => open_external(
+                Ok(self.gitvane_enrollment().map(|enrollment| enrollment.verification_url.clone())),
+                copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
+                &self.messages,
+                cx,
+            ),
             AccountAction::CopyGitVaneCode => {
                 if let Some(enrollment) = self.gitvane_enrollment() {
                     cx.write_to_clipboard(ClipboardItem::new_string(enrollment.user_code.clone()));

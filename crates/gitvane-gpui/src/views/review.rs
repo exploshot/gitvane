@@ -48,7 +48,7 @@ use crate::model::{
     ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav,
     ReviewTarget, ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
     ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
-    files_failure_reportable, is_browsable, node_file, ownership_window_start, patch_download_name,
+    files_failure_reportable, node_file, ownership_window_start, patch_download_name,
     prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
 };
 use crate::model::{
@@ -78,8 +78,8 @@ use crate::theme;
 use crate::views::diff_images::load_diff_images;
 use crate::views::{
     BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
-    drive_hover_card, pull_request_command_work, spawn_ci_insights, spawn_merge_options,
-    spawn_pull_request_command, spawn_reviewer_search, spawn_token_releases,
+    drive_hover_card, open_external, pull_request_command_work, spawn_ci_insights,
+    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_token_releases,
 };
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
@@ -2721,19 +2721,6 @@ impl ReviewView {
         self.refresh_check_log(cx);
     }
 
-    fn open_url_or_report(&self, url: Option<&str>, failure: &'static str, cx: &mut Context<Self>) {
-        match url {
-            Some(url) if is_browsable(url) => cx.open_url(url),
-            _ => self.messages.update(cx, |messages, cx| {
-                messages.push(failure, Some(self.model.target().tab_title()), cx)
-            }),
-        }
-    }
-
-    fn open_check_url(&self, url: &str, cx: &mut Context<Self>) {
-        self.open_url_or_report(Some(url), copy::REVIEW_CHECK_OPEN_FAILED, cx);
-    }
-
     pub fn attach_repository(
         &mut self,
         repository: Entity<RepositoryView>,
@@ -2859,8 +2846,8 @@ impl ReviewView {
     }
 
     fn open_provider(&self, cx: &mut Context<Self>) {
-        let url = self.model.request().map(|request| request.web_url.as_str());
-        self.open_url_or_report(url, copy::REVIEW_OPEN_FAILED, cx);
+        let url = self.model.request().map(|request| request.web_url.clone());
+        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, cx);
     }
 
     fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
@@ -3099,15 +3086,17 @@ impl ReviewView {
                 self.check_jump = CheckJump::AtTop;
             }
             ReviewAction::CopyCheckLog => self.copy_check_log(cx),
-            ReviewAction::OpenCheckUrl(url) => self.open_check_url(&url, cx),
+            ReviewAction::OpenCheckUrl(url) => {
+                open_external(Ok(Some(url)), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, cx)
+            }
             ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
             ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),
             ReviewAction::CancelRerunCheckJob => {
                 self.model.cancel_rerun_confirm();
             }
             ReviewAction::OpenCheckLogUrl => {
-                let url = self.check_log.as_ref().and_then(CheckLog::url);
-                self.open_url_or_report(url, copy::REVIEW_CHECK_OPEN_FAILED, cx);
+                let url = self.check_log.as_ref().and_then(CheckLog::url).map(str::to_owned);
+                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &self.messages, cx);
             }
             ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
             ReviewAction::CloseCheckLogFind => self.close_check_log_find(),

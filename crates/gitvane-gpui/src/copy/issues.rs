@@ -49,6 +49,7 @@ pub const JOB_LINKING_ISSUES: &str = "Linking issue tracker";
 pub const JOB_STARTING_ISSUE_WORK: &str = "Creating issue branch";
 pub const ISSUES_LOAD_FAILED: &str = "Could not load tracker issues";
 pub const ISSUE_OPEN_FAILED: &str = "Could not open the issue";
+pub const ATTACHMENT_OPEN_FAILED: &str = "Could not open the attachment";
 pub const ISSUES_PROVIDER_LOAD_FAILED: &str = "Could not load provider issues";
 pub const ISSUES_UNAVAILABLE: &str = "Issues are unavailable";
 pub const ISSUES_PROVIDER_CURSOR_REPEATED: &str =

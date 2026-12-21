@@ -16,8 +16,8 @@ use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ConflictScope, PullRequestRowView, RepositoryPullRequestsBody, SidebarKey, SplitSide,
-    StackAction, StackOutcome, StackPlan, StackRefusal, import_issues, is_browsable,
-    remote_stack_notice, submission_notice,
+    StackAction, StackOutcome, StackPlan, StackRefusal, import_issues, remote_stack_notice,
+    submission_notice,
 };
 use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
 use crate::organisms::{
@@ -25,7 +25,7 @@ use crate::organisms::{
 };
 use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
-use crate::views::drive_hover_card;
+use crate::views::{drive_hover_card, open_external};
 
 impl RepositoryView {
     fn select_stack(&mut self, selection: Result<String, StackRefusal>, cx: &mut Context<Self>) {
@@ -582,9 +582,12 @@ impl RepositoryView {
     fn stack_pull_request_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
         let key = self.stack_pr_card.open()?;
         let row = self.stack_pull_requests().iter().find(|row| row.key == key)?;
-        let on_open = row.web_url.clone().filter(|url| is_browsable(url)).map(
-            |url| -> crate::atoms::ClickHandler { Box::new(move |_, _, cx| cx.open_url(&url)) },
-        );
+        let messages = self.messages.clone();
+        let on_open = row.web_url.clone().map(|url| -> crate::atoms::ClickHandler {
+            Box::new(move |_, _, cx| {
+                open_external(Ok(Some(url.clone())), copy::REVIEW_OPEN_FAILED, &messages, cx)
+            })
+        });
         let on_hover = keyed_hover(&Self::stack_pull_request_hover(&cx.entity()), key);
         Some(hovercard_host(
             pull_request_hovercard(row, on_open).into_any_element(),

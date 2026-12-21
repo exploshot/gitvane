@@ -55,7 +55,6 @@ pub const REVIEW_REPOSITORY_UNRESOLVED: &str =
 pub const REVIEW_PULL_REQUEST_UNAVAILABLE: &str = "The pull request is not loaded yet";
 pub const REVIEW_RUNTIME_UNAVAILABLE: &str = "The review runtime is not available";
 pub const REVIEW_OPEN_FAILED: &str = "Could not open the pull request in the browser";
-pub const REVIEW_OPEN_URL_MISSING: &str = "The pull request has no browsable web address";
 pub const REVIEW_UNAVAILABLE: &str = "The pull request review is not available";
 pub const REVIEW_REFRESH: &str = "Refresh";
 pub const REVIEW_COPY_OID: &str = "Copy head commit";

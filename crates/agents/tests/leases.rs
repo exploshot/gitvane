@@ -411,3 +411,53 @@ fn release_unlocks_the_worktree_while_a_forked_child_shares_the_descriptor() {
     drop(gate_reader);
     assert!(reacquired.is_ok(), "{:?}", reacquired.err());
 }
+
+#[test]
+fn failed_release_write_restores_capacity_after_mutation_drain_without_losing_fencing() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let service = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    let contender = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    let owner = service.open_session("agent").unwrap();
+    let rival = contender.open_session("rival").unwrap();
+    let worktree = service.register_worktree(authority(root.path())).unwrap();
+    let alias = contender.register_worktree(authority(root.path())).unwrap();
+    let spare = service.register_worktree(authority(other.path())).unwrap();
+    let worker = service.acquire(&owner, &worktree, "original", ttl()).unwrap();
+    let fence = worker.fence();
+    let old_id = worker.id();
+    let permit = worker.begin_mutation().unwrap();
+    let ledger = LeaseLedgerStore::open(worktree.common_repository_path()).unwrap();
+    let original = ledger.read().unwrap();
+    assert_eq!(original.value.leases.len(), 1);
+    drop(worker);
+    assert!(matches!(service.acquire(&owner, &spare, "early", ttl()), Err(LeaseError::Capacity)));
+    assert!(matches!(
+        contender.acquire(&rival, &alias, "early", ttl()),
+        Err(LeaseError::OccupiedByAgent { .. })
+    ));
+    permit.checkpoint().unwrap();
+    store::lease_ledger::FAIL_NEXT_LEASE_LEDGER_WRITE.set(true);
+    drop(permit);
+    assert!(!store::lease_ledger::FAIL_NEXT_LEASE_LEDGER_WRITE.get());
+    let unreleased = ledger.read().unwrap();
+    assert_eq!(unreleased.version, original.version);
+    assert_eq!(unreleased.value, original.value);
+    let replacement = service.acquire(&owner, &worktree, "replacement", ttl()).unwrap();
+    assert!(replacement.fence() > fence);
+    assert!(matches!(service.break_lease(old_id), Err(LeaseError::NotFound)));
+    replacement.checkpoint().unwrap();
+    assert!(matches!(
+        contender.acquire(&rival, &alias, "concurrent", ttl()),
+        Err(LeaseError::OccupiedByAgent { .. })
+    ));
+    assert!(matches!(
+        service.acquire(&owner, &spare, "concurrent", ttl()),
+        Err(LeaseError::Capacity)
+    ));
+    let active = service.snapshot().unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].lease_id, replacement.id());
+    drop(replacement);
+    assert!(service.snapshot().unwrap().is_empty());
+}

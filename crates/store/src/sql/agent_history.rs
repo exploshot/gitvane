@@ -402,11 +402,11 @@ fn run_detail(
     };
     Ok(AgentRunDetail {
         worktree_availability: worktree_availability(&run),
+        metrics: run_metrics(snapshot, &run)?,
         run,
         repository_conflict_run_id: None,
         user_layer,
         steps,
-        metrics: run_metrics(snapshot, run_id)?,
         artifacts,
         next_step_sequence,
         next_artifact_id,

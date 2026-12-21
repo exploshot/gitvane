@@ -1304,6 +1304,7 @@ impl MultiplanTab {
 
     pub fn set_nearby_query(&mut self, query: String) {
         self.nearby_query = query;
+        self.nearby_selected.clear();
     }
 
     pub fn set_nearby(&mut self, nearby: Vec<MultiplanPr>) {

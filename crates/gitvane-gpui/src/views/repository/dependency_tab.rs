@@ -39,8 +39,22 @@ impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
         self.start_dependency_refresh(cx);
         let load = self.history_deps_mut().begin_inventory();
-        let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
         let generation = load.generation;
+        let painting = self.runtime.dependency_inventory_raw(self.path.clone(), load.head.clone());
+        self.spawn_tracked(
+            copy::JOB_LOADING_DEPENDENCY_INVENTORY,
+            painting,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(outcome) => {
+                    let _ = view.history_deps_mut().apply_inventory(generation, outcome);
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::DEPENDENCY_INVENTORY_FAILED, &error, cx)
+                }
+            },
+        );
+        let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
         self.spawn_tracked(
             copy::JOB_LOADING_DEPENDENCY_INVENTORY,
             reading,
@@ -335,7 +349,7 @@ impl RepositoryView {
                 view.settle_dependency_load(
                     outcome,
                     failure,
-                    move |model, data| model.explore_mut().apply(generation, data),
+                    move |model, data| model.apply_explore(generation, data),
                     move |model| model.explore_mut().fail(generation),
                     cx,
                 )

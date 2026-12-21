@@ -32,7 +32,7 @@ use super::dependency_compare::{
     DependencyDeltaDetailView, DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body,
     delta_detail,
 };
-use super::dependency_explore::{ExploreState, LocationKind};
+use super::dependency_explore::{ExploreData, ExploreState, LocationKind};
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroupView, FacetSubject, FacetValue, PackageId,
     RelationFacet, StatusFacet, policy_applies, policy_views,
@@ -1233,6 +1233,17 @@ impl InventoryData {
         })
     }
 
+    fn node_status(&self, identity: &DependencyIdentity) -> Option<(DependencyStatus, u32)> {
+        let key = *self
+            .by_name
+            .get(&identity.name)?
+            .iter()
+            .find(|&&key| self.nodes.get(key).is_some_and(|node| node.identity == *identity))?;
+        let facts = self.facts.get(key)?;
+        let advisories = u32::try_from(facts.findings.len()).ok()?;
+        Some((facts.status, advisories))
+    }
+
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
         view.cooldown = state.cooldown;
@@ -2100,7 +2111,9 @@ impl DependencyInsightsModel {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
         state.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
-        state.load = InventoryLoad::Loading;
+        if !matches!(state.load, InventoryLoad::Ready(_)) {
+            state.load = InventoryLoad::Loading;
+        }
         state.drop_selection();
         state.menu = None;
         state.loaded_head = head.clone();
@@ -2291,6 +2304,23 @@ impl DependencyInsightsModel {
 
     pub fn explore(&self) -> &ExploreState {
         &self.inventory.explore
+    }
+
+    pub fn apply_explore(&mut self, generation: u64, data: ExploreData) -> Option<Vec<String>> {
+        let resolved = match &data {
+            ExploreData::Tree(tree) => tree
+                .nodes
+                .iter()
+                .map(|node| {
+                    match self.inventory.data().and_then(|data| data.node_status(&node.identity)) {
+                        Some(pair) => pair,
+                        None => (status_copy(Some(node.status)), node.advisory_count),
+                    }
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.inventory.explore.apply(generation, data, resolved)
     }
 
     pub fn loaded_head(&self) -> &str {

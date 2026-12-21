@@ -1,16 +1,20 @@
 use gitvane_core::dependency_local::{
     DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow, FetchedReleases,
-    ReleaseFetch, ReleaseStatus, summarize_file,
+    MatchedInventory, ReleaseFetch, ReleaseStatus, summarize_file,
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID};
-use gitvane_gpui::model::{DependencyInsightsModel, RepositorySubview, read_notices};
+use gitvane_gpui::model::{
+    DependencyInsightsModel, DependencyInventoryBody, ExploreData, RepositorySubview, read_notices,
+};
 use gpui::{Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point};
 use shared_types::{
     AdvisoryProvenance, AppSettings, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES,
     DeclaredConstraint, DependencyIdentity, DependencyInsight, DependencyInsightStatus,
-    DependencyInventory, DependencyInventoryRead, DependencyNetworkMode, DependencyNotice,
-    Ecosystem, PackageSource, ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
+    DependencyInventory, DependencyInventoryOutcome, DependencyInventoryRead,
+    DependencyNetworkMode, DependencyNode, DependencyNotice, DependencyRelation,
+    DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource, ReleaseAvailability,
+    ResolutionState, ResolvedVersion, SourceSpan,
 };
 use tokio::runtime::Runtime;
 
@@ -314,4 +318,145 @@ fn turning_lookups_on_from_the_dependencies_tab_queues_the_advisory_sync() {
             .count()
     });
     assert_eq!(queued, 1, "a job started but not the advisory sync");
+}
+
+fn root_identity() -> DependencyIdentity {
+    DependencyIdentity {
+        ecosystem: Ecosystem::CratesIo,
+        name: "root-pkg".to_owned(),
+        alias_of: None,
+        source: PackageSource::Registry,
+        version: None,
+        manifest_path: MANIFEST.to_owned(),
+        workspace_root: String::new(),
+    }
+}
+
+fn child_identity() -> DependencyIdentity {
+    DependencyIdentity {
+        ecosystem: Ecosystem::CratesIo,
+        name: "arbitrary".to_owned(),
+        alias_of: None,
+        source: PackageSource::Registry,
+        version: Some("1.4.2".to_owned()),
+        manifest_path: MANIFEST.to_owned(),
+        workspace_root: String::new(),
+    }
+}
+
+fn matched_insight(
+    identity: DependencyIdentity,
+    version: &str,
+    status: DependencyInsightStatus,
+) -> DependencyInsight {
+    DependencyInsight {
+        identity,
+        declared: DeclaredConstraint {
+            raw: version.to_owned(),
+            span: None,
+            kind: ConstraintKind::Exact,
+        },
+        resolved: Some(ResolvedVersion {
+            version: version.to_owned(),
+            span: None,
+            lockfile_path: "Cargo.lock".to_owned(),
+        }),
+        resolution_state: ResolutionState::Resolved,
+        unsupported_reason: None,
+        failure_reason: None,
+        findings: Vec::new(),
+        releases: ReleaseAvailability::default(),
+        provenance: AdvisoryProvenance::default(),
+        status,
+    }
+}
+
+#[test]
+fn reopening_dependencies_keeps_rows_and_resolves_tree_child_status() {
+    let root = root_identity();
+    let child = child_identity();
+    let root_node = DependencyNode {
+        identity: root.clone(),
+        resolved_version: "2.0.0".to_owned(),
+        relation: DependencyRelation::Direct,
+        manifest: MANIFEST.to_owned(),
+        lockfile: Some("Cargo.lock".to_owned()),
+        span: None,
+        license: None,
+    };
+    let child_node = DependencyNode {
+        identity: child.clone(),
+        resolved_version: "1.4.2".to_owned(),
+        relation: DependencyRelation::Transitive { depth: 1, parents: vec![root.clone()] },
+        manifest: MANIFEST.to_owned(),
+        lockfile: Some("Cargo.lock".to_owned()),
+        span: None,
+        license: None,
+    };
+
+    let mut model = DependencyInsightsModel::default();
+    let first = model.begin_inventory();
+    let matched = MatchedInventory {
+        outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            inventory: DependencyInventory {
+                revision_oid: HEAD.to_owned(),
+                ecosystems: vec![Ecosystem::CratesIo],
+                nodes: vec![root_node, child_node],
+                truncated: false,
+            },
+            direct: vec![matched_insight(root.clone(), "2.0.0", DependencyInsightStatus::Clear)],
+            incomplete: None,
+            notices: Vec::new(),
+        }),
+        transitive: vec![matched_insight(
+            child.clone(),
+            "1.4.2",
+            DependencyInsightStatus::Vulnerable,
+        )],
+        online: false,
+    };
+    let _ = model.apply_inventory(first.generation, matched);
+
+    let second = model.begin_inventory();
+    assert!(model.inventory_admits(second.generation));
+    let view = model.inventory_view(|total| 0..total);
+    assert!(
+        matches!(view.body, DependencyInventoryBody::Rows { .. }),
+        "a reload should keep painting the cached rows instead of the loading skeleton"
+    );
+
+    let explore_generation = model.explore_mut().begin(root.clone());
+    let tree = DependencyTreeView {
+        manifest: MANIFEST.to_owned(),
+        nodes: vec![
+            DependencyTreeNode {
+                identity: root.clone(),
+                version: "2.0.0".to_owned(),
+                depth: 0,
+                children: vec![1],
+                status: DependencyInsightStatus::Unknown,
+                advisory_count: 0,
+                license: None,
+            },
+            DependencyTreeNode {
+                identity: child.clone(),
+                version: "1.4.2".to_owned(),
+                depth: 1,
+                children: Vec::new(),
+                status: DependencyInsightStatus::Unknown,
+                advisory_count: 0,
+                license: None,
+            },
+        ],
+        roots: vec![0],
+        truncated: false,
+    };
+    let _ = model.apply_explore(explore_generation, ExploreData::Tree(tree));
+    let rows = model.explore().view(true).tree;
+    let child_row = rows.iter().find(|row| row.name == "arbitrary").expect("child row");
+    assert_eq!(
+        child_row.status.text,
+        copy::DEPENDENCY_FILTER_VULNERABLE,
+        "a tree child should resolve its status from the matched inventory row"
+    );
 }

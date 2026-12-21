@@ -516,6 +516,28 @@ where
     match_revision(read, directory, &settings, revision, true).await
 }
 
+pub async fn raw_inventory<R, F>(
+    read: &R,
+    state: &Arc<store::SqlStore>,
+    revision: String,
+) -> Result<MatchedInventory>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let settings = settings_blocking(state).await?;
+    let online = online_scan_available(&settings);
+    let typed = DependencyRevision::try_new(revision)?;
+    let outcome =
+        fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
+    let DependencyInventoryOutcome::Ready(inventory) = &outcome else {
+        return Ok(MatchedInventory { outcome, transitive: Vec::new(), online });
+    };
+    let (matchable, rejected) = transitive_rows(&inventory.inventory.nodes)?;
+    let transitive = matchable.into_iter().chain(rejected).collect();
+    Ok(MatchedInventory { outcome, transitive, online })
+}
+
 async fn settings_blocking(state: &Arc<store::SqlStore>) -> Result<DependencyInsightSettings> {
     let state = Arc::clone(state);
     run_blocking(INVENTORY_OPERATION, move || configured_settings(&state)).await

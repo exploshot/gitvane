@@ -441,17 +441,19 @@ pub async fn run_started<T>(
     work: impl Future<Output = Result<T>> + ReadStart,
     cx: &mut AsyncApp,
 ) -> Result<T> {
-    let started = work.read_start();
-    let marker = started.clone().map(|started| {
-        let (jobs, messages) = (jobs.clone(), messages.clone());
-        cx.spawn(async move |cx| {
-            started.notified().await;
-            mark_started(&jobs, &messages, id, cx);
-        })
-    });
-    let outcome = work.await;
-    drop(marker);
-    if started.is_some() && !outcome.as_ref().is_err_and(is_cancelled) {
+    let Some(started) = work.read_start() else {
+        return work.await;
+    };
+    let mut work = std::pin::pin!(work);
+    let outcome = tokio::select! {
+        biased;
+        outcome = &mut work => outcome,
+        () = started.notified() => {
+            mark_started(jobs, messages, id, cx);
+            work.as_mut().await
+        }
+    };
+    if !outcome.as_ref().is_err_and(is_cancelled) {
         mark_started(jobs, messages, id, cx);
     }
     outcome

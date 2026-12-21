@@ -3,9 +3,9 @@ use rustix::process::kill_process_group;
 use rustix::process::{Pid, Signal};
 use rustix::process::{WaitId, WaitIdOptions, waitid};
 use shared_errors::Error;
-use std::process::Child;
 
-pub(super) const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
+use super::transport_failed;
+
 #[cfg(target_os = "linux")]
 const PROC_ROOT: &str = "/proc";
 #[cfg(target_os = "linux")]
@@ -249,16 +249,12 @@ pub(super) fn resume_terminal_stops(group: Pid, stopped: TerminalStops) -> Resul
     Ok(())
 }
 
-fn transport_failed() -> Error {
-    Error::RemoteTransport { reason: SSH_TRANSPORT_FAILED }
-}
-
-pub(super) fn child_stopped(child: &Child) -> Result<Option<i32>, Error> {
+pub(super) fn child_stopped(pid: Pid) -> Result<Option<i32>, Error> {
     let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
     let result = unsafe {
         libc::waitid(
             libc::P_PID,
-            child.id() as libc::id_t,
+            pid.as_raw_nonzero().get() as libc::id_t,
             &mut info,
             libc::WSTOPPED | libc::WNOHANG,
         )

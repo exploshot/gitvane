@@ -5,12 +5,13 @@ use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::{StackSubmissionLayer, StackSubmissionObservedTip, StackSubmissionRemoteTip};
 
 use crate::{
+    GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIntent},
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     remotes::{
-        AdvertisedPush, PushDecision, RemoteSession, advertised_ref_oid, filesystem_push_path,
-        find_remote, force_push_ref_under_lease, local_branch_oid, push_url, validated_branch_name,
-        validated_remote_name,
+        AdvertisedPush, PushDecision, RemoteSession, SshContext, advertised_ref_oid,
+        filesystem_push_path, find_remote, force_push_ref_under_lease, local_branch_oid, push_url,
+        validated_branch_name, validated_remote_name,
     },
     repository::{git_err, open_repository},
     stack_graph::{STACK_MAX_NODES, rejected},
@@ -64,7 +65,11 @@ pub fn observe_remote_branch_tips(
     }
     let mut remote = find_remote(&repo, &remote_name)?;
     let url = push_url(&remote)?;
-    let session = RemoteSession::open(url, source)?;
+    let context = SshContext {
+        remote_name: Some(&remote_name),
+        ..SshContext::new(&repo, GitEnvironmentPolicy::ScrubInherited)
+    };
+    let session = RemoteSession::open(url, source, RemoteIntent::Push, context)?;
     let connection = remote
         .connect_auth_with_redirects(
             Direction::Push,
@@ -73,7 +78,7 @@ pub fn observe_remote_branch_tips(
         )
         .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
     let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
-    source.authenticated();
+    session.authenticated()?;
     branch_names
         .iter()
         .zip(&branch_refs)
@@ -128,6 +133,7 @@ pub fn lease_push_submission_layer(
             lease_push_to_filesystem(&repo, &remote_path, &branch_ref, local_oid, expected_oid)
         }
         None => lease_push_over_network(
+            &repo,
             &mut remote,
             &remote_name,
             &branch_ref,
@@ -160,6 +166,7 @@ pub fn decide_submission_lease(
 }
 
 fn lease_push_over_network(
+    repo: &Repository,
     remote: &mut Remote<'_>,
     remote_name: &str,
     branch_ref: &str,
@@ -168,7 +175,7 @@ fn lease_push_over_network(
     source: &dyn CredentialSource,
 ) -> Result<SubmissionLeasePushOutcome, Error> {
     let outcome =
-        force_push_ref_under_lease(remote, source, branch_ref, local_oid, |observed_oid| {
+        force_push_ref_under_lease(repo, remote, source, branch_ref, local_oid, |observed_oid| {
             Ok(decide_submission_lease(local_oid, expected_oid, observed_oid))
         })?;
     source.authenticated();

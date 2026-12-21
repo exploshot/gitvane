@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-#[path = "../src/ssh_transport/terminal_resume.rs"]
+#[path = "../src/ssh_session/terminal_resume.rs"]
 mod terminal_resume;
 
 use crate::common::terminal_sync::{
@@ -28,6 +28,10 @@ use terminal_resume::{
     ChildResume, child_stopped, handoff_process_group, resume_late_terminal_stops,
     resume_terminal_access_stop, resume_terminal_stops, terminal_stops,
 };
+
+fn transport_failed() -> Error {
+    Error::RemoteTransport { reason: "SSH transport command failed" }
+}
 
 const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
 const ROOT_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_ROOT";
@@ -153,7 +157,8 @@ fn terminal_access_session(root: &Path, consume_stop: bool) {
     publish(&root.join("input-ready"), b"ready");
     let member: i32 = std::fs::read_to_string(root.join("member-pid")).unwrap().parse().unwrap();
     let resume = if consume_stop {
-        let signal = child_stopped(&child).unwrap().unwrap();
+        let signal =
+            child_stopped(Pid::from_raw(child.id().try_into().unwrap()).unwrap()).unwrap().unwrap();
         assert_eq!(signal, libc::SIGTTIN);
         assert!(waitid(WaitId::Pid(pid), options).unwrap().is_none());
         ChildResume::ObservedStop(signal)

@@ -1,0 +1,433 @@
+use std::cell::RefCell;
+use std::ffi::{CString, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::time::Duration;
+
+use git2::{Repository, SshExec, SshExecMonitor};
+use rustix::process::Pid;
+use shared_errors::{Error, TransportCause};
+
+use super::TransportCheckpointPhase;
+use super::remote_urls::REPOSITORY_ENVIRONMENT;
+use super::ssh_identity::{command_timeout, prepare, repository_directory, ssh_url_options};
+use crate::GitEnvironmentPolicy;
+use crate::credentials::{
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity, RemoteIntent,
+    SshTransport,
+};
+use crate::git_environment::{configured_pull_value, inherited_config_variables};
+
+#[path = "ssh_session/terminal_foreground.rs"]
+mod terminal_foreground;
+#[path = "ssh_session/terminal_resume.rs"]
+mod terminal_resume;
+
+use terminal_foreground::{TerminalForeground, child_exited, suspend_background_job};
+use terminal_resume::{
+    ChildResume, child_stopped, resume_late_terminal_stops, resume_terminal_access_stop,
+};
+
+const SSH: &str = "ssh";
+const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
+const GIT_SSH_COMMAND: &str = "GIT_SSH_COMMAND";
+const GIT_SSH: &str = "GIT_SSH";
+const CORE_SSH_COMMAND: &str = "core.sshCommand";
+const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
+const GIT_TERMINAL_PROMPT: &str = "GIT_TERMINAL_PROMPT";
+const PROMPT_DISABLED: &str = "0";
+const REMOTE_CONFIG_PREFIX: &str = "remote.";
+const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
+const RECEIVE_PACK_CONFIG_SUFFIX: &str = ".receivepack";
+const STDERR_LIMIT: usize = 8192;
+const COMMAND_NOT_FOUND_EXIT: i32 = 127;
+const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
+const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
+const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
+const SSH_COMMAND_CANCELLED: &str = "SSH transport command cancelled";
+const SSH_COMMAND_STOPPED: &str = "SSH transport command stopped";
+const SSH_SETTING_INVALID: &str = "SSH transport setting contains a null byte";
+const AUTHENTICATION_DENIED: &str = "permission denied";
+const PUBLIC_KEY_DENIED: &str = "publickey";
+const COULD_NOT_RESOLVE_HOST: &str = "could not resolve hostname";
+const NETWORK_UNREACHABLE: &str = "network is unreachable";
+const NO_ROUTE_TO_HOST: &str = "no route to host";
+const CONNECTION_REFUSED: &str = "connection refused";
+const CONNECTION_TIMED_OUT: &str = "connection timed out";
+const HOST_KEY_VERIFICATION_FAILED: &str = "host key verification failed";
+const HOST_IDENTIFICATION_CHANGED: &str = "remote host identification has changed";
+const REPOSITORY_NOT_FOUND: &str = "repository not found";
+const REMOTE_STDERR_PREFIX: &str = "remote:";
+
+pub(crate) type CheckpointHook<'a> = &'a dyn Fn(TransportCheckpointPhase) -> Result<(), Error>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct SshContext<'repo, 'a> {
+    pub(crate) repo: Option<&'repo Repository>,
+    pub(crate) remote_name: Option<&'repo str>,
+    pub(crate) environment: GitEnvironmentPolicy,
+    pub(crate) cancelled: Option<&'a dyn Fn() -> bool>,
+    pub(crate) checkpoint: Option<CheckpointHook<'a>>,
+}
+
+impl<'repo, 'a> SshContext<'repo, 'a> {
+    pub(crate) fn new(repo: &'repo Repository, environment: GitEnvironmentPolicy) -> Self {
+        Self { repo: Some(repo), remote_name: None, environment, cancelled: None, checkpoint: None }
+    }
+
+    pub(crate) fn detached(environment: GitEnvironmentPolicy) -> Self {
+        Self { repo: None, remote_name: None, environment, cancelled: None, checkpoint: None }
+    }
+}
+
+struct SshCommand {
+    line: OsString,
+    shell: bool,
+}
+
+#[derive(Default)]
+struct Supervision {
+    pid: Option<i32>,
+    foreground: Option<TerminalForeground>,
+    stderr: Vec<u8>,
+    exit: Option<(i32, i32)>,
+    abort: Option<Error>,
+}
+
+pub(crate) struct SshSession<'a> {
+    command: CString,
+    command_is_shell: bool,
+    cwd: Option<CString>,
+    env: Vec<CString>,
+    interactive: bool,
+    upload_pack: Option<CString>,
+    receive_pack: Option<CString>,
+    idle_timeout: Duration,
+    cancelled: Option<&'a dyn Fn() -> bool>,
+    checkpoint: Option<CheckpointHook<'a>>,
+    supervision: RefCell<Supervision>,
+}
+
+impl<'a> SshSession<'a> {
+    pub(crate) fn open(
+        url: &str,
+        source: &dyn CredentialSource,
+        intent: RemoteIntent,
+        context: SshContext<'_, 'a>,
+    ) -> Result<Self, Error> {
+        let policy = authorize(source, url, intent)?;
+        Self::with_policy(url, policy, source.interactive_credentials(), context)
+    }
+
+    pub(crate) fn with_policy(
+        url: &str,
+        policy: SshTransport,
+        interactive: bool,
+        context: SshContext<'_, 'a>,
+    ) -> Result<Self, Error> {
+        let command = ssh_command(&policy, context)?;
+        if let (SshTransport::UserConfig, Some(repo)) = (&policy, context.repo) {
+            prepare(repo, url)?;
+        }
+        let cwd = context
+            .repo
+            .map(repository_directory)
+            .transpose()?
+            .map(|path| c_string(path.as_os_str().as_bytes().to_vec()))
+            .transpose()?;
+        Ok(Self {
+            command: c_string(command.line.into_vec())?,
+            command_is_shell: command.shell,
+            cwd,
+            env: environment(&policy, context.environment, interactive)?,
+            interactive,
+            upload_pack: server_command(context, UPLOAD_PACK_CONFIG_SUFFIX)?,
+            receive_pack: server_command(context, RECEIVE_PACK_CONFIG_SUFFIX)?,
+            idle_timeout: command_timeout()?,
+            cancelled: context.cancelled,
+            checkpoint: context.checkpoint,
+            supervision: RefCell::default(),
+        })
+    }
+
+    pub(crate) fn exec(&self) -> SshExec<'_> {
+        let mut supervision = self.supervision.borrow_mut();
+        supervision.stderr.clear();
+        supervision.exit = None;
+        SshExec {
+            command: self.command.clone(),
+            command_is_shell: self.command_is_shell,
+            cwd: self.cwd.clone(),
+            env: self.env.clone(),
+            detach_terminal: !self.interactive,
+            upload_pack: self.upload_pack.clone(),
+            receive_pack: self.receive_pack.clone(),
+            monitor: self,
+        }
+    }
+
+    pub(crate) fn release(&self) -> Result<(), Error> {
+        let mut supervision = self.supervision.borrow_mut();
+        supervision.pid = None;
+        match supervision.foreground.take() {
+            Some(foreground) => foreground.restore(),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn failure(&self, operation: &'static str, url: &str) -> Option<Error> {
+        let mut supervision = self.supervision.borrow_mut();
+        if let Some(abort) = supervision.abort.take() {
+            return Some(abort);
+        }
+        match supervision.exit.take() {
+            Some((0, 0)) | None => None,
+            Some((COMMAND_NOT_FOUND_EXIT, 0)) => {
+                Some(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING })
+            }
+            Some(_) => {
+                Some(classify_network_error(classify_failure(operation, &supervision.stderr), url))
+            }
+        }
+    }
+
+    fn launch_checkpoint(&self) -> Result<(), Error> {
+        match self.checkpoint {
+            Some(checkpoint) => checkpoint(TransportCheckpointPhase::BeforeDispatch),
+            None => Ok(()),
+        }
+    }
+
+    fn supervise(&self, raw_pid: i32, idle: Duration) -> Result<(), Error> {
+        let pid = Pid::from_raw(raw_pid).ok_or_else(transport_failed)?;
+        if self.interactive {
+            self.control_job(pid, raw_pid)?;
+        }
+        if self.cancelled.is_some_and(|cancelled| cancelled()) {
+            return Err(Error::RemoteTransport { reason: SSH_COMMAND_CANCELLED });
+        }
+        self.launch_checkpoint()?;
+        if !self.interactive {
+            if child_stopped(pid)?.is_some() {
+                return Err(Error::RemoteTransport { reason: SSH_COMMAND_STOPPED });
+            }
+            if idle >= self.idle_timeout {
+                return Err(Error::RemoteTransport { reason: SSH_COMMAND_TIMEOUT });
+            }
+        }
+        Ok(())
+    }
+
+    fn control_job(&self, pid: Pid, raw_pid: i32) -> Result<(), Error> {
+        if child_exited(pid)? {
+            return Ok(());
+        }
+        let mut supervision = self.supervision.borrow_mut();
+        let launch = || self.launch_checkpoint();
+        if supervision.pid != Some(raw_pid) {
+            if let Some(previous) = supervision.foreground.take() {
+                previous.restore()?;
+            }
+            supervision.foreground =
+                TerminalForeground::new(pid, ChildResume::AfterTerminalAccessStop, Some(&launch))?;
+            supervision.pid = Some(raw_pid);
+        }
+        if let Some(signal) = child_stopped(pid)? {
+            if let Some(foreground) = supervision.foreground.as_ref() {
+                if resume_terminal_access_stop(pid, signal, || {
+                    foreground.set_child_foreground(pid)
+                })? {
+                    return Ok(());
+                }
+                return foreground.suspend_child(pid, signal);
+            }
+            suspend_background_job()?;
+            supervision.foreground =
+                TerminalForeground::new(pid, ChildResume::ObservedStop(signal), None)?;
+            if supervision.foreground.is_none() {
+                return Err(Error::RemoteTransport { reason: SSH_COMMAND_STOPPED });
+            }
+            return Ok(());
+        }
+        if let Some(foreground) = supervision.foreground.as_ref() {
+            resume_late_terminal_stops(pid, || foreground.set_child_foreground(pid))?;
+        }
+        Ok(())
+    }
+}
+
+impl SshExecMonitor for SshSession<'_> {
+    fn keep_running(&self, pid: i32, idle: Duration) -> bool {
+        match self.supervise(pid, idle) {
+            Ok(()) => true,
+            Err(error) => {
+                self.supervision.borrow_mut().abort.get_or_insert(error);
+                false
+            }
+        }
+    }
+
+    fn error_output(&self, data: &[u8]) {
+        let mut supervision = self.supervision.borrow_mut();
+        supervision.stderr.extend_from_slice(data);
+        let excess = supervision.stderr.len().saturating_sub(STDERR_LIMIT);
+        supervision.stderr.drain(..excess);
+    }
+
+    fn exited(&self, exit_code: i32, signal: i32) {
+        self.supervision.borrow_mut().exit = Some((exit_code, signal));
+    }
+}
+
+fn authorize(
+    source: &dyn CredentialSource,
+    url: &str,
+    intent: RemoteIntent,
+) -> Result<SshTransport, Error> {
+    let request = CredentialRequest::for_remote_url(
+        url,
+        ssh_url_options(url).0,
+        AllowedCredentialKinds {
+            default_helper: false,
+            username: true,
+            ssh_agent: true,
+            user_pass_plaintext: false,
+        },
+        intent,
+    )?;
+    source.ssh_transport(&request)
+}
+
+fn ssh_command(policy: &SshTransport, context: SshContext<'_, '_>) -> Result<SshCommand, Error> {
+    if let SshTransport::Agent { .. } = policy {
+        return Ok(SshCommand { line: SSH_BATCH_COMMAND.into(), shell: true });
+    }
+    if let Some(line) = std::env::var_os(GIT_SSH_COMMAND) {
+        return Ok(SshCommand { line, shell: true });
+    }
+    if let Some(line) = core_ssh_command(context)? {
+        return Ok(SshCommand { line: line.into(), shell: true });
+    }
+    if let Some(line) = std::env::var_os(GIT_SSH) {
+        return Ok(SshCommand { line, shell: false });
+    }
+    Ok(SshCommand { line: SSH.into(), shell: false })
+}
+
+fn core_ssh_command(context: SshContext<'_, '_>) -> Result<Option<String>, Error> {
+    if let Some(repo) = context.repo {
+        return configured_pull_value(repo, CORE_SSH_COMMAND, context.environment);
+    }
+    let config =
+        git2::Config::open_default().map_err(|error| crate::repository::git_err(SSH, error))?;
+    match config.get_string(CORE_SSH_COMMAND) {
+        Ok(command) => Ok(Some(command)),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(crate::repository::git_err(SSH, error)),
+    }
+}
+
+fn server_command(context: SshContext<'_, '_>, suffix: &str) -> Result<Option<CString>, Error> {
+    let (Some(repo), Some(remote_name)) = (context.repo, context.remote_name) else {
+        return Ok(None);
+    };
+    let key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{suffix}");
+    configured_pull_value(repo, &key, context.environment)?
+        .map(|command| c_string(command.into_bytes()))
+        .transpose()
+}
+
+fn environment(
+    policy: &SshTransport,
+    environment: GitEnvironmentPolicy,
+    interactive: bool,
+) -> Result<Vec<CString>, Error> {
+    let mut removed: Vec<&str> = REPOSITORY_ENVIRONMENT.to_vec();
+    removed.extend(inherited_config_variables(environment));
+    let mut added: Vec<(&str, OsString)> = Vec::new();
+    if !interactive {
+        added.push((GIT_TERMINAL_PROMPT, PROMPT_DISABLED.into()));
+    }
+    if let SshTransport::Agent { socket } = policy {
+        removed.push(GIT_SSH);
+        added.push((SSH_AGENT_VARIABLE, socket.into()));
+    }
+    removed.extend(added.iter().map(|(name, _)| *name));
+    std::env::vars_os()
+        .filter(|(name, _)| !removed.iter().any(|removed| name == removed))
+        .chain(added.into_iter().map(|(name, value)| (OsString::from(name), value)))
+        .map(|(mut entry, value)| {
+            entry.push("=");
+            entry.push(value);
+            c_string(entry.into_vec())
+        })
+        .collect()
+}
+
+fn c_string(bytes: Vec<u8>) -> Result<CString, Error> {
+    CString::new(bytes).map_err(|_| Error::Validation { reason: SSH_SETTING_INVALID.to_owned() })
+}
+
+pub(super) fn transport_failed() -> Error {
+    Error::RemoteTransport { reason: SSH_TRANSPORT_FAILED }
+}
+
+pub(super) fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
+    let lower = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    let local = lower
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(REMOTE_STDERR_PREFIX))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let markers = [
+        AUTHENTICATION_DENIED,
+        PUBLIC_KEY_DENIED,
+        COULD_NOT_RESOLVE_HOST,
+        NETWORK_UNREACHABLE,
+        NO_ROUTE_TO_HOST,
+        CONNECTION_REFUSED,
+        CONNECTION_TIMED_OUT,
+        HOST_KEY_VERIFICATION_FAILED,
+        HOST_IDENTIFICATION_CHANGED,
+        REPOSITORY_NOT_FOUND,
+    ];
+    let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
+        let tail = shared_errors::StderrTail::from_stderr(stderr);
+        return if tail.as_str().is_empty() {
+            transport_failed()
+        } else {
+            Error::Git { operation, detail: tail.to_string() }
+        };
+    };
+    Error::Git { operation, detail: detail.to_owned() }
+}
+
+fn classify_network_error(error: Error, url: &str) -> Error {
+    let cause = match &error {
+        Error::Git { detail, .. } => match detail.as_str() {
+            AUTHENTICATION_DENIED | PUBLIC_KEY_DENIED => None,
+            COULD_NOT_RESOLVE_HOST => Some(TransportCause::Dns),
+            NETWORK_UNREACHABLE | NO_ROUTE_TO_HOST => Some(TransportCause::Unreachable),
+            CONNECTION_REFUSED => Some(TransportCause::ConnectionRefused),
+            CONNECTION_TIMED_OUT => Some(TransportCause::TimedOut),
+            HOST_KEY_VERIFICATION_FAILED | HOST_IDENTIFICATION_CHANGED => {
+                Some(TransportCause::HostKey)
+            }
+            REPOSITORY_NOT_FOUND => Some(TransportCause::RepositoryNotFound),
+            _ => return error,
+        },
+        Error::RemoteTransport { reason } if *reason == SSH_TRANSPORT_FAILED => {
+            Some(TransportCause::Protocol)
+        }
+        _ => return error,
+    };
+    let identity = match RemoteIdentity::parse(url) {
+        Ok(identity) => identity,
+        Err(validation) => return validation,
+    };
+    let host = identity.host().to_owned();
+    let username = ssh_url_options(url).0.map(str::to_owned);
+    match cause {
+        Some(cause) => Error::Transport { host, username, cause },
+        None => Error::Authentication { host, username },
+    }
+}

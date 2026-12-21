@@ -1,5 +1,5 @@
 use crate::model::Vertex;
-use crate::model::mermaid_sequence::text_width;
+use crate::model::mermaid_sequence::{box_width, label_size};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,142 +368,270 @@ impl Flowchart {
         ranks
     }
 
-    fn layers(&self, ranks: &[usize]) -> Vec<Vec<usize>> {
-        let Some(deepest) = ranks.iter().copied().max() else { return Vec::new() };
-        let depth = deepest + 1;
-        let mut layers = vec![Vec::new(); depth];
-        for (node, rank) in ranks.iter().enumerate() {
-            layers[*rank].push(node);
-        }
-        let mut slot = vec![0.0_f32; self.nodes.len()];
-        for layer in &mut layers {
-            let barycenter = |node: &usize, slot: &[f32]| {
-                let parents: Vec<f32> = self
-                    .edges
-                    .iter()
-                    .filter(|edge| edge.to == *node && ranks[edge.from] < ranks[*node])
-                    .map(|edge| slot[edge.from])
-                    .collect();
-                if parents.is_empty() {
-                    f32::MAX
-                } else {
-                    parents.iter().sum::<f32>() / parents.len() as f32
-                }
-            };
-            layer.sort_by(|a, b| barycenter(a, &slot).total_cmp(&barycenter(b, &slot)));
-            for (position, node) in layer.iter().enumerate() {
-                slot[*node] = position as f32;
-            }
-        }
-        layers
-    }
-
     pub fn layout(&self) -> FlowchartLayout {
-        let ranks = self.ranks();
-        let layers = self.layers(&ranks);
         let horizontal = self.direction.horizontal();
-        let sizes: Vec<(f32, f32)> = self
+        let reversed = self.direction.reversed();
+        let axes =
+            |(width, height): Axes| if horizontal { (width, height) } else { (height, width) };
+        let rank = self.ranks();
+        let sizes: Vec<Axes> = self
             .nodes
             .iter()
-            .map(|node| {
-                let width = node.label.chars().count() as f32 * theme::DIAGRAM_CHAR_WIDTH_PX
-                    + theme::DIAGRAM_NODE_PAD_PX * 2.0;
-                (width, theme::DIAGRAM_NODE_HEIGHT_PX)
-            })
+            .map(|node| (box_width(&node.label), theme::DIAGRAM_NODE_HEIGHT_PX))
             .collect();
-        let main_size = |node: usize| if horizontal { sizes[node].0 } else { sizes[node].1 };
-        let cross_size = |node: usize| if horizontal { sizes[node].1 } else { sizes[node].0 };
-        let layer_main: Vec<f32> = layers
-            .iter()
-            .map(|layer| layer.iter().map(|node| main_size(*node)).fold(0.0, f32::max))
-            .collect();
-        let layer_cross: Vec<f32> = layers
-            .iter()
-            .map(|layer| {
-                layer.iter().map(|node| cross_size(*node)).sum::<f32>()
-                    + theme::DIAGRAM_NODE_GAP_PX * layer.len().saturating_sub(1) as f32
-            })
-            .collect();
-        let total_cross = layer_cross.iter().copied().fold(0.0, f32::max);
-        let total_main = layer_main.iter().sum::<f32>()
-            + theme::DIAGRAM_LAYER_GAP_PX * layers.len().saturating_sub(1) as f32;
-        let mut centers = vec![(0.0, 0.0); self.nodes.len()];
-        let mut main_start = 0.0;
-        for (index, layer) in layers.iter().enumerate() {
-            let main_center = main_start + layer_main[index] / 2.0;
-            let mut cross = (total_cross - layer_cross[index]) / 2.0;
-            for node in layer {
-                let cross_center = cross + cross_size(*node) / 2.0;
-                let main =
-                    if self.direction.reversed() { total_main - main_center } else { main_center };
-                centers[*node] =
-                    if horizontal { (main, cross_center) } else { (cross_center, main) };
-                cross += cross_size(*node) + theme::DIAGRAM_NODE_GAP_PX;
-            }
-            main_start += layer_main[index] + theme::DIAGRAM_LAYER_GAP_PX;
+        let mut items = Items::default();
+        for (index, size) in sizes.iter().enumerate() {
+            let (main, cross) = axes(*size);
+            items.push(rank[index] * RANK_STEP, main, cross);
         }
+        let mut chains = Vec::new();
+        let mut loops = Vec::new();
+        for (index, edge) in self.edges.iter().enumerate().filter(|(_, edge)| edge.visible) {
+            let label = edge.label.as_deref().map(|text| axes(label_size(text)));
+            if edge.from == edge.to {
+                let cross = label.map_or(0.0, |(_, cross)| cross);
+                if let Some((main, _)) = label {
+                    items.main[edge.from] = items.main[edge.from].max(main);
+                }
+                loops.push(SelfLoop {
+                    edge: index,
+                    offset: items.extra[edge.from],
+                    label_cross: cross,
+                });
+                items.extra[edge.from] += theme::DIAGRAM_SELF_LOOP_PX + cross;
+                continue;
+            }
+            let flipped = rank[edge.from] > rank[edge.to];
+            let (upper, lower) = if flipped { (edge.to, edge.from) } else { (edge.from, edge.to) };
+            let between = items.rank[upper] + 1..items.rank[lower];
+            let label_step = between.len().saturating_sub(1) / 2;
+            let mut path = vec![upper];
+            let mut label_item = None;
+            for (step, level) in between.enumerate() {
+                let carries = step == label_step && label.is_some();
+                let (main, cross) = match label {
+                    Some(size) if carries => size,
+                    _ => (theme::DIAGRAM_EDGE_LANE_PX, theme::DIAGRAM_EDGE_LANE_PX),
+                };
+                let dummy = items.push(level, main, cross);
+                if carries {
+                    label_item = Some(dummy);
+                }
+                path.push(dummy);
+            }
+            path.push(lower);
+            chains.push(Chain { edge: index, path, flipped, label: label_item });
+        }
+        let count = items.rank.len();
+        let (mut up, mut down) = (vec![Vec::new(); count], vec![Vec::new(); count]);
+        for pair in chains.iter().flat_map(|chain| chain.path.windows(2)) {
+            down[pair[0]].push(pair[1]);
+            up[pair[1]].push(pair[0]);
+        }
+        let depth = items.rank.iter().copied().max().map_or(0, |deepest| deepest + 1);
+        let mut layers = vec![Vec::new(); depth];
+        for item in 0..count {
+            layers[items.rank[item]].push(item);
+        }
+        order_layers(&mut layers, &up, &down);
+        let mut center = vec![0.0; count];
+        for layer in &layers {
+            place_layer(layer, &items, &mut center, |_, _| 0.0);
+        }
+        for _ in 0..theme::DIAGRAM_PLACE_PASSES {
+            for layer in layers.iter().skip(1) {
+                place_layer(layer, &items, &mut center, |item, at| {
+                    mean_or(up[item].iter().map(|near| at[*near]), at[item])
+                });
+            }
+            for layer in layers.iter().rev().skip(1) {
+                place_layer(layer, &items, &mut center, |item, at| {
+                    mean_or(down[item].iter().map(|near| at[*near]), at[item])
+                });
+            }
+        }
+        let mut band = vec![(0.0, 0.0); depth];
+        let mut cursor = 0.0;
+        for (level, layer) in layers.iter().enumerate().filter(|(_, layer)| !layer.is_empty()) {
+            let extent = layer.iter().map(|item| items.main[*item]).fold(0.0, f32::max);
+            band[level] = (cursor, cursor + extent);
+            cursor += extent + theme::DIAGRAM_RANK_GAP_PX;
+        }
+        let total_main = (cursor - theme::DIAGRAM_RANK_GAP_PX).max(0.0);
+        let left =
+            (0..count).map(|item| center[item] - items.cross[item] / 2.0).fold(f32::MAX, f32::min);
+        let total_cross = (0..count)
+            .map(|item| center[item] + items.cross[item] / 2.0 + items.extra[item])
+            .fold(f32::MIN, f32::max)
+            - left;
         let margin = theme::DIAGRAM_MARGIN_PX;
-        let (width, height) =
-            if horizontal { (total_main, total_cross) } else { (total_cross, total_main) };
-        let placed: Vec<PlacedNode> = self
+        let screen = |main: f32, cross: f32| {
+            let main = margin + if reversed { total_main - main } else { main };
+            let cross = cross - left + margin;
+            if horizontal { (main, cross) } else { (cross, main) }
+        };
+        let middle = |item: usize| (band[items.rank[item]].0 + band[items.rank[item]].1) / 2.0;
+        let nodes: Vec<PlacedNode> = self
             .nodes
             .iter()
             .enumerate()
             .map(|(index, node)| PlacedNode {
                 label: node.label.clone(),
                 shape: node.shape,
-                center: (centers[index].0 + margin, centers[index].1 + margin),
+                center: screen(middle(index), center[index]),
                 size: sizes[index],
             })
             .collect();
         let mut edges = Vec::new();
-        for edge in self.edges.iter().filter(|edge| edge.visible) {
-            let (from, to) = (&placed[edge.from], &placed[edge.to]);
-            if edge.from == edge.to {
-                edges.extend(self_loop(from, edge.label.clone(), edge.arrow));
-                continue;
+        for chain in &chains {
+            let edge = &self.edges[chain.edge];
+            let mut points: Vec<Axes> = Vec::new();
+            for (step, &item) in chain.path.iter().enumerate() {
+                let (start, end) = band[items.rank[item]];
+                let at = center[item];
+                let half = if item < sizes.len() { Some(axes(sizes[item]).0 / 2.0) } else { None };
+                if step > 0 {
+                    points.push((start, at));
+                    points.extend(half.map(|half| (middle(item) - half, at)));
+                }
+                if step + 1 < chain.path.len() {
+                    points.extend(half.map(|half| (middle(item) + half, at)));
+                    points.push((end, at));
+                }
             }
-            edges.push(PlacedEdge {
-                tail: border_point(from, to.center),
-                tip: border_point(to, from.center),
-                label: edge.label.clone(),
-                arrow: edge.arrow,
-            });
+            points.dedup();
+            if chain.flipped {
+                points.reverse();
+            }
+            let segments = points.len() - 1;
+            for (step, pair) in points.windows(2).enumerate() {
+                let tail = screen(pair[0].0, pair[0].1);
+                let carries = step == 0 && chain.label.is_some();
+                edges.push(PlacedEdge {
+                    tail,
+                    tip: screen(pair[1].0, pair[1].1),
+                    label: edge.label.clone().filter(|_| carries),
+                    label_center: chain
+                        .label
+                        .map_or(tail, |item| screen(middle(item), center[item])),
+                    arrow: edge.arrow && step + 1 == segments,
+                });
+            }
         }
-        let loop_pad = self
-            .edges
-            .iter()
-            .filter(|edge| edge.visible && edge.from == edge.to)
-            .map(|edge| theme::DIAGRAM_SELF_LOOP_PX + edge.label.as_deref().map_or(0.0, text_width))
-            .fold(0.0, f32::max);
-        FlowchartLayout {
-            size: (width + margin * 2.0 + loop_pad, height + margin * 2.0),
-            nodes: placed,
-            edges,
+        for self_loop in &loops {
+            let edge = &self.edges[self_loop.edge];
+            let (main_size, cross_size) = axes(sizes[edge.from]);
+            let (main, base) = (middle(edge.from), center[edge.from] + cross_size / 2.0);
+            let rail = base + self_loop.offset + theme::DIAGRAM_SELF_LOOP_PX;
+            let quarter = main_size / 4.0;
+            let corners = [
+                (main - quarter, base),
+                (main - quarter, rail),
+                (main + quarter, rail),
+                (main + quarter, base),
+            ];
+            let label_center = screen(main, rail + self_loop.label_cross / 2.0);
+            for (step, pair) in corners.windows(2).enumerate() {
+                edges.push(PlacedEdge {
+                    tail: screen(pair[0].0, pair[0].1),
+                    tip: screen(pair[1].0, pair[1].1),
+                    label: edge.label.clone().filter(|_| step == 1),
+                    label_center,
+                    arrow: edge.arrow && step == 2,
+                });
+            }
+        }
+        let (width, height) =
+            if horizontal { (total_main, total_cross) } else { (total_cross, total_main) };
+        FlowchartLayout { size: (width + margin * 2.0, height + margin * 2.0), nodes, edges }
+    }
+}
+
+const RANK_STEP: usize = 2;
+
+type Axes = (f32, f32);
+
+#[derive(Default)]
+struct Items {
+    rank: Vec<usize>,
+    main: Vec<f32>,
+    cross: Vec<f32>,
+    extra: Vec<f32>,
+}
+
+impl Items {
+    fn push(&mut self, rank: usize, main: f32, cross: f32) -> usize {
+        self.rank.push(rank);
+        self.main.push(main);
+        self.cross.push(cross);
+        self.extra.push(0.0);
+        self.rank.len() - 1
+    }
+}
+
+struct Chain {
+    edge: usize,
+    path: Vec<usize>,
+    flipped: bool,
+    label: Option<usize>,
+}
+
+struct SelfLoop {
+    edge: usize,
+    offset: f32,
+    label_cross: f32,
+}
+
+fn mean_or(values: impl Iterator<Item = f32>, fallback: f32) -> f32 {
+    let (sum, count) = values.fold((0.0, 0.0), |(sum, count), value| (sum + value, count + 1.0));
+    if count > 0.0 { sum / count } else { fallback }
+}
+
+fn order_layers(layers: &mut [Vec<usize>], up: &[Vec<usize>], down: &[Vec<usize>]) {
+    let mut slot = vec![0.0_f32; up.len()];
+    for item in layers.iter().flat_map(|layer| layer.iter().enumerate()) {
+        slot[*item.1] = item.0 as f32;
+    }
+    for sweep in 0..theme::DIAGRAM_ORDER_SWEEPS {
+        let downward = sweep % 2 == 0;
+        let near = if downward { up } else { down };
+        let mut levels: Vec<usize> = (0..layers.len()).collect();
+        if !downward {
+            levels.reverse();
+        }
+        for level in levels {
+            let mut keyed: Vec<(f32, usize)> = layers[level]
+                .iter()
+                .map(|item| {
+                    (mean_or(near[*item].iter().map(|other| slot[*other]), slot[*item]), *item)
+                })
+                .collect();
+            keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (position, (_, item)) in keyed.iter().enumerate() {
+                slot[*item] = position as f32;
+            }
+            layers[level] = keyed.into_iter().map(|(_, item)| item).collect();
         }
     }
 }
 
-fn self_loop(node: &PlacedNode, label: Option<String>, arrow: bool) -> [PlacedEdge; 3] {
-    let right = node.center.0 + node.size.0 / 2.0;
-    let out = right + theme::DIAGRAM_SELF_LOOP_PX;
-    let quarter = node.size.1 / 4.0;
-    let (upper, lower) = (node.center.1 - quarter, node.center.1 + quarter);
-    [
-        PlacedEdge { tail: (right, upper), tip: (out, upper), label: None, arrow: false },
-        PlacedEdge { tail: (out, upper), tip: (out, lower), label, arrow: false },
-        PlacedEdge { tail: (out, lower), tip: (right, lower), label: None, arrow },
-    ]
-}
-
-fn border_point(node: &PlacedNode, toward: Vertex) -> Vertex {
-    let (dx, dy) = (toward.0 - node.center.0, toward.1 - node.center.1);
-    let reach = |half: f32, delta: f32| if delta == 0.0 { f32::MAX } else { half / delta.abs() };
-    let scale = reach(node.size.0 / 2.0, dx).min(reach(node.size.1 / 2.0, dy));
-    if scale == f32::MAX {
-        return node.center;
+fn place_layer(
+    layer: &[usize],
+    items: &Items,
+    center: &mut [f32],
+    wanted: impl Fn(usize, &[f32]) -> f32,
+) {
+    let mut end: Option<f32> = None;
+    for &item in layer {
+        let half = items.cross[item] / 2.0;
+        let want = wanted(item, center);
+        let at = match end {
+            Some(end) => want.max(end + theme::DIAGRAM_NODE_GAP_PX + half),
+            None => want,
+        };
+        center[item] = at;
+        end = Some(at + half + items.extra[item]);
     }
-    (node.center.0 + dx * scale, node.center.1 + dy * scale)
 }
 
 #[derive(Debug, Clone)]
@@ -519,6 +647,7 @@ pub struct PlacedEdge {
     pub tail: Vertex,
     pub tip: Vertex,
     pub label: Option<String>,
+    pub label_center: Vertex,
     pub arrow: bool,
 }
 

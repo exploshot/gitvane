@@ -121,6 +121,10 @@ pub(super) fn text_width(text: &str) -> f32 {
     text.chars().count() as f32 * theme::DIAGRAM_CHAR_WIDTH_PX
 }
 
+pub fn label_size(text: &str) -> (f32, f32) {
+    (text_width(text) + theme::DIAGRAM_LABEL_PAD_PX * 2.0, theme::DIAGRAM_LABEL_HEIGHT_PX)
+}
+
 pub(super) fn box_width(text: &str) -> f32 {
     text_width(text) + theme::DIAGRAM_NODE_PAD_PX * 2.0
 }
@@ -571,7 +575,8 @@ impl SequenceDiagram {
                     let (center, width) = match *placement {
                         NotePlacement::Over(first, last) => {
                             let span = column(last) - column(first);
-                            ((column(first) + column(last)) / 2.0, own.max(span))
+                            let reach = span + theme::SEQUENCE_NOTE_GAP_PX * 2.0;
+                            ((column(first) + column(last)) / 2.0, own.max(reach))
                         }
                         NotePlacement::LeftOf(target) => {
                             (column(target) - theme::SEQUENCE_NOTE_GAP_PX - own / 2.0, own)
@@ -639,13 +644,17 @@ impl SequenceDiagram {
             }
         }
         let margin = theme::DIAGRAM_MARGIN_PX;
-        let left =
-            nodes.iter().map(|node| node.center.0 - node.size.0 / 2.0).fold(frame_left, f32::min);
+        let left = nodes
+            .iter()
+            .map(|node| node.center.0 - node.size.0 / 2.0)
+            .chain(strokes.iter().map(|stroke| stroke.0.0.min(stroke.1.0)))
+            .chain(labels.iter().map(|(point, _)| point.0))
+            .fold(frame_left, f32::min);
         let right = nodes
             .iter()
             .map(|node| node.center.0 + node.size.0 / 2.0)
             .chain(strokes.iter().map(|stroke| stroke.0.0.max(stroke.1.0)))
-            .chain(labels.iter().map(|(point, text)| point.0 + text_width(text)))
+            .chain(labels.iter().map(|(point, text)| point.0 + label_size(text).0))
             .fold(frame_right, f32::max);
         let shift = |point: Vertex| (point.0 - left + margin, point.1 + margin + lift);
         for node in &mut nodes {

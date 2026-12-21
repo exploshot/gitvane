@@ -1,14 +1,20 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, ElementId, div, px, rgb};
+use gpui::{
+    AnyElement, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
+    anchored, deferred, div, px, rgb,
+};
 
-use crate::atoms::{EdgeTone, ScrollRegion, Stroke, edge_layer};
+use crate::atoms::{
+    EdgeTone, IconButtonKind, IconName, ScrollRegion, Stroke, edge_layer, icon_button, press,
+};
+use crate::copy;
 use crate::model::{
     DiagramLayout, DiagramShape, Flowchart, FlowchartLayout, PlacedNode, SequenceDiagram, Vertex,
-    class_layout, gantt_layout, parse_state_diagram, pie_layout,
+    class_layout, gantt_layout, label_size, parse_state_diagram, pie_layout,
 };
-use crate::molecules::diagram_source_block;
+use crate::molecules::{FocusTrap, diagram_source_block, dismissable_overlay};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
@@ -38,50 +44,56 @@ fn node_element(node: &PlacedNode) -> impl IntoElement {
         .rounded(px(radius))
         .type_secondary()
         .text_color(rgb(palette.text))
+        .whitespace_nowrap()
         .child(node.label.clone())
 }
 
-fn edge_label(center: (f32, f32), label: String) -> impl IntoElement {
+fn edge_label(top_left: Vertex, label: String) -> impl IntoElement {
     let palette = theme::palette();
+    let (width, height) = label_size(&label);
     div()
         .absolute()
-        .left(px(center.0))
-        .top(px(center.1))
-        .px_1()
+        .left(px(top_left.0))
+        .top(px(top_left.1))
+        .w(px(width))
+        .h(px(height))
+        .flex()
+        .items_center()
+        .justify_center()
         .bg(rgb(palette.surface))
         .type_secondary()
         .text_color(rgb(palette.text_muted))
+        .whitespace_nowrap()
         .child(label)
 }
 
-fn diagram_canvas(
-    id: ElementId,
+#[derive(Clone)]
+struct Canvas {
     size: (f32, f32),
-    nodes: &[PlacedNode],
+    nodes: Vec<PlacedNode>,
     strokes: Rc<[Stroke]>,
     arrows: Rc<[Stroke]>,
     labels: Vec<(Vertex, String)>,
-) -> AnyElement {
-    v_flex()
-        .scroll_x(id)
-        .child(
-            div()
-                .relative()
-                .flex_none()
-                .w(px(size.0))
-                .h(px(size.1))
-                .child(edge_layer(strokes, arrows))
-                .children(nodes.iter().map(node_element))
-                .children(labels.into_iter().map(|(at, label)| edge_label(at, label))),
-        )
-        .into_any_element()
+}
+
+impl Canvas {
+    fn content(&self) -> impl IntoElement {
+        div()
+            .relative()
+            .flex_none()
+            .w(px(self.size.0))
+            .h(px(self.size.1))
+            .child(edge_layer(self.strokes.clone(), self.arrows.clone()))
+            .children(self.nodes.iter().map(node_element))
+            .children(self.labels.iter().cloned().map(|(at, label)| edge_label(at, label)))
+    }
 }
 
 fn tone(segments: impl Iterator<Item = (Vertex, Vertex)>) -> Rc<[Stroke]> {
     segments.map(|(tail, tip)| (tail, tip, EdgeTone::Faint)).collect()
 }
 
-fn flowchart_element(id: ElementId, layout: FlowchartLayout) -> AnyElement {
+fn flowchart_canvas(layout: FlowchartLayout) -> Canvas {
     let strokes = tone(layout.edges.iter().map(|edge| (edge.tail, edge.tip)));
     let arrows =
         tone(layout.edges.iter().filter(|edge| edge.arrow).map(|edge| (edge.tail, edge.tip)));
@@ -89,17 +101,134 @@ fn flowchart_element(id: ElementId, layout: FlowchartLayout) -> AnyElement {
         .edges
         .iter()
         .filter_map(|edge| {
-            let middle = ((edge.tail.0 + edge.tip.0) / 2.0, (edge.tail.1 + edge.tip.1) / 2.0);
-            edge.label.clone().map(|label| (middle, label))
+            let label = edge.label.clone()?;
+            let (width, height) = label_size(&label);
+            Some(((edge.label_center.0 - width / 2.0, edge.label_center.1 - height / 2.0), label))
         })
         .collect();
-    diagram_canvas(id, layout.size, &layout.nodes, strokes, arrows, labels)
+    Canvas { size: layout.size, nodes: layout.nodes, strokes, arrows, labels }
 }
 
-fn strokes_element(id: ElementId, layout: DiagramLayout) -> AnyElement {
-    let strokes = tone(layout.strokes.iter().copied());
-    let arrows = tone(layout.arrows.iter().copied());
-    diagram_canvas(id, layout.size, &layout.nodes, strokes, arrows, layout.labels)
+fn strokes_canvas(layout: DiagramLayout) -> Canvas {
+    Canvas {
+        size: layout.size,
+        nodes: layout.nodes,
+        strokes: tone(layout.strokes.iter().copied()),
+        arrows: tone(layout.arrows.iter().copied()),
+        labels: layout.labels,
+    }
+}
+
+fn parse_canvas(source: &str) -> Option<Canvas> {
+    if let Ok(chart) = Flowchart::parse(source).or_else(|_| parse_state_diagram(source)) {
+        return Some(flowchart_canvas(chart.layout()));
+    }
+    SequenceDiagram::parse(source)
+        .and_then(|diagram| diagram.layout())
+        .or_else(|_| class_layout(source))
+        .or_else(|_| pie_layout(source))
+        .or_else(|_| gantt_layout(source))
+        .ok()
+        .map(strokes_canvas)
+}
+
+#[derive(IntoElement)]
+struct DiagramView {
+    id: ElementId,
+    canvas: Canvas,
+}
+
+fn close_viewer(state: &gpui::Entity<Option<FocusHandle>>, window: &mut Window, cx: &mut App) {
+    state.update(cx, |focus, cx| {
+        *focus = None;
+        cx.notify();
+    });
+    window.refresh();
+}
+
+impl RenderOnce for DiagramView {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let palette = theme::palette();
+        let state =
+            window.use_keyed_state((self.id.clone(), "viewer"), cx, |_, _| None::<FocusHandle>);
+        let open = state.clone();
+        let show = Rc::new(move |window: &mut Window, cx: &mut App| {
+            open.update(cx, |focus, cx| {
+                let handle = cx.focus_handle();
+                window.focus(&handle, cx);
+                *focus = Some(handle);
+                cx.notify();
+            });
+        });
+        let open_inline = show.clone();
+        let expand: SharedString = format!("{}-expand", self.id).into();
+        let inline = div()
+            .id((self.id.clone(), "inline-frame"))
+            .relative()
+            .cursor_pointer()
+            .on_click(move |_, window, cx| open_inline(window, cx))
+            .child(
+                v_flex()
+                    .scroll_x((self.id.clone(), "inline"))
+                    .child(self.canvas.content())
+                    .into_any_element(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
+                    .right(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
+                    .child(icon_button(
+                        expand,
+                        IconName::Maximize2,
+                        copy::DIAGRAM_EXPAND,
+                        IconButtonKind::Compact,
+                        press(move |_, window, cx| show(window, cx)),
+                    )),
+            );
+        let Some(focus) = state.read(cx).clone() else { return inline };
+        let viewport = window.viewport_size();
+        let inset = px(theme::DIAGRAM_VIEWER_INSET_PX);
+        let dismiss = state.clone();
+        let keyboard = state.clone();
+        let close_id: SharedString = format!("{}-close", self.id).into();
+        let close = state.clone();
+        let panel = v_flex()
+            .relative()
+            .w(viewport.width - inset * 2.0)
+            .h(viewport.height - inset * 2.0)
+            .bg(rgb(palette.surface))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .rounded(px(theme::RADIUS_MD_PX))
+            .child(div().flex_1().min_h_0().child(
+                v_flex().scroll_xy((self.id.clone(), "viewer-scroll")).child(self.canvas.content()),
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
+                    .right(px(theme::DIAGRAM_EXPAND_ICON_INSET_PX))
+                    .child(icon_button(
+                        close_id,
+                        IconName::X,
+                        copy::DIAGRAM_CLOSE,
+                        IconButtonKind::Compact,
+                        press(move |_, window, cx| close_viewer(&close, window, cx)),
+                    )),
+            );
+        let overlay =
+            dismissable_overlay(panel, move |_, window, cx| close_viewer(&dismiss, window, cx))
+                .relative()
+                .w(viewport.width)
+                .h(viewport.height)
+                .trap_focus(&focus)
+                .on_escape(move |_, window, cx| close_viewer(&keyboard, window, cx));
+        div().child(inline).child(
+            deferred(anchored().position(Default::default()).snap_to_window().child(overlay))
+                .with_priority(theme::DIAGRAM_VIEWER_PRIORITY),
+        )
+    }
 }
 
 pub fn diagram_block(id: impl Into<ElementId>, source: &str) -> AnyElement {
@@ -107,16 +236,8 @@ pub fn diagram_block(id: impl Into<ElementId>, source: &str) -> AnyElement {
     if source.len() > theme::DIAGRAM_MAX_SOURCE_BYTES {
         return diagram_source_block(id, source).into_any_element();
     }
-    if let Ok(chart) = Flowchart::parse(source).or_else(|_| parse_state_diagram(source)) {
-        return flowchart_element(id, chart.layout());
-    }
-    let layout = SequenceDiagram::parse(source)
-        .and_then(|diagram| diagram.layout())
-        .or_else(|_| class_layout(source))
-        .or_else(|_| pie_layout(source))
-        .or_else(|_| gantt_layout(source));
-    match layout {
-        Ok(layout) => strokes_element(id, layout),
-        Err(_) => diagram_source_block(id, source).into_any_element(),
+    match parse_canvas(source) {
+        Some(canvas) => DiagramView { id, canvas }.into_any_element(),
+        None => diagram_source_block(id, source).into_any_element(),
     }
 }

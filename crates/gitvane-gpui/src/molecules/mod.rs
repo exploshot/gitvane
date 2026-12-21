@@ -115,6 +115,7 @@ mod timeline_row;
 mod titled_section;
 mod toast_card;
 mod uncommitted_row;
+mod overlay_frame;
 mod window_controls;
 mod window_frame;
 mod workspace_tab;
@@ -290,6 +291,7 @@ pub use timeline_row::timeline_rows;
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
+pub use overlay_frame::{FocusTrap, backdrop, dismissable_overlay};
 pub use window_controls::{
     ControlSpec, WindowControlHandler, control_specs, perform_window_control, window_controls,
 };

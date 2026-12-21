@@ -15,6 +15,8 @@ use providers::transport::SpendCaller;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
+use crate::support;
+
 const UNSAFE_URL: &str = "file:///tmp/provider-entity";
 const CHECK_NAME: &str = "External status";
 const CHECK_SUMMARY: &str = "Provider summary";
@@ -48,37 +50,37 @@ fn assert_refused(review: bool, detail: Option<ReviewCheck>) {
     let summary = if review {
         let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
         let target = crate::review_verdict_before_status::target();
-        let window = cx.add_window(|_, cx| {
+        let (view, window) = cx.add_window_view(|_, cx| {
             ReviewView::new(runtime, target, messages.clone(), jobs, None, panes, cx)
         });
-        window
-            .update(&mut cx, |view, window, cx| {
-                if let Some(check) = detail {
-                    let browser = ReviewAction::OpenCheckUrl(check.url.clone());
-                    view.update(cx, |view, cx| {
-                        view.handle(ReviewAction::OpenCheck(Box::new(check)), cx)
-                    });
-                    for _ in 0..DETAIL_RENDERS {
-                        window.draw(cx).clear(cx);
-                        assert!(window.debug_bounds(REVIEW_CHECK_LOG_MODAL_SELECTOR).is_some());
-                        assert!(window.debug_bounds(CHECK_NAME).is_some());
-                        assert!(window.debug_bounds(CHECK_SUMMARY).is_some());
-                        assert!(window.debug_bounds(copy::REVIEW_CHECK_NO_LOG).is_some());
-                    }
-                    view.update(cx, |view, cx| {
-                        assert_eq!(messages.read(cx).entries().len(), 0);
-                        view.handle(browser, cx);
-                        view.handle(ReviewAction::CloseCheckLog, cx);
-                    });
-                    window.draw(cx).clear(cx);
-                    assert!(window.debug_bounds(REVIEW_CHECK_LOG_MODAL_SELECTOR).is_none());
-                } else {
-                    view.update(cx, |view, cx| {
-                        view.handle(ReviewAction::OpenCheckUrl(Some(UNSAFE_URL.to_owned())), cx);
-                    });
+        if let Some(check) = detail {
+            let browser = ReviewAction::OpenCheckUrl(check.url.clone());
+            view.update(window, |view, cx| {
+                view.handle(ReviewAction::OpenCheck(Box::new(check)), cx)
+            });
+            for _ in 0..DETAIL_RENDERS {
+                support::redraw(window);
+                for selector in [
+                    REVIEW_CHECK_LOG_MODAL_SELECTOR,
+                    CHECK_NAME,
+                    CHECK_SUMMARY,
+                    copy::REVIEW_CHECK_NO_LOG,
+                ] {
+                    assert!(support::bounds(window, selector.to_owned()).is_some(), "{selector}");
                 }
-            })
-            .expect("review window");
+            }
+            assert_eq!(messages.read_with(window, |messages, _| messages.entries().len()), 0);
+            view.update(window, |view, cx| {
+                view.handle(browser, cx);
+                view.handle(ReviewAction::CloseCheckLog, cx);
+            });
+            support::redraw(window);
+            assert!(support::bounds(window, REVIEW_CHECK_LOG_MODAL_SELECTOR.to_owned()).is_none());
+        } else {
+            view.update(window, |view, cx| {
+                view.handle(ReviewAction::OpenCheckUrl(Some(UNSAFE_URL.to_owned())), cx)
+            });
+        }
         copy::REVIEW_CHECK_OPEN_FAILED
     } else {
         let runtime = Arc::new(PullRequestRuntime::new(tokio.handle().clone(), environment));

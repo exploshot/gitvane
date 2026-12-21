@@ -447,8 +447,8 @@ pub use provider_card::{
     CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,
 };
 pub use provider_review::{
-    CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability, ReviewCheck,
-    ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
+    CheckDuration, CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability,
+    ReviewCheck, ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
     ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
     StatusEffect, files_failure_reportable, patch_download_name, prepare_files, read_files,
     split_status_diagnostics,

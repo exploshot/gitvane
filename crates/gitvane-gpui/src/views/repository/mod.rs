@@ -173,7 +173,6 @@ mod issue_pill;
 mod issues;
 mod local_review;
 mod management;
-mod markdown_link;
 mod modal_focus;
 mod operations;
 mod ownership;
@@ -363,8 +362,6 @@ pub struct RepositoryView {
     pill_card: CommitCard,
     branch_card: CommitCard,
     issue_pill: IssuePill,
-    markdown_provider:
-        Option<(shared_types::provider::ProviderRepository, shared_types::provider::ProviderKind)>,
     dependency_card: CommitCard,
     blame_card: CommitCard,
     stack_pr_card: CommitCard,
@@ -578,7 +575,6 @@ impl RepositoryView {
             pill_card: CommitCard::default(),
             branch_card: CommitCard::default(),
             issue_pill: IssuePill::default(),
-            markdown_provider: None,
             dependency_card: CommitCard::default(),
             blame_card: CommitCard::default(),
             stack_pr_card: CommitCard::default(),
@@ -4701,14 +4697,18 @@ impl RepositoryView {
     }
 
     fn reveal_commit(&mut self, revision: &str, cx: &mut Context<Self>) {
-        self.supersede_reveal();
-        self.reveal_retries = 0;
-        self.open_diff(cx);
+        self.begin_reveal(cx);
         if self.show_revealed(revision, cx) {
             return;
         }
         let known_snapshot = self.graph.snapshot().map(str::to_owned);
         self.reveal_window(revision, known_snapshot, cx);
+    }
+
+    fn begin_reveal(&mut self, cx: &mut Context<Self>) {
+        self.supersede_reveal();
+        self.reveal_retries = 0;
+        self.open_diff(cx);
     }
 
     fn supersede_reveal(&mut self) {

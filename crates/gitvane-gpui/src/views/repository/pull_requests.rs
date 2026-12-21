@@ -234,15 +234,15 @@ impl RepositoryView {
         self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(linked) => {
-                    let markdown_provider = linked.clone();
                     let origin = linked
+                        .as_ref()
                         .map(|(repository, kind)| {
-                            AvatarOrigin::for_connection(kind, &repository.web_url)
+                            AvatarOrigin::for_connection(*kind, &repository.web_url)
                         })
                         .filter(AvatarOrigin::is_github);
                     let github = origin.is_some();
                     if view.graph.set_picture_origin(generation, origin) {
-                        view.markdown_provider = markdown_provider;
+                        view.settings.set_provider(linked);
                         cx.notify();
                         if github {
                             view.resolve_account_emails(generation, cx);
@@ -251,7 +251,7 @@ impl RepositoryView {
                 }
                 Err(error) => {
                     if view.graph.set_picture_origin(generation, None) {
-                        view.markdown_provider = None;
+                        view.settings.set_provider(None);
                         view.report_operation_error(copy::PROVIDER_LINK_FAILURE, &error, cx);
                     }
                 }

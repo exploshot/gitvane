@@ -80,7 +80,6 @@ mod local_pull_requests;
 mod local_review;
 mod managed;
 mod management;
-mod markdown_link;
 mod menu_highlight;
 mod mermaid_class;
 mod mermaid_flowchart;
@@ -391,7 +390,6 @@ pub use management::{
     SubtreePushPlan, SubtreeSubmission, TeamDocumentCreatePlan, TeamDocumentSyncPlan,
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
-pub use markdown_link::{MarkdownTarget, markdown_target, tracker_markdown_target};
 pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use mermaid_class::class_layout;
 pub use mermaid_flowchart::{

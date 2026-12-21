@@ -1,6 +1,6 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use gpui::{AppContext, Context, TestAppContext};
+use gpui::{AppContext, Context, Entity, TestAppContext};
 use shared_types::provider::ProviderReferenceOutcome;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{IssueDetails, TrackerConnection, TrackerIssuePreview, TrackerSource};
@@ -23,6 +23,12 @@ const MISSING: &str = "NGG-999999";
 
 fn with_repository(
     run: impl FnOnce(&mut RepositoryView, &mut Context<RepositoryView>),
+) -> Option<String> {
+    with_repository_app(|repository, _, cx| repository.update(cx, run))
+}
+
+pub(super) fn with_repository_app(
+    run: impl FnOnce(Entity<RepositoryView>, Entity<MessageCentre>, &mut TestAppContext),
 ) -> Option<String> {
     let root = tempfile::tempdir().expect("temporary directory");
     let runtime = Runtime::new().expect("runtime");
@@ -65,7 +71,7 @@ fn with_repository(
             backend,
             root.path().to_path_buf(),
             RepositoryHeader { label: ISSUE.into(), location: None, recents: Vec::new() },
-            messages,
+            messages.clone(),
             jobs,
             Rc::new(RefCell::new(CommitDrafts::default())),
             cx,
@@ -111,7 +117,7 @@ fn with_repository(
         ));
         assert_eq!(view.issues.visible().len(), 1);
     });
-    repository.update(&mut cx, run);
+    run(repository, messages, &mut cx);
     cx.opened_url()
 }
 

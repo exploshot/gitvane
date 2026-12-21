@@ -471,6 +471,7 @@ pub fn pull_request_assignee_id(key: &str, login: &str) -> SharedString {
 
 pub const PR_HOVERCARD_ID: &str = "pr-hovercard";
 pub const PR_HOVERCARD_OPEN_ID: &str = "pr-hovercard-open";
+pub const PR_HOVERCARD_BROWSER_ID: &str = "pr-hovercard-browser";
 const PR_BADGE_PREFIX: &str = "pr-badge-";
 
 pub fn pull_request_badge_id(key: &str) -> SharedString {

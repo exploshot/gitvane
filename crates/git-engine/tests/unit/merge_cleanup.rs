@@ -3942,10 +3942,10 @@ fn merge_cleanup_pruned_backup_refuses_invalid_gitlink() {
     assert_eq!(detail.matches(GITLINK).count(), 2);
     assert!(detail.contains("pending cleanup ownership discovery"));
     assert!(detail.contains(backup.join(".git").to_str().expect("gitlink path")));
-    assert_eq!(
-        fixture.repo.find_reference("refs/heads/feature").expect_err("deleted branch").code(),
-        git2::ErrorCode::NotFound
-    );
+    assert!(matches!(
+        fixture.repo.find_reference("refs/heads/feature"),
+        Err(error) if error.code() == git2::ErrorCode::NotFound
+    ));
     assert_eq!(fixture.repo.worktrees().expect("remaining registrations").len(), population - 1);
     assert_eq!(std::fs::read(backup.join("tracked")).expect("retained backup"), b"tracked");
     assert!(!fixture.checkout.exists());

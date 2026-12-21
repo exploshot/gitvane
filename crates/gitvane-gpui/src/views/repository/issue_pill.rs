@@ -7,7 +7,7 @@ use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::model::{CardView, PillCardBody};
+use crate::model::{CardTarget, CardView, PillCardBody, RepositorySubview};
 use crate::molecules::{IssueClick, SourcePick, SourcePicker};
 use crate::views::CardOpened;
 
@@ -29,7 +29,20 @@ impl RepositoryView {
     ) {
         match click {
             IssueClick::Card => self.open_issue_card(key, pointer, cx),
-            IssueClick::Navigate => self.open_issue_in_list(key, cx),
+            IssueClick::Navigate | IssueClick::OpenCard(CardTarget::Issue) => {
+                self.open_issue_in_list(key, cx)
+            }
+            IssueClick::OpenCard(CardTarget::PullRequest(number)) => {
+                self.dismiss_issue_cards();
+                self.select_repository_pull_request(number, cx);
+                self.show_subview(RepositorySubview::PullRequests, cx);
+            }
+            IssueClick::OpenCard(CardTarget::Link(url)) => self.open_browser_job(
+                copy::PROVIDER_REFERENCE_JOB,
+                copy::PROVIDER_REFERENCE_FAILURE,
+                async move { Ok(url) },
+                cx,
+            ),
         }
     }
 

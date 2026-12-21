@@ -231,14 +231,17 @@ fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferre
     let open = Rc::clone(handlers.on_issue);
     let key = card.key.to_owned();
     let panel = match card.body {
-        Some(body) => issue_hovercard(
-            body,
-            card.sources.as_ref(),
-            Box::new(move |_, window, cx| {
-                open(&key, IssueClick::Navigate, window.mouse_position(), cx)
-            }),
-        )
-        .into_any_element(),
+        Some(body) => {
+            let target = body.target.clone();
+            issue_hovercard(
+                body,
+                card.sources.as_ref(),
+                Box::new(move |_, window, cx| {
+                    open(&key, IssueClick::OpenCard(target.clone()), window.mouse_position(), cx)
+                }),
+            )
+            .into_any_element()
+        }
         None => issue_hovercard_loading().into_any_element(),
     };
     let on_hover = keyed_hover(handlers.on_issue_hover, card.key);

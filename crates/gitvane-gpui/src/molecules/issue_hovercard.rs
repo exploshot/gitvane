@@ -8,7 +8,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR, issue_source_row_id};
-use crate::model::{CardValue, CardView, initials};
+use crate::model::{CardTarget, CardValue, CardView, initials};
 use crate::molecules::{hovercard_frame, hovercard_header, menu_row};
 use crate::theme;
 use gpui_base::v_flex;
@@ -78,6 +78,10 @@ pub fn issue_hovercard(
     on_open: ClickHandler,
 ) -> impl IntoElement + use<> {
     let palette = theme::palette();
+    let open_label = match &card.target {
+        CardTarget::Issue | CardTarget::PullRequest(_) => copy::ISSUE_OPEN,
+        CardTarget::Link(_) => copy::REPO_PR_OPEN_BROWSER,
+    };
     hovercard_frame(ISSUE_CARD_SELECTOR)
         .child(hovercard_header().child(card.heading.clone()))
         .child(
@@ -100,7 +104,7 @@ pub fn issue_hovercard(
                 }))
                 .children(sources.map(source_picker))
                 .child(card_sections(card))
-                .child(secondary_button(ISSUE_CARD_OPEN_ID, copy::PROVIDER_CARD_OPEN, on_open)),
+                .child(secondary_button(ISSUE_CARD_OPEN_ID, open_label, on_open)),
         )
 }
 

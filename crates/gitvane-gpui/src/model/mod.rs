@@ -443,7 +443,9 @@ pub use pr_qualifiers::qualifier_names;
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
-pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
+pub use provider_card::{
+    CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,
+};
 pub use provider_review::{
     CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability, ReviewCheck,
     ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,

@@ -48,8 +48,16 @@ pub fn colour_code(color: TrackerColor) -> u32 {
     (u32::from(color.red) << 16) | (u32::from(color.green) << 8) | u32::from(color.blue)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardTarget {
+    Issue,
+    PullRequest(u64),
+    Link(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardView {
+    pub target: CardTarget,
     pub heading: String,
     pub description: Option<String>,
     pub badges: Vec<(&'static str, BadgeTone)>,
@@ -113,6 +121,7 @@ impl CardView {
             .flatten()
             .map(|linked| copy::issue_linked_line(&linked.relationship, &linked.id, &linked.title));
         Self {
+            target: CardTarget::Issue,
             heading: copy::provider_card_link(&view.id, &view.summary),
             description: view.description.clone(),
             badges: Vec::new(),
@@ -158,7 +167,7 @@ impl CardView {
             return None;
         }
         Some(match reference {
-            ProviderReference::Link(_) => Self::link(key),
+            ProviderReference::Link(url) => Self::link(key, url),
             ProviderReference::Preview(outcome) => match &**outcome {
                 ProviderReferenceOutcome::Issue { issue } => Self::issue(key, issue),
                 ProviderReferenceOutcome::PullRequest {
@@ -175,6 +184,7 @@ impl CardView {
                         review,
                     ];
                     Self {
+                        target: CardTarget::PullRequest(request.number),
                         heading: copy::provider_card_link(key, &request.title),
                         description: None,
                         badges: badges.into_iter().flatten().collect(),
@@ -199,8 +209,9 @@ impl CardView {
         })
     }
 
-    fn link(key: &str) -> Self {
+    fn link(key: &str, url: &str) -> Self {
         Self {
+            target: CardTarget::Link(url.to_owned()),
             heading: key.to_owned(),
             description: None,
             badges: Vec::new(),
@@ -220,6 +231,7 @@ impl CardView {
             .flatten()
             .map(|link| copy::provider_card_link(&link.id, &link.title));
         Self {
+            target: CardTarget::Issue,
             heading: copy::provider_card_link(key, &issue.title),
             description: None,
             badges: vec![

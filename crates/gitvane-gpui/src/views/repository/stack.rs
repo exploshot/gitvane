@@ -609,7 +609,7 @@ impl RepositoryView {
         }
     }
 
-    fn select_repository_pull_request(&mut self, number: u64, cx: &mut Context<Self>) {
+    pub(super) fn select_repository_pull_request(&mut self, number: u64, cx: &mut Context<Self>) {
         if let Some((repository, number)) = self.repository_pull_requests.request_selection(number)
         {
             self.load_ci_insights(repository, number, cx);

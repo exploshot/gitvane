@@ -1,6 +1,7 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui::{AppContext, Context, TestAppContext};
+use shared_types::provider::ProviderReferenceOutcome;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{IssueDetails, TrackerConnection, TrackerIssuePreview, TrackerSource};
 use tokio::runtime::Runtime;
@@ -9,7 +10,9 @@ use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteRe
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::{CommitDrafts, IssuesAction, RepositorySubview};
+use gitvane_gpui::model::{
+    CardTarget, CardView, CommitDrafts, IssuesAction, ProviderReference, RepositorySubview,
+};
 use gitvane_gpui::molecules::IssueClick;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::{RepositoryHeader, RepositoryView};
@@ -17,7 +20,9 @@ use gitvane_gpui::views::{RepositoryHeader, RepositoryView};
 const ISSUE: &str = "NGG-4283";
 const MISSING: &str = "NGG-999999";
 
-fn with_repository(run: impl FnOnce(&mut RepositoryView, &mut Context<RepositoryView>)) {
+fn with_repository(
+    run: impl FnOnce(&mut RepositoryView, &mut Context<RepositoryView>),
+) -> Option<String> {
     let root = tempfile::tempdir().expect("temporary directory");
     let runtime = Runtime::new().expect("runtime");
     let _runtime_guard = runtime.enter();
@@ -74,11 +79,12 @@ fn with_repository(run: impl FnOnce(&mut RepositoryView, &mut Context<Repository
         view
     });
     repository.update(&mut cx, run);
+    cx.opened_url()
 }
 
 #[test]
 fn production_issue_navigation_preserves_details_and_separates_browser_from_preview_and_open() {
-    with_repository(|view, cx| {
+    let _ = with_repository(|view, cx| {
         let (generation, _) = view.issues.select(0).expect("description read");
         let mut detail = view.issues.visible()[0].clone();
         let details: IssueDetails = serde_json::from_value(serde_json::json!({
@@ -112,4 +118,33 @@ fn production_issue_navigation_preserves_details_and_separates_browser_from_prev
         assert!(view.issues.write_busy());
         assert!(!view.issues.detail_menu_open());
     });
+}
+
+#[test]
+fn pull_request_card_opens_in_app_without_navigating_to_an_issue_or_browser() {
+    let opened_url = with_repository(|view, cx| {
+        let reference: ProviderReferenceOutcome = serde_json::from_value(serde_json::json!({
+            "kind": "pullRequest",
+            "request": {
+                "id": "572", "number": 572, "title": "Fix issue opening", "body": "",
+                "state": "open", "draft": false, "author": "ada",
+                "sourceBranch": "fix", "targetBranch": "main", "headOid": "a".repeat(40),
+                "fromFork": false, "webUrl": "https://github.com/acme/widgets/pull/572",
+                "updatedAt": ""
+            },
+            "diagnostics": []
+        }))
+        .expect("pull request reference");
+        let card = CardView::of(&ProviderReference::Preview(Box::new(reference)), "#572")
+            .expect("pull request card");
+        assert_eq!(card.target, CardTarget::PullRequest(572));
+        view.issues_action(IssuesAction::OpenIssue(0), cx);
+        assert!(view.issues.detail_expanded());
+        view.open_issue("#572", IssueClick::OpenCard(card.target), Default::default(), cx);
+        assert_eq!(view.subview(), RepositorySubview::PullRequests);
+        assert_eq!(view.issues.selected().expect("issue selection preserved").issue_id, ISSUE);
+        assert!(view.issues.detail_expanded());
+        assert!(view.issues.clear_request().is_none());
+    });
+    assert_eq!(opened_url, None);
 }

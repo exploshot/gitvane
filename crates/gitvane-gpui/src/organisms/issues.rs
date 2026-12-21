@@ -15,10 +15,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_OVERFLOW_ID,
-    ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID,
-    ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID,
-    ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
+    ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID,
+    ISSUE_DETAIL_OVERFLOW_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
+    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
+    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
     JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, issues_scope_id,
     issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
 };
@@ -297,7 +297,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                         trigger_id: ISSUE_DETAIL_OVERFLOW_ID,
                         tooltip: copy::ISSUE_MORE_ACTIONS,
                         items: vec![OverflowItem {
-                            id: ISSUE_DETAIL_OPEN_ID.into(),
+                            id: ISSUE_DETAIL_BROWSER_ID.into(),
                             label: copy::REPO_PR_OPEN_BROWSER.into(),
                             selected: None,
                             on_click: Box::new(action_click(

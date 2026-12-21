@@ -98,12 +98,12 @@ fn placed<'a>(rows: &'a [GraphRow], path: &str) -> Placed<'a> {
     let head_row = rows
         .iter()
         .find_map(|row| match row {
-            GraphRow::Commit(view, rail) if view.sha == head => Some((view, rail)),
+            GraphRow::Commit(view, rail) if *view.sha == *head => Some((view, rail)),
             _ => None,
         })
         .expect("the head commit row in the window");
     let below = rows.get(position + 1).and_then(|row| match row {
-        GraphRow::Commit(view, _) => Some(view.sha.clone()),
+        GraphRow::Commit(view, _) => Some(view.sha.to_string()),
         GraphRow::Wip { .. } => None,
     });
     Placed {

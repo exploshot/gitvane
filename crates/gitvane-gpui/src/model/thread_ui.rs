@@ -100,8 +100,12 @@ fn opens_by_default(thread: &ReviewThread) -> bool {
     }
 }
 
-pub fn thread_slot(threads: &[Arc<ReviewThread>], index: usize) -> Option<usize> {
-    let mut slot = 0;
+pub fn thread_slot(
+    threads: &[Arc<ReviewThread>],
+    index: usize,
+    has_pending_review: bool,
+) -> Option<usize> {
+    let mut slot = usize::from(has_pending_review);
     for group in grouped_threads(threads) {
         if let Some(position) = group.members.iter().position(|(member, _)| *member == index) {
             return Some(slot + 1 + position);

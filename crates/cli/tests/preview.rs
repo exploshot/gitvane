@@ -17,6 +17,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use workspace_runtime::preview_guest_layers::{GuestLayerProvision, PreviewGuestLayers};
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PORT: u16 = 3000;
@@ -1186,7 +1187,7 @@ fn preview_compare_preserves_foreign_session_when_capacity_is_full() {
             gitvane_cli::commands::preview::ForegroundCompareOptions {
                 capacity: comparison_capacity_for_memory(None),
                 data_directory: Some(data.path()),
-                launcher: None,
+                guest: None,
             },
             gitvane_cli::commands::preview::preview_signals,
             |output| {
@@ -1256,7 +1257,7 @@ fn preview_compare_rejects_launch_when_another_pull_request_uses_the_only_vm_slo
             gitvane_cli::commands::preview::ForegroundCompareOptions {
                 capacity: comparison_capacity_for_memory(None),
                 data_directory: Some(data.path()),
-                launcher: None,
+                guest: None,
             },
             gitvane_cli::commands::preview::preview_signals,
             |output| {
@@ -1306,7 +1307,7 @@ fn preview_compare_rejects_launch_while_foreign_session_is_preparing() {
             gitvane_cli::commands::preview::ForegroundCompareOptions {
                 capacity: SINGLE_VM_CAPACITY,
                 data_directory: Some(data.path()),
-                launcher: None,
+                guest: None,
             },
             gitvane_cli::commands::preview::preview_signals,
             |output| {
@@ -1393,6 +1394,14 @@ impl workspace_runtime::preview::PreviewGuest for CompareGuest {
     }
 }
 
+struct InstalledGuestLayers;
+
+impl PreviewGuestLayers for InstalledGuestLayers {
+    fn ensure<'a>(&'a self, _layers: &'a [&'static str]) -> GuestLayerProvision<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 struct CompareLauncher {
     launches: std::sync::atomic::AtomicUsize,
     stops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1464,7 +1473,10 @@ fn preview_compare_output_failure_stops_the_launched_session() {
             gitvane_cli::commands::preview::ForegroundCompareOptions {
                 capacity: SINGLE_VM_CAPACITY,
                 data_directory: Some(data.path()),
-                launcher: Some(launcher.clone()),
+                guest: Some(gitvane_cli::commands::preview::InjectedPreviewGuest {
+                    launcher: launcher.clone(),
+                    layers: std::sync::Arc::new(InstalledGuestLayers),
+                }),
             },
             preview_signals,
             |_| Err(Error::Ipc { detail: "output failed".to_owned() }.into()),
@@ -1498,7 +1510,10 @@ fn preview_compare_signal_failure_after_second_launch_refusal_stops_first_sessio
             gitvane_cli::commands::preview::ForegroundCompareOptions {
                 capacity: DUAL_VM_CAPACITY,
                 data_directory: Some(data.path()),
-                launcher: Some(launcher.clone()),
+                guest: Some(gitvane_cli::commands::preview::InjectedPreviewGuest {
+                    launcher: launcher.clone(),
+                    layers: std::sync::Arc::new(InstalledGuestLayers),
+                }),
             },
             || Err(Error::Ipc { detail: "signal setup failed".to_owned() }),
             |output| {

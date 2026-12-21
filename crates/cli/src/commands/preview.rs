@@ -19,11 +19,13 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
+use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::preview::{
     PreviewGuestLauncher, PreviewService, SystemPreviewClock, active_preview_session_count,
     cleanup_pending,
 };
 use workspace_runtime::preview_adapter::PreviewAdapterState;
+use workspace_runtime::preview_guest_layers::{PreviewGuestLayers, ScheduledGuestLayers};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -110,7 +112,23 @@ struct LiveComparison {
 pub struct ForegroundCompareOptions<'a> {
     pub capacity: usize,
     pub data_directory: Option<&'a Path>,
-    pub launcher: Option<Arc<dyn PreviewGuestLauncher>>,
+    pub guest: Option<InjectedPreviewGuest>,
+}
+
+pub struct InjectedPreviewGuest {
+    pub launcher: Arc<dyn PreviewGuestLauncher>,
+    pub layers: Arc<dyn PreviewGuestLayers>,
+}
+
+fn guest_layers(
+    store: &Arc<store::SqlStore>,
+    directory: &Path,
+) -> Result<Arc<dyn PreviewGuestLayers>, Error> {
+    Ok(Arc::new(ScheduledGuestLayers {
+        scheduler: GitScheduler::new(Default::default())?,
+        data_dir: directory.to_path_buf(),
+        fetcher: Arc::new(gitvane_core::guest_layers::fetcher(Arc::clone(store))?),
+    }))
 }
 
 pub struct ComparisonSessionGuard {
@@ -335,9 +353,13 @@ pub async fn run_foreground_start(
         .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
-    let service =
-        PreviewService::from_resources(Arc::clone(&store), &directory, Some(&resource_dir))
-            .with_repository_scope(scoped_repository(&repository_path)?);
+    let service = PreviewService::from_resources(
+        Arc::clone(&store),
+        &directory,
+        Some(&resource_dir),
+        guest_layers(&store, &directory)?,
+    )
+    .with_repository_scope(scoped_repository(&repository_path)?);
     let outcome =
         service.start(StartPreviewRequest { repository_path, identity: identity.clone() }).await?;
     let session = match outcome {
@@ -673,9 +695,13 @@ async fn run_pr_configuration(
     };
     let directory = crate::data_dir::app_data_dir()?;
     let sql = Arc::new(store::open_peer_sql_store(&directory)?);
-    let service =
-        PreviewService::from_resources(Arc::clone(&sql), &directory, resource_dir().as_deref())
-            .with_repository_scope(scoped_repository(&path)?);
+    let service = PreviewService::from_resources(
+        Arc::clone(&sql),
+        &directory,
+        resource_dir().as_deref(),
+        guest_layers(&sql, &directory)?,
+    )
+    .with_repository_scope(scoped_repository(&path)?);
     let id =
         RecordId::parse(pr).map_err(|_| Error::Validation { reason: INVALID_PR.to_owned() })?;
     let record = sql.find_pull_request(id).await?;
@@ -893,6 +919,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 Arc::clone(&store),
                 &directory,
                 resource_dir.as_deref(),
+                guest_layers(&store, &directory)?,
             )
             .with_repository_scope(scoped_repository(&repository_path)?);
             let outcome = owner
@@ -1313,7 +1340,7 @@ pub async fn run_foreground_compare(
         ForegroundCompareOptions {
             capacity: comparison_session_capacity(),
             data_directory: None,
-            launcher: None,
+            guest: None,
         },
         preview_signals,
         emit,
@@ -1332,9 +1359,9 @@ pub async fn run_foreground_compare_with_capacity(
     >,
     mut emit: impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
-    let ForegroundCompareOptions { capacity, data_directory, launcher } = options;
+    let ForegroundCompareOptions { capacity, data_directory, guest } = options;
     let (output, live) =
-        prepare_comparison(global, pull_request_id, side, true, capacity, data_directory, launcher)
+        prepare_comparison(global, pull_request_id, side, true, capacity, data_directory, guest)
             .await?;
     let code = output.exit_code();
     emit(output)?;
@@ -1437,7 +1464,7 @@ async fn prepare_comparison(
     launch: bool,
     capacity: usize,
     data_directory: Option<&Path>,
-    launcher: Option<Arc<dyn PreviewGuestLauncher>>,
+    guest: Option<InjectedPreviewGuest>,
 ) -> Result<(Output, Option<LiveComparison>), Failure> {
     let Some((repository_path, common)) = repository_location(global) else {
         return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
@@ -1489,16 +1516,18 @@ async fn prepare_comparison(
     let mut live = if launch && available_slots > 0 {
         let resource_dir = resource_dir();
         let service = Arc::new(
-            match launcher {
-                Some(launcher) => PreviewService::with_launcher_and_clock(
+            match guest {
+                Some(injected) => PreviewService::with_launcher_and_clock(
                     Arc::clone(&store),
-                    launcher,
+                    injected.launcher,
                     Arc::new(SystemPreviewClock),
+                    injected.layers,
                 ),
                 None => PreviewService::from_resources(
                     Arc::clone(&store),
                     &directory,
                     resource_dir.as_deref(),
+                    guest_layers(&store, &directory)?,
                 ),
             }
             .with_repository_scope(scoped_repository(&repository_path)?),

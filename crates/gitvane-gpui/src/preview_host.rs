@@ -11,6 +11,7 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::guest_layers;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
+use workspace_runtime::preview_guest_layers::ScheduledGuestLayers;
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -68,12 +69,16 @@ impl PreviewHost {
                 Arc::clone(&self.store),
                 &self.directory,
                 Some(resources.as_path()),
+                Arc::new(ScheduledGuestLayers {
+                    scheduler: dashboard.scheduler(),
+                    data_dir: self.directory.clone(),
+                    fetcher: Arc::new(gitvane_core::guest_layers::fetcher(Arc::clone(
+                        &self.store,
+                    ))?),
+                }),
             )
             .with_repository_scope(dashboard.repository_scope())
-            .with_scheduler(dashboard.scheduler())
-            .with_guest_layer_fetcher(Arc::new(gitvane_core::guest_layers::fetcher(
-                Arc::clone(&self.store),
-            )?)),
+            .with_scheduler(dashboard.scheduler()),
         );
         *slot = Some(Arc::clone(&service));
         Ok(Some(service))

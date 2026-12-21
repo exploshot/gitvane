@@ -84,7 +84,7 @@ fn with_repository(
 
 #[test]
 fn production_issue_navigation_preserves_details_and_separates_browser_from_preview_and_open() {
-    let _ = with_repository(|view, cx| {
+    let opened_url = with_repository(|view, cx| {
         let (generation, _) = view.issues.select(0).expect("description read");
         let mut detail = view.issues.visible()[0].clone();
         let details: IssueDetails = serde_json::from_value(serde_json::json!({
@@ -101,17 +101,13 @@ fn production_issue_navigation_preserves_details_and_separates_browser_from_prev
         let visible = view.issues.visible();
         assert_eq!(visible.len(), 1);
         assert_eq!(view.issues.detail_issue(visible[0]).details.as_ref(), Some(&details));
-        view.open_issue(MISSING, IssueClick::Navigate, Default::default(), cx);
-        assert!(view.issues.selected().is_none());
-        assert!(!view.issues.detail_expanded());
-        assert!(view.issues.clear_request().is_none());
-        view.issues_action(IssuesAction::SelectIssue(0), cx);
-        assert!(view.issues.selected().is_some());
-        assert!(!view.issues.detail_expanded());
         view.open_issue(ISSUE, IssueClick::Navigate, Default::default(), cx);
         assert!(view.issues.detail_expanded());
         assert_eq!(view.issues.selected().expect("selected").issue_id, ISSUE);
         assert!(!view.issues.write_busy());
+    });
+    assert_eq!(opened_url, None);
+    let _ = with_repository(|view, cx| {
         view.issues_action(IssuesAction::SetDetailMenu(true), cx);
         assert!(view.issues.detail_menu_open());
         view.issues_action(IssuesAction::OpenInBrowser(0), cx);
@@ -145,6 +141,22 @@ fn pull_request_card_opens_in_app_without_navigating_to_an_issue_or_browser() {
         assert_eq!(view.issues.selected().expect("issue selection preserved").issue_id, ISSUE);
         assert!(view.issues.detail_expanded());
         assert!(view.issues.clear_request().is_none());
+    });
+    assert_eq!(opened_url, None);
+}
+
+#[test]
+fn unlisted_tracker_reference_opens_in_app_without_opening_a_url() {
+    let opened_url = with_repository(|view, cx| {
+        assert_eq!(view.issues.visible().len(), 1);
+        assert!(view.issues.visible().iter().all(|issue| issue.issue_id != MISSING));
+        let mut reference = view.issues.visible()[0].clone();
+        reference.issue_id = MISSING.into();
+        view.open_tracker_reference(reference, cx);
+        assert!(view.issues.detail_expanded());
+        assert_eq!(view.issues.selected().expect("reference selected").issue_id, MISSING);
+        assert!(view.issues.clear_request().is_none());
+        assert!(!view.issues.write_busy());
     });
     assert_eq!(opened_url, None);
 }

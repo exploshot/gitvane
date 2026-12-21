@@ -357,8 +357,8 @@ pub use issue_pill::IssuePill;
 pub use issue_ranges::{issue_key_texts, issue_ranges};
 pub use issues::{
     IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
-    IssueView, IssuesAction, IssuesBody, IssuesModel, RequestOutcome, assignee_label,
-    failure_detail, hover_key, source_name,
+    IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
+    source_name,
 };
 pub use lane_geometry::{
     Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,

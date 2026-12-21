@@ -6,6 +6,7 @@ pub mod agent_tool;
 pub mod archive;
 pub mod branch;
 pub mod branch_review;
+mod branch_safety;
 pub mod bundle;
 pub mod cat_file;
 pub mod changelog;

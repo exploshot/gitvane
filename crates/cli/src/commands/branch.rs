@@ -17,6 +17,12 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const LIST_ABOUT: &str = "List local branches, remote branches and tags";
 const CREATE_ABOUT: &str = "Create a branch";
 const DELETE_ABOUT: &str = "Delete a branch";
+const MERGED_ABOUT: &str = "Check whether branch tips are merged into a target";
+const INTO_HELP: &str = "Target revision for the ancestry check; deletion defaults to HEAD";
+const REMOTE_HELP: &str = "Delete branches on this remote";
+const DELETE_NAMES_HELP: &str = "Branches to delete";
+const MERGED_BRANCHES_HELP: &str = "Branches to check; defaults to all local branches";
+const LOCAL_DELETE_SINGLE: &str = "local branch deletion requires exactly one branch";
 const RENAME_ABOUT: &str = "Rename a branch";
 const UPSTREAM_ABOUT: &str = "Set a branch's upstream reference";
 const FAST_FORWARD_ABOUT: &str = "Fast-forward a local branch to its upstream or a target";
@@ -369,10 +375,23 @@ pub enum BranchCommand {
     },
     #[command(about = DELETE_ABOUT)]
     Delete {
-        #[arg(help = "Branch to delete", value_parser = crate::parse_text)]
-        name: String,
+        #[arg(help = DELETE_NAMES_HELP, required = true, num_args = 1.., value_parser = crate::parse_text)]
+        names: Vec<String>,
         #[arg(help = "Delete the branch even when it is not merged", short = 'D', long)]
         force: bool,
+        #[arg(help = REMOTE_HELP, long, value_parser = crate::parse_text)]
+        on_remote: Option<String>,
+        #[arg(help = INTO_HELP, long, requires = "on_remote", value_parser = crate::parse_text)]
+        into: Option<String>,
+        #[command(flatten)]
+        token: super::transport::TokenArgs,
+    },
+    #[command(about = MERGED_ABOUT)]
+    Merged {
+        #[arg(help = INTO_HELP, long, value_parser = crate::parse_text)]
+        into: String,
+        #[arg(help = MERGED_BRANCHES_HELP, value_parser = crate::parse_text)]
+        branches: Vec<String>,
     },
     #[command(about = RENAME_ABOUT)]
     Rename {
@@ -494,7 +513,19 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
         BranchCommand::Create { name, start, checkout } => {
             create(target, name, start, checkout).await
         }
-        BranchCommand::Delete { name, force } => delete(target, name, force).await,
+        BranchCommand::Delete { names, force, on_remote: Some(remote), into, token } => {
+            super::branch_safety::delete(target, remote, names, into, force, &token).await
+        }
+        BranchCommand::Delete { names, force, on_remote: None, .. } => match names.as_slice() {
+            [name] => delete(target, name.clone(), force).await,
+            _ => {
+                Err(shared_errors::Error::Validation { reason: LOCAL_DELETE_SINGLE.to_owned() }
+                    .into())
+            }
+        },
+        BranchCommand::Merged { into, branches } => {
+            super::branch_safety::merged(target, into, branches).await
+        }
         BranchCommand::Rename { old_name, new_name } => rename(target, old_name, new_name).await,
         BranchCommand::Upstream { name, upstream } => set_upstream(target, name, upstream).await,
         BranchCommand::FastForward { name, target: revision } => {

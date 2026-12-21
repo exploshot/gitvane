@@ -170,15 +170,7 @@ fn hook_output_display(stderr: &str) -> String {
     if stderr.is_empty() { String::new() } else { format!(": {stderr}") }
 }
 
-fn checkout_coordination_holder(run_id: &Option<String>) -> &str {
-    match run_id {
-        Some(run_id) => run_id,
-        None => UNKNOWN_CHECKOUT_HOLDER,
-    }
-}
-
 const REJECTION_SEPARATOR: &str = "; ";
-const UNKNOWN_CHECKOUT_HOLDER: &str = "unknown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitCause {
@@ -303,6 +295,17 @@ pub enum Error {
         check: &'static str,
         #[source]
         source: MergeCleanupRecoveryCause,
+    },
+    #[error("recorded cleanup entry changed at {path}")]
+    MergeCleanupEntryChanged { path: PathBuf },
+    #[error("merge cleanup abandonment requires Unix")]
+    MergeCleanupAbandonUnsupported,
+    #[error("cleanup replay abandoned at {path}{}; worktree prune failed: {source}", cause_suffix(.detail))]
+    WorktreePruneAfterAbandon {
+        path: String,
+        detail: Option<String>,
+        #[source]
+        source: Box<Error>,
     },
     #[error("model provider login is unavailable")]
     ModelProviderLoginUnavailable,
@@ -442,11 +445,6 @@ pub enum Error {
     },
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
-    #[error(
-        "repository checkout coordination is busy; holder: {}",
-        checkout_coordination_holder(run_id)
-    )]
-    RepositoryCheckoutCoordinationBusy { run_id: Option<String> },
     #[error("repository lease is busy; held by {owner} ({task_id}) in {worktree_path}")]
     RepositoryLeaseBusy { worktree_path: String, owner: String, task_id: String },
     #[error("repository lease handoff refused")]
@@ -553,6 +551,9 @@ pub enum Error {
 
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
+
+    #[error("a git repository already exists at '{}'", path.display())]
+    RepositoryAlreadyExists { path: PathBuf },
 
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
@@ -1400,8 +1401,9 @@ pub use user_message::MessageAudience;
 
 mod code;
 pub use code::{
-    BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, PEER_DATABASE_NEWER_CODE,
-    PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE, PROVIDER_NOT_FOUND_STATUS,
-    PROVIDER_RESPONSE_FAILURE_CODE, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
-    canonical_error_code, error_class_for_code, is_repository_unavailable_code,
+    BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, JOB_SUPERSEDED_CODE,
+    PEER_DATABASE_NEWER_CODE, PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE,
+    PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE, RATE_LIMITED_CODE,
+    SECONDARY_RATE_LIMITED_CODE, canonical_error_code, error_class_for_code,
+    is_repository_unavailable_code,
 };

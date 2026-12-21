@@ -69,6 +69,17 @@ pub(crate) fn revparse_peeled<'repo>(
     })
 }
 
+pub fn resolve_head_commit(repo_path: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let head = match repo.head() {
+        Ok(head) => head,
+        Err(error) if error.code() == ErrorCode::UnbornBranch => return Ok(None),
+        Err(error) => return Err(git_err(RESOLVE_REVISION, error)),
+    };
+    let commit = head.peel_to_commit().map_err(|error| git_err(RESOLVE_REVISION, error))?;
+    Ok(Some(commit.id().to_string()))
+}
+
 pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error> {
     let repo = open_repository(repo_path)?;
     Ok(revparse_peeled(&repo, revision, ObjectType::Commit)?.id().to_string())

@@ -470,7 +470,7 @@ impl RepositoryView {
         );
     }
 
-    fn open_browser_job(
+    pub(super) fn open_browser_job(
         &self,
         label: &'static str,
         failure: &'static str,

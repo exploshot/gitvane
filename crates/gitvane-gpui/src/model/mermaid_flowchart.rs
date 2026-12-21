@@ -78,9 +78,11 @@ pub struct Flowchart {
 
 const KEYWORDS: [&str; 2] = ["graph", "flowchart"];
 const COMMENT_PREFIX: &str = "%%";
-const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 12] = [
+const LABEL_ESCAPES: [(&str, &str); 3] = [("<br/>", "\n"), ("&lt;", "<"), ("&gt;", ">")];
+const SHAPE_DELIMITERS: [(&str, &str, DiagramShape); 13] = [
     ("((", "))", DiagramShape::Rounded),
     ("([", "])", DiagramShape::Rounded),
+    ("[(", ")]", DiagramShape::Box),
     ("[[", "]]", DiagramShape::Box),
     ("{{", "}}", DiagramShape::Decision),
     ("[/", "/]", DiagramShape::Box),
@@ -152,7 +154,9 @@ fn parse_node(text: &str) -> Result<(Node, &str), MermaidError> {
     if label.is_empty() {
         return Err(MermaidError::Malformed);
     }
-    let node = Node { id: id.to_owned(), label: label.to_owned(), shape, labelled: true };
+    let label =
+        LABEL_ESCAPES.iter().fold(label.to_owned(), |label, &(from, to)| label.replace(from, to));
+    let node = Node { id: id.to_owned(), label, shape, labelled: true };
     Ok((node, &inner[length + close.len()..]))
 }
 
@@ -310,7 +314,16 @@ impl Flowchart {
             return Err(MermaidError::Unsupported);
         }
         let mut chart = Self { direction, nodes: Vec::new(), edges: Vec::new() };
-        for statement in lines.flat_map(|line| line.split(';')).map(str::trim) {
+        let statements = lines.flat_map(|line| {
+            let mut quoted = false;
+            line.split(move |character| {
+                if character == QUOTE {
+                    quoted = !quoted;
+                }
+                character == ';' && !quoted
+            })
+        });
+        for statement in statements.map(str::trim) {
             if !statement.is_empty() && !Self::is_structural(statement) {
                 chart.statement(statement)?;
             }
@@ -377,7 +390,13 @@ impl Flowchart {
         let sizes: Vec<Axes> = self
             .nodes
             .iter()
-            .map(|node| (box_width(&node.label), theme::DIAGRAM_NODE_HEIGHT_PX))
+            .map(|node| {
+                let width = node.label.lines().map(box_width).fold(0.0, f32::max);
+                let extra_lines = node.label.lines().count().saturating_sub(1);
+                let height = theme::DIAGRAM_NODE_HEIGHT_PX
+                    + extra_lines as f32 * theme::DIAGRAM_LABEL_HEIGHT_PX;
+                (width, height)
+            })
             .collect();
         let mut items = Items::default();
         for (index, size) in sizes.iter().enumerate() {

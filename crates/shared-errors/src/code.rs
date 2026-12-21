@@ -13,6 +13,7 @@ pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 pub const PEER_DATABASE_NEWER_CODE: &str = "peer_database_newer";
 pub const JOB_CANCELLED_CODE: &str = "job_cancelled";
+pub const JOB_SUPERSEDED_CODE: &str = "job_superseded";
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
 const MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE: &str = "multiplan_repository_unavailable";
@@ -516,7 +517,6 @@ define_error_codes! {
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
     Error::ProviderAccountMismatch { .. } => "provider_account_mismatch", Credential,
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
-    Error::RepositoryCheckoutCoordinationBusy { .. } => "repository_checkout_coordination_busy", Busy,
     Error::RepositoryLeaseBusy { .. } => "repository_lease_busy", Busy,
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,
     Error::RepositoryScopeBusy => "repository_scope_busy", Busy,
@@ -564,8 +564,12 @@ define_error_codes! {
     Error::IssueCacheUnavailable => "issue_cache_unavailable", Internal,
     Error::IssueCacheAlreadyAttached => "issue_cache_already_attached", Internal,
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
+    Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,
     Error::MergeCleanupRecovery { .. } => "merge_cleanup_recovery", Refused,
+    Error::MergeCleanupEntryChanged { .. } => "merge_cleanup_entry_changed", Refused,
+    Error::MergeCleanupAbandonUnsupported => "merge_cleanup_abandon_unsupported", Unavailable,
+    Error::WorktreePruneAfterAbandon { .. } => "worktree_prune_after_abandon", Internal,
     Error::Git { .. } => "git", Internal,
     Error::GitContention { .. } => "git_contention", Busy,
     Error::GitSubprocessTimeout { .. } => "git_subprocess_timeout", Transport,
@@ -650,7 +654,7 @@ define_error_codes! {
     Error::WorkdirFileReplaced { .. } => "workdir_file_replaced", Refused,
     Error::GraphCursorRejected { .. } => "graph_cursor_rejected", InvalidInput,
     Error::GraphCursorExpired { .. } => "graph_cursor_expired", Unavailable,
-    Error::JobCancelled { cause: crate::JobCancellationCause::SupersededByNewerRequest, .. } => "job_superseded", Refused,
+    Error::JobCancelled { cause: crate::JobCancellationCause::SupersededByNewerRequest, .. } => JOB_SUPERSEDED_CODE, Refused,
     Error::JobCancelled { .. } => JOB_CANCELLED_CODE, Refused,
     Error::ReviewAnalysisCancelled => "review_analysis_cancelled", Refused,
     Error::ReviewAnalysisStale { .. } => "review_analysis_stale", Conflict,

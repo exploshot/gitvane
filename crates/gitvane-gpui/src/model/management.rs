@@ -1178,7 +1178,7 @@ impl ManagementModel {
                 })
             }
             Pending::Prune => Some(ManagementPlan {
-                operation: MutationOperation::PruneWorktrees {},
+                operation: MutationOperation::PruneWorktrees { abandon_cleanup: None },
                 job: copy::JOB_PRUNING_WORKTREES,
                 failure: copy::WORKTREES_PRUNE_FAILED,
             }),

@@ -232,6 +232,7 @@ pub enum GuestTaskReadField {
 pub enum GuestFetchFailure {
     ClientUnavailable,
     Unreachable,
+    GitHubPackageAccessRequired,
     TokenRefused { status: u16 },
     ManifestRefused { status: u16 },
     BlobRefused { status: u16 },
@@ -246,6 +247,9 @@ impl fmt::Display for GuestFetchFailure {
             Self::ClientUnavailable => formatter.write_str("HTTPS client could not be created"),
             Self::Unreachable => formatter.write_str(
                 "registry unreachable, check network, proxy and firewall access to ghcr.io",
+            ),
+            Self::GitHubPackageAccessRequired => formatter.write_str(
+                "connect a GitHub account with package access (read:packages) and retry",
             ),
             Self::TokenRefused { status } => {
                 write!(formatter, "registry refused the access token request with HTTP {status}")

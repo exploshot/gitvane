@@ -48,13 +48,20 @@ pub fn colour_code(color: TrackerColor) -> u32 {
     (u32::from(color.red) << 16) | (u32::from(color.green) << 8) | u32::from(color.blue)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardTarget {
+    Issue,
+    PullRequest(u64),
+    Link(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardView {
+    pub target: CardTarget,
     pub heading: String,
     pub description: Option<String>,
     pub badges: Vec<(&'static str, BadgeTone)>,
     pub sections: Vec<(&'static str, Vec<CardValue>)>,
-    pub web_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -114,6 +121,7 @@ impl CardView {
             .flatten()
             .map(|linked| copy::issue_linked_line(&linked.relationship, &linked.id, &linked.title));
         Self {
+            target: CardTarget::Issue,
             heading: copy::provider_card_link(&view.id, &view.summary),
             description: view.description.clone(),
             badges: Vec::new(),
@@ -144,12 +152,21 @@ impl CardView {
                 (copy::ISSUE_LINKED_PULL_REQUESTS, plain(pull_requests)),
                 (copy::ISSUE_COMMENTS, plain(comments)),
             ],
-            web_url: None,
         }
     }
 
     pub fn of(reference: &ProviderReference, key: &str) -> Option<Self> {
-        let card = match reference {
+        let url = match reference {
+            ProviderReference::Link(url) => url,
+            ProviderReference::Preview(outcome) => match &**outcome {
+                ProviderReferenceOutcome::Issue { issue } => &issue.web_url,
+                ProviderReferenceOutcome::PullRequest { request, .. } => &request.web_url,
+            },
+        };
+        if !is_browsable(url) {
+            return None;
+        }
+        Some(match reference {
             ProviderReference::Link(url) => Self::link(key, url),
             ProviderReference::Preview(outcome) => match &**outcome {
                 ProviderReferenceOutcome::Issue { issue } => Self::issue(key, issue),
@@ -167,6 +184,7 @@ impl CardView {
                         review,
                     ];
                     Self {
+                        target: CardTarget::PullRequest(request.number),
                         heading: copy::provider_card_link(key, &request.title),
                         description: None,
                         badges: badges.into_iter().flatten().collect(),
@@ -185,21 +203,19 @@ impl CardView {
                             ),
                         ]
                         .into(),
-                        web_url: Some(request.web_url.clone()),
                     }
                 }
             },
-        };
-        card.web_url.as_deref().is_some_and(is_browsable).then_some(card)
+        })
     }
 
     fn link(key: &str, url: &str) -> Self {
         Self {
+            target: CardTarget::Link(url.to_owned()),
             heading: key.to_owned(),
             description: None,
             badges: Vec::new(),
             sections: Vec::new(),
-            web_url: Some(url.to_owned()),
         }
     }
 
@@ -215,6 +231,7 @@ impl CardView {
             .flatten()
             .map(|link| copy::provider_card_link(&link.id, &link.title));
         Self {
+            target: CardTarget::Issue,
             heading: copy::provider_card_link(key, &issue.title),
             description: None,
             badges: vec![
@@ -227,7 +244,6 @@ impl CardView {
                 (copy::ISSUE_LINKED_ISSUES, plain(linked)),
             ]
             .into(),
-            web_url: Some(issue.web_url.clone()),
         }
     }
 }

@@ -126,6 +126,7 @@ pub const LEGACY_STATE_DISCARDED: &str = "Records from an earlier profile were d
 pub const LEGACY_STATE_NOTICE_FAILED: &str =
     "Could not check for discarded earlier profile records";
 pub const DESCRIPTOR_LIMIT_RAISE_FAILED: &str = "Could not raise the open file limit";
+pub const CACHE_ENGINE_UNAVAILABLE: &str = "Dependency cache unavailable; continuing without it";
 pub const ISSUE_CACHE_RECONCILE_FAILED: &str =
     "Could not check cached issues against their connections";
 pub const WINDOW_BOUNDS_RESTORE_FAILED: &str = "Could not restore the window position";

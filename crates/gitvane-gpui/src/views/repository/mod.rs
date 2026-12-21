@@ -471,7 +471,7 @@ pub struct RepositoryView {
     branch_review: BranchReviewModel,
     stack: StackModel,
     stack_plan: StackPlanModel,
-    issues: Revised<IssuesModel>,
+    pub issues: Revised<IssuesModel>,
     triage: Revised<triage::Triage>,
     issues_list_focus: FocusHandle,
     issues_scroll: ScrollHandle,
@@ -887,11 +887,18 @@ impl RepositoryView {
                 cx.notify();
                 return;
             }
-            LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => {
+            LoadEffect::Superseded => {
                 self.pending.insert(LoadKind::Repository);
                 return;
             }
-            LoadEffect::Failed(detail) | LoadEffect::Superseded(detail) => {
+            LoadEffect::Stopped => {
+                self.pending.remove(&LoadKind::Repository);
+                if matches!(self.state, RepositoryState::Ready(_)) {
+                    return;
+                }
+                RepositoryState::Failed(copy::JOB_CANCELLED.to_owned())
+            }
+            LoadEffect::Failed(detail) => {
                 push_note(&self.messages, copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx);
                 RepositoryState::Failed(detail)
             }
@@ -1215,6 +1222,7 @@ impl RepositoryView {
             self.history_job.set(None);
         }
         let progress = match settled {
+            Some(JobOutcome::Cancelled) => self.jobs.update(cx, |jobs, cx| jobs.discard(id, cx)),
             Some(outcome) => self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)),
             None => self.graph.loaded_count().and_then(|count| {
                 self.jobs.update(cx, |jobs, cx| jobs.report(id, count, None, cx))
@@ -5983,7 +5991,7 @@ fn finish_orphaned_history_job(
     let Some(job) = job.take() else {
         return;
     };
-    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(job, JobOutcome::Cancelled, cx)) {
+    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.discard(job, cx)) {
         deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
     }
 }

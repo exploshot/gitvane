@@ -74,7 +74,6 @@ fn outcomes_map_to_card_bodies() {
         let card = CardView::of(&reference, KEY).expect("safe reference yields a card");
         assert_eq!(card.heading, heading);
         assert_eq!(card.badges.len(), badges);
-        assert_eq!(card.web_url.as_deref(), Some(SAFE_URL));
     }
 }
 
@@ -132,8 +131,11 @@ fn cached_pull_request_reference_settles_to_the_pull_request_card() {
         cached_record(),
     )
     .expect("outcome");
+    let ProviderReferenceOutcome::PullRequest { request, .. } = &outcome else {
+        panic!("expected pull request");
+    };
+    assert_eq!(request.web_url, "https://example.test/acme/widgets/pull/572");
     let card = CardView::of(&preview(outcome), MERGE_QUEUE_KEY).expect("card");
-    assert_eq!(card.web_url.as_deref(), Some("https://example.test/acme/widgets/pull/572"));
     assert!(card.heading.contains("CIHub merge queue"));
 }
 

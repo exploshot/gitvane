@@ -17,6 +17,22 @@ use shared_types::{
 use store::JobSequenceLedger;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
+pub fn is_superseded(error: &Error) -> bool {
+    is_live_duplicate(error)
+        || matches!(error, Error::HistorySnapshotExpired | Error::HistoryIndexCancelled)
+}
+
+pub fn is_live_duplicate(error: &Error) -> bool {
+    error.code() == shared_errors::JOB_SUPERSEDED_CODE || is_scheduler_shutdown(error)
+}
+
+pub fn is_scheduler_shutdown(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::JobCancelled { cause: shared_errors::JobCancellationCause::SchedulerShutdown, .. }
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitOperationKind {
     Read,

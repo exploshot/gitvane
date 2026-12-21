@@ -78,6 +78,8 @@ mod idle_support;
 mod insights_view;
 #[path = "../issue_intake.rs"]
 mod issue_intake;
+#[path = "../issue_open.rs"]
+mod issue_open;
 #[path = "../issue_pill.rs"]
 mod issue_pill;
 #[path = "../issue_text.rs"]
@@ -88,6 +90,8 @@ mod lru;
 mod managed_settings;
 #[path = "../management.rs"]
 mod management;
+#[path = "../mermaid_git67.rs"]
+mod mermaid_git67;
 #[path = "../mermaid_layout.rs"]
 mod mermaid_layout;
 #[path = "../mermaid_segments.rs"]

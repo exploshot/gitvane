@@ -76,11 +76,17 @@ pub fn icon_empty_state(name: IconName, line: &'static str, selector: &'static s
         .child(div().flex_1().min_w_0().child(SharedString::from(line)))
 }
 
-pub fn agent_no_repository() -> Div {
-    centred_empty_state(
-        IconName::FolderGit2,
-        copy::AGENT_RUNS_NO_REPOSITORY_TITLE,
-        copy::AGENT_RUNS_NO_REPOSITORY,
-        AGENT_RUNS_EMPTY_SELECTOR,
-    )
+pub fn agent_no_repository(
+    reason: workspace_runtime::agent_runs::AgentRunsUnavailableReason,
+) -> Div {
+    use workspace_runtime::agent_runs::AgentRunsUnavailableReason;
+    let (title, detail) = match reason {
+        AgentRunsUnavailableReason::NoRepository => {
+            (copy::AGENT_RUNS_NO_REPOSITORY_TITLE, copy::AGENT_RUNS_NO_REPOSITORY)
+        }
+        AgentRunsUnavailableReason::RemoteRepository => {
+            (copy::AGENT_RUNS_REMOTE_UNAVAILABLE_TITLE, copy::AGENT_RUNS_REMOTE_UNAVAILABLE)
+        }
+    };
+    centred_empty_state(IconName::FolderGit2, title, detail, AGENT_RUNS_EMPTY_SELECTOR)
 }

@@ -47,6 +47,7 @@ use shared_errors::{
     MicroVmStage, Result,
 };
 use shared_types::AgentCli;
+
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
@@ -116,6 +117,24 @@ use inbox::*;
 #[cfg(feature = "test-support")]
 pub use inbox::{inbox_relay_attach_window_for_test, inbox_relay_bind_window_for_test};
 pub use output::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentRunsUnavailableReason {
+    NoRepository,
+    RemoteRepository,
+}
+
+pub fn repository_unavailable_reason(
+    repository: Option<&Path>,
+) -> Option<AgentRunsUnavailableReason> {
+    match repository {
+        None => Some(AgentRunsUnavailableReason::NoRepository),
+        Some(path) if path.to_str().is_some_and(shared_types::endpoint::is_remote_endpoint) => {
+            Some(AgentRunsUnavailableReason::RemoteRepository)
+        }
+        Some(_) => None,
+    }
+}
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
 

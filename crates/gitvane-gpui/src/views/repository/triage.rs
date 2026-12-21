@@ -1,7 +1,7 @@
 mod media;
 mod outbox;
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::{IconName, ScrollRegion, icon, markdown_text, press};
+use crate::atoms::{IconName, ScrollRegion, icon, press};
 use crate::atoms::{
     muted_text, reveal_row, scroll_column, scrolled_rows, scrolled_top, secondary_button,
     section_title, virtual_list,
@@ -1021,13 +1021,25 @@ impl RepositoryView {
                         }),
                     ),
             );
+        let images = self
+            .issues
+            .provider_repository()
+            .filter(|repository| repository.connection_id == issue.connection_id)
+            .map_or_else(crate::description_images::DescriptionImages::default, |repository| {
+                crate::description_images::DescriptionImages::new(
+                    &repository.connection_id,
+                    &repository.remote_id,
+                    &repository.full_path,
+                    None,
+                )
+            });
         let details = issue.details.as_ref();
         if let Some(description) =
             details.and_then(|d| d.description.as_ref()).or(issue.description_excerpt.as_ref())
         {
             pane = pane.child(self.triage_section(
                 copy::TRIAGE_DESCRIPTION,
-                div().child(markdown_text("triage-description", description.clone())),
+                div().child(images.clone().wrap("triage-description", description.clone())),
                 cx,
             ));
         }
@@ -1095,6 +1107,12 @@ impl RepositoryView {
             pane = pane.child(self.triage_section(copy::ISSUE_LINKED_PULL_REQUESTS, prs, cx));
         }
         if let Some(details) = details {
+            if let Some(links) = &details.linked_pull_requests {
+                let links = v_flex().gap_1().children(
+                    links.iter().map(|link| muted_text(format!("{} {}", link.id, link.title))),
+                );
+                pane = pane.child(self.triage_section(copy::ISSUE_LINKED_PULL_REQUESTS, links, cx));
+            }
             if details.partial {
                 pane = pane.child(muted_text(copy::TRIAGE_PARTIAL));
             }
@@ -1114,7 +1132,11 @@ impl RepositoryView {
                                         absolute_label(comment.created_at_millis).map(muted_text),
                                     ),
                             )
-                            .child(markdown_text(("triage-comment", i), comment.body.clone()))
+                            .child(
+                                images
+                                    .clone()
+                                    .wrap(format!("triage-comment-{i}"), comment.body.clone()),
+                            )
                     }));
                 pane = pane.child(self.triage_section(copy::TRIAGE_COMMENTS, thread, cx));
             }
@@ -1147,38 +1169,42 @@ impl RepositoryView {
         let mut development = v_flex()
             .gap_1()
             .children(self.issues.branches_mentioning(&issue.issue_id).into_iter().map(muted_text));
-        development = development.child(
-            h_flex()
-                .gap_1()
-                .flex_wrap()
-                .child(secondary_button(
-                    "jira-start",
-                    copy::ISSUE_START_WORK,
-                    cx.listener(|this, _, _, cx| {
-                        if this.issues.write_busy() {
-                            return;
-                        }
-                        let Some(issue) = this.triage.inbox.current() else { return };
-                        match crate::model::IssuesModel::branch_for(issue) {
-                            Ok(operation) => this.start_issue_work(operation, cx),
-                            Err(error) => {
-                                this.report_operation_error(copy::ISSUE_BRANCH_FAILED, &error, cx)
+        development = development.when(self.triage.open, |development| {
+            development.child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(secondary_button(
+                        "jira-start",
+                        copy::ISSUE_START_WORK,
+                        cx.listener(|this, _, _, cx| {
+                            if this.issues.write_busy() {
+                                return;
                             }
-                        }
-                    }),
-                ))
-                .child(secondary_button(
-                    "jira-flow",
-                    copy::JIRA_PREPARE_FLOW,
-                    cx.listener(|this, _, _, cx| {
-                        if let Some(issue) = this.triage.inbox.current() {
-                            cx.emit(RepositoryEvent::PrepareAgentFlow(
-                                crate::model::IssuesModel::flow_for(issue, this.path.clone()),
-                            ));
-                        }
-                    }),
-                )),
-        );
+                            let Some(issue) = this.triage.inbox.current() else { return };
+                            match crate::model::IssuesModel::branch_for(issue) {
+                                Ok(operation) => this.start_issue_work(operation, cx),
+                                Err(error) => this.report_operation_error(
+                                    copy::ISSUE_BRANCH_FAILED,
+                                    &error,
+                                    cx,
+                                ),
+                            }
+                        }),
+                    ))
+                    .child(secondary_button(
+                        "jira-flow",
+                        copy::JIRA_PREPARE_FLOW,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(issue) = this.triage.inbox.current() {
+                                cx.emit(RepositoryEvent::PrepareAgentFlow(
+                                    crate::model::IssuesModel::flow_for(issue, this.path.clone()),
+                                ));
+                            }
+                        }),
+                    )),
+            )
+        });
         pane = pane.child(self.triage_section(copy::JIRA_DEVELOPMENT, development, cx));
         pane
     }

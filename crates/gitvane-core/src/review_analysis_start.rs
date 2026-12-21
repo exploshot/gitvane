@@ -53,6 +53,7 @@ const REVIEW_PENDING_STACK_COUNT_OUT_OF_RANGE: &str =
 const REVIEW_PENDING_STACK_COUNT_INVALID: &str = "review pending stack count is invalid";
 const REVIEW_COMPLETE_PATCH_ABSENT: &str = "Complete provider review patch is absent";
 const REVIEW_CACHE_HEAL_RETRIES: usize = 1;
+const REVIEW_BRANCH_REF_PREFIX: &str = "refs/heads/";
 
 pub type ReviewProgressSink =
     Arc<dyn Fn(ReviewRepositoryProgress) -> Result<(), Error> + Send + Sync>;
@@ -852,17 +853,17 @@ async fn revalidate_link(
     Ok(())
 }
 
-enum LinkedHeadProbe {
+enum LinkedCommitsProbe {
     Present,
     Missing,
     Unavailable(Error),
 }
 
-async fn probe_linked_head(
+async fn probe_linked_commits(
     admission: RepositoryAdmission,
     scope: Arc<RepositoryScope>,
-    head_oid: String,
-) -> Result<LinkedHeadProbe, Error> {
+    commit_oids: Vec<String>,
+) -> Result<LinkedCommitsProbe, Error> {
     tokio::task::spawn_blocking(move || {
         scope.validate_repository_admission(&admission)?;
         admission.with_binding(|| {
@@ -870,12 +871,10 @@ async fn probe_linked_head(
                 .canonical()
                 .to_str()
                 .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
-            let probe = match git_engine::RevisionBlobSource::open(path)
-                .and_then(|source| source.has_commit(&head_oid))
-            {
-                Ok(true) => LinkedHeadProbe::Present,
-                Ok(false) => LinkedHeadProbe::Missing,
-                Err(error) => LinkedHeadProbe::Unavailable(error),
+            let probe = match git_engine::missing_review_commits(path, &commit_oids) {
+                Ok(missing) if missing.is_empty() => LinkedCommitsProbe::Present,
+                Ok(_) => LinkedCommitsProbe::Missing,
+                Err(error) => LinkedCommitsProbe::Unavailable(error),
             };
             scope.validate_repository_admission(&admission)?;
             Ok(probe)
@@ -887,13 +886,13 @@ async fn probe_linked_head(
 
 // see NGG-4270: fetch over the repo's own remote (ssh/https/scp), never the
 // HTTPS-only managed review clone remote, which an ssh origin always fails.
-async fn fetch_linked_head(
+async fn fetch_linked_commits(
     admission: RepositoryAdmission,
     scope: Arc<RepositoryScope>,
     connection: &Connection,
     target: &AnalysisTarget,
     store: &Arc<store::SqlStore>,
-    commit_oids: Vec<String>,
+    current: providers::contract::dto::ChangeRequest,
 ) -> Result<ReviewCommitFetchOutcome, Error> {
     let identity =
         managed_review_identity(&connection.adapter, &target.account, &target.repository)?;
@@ -902,6 +901,12 @@ async fn fetch_linked_head(
     let source_ref = providers::review_capture::change_request_head_ref(
         connection.adapter.scope().instance().kind(),
         number,
+    );
+    let mut commit_sources = vec![(source_ref, current.head_oid)];
+    commit_sources.extend(
+        current
+            .base_oid
+            .map(|oid| (format!("{REVIEW_BRANCH_REF_PREFIX}{}", current.target.ref_name), oid)),
     );
     let remote_url = identity.remote().url().to_owned();
     let account_scope = connection.adapter.scope().clone();
@@ -920,15 +925,10 @@ async fn fetch_linked_head(
                     Some(account_scope),
                 )
                 .for_repository(Path::new(path));
-            let outcome = fetch_review_commits(
-                path,
-                &remote_url,
-                &source_ref,
-                &commit_oids,
-                credentials.as_ref(),
-            )?;
+            let outcome =
+                fetch_review_commits(path, &remote_url, &commit_sources, credentials.as_ref());
             scope.validate_repository_admission(&admission)?;
-            Ok(outcome)
+            outcome
         })
     })
     .await
@@ -953,18 +953,17 @@ pub async fn start_review_analysis(
         admitted_linked_review_repository(&initial_target.repository.id, store, &repository_scope)
             .await?;
     let local_inventory = if let Some((_, admission)) = linked.as_ref() {
-        probe_linked_head(
-            admission.clone(),
-            Arc::clone(&repository_scope),
-            initial_target.pull_request.head_oid.as_str().to_owned(),
-        )
-        .await?
+        let mut commit_oids = vec![initial_target.pull_request.head_oid.as_str().to_owned()];
+        commit_oids.extend(
+            initial_target.pull_request.base_oid.as_ref().map(|oid| oid.as_str().to_owned()),
+        );
+        probe_linked_commits(admission.clone(), Arc::clone(&repository_scope), commit_oids).await?
     } else {
-        LinkedHeadProbe::Missing
+        LinkedCommitsProbe::Missing
     };
     let local_inventory = match (local_inventory, linked.as_ref()) {
-        (LinkedHeadProbe::Present, _) => true,
-        (LinkedHeadProbe::Missing, Some((_, admission))) => {
+        (LinkedCommitsProbe::Present, _) => true,
+        (LinkedCommitsProbe::Missing, Some((_, admission))) => {
             let repository = identity::RepositoryIdentity::new(
                 connection.adapter.scope().clone(),
                 identity::RemoteRepositoryId::new(&initial_target.repository.remote_repository_id)?,
@@ -979,41 +978,30 @@ pub async fn start_review_analysis(
             if current.id != initial_target.pull_request.remote_pull_request_id {
                 return Err(rejected(ReviewCaptureRejection::ChangeRequestMismatch));
             }
-            let mut commit_oids = vec![current.head_oid.clone()];
-            commit_oids.extend(
-                initial_target.pull_request.base_oid.as_ref().map(|oid| oid.as_str().to_owned()),
-            );
-            let outcome = fetch_linked_head(
+            let outcome = fetch_linked_commits(
                 admission.clone(),
                 Arc::clone(&repository_scope),
                 &connection,
                 &initial_target,
                 store,
-                commit_oids,
+                current,
             )
-            .await?;
+            .await;
+            checkpoint(cancellation)?;
+            repository_scope.validate_repository_admission(admission)?;
             match outcome {
-                ReviewCommitFetchOutcome::NoMatchingRemote => false,
-                ReviewCommitFetchOutcome::AlreadyPresent | ReviewCommitFetchOutcome::Fetched => {
-                    match probe_linked_head(
-                        admission.clone(),
-                        Arc::clone(&repository_scope),
-                        current.head_oid,
-                    )
-                    .await?
-                    {
-                        LinkedHeadProbe::Present => true,
-                        LinkedHeadProbe::Missing => false,
-                        LinkedHeadProbe::Unavailable(error) => {
-                            eprintln!("linked repository unavailable for review capture: {error}");
-                            false
-                        }
-                    }
+                Ok(ReviewCommitFetchOutcome::NoMatchingRemote) => false,
+                Ok(
+                    ReviewCommitFetchOutcome::AlreadyPresent | ReviewCommitFetchOutcome::Fetched,
+                ) => true,
+                Err(error) => {
+                    eprintln!("linked repository unavailable for review capture: {error}");
+                    false
                 }
             }
         }
-        (LinkedHeadProbe::Missing, None) => false,
-        (LinkedHeadProbe::Unavailable(error), _) => {
+        (LinkedCommitsProbe::Missing, None) => false,
+        (LinkedCommitsProbe::Unavailable(error), _) => {
             eprintln!("linked repository unavailable for review capture: {error}");
             false
         }

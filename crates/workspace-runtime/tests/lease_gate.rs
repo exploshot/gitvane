@@ -325,7 +325,10 @@ fn repository_reservation_modes_scope_refusal_by_operation() {
         Err(Error::RepositoryLeaseBusy { .. })
     ));
     assert!(matches!(
-        gate.acquire_for_operation(Arc::clone(&admission), &MutationOperation::PruneWorktrees {}),
+        gate.acquire_for_operation(
+            Arc::clone(&admission),
+            &MutationOperation::PruneWorktrees { abandon_cleanup: None }
+        ),
         Err(Error::RepositoryLeaseBusy { .. })
     ));
     gate.acquire_for_operation(
@@ -1624,7 +1627,10 @@ fn run_lease_taken_between_check_and_acquire_is_refused() {
     );
     let mutation_admission = Arc::clone(&admission);
     let mutating = std::thread::spawn(move || {
-        hooked_gate.acquire_for_operation(mutation_admission, &MutationOperation::PruneWorktrees {})
+        hooked_gate.acquire_for_operation(
+            mutation_admission,
+            &MutationOperation::PruneWorktrees { abandon_cleanup: None },
+        )
     });
     wait.recv_timeout(Duration::from_secs(4)).unwrap();
     let racing_run = plain_gate.acquire_run_lease(
@@ -1705,7 +1711,7 @@ async fn prune_from_a_linked_worktree_repairs_run_leases_with_a_stale_stored_dev
         Arc::clone(&scope),
         &scheduler,
         linked.clone(),
-        MutationOperation::PruneWorktrees {},
+        MutationOperation::PruneWorktrees { abandon_cleanup: None },
         None,
         Arc::clone(&gate) as Arc<dyn MutationAdmission>,
         workspace_runtime::mutations::GuardedMutationSettings {

@@ -6,7 +6,7 @@ use shared_types::{
 };
 
 use super::LoadGate;
-use super::dependency_insights::{DependencyStatus, status_copy};
+use super::dependency_insights::DependencyStatus;
 use crate::copy;
 use crate::theme;
 
@@ -98,6 +98,8 @@ pub struct ExploreState {
     plan_gate: LoadGate,
     identity: Option<DependencyIdentity>,
     tree: Option<DependencyTreeView>,
+    pending_tree: Option<DependencyTreeView>,
+    resolved: Vec<(DependencyStatus, u32)>,
     paths: Option<Vec<DependencyPath>>,
     locations: Option<DependencyLocations>,
     usages: Option<DependencyUsageReport>,
@@ -163,7 +165,22 @@ impl ExploreState {
         self.restart(None);
     }
 
-    pub fn apply(&mut self, generation: u64, data: ExploreData) -> Option<Vec<String>> {
+    pub(super) fn defer_tree(&mut self, generation: u64, tree: DependencyTreeView) {
+        if self.gate.admits(generation) {
+            self.pending_tree = Some(tree);
+        }
+    }
+
+    pub(super) fn take_pending_tree(&mut self) -> Option<(u64, ExploreData)> {
+        self.pending_tree.take().map(|tree| (self.gate.current(), ExploreData::Tree(tree)))
+    }
+
+    pub fn apply(
+        &mut self,
+        generation: u64,
+        data: ExploreData,
+        resolved: Vec<(DependencyStatus, u32)>,
+    ) -> Option<Vec<String>> {
         if !self.gate.admits(generation) {
             return None;
         }
@@ -179,6 +196,7 @@ impl ExploreState {
                     named(true).or_else(|| named(false))
                 });
                 self.expanded.extend(self.root.map(|root| vec![root]));
+                self.resolved = resolved;
                 self.tree = Some(tree);
                 return self.rebuild_rows();
             }
@@ -209,7 +227,7 @@ impl ExploreState {
 
     fn rebuild_rows(&mut self) -> Option<Vec<String>> {
         let built = match (self.tree.as_ref(), self.root) {
-            (Some(tree), Some(root)) => tree_rows(tree, root, &self.expanded),
+            (Some(tree), Some(root)) => tree_rows(tree, root, &self.expanded, &self.resolved),
             _ => Err(TreeInvalid),
         };
         match built {
@@ -348,6 +366,7 @@ fn tree_rows(
     tree: &DependencyTreeView,
     root: usize,
     expanded: &BTreeSet<Vec<usize>>,
+    resolved: &[(DependencyStatus, u32)],
 ) -> Result<(Vec<TreeRowView>, bool), TreeInvalid> {
     let mut rows = Vec::new();
     let mut stack = vec![vec![root]];
@@ -357,6 +376,7 @@ fn tree_rows(
         }
         let &index = path.last().ok_or(TreeInvalid)?;
         let node = tree.nodes.get(index).ok_or(TreeInvalid)?;
+        let &(status, advisories) = resolved.get(index).ok_or(TreeInvalid)?;
         let cyclic = path.iter().rev().skip(1).any(|&ancestor| ancestor == index);
         let expandable = !node.children.is_empty() && !cyclic;
         let open = expandable && expanded.contains(&path);
@@ -371,8 +391,8 @@ fn tree_rows(
             path,
             name: node.identity.name.clone(),
             version: node.version.clone(),
-            status: status_copy(Some(node.status)),
-            advisories: node.advisory_count,
+            status,
+            advisories,
             license: node.license.clone(),
             expandable,
             expanded: open,

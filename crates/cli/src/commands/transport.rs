@@ -463,7 +463,7 @@ async fn set_branch_upstream_after_push(
     Ok(UpstreamSetupOutcome::Configured(response.warning))
 }
 
-async fn delete_remote_branch(
+pub(super) async fn delete_remote_branch(
     target: &Target,
     remote: String,
     branch: String,

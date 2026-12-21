@@ -182,7 +182,8 @@ impl LiveJobController {
             }
             LiveOperation::LayerFetch { name } => {
                 let data = self.store_path.path()?;
-                let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
+                let fetcher =
+                    crate::guest_layers::fetcher(Arc::new(store::open_peer_sql_store(data)?))?;
                 match name {
                     Some(name) => workspace_runtime::guest_layers::fetch(data, &name, &fetcher)
                         .await

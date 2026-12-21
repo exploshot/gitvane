@@ -44,6 +44,7 @@ mod history_reorder;
 mod history_search;
 mod image_blob;
 mod incremental_graph_layout;
+mod init;
 mod local_check_git_cache;
 mod local_check_worktree;
 mod local_pull_request;
@@ -73,6 +74,7 @@ mod ref_prefixes;
 mod remote_guard;
 mod remotes;
 mod repository;
+pub use init::{INIT_OPERATION, InitRepositoryOptions, RepositoryObjectFormat, init_repository};
 mod repository_insights;
 mod repository_unavailable;
 mod reset;
@@ -249,10 +251,10 @@ pub use merge::{
     structurally_resolved_merge_paths,
 };
 pub use merge_cleanup::{
-    BranchCleanupCondition, MergeCleanupCandidate, MergeCleanupMovePhase, cleanup_branch,
-    cleanup_branch_with_recovery_move, cleanup_merged_branch, clear_merge_cleanup_record,
-    merge_cleanup_candidate, read_merge_cleanup_record, record_merge_cleanup,
-    validate_merge_cleanup_branch,
+    BranchCleanupCondition, BranchCleanupPreflight, MergeCleanupCandidate, MergeCleanupMovePhase,
+    abandon_merge_cleanup, cleanup_branch, cleanup_branch_with_recovery_move,
+    cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
+    read_merge_cleanup_record, record_merge_cleanup, validate_merge_cleanup_branch,
 };
 #[cfg(unix)]
 pub use merge_cleanup::{
@@ -302,11 +304,12 @@ pub use remotes::{
     RemotePushUrl, RemoteShowOutcome, RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome,
     ReviewCommitFetch, TransportCheckpointPhase, add_remote, capture_remote_tracking_snapshot,
     configured_fetch_refspecs, configured_remote_credential_identity, delete_remote_branch,
-    delete_remote_branch_with_checkpoint, fetch_missing_review_commits, fetch_remote,
-    fetch_remote_with_checkpoint, list_configured_remotes, list_configured_remotes_pinned,
-    list_remote_push_urls, list_remotes, list_remotes_pinned, missing_review_commits, push_branch,
-    push_branch_with_checkpoint, push_refspec_with_checkpoint, remote_credential_identity,
-    remote_tip, remove_remote, rename_remote, show_remote, ssh_login_user,
+    delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
+    fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,
+    list_configured_remotes, list_configured_remotes_pinned, list_remote_push_urls, list_remotes,
+    list_remotes_pinned, missing_review_commits, push_branch, push_branch_with_checkpoint,
+    push_refspec_with_checkpoint, remote_credential_identity, remote_tip, remove_remote,
+    rename_remote, show_remote, ssh_login_user,
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
@@ -337,7 +340,7 @@ pub use review_diff::{
 };
 pub use revision::{
     FirstParentCommit, FirstParentWindow, first_parent_root, first_parent_window, is_ancestor,
-    resolve_commit_oid_prefix, resolve_merge_base, resolve_revision,
+    resolve_commit_oid_prefix, resolve_head_commit, resolve_merge_base, resolve_revision,
 };
 pub use signing::{get_signing_settings, set_global_signing_value};
 pub use stack_push::{
@@ -358,8 +361,8 @@ pub use stash::{
 };
 pub use status::{
     InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS,
-    STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot, get_refreshing_repository_status,
-    get_repository_status, get_repository_status_with_checkpoint, get_status_snapshot,
+    STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot, get_repository_status,
+    get_repository_status_with_checkpoint, get_status_snapshot,
     get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths, in_progress_operations,
 };
 pub use submodules::{

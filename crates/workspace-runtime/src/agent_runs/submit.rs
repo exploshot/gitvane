@@ -114,8 +114,7 @@ impl RunServices {
                         | AgentRunError::OutputRetentionCapacity
                         | AgentRunError::LeaseOccupied { .. }
                         | AgentRunError::RevisionConflict { .. }
-                } | Error::RepositoryCheckoutCoordinationBusy { .. }
-                    | Error::RepositoryLeaseBusy { .. }
+                } | Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
             )
         {

@@ -329,6 +329,7 @@ pub enum ReadOperation {
         stale_after_days: u32,
     },
     Tags {},
+    ResolveHeadCommit {},
     ResolveRevision {
         revision: String,
     },
@@ -540,6 +541,7 @@ pub enum ReadResult {
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
+    ResolveHeadCommit(Option<String>),
     ResolveRevision(String),
     ResolveMergeBase(String),
     IsAncestor(bool),
@@ -650,6 +652,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
+            Self::ResolveHeadCommit {} => "resolve_head_commit",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::ResolveMergeBase { .. } => "resolve_merge_base",
             Self::IsAncestor { .. } => "is_ancestor",
@@ -761,6 +764,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
+            Self::ResolveHeadCommit {} => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
             Self::IsAncestor { .. } => GitOperationKind::Read,
@@ -872,6 +876,7 @@ impl ReadResult {
         into_configured_fetch_refspecs => ConfiguredFetchRefspecs: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
         into_is_ancestor => IsAncestor: bool,
+        into_resolve_head_commit => ResolveHeadCommit: Option<String>,
         into_resolve_revision => ResolveRevision: String,
         into_status => Status: RepositoryStatus,
         into_status_snapshot => StatusSnapshot: git_engine::StatusSnapshot,
@@ -1013,6 +1018,7 @@ impl ReadResult {
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
+                | (Self::ResolveHeadCommit(_), ReadOperation::ResolveHeadCommit {})
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
                 | (Self::IsAncestor(_), ReadOperation::IsAncestor { .. })
@@ -2024,6 +2030,9 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),
+        ReadOperation::ResolveHeadCommit {} => {
+            git_engine::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
+        }
         ReadOperation::ResolveRevision { revision } => {
             git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
         }
@@ -2044,7 +2053,7 @@ fn dispatch_read(
             Ok(ReadResult::Status(crate::status_cache::read_status(
                 path,
                 crate::status_cache::StatusLookup::Bypass,
-                || git_engine::get_refreshing_repository_status(path),
+                || git_engine::get_repository_status_with_checkpoint(path, checkpoint),
             )?))
         }
         ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(

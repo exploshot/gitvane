@@ -489,7 +489,13 @@ fn capture_log_refs(
 ) -> Result<CommitGraphRefSnapshot, Error> {
     if positive_refs.is_empty() && !has_hidden_refs {
         let repo = open_repository(repo_path)?;
-        let head = repo.head().map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        let head = match repo.head() {
+            Ok(head) => head,
+            Err(error) if error.code() == git2::ErrorCode::UnbornBranch => {
+                return snapshot_from_repo(&repo, Vec::new(), None);
+            }
+            Err(error) => return Err(git_err(FIND_COMMIT_OPERATION, error)),
+        };
         let target = if require_objects {
             head.peel_to_commit().map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?.id()
         } else {

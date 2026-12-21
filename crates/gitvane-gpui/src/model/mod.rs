@@ -357,8 +357,8 @@ pub use issue_pill::IssuePill;
 pub use issue_ranges::{issue_key_texts, issue_ranges};
 pub use issues::{
     IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
-    IssueView, IssuesAction, IssuesBody, IssuesModel, RequestOutcome, assignee_label,
-    failure_detail, hover_key, source_name,
+    IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
+    source_name,
 };
 pub use lane_geometry::{
     Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,
@@ -443,7 +443,9 @@ pub use pr_qualifiers::qualifier_names;
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
-pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
+pub use provider_card::{
+    CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,
+};
 pub use provider_review::{
     CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability, ReviewCheck,
     ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,

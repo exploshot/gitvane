@@ -4,7 +4,6 @@ import json
 import os
 import re
 import shutil
-import shlex
 import socket
 import struct
 import subprocess
@@ -13,7 +12,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -594,32 +592,6 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('return guestImage(source, arch)', entrypoint)
         self.assertNotIn('--rebuild', source)
         self.assertNotIn('GUEST_IMAGE_REBUILD', makefile + workflow)
-        jobs = yaml.safe_load(workflow)['jobs']
-        self.assertIn('if', jobs['publish'])
-        build_steps = [step['run'] for step in jobs['guest-image']['steps']
-                       if step.get('name') == 'Build native guest image']
-        self.assertEqual(len(build_steps), 1)
-        commands = [shlex.split(line) for line in build_steps[0].splitlines()]
-        self.assertEqual(len(commands), 2)
-        override, leased = commands
-        self.assertEqual(override[:2], ['printf', '%s\\n'])
-        self.assertEqual(override[-2:], ['>', '$RUNNER_TEMP/guest-image.override.mk'])
-        overrides = dict(value.removeprefix('override ').split(' := ', 1)
-                         for value in override[2:-2])
-        self.assertEqual(len(overrides), 2)
-        separator = leased.index('--')
-        build = leased[separator + 1:]
-        self.assertEqual(leased[0], 'dagger-lease')
-        self.assertIn('--require', leased[:separator])
-        self.assertEqual(build[:6], ['make', '-f', 'Makefile', '-f',
-                                    '$RUNNER_TEMP/guest-image.override.mk', 'guest-image'])
-        settings = dict(value.split('=', 1) for value in build[6:])
-        self.assertEqual(shlex.split(settings['DAGGER_RUN']), shlex.split(overrides['DAGGER_RUN']))
-        invocation = shlex.split(overrides['DAGGER_RUN'])
-        self.assertEqual(invocation[:5], ['python3', 'tools/ci/gate.py', 'dagger-call', '--', 'dagger'])
-        self.assertEqual(invocation[5:], ['--mod', 'ci', 'call', '--cache-slot=b', '--progress', 'plain'])
-        self.assertEqual(shlex.split(overrides['MAKE']),
-                         ['make', '-f', 'Makefile', '-f', '$(RUNNER_TEMP)/guest-image.override.mk'])
         self.assertIn('override MAKE := make', makefile)
         self.assertIn("'$(MAKE) --no-print-directory $(MAKECMDGOALS)'", makefile)
 

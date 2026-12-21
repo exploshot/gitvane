@@ -78,6 +78,8 @@ mod flow;
 mod forge_clone_arguments;
 #[path = "../git_editing.rs"]
 mod git_editing;
+#[path = "../global_args.rs"]
+mod global_args;
 #[path = "../graph.rs"]
 mod graph;
 #[path = "../grep.rs"]

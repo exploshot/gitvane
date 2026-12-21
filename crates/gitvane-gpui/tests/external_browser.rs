@@ -9,6 +9,7 @@ use gitvane_gpui::model::{CheckDuration, ReviewCheck, ReviewCheckState, ReviewPa
 use gitvane_gpui::organisms::ReviewAction;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
+use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::views::{PullRequestPanel, ReviewView};
 use gpui::{AppContext, TestAppContext};
 use providers::transport::SpendCaller;
@@ -44,6 +45,11 @@ fn assert_refused(review: bool, detail: Option<ReviewCheck>) {
     let mut cx = TestAppContext::single();
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
+    cx.update(|cx| {
+        let registry = ShortcutRegistry::defaults(Platform::current());
+        registry.bind(cx).expect("bind defaults");
+        cx.set_global(registry);
+    });
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let panes = cx.new(|_| ReviewPanes::default());

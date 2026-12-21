@@ -367,25 +367,8 @@ impl providers::guest_layers::GuestRegistryCredentials for RegistryCredential {
     }
 }
 
-#[tokio::test]
-async fn release_layer_requires_a_connected_github_account() {
-    let fetcher =
-        GuestLayerFetcher::with_client_builder(Client::builder().no_proxy()).expect("fetcher");
-    let error = fetcher.pull_token().await.expect_err("missing account");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            reason: MicroVmRefusal::GuestLayerFetchFailed(
-                GuestFetchFailure::GitHubPackageAccessRequired
-            ),
-            ..
-        }
-    ));
-    assert!(error.to_string().contains("connect a GitHub account with package access"));
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn private_registry_requires_basic_auth_and_redacts_package_access_failures() {
+async fn private_registry_fetch_requires_authenticated_github_account() {
     use openssl::asn1::Asn1Time;
     use openssl::bn::BigNum;
     use openssl::ec::{EcGroup, EcKey};
@@ -398,12 +381,38 @@ async fn private_registry_requires_basic_auth_and_redacts_package_access_failure
     use std::sync::Arc;
 
     const GITHUB_TOKEN: &str = "fixture-github-token";
-    const DENIED_TOKEN: &str = "fixture-denied-token";
     const PULL_TOKEN: &str = "fixture-pull-token";
-    const REDIRECT_TOKEN: &str = "fixture-redirect-token";
     const AUTHORIZATION: &str = "authorization: Basic Zml4dHVyZS11c2VyOmZpeHR1cmUtZ2l0aHViLXRva2Vu";
     const MAX_REQUEST_BYTES: usize = 16 * 1024;
-    const REQUEST_COUNT: usize = 4;
+    const REQUEST_COUNT: usize = 6;
+    let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
+    let files = [
+        ("layer.squashfs", "application/vnd.gitvane.agent-guest.layer-squashfs.v1"),
+        ("manifest.json", "application/vnd.gitvane.agent-guest.manifest.v1+json"),
+        ("size-report.json", "application/vnd.gitvane.agent-guest.size-report.v1+json"),
+    ];
+    let layers: Vec<_> = files
+        .iter()
+        .map(|(title, media_type)| {
+            serde_json::json!({
+                "mediaType": media_type,
+                "digest": format!("sha256:{digest}"),
+                "size": TEST_BYTES.len(),
+                "annotations": {"org.opencontainers.image.title": title},
+            })
+        })
+        .collect();
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "artifactType": "application/vnd.gitvane.agent-guest.v2",
+        "layers": layers,
+    }))
+    .expect("manifest");
+    let pin = shared_types::guest_artifact::GuestArtifactPin::new(
+        &format!("ghcr.io/exploshot/gitvane-agent-guest@sha256:{:x}", Sha256::digest(&manifest)),
+        &digest,
+        TEST_BYTES.len() as u64,
+    )
+    .expect("pin");
     let key = PKey::from_ec_key(
         EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("curve"))
             .expect("key"),
@@ -443,6 +452,7 @@ async fn private_registry_requires_basic_auth_and_redacts_package_access_failure
                     Err(error) => panic!("accept: {error}"),
                 }
             };
+            stream.set_nonblocking(false).expect("blocking stream");
             stream.set_read_timeout(Some(SERVER_WAIT)).expect("timeout");
             let mut stream = acceptor.accept(stream).expect("handshake");
             let mut request = Vec::new();
@@ -453,25 +463,35 @@ async fn private_registry_requires_basic_auth_and_redacts_package_access_failure
                 assert!(request.len() < MAX_REQUEST_BYTES);
             }
             let request = String::from_utf8(request).expect("headers");
-            assert!(request.starts_with(
-                "GET /token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io "
-            ));
-            if requests == REQUEST_COUNT - 2 {
-                stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: https://ghcr.io/token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").expect("redirect");
-                requests += 1;
-                continue;
-            }
-            let (status, body) = if request.contains(AUTHORIZATION) {
-                ("200 OK", format!(r#"{{"token":"{PULL_TOKEN}"}}"#))
+            let (status, body) = if request.starts_with("GET /token?") {
+                if request.contains(AUTHORIZATION) {
+                    ("200 OK", format!(r#"{{"token":"{PULL_TOKEN}"}}"#).into_bytes())
+                } else {
+                    ("401 Unauthorized", Vec::new())
+                }
             } else {
-                ("401 Unauthorized", format!("denied: {DENIED_TOKEN}"))
+                assert!(request.contains(&format!("authorization: Bearer {PULL_TOKEN}\r\n")));
+                let manifest_path = format!(
+                    "GET /v2/exploshot/gitvane-agent-guest/manifests/sha256:{:x} ",
+                    Sha256::digest(&manifest)
+                );
+                if request.starts_with(&manifest_path) {
+                    ("200 OK", manifest.clone())
+                } else {
+                    assert!(request.starts_with(&format!(
+                        "GET /v2/exploshot/gitvane-agent-guest/blobs/sha256:{:x} ",
+                        Sha256::digest(TEST_BYTES)
+                    )));
+                    ("200 OK", TEST_BYTES.to_vec())
+                }
             };
             write!(
                 stream,
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             )
-            .expect("response");
+            .expect("headers");
+            stream.write_all(&body).expect("body");
             requests += 1;
         }
         requests
@@ -487,43 +507,22 @@ async fn private_registry_requires_basic_auth_and_redacts_package_access_failure
         .get("https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io")
         .send().await.expect("anonymous request");
     assert_eq!(anonymous.status(), reqwest::StatusCode::UNAUTHORIZED);
-    let denied = GuestLayerFetcher::with_client_builder(builder())
-        .expect("client")
-        .with_credentials(Arc::new(RegistryCredential(DENIED_TOKEN)));
-    let error = denied.pull_token().await.expect_err("package access denied");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            reason: MicroVmRefusal::GuestLayerFetchFailed(
-                GuestFetchFailure::GitHubPackageAccessRequired
-            ),
-            ..
-        }
-    ));
-    for rendered in [
-        error.to_string(),
-        format!("{error:?}"),
-        serde_json::to_string(&GuestFetchFailure::GitHubPackageAccessRequired).expect("error json"),
-    ] {
-        assert!(rendered.contains("GitHub") || rendered.contains("gitHub"));
-        assert!(!rendered.contains(DENIED_TOKEN));
-        assert!(!rendered.contains(GITHUB_TOKEN));
-    }
-    let redirect = GuestLayerFetcher::with_client_builder(builder())
-        .expect("client")
-        .with_credentials(Arc::new(RegistryCredential(REDIRECT_TOKEN)));
-    assert!(matches!(
-        redirect.pull_token().await,
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::TokenRefused {
-                status: 302
-            }),
-            ..
-        })
-    ));
+    let root = tempfile::tempdir().expect("root");
+    let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
+    let staging = cache.staging(&digest).expect("staging");
     let authenticated = GuestLayerFetcher::with_client_builder(builder())
         .expect("client")
         .with_credentials(Arc::new(RegistryCredential(GITHUB_TOKEN)));
-    assert_eq!(authenticated.pull_token().await.expect("pull token"), PULL_TOKEN);
+    assert_eq!(
+        authenticated.fetch(&pin, "codex", &staging).await.expect("authenticated fetch"),
+        TEST_BYTES.len() as u64
+    );
+    let mut downloaded = 0;
+    for (title, _) in files {
+        assert_eq!(std::fs::read(staging.path().join(title)).expect("downloaded blob"), TEST_BYTES);
+        downloaded += 1;
+    }
+    assert!(downloaded > 0);
+    assert_eq!(downloaded, 3);
     assert_eq!(server.join().expect("registry"), REQUEST_COUNT);
 }

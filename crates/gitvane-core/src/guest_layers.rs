@@ -7,7 +7,7 @@ use providers::guest_layers::{
 };
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::SpendCaller;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderDeployment, ProviderKind};
 
 use crate::provider_adapter::{AdapterCredential, restore_adapter};
@@ -39,7 +39,7 @@ impl GuestRegistryCredentials for ConnectedGitHubCredential {
                     },
                     SpendCaller::ManualRefresh,
                 )?;
-                restored.session.ok_or_else(package_access_required)?.access_token().await?
+                restored.session.ok_or(Error::OAuthSessionUnavailable)?.access_token().await?
             } else {
                 OsApiCredentialStore.load(&profile_scope(&profile)?)?
             };

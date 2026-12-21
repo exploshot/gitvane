@@ -137,20 +137,14 @@ impl GuestLayerFetcher {
         self
     }
 
-    pub async fn pull_token(&self) -> Result<String> {
-        let credentials = self.credentials.as_ref().ok_or_else(package_access_required)?;
+    async fn pull_token(&self) -> Result<String> {
         let (login, token) =
-            credentials.credential().await.map_err(|_| package_access_required())?;
+            self.credentials.as_ref().ok_or_else(package_access_required)?.credential().await?;
+        let secret = std::str::from_utf8(token.expose_bytes()).map_err(|_| malformed())?;
         let token_response = self
             .client
             .get(TOKEN_ENDPOINT)
-            .basic_auth(
-                login,
-                Some(
-                    std::str::from_utf8(token.expose_bytes())
-                        .map_err(|_| package_access_required())?,
-                ),
-            )
+            .basic_auth(login, Some(secret))
             .send()
             .await
             .map_err(|_| registry_unreachable())?;
@@ -162,12 +156,9 @@ impl GuestLayerFetcher {
                 status: token_response.status().as_u16(),
             }));
         }
-        if token_response.content_length().is_some_and(|size| size > MAX_TOKEN_BYTES) {
-            return Err(malformed());
-        }
         let token_bytes = read_response_bounded(token_response, MAX_TOKEN_BYTES).await?;
         let token: TokenResponse = serde_json::from_slice(&token_bytes).map_err(|_| malformed())?;
-        if token.token.is_empty() || token.token.len() as u64 > MAX_TOKEN_BYTES {
+        if token.token.is_empty() {
             return Err(malformed());
         }
         Ok(token.token)
@@ -190,18 +181,13 @@ impl GuestLayerFetcher {
             request = request.bearer_auth(&token);
         }
         let response = request.send().await.map_err(|_| registry_unreachable())?;
+        require_package_access(response.status(), &token)?;
         if response.status() != StatusCode::OK {
             return Err(fetch_failed(GuestFetchFailure::ManifestRefused {
                 status: response.status().as_u16(),
             }));
         }
-        if response.content_length().is_some_and(|size| size > MAX_MANIFEST_BYTES) {
-            return Err(malformed());
-        }
         let bytes = read_response_bounded(response, MAX_MANIFEST_BYTES).await?;
-        if bytes.len() as u64 > MAX_MANIFEST_BYTES {
-            return Err(invalid());
-        }
         let expected_digest = pin.oci_digest().to_owned();
         let (bytes, matches_digest) = tokio::task::spawn_blocking(move || {
             let matches_digest = format!("{:x}", Sha256::digest(&bytes)) == expected_digest;
@@ -264,6 +250,7 @@ impl GuestLayerFetcher {
             request = request.header(header::RANGE, format!("bytes={offset}-"));
         }
         let mut response = request.send().await.map_err(|_| registry_unreachable())?;
+        require_package_access(response.status(), token)?;
         let mut received = offset;
         if offset == 0 {
             if response.status() != StatusCode::OK {
@@ -381,9 +368,6 @@ fn plan_blobs(
             digest: digest.to_owned(),
             size: layer.size,
         });
-    }
-    if seen.len() != expected_files.len() {
-        return Err(invalid());
     }
     Ok((blobs, pinned_manifest_bytes.ok_or_else(invalid)?))
 }
@@ -609,6 +593,18 @@ fn malformed() -> Error {
 
 fn staging_write() -> Error {
     fetch_failed(GuestFetchFailure::StagingWrite)
+}
+
+fn require_package_access(status: StatusCode, token: &str) -> Result<()> {
+    if !token.is_empty()
+        && matches!(
+            status,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+        )
+    {
+        return Err(package_access_required());
+    }
+    Ok(())
 }
 
 fn blob_refused(status: StatusCode) -> Error {

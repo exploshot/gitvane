@@ -41,8 +41,8 @@ pub enum RemoteCommand {
     },
     #[command(about = TIP_ABOUT)]
     Tip {
-        #[arg(help = "Remote to query", value_parser = crate::parse_text)]
-        remote: String,
+        #[arg(help = "Remote to query", value_name = super::REMOTE_VALUE, value_parser = crate::parse_text)]
+        remote_name: String,
         #[arg(help = "Branch whose advertised tip to read", value_parser = crate::parse_text)]
         branch: String,
         #[command(flatten)]
@@ -78,7 +78,9 @@ pub async fn run(command: RemoteCommand, target: &Target) -> Result<Output, Fail
     match command {
         RemoteCommand::List => list(target).await,
         RemoteCommand::Show { name } => show(target, name).await,
-        RemoteCommand::Tip { remote, branch, token } => tip(target, remote, branch, &token).await,
+        RemoteCommand::Tip { remote_name, branch, token } => {
+            tip(target, remote_name, branch, &token).await
+        }
         RemoteCommand::Add { name, url } => {
             let result = target.mutate(MutationOperation::AddRemote { name, url }).await?;
             expect_mutation!(&result, AddRemote(outcome), ADD_COMMAND);
@@ -142,11 +144,11 @@ async fn list(target: &Target) -> Result<Output, Failure> {
 
 async fn tip(
     target: &Target,
-    remote: String,
+    remote_name: String,
     branch: String,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let operation = TransportOperation::RemoteTip { remote_name: remote, branch_name: branch };
+    let operation = TransportOperation::RemoteTip { remote_name, branch_name: branch };
     let response = target.transport(operation, token).await?;
     let result = &response.result;
     expect_variant!(result, TransportResult::RemoteTip(oid), TIP_COMMAND);

@@ -48,7 +48,7 @@ pub enum TeamDocumentCommand {
             help = "Remote to sync with",
             value_parser = crate::parse_text
         )]
-        remote: String,
+        on_remote: String,
     },
     #[command(about = "Serve team documents to trusted iroh peers until interrupted")]
     Serve,
@@ -79,8 +79,8 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let text = format!("{CREATE_COMPLETE} {document}: {}", created.id);
             Ok(Output::new(CREATE_COMMAND, &created, text)?)
         }
-        TeamDocumentCommand::Sync { document, remote } => {
-            let request = TeamDocumentSyncRequest { remote_name: remote, document };
+        TeamDocumentCommand::Sync { document, on_remote } => {
+            let request = TeamDocumentSyncRequest { remote_name: on_remote, document };
             let (outcome, warning) = target.local()?.team_document_sync(request).await?;
             let text = format!(
                 "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",

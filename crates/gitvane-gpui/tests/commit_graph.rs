@@ -1603,6 +1603,107 @@ fn a_lane_changing_edge_is_one_continuous_curve_across_every_row_it_spans() {
 }
 
 #[test]
+fn lane_changing_edges_meet_across_worktree_rows() {
+    let height = theme::COMMIT_ROW_HEIGHT_PX;
+    for (parent_row, anchors, unanchored) in [
+        (EDGE_ROWS - 1, vec![], false),
+        (EDGE_ROWS - 1, vec![1], false),
+        (EDGE_ROWS - 1, vec![1, 1], false),
+        (EDGE_ROWS - 1, vec![0], false),
+        (EDGE_ROWS - 1, vec![3], false),
+        (EDGE_ROWS - 1, vec![3, 3], false),
+        (EDGE_ROWS - 1, vec![0, 3], false),
+        (EDGE_ROWS - 1, vec![1, 2], true),
+        (EDGE_ROWS - 1, vec![], true),
+        (EDGE_ROWS + 5, vec![1], true),
+        (HUGE_HISTORY / PAGE_ROWS, vec![1, 1], false),
+    ] {
+        let mut chain = page(SNAPSHOT, 0, EDGE_ROWS, false);
+        chain.layout[0].lane = 1;
+        chain.nodes[0].parents = vec![sha(parent_row)];
+        chain.layout[0].edges =
+            vec![GraphLayoutEdge { parent_sha: sha(parent_row), parent_lane: 0, parent_row }];
+        let mut model = GraphModel::default();
+        let generation = model.begin_reload();
+        issue(&mut model);
+        assert_eq!(model.apply(generation, Ok(chain)), PageEffect::Applied);
+        let mut trees: Vec<_> = anchors
+            .iter()
+            .enumerate()
+            .map(|(index, anchor)| {
+                let mut worktree = tree(&format!("/trees/{index}"), ALL_COUNTS, false);
+                worktree.head = Some(sha(*anchor));
+                worktree
+            })
+            .collect();
+        if unanchored {
+            trees.push(unavailable_tree(SPARE));
+        }
+        model.set_wip(trees);
+        let rows = model.rows(0..model.display_len());
+        assert_eq!(rows.len(), EDGE_ROWS + anchors.len() + usize::from(unanchored));
+        let child = model.display_index(&sha(0)).unwrap();
+        let parent = parent_row
+            + anchors.iter().filter(|anchor| **anchor <= parent_row).count()
+            + usize::from(unanchored);
+        let unchanged = edge_rails(1, 0);
+        let mut previous: Option<(f32, f32)> = None;
+        for (display, row) in rows.iter().enumerate() {
+            let rail = match row {
+                GraphRow::Commit(_, rail) | GraphRow::Wip { rail, .. } => rail,
+            };
+            let segments: Vec<_> = rail
+                .segments
+                .iter()
+                .filter(|segment| segment.style == RailStyle::Committed && segment.child_row == 0)
+                .collect();
+            if display < child {
+                assert_eq!(segments.len(), 0);
+                continue;
+            }
+            assert_eq!(segments.len(), 1, "anchors {anchors:?}, display {display}");
+            let points = rail.points(segments[0], display, height);
+            assert_eq!(points.len(), theme::GRAPH_CURVE_STEPS + 1);
+            if anchors.is_empty() && !unanchored {
+                assert_eq!(
+                    points,
+                    edge_points(&child_segment(&unchanged[display]), display, height)
+                );
+            }
+            let single = model.rows(display..display + 1);
+            assert_eq!(single.len(), 1);
+            let single_rail = match &single[0] {
+                GraphRow::Commit(_, rail) | GraphRow::Wip { rail, .. } => rail,
+            };
+            assert_eq!(rail.segments, single_rail.segments);
+            assert_eq!(points, single_rail.points(segments[0], display, height));
+            let mapped = RailSegment { child_row: child, parent_row: parent, ..*segments[0] };
+            assert_eq!(points, edge_points(&mapped, display, height));
+            let hover =
+                GraphHover::new(sha(0), 0, HashSet::from([0, parent_row]), GraphHoverLineage::Both);
+            assert_eq!(Dimming::new(Some(hover), 0).edge(segments[0]), 1.0);
+            let entry = points[0];
+            if let Some((x, y)) = previous {
+                assert!((entry.0 - x).abs() < EDGE_EPSILON);
+                assert!((entry.1 + height - y).abs() < EDGE_EPSILON);
+                assert!(entry.1.abs() < EDGE_EPSILON);
+            } else {
+                assert_eq!(entry, (lane_x(1), height * 0.5));
+            }
+            let exit = *points.last().unwrap();
+            if display == parent {
+                assert!((exit.0 - lane_x(0)).abs() < EDGE_EPSILON);
+                assert!((exit.1 - height * 0.5).abs() < EDGE_EPSILON);
+            } else {
+                assert!((exit.1 - height).abs() < EDGE_EPSILON);
+            }
+            previous = Some(exit);
+        }
+        assert!(previous.is_some());
+    }
+}
+
+#[test]
 fn an_edge_to_a_parent_beyond_the_loaded_rows_runs_to_the_last_row() {
     let mut chain = page(SNAPSHOT, 0, EDGE_ROWS, true);
     chain.layout[0].lane = 1;
@@ -2108,7 +2209,7 @@ fn a_wip_row_is_a_hollow_node_with_a_dashed_edge_and_commit_rows_stay_solid() {
     assert_eq!(rail.style, RailStyle::Pending);
     assert!(!rail.segments.is_empty());
     assert!(rail.segments.iter().all(|segment| edge_dash(segment).is_some()));
-    let committed: Vec<&RowRail> = rows
+    let committed: Vec<_> = rows
         .iter()
         .filter_map(|row| match row {
             GraphRow::Commit(_, rail) => Some(rail),

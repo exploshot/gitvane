@@ -19,8 +19,8 @@ use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_scheduler_shutdown, is_superseded};
 use crate::model::{
-    BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout,
-    WorktreeRowView, initials, near_end, pass_through, short_oid, tracker_index,
+    BranchCardView, DisplayRail, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView,
+    WorktreeReadout, WorktreeRowView, initials, near_end, pass_through, short_oid, tracker_index,
 };
 use crate::theme;
 
@@ -69,8 +69,8 @@ impl GraphRowKey {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GraphRow {
-    Commit(Rc<CommitRowView>, RowRail),
-    Wip { worktree: WorktreeRowView, rail: RowRail, anchor: Option<usize> },
+    Commit(Rc<CommitRowView>, DisplayRail),
+    Wip { worktree: WorktreeRowView, rail: DisplayRail, anchor: Option<usize> },
 }
 
 #[derive(Debug)]
@@ -892,6 +892,8 @@ impl GraphModel {
 
     pub fn rows(&self, window: Range<usize>) -> Vec<GraphRow> {
         let slots = self.slots();
+        let wip_rows: Rc<[usize]> = slots.iter().map(|slot| slot.ordinal).collect();
+        let rail_at = |rail, display| DisplayRail::new(rail, display, Rc::clone(&wip_rows));
         let total = self.len() + slots.len();
         let end = window.end.min(total);
         let placed: Vec<Placed> =
@@ -909,7 +911,8 @@ impl GraphModel {
         .into_iter();
         placed
             .into_iter()
-            .filter_map(|placed| match placed {
+            .enumerate()
+            .filter_map(|(offset, placed)| match placed {
                 Placed::Commit(_) => {
                     let (view, mut rail) = commits.next()?;
                     if slots.iter().any(|slot| slot.anchor == Some(view.index)) {
@@ -921,7 +924,7 @@ impl GraphModel {
                             RailLevel::Center,
                         ));
                     }
-                    Some(GraphRow::Commit(view, rail))
+                    Some(GraphRow::Commit(view, rail_at(rail, window.start + offset)))
                 }
                 Placed::Wip(position) => {
                     let slot = slots[position];
@@ -932,7 +935,11 @@ impl GraphModel {
                             node_lane: 0,
                             segments: Vec::new(),
                         };
-                        return Some(GraphRow::Wip { worktree, rail, anchor: None });
+                        return Some(GraphRow::Wip {
+                            worktree,
+                            rail: rail_at(rail, window.start + offset),
+                            anchor: None,
+                        });
                     };
                     let lane = self.rows.lane_of(anchor)?;
                     let first_above = position == 0 || slots[position - 1].anchor != slot.anchor;
@@ -942,11 +949,15 @@ impl GraphModel {
                         .rails(anchor..anchor + 1)
                         .into_iter()
                         .flat_map(|rail| rail.segments)
-                        .filter_map(|segment| pass_through(&segment))
+                        .filter_map(|segment| pass_through(&segment, anchor))
                         .collect();
                     segments.push(lane_segment(lane, anchor, from, RailLevel::Bottom));
                     let rail = RowRail { style: RailStyle::Pending, node_lane: lane, segments };
-                    Some(GraphRow::Wip { worktree, rail, anchor: Some(anchor) })
+                    Some(GraphRow::Wip {
+                        worktree,
+                        rail: rail_at(rail, window.start + offset),
+                        anchor: Some(anchor),
+                    })
                 }
             })
             .collect()

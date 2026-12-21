@@ -1,4 +1,7 @@
-use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle};
+use std::ops::Deref;
+use std::rc::Rc;
+
+use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle, RowRail};
 
 use crate::model::{GraphHover, HALF};
 use crate::theme;
@@ -9,6 +12,47 @@ const UNDIMMED: f32 = 1.0;
 pub type Vertex = (f32, f32);
 pub type Dash = [f32; 2];
 pub type Span = (Vertex, Vertex);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayRail {
+    rail: RowRail,
+    display_row: Option<usize>,
+    wip_rows: Rc<[usize]>,
+}
+
+impl DisplayRail {
+    pub fn new(rail: RowRail, display_row: usize, wip_rows: Rc<[usize]>) -> Self {
+        Self { rail, display_row: Some(display_row), wip_rows }
+    }
+
+    pub fn points(&self, segment: &RailSegment, row: usize, height: f32) -> Vec<Vertex> {
+        let display = |commit| commit + self.wip_rows.partition_point(|ordinal| *ordinal <= commit);
+        let segment = RailSegment {
+            child_row: display(segment.child_row),
+            parent_row: display(segment.parent_row),
+            ..*segment
+        };
+        let row = match self.display_row {
+            Some(display) => display,
+            None => row,
+        };
+        edge_points(&segment, row, height)
+    }
+}
+
+impl From<RowRail> for DisplayRail {
+    fn from(rail: RowRail) -> Self {
+        Self { rail, display_row: None, wip_rows: Rc::default() }
+    }
+}
+
+impl Deref for DisplayRail {
+    type Target = RowRail;
+
+    fn deref(&self) -> &Self::Target {
+        &self.rail
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeShape {
@@ -113,11 +157,12 @@ fn spans_the_edge(segment: &RailSegment) -> bool {
     segment.child_row != segment.parent_row && segment.color_lane != segment.parent_lane
 }
 
-pub fn pass_through(segment: &RailSegment) -> Option<RailSegment> {
-    (segment.from == RailLevel::Top
-        && segment.from_lane == segment.to_lane
-        && !spans_the_edge(segment))
-    .then_some(RailSegment { to: RailLevel::Bottom, ..*segment })
+pub fn pass_through(segment: &RailSegment, row: usize) -> Option<RailSegment> {
+    (segment.child_row < row).then_some(RailSegment {
+        from: RailLevel::Top,
+        to: RailLevel::Bottom,
+        ..*segment
+    })
 }
 
 pub fn edge_points(segment: &RailSegment, row: usize, height: f32) -> Vec<Vertex> {

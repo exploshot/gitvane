@@ -958,6 +958,8 @@ fn cleanup_preflight_refuses_an_invalid_submodule_admin_directory() {
     let base = repo.head().expect("HEAD").name().expect("base").to_owned();
     let commit = repo.find_commit(tip).expect("commit");
     let branch = repo.branch("topic", &commit, false).expect("branch");
+    repo.commit(Some("HEAD"), &signature, &signature, "landed", &tree, &[&commit])
+        .expect("base advances past the landed topic");
     let checkout = root.path().join("linked");
     let mut options = git2::WorktreeAddOptions::new();
     options.reference(Some(branch.get()));

@@ -339,7 +339,7 @@ pub use review_diff::{
 };
 pub use revision::{
     FirstParentCommit, FirstParentWindow, first_parent_root, first_parent_window, is_ancestor,
-    resolve_commit_oid_prefix, resolve_merge_base, resolve_revision,
+    resolve_commit_oid_prefix, resolve_head_commit, resolve_merge_base, resolve_revision,
 };
 pub use signing::{get_signing_settings, set_global_signing_value};
 pub use stack_push::{

@@ -309,7 +309,8 @@ impl ReadOperation {
             Self::FileBlame { path, revision } => {
                 file_path(path) && optional_revision(revision.as_deref())
             }
-            Self::Remotes { .. }
+            Self::ResolveHeadCommit {}
+            | Self::Remotes { .. }
             | Self::ResolveRepositoryProviderLink { .. }
             | Self::RemoteShow { .. }
             | Self::ConfiguredFetchRefspecs { .. }
@@ -743,6 +744,9 @@ impl ReadResult {
                         .collect::<std::collections::HashSet<_>>()
                         .len()
                         == page.refs.len()
+            }
+            (Self::ResolveHeadCommit(oid), ReadOperation::ResolveHeadCommit {}) => {
+                oid.as_deref().is_none_or(sha)
             }
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),

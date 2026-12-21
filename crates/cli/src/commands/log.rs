@@ -738,7 +738,12 @@ async fn seed_filter(
         }
     }
     if positive.is_empty() && hidden.is_empty() {
-        return Ok((None, Vec::new()));
+        let result = target.read(ReadOperation::ResolveHeadCommit {}).await?;
+        expect_read!(result, ResolveHeadCommit(head), COMMAND);
+        match head {
+            Some(oid) => positive.push(oid),
+            None => return Ok((None, Vec::new())),
+        }
     }
     Ok((Some(GraphSeedFilter { hidden_refs: hidden, solo_ref: None }), positive))
 }

@@ -29,6 +29,7 @@ license = "Apache-2.0"
 repository = "https://github.com/exploshot/next-git-gui"
 
 [workspace.dependencies]
+uuid = "1"
 open = "=5.4.4"
 rmcp = { version = "=3.5.0", default-features = false, features = ["server"] }
 unicode-segmentation = "1.13"

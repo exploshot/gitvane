@@ -224,6 +224,17 @@ class PackageTestLaneTests(unittest.TestCase):
                                     return_value=None)
         patched.start()
         self.addCleanup(patched.stop)
+        self.listed = {}
+        for name, value in (('listed_names', mock.Mock(side_effect=lambda key, *_: self.listed[key])),):
+            patched = mock.patch.object(package_test, name, value)
+            patched.start()
+            self.addCleanup(patched.stop)
+        self.pin({})
+
+    def pin(self, pins):
+        patched = mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', pins)
+        patched.start()
+        self.addCleanup(patched.stop)
 
     def test_a_target_without_a_recorded_binary_fails_without_calling_cargo(self):
         with mock.patch.object(package_test.subprocess, 'Popen') as run:
@@ -373,12 +384,6 @@ class PackageTestLaneTests(unittest.TestCase):
         output = header + 'test result: ok. 4 passed; 0 failed\n' + section('a', 1)
         self.assertEqual(self.run_package(['lib', 'a'], output)[0], 1)
 
-    def test_a_zero_test_module_named_like_the_binary_fails(self):
-        ignored = 'test store_integration::x ... ignored\ntest result'
-        output = consolidated({'m': 2}).replace('test result', ignored)
-        status = self.run_package(['m', 'store_integration'], output)[0]
-        self.assertEqual(status, 1)
-
     def test_the_bootstrap_target_runs_on_one_thread_and_others_do_not(self):
         output = section('ssh_bootstrap', 1) + section('a', 1)
         self.binaries.update({'providers-remote/ssh_bootstrap': binary('ssh_bootstrap'),
@@ -391,27 +396,73 @@ class PackageTestLaneTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual([command[-1] == '--test-threads=1' for command in commands], [False, True])
 
-    def test_pinned_targets_share_one_serial_invocation_without_discovery(self):
+    def test_pinned_targets_skip_in_the_pool_and_rerun_exactly_on_one_thread(self):
         output = section('a', 1) + section('b', 1) + 'test x_one ... ok\ntest y_one ... ok\n'
-        pins = {'providers-remote/a': ('x_one',), 'providers-remote/b': ('y_one',)}
+        self.pin({'providers-remote/a': ('x_one',), 'providers-remote/b': ('y_one',)})
+        self.listed.update({'providers-remote/a': ['x_one', 'x_two'], 'providers-remote/b': ['y_one']})
         self.binaries.update({'providers-remote/a': binary('a'), 'providers-remote/b': binary('b')})
         with mock.patch.object(package_test.subprocess, 'Popen',
                                side_effect=lambda *a, **k: FakeChild(output)) as run, \
-                mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', pins), \
                 mock.patch.object(package_test.sys.stdout, 'write'):
             status = package_test.run('providers-remote', ['a', 'b'])
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(status, 0)
-        self.assertEqual(len(commands), 4)
+        self.assertEqual(len(commands), 2 * len(self.listed))
+        self.assertTrue(all('--test-threads=1' in command for command in commands[2:]))
         self.assertTrue(all('--exact' in command for command in commands[2:]))
         self.assertEqual([command[command.index('--skip') + 1] for command in commands[:2]],
                          ['x_one', 'y_one'])
         self.assertTrue(all(command.count('--skip') == 1 for command in commands[:2]))
 
     def test_a_pinned_test_that_did_not_pass_fails(self):
-        pins = {'store/a': ('x_one',)}
-        with mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', pins):
-            self.assertEqual(self.run_package(['a'], section('a', 1))[0], 1)
+        self.pin({'store/a': ('x_one',)})
+        self.listed['store/a'] = ['x_one']
+        self.assertEqual(self.run_package(['a'], section('a', 1))[0], 1)
+
+    def test_a_pinned_module_test_of_the_consolidated_binary_leaves_the_pool(self):
+        name = 'm::case_0'
+        self.pin({'store/store_integration': (name,)})
+        self.listed['store/store_integration'] = [name, 'm::case_1', 'n::case_0']
+        outputs = iter([consolidated({'m': 1, 'n': 1}), f'test {name} ... ok\n'])
+        with mock.patch.object(package_test.subprocess, 'Popen',
+                               side_effect=lambda *a, **k: FakeChild(next(outputs))) as run, \
+                mock.patch.object(package_test.sys.stdout, 'write'):
+            self.assertEqual(package_test.run('store', ['m', 'n']), 0)
+        pool, serial = (call.args[0] for call in run.call_args_list)
+        self.assertEqual(pool[1:], ['m::', 'n::', '--skip', name])
+        self.assertEqual(serial[1:], [name, '--test-threads=1', '--exact'])
+
+    def test_a_pin_outside_the_selected_modules_adds_no_skip_and_no_serial_run(self):
+        self.pin({'store/store_integration': ('other::slow',)})
+        self.listed['store/store_integration'] = ['other::slow', 'm::case_0']
+        status, run = self.run_package(['m'], consolidated({'m': 1}))
+        self.assertEqual(status, 0)
+        self.assertEqual(run.call_count, 1)
+        self.assertNotIn('--skip', run.call_args.args[0])
+
+    def test_a_pinned_name_missing_from_a_touched_binary_fails(self):
+        self.pin({'store/store_integration': ('m::gone',)})
+        self.listed['store/store_integration'] = ['m::case_0']
+        with self.assertRaises(ValueError):
+            self.run_package(['m'], consolidated({'m': 1}))
+
+    def test_a_pinned_name_matching_two_listed_tests_fails(self):
+        self.pin({'store/store_integration': ('m::case',)})
+        self.listed['store/store_integration'] = ['m::case', 'm::case_two']
+        with self.assertRaises(ValueError):
+            self.run_package(['m'], consolidated({'m': 2}))
+
+    def test_a_pin_on_an_unbuilt_binary_of_the_package_fails(self):
+        self.pin({'store/absent': ('x_one',)})
+        with self.assertRaises(ValueError):
+            self.run_package(['a'], section('a', 1))
+
+    def test_pins_of_an_untouched_package_are_ignored(self):
+        self.pin({'providers/absent': ('x_one',), 'store-other/a': ('x_one',)})
+        status, run = self.run_package(['a'], section('a', 1))
+        self.assertEqual(status, 0)
+        self.assertEqual(run.call_count, 1)
+        package_test.listed_names.assert_not_called()
 
     def test_a_target_gated_out_by_an_inner_cfg_may_run_zero_tests(self):
         self.set_source('#![cfg(all(\n    target_os = "linux",\n))]\nuse std::fmt;\n')
@@ -427,10 +478,10 @@ class PackageTestLaneTests(unittest.TestCase):
                 self.run_package(['a'], section('a', 0))
 
     def test_a_fully_pinned_target_passes_its_empty_skip_run(self):
-        pins = {'store/a': ('x_one',)}
+        self.pin({'store/a': ('x_one',)})
+        self.listed['store/a'] = ['x_one']
         outputs = iter([section('a', 0), section('a', 1) + 'test x_one ... ok\n'])
-        with mock.patch.object(package_test.lane_population, 'SERIAL_BUDGET_TESTS', pins), \
-                mock.patch.object(package_test.subprocess, 'Popen',
+        with mock.patch.object(package_test.subprocess, 'Popen',
                                   side_effect=lambda *a, **k: FakeChild(next(outputs))), \
                 mock.patch.object(package_test.sys.stdout, 'write'):
             self.assertEqual(package_test.run('store', ['a']), 0)

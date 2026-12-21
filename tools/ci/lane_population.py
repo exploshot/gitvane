@@ -265,8 +265,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'jira_triage', 2),
     ('store', 'owned_remote_data', 11),
 )
-TOOLS_CI_TEST_COUNT = 1053
-TOOLS_CI_TEST_DIGEST = '41acc02c6a8fe700f7a1cf7cc37b06960f04812fb40dd050ac222fb8fc4b2985'
+TOOLS_CI_TEST_COUNT = 1058
+TOOLS_CI_TEST_DIGEST = '89709a4edc0e4f3367ccf6383142e3278d6fa544668a4ec3024bc11adb7768b5'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

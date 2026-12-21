@@ -28,6 +28,15 @@ SERIAL_TARGETS = frozenset({('providers-remote', 'ssh_bootstrap')})
 LIB_HEADER_PREFIX = 'unittests '
 FINISHED_MESSAGE = 'package tests: {label} finished in {seconds:.0f}s (exit {code})'
 MISSING_MESSAGE = 'package tests: {package} serial budget tests did not pass: {missing}'
+UNBUILT_PIN_MESSAGE = 'serial budget tests pinned to {key}, which has no test binary'
+UNLISTED_PIN_MESSAGE = 'serial budget tests absent or ambiguous in {key}: {names}'
+LIST_FAILED_MESSAGE = '{key} --list failed: {error}'
+OVERLAP_MESSAGE = 'serial budget tests overlap root-only tests'
+SERIAL_MESSAGE = 'package tests: {package} runs {count} serial budget tests'
+LISTED_TEST = re.compile(r'^(.+): test$', re.MULTILINE)
+LIST = '--list'
+EXACT = '--exact'
+SKIP = '--skip'
 RAN_MESSAGE = 'package tests: {package}/{target} ran {count} tests'
 INNER_CFG = '#![cfg('
 CARGO_SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
@@ -149,13 +158,6 @@ def record_binary(binaries, line):
                      'directory': str(Path(message['manifest_path']).parent)}
 
 
-def pinned_names(package, target):
-    pinned = lane_population.SERIAL_BUDGET_TESTS.get(f'{package}/{target}', ())
-    if len(pinned) != len(set(pinned)):
-        raise ValueError('duplicate serial budget test names')
-    return pinned
-
-
 def target_source(package, target):
     for entry in lane_targets.workspace_targets()[package]:
         if entry['name'] == target and lane_targets.TEST_KIND in entry['kind']:
@@ -209,36 +211,71 @@ def binary_filters(binaries, package, targets):
     return invocations
 
 
+def test_environment(record, package):
+    return {**os.environ, MANIFEST_DIRECTORY_VARIABLE: record['directory'],
+            PACKAGE_NAME_VARIABLE: package}
+
+
+def listed_names(key, record, package, runner):
+    try:
+        listing = subprocess.run([*runner, record['executable'], LIST], capture_output=True,
+                                 text=True, check=True, cwd=record['directory'],
+                                 env=test_environment(record, package))
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError(LIST_FAILED_MESSAGE.format(key=key, error=error)) from error
+    return LISTED_TEST.findall(listing.stdout)
+
+
+def serial_budget(binaries, package, invocations, runner):
+    pins = {key: names for key, names in lane_population.SERIAL_BUDGET_TESTS.items()
+            if key.split('/', 1)[0] == package}
+    for key, names in pins.items():
+        if key not in binaries:
+            raise ValueError(UNBUILT_PIN_MESSAGE.format(key=key))
+        listed = listed_names(key, binaries[key], package, runner)
+        offenders = [name for name in names if name not in listed
+                     or sum(name in test for test in listed) != 1]
+        if offenders or len(names) != len(set(names)):
+            raise ValueError(UNLISTED_PIN_MESSAGE.format(key=key, names=offenders))
+    return {key: [name for name in pins.get(key, ())
+                  if not filters or name.startswith(tuple(filters))]
+            for key, filters in invocations.items()}
+
+
+def skip_arguments(names):
+    return [argument for name in names for argument in (SKIP, name)]
+
+
 def run(package, targets, root_skips=()):
-    pinned = {target: pinned_names(package, target) for target in targets}
-    budget = [name for names in pinned.values() for name in names]
-    if set(budget) & set(root_skips):
-        raise ValueError('serial budget tests overlap root-only tests')
     binaries = recorded_binaries()
     runner = host_runner()
-    bounded = [target for target in targets if pinned[target]]
-    serial = [target for target in targets
-              if not pinned[target] and (package, target) in SERIAL_TARGETS]
-    parallel = [target for target in targets if target not in serial and target not in bounded]
+    budget = serial_budget(binaries, package, binary_filters(binaries, package, targets), runner)
+    pinned = [name for names in budget.values() for name in names]
+    if {name.rsplit('::', 1)[-1] for name in pinned} & set(root_skips):
+        raise ValueError(OVERLAP_MESSAGE)
+    covered = {target for target in targets for key, names in budget.items() if names
+               and (key == f'{package}/{target}'
+                    or any(name.startswith(MODULE_FILTER.format(module=target)) for name in names))}
+    serial = [target for target in targets if (package, target) in SERIAL_TARGETS]
+    parallel = [target for target in targets if target not in serial]
     failed = False
-    groups = [(parallel, [], root_skips, False), (serial, [SERIAL_THREADS], root_skips, False),
-              *(([target], [], [*root_skips, *pinned[target]], True) for target in bounded)]
-    for group, threads, names, covered in groups:
-        arguments = [*threads, *(argument for name in names for argument in ('--skip', name))]
+    for group, threads in ((parallel, []), (serial, [SERIAL_THREADS])):
         if group:
-            failed |= not run_group(package, group, arguments, binaries, runner, covered=covered)
+            invocations = {key: [*filters, *threads, *skip_arguments([*root_skips, *budget[key]])]
+                           for key, filters in binary_filters(binaries, package, group).items()}
+            failed |= not run_group(package, group, invocations, binaries, runner, covered=covered)
+    print(SERIAL_MESSAGE.format(package=package, count=len(pinned)), flush=True)
+    bounded = {key: [*names, SERIAL_THREADS, EXACT] for key, names in budget.items() if names}
     if bounded:
-        failed |= not run_group(package, bounded, [SERIAL_THREADS, '--exact', *budget], binaries,
-                                runner, expected=budget, covered=True)
+        failed |= not run_group(package, [], bounded, binaries, runner, expected=pinned)
     return int(failed)
 
 
 def stream(invocation, label, record, package):
     started = time.monotonic()
-    environment = {**os.environ, MANIFEST_DIRECTORY_VARIABLE: record['directory'],
-                   PACKAGE_NAME_VARIABLE: package}
     child = subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, cwd=record['directory'], env=environment)
+                             text=True, cwd=record['directory'],
+                             env=test_environment(record, package))
     lines = []
     for line in child.stdout:
         sys.stdout.write(line)
@@ -250,17 +287,17 @@ def stream(invocation, label, record, package):
     return child.returncode, ''.join(lines)
 
 
-def run_group(package, targets, arguments, binaries, runner, expected=(), covered=False):
+def run_group(package, targets, invocations, binaries, runner, expected=(), covered=frozenset()):
     sections = Counter()
     modules = Counter()
     output = ''
-    for key, filters in binary_filters(binaries, package, targets).items():
+    for key, arguments in invocations.items():
         record = binaries[key]
         prefix = LIB_HEADER_PREFIX if key == f'{package}/{lane_targets.LIB_TARGET}' else ''
         header = BINARY_HEADER_LINE.format(prefix=prefix, source=record['source'],
                                            executable=record['executable'])
         sys.stdout.write(header)
-        code, text = stream([*runner, record['executable'], *filters, *arguments], key, record, package)
+        code, text = stream([*runner, record['executable'], *arguments], key, record, package)
         output += header + text
         if code:
             passed_counts(output, sections, modules)
@@ -276,7 +313,7 @@ def run_group(package, targets, arguments, binaries, runner, expected=(), covere
         count = modules[target] if is_module else sections[target]
         if target == lane_targets.LIB_TARGET and target in sections:
             continue
-        if count < MINIMUM_PASSED_TESTS and not covered \
+        if count < MINIMUM_PASSED_TESTS and target not in covered \
                 and not gated_by_inner_cfg(package, target):
             print(RAN_MESSAGE.format(package=package, target=target, count=count),
                   file=sys.stderr)

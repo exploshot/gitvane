@@ -78,3 +78,44 @@ fn pr_list_refuses_a_non_browsable_url_through_the_message_centre() {
 fn review_refuses_a_non_browsable_url_through_the_message_centre() {
     assert_refused(true);
 }
+
+#[test]
+fn markdown_browser_fallback_uses_the_shared_guard_and_reports_refusals() {
+    let tokio = tokio::runtime::Runtime::new().expect("runtime");
+    let data = tempfile::tempdir().expect("data");
+    let database = Arc::new(store::open_app_sql_store(data.path()).expect("store"));
+    let session = Arc::new(tokio.block_on(async {
+        DashboardSession::open(
+            database,
+            RecentRepositoryProfile::Development,
+            Arc::new(UnsupportedRemoteReopener),
+        )
+        .expect("session")
+    }));
+    let runtime =
+        gitvane_gpui::runtime::DashboardRuntime::from_session(tokio.handle().clone(), session);
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let messages = cx.new(|_| MessageCentre::new());
+    let probe = gitvane_gpui::instrumentation::FirstFrameProbe::new(
+        gitvane_gpui::instrumentation::StartupClock::start(),
+        std::rc::Rc::new(|_| {}),
+    );
+    let dashboard =
+        cx.new(|cx| gitvane_gpui::views::DashboardView::new(runtime, messages.clone(), probe, cx));
+    let shell = cx.new(|cx| gitvane_gpui::views::AppShell::new(dashboard, messages.clone(), cx));
+    shell.update(&mut cx, |shell, cx| shell.open_markdown_link(UNSAFE_URL, cx));
+    assert_eq!(cx.opened_url(), None);
+    messages.read_with(&cx, |messages, _| {
+        let refusals: Vec<_> = messages
+            .entries()
+            .iter()
+            .filter(|message| message.summary.as_ref() == copy::MARKDOWN_LINK_OPEN_FAILED)
+            .collect();
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].severity, MessageSeverity::Error);
+    });
+    let url = "https://unconnected.example/documentation";
+    shell.update(&mut cx, |shell, cx| shell.open_markdown_link(url, cx));
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
+}

@@ -54,3 +54,5 @@ pub fn repository_source(source: &str, label: &str) -> String {
 pub fn toast_more(count: usize) -> String {
     format!("+{count} more")
 }
+
+pub const MARKDOWN_LINK_OPEN_FAILED: &str = "Could not open the link";

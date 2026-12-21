@@ -813,6 +813,14 @@ impl IssuesModel {
         })
     }
 
+    pub fn markdown_link_target(&self, url: &str) -> Option<super::MarkdownTarget> {
+        self.listing
+            .as_ref()?
+            .connections
+            .iter()
+            .find_map(|connection| super::tracker_markdown_target(url, connection))
+    }
+
     pub fn tracker_connection(&self, id: &str) -> Option<&TrackerConnection> {
         self.listing.as_ref()?.connections.iter().find(|c| c.connection_id == id)
     }

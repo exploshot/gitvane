@@ -2616,6 +2616,26 @@ impl AppShell {
         self.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
     }
 
+    pub fn open_markdown_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        let resolved = self.tabs.tabs().iter().enumerate().find_map(|(index, tab)| {
+            let view = tab.view()?;
+            let target = view.read(cx).markdown_link_target(url)?;
+            Some((index, view.clone(), target))
+        });
+        match resolved {
+            Some((index, view, target)) => {
+                view.update(cx, |view, cx| view.open_markdown_target(target, cx));
+                self.select_tab(index, cx);
+            }
+            None => super::open_external(
+                Ok(Some(url.to_owned())),
+                copy::MARKDOWN_LINK_OPEN_FAILED,
+                &self.messages,
+                cx,
+            ),
+        }
+    }
+
     fn shown_repository_view(&self) -> Option<&Entity<RepositoryView>> {
         self.repository_view().filter(|_| self.navigation.page() == ShellPage::Workspace)
     }
@@ -2922,6 +2942,9 @@ impl Render for AppShell {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.tab_drag_finished(cx)),
             )
+            .on_action(cx.listener(|this, action: &crate::atoms::OpenMarkdownLink, _, cx| {
+                this.open_markdown_link(&action.0, cx)
+            }))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {

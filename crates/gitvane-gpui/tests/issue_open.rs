@@ -160,3 +160,18 @@ fn unlisted_tracker_reference_opens_in_app_without_opening_a_url() {
     });
     assert_eq!(opened_url, None);
 }
+
+#[test]
+fn markdown_tracker_link_opens_the_issue_in_app_without_opening_a_browser() {
+    let opened = with_repository(|view, cx| {
+        let target = view
+            .markdown_link_target("https://tracker.example.com/issue/NGG-4283?tab=comments#reply")
+            .expect("connected tracker target");
+        view.open_markdown_target(target, cx);
+        assert_eq!(view.subview(), RepositorySubview::Issues);
+        assert!(view.issues.detail_expanded());
+        assert_eq!(view.issues.selected().expect("selected issue").issue_id, ISSUE);
+        assert_eq!(view.markdown_link_target("https://unconnected.example/issue/NGG-4283"), None);
+    });
+    assert_eq!(opened, None);
+}

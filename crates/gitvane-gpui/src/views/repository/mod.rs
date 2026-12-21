@@ -172,6 +172,7 @@ mod issue_pill;
 mod issues;
 mod local_review;
 mod management;
+mod markdown_link;
 mod modal_focus;
 mod operations;
 mod ownership;
@@ -361,6 +362,8 @@ pub struct RepositoryView {
     pill_card: CommitCard,
     branch_card: CommitCard,
     issue_pill: IssuePill,
+    markdown_provider:
+        Option<(shared_types::provider::ProviderRepository, shared_types::provider::ProviderKind)>,
     dependency_card: CommitCard,
     blame_card: CommitCard,
     stack_pr_card: CommitCard,
@@ -574,6 +577,7 @@ impl RepositoryView {
             pill_card: CommitCard::default(),
             branch_card: CommitCard::default(),
             issue_pill: IssuePill::default(),
+            markdown_provider: None,
             dependency_card: CommitCard::default(),
             blame_card: CommitCard::default(),
             stack_pr_card: CommitCard::default(),

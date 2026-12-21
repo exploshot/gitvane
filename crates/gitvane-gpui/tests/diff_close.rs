@@ -115,8 +115,9 @@ impl Mounted<'_> {
         })
     }
 
-    fn wait_until_persisted(&self, tokio: &Runtime, repository: &Path, closed: bool) {
+    fn wait_until_persisted(&mut self, tokio: &Runtime, repository: &Path, closed: bool) {
         for _ in 0..READY_POLLS {
+            self.cx.run_until_parked();
             let layout = tokio
                 .block_on(self.runtime.pane_layout(repository.to_path_buf()))
                 .expect("saved layout");

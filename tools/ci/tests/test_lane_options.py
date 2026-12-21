@@ -119,12 +119,12 @@ class LaneOptionTests(unittest.TestCase):
         body = verify_body[verify_body.index('const clippyWithPackageTests'):]
         body = body[:body.index('const runRust')]
         self.assertIn("{ name: 'clippy', run: clippyLane }", body)
-        self.assertIn("{ name: 'packageTests', run: () => this.laneGateRun(built, laneGates, timeoutMs) }", body)
+        self.assertIn("{ name: 'packageTests', run: () => this.laneGateRun(built, laneGates, packageTestJobs, timeoutMs) }", body)
         self.assertIn('maxConcurrent: 2', body)
         self.assertNotIn('built.sync()', body)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
         self.assertNotIn('gates.reduce(', run)
-        self.assertIn('maxConcurrent: gates.length, reportAll: true, timeoutMs', run)
+        self.assertIn('maxConcurrent: concurrentGates, reportAll: true, timeoutMs', run)
         self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
         self.assertIn('tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME', verify_body)
         self.assertIn("concurrentPackageTestBuild = new Map(laneGates.length === 0 ? [] : [[RUST_LANE, 1]])", verify_body)
@@ -132,6 +132,16 @@ class LaneOptionTests(unittest.TestCase):
         self.assertNotIn('laneOnlyBody', source)
         self.assertIn('withinFastBudget(gate())', source)
         self.assertIn("FAST_GATE_BUDGET_MINUTES = 15", source)
+
+    def test_package_test_threads_divide_by_the_concurrent_package_gates(self):
+        source = INDEX_PATH.read_text()
+        run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
+        concurrency = re.findall(r'const (\w+) = Math\.min\(gates\.length, testJobs, MAX_CONCURRENT_TEST_SHARDS\)', run)
+        self.assertEqual(len(concurrency), 1)
+        divisors = re.findall(r"withEnvVariable\('RUST_TEST_THREADS', String\(sizeRustTestThreads\(testJobs, (\w+)\)\)\)", run)
+        self.assertEqual(divisors, concurrency)
+        self.assertEqual(re.findall(r'maxConcurrent: (\w+)', run), concurrency)
+        self.assertEqual(run.count('RUST_TEST_THREADS'), 1)
 
     def test_the_build_step_is_one_runner_call_for_every_gated_package(self):
         source = INDEX_PATH.read_text()
@@ -160,11 +170,12 @@ class LaneOptionTests(unittest.TestCase):
         build = source[source.index('private laneGateBuild('):source.index('private laneGateRun(')]
         self.assertEqual(build.count('PACKAGE_TEST_BUILD'), 1)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
-        for rebuilt in ('withMountedCache', 'withEnvVariable', 'rustToolchainContainer', 'cacheVolume',
+        self.assertEqual(re.findall(r"withEnvVariable\('(\w+)'", run), ['RUST_TEST_THREADS'])
+        for rebuilt in ('withMountedCache', 'rustToolchainContainer', 'cacheVolume',
                         'CARGO_SNAPSHOT', "'cargo'", "'build'", "'test'", "'--no-run'"):
             self.assertNotIn(rebuilt, run)
         self.assertIn('withoutMount(CARGO_TARGET_PATH)', run)
-        self.assertIn('laneGateRun(built, laneGates, timeoutMs)', source)
+        self.assertIn('laneGateRun(built, laneGates, packageTestJobs, timeoutMs)', source)
         self.assertEqual(source.count('this.laneGateBuild('), 1)
 
     def test_budget_expiry_fails_with_a_typed_error_not_a_process_exit(self):

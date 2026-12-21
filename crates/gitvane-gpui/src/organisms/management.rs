@@ -28,7 +28,6 @@ use crate::molecules::{
 };
 use crate::organisms::consequence_confirmation;
 use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
 

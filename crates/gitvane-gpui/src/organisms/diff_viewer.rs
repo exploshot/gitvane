@@ -39,7 +39,7 @@ use crate::molecules::{
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
 use crate::theme::{self, ThemeStyle};
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 
 pub type ChoiceAction<T> = Rc<dyn Fn(T, &mut App)>;
 pub type LayoutAction = ChoiceAction<DiffLayout>;

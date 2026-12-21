@@ -31,7 +31,6 @@ use crate::molecules::{
     menu_row, open_on_arrows, settings_group, switcher_dropdown,
 };
 use crate::theme;
-use gpui_base::v_flex;
 
 pub struct DependencySidebar<'a> {
     pub view: &'a DependencyInventoryView,

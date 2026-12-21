@@ -1,7 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gitvane_core::dependency_config::{ConfigFile, Unavailable};
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ScrollRegion, action_click, badge, button,

@@ -19,7 +19,6 @@ use crate::model::{
 };
 use crate::molecules::{agent_run_row, empty_state, searched_empty_state, section_header};
 use crate::theme;
-use gpui_base::v_flex;
 
 const SKELETON_ROWS: usize = 4;
 const SKELETON_WIDTH: f32 = 0.7;

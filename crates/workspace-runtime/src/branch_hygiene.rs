@@ -415,7 +415,7 @@ pub fn prepare_cleanup(
     leased_paths: &HashSet<String>,
     dry_run: bool,
 ) -> SharedResult<BranchCleanupPreparation> {
-    let report = classify_with_threshold(repo_path, base_ref, stale_after_days)?;
+    let mut report = classify_with_threshold(repo_path, base_ref, stale_after_days)?;
     let protected_branches = protected_worktree_bases(repo_path)?;
     let decisions = cleanup_plan_with_protected(
         &report,
@@ -427,7 +427,7 @@ pub fn prepare_cleanup(
     let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path)?;
     let decisions = decisions
         .into_iter()
-        .map(|decision| preflight_decision(&preflight, include_ignored, decision))
+        .map(|decision| preflight_decision(&preflight, &mut report, include_ignored, decision))
         .collect::<Vec<_>>();
     let cleanup_recovery = preflight.into_cleanup_recovery();
     let mut worktree_logical_bytes = HashMap::new();
@@ -457,6 +457,7 @@ pub fn prepare_cleanup(
 
 fn preflight_decision(
     preflight: &git_engine::BranchCleanupPreflight,
+    report: &mut BranchHygieneReport,
     include_ignored: bool,
     decision: BranchCleanupDecision,
 ) -> BranchCleanupDecision {
@@ -472,6 +473,11 @@ fn preflight_decision(
             worktree_path: worktree_path.or(resolved),
         },
         Err(Error::WorktreeRemoveIgnored { worktree_path, .. }) => {
+            if let Some(entry) =
+                report.entries.iter_mut().find(|entry| entry.branch_name == branch_name)
+            {
+                entry.worktree_path = Some(worktree_path.clone());
+            }
             let reason = match git_engine::ignored_worktree_top_level_paths(&worktree_path) {
                 Ok(paths) => BranchCleanupSkipReason::Ignored(paths),
                 Err(error) => BranchCleanupSkipReason::Refused(error.to_string()),

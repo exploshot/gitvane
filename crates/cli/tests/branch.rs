@@ -638,6 +638,8 @@ fn assert_branch_hygiene_cleanup_reports_failure_state_and_continues(json: bool)
         assert_eq!(removed[1]["branchName"], "landed-third");
     } else {
         assert!(stdout.contains("Failed branch landed-first: branch present"), "{stdout}");
+        assert!(stdout.contains("worktree location unavailable"), "{stdout}");
+        assert!(!stdout.contains("no linked worktree"), "{stdout}");
         assert!(stdout.contains("cause:"), "{stdout}");
         assert!(stdout.contains(&cause), "{stdout}");
         assert!(stdout.contains(&hook_stdout), "{stdout}");
@@ -886,7 +888,22 @@ fn branch_hygiene_cleanup_requires_ignored_opt_in_and_reports_logical_byte_estim
     assert!(skipped.iter().any(|skip| skip["branchName"] == "landed-ignored"
         && skip["code"] == "ignoredContent"
         && skip["ignoredPaths"] == serde_json::json!([".env", "build-output"])));
+    let ignored_skip = skipped.iter().find(|skip| skip["branchName"] == "landed-ignored").unwrap();
+    assert_eq!(ignored_skip["worktreePath"], worktree_text);
+    let output = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--base", "HEAD"]);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let line =
+        text.lines().find(|line| line.starts_with("Skipped branch landed-ignored:")).unwrap();
+    assert!(line.contains(worktree_text), "{line}");
+    let paths = ignored_skip["ignoredPaths"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    for path in paths {
+        assert!(line.contains(path.as_str().unwrap()), "{line}");
+    }
+    assert!(!line.contains("artifact"), "{line}");
     assert!(worktree.join(".env").is_file());
+    assert_eq!(std::fs::read(ignored.join("artifact")).unwrap(), vec![b'x'; IGNORED_BUILD_BYTES]);
     assert!(fixture.repo.find_branch("landed-ignored", BranchType::Local).is_ok());
 
     let (exit, reply) = hygiene_json_in(

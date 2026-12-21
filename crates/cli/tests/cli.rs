@@ -2128,3 +2128,50 @@ fn remote_git_exit_marks_stdout_omitted_after_prefix() {
     assert_eq!(stdout, format!("{retained_stdout}\n{STDOUT_TRUNCATION_MARKER}\n"));
     assert_eq!(stderr, stock_stderr);
 }
+
+#[test]
+fn cleanup_failure_keeps_error_checkout_after_registration_disappears_or_rebinds() {
+    use gitvane_cli::commands::branch::cleanup_failure_worktree_path;
+    use shared_errors::Error;
+    use workspace_runtime::branch_hygiene::BranchCleanupFailure;
+
+    let fixture = common::repository();
+    let original = fixture.temp.path().join("original-checkout").to_str().unwrap().to_owned();
+    let mut registrations = git_engine::list_worktrees(fixture.path.to_str().unwrap()).unwrap();
+    assert_eq!(registrations.len(), 1);
+    registrations[0].branch_name = Some("failed-branch".to_owned());
+    let errors = [
+        Error::WorktreeRemoveIgnored { worktree_path: original.clone(), count: 11 },
+        Error::WorktreeRemoveDirty { worktree_path: original.clone() },
+        Error::WorktreeRemoveLocked { worktree_path: original.clone() },
+        Error::WorktreeRemoveSymlink { worktree_path: original.clone() },
+    ];
+    for error in errors {
+        let mut failed = BranchCleanupFailure {
+            branch_name: "failed-branch".to_owned(),
+            worktree_path: Some("stale-prepared-checkout".to_owned()),
+            error: Failure::Settlement {
+                primary: Box::new(Failure::Local(error)),
+                cleanup: Box::new(Error::RemotePeerClosed),
+            },
+        };
+        assert_eq!(
+            cleanup_failure_worktree_path(&failed, Some(&registrations)),
+            Some(original.clone())
+        );
+        assert_eq!(cleanup_failure_worktree_path(&failed, Some(&[])), Some(original.clone()));
+        assert_eq!(cleanup_failure_worktree_path(&failed, None), Some(original.clone()));
+        failed.worktree_path = None;
+        let mut rebound = registrations.clone();
+        rebound[0].path = original.clone();
+        rebound[0].branch_name = Some("different-branch".to_owned());
+        assert_eq!(cleanup_failure_worktree_path(&failed, Some(&rebound)), Some(original.clone()));
+        assert_eq!(cleanup_failure_worktree_path(&failed, Some(&[])), Some(original.clone()));
+    }
+    let unknown = BranchCleanupFailure {
+        branch_name: "unknown-branch".to_owned(),
+        worktree_path: None,
+        error: Failure::Local(Error::RemotePeerClosed),
+    };
+    assert_eq!(cleanup_failure_worktree_path(&unknown, Some(&registrations)), None);
+}

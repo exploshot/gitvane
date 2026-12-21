@@ -29,7 +29,7 @@ use gitvane_gpui::model::{
     worktree_status_targets,
 };
 use gitvane_gpui::model::{
-    Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
+    Dimming, NodeShape, bezier, edge_dash, edge_points, lane_x, node_shape, overflows, spans,
 };
 use gitvane_gpui::molecules::DismissHandler;
 use gitvane_gpui::molecules::{
@@ -1662,7 +1662,7 @@ fn lane_changing_edges_meet_across_worktree_rows() {
                 continue;
             }
             assert_eq!(segments.len(), 1, "anchors {anchors:?}, display {display}");
-            let points = rail.points(segments[0], display, height);
+            let points = rail.points(segments[0], height);
             assert_eq!(points.len(), theme::GRAPH_CURVE_STEPS + 1);
             if anchors.is_empty() && !unanchored {
                 assert_eq!(
@@ -1676,12 +1676,18 @@ fn lane_changing_edges_meet_across_worktree_rows() {
                 GraphRow::Commit(_, rail) | GraphRow::Wip { rail, .. } => rail,
             };
             assert_eq!(rail.segments, single_rail.segments);
-            assert_eq!(points, single_rail.points(segments[0], display, height));
+            assert_eq!(points, single_rail.points(segments[0], height));
             let mapped = RailSegment { child_row: child, parent_row: parent, ..*segments[0] };
             assert_eq!(points, edge_points(&mapped, display, height));
             let hover =
                 GraphHover::new(sha(0), 0, HashSet::from([0, parent_row]), GraphHoverLineage::Both);
             assert_eq!(Dimming::new(Some(hover), 0).edge(segments[0]), 1.0);
+            let child_only =
+                GraphHover::new(sha(0), 0, HashSet::from([0]), GraphHoverLineage::Both);
+            assert_eq!(
+                Dimming::new(Some(child_only), 0).edge(segments[0]),
+                theme::GRAPH_HOVER_DIM_OPACITY
+            );
             let entry = points[0];
             if let Some((x, y)) = previous {
                 assert!((entry.0 - x).abs() < EDGE_EPSILON);
@@ -1752,6 +1758,8 @@ fn the_curve_samples_the_requested_window_of_a_two_pixel_bezier() {
 #[test]
 fn edges_past_the_visible_lanes_dash_with_the_overflow_pattern() {
     let height = theme::COMMIT_ROW_HEIGHT_PX;
+    let edge_spans =
+        |segment: &RailSegment| spans(&edge_points(segment, 0, height), edge_dash(segment));
     let [on, off] = theme::GRAPH_OVERFLOW_DASH_PX;
     let visible = edge_rails(theme::GRAPH_VISIBLE_LANES - 1, theme::GRAPH_VISIBLE_LANES - 1);
     let past = edge_rails(theme::GRAPH_VISIBLE_LANES, theme::GRAPH_VISIBLE_LANES);
@@ -1759,14 +1767,13 @@ fn edges_past_the_visible_lanes_dash_with_the_overflow_pattern() {
     let dashed = child_segment(&past[0]);
     assert_eq!(edge_dash(&solid), None);
     assert_eq!(edge_dash(&dashed), Some([on, off]));
-    let solid_spans = edge_spans(&solid, 0, height);
+    let solid_spans = edge_spans(&solid);
     assert_eq!(solid_spans.len(), 1);
-    let lit: f32 =
-        edge_spans(&dashed, 0, height).iter().map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1)).sum();
+    let lit: f32 = edge_spans(&dashed).iter().map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1)).sum();
     let drawn = height * 0.5;
     let expected = (drawn / (on + off)).floor() * on + (drawn % (on + off)).min(on);
     assert!((lit - expected).abs() < EDGE_EPSILON);
-    assert!(edge_spans(&dashed, 0, height).len() > 1);
+    assert!(edge_spans(&dashed).len() > 1);
 }
 
 #[test]

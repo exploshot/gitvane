@@ -16,33 +16,23 @@ pub type Span = (Vertex, Vertex);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayRail {
     rail: RowRail,
-    display_row: Option<usize>,
+    display_row: usize,
     wip_rows: Rc<[usize]>,
 }
 
 impl DisplayRail {
     pub fn new(rail: RowRail, display_row: usize, wip_rows: Rc<[usize]>) -> Self {
-        Self { rail, display_row: Some(display_row), wip_rows }
+        Self { rail, display_row, wip_rows }
     }
 
-    pub fn points(&self, segment: &RailSegment, row: usize, height: f32) -> Vec<Vertex> {
+    pub fn points(&self, segment: &RailSegment, height: f32) -> Vec<Vertex> {
         let display = |commit| commit + self.wip_rows.partition_point(|ordinal| *ordinal <= commit);
         let segment = RailSegment {
             child_row: display(segment.child_row),
             parent_row: display(segment.parent_row),
             ..*segment
         };
-        let row = match self.display_row {
-            Some(display) => display,
-            None => row,
-        };
-        edge_points(&segment, row, height)
-    }
-}
-
-impl From<RowRail> for DisplayRail {
-    fn from(rail: RowRail) -> Self {
-        Self { rail, display_row: None, wip_rows: Rc::default() }
+        edge_points(&segment, self.display_row, height)
     }
 }
 
@@ -178,10 +168,6 @@ pub fn edge_points(segment: &RailSegment, row: usize, height: f32) -> Vec<Vertex
     let enter = if from.1 < 0.0 { crossing(from, to, 0.0) } else { 0.0 };
     let leave = if to.1 > height { crossing(from, to, height) } else { 1.0 };
     bezier(from, to, (enter, leave))
-}
-
-pub fn edge_spans(segment: &RailSegment, row: usize, height: f32) -> Vec<Span> {
-    spans(&edge_points(segment, row, height), edge_dash(segment))
 }
 
 pub struct Dimming {

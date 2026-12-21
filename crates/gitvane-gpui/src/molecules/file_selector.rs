@@ -72,7 +72,6 @@ pub fn windowed_file_selector<A: Clone + 'static>(
     id_for: fn(usize) -> SharedString,
     action_for: fn(usize) -> A,
     on_select: &ActionHandler<A>,
-    on_context: Option<&RowContext>,
 ) -> Stateful<Div> {
     let total = files.len();
     let window = scrolled_rows(handle, total, theme::ROW_H_DENSE_PX);
@@ -80,16 +79,8 @@ pub fn windowed_file_selector<A: Clone + 'static>(
         .iter()
         .enumerate()
         .map(|(offset, file)| {
-            file_row(
-                window.start + offset,
-                file,
-                selected,
-                id_for,
-                action_for,
-                on_select,
-                on_context,
-            )
-            .into_any_element()
+            file_row(window.start + offset, file, selected, id_for, action_for, on_select, None)
+                .into_any_element()
         })
         .collect();
     virtual_list(id, handle, total, window, theme::ROW_H_DENSE_PX, rows)

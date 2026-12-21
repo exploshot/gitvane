@@ -2404,7 +2404,6 @@ impl RepositoryView {
             compare_file_id,
             std::convert::identity,
             &on_select,
-            None,
         )
     }
 

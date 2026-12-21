@@ -119,7 +119,9 @@ pub fn agent_metrics(view: &MetricsView) -> Scrollable<Div> {
     let sections = match view {
         MetricsView::Ready(ready) => sections(Some(ready)),
         MetricsView::Loading => sections(None),
-        MetricsView::NoRepository => vec![agent_no_repository()],
+        MetricsView::NoRepository => vec![agent_no_repository(
+            workspace_runtime::agent_runs::AgentRunsUnavailableReason::NoRepository,
+        )],
         MetricsView::Unavailable => vec![empty_state(
             copy::AGENT_METRICS_UNAVAILABLE,
             Some(copy::AGENT_METRICS_UNAVAILABLE_DETAIL),

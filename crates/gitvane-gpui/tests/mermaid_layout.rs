@@ -102,8 +102,7 @@ fn diagram_layouts_never_overlap_clip_or_cross_nodes() {
     let layout = chart.map(|chart| chart.layout()).ok();
     let layout = layout.as_ref();
     assert_eq!(layout.map(|layout| layout.nodes.len()), Some(12));
-    let layout = layout.into_iter().next();
-    for layout in layout {
+    if let Some(layout) = layout {
         assert_nodes_are_sound(&layout.nodes, layout.size);
         let node_rects: Vec<Rect> = layout.nodes.iter().map(node_rect).collect();
         for node in &layout.nodes {
@@ -140,7 +139,7 @@ fn diagram_layouts_never_overlap_clip_or_cross_nodes() {
     let sequence = SequenceDiagram::parse(SEQUENCE_SOURCE).and_then(|diagram| diagram.layout());
     assert!(sequence.is_ok());
     let sequence: Option<DiagramLayout> = sequence.ok();
-    for layout in sequence {
+    if let Some(layout) = sequence {
         assert_nodes_are_sound(&layout.nodes, layout.size);
         assert!(layout.labels.len() >= MIN_POPULATION);
         for (at, text) in &layout.labels {

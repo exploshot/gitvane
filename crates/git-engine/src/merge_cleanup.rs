@@ -2216,9 +2216,16 @@ fn replay_merge_cleanup_record(
         }
     };
     let restores_checkout = branch_exists
-        || record.quarantine.as_ref().is_none_or(|quarantine| {
-            quarantine.quarantine == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
-        });
+        || match &record.quarantine {
+            Some(quarantine) => {
+                quarantine.quarantine
+                    == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+            }
+            None => {
+                checkout_registered(repo, &record.checkout)?
+                    || cleanup_record_orphaned(repo, &record)?
+            }
+        };
     if restores_checkout {
         bind_merge_cleanup_scope(repo, &record, &mut validated_scope)?;
         validate_cleanup(

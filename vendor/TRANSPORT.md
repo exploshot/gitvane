@@ -24,6 +24,13 @@ context with onbranch). Dropped because upstream 2.0 covers them:
 - The repository.c worktree parenthesis fix (upstream libgit2 2.0 fixed it).
 - The merge.rs test literal rewrite (test-only, not a transport fix).
 
+NGG-4301 builds SSH with libgit2's exec backend (`GIT_SSH_EXEC`) instead of
+libssh2. `git_transport_ssh_exec` takes the command, environment, working
+directory, pack commands and process observers per operation; an ssh operation
+without them is refused. git2 exposes it as `RemoteCallbacks::ssh_exec`. It also
+fixes the upstream partial-write loop in `ssh_exec.c`, which never advanced the
+buffer.
+
 The git-engine dependency enables vendored-libgit2 so pkg-config cannot silently
 replace these fixes with an unpatched system library. Remove these fixes only
 when upstream releases provide equivalent behavior and the transport tests pass.

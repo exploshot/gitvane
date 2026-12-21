@@ -370,6 +370,13 @@ fn remove_repository_location(command: &mut Command) {
     remove_variables(command, &REPOSITORY_LOCATION_VARIABLES);
 }
 
+pub(crate) fn inherited_config_variables(
+    environment: GitEnvironmentPolicy,
+) -> impl Iterator<Item = &'static str> {
+    let scrubbed = environment == GitEnvironmentPolicy::ScrubInherited;
+    COMMAND_CONFIG_VARIABLES.into_iter().chain(COMMIT_IDENTITY_VARIABLES).filter(move |_| scrubbed)
+}
+
 fn apply_environment_policy(command: &mut Command, environment: GitEnvironmentPolicy) {
     match environment {
         GitEnvironmentPolicy::ScrubInherited => {

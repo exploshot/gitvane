@@ -31,7 +31,9 @@ use shared_errors::{
 };
 
 use crate::{
-    CredentialSource, RemoteIntent, ref_prefixes::LOCAL_BRANCH_REF_PREFIX, remotes::RemoteSession,
+    CredentialSource, RemoteIntent,
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    remotes::{RemoteSession, SshContext},
 };
 
 pub const MAX_HOST_BYTES: usize = 253;
@@ -1599,8 +1601,14 @@ fn fetch(
     control: &ManagedReviewControl,
 ) -> Result<()> {
     usage_cache::invalidate(repo.path())?;
-    let session = RemoteSession::open(request.remote.url(), credentials)
-        .map_err(|_| refused(Rejection::CredentialUnavailable))?;
+    let cancelled = || control.check().is_err();
+    let context = SshContext {
+        cancelled: Some(&cancelled),
+        ..SshContext::new(repo, crate::GitEnvironmentPolicy::ScrubInherited)
+    };
+    let session =
+        RemoteSession::open(request.remote.url(), credentials, RemoteIntent::Fetch, context)
+            .map_err(|_| refused(Rejection::CredentialUnavailable))?;
     let mut remote = repo
         .remote_anonymous(request.remote.url())
         .map_err(|_| refused(Rejection::FetchRefused))?;

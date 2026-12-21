@@ -509,6 +509,30 @@ GIT_EXTERN(int) git_smart_subtransport_ssh(
 	git_transport *owner,
 	void *param);
 
+typedef struct {
+	const char *command;
+	int command_is_shell;
+	const char *cwd;
+	const char *const *env;
+	size_t env_count;
+	int detach_terminal;
+	const char *upload_pack;
+	const char *receive_pack;
+	int (GIT_CALLBACK(poll))(int pid, unsigned int idle_ms, void *payload);
+	void (GIT_CALLBACK(error_output))(const char *data, size_t len, void *payload);
+	void (GIT_CALLBACK(exited))(int exit_code, int signal, void *payload);
+} git_ssh_exec_options;
+
+/**
+ * Create an ssh transport that runs the given command with the given
+ * environment. The callbacks receive the `git_remote_callbacks` payload
+ * of the operation that is currently reading or writing.
+ */
+GIT_EXTERN(int) git_transport_ssh_exec(
+	git_transport **out,
+	git_remote *owner,
+	const git_ssh_exec_options *options);
+
 /** @} */
 GIT_END_DECL
 

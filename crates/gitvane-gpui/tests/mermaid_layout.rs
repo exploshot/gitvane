@@ -1,0 +1,156 @@
+use gitvane_gpui::model::{
+    DiagramLayout, PlacedNode, SequenceDiagram, Vertex, label_size, parse_state_diagram,
+};
+use gitvane_gpui::theme;
+
+const STATE_SOURCE: &str = "stateDiagram-v2
+  [*] --> Idle
+  Idle --> Waiting : Update available
+  Waiting --> Waiting : Gate holds, NOT_UPDATEABLE
+  Waiting --> Fetching : Gate open
+  Fetching --> Installing : Fetched
+  Installing --> ActivationIntent : Staged, await ACTIVATE
+  ActivationIntent --> Cleaning : Intent recorded
+  Cleaning --> ActivationApplied : Cleaned
+  ActivationApplied --> Verifying : Applied
+  Verifying --> CommitIntent : Verified
+  Verifying --> RollbackIntent : Verification failed
+  CommitIntent --> Idle : SUCCEEDED, ROLLED_BACK or FAILED_VERIFY
+  RollbackIntent --> Idle : SUCCEEDED, ROLLED_BACK or FAILED_VERIFY
+  Fetching --> Waiting : Withdrawn or superseded
+  Installing --> Waiting : Withdrawn or superseded
+  ActivationIntent --> Waiting : Withdrawn or superseded
+  Idle --> [*]";
+
+const SEQUENCE_SOURCE: &str = "sequenceDiagram
+  participant A as Alice
+  participant B as Bob
+  participant C as Carol
+  Note left of A: Left of the first participant
+  A->>B: A rather long message label between neighbours
+  Note over A,C: Spanning note over several participants
+  B->>C: Short
+  C-->>A: Reply";
+
+const NODE_SHRINK_PX: f32 = 2.0;
+const MIN_POPULATION: usize = 2;
+
+type Rect = (f32, f32, f32, f32);
+
+fn node_rect(node: &PlacedNode) -> Rect {
+    let (width, height) = node.size;
+    (node.center.0 - width / 2.0, node.center.1 - height / 2.0, width, height)
+}
+
+fn label_rect(top_left: Vertex, text: &str) -> Rect {
+    let (width, height) = label_size(text);
+    (top_left.0, top_left.1, width, height)
+}
+
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+fn inside(rect: Rect, size: (f32, f32)) -> bool {
+    rect.0 >= 0.0 && rect.1 >= 0.0 && rect.0 + rect.2 <= size.0 && rect.1 + rect.3 <= size.1
+}
+
+fn crosses(rect: Rect, from: Vertex, to: Vertex) -> bool {
+    let (left, top) = (rect.0 + NODE_SHRINK_PX, rect.1 + NODE_SHRINK_PX);
+    let (right, bottom) = (rect.0 + rect.2 - NODE_SHRINK_PX, rect.1 + rect.3 - NODE_SHRINK_PX);
+    let delta = (to.0 - from.0, to.1 - from.1);
+    let bounds = [
+        (-delta.0, from.0 - left),
+        (delta.0, right - from.0),
+        (-delta.1, from.1 - top),
+        (delta.1, bottom - from.1),
+    ];
+    let mut enter = 0.0_f32;
+    let mut leave = 1.0_f32;
+    for (step, distance) in bounds {
+        if step == 0.0 {
+            if distance < 0.0 {
+                return false;
+            }
+            continue;
+        }
+        let ratio = distance / step;
+        if step < 0.0 {
+            enter = enter.max(ratio);
+        } else {
+            leave = leave.min(ratio);
+        }
+    }
+    enter < leave
+}
+
+fn assert_nodes_are_sound(nodes: &[PlacedNode], size: (f32, f32)) {
+    let rects: Vec<Rect> = nodes.iter().map(node_rect).collect();
+    assert!(rects.len() >= MIN_POPULATION);
+    for (index, rect) in rects.iter().enumerate() {
+        assert!(inside(*rect, size), "node {} outside canvas", nodes[index].label);
+        for other in &rects[index + 1..] {
+            assert!(!overlaps(*rect, *other), "node {} overlaps another", nodes[index].label);
+        }
+    }
+}
+
+#[test]
+fn diagram_layouts_never_overlap_clip_or_cross_nodes() {
+    let chart = parse_state_diagram(STATE_SOURCE);
+    assert!(chart.is_ok());
+    let layout = chart.map(|chart| chart.layout()).ok();
+    let layout = layout.as_ref();
+    assert_eq!(layout.map(|layout| layout.nodes.len()), Some(12));
+    if let Some(layout) = layout {
+        assert_nodes_are_sound(&layout.nodes, layout.size);
+        let node_rects: Vec<Rect> = layout.nodes.iter().map(node_rect).collect();
+        for node in &layout.nodes {
+            let measured = node.label.chars().count() as f32 * theme::DIAGRAM_CHAR_WIDTH_PX;
+            assert!(node.size.0 >= measured, "node {} is narrower than its label", node.label);
+        }
+        let labels: Vec<Rect> = layout
+            .edges
+            .iter()
+            .filter_map(|edge| {
+                let text = edge.label.as_deref()?;
+                let (width, height) = label_size(text);
+                Some(label_rect(
+                    (edge.label_center.0 - width / 2.0, edge.label_center.1 - height / 2.0),
+                    text,
+                ))
+            })
+            .collect();
+        assert_eq!(labels.len(), layout.edges.iter().filter(|edge| edge.label.is_some()).count());
+        assert!(labels.len() >= MIN_POPULATION);
+        for (index, label) in labels.iter().enumerate() {
+            assert!(inside(*label, layout.size));
+            assert!(node_rects.iter().all(|node| !overlaps(*label, *node)));
+            assert!(labels[index + 1..].iter().all(|other| !overlaps(*label, *other)));
+        }
+        assert!(layout.edges.len() >= MIN_POPULATION);
+        for edge in &layout.edges {
+            for rect in &node_rects {
+                assert!(!crosses(*rect, edge.tail, edge.tip), "edge passes through a node");
+            }
+        }
+    }
+
+    let sequence = SequenceDiagram::parse(SEQUENCE_SOURCE).and_then(|diagram| diagram.layout());
+    assert!(sequence.is_ok());
+    let sequence: Option<DiagramLayout> = sequence.ok();
+    if let Some(layout) = sequence {
+        assert_nodes_are_sound(&layout.nodes, layout.size);
+        assert!(layout.labels.len() >= MIN_POPULATION);
+        for (at, text) in &layout.labels {
+            assert!(inside(label_rect(*at, text), layout.size), "label {text} clipped");
+        }
+        assert!(layout.strokes.len() >= MIN_POPULATION);
+        for (from, to) in layout.strokes.iter().chain(&layout.arrows) {
+            for point in [from, to] {
+                assert!(point.0 >= 0.0 && point.1 >= 0.0);
+                assert!(point.0 <= layout.size.0 && point.1 <= layout.size.1);
+            }
+        }
+    }
+}

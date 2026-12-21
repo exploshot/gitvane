@@ -22,7 +22,7 @@ use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, RequestOutcome,
-    failure_detail, is_browsable, near_end,
+    failure_detail, near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
@@ -31,6 +31,7 @@ use crate::organisms::{
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
 use crate::theme;
+use crate::views::open_external;
 
 const UNDATED_ISSUE_STAMP: i64 = i64::MIN;
 
@@ -158,11 +159,12 @@ impl RepositoryView {
                         copy::ISSUE_OPEN_FAILED,
                         resolving,
                         |view, url, cx| {
-                            if is_browsable(&url) {
-                                cx.open_url(&url);
-                            } else {
-                                view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
-                            }
+                            open_external(
+                                Ok(Some(url)),
+                                copy::ISSUE_OPEN_FAILED,
+                                &view.messages,
+                                cx,
+                            )
                         },
                         cx,
                     );

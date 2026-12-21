@@ -49,11 +49,11 @@ pub const JOB_LINKING_ISSUES: &str = "Linking issue tracker";
 pub const JOB_STARTING_ISSUE_WORK: &str = "Creating issue branch";
 pub const ISSUES_LOAD_FAILED: &str = "Could not load tracker issues";
 pub const ISSUE_OPEN_FAILED: &str = "Could not open the issue";
+pub const ATTACHMENT_OPEN_FAILED: &str = "Could not open the attachment";
 pub const ISSUES_PROVIDER_LOAD_FAILED: &str = "Could not load provider issues";
 pub const ISSUES_UNAVAILABLE: &str = "Issues are unavailable";
 pub const ISSUES_PROVIDER_CURSOR_REPEATED: &str =
     "The provider repeated a page cursor; some issues could not be loaded";
-pub const ISSUE_PROVIDER_URL_REFUSED: &str = "The provider returned an unsafe issue address";
 pub const ISSUES_LINK_FAILED: &str = "Could not link the issue tracker";
 pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
 pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";

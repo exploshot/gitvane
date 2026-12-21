@@ -20,6 +20,7 @@ use crate::model::{
     triage::{Inbox, field, reviewed},
 };
 use crate::molecules::{DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row};
+use crate::views::open_external;
 use crate::{copy, theme};
 use gitvane_core::issue_intake::TriageAction;
 use gitvane_core::repository_pull_requests::TriageLinks;
@@ -780,14 +781,10 @@ impl RepositoryView {
                     cx.listener(|this, _, _, cx| {
                         let Some(connection) = this.triage.connections.first() else { return };
                         let Some(issue) = this.triage.inbox.current() else { return };
-                        match providers::issue_tracker::ValidatedTrackerConnection::new(connection)
-                            .and_then(|validated| validated.issue_url(&issue.issue_id))
-                        {
-                            Ok(url) => cx.open_url(&url),
-                            Err(error) => {
-                                this.report_read_error(copy::ISSUE_OPEN_FAILED, &error, cx)
-                            }
-                        }
+                        let url =
+                            providers::issue_tracker::ValidatedTrackerConnection::new(connection)
+                                .and_then(|validated| validated.issue_url(&issue.issue_id));
+                        open_external(url.map(Some), copy::ISSUE_OPEN_FAILED, &this.messages, cx);
                     }),
                 ))
                 .child(div().ml_auto().child(if reviewed(view, issue) {

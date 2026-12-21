@@ -1,14 +1,10 @@
-use gitvane_core::repository_pull_requests::{
-    LinkedPullRequests, LocalListing, RepositoryPullRequests,
-};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCommand,
-    PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewTarget,
+    PullRequestRowView, ReviewTarget,
 };
-use pull_request_support::{NOW, pull_request, repository};
+use pull_request_support::pull_request;
 use shared_types::provider::ProviderIssueCommentRequest;
-use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
 
 use crate::pull_request_support;
 
@@ -17,29 +13,10 @@ const DRAFT: &str = "  looks good  ";
 const TRIMMED: &str = "looks good";
 
 fn listed_row() -> PullRequestRowView {
-    let listing = RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
-        repository: repository(),
-        stale_remote_url: None,
-        page: PrPageResponse {
-            items: vec![pull_request(NUMBER, false)],
-            page: 0,
-            limit: 50,
-            returned: 1,
-            truncated: false,
-            freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
-            provider_account_id: "account".to_owned(),
-            needs_fact_refresh: false,
-        },
-        open_pull_requests: Vec::new(),
-        local: LocalListing::Listed(Vec::new()),
-    }));
-    let mut model = RepositoryPullRequestsModel::default();
-    let generation = model.begin_load();
-    model.apply_loaded(generation, &listing, NOW).expect("listing applies");
-    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
-        panic!("linked listing");
-    };
-    view.row(NUMBER as u64).expect("listed row").clone()
+    pull_request_support::listed_rows(vec![pull_request(NUMBER, false)])
+        .into_iter()
+        .next()
+        .expect("listed row")
 }
 
 fn posted(bar: &mut PullRequestBarState, row: &PullRequestRowView) -> ProviderIssueCommentRequest {

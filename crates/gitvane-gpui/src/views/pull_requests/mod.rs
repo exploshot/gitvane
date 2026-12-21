@@ -43,7 +43,7 @@ use crate::model::{
     PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
-    check_items, cursor_target, escape_step, filter_chips, has_review_targets, is_browsable,
+    check_items, cursor_target, escape_step, filter_chips, has_review_targets,
     local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
     sync_failure_detail, unix_millis,
 };
@@ -60,8 +60,8 @@ use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_secon
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::{
-    pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
-    spawn_reviewer_search,
+    open_external, pull_request_command_work, spawn_ci_insights, spawn_merge_options,
+    spawn_pull_request_command, spawn_reviewer_search,
 };
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -865,7 +865,7 @@ impl PullRequestPanel {
         match self.bar.apply(action, &row, false) {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(target) => self.request_review(target, cx),
-            PullRequestBarEffect::OpenInBrowser(_) => self.open_selected_in_browser(cx),
+            PullRequestBarEffect::OpenInBrowser(_) => self.open_in_browser(row.web_url.clone(), cx),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
@@ -925,18 +925,8 @@ impl PullRequestPanel {
         }
     }
 
-    fn open_selected_in_browser(&mut self, cx: &mut Context<Self>) {
-        let url = self.selected_row().and_then(|row| row.web_url).filter(|url| is_browsable(url));
-        match url {
-            Some(url) => cx.open_url(&url),
-            None => self.messages.update(cx, |messages, cx| {
-                messages.push_error(
-                    copy::REVIEW_OPEN_FAILED,
-                    &Error::Validation { reason: copy::REVIEW_OPEN_URL_MISSING.to_owned() },
-                    cx,
-                )
-            }),
-        }
+    pub fn open_in_browser(&self, url: Option<String>, cx: &mut Context<Self>) {
+        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, cx);
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {

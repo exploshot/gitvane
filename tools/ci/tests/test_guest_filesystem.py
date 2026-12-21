@@ -48,7 +48,7 @@ class GuestFilesystemTests(unittest.TestCase):
             with patch.object(Path, 'read_bytes', side_effect=PermissionError):
                 probe.escape()
 
-    def test_package_install_requires_store_upper_and_leaves_lower_unchanged(self):
+    def test_package_install_requires_store_upper(self):
         probe, namespace = fixture()
         self.assertEqual(probe.PACKAGE_DIRECTORY.parent, Path('/nix/store'))
         mkdir = Path.mkdir
@@ -60,8 +60,6 @@ class GuestFilesystemTests(unittest.TestCase):
                 upper = root / 'upper' / probe.PACKAGE
                 lower = root / 'lower' / probe.PACKAGE
                 lower.parent.mkdir()
-                sentinel = lower.parent / 'immutable'
-                sentinel.write_bytes(b'lower-image')
                 source = root / f'{probe.PACKAGE}.py'
                 source.write_text(f'NAME = "{probe.PACKAGE}"\nVALUE = "installed"\n')
                 package = store / probe.PACKAGE

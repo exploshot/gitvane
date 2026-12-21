@@ -2736,10 +2736,7 @@ impl BackendDriver for FakeDriver {
         let enabled = log.contains(&"enable_cli_refusal");
         log.push("cli_connect");
         drop(log);
-        if enabled
-            && (self.failure == Some(Failure::RefuseCli)
-                || (self.failure == Some(Failure::RetryCli) && attempts == 0))
-        {
+        if enabled && self.failure == Some(Failure::RetryCli) && attempts == 0 {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: session_id(),

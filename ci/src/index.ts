@@ -108,6 +108,7 @@ const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
 const ENGINE_SHARED_VOLUMES = new Set([CARGO_SHARDED_TEST_VOLUME])
 const CARGO_CLIPPY_VOLUME = `${CARGO_CACHE_PREFIX}-fast-clippy`
+const CARGO_GUEST_PINS_VOLUME = `${CARGO_CACHE_PREFIX}-guest-pins`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
@@ -1078,9 +1079,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['chown', '-R', RUST_TEST_USER, CARGO_TARGET_PATH])
     const shardContainers = Array.from({ length: count }, (_, index) => frozen.withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs * SHARD_TEST_THREAD_JOB_FACTOR, concurrentShards)))
       .withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]))
+    const executedRecords: Directory[] = []
     const output = await verifyLanes(shardContainers.map((shard, index) => ({
       name: `shard-${index}`,
-      run: () => shard.stdout(),
+      run: async () => {
+        const stdout = await shard.stdout()
+        executedRecords.push(await shard.directory(EXECUTED_DIRECTORY).sync())
+        return stdout
+      },
     })), { maxConcurrent: concurrentShards, reportAll: true, timeoutMs })
     const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+) binaries=(\d+)$/gm)]
     if (populations.length !== count
@@ -1101,11 +1107,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       || Number(serialPopulation[0][3]) + Number(serialPopulation[0][4]) !== inventory.serialSelected) {
       throw new Error('serial budget population does not equal the discovered inventory')
     }
-    const combined = `${output}\n${serial}`
-    const records = shardContainers.map((shard, index) => `shard-${index}.log`).concat('serial.log')
-    const collected = [...shardContainers, serialContainer].reduce((container, source, index) => container.withFile(`${EXECUTED_DIRECTORY}/${records[index]}`, source.file(`${EXECUTED_DIRECTORY}/${records[index]}`)), frozen)
-    await collected.withExec(['python3', SHARDED_CARGO_TESTS, 'check-executed', manifest, EXECUTED_DIRECTORY]).stdout()
-    return combined
+    executedRecords.push(await serialContainer.directory(EXECUTED_DIRECTORY).sync())
+    if (executedRecords.length !== count + 1) throw new Error('executed records missing for a shard')
+    await executedRecords.reduce((container, records) => container.withDirectory(EXECUTED_DIRECTORY, records), frozen)
+      .withExec(['python3', SHARDED_CARGO_TESTS, 'check-executed', manifest, EXECUTED_DIRECTORY]).stdout()
+    return `${output}\n${serial}`
   }
 
   @func()
@@ -1490,9 +1496,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const volumeLanes = [
         ...(preparedShards === undefined ? [] : [{ name: 'clippy', run: clippyLane }]),
         { name: 'workspace', run: () => workspaceRust().stdout() },
-        ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: () => acceptance
+        ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: () => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_GUEST_PINS_VOLUME)), runId)
           .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/dev_guest_image_pins.txt')
-          .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
+          .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'guest_layers::debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
           .stdout() }]),
         ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() }]),
       ]

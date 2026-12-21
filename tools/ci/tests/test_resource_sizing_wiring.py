@@ -259,8 +259,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
     def test_cargo_feature_lanes_share_only_compatible_target_volumes(self):
         source = SOURCE.read_text()
         volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
-        self.assertEqual(len(volumes), 3)
-        self.assertEqual(len({key for _, key in volumes}), 3)
+        self.assertEqual(len(volumes), 4)
+        self.assertEqual(len({key for _, key in volumes}), 4)
         self.assertIn("CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
         self.assertEqual(source.count("'release-default'"), 1)
         verify = self.method(source, 'verify')

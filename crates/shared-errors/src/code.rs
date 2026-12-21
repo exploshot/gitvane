@@ -569,6 +569,7 @@ define_error_codes! {
     Error::MergeCleanupRecovery { .. } => "merge_cleanup_recovery", Refused,
     Error::MergeCleanupDiscovery { .. } => "merge_cleanup_discovery", Refused,
     Error::MergeCleanupEntryChanged { .. } => "merge_cleanup_entry_changed", Refused,
+    Error::MergeCleanupQuarantinedEntry { .. } => "merge_cleanup_quarantined_entry", Refused,
     Error::MergeCleanupAbandonUnsupported => "merge_cleanup_abandon_unsupported", Unavailable,
     Error::WorktreePruneAfterAbandon { .. } => "worktree_prune_after_abandon", Internal,
     Error::Git { .. } => "git", Internal,

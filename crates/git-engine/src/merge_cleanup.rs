@@ -3959,7 +3959,10 @@ fn cleanup_branch_inner(
             removed.map_err(|error| {
                 if matches!(
                     error.get_ref().and_then(|source| source.downcast_ref::<Error>()),
-                    Some(Error::MergeCleanupValidation { check: CleanupCheck::ForeignEntry, .. })
+                    Some(
+                        Error::MergeCleanupValidation { check: CleanupCheck::ForeignEntry, .. }
+                            | Error::MergeCleanupQuarantinedEntry { .. }
+                    )
                 ) {
                     cleanup_git_error(error)
                 } else if error.kind() == io::ErrorKind::InvalidData {

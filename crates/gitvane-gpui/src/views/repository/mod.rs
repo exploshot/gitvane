@@ -1731,7 +1731,7 @@ impl RepositoryView {
             return;
         };
         let subject = stash_label(preview.stash());
-        self.compare_files_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.compare_files_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.compare_file = None;
         let loading = self.runtime.working_diff(self.path.clone(), preview.target());
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
@@ -2294,7 +2294,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.dependencies_mut(DiffSlot::History).set_commit(&new, std::slice::from_ref(&old));
-        self.compare_files_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.compare_files_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.compare_file = None;
         let generation = self.compare_files.begin(&subject, path.is_some());
         self.diff.begin(&subject);

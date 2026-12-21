@@ -369,7 +369,7 @@ fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
 fn threads_list(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Stateful<Div> {
     let entries = thread_entries(props);
     scrollbar_frame(
-        (REVIEW_SIDE_BODY_ID, SCROLL_FRAME_SUFFIX),
+        (ElementId::from(REVIEW_SIDE_BODY_ID), SCROLL_FRAME_SUFFIX),
         props.scroll,
         div().id(REVIEW_SIDE_BODY_ID).flex().flex_col().gap_3().p_3().children(
             entries.iter().map(|entry| div().flex_none().child(entry_row(entry, props, on_action))),

@@ -24,7 +24,7 @@ fn file_row<A: Clone + 'static>(
     action_for: fn(usize) -> A,
     on_select: &ActionHandler<A>,
     on_context: Option<&RowContext>,
-) -> Stateful<Div> {
+) -> Div {
     let id = id_for(index);
     let selector_id = id.clone();
     let context = on_context.cloned();

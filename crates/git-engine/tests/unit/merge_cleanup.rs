@@ -462,8 +462,10 @@ fn merge_cleanup_replay_refuses_forged_detached_branch_then_restores_original() 
         std::fs::write(&fixture.record, &bytes).expect("journal branch");
         let result = git_engine::prune_worktrees(repo_path).expect("detached recovery outcome");
         assert_recovery_requires_attention(&result);
-        assert_eq!(result.cleanup_recovery.len(), 2);
-        assert!(result.cleanup_recovery[0].detail.as_ref().expect("detail").contains(failed_check));
+        assert_eq!(result.cleanup_recovery.len(), 1);
+        let detail = result.cleanup_recovery[0].detail.as_ref().expect("replay and discovery");
+        assert!(detail.contains(failed_check));
+        assert!(detail.contains("pending cleanup ownership discovery"));
         assert!(result.pruned_registrations.is_empty());
         assert_eq!(fixture.repo.worktrees().expect("retained registrations").len(), population);
         assert!(!fixture.checkout.exists());
@@ -2694,7 +2696,7 @@ fn forged_current_cleanup_scope_never_releases_the_real_checkout() {
         let pruned = git_engine::prune_worktrees(repo_path).expect("report independent failures");
         assert_recovery_requires_attention(&pruned);
         assert!(pruned.pruned_registrations.is_empty());
-        assert!(pruned.cleanup_recovery.len() >= 2, "primary and discovery failures");
+        assert_eq!(pruned.cleanup_recovery.len(), 1, "one combined outcome per journal");
         assert!(pruned.cleanup_recovery.iter().any(|outcome| {
             outcome.detail.as_ref().is_some_and(|detail| detail.contains("ownership discovery"))
         }));
@@ -3904,4 +3906,136 @@ fn merge_cleanup_preflight_skips_lone_intent_until_replay() {
     assert_eq!(replay.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
     assert!(!intent.exists());
     assert_eq!(std::fs::read(fixture.checkout.join("tracked")).expect("retained data"), b"tracked");
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_pruned_backup_refuses_invalid_gitlink() {
+    const GITLINK: &str = "cleanup checkout gitlink matches its registered admin directory";
+    let fixture = linked_replay_fixture();
+    let population = fixture.repo.worktrees().expect("registrations").len();
+    assert_eq!(population, 1);
+    fixture
+        .repo
+        .find_worktree("feature")
+        .expect("registration")
+        .prune(None)
+        .expect("prune backup registration");
+    let backup = fixture.backup_staging.join("recovery");
+    fixture
+        .repo
+        .find_reference("refs/heads/feature")
+        .expect("branch")
+        .delete()
+        .expect("delete branch");
+    std::fs::write(backup.join(".git"), b"invalid gitlink").expect("invalid backup gitlink");
+    let result = git_engine::prune_worktrees(
+        fixture.repo.workdir().expect("workdir").to_str().expect("path"),
+    )
+    .expect("independent recovery outcomes");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    let outcome = &result.cleanup_recovery[0];
+    assert_eq!(outcome.path, fixture.pointer.to_str().expect("pointer path"));
+    assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+    assert_eq!(outcome.error_code.as_deref(), Some("merge_cleanup_recovery"));
+    let detail = outcome.detail.as_deref().expect("replay and discovery causes");
+    assert_eq!(detail.matches(GITLINK).count(), 2);
+    assert!(detail.contains("pending cleanup ownership discovery"));
+    assert!(detail.contains(backup.join(".git").to_str().expect("gitlink path")));
+    assert_eq!(
+        fixture.repo.find_reference("refs/heads/feature").expect_err("deleted branch").code(),
+        git2::ErrorCode::NotFound
+    );
+    assert_eq!(fixture.repo.worktrees().expect("remaining registrations").len(), population - 1);
+    assert_eq!(std::fs::read(backup.join("tracked")).expect("retained backup"), b"tracked");
+    assert!(!fixture.checkout.exists());
+    assert!(fixture.record.is_file());
+    assert!(fixture.pointer.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_discards_pruned_orphan_with_surviving_branch() {
+    let fixture = linked_replay_fixture();
+    assert_eq!(fixture.repo.worktrees().expect("registrations").len(), 1);
+    fixture.repo.find_worktree("feature").expect("registration").prune(None).expect("prune");
+    std::fs::remove_dir_all(fixture.backup_staging.join("recovery")).expect("lost backup");
+    assert!(!fixture.checkout.exists());
+    assert!(!fixture.staging.join("checkout").exists());
+    assert!(!fixture.recovery.exists());
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let result = git_engine::prune_worktrees(repo_path).expect("discard orphaned journal");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    assert_eq!(result.cleanup_recovery[0].status, shared_types::StagedPathStatus::Completed);
+    assert!(!fixture.record.exists());
+    assert!(!fixture.pointer.exists());
+    assert!(fixture.repo.find_reference("refs/heads/feature").is_ok());
+    let retry = git_engine::prune_worktrees(repo_path).expect("retry has no orphaned journal");
+    assert_eq!(retry.cleanup_recovery.len(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_lone_intent_discovery_failure_is_reported() {
+    const SCOPE_DISCOVERY: &str = "pending cleanup ownership discovery";
+    let fixture = detached_replay_fixture();
+    std::fs::remove_file(&fixture.pointer).expect("unpublished pointer");
+    let intent = fixture.pointer.with_file_name(
+        fixture
+            .pointer
+            .file_name()
+            .expect("pointer name")
+            .to_str()
+            .expect("UTF8")
+            .replace(TEST_JOURNAL_POINTER_PREFIX, TEST_STAGING_INTENT_PREFIX),
+    );
+    std::fs::write(&intent, b"{").expect("malformed intent");
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+    let error = preflight.check("feature", false).expect_err("unverified intent refuses");
+    assert_cleanup_recovery_cause(&error, &intent, SCOPE_DISCOVERY, true);
+    let result = git_engine::prune_worktrees(repo_path).expect("recovery outcomes");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    let outcome = &result.cleanup_recovery[0];
+    assert_eq!(outcome.status, shared_types::StagedPathStatus::RequiresAttention);
+    assert_eq!(outcome.error_code.as_deref(), Some("merge_cleanup_recovery"));
+    let detail = outcome.detail.as_deref().expect("retained causes");
+    assert!(detail.contains("cleanup record JSON decoding"));
+    assert!(detail.contains(SCOPE_DISCOVERY));
+    assert_eq!(std::fs::read(&intent).expect("retained intent"), b"{");
+    assert_eq!(std::fs::read(fixture.staged.join("tracked")).expect("retained data"), b"tracked");
+    assert!(fixture.record.is_file());
+    assert!(!fixture.checkout.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_refuses_parent_traversal_in_journal_without_removing_paths() {
+    let fixture = linked_replay_fixture();
+    let backup = fixture.backup_staging.join("recovery");
+    let original = std::fs::read(&fixture.record).expect("journal");
+    let pointer = std::fs::read(&fixture.pointer).expect("pointer");
+    let mut journal: serde_json::Value = serde_json::from_slice(&original).expect("JSON");
+    let checkout = std::path::PathBuf::from(journal["checkout"].as_str().expect("checkout"));
+    journal["checkout"] = serde_json::json!(
+        checkout
+            .parent()
+            .expect("parent")
+            .join("..")
+            .join(checkout.parent().expect("parent").file_name().expect("parent name"))
+            .join(checkout.file_name().expect("name"))
+    );
+    let tampered = serde_json::to_vec(&journal).expect("tampered JSON");
+    std::fs::write(&fixture.record, &tampered).expect("tampered journal");
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+    let error = preflight.check("feature", false).expect_err("tampered journal refusal");
+    assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }), "{error}");
+    let result = git_engine::prune_worktrees(repo_path).expect("recovery outcomes");
+    assert_recovery_requires_attention(&result);
+    assert_eq!(std::fs::read(&fixture.record).expect("retained journal"), tampered);
+    assert_eq!(std::fs::read(&fixture.pointer).expect("retained pointer"), pointer);
+    assert_eq!(std::fs::read(backup.join("tracked")).expect("retained backup"), b"tracked");
+    assert!(fixture.staging.is_dir());
+    assert!(!fixture.checkout.exists());
 }

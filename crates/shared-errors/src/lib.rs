@@ -296,6 +296,12 @@ pub enum Error {
         #[source]
         source: MergeCleanupRecoveryCause,
     },
+    #[error("{replay}; {discovery}")]
+    MergeCleanupDiscovery {
+        #[source]
+        replay: MergeCleanupRecoveryCause,
+        discovery: MergeCleanupRecoveryCause,
+    },
     #[error("recorded cleanup entry changed at {path}")]
     MergeCleanupEntryChanged { path: PathBuf },
     #[error("merge cleanup abandonment requires Unix")]

@@ -478,11 +478,10 @@ fn preflight_decision(
             };
             BranchCleanupDecision::Skip { branch_name, reason }
         }
-        Err(error @ Error::MergeCleanupRecovery { .. }) => BranchCleanupDecision::Skip {
+        Err(error) => BranchCleanupDecision::Skip {
             branch_name,
             reason: BranchCleanupSkipReason::Refused(error.to_string()),
         },
-        Err(_) => BranchCleanupDecision::Remove { branch_name, tip_oid, verdict, worktree_path },
     }
 }
 

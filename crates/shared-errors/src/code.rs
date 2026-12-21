@@ -567,6 +567,7 @@ define_error_codes! {
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,
     Error::MergeCleanupRecovery { .. } => "merge_cleanup_recovery", Refused,
+    Error::MergeCleanupDiscovery { .. } => "merge_cleanup_discovery", Refused,
     Error::MergeCleanupEntryChanged { .. } => "merge_cleanup_entry_changed", Refused,
     Error::MergeCleanupAbandonUnsupported => "merge_cleanup_abandon_unsupported", Unavailable,
     Error::WorktreePruneAfterAbandon { .. } => "worktree_prune_after_abandon", Internal,

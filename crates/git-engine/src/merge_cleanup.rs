@@ -2681,9 +2681,17 @@ const CHECK_ORPHAN_JOURNAL: &str = "journal has a published pointer";
 
 #[cfg(unix)]
 fn cleanup_replay_requires_abandonment(source: &std::io::Error) -> bool {
-    let mut cause: Option<&(dyn std::error::Error + 'static)> =
-        source.get_ref().map(|error| error as _);
+    cause_requires_abandonment(source.get_ref().map(|error| error as _))
+}
+
+#[cfg(unix)]
+fn cause_requires_abandonment(mut cause: Option<&(dyn std::error::Error + 'static)>) -> bool {
     while let Some(error) = cause {
+        if let Some(Error::MergeCleanupDiscovery { discovery, .. }) = error.downcast_ref::<Error>()
+            && cause_requires_abandonment(Some(discovery))
+        {
+            return true;
+        }
         if matches!(
             error.downcast_ref::<Error>(),
             Some(Error::MergeCleanupEntryChanged { .. })
@@ -3132,6 +3140,7 @@ fn sweep_restored_prune_snapshot(
 
 #[cfg(unix)]
 enum DiscoveredCleanup {
+    Unpublished,
     Scope(PendingMergeCleanupScope),
     Orphaned(Box<MergeCleanupQuarantineRecord>),
     Blocked(PendingMergeCleanupScope, std::io::Error),
@@ -3201,6 +3210,11 @@ fn discover_merge_cleanup_scope(
     let staging = &intent.staging;
     let root = staging.parent().ok_or_else(|| invalid_cleanup(staging, cleanup_check::PARENT))?;
     let journal = merge_cleanup_journal_path(staging)?;
+    if merge_cleanup_metadata(&journal)?.is_none()
+        && merge_cleanup_metadata(&merge_cleanup_pointer_path(common, staging)?)?.is_none()
+    {
+        return Ok(DiscoveredCleanup::Unpublished);
+    }
     let record = read_merge_cleanup_journal(&journal)?;
     let pointer = MergeCleanupJournalPointer {
         version: intent.version,
@@ -3347,9 +3361,13 @@ fn collect_merge_cleanup_recovery(
                 ),
             }
         })();
-        let mut discovery_error = None;
         if replay.is_err() && !scope.validated {
             match discover_merge_cleanup_scope(repo, &common, intent_path) {
+                Ok(DiscoveredCleanup::Unpublished) => {
+                    if !replay_records {
+                        continue;
+                    }
+                }
                 Ok(DiscoveredCleanup::Scope(discovered)) => scope = discovered,
                 Ok(DiscoveredCleanup::Blocked(discovered, source)) => {
                     scope = discovered;
@@ -3365,25 +3383,28 @@ fn collect_merge_cleanup_recovery(
                         Err(invalid_cleanup(path, CHECK_ORPHAN_JOURNAL))
                     };
                 }
-                Err(_) if !replay_records && record.intent.is_none() => continue,
                 Err(source) if !replay_records => {
                     replay = Err(cleanup_step(intent_path, cleanup_check::SCOPE_DISCOVERY, source));
                 }
-                Err(source) if record.intent.is_some() => {
-                    discovery_error = Some((intent_path, source));
+                Err(source) => {
+                    replay = replay.map_err(|replay| {
+                        std::io::Error::new(
+                            replay.kind(),
+                            Error::MergeCleanupDiscovery {
+                                replay: replay.into(),
+                                discovery: cleanup_step(
+                                    intent_path,
+                                    cleanup_check::SCOPE_DISCOVERY,
+                                    source,
+                                )
+                                .into(),
+                            },
+                        )
+                    });
                 }
-                Err(_) => {}
             }
         }
         recovery.record(repo, path, scope, replay);
-        if let Some((intent_path, source)) = discovery_error {
-            recovery.record(
-                repo,
-                intent_path,
-                PendingMergeCleanupScope::default(),
-                Err(cleanup_step(intent_path, cleanup_check::SCOPE_DISCOVERY, source)),
-            );
-        }
     }
     Ok(recovery)
 }

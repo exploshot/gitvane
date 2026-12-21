@@ -938,3 +938,64 @@ async fn hygiene_replaces_snapshot_attention_with_completion_after_replay() {
     assert!(!snapshot.exists());
     assert!(repo.find_branch("landed", git2::BranchType::Local).is_err());
 }
+
+#[test]
+fn cleanup_preflight_refuses_an_invalid_submodule_admin_directory() {
+    let root = tempfile::tempdir().expect("fixture");
+    let repo = git2::Repository::init(root.path().join("repo")).expect("repository");
+    let tree =
+        repo.find_tree(repo.index().expect("index").write_tree().expect("tree id")).expect("tree");
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").expect("signature");
+    let initial =
+        repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[]).expect("commit");
+    let mut builder = repo.treebuilder(Some(&tree)).expect("tree builder");
+    builder.insert("submodule", initial, 0o160000).expect("uninitialized submodule");
+    let tree = repo.find_tree(builder.write().expect("tree id")).expect("tree");
+    let parent = repo.find_commit(initial).expect("parent");
+    let tip = repo
+        .commit(Some("HEAD"), &signature, &signature, "submodule", &tree, &[&parent])
+        .expect("commit");
+    let base = repo.head().expect("HEAD").name().expect("base").to_owned();
+    let commit = repo.find_commit(tip).expect("commit");
+    let branch = repo.branch("topic", &commit, false).expect("branch");
+    let checkout = root.path().join("linked");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    repo.worktree("topic", &checkout, Some(&options)).expect("worktree");
+    let linked = git2::Repository::open(&checkout).expect("linked repository");
+    let admin = linked.path().join("modules/submodule");
+    std::fs::create_dir_all(&admin).expect("invalid submodule admin directory");
+    assert!(!checkout.join("submodule/.git").exists());
+    assert!(!admin.join("HEAD").exists());
+    let repo_path = repo.workdir().expect("workdir").to_str().expect("path");
+    let preflight = git_engine::BranchCleanupPreflight::prepare(repo_path).expect("preflight");
+    let error = preflight.check("topic", false).expect_err("invalid submodule admin directory");
+    assert!(matches!(
+        &error,
+        shared_errors::Error::Git { operation: "merge_cleanup", detail }
+            if detail.contains(admin.to_str().expect("admin path"))
+    ));
+    let report = workspace_runtime::branch_hygiene::classify(repo_path, &base).expect("report");
+    let decisions = workspace_runtime::branch_hygiene::cleanup_plan(&report, false);
+    assert_eq!(decisions.len(), 2);
+    assert!(decisions.iter().any(|decision| matches!(
+        decision, BranchCleanupDecision::Remove { branch_name, .. } if branch_name == "topic"
+    )));
+    let preparation = workspace_runtime::branch_hygiene::prepare_cleanup(
+        repo_path,
+        &base,
+        30,
+        false,
+        Duration::ZERO,
+        &HashSet::new(),
+        true,
+    )
+    .expect("prepare cleanup");
+    assert_eq!(preparation.decisions.len(), 2);
+    assert!(preparation.decisions.contains(&BranchCleanupDecision::Skip {
+        branch_name: "topic".to_owned(),
+        reason: BranchCleanupSkipReason::Refused(error.to_string()),
+    }));
+    assert!(checkout.is_dir());
+    assert!(repo.find_branch("topic", git2::BranchType::Local).is_ok());
+}

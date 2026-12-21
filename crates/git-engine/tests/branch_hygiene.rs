@@ -85,14 +85,14 @@ const EXPECTED_TOTAL_WORKTREE_RECORDS: usize = 2;
 const EXPECTED_WORKTREE_RECORDS_FOR_BRANCH: usize = 2;
 const SINGLE_BRANCH_CLASSIFIER_DECLARATION: &str = "pub fn classify_local_branch(";
 const SINGLE_BRANCH_CLASSIFIER_TICKET_POINTER: &str = "// see NGG-444";
-const IGNORED_REWRITTEN_FILE: &str = ".gate.fast.old";
+const IGNORED_FINDER_FILE: &str = ".DS_Store";
 const IGNORED_GATE_FILE: &str = ".gate.fast.log";
 const IGNORED_REMOVED_FILE: &str = ".gate.fast.sha";
 const IGNORED_DIRECTORY: &str = "build-cache";
 const IGNORED_DIRECTORY_FILE: &str = "artifact";
 const IGNORED_INITIAL_CONTENT: &str = "initial";
 const IGNORED_CHANGED_CONTENT: &str = "changed";
-const IGNORED_EXCLUSIONS: &str = ".gate.fast.old\n.gate.fast.log\n.gate.fast.sha\nbuild-cache/\n";
+const IGNORED_EXCLUSIONS: &str = ".DS_Store\n.gate.fast.log\n.gate.fast.sha\nbuild-cache/\n";
 #[cfg(unix)]
 const DELETE_LOCK_FILE: &str = "refs/heads/wip/linked.lock";
 const LATE_UNTRACKED_FILE: &str = "late-untracked-file";
@@ -575,7 +575,7 @@ fn cleanup_including_ignored_accepts_snapshot_churn_and_new_ignored_file() {
     )
     .unwrap();
     std::fs::write(
-        std::path::Path::new(&linked.worktree.path).join(IGNORED_REWRITTEN_FILE),
+        std::path::Path::new(&linked.worktree.path).join(IGNORED_FINDER_FILE),
         IGNORED_INITIAL_CONTENT,
     )
     .unwrap();
@@ -606,7 +606,7 @@ fn cleanup_including_ignored_accepts_snapshot_churn_and_new_ignored_file() {
         |phase, staging| {
             if phase == git_engine::MergeCleanupMovePhase::RecoveryMoved {
                 let recovery = staging.join("recovery");
-                std::fs::write(recovery.join(IGNORED_REWRITTEN_FILE), IGNORED_CHANGED_CONTENT)?;
+                std::fs::write(recovery.join(IGNORED_FINDER_FILE), IGNORED_CHANGED_CONTENT)?;
                 std::fs::write(recovery.join(IGNORED_GATE_FILE), IGNORED_CHANGED_CONTENT)?;
                 std::fs::remove_file(recovery.join(IGNORED_REMOVED_FILE))?;
                 let ignored_directory = recovery.join(IGNORED_DIRECTORY);

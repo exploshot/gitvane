@@ -307,6 +307,8 @@ pub enum Error {
     },
     #[error("recorded cleanup entry changed at {path}")]
     MergeCleanupEntryChanged { path: PathBuf },
+    #[error("merge cleanup check '{check}' failed at {path} (original relative path: {relative})")]
+    MergeCleanupQuarantinedEntry { path: PathBuf, relative: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup abandonment requires Unix")]
     MergeCleanupAbandonUnsupported,
     #[error("cleanup replay abandoned at {path}{}; worktree prune failed: {source}", cause_suffix(.detail))]

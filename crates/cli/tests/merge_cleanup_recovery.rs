@@ -31,6 +31,8 @@ const VANISHED_BRANCH: &str = "vanished-quarantine";
 const VANISHED_CHECKOUT: &str = "vanished-checkout";
 const RECOVERY_DIRECTORY: &str = "recovery";
 const FINDER_METADATA: &str = ".DS_Store";
+const APPLEDOUBLE_METADATA: &str = "._notes";
+const RECORDED_FINDER_BYTES: &[u8] = b"recorded finder metadata";
 const REWRITTEN_FINDER_BYTES: &[u8] = b"finder rewrote this metadata file after the snapshot";
 const SUBMODULE_BRANCH: &str = "submodule-topic";
 const DIRTY_REASON: &str = "contains modified or untracked files";
@@ -606,6 +608,7 @@ fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
     let checkout = fixture.temp.path().join(VANISHED_CHECKOUT);
     std::fs::create_dir(&checkout).unwrap();
     std::fs::write(checkout.join(common::TRACKED), b"tracked").unwrap();
+    std::fs::write(checkout.join(FINDER_METADATA), RECORDED_FINDER_BYTES).unwrap();
     let staged = git_engine::stage_merge_cleanup_worktree_with(
         &fixture.repo,
         checkout.to_str().unwrap(),
@@ -617,7 +620,10 @@ fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
     let staging = staged.parent().unwrap().to_path_buf();
     let recovery = staging.join(RECOVERY_DIRECTORY);
     std::fs::rename(&staged, &recovery).unwrap();
-    let mut entries = vec![SnapshotEntry::new(common::TRACKED.into(), SnapshotKind::File)];
+    let mut entries = vec![
+        SnapshotEntry::new(common::TRACKED.into(), SnapshotKind::File),
+        SnapshotEntry::new(FINDER_METADATA.into(), SnapshotKind::File),
+    ];
     for entry in &mut entries {
         entry.record(&recovery).unwrap();
     }
@@ -633,6 +639,8 @@ fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
         });
     assert!(interrupted.is_err());
     std::fs::remove_dir(quarantine.unwrap()).unwrap();
+    std::fs::write(recovery.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
+    std::fs::write(staging.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
     assert!(journal.is_file());
     VanishedQuarantine { staging, recovery, journal }
 }
@@ -907,42 +915,40 @@ fn branch_hygiene_partial_failure_prints_report_once_with_real_newlines() {
 #[test]
 fn worktree_prune_names_and_preserves_metadata_in_recovery_and_staging() {
     let mut cases = 0;
-    for name in [FINDER_METADATA, "._notes"] {
-        for in_recovery in [true, false] {
-            let fixture = common::repository();
-            let stale = vanished_quarantine(&fixture);
-            let parent = if in_recovery { &stale.recovery } else { &stale.staging };
-            let metadata = parent.join(name);
-            std::fs::write(&metadata, REWRITTEN_FINDER_BYTES).unwrap();
-            let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
-            assert!(output.status.success(), "{output:?}");
-            let text = String::from_utf8(output.stdout).unwrap();
-            assert!(text.contains(ATTENTION_LABEL), "{text}");
-            assert!(text.contains(metadata.to_str().unwrap()), "{text}");
-            assert!(text.contains("remove it manually"), "{text}");
-            assert_eq!(std::fs::read(&metadata).unwrap(), REWRITTEN_FINDER_BYTES);
-            assert!(stale.journal.is_file());
-            let pending = json(&fixture, &fixture.path, &["worktree", "prune"]);
-            let outcomes = pending["result"]["data"]["cleanupRecovery"].as_array().unwrap();
-            assert_eq!(outcomes.len(), 1);
-            assert_eq!(
-                outcomes[0]["recoveryCommand"],
-                serde_json::json!([
-                    "gv",
-                    "--repo",
-                    fixture.repo.workdir().unwrap(),
-                    "worktree",
-                    "prune"
-                ])
-            );
-            std::fs::remove_file(&metadata).unwrap();
-            let retry = json(&fixture, &fixture.path, &["worktree", "prune"]);
-            let outcomes = retry["result"]["data"]["cleanupRecovery"].as_array().unwrap();
-            assert_eq!(outcomes.len(), 1);
-            assert_eq!(outcomes[0]["status"], "completed");
-            assert!(!stale.journal.exists());
-            cases += 1;
-        }
+    for in_recovery in [true, false] {
+        let fixture = common::repository();
+        let stale = vanished_quarantine(&fixture);
+        let parent = if in_recovery { &stale.recovery } else { &stale.staging };
+        let metadata = parent.join(APPLEDOUBLE_METADATA);
+        std::fs::write(&metadata, REWRITTEN_FINDER_BYTES).unwrap();
+        let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains(ATTENTION_LABEL), "{text}");
+        assert!(text.contains(metadata.to_str().unwrap()), "{text}");
+        assert!(text.contains("remove it manually"), "{text}");
+        assert_eq!(std::fs::read(&metadata).unwrap(), REWRITTEN_FINDER_BYTES);
+        assert!(stale.journal.is_file());
+        let pending = json(&fixture, &fixture.path, &["worktree", "prune"]);
+        let outcomes = pending["result"]["data"]["cleanupRecovery"].as_array().unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(
+            outcomes[0]["recoveryCommand"],
+            serde_json::json!([
+                "gv",
+                "--repo",
+                fixture.repo.workdir().unwrap(),
+                "worktree",
+                "prune"
+            ])
+        );
+        std::fs::remove_file(&metadata).unwrap();
+        let retry = json(&fixture, &fixture.path, &["worktree", "prune"]);
+        let outcomes = retry["result"]["data"]["cleanupRecovery"].as_array().unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0]["status"], "completed");
+        assert!(!stale.journal.exists());
+        cases += 1;
     }
-    assert_eq!(cases, 4);
+    assert_eq!(cases, 2);
 }

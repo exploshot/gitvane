@@ -22,8 +22,7 @@ use crate::{
     lru::Lru,
     messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail},
     model::{BodySegment, body_segments},
-    molecules::{diagram_block, suggestion_block},
-    organisms::{FocusTrap, dismissable_overlay},
+    molecules::{FocusTrap, diagram_block, dismissable_overlay, suggestion_block},
     runtime::run_read_on,
     theme,
 };

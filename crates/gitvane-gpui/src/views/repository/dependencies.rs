@@ -18,10 +18,8 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
 };
-use crate::molecules::DetailsAction;
-use crate::organisms::{
-    FocusTrap, dependency_config_dialog, dependency_detail_pane, modal_frame_sized,
-};
+use crate::molecules::{DetailsAction, FocusTrap};
+use crate::organisms::{dependency_config_dialog, dependency_detail_pane, modal_frame_sized};
 use crate::runtime::{CorpusRefreshEvent, DependencyDetailRequest, RuntimeFuture};
 use crate::theme;
 

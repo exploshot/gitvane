@@ -6,12 +6,10 @@ use crate::copy;
 use crate::element_ids::{
     REVIEW_SUBMIT_BODY_ID, REVIEW_SUBMIT_CANCEL_ID, REVIEW_SUBMIT_CONFIRM_ID,
 };
-use crate::molecules::{DraftEditor, draft_editor};
+use crate::molecules::{DraftEditor, FocusTrap, draft_editor};
+use crate::organisms::modal_frame;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::organisms::{FocusTrap, modal_frame};
 use crate::theme;
-
-const DIALOG_PRIORITY: usize = 1;
 
 pub struct ReviewSubmitDialog<'a, A = ReviewAction> {
     pub title: &'a str,
@@ -62,6 +60,6 @@ pub fn review_submit_dialog(
     deferred(
         modal_frame(review_submit_panel(dialog, on_action)).trap_focus(focus).on_key_down(on_key),
     )
-    .with_priority(DIALOG_PRIORITY)
+    .with_priority(theme::MODAL_SHELL_PRIORITY)
     .into_any_element()
 }

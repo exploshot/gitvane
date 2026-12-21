@@ -20,9 +20,10 @@ use crate::model::{
     TASK_KINDS, TaskField, TaskKind, TaskKindOption,
 };
 use crate::molecules::{
-    SelectState, disabled_radio_row, inspector_field_row, labeled_input, radio_row, select_row,
+    FocusTrap, SelectState, disabled_radio_row, inspector_field_row, labeled_input, radio_row,
+    select_row,
 };
-use crate::organisms::{FocusTrap, modal_frame_sized};
+use crate::organisms::modal_frame_sized;
 use crate::theme;
 
 fn kind_row(

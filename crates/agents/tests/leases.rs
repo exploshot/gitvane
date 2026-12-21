@@ -434,7 +434,7 @@ fn failed_release_write_restores_capacity_after_mutation_drain_without_losing_fe
         contender.acquire(&rival, &alias, "early", ttl()),
         Err(LeaseError::OccupiedByAgent { .. })
     ));
-    permit.checkpoint().unwrap();
+    assert!(matches!(permit.checkpoint(), Err(LeaseError::Fenced)));
     let original = ledger.read().unwrap();
     assert_eq!(original.value.leases.len(), 1);
     store::lease_ledger::FAIL_NEXT_LEASE_LEDGER_WRITE.set(true);

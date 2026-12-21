@@ -225,7 +225,7 @@ CONSOLIDATED_TESTS = {
     'shared-types': ('shared_types_integration', 540),
     'workspace-runtime': ('workspace_runtime_integration', 1906),
     'gitvane-cli': ('gitvane_cli_integration', 1589),
-    'gitvane-gpui': ('gitvane_gpui_integration', 1192),
+    'gitvane-gpui': ('gitvane_gpui_integration', 1193),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
@@ -346,6 +346,7 @@ REQUIRED_TEST_NAMES = {
 }
 ADDED_TEST_NAMES = {
     'gitvane-gpui': (
+        'scrollable::both_axis_wheel_scroll_preserves_natural_content_size',
         'commit_detail::the_hash_action_dispatches_copy_hash_with_the_full_sha',
         'commit_detail::the_parent_row_dispatches_navigate_with_the_parent_sha',
         'commit_detail::the_idle_detail_renders_the_clock_notice_without_a_missing_sha',

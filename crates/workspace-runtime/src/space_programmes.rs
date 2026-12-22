@@ -13,8 +13,8 @@ use shared_types::multiplan::{
 };
 use shared_types::provider::ProviderKind;
 use store::{
-    ForeignOwner, ProviderAccountRecord, RecordId, SpaceHash, SqlStore, StoredProviderKind,
-    StoredSpaceDocument, StoredSpaceEntryState, StoredSpaceLink,
+    ForeignOwner, ProviderAccountRecord, RecordId, SpaceHash, SpacePendingReason, SqlStore,
+    StoredProviderKind, StoredSpaceDocument, StoredSpaceEntryState, StoredSpaceLink,
 };
 use team_docs::{
     DeviceId, DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PROGRAMME_HISTORY_SHARE,
@@ -391,6 +391,11 @@ pub(crate) struct Lineage {
     pub(crate) earlier: Vec<DocumentIdentity>,
 }
 
+pub(crate) struct RetiredGeneration {
+    pub(crate) name: String,
+    pub(crate) links_later: bool,
+}
+
 impl OpenSpace {
     pub(crate) fn members(&self) -> BTreeMap<String, String> {
         let devices = self.keys.status().devices;
@@ -398,15 +403,18 @@ impl OpenSpace {
     }
 
     pub(crate) fn lineages(&self) -> Result<Vec<Lineage>> {
-        let handed_over: BTreeSet<String> = self
-            .rows()?
-            .into_iter()
-            .filter(|(_, row)| {
-                row.state == StoredSpaceEntryState::Merged
-                    && self.keys.was_admin(DeviceId::from_bytes(row.author))
-            })
-            .filter_map(|(_, row)| row.document)
-            .collect();
+        let (mut handed_over, mut waiting) = (BTreeSet::<String>::new(), BTreeSet::<String>::new());
+        for (_, row) in self.rows()? {
+            if self.keys.was_admin(DeviceId::from_bytes(row.author)) {
+                match row.state {
+                    StoredSpaceEntryState::Merged => handed_over.extend(row.document),
+                    StoredSpaceEntryState::Pending(SpacePendingReason::Gap) => {
+                        waiting.extend(row.document);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut generations: BTreeMap<_, BTreeMap<u32, DocumentIdentity>> = BTreeMap::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
             let identity = document_identity(&document)?;
@@ -424,6 +432,8 @@ impl OpenSpace {
                 if follows && handed_over.contains(&name) {
                     reached = Some(held);
                     generation = held;
+                } else if follows && held >= MAX_FIRST_GENERATION && waiting.contains(&name) {
+                    reached = Some(held);
                 } else if self.opened_programmes.contains(&name) {
                     generation = held;
                 }
@@ -446,32 +456,42 @@ impl OpenSpace {
         Ok(())
     }
 
-    fn settled_generations(&self, lineage: &Lineage) -> Result<BTreeSet<String>> {
-        let mut settled = BTreeSet::new();
+    fn settled_generations<'a>(&self, lineage: &'a Lineage) -> Result<Vec<&'a DocumentIdentity>> {
+        let mut settled = Vec::new();
         if lineage.earlier.is_empty() {
             return Ok(settled);
         }
         let arrived = stored_programme(&self.store, &lineage.current.name())?.present()?;
         let members = self.members();
-        for name in lineage.earlier.iter().rev().map(DocumentIdentity::name) {
-            let authors = stored_programme(&self.store, &name)?.present()?;
+        for document in lineage.earlier.iter().rev() {
+            let authors = stored_programme(&self.store, &document.name())?.present()?;
             if authors
                 .iter()
                 .any(|author| members.contains_key(author) && !arrived.contains(author))
             {
                 break;
             }
-            settled.insert(name);
+            settled.push(document);
         }
         Ok(settled)
     }
 
-    pub(crate) fn retired_programmes(&self) -> Result<BTreeSet<String>> {
-        let mut retired = BTreeSet::new();
+    pub(crate) fn retired_programmes(
+        &self,
+        logged: &BTreeSet<&str>,
+    ) -> Result<Vec<(String, Vec<RetiredGeneration>)>> {
+        let mut retired = Vec::new();
         for lineage in self.lineages()? {
-            if lineage.generation <= MAX_FIRST_GENERATION {
-                retired.extend(self.settled_generations(&lineage)?);
+            if !lineage.earlier.iter().any(|earlier| logged.contains(earlier.name().as_str())) {
+                continue;
             }
+            let settled = self.settled_generations(&lineage)?.into_iter().map(|document| {
+                let generation =
+                    document.programme_in(self.space).map(|(_, generation)| generation);
+                let links_later = generation >= Some(MAX_FIRST_GENERATION);
+                RetiredGeneration { name: document.name(), links_later }
+            });
+            retired.push((lineage.current.name(), settled.collect()));
         }
         Ok(retired)
     }
@@ -481,7 +501,8 @@ impl OpenSpace {
         for lineage in self.lineages()? {
             let settled = self.settled_generations(&lineage)?;
             let held = lineage.earlier.iter().chain([&lineage.current]);
-            live.extend(held.map(DocumentIdentity::name).filter(|name| !settled.contains(name)));
+            let unsettled = held.filter(|document| !settled.contains(document));
+            live.extend(unsettled.map(DocumentIdentity::name));
         }
         Ok(store::list_space_documents(&self.store, self.space.as_bytes())?
             .into_iter()

@@ -8,23 +8,27 @@ use shared_types::multiplan::{
 };
 use store::{
     ForeignOwner, LocalDirectoryPath, RecordId, RepositoryRecord, StoredSpaceDocument,
-    StoredSpaceEntryKind, StoredSpaceEntryState, StoredSpaceLink,
+    StoredSpaceEntry, StoredSpaceEntryKind, StoredSpaceEntryState, StoredSpaceLink,
 };
 use team_docs::{
-    DeviceKey, DocumentIdentity, KeyVault, MAX_PAYLOAD_BYTES, MultiplanDocument,
+    DeviceCode, DeviceKey, DocumentIdentity, KeyVault, MAX_PAYLOAD_BYTES, MultiplanDocument,
     PROGRAMME_ROTATION_BYTES, ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReplicaDocument,
-    SpaceChange, SpaceEntry, UpdateForm, encode_hex,
+    Seat, SpaceChange, SpaceEntry, UpdateForm, encode_hex,
 };
 use workspace_runtime::multiplan_actions::create;
 use workspace_runtime::space_programmes::{
     SharedProgramme, is_shared_programme, shared_programmes,
 };
+use workspace_runtime::space_sync::{make_room, publish};
 use workspace_runtime::team_identity::trust_scope_at;
 
 use crate::memory_key_vault::memory_vault;
-use crate::space_sync::{Device, OWNER, READER, REMOVED, REPOSITORY, SPACE, Team, identity, space};
+use crate::space_sync::{
+    Device, OWNER, READER, REMOVED, REPOSITORY, SPACE, Stop, Team, identity, space,
+};
 
 const GROUP: &str = "group";
+const SECOND: u8 = 4;
 
 fn plan(programme: &str, repository: &RecordId, branch: &str) -> MultiplanPr {
     MultiplanPr {
@@ -250,17 +254,17 @@ fn unplanned() -> ProgrammeStatement {
     }
 }
 
-fn long_history(team: &Team, programme: &DocumentIdentity) -> Vec<Vec<u8>> {
+fn long_history(team: &Team, author: u8, programme: &DocumentIdentity) -> Vec<Vec<u8>> {
     let document = MultiplanDocument::named(&programme.name(), 1).expect("document");
     let mut statement = unplanned();
     let (mut logged, mut entries) = (Vec::new(), Vec::new());
     while document.all_updates().expect("updates").len() <= MAX_PAYLOAD_BYTES * 17 / 16 {
         let count = 15 * entries.len();
         statement.plans = noisy_plans(count..count + 15);
-        document.state(&key(READER), Some(&statement)).expect("stated");
+        document.state(&key(author), Some(&statement)).expect("stated");
         for update in document.updates_since(&logged).expect("updates") {
             let form = UpdateForm::Difference;
-            let entry = SpaceEntry::seal(&team.keys, &identity(READER), programme, form, &update);
+            let entry = SpaceEntry::seal(&team.keys, &identity(author), programme, form, &update);
             let entry = entry.expect("sealed");
             let opened = SpaceEntry::open(&entry, &team.keys).expect("opened");
             logged.extend(opened.spans().expect("spans"));
@@ -356,7 +360,7 @@ async fn a_full_space_frees_a_long_document_in_parts_and_a_stopped_attempt_is_co
     let owner = team.device(OWNER);
     let id = rollout().multiplan.id;
     let programme = DocumentIdentity::programme(space(), &"a".repeat(40), &id).expect("programme");
-    let entries = long_history(&team, &programme);
+    let entries = long_history(&team, READER, &programme);
     for entry in &entries {
         team.log.add(entry);
     }
@@ -375,11 +379,89 @@ async fn a_full_space_frees_a_long_document_in_parts_and_a_stopped_attempt_is_co
     assert_eq!(left, 0);
     let late = team.device(REMOVED);
     late.pull().await;
-    let rows = store::list_space_entries(&late.store, &SPACE).expect("entries");
-    let copies = rows.iter().map(|(_, row)| row).filter(|row| {
+    let rows = logged(&late);
+    let copies = rows.iter().filter(|row| {
         row.kind == StoredSpaceEntryKind::FullExport && row.state == StoredSpaceEntryState::Merged
     });
     let copies: Vec<_> = copies.map(|row| row.hash).collect();
     assert_eq!(copies.len(), 2);
     assert!(copies.contains(&first));
+}
+
+fn logged(device: &Device) -> Vec<StoredSpaceEntry> {
+    let rows = store::list_space_entries(&device.store, &SPACE).expect("entries");
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+#[tokio::test]
+async fn an_old_programme_document_stays_in_the_log_until_the_new_one_is_there() {
+    let (_repository, git_dir) = bare_repository();
+    let base = rollout();
+    let mut team = Team::new();
+    team.change(&[SpaceChange::RemoveDevice(identity(REMOVED).device_id())]);
+    let owner = team.device(OWNER);
+    let programme = DocumentIdentity::programme(space(), &"a".repeat(40), &base.multiplan.id);
+    let programme = programme.expect("programme");
+    let entries = long_history(&team, OWNER, &programme);
+    for entry in &entries {
+        team.log.add(entry);
+    }
+    owner.pull().await;
+    overgrow(&owner, &key(REMOVED), &programme);
+    hold(&owner, &git_dir, &base, &["one"]).await;
+    let (mut replica, mut log) = (owner.connect().await, team.log.clone());
+    log.with(|relay| relay.full = true);
+    assert!(publish(&mut replica, &mut log).await.is_err());
+
+    log.with(|relay| relay.stop = Some(Stop::AfterReplace));
+    assert!(make_room(&mut replica, &mut log).await.is_err());
+    assert_eq!(log.with(|relay| relay.stop), None);
+    let left = log.with(|relay| relay.blobs.values().filter(|b| entries.contains(b)).count());
+    assert_eq!(left, 0);
+    let late = team.device(READER);
+    late.pull().await;
+    assert_eq!(shown(&late, READER).await, ["one"]);
+}
+
+#[tokio::test]
+async fn a_copy_that_another_device_of_the_owner_removed_is_not_relied_on() {
+    let mut team = Team::new();
+    let code = DeviceCode::new(&identity(SECOND), "second").expect("device code");
+    let pasted_at = team.keys.head();
+    team.change(&[SpaceChange::Admit { code: &code, seat: Seat::Owner, pasted_at }]);
+    let (first, second) = (team.device(OWNER), team.device(SECOND));
+    let id = rollout().multiplan.id;
+    let programme = DocumentIdentity::programme(space(), &"a".repeat(40), &id).expect("programme");
+    let entries = long_history(&team, READER, &programme);
+    let (early, later) = entries.split_at(entries.len() * 3 / 4);
+    for entry in early {
+        team.log.add(entry);
+    }
+    first.make_room().await.expect("room");
+    for entry in later.iter().chain(&later[..2]) {
+        team.log.add(entry);
+    }
+
+    let log = team.log.clone();
+    let shared = log.clone();
+    let between = move || {
+        shared.with(|relay| relay.stop = Some(Stop::AfterReplace));
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+        let runtime = runtime.expect("runtime");
+        let swept = std::thread::spawn(move || runtime.block_on(first.make_room()).is_err());
+        assert!(swept.join().expect("thread"));
+        assert_eq!(shared.with(|relay| relay.stop), None);
+    };
+    team.log.with(|relay| {
+        relay.on_put =
+            Some(Box::new(move || log.with(|relay| relay.on_put = Some(Box::new(between)))));
+    });
+    assert!(second.make_room().await.is_err());
+    assert!(team.log.with(|relay| relay.on_put.is_none()));
+
+    let late = team.device(REMOVED);
+    late.pull().await;
+    let rows = logged(&late);
+    assert!(rows.len() > later.len());
+    assert!(rows.iter().all(|row| row.state == StoredSpaceEntryState::Merged));
 }

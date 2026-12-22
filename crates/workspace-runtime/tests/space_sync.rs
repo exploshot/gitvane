@@ -17,7 +17,7 @@ use team_docs::{
 use tempfile::TempDir;
 use workspace_runtime::gitvane_account::RelayFuture;
 use workspace_runtime::space_admin::notices;
-use workspace_runtime::space_log::SpaceLog;
+use workspace_runtime::space_log::{Replacement, SpaceLog};
 use workspace_runtime::space_replica::{PullOutcome, SpaceReplica};
 use workspace_runtime::space_sync::{PublishOutcome, make_room, publish, pull};
 
@@ -29,9 +29,10 @@ pub(crate) const REMOVED: u8 = 3;
 const CREATED_AT: i64 = 1_700_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stop {
+pub(crate) enum Stop {
     Append,
     ReadAfterAppend,
+    AfterReplace,
 }
 
 #[derive(Default)]
@@ -42,7 +43,7 @@ pub(crate) struct Relay {
     pub(crate) flood: usize,
     lie: Option<(SpaceHash, Option<SpaceHash>)>,
     pub(crate) claims: Vec<QuotaClaim>,
-    stop: Option<Stop>,
+    pub(crate) stop: Option<Stop>,
     pub(crate) full: bool,
     pub(crate) limit: Option<usize>,
     pub(crate) foreign: bool,
@@ -111,7 +112,12 @@ impl MemoryLog {
 
     pub(crate) async fn overwrite(&self, seqs: &[u64]) {
         let stored = self.with(|relay| relay.blobs[&relay.entries[0].1].clone());
-        let replaced = self.clone().replace(space(), &stored, seqs, QuotaClaim::Normal).await;
+        self.swap(stored, seqs).await;
+    }
+
+    async fn swap(&self, entry: Vec<u8>, seqs: &[u64]) {
+        let replacement = Replacement { entry, seqs: seqs.to_vec(), relies_on: Vec::new() };
+        let replaced = self.clone().replace(space(), &replacement, QuotaClaim::Normal).await;
         replaced.expect("replaced");
     }
 
@@ -121,6 +127,10 @@ impl MemoryLog {
 }
 
 impl SpaceLog for MemoryLog {
+    fn checks_relied_entries(&self) -> bool {
+        true
+    }
+
     fn owns(&mut self, _: SpaceId) -> RelayFuture<'_, bool> {
         let owned = self.with(|relay| !relay.foreign);
         Box::pin(async move { Ok(owned) })
@@ -203,8 +213,7 @@ impl SpaceLog for MemoryLog {
     fn replace<'a>(
         &'a mut self,
         _: SpaceId,
-        entry: &'a [u8],
-        seqs: &'a [u64],
+        Replacement { entry, seqs, relies_on }: &'a Replacement,
         _: QuotaClaim,
     ) -> RelayFuture<'a, u64> {
         if let Some(meanwhile) = self.with(|relay| relay.on_put.take()) {
@@ -213,7 +222,10 @@ impl SpaceLog for MemoryLog {
         let replaced = self.answer(|relay| {
             let listed = |(seq, _): &(u64, SpaceHash)| seqs.contains(seq);
             let gone: Vec<_> = relay.entries.iter().copied().filter(listed).collect();
-            if gone.len() != seqs.len() {
+            let relied = |(seq, _): &&(u64, SpaceHash)| relies_on.contains(seq);
+            if gone.len() != seqs.len()
+                || relay.entries.iter().filter(relied).count() != relies_on.len()
+            {
                 let reason = RelaySpaceError::Relay(RelayRefusal::InvalidSeqs);
                 return Err(Error::RelaySpace { reason });
             }
@@ -224,9 +236,13 @@ impl SpaceLog for MemoryLog {
             for (_, hash) in &gone {
                 relay.blobs.remove(hash);
             }
-            relay.blobs.insert(blob_name(entry), entry.to_vec());
+            relay.blobs.insert(blob_name(entry), entry.clone());
             relay.entries.push((next, blob_name(entry)));
             relay.full = false;
+            if relay.stop == Some(Stop::AfterReplace) {
+                relay.stop = None;
+                return Err(cut());
+            }
             Ok(next)
         });
         Box::pin(async move { replaced })
@@ -667,8 +683,7 @@ async fn a_snapshot_that_leaves_out_an_entry_is_noticed_and_the_entry_is_sent_ag
     reader.write("two");
     reader.publish().await;
     let forged = entry_for(&team, &document('a'), UpdateForm::FullExport, "three");
-    let replaced = team.log.clone().replace(space(), &forged, &[3, 4], QuotaClaim::Normal).await;
-    assert_eq!(replaced.expect("replaced"), 5);
+    team.log.swap(forged, &[3, 4]).await;
 
     assert_eq!(reader.pull().await.unsaved_entries, 2);
     assert_eq!(reader.publish().await, 1);
@@ -686,10 +701,12 @@ async fn an_entry_that_an_admin_removed_without_a_snapshot_is_noticed_and_sent_a
     reader.publish().await;
     owner.write("one");
     owner.publish().await;
-    reader.pull().await;
+    let mut replica = reader.connect().await;
+    pull(&mut replica, &mut team.log.clone()).await.expect("pull");
     team.log.overwrite(&[3]).await;
 
-    assert_eq!(reader.pull().await.unsaved_entries, 1);
+    let pulled = pull(&mut replica, &mut team.log.clone()).await.expect("pull");
+    assert_eq!(pulled.unsaved_entries, 1);
     assert_eq!(reader.publish().await, 1);
     let late = team.device(REMOVED);
     late.pull().await;

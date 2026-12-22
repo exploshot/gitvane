@@ -253,11 +253,14 @@ impl OpenSpace {
         mut listed: Vec<(u64, SpaceHash)>,
     ) -> Result<Option<Vec<(u64, SpaceHash)>>> {
         let tail = listed.split_off(listed.partition_point(|(seq, _)| *seq <= cursor));
-        let held = self.rows()?.into_iter().map(|(seq, row)| (seq, row.hash));
-        if !held.filter(|(seq, _)| *seq > after && *seq <= cursor).eq(listed) {
+        let mut read = self.rows()?;
+        read.retain(|(seq, _)| *seq <= cursor);
+        let compared = read.iter().filter(|(seq, _)| *seq > after);
+        if !compared.map(|(seq, row)| (*seq, row.hash)).eq(listed) {
             return Ok(None);
         }
-        self.list_in_doubt = false;
+        let read: BTreeSet<SpaceHash> = read.into_iter().map(|(_, row)| row.hash).collect();
+        self.list_in_doubt = tail.iter().any(|(_, hash)| read.contains(hash));
         Ok(Some(tail))
     }
 
@@ -302,10 +305,10 @@ impl OpenSpace {
         self.list_in_doubt = true;
     }
 
-    pub(crate) fn reconnect(&mut self) {
+    pub(crate) fn reconnect(&mut self, listed: bool) {
         self.moved.connected = true;
-        self.relisted = false;
-        self.doubt_list();
+        self.relisted = listed;
+        self.list_in_doubt = !listed;
     }
 
     pub(crate) fn must_list_again(&mut self) -> Result<bool> {
@@ -664,6 +667,7 @@ impl OpenSpace {
         for (seq, mut row, bytes) in unread {
             match self.place(&mut row, &bytes) {
                 Ok(Some((document, update))) => {
+                    self.list_in_doubt |= row.kind == StoredSpaceEntryKind::FullExport;
                     let name = document.name.clone();
                     if matches!(row.state, StoredSpaceEntryState::Attempting(_)) {
                         let candidate = Candidate { seq, row, update };
@@ -774,10 +778,6 @@ impl OpenSpace {
             }
         }
         settled.extend(waiting.into_iter().map(|candidate| candidate.settled(RETRY)));
-        self.list_in_doubt |= settled.iter().any(|(_, row)| {
-            row.state == StoredSpaceEntryState::Merged
-                && row.kind == StoredSpaceEntryKind::FullExport
-        });
         if merged > 0 {
             fold_local_store(&self.store, &replica)?;
             self.moved.documents.insert(name.to_owned());

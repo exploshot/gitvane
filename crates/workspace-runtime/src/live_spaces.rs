@@ -76,9 +76,19 @@ pub async fn synchronize(
     account: &mut dyn SpaceAccount,
     log: &mut dyn SpaceLog,
 ) -> Result<SpaceReport> {
+    transact(replica, transfer, false, account, log).await
+}
+
+async fn transact(
+    replica: &mut SpaceReplica,
+    transfer: SpaceTransfer,
+    listed: bool,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+) -> Result<SpaceReport> {
     replica
-        .run(|open| {
-            open.reconnect();
+        .run(move |open| {
+            open.reconnect(listed);
             Ok(())
         })
         .await?;
@@ -150,7 +160,7 @@ enum Fault {
     Connection(RelayWatchError),
     Forgotten,
     Full,
-    OwnerMakesRoom,
+    NoRoom,
     Stopped,
     Retry,
 }
@@ -163,7 +173,7 @@ fn fault_of(error: &Error) -> Fault {
     };
     match reason {
         RelaySpaceError::NotStored => Fault::Forgotten,
-        RelaySpaceError::OwnerMakesRoom => Fault::OwnerMakesRoom,
+        RelaySpaceError::OwnerMakesRoom | RelaySpaceError::OutdatedRelay => Fault::NoRoom,
         RelaySpaceError::DeviceRemoved
         | RelaySpaceError::NotAdmitted
         | RelaySpaceError::ForeignBranch
@@ -220,6 +230,7 @@ struct Track {
     full_until: Option<Instant>,
     stopped: bool,
     reported: Option<&'static str>,
+    listed: bool,
     unfinished: Option<SpaceReplica>,
 }
 
@@ -233,6 +244,7 @@ impl Track {
             full_until: None,
             stopped: false,
             reported: None,
+            listed: false,
             unfinished: None,
         }
     }
@@ -272,6 +284,9 @@ impl<'a> SpaceSchedule<'a> {
     pub(crate) fn refresh(&mut self) {
         self.everything = true;
         self.scan_at = Some(Instant::now());
+        for track in self.tracks.values_mut() {
+            track.listed = false;
+        }
     }
 
     pub(crate) fn log_moved(&mut self, space: SpaceId) {
@@ -370,17 +385,18 @@ impl<'a> SpaceSchedule<'a> {
         account: &mut dyn SpaceAccount,
         log: &mut dyn SpaceLog,
     ) -> Result<SpaceReport> {
-        let unfinished = self.tracks.get_mut(&space).and_then(|track| track.unfinished.take());
+        let (unfinished, listed) = match self.tracks.get_mut(&space) {
+            Some(track) => (track.unfinished.take(), std::mem::take(&mut track.listed)),
+            None => (None, false),
+        };
         let mut replica = match unfinished {
             Some(replica) => replica,
             None => self.open(SpaceId::from_bytes(space)).await?,
         };
-        let report = synchronize(&mut replica, transfer, account, log).await;
-        if report.is_err()
-            && replica.is_intact()
-            && let Some(track) = self.tracks.get_mut(&space)
-        {
-            track.unfinished = Some(replica);
+        let report = transact(&mut replica, transfer, listed, account, log).await;
+        if let Some(track) = self.tracks.get_mut(&space) {
+            track.listed = report.is_ok();
+            track.unfinished = Some(replica).filter(|open| report.is_err() && open.is_intact());
         }
         report
     }
@@ -451,7 +467,7 @@ impl<'a> SpaceSchedule<'a> {
                 (track.full_until, track.due) = (Some(now), Some(now));
                 return Ok(());
             }
-            Fault::Full | Fault::OwnerMakesRoom => {
+            Fault::Full | Fault::NoRoom => {
                 track.full_until = Some(now + WATCH_SLOW_RETRY);
                 track.due = track.full_until;
             }

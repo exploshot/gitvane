@@ -23,7 +23,7 @@ use workspace_runtime::pull_request_sync_coordinator::{
     PullRequestSyncCoordinator, SaasState, SyncEvent,
 };
 use workspace_runtime::space_admin::{AccessCut, SpaceAccount};
-use workspace_runtime::space_log::SpaceLog;
+use workspace_runtime::space_log::{Replacement, SpaceLog};
 use workspace_runtime::space_sync::PublishOutcome;
 
 use crate::memory_key_vault::memory_vault;
@@ -147,6 +147,10 @@ impl SpaceAccount for NoAccount {
 struct FailingLog(Arc<AtomicUsize>, Error);
 
 impl SpaceLog for FailingLog {
+    fn checks_relied_entries(&self) -> bool {
+        unreachable!()
+    }
+
     fn owns(&mut self, _: SpaceId) -> RelayFuture<'_, bool> {
         unreachable!()
     }
@@ -172,8 +176,7 @@ impl SpaceLog for FailingLog {
     fn replace<'a>(
         &'a mut self,
         _: SpaceId,
-        _: &'a [u8],
-        _: &'a [u64],
+        _: &'a Replacement,
         _: QuotaClaim,
     ) -> RelayFuture<'a, u64> {
         unreachable!()

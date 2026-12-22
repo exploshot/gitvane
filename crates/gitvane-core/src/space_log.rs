@@ -12,7 +12,7 @@ use team_docs::{DeviceId, SpaceId, Zeroizing, refuse};
 use tokio::sync::broadcast;
 use workspace_runtime::gitvane_account::{AccountEvent, AccountWatch, RelayFuture, WatchHint};
 use workspace_runtime::space_admin::{AccessCut, SpaceAccount};
-use workspace_runtime::space_log::SpaceLog;
+use workspace_runtime::space_log::{Replacement, SpaceLog};
 
 fn sequence<A, B: TryFrom<A>>(value: A) -> Result<B> {
     B::try_from(value).map_err(|_| refuse(RelaySpaceError::Malformed))
@@ -137,6 +137,10 @@ impl RelaySpaceLog {
 }
 
 impl SpaceLog for RelaySpaceLog {
+    fn checks_relied_entries(&self) -> bool {
+        self.session.checks_relied_entries()
+    }
+
     fn owns(&mut self, space: SpaceId) -> RelayFuture<'_, bool> {
         Box::pin(self.is_owner(space))
     }
@@ -187,13 +191,13 @@ impl SpaceLog for RelaySpaceLog {
     fn replace<'a>(
         &'a mut self,
         space: SpaceId,
-        entry: &'a [u8],
-        seqs: &'a [u64],
+        Replacement { entry, seqs, relies_on }: &'a Replacement,
         claim: QuotaClaim,
     ) -> RelayFuture<'a, u64> {
         Box::pin(async move {
-            let seqs = seqs.iter().copied().map(sequence).collect::<Result<Vec<i64>>>()?;
-            sequence(self.session().replace(space, entry, &seqs, claim).await?)
+            let [seqs, relies_on] = [seqs, relies_on]
+                .map(|named| named.iter().copied().map(sequence).collect::<Result<Vec<i64>>>());
+            sequence(self.session().replace(space, entry, &seqs?, &relies_on?, claim).await?)
         })
     }
 }

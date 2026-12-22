@@ -240,6 +240,22 @@ fn commit_in_bare(bare: &git2::Repository, branch: &str, parent: git2::Oid) -> g
 }
 
 #[test]
+fn push_accepts_a_revision_expression_under_local_heads() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "push-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+
+    let refspec = format!("refs/heads/{branch}~0:published");
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec]);
+    assert_eq!(exit, 0, "{reply}");
+
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let published = bare.find_reference("refs/heads/published").unwrap();
+    assert_eq!(published.target(), Some(fixture.head));
+}
+
+#[test]
 fn push_publishes_a_new_branch() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

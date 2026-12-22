@@ -37,6 +37,9 @@ const INCOMPLETE_MESSAGE: &str = "command did not complete";
 const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
 const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
 const CLONE_FAILURE_CODE: &str = "remote_clone";
+const REBASE_CONFLICT_CODE: &str = "rebase_conflict";
+const REBASE_CONFLICT_NEXT_STEPS: &str = "; next: gv conflicts list, gv conflicts resolve, \
+    then gv rebase continue, skip or abort";
 const CLONE_CANCELLED_MESSAGE: &str = "local clone was cancelled";
 
 pub fn settle_live<T>(
@@ -53,6 +56,14 @@ pub fn settle_live<T>(
             primary: Box::new(primary),
             cleanup: Box::new(Error::Ipc { detail: cleanup.message() }),
         }),
+    }
+}
+
+fn with_next_steps(code: &str, message: String) -> String {
+    if code == REBASE_CONFLICT_CODE {
+        format!("{message}{REBASE_CONFLICT_NEXT_STEPS}")
+    } else {
+        message
     }
 }
 
@@ -197,11 +208,13 @@ impl Failure {
 
     pub fn message(&self) -> String {
         match self {
-            Self::Local(error) => error.to_string(),
-            Self::LocalWithWarning { error, .. } => error.to_string(),
+            Self::Local(error) => with_next_steps(error.code(), error.to_string()),
+            Self::LocalWithWarning { error, .. } => {
+                with_next_steps(error.code(), error.to_string())
+            }
             Self::GitProcess { error, .. } => error.to_string(),
-            Self::Remote { message, .. } => message.clone(),
-            Self::Host { message, .. } => message.clone(),
+            Self::Remote { code, message, .. } => with_next_steps(code, message.clone()),
+            Self::Host { code, message, .. } => with_next_steps(code, message.clone()),
             Self::Settlement { primary, cleanup } => {
                 format!("{}; cleanup failed: {cleanup}", primary.message())
             }

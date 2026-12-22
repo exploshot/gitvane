@@ -616,6 +616,7 @@ fn rebase_run_conflict_then_conflicts_list_and_abort_restore_original_head() {
     let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
     assert_eq!(run_exit, 5);
     common::assert_failure(&run_reply, "rebase_conflict", "conflict");
+    assert!(run_reply["message"].as_str().unwrap().contains("gv conflicts list"), "{run_reply}");
     assert_eq!(fixture.repo.state(), stock.repo.state());
     assert_eq!(fixture.repo.state(), git2::RepositoryState::RebaseInteractive);
     let gv_conflicts = on_disk_conflicts(&fixture.repo);

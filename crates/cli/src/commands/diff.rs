@@ -7,6 +7,7 @@ use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffFileStats, DiffFileSummary, DiffTarget};
 use std::collections::HashSet;
+use workspace_runtime::commit_diff::diff_path_matches;
 use workspace_runtime::hunk_id::{HunkEntry, list_hunks};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -289,7 +290,7 @@ async fn worktree_path_is_known(target: &Target, path: &str) -> Result<bool, Fai
         !matches!(
             entry.worktree_status,
             shared_types::WorkingTreeStatus::Untracked | shared_types::WorkingTreeStatus::Ignored
-        ) && path_matches(Some(&entry.path), entry.orig_path.as_deref(), path)
+        ) && diff_path_matches(Some(&entry.path), entry.orig_path.as_deref(), path)
     }) {
         return Ok(true);
     }
@@ -528,24 +529,15 @@ async fn stats(
 }
 
 fn path_entry_matches(file: &DiffFileSummary, path: &str) -> bool {
-    path_matches(file.old_path.as_deref(), file.new_path.as_deref(), path)
+    diff_path_matches(file.old_path.as_deref(), file.new_path.as_deref(), path)
 }
 
 fn diff_file_matches(file: &DiffFile, path: &str) -> bool {
-    path_matches(file.old_path.as_deref(), file.new_path.as_deref(), path)
+    diff_path_matches(file.old_path.as_deref(), file.new_path.as_deref(), path)
 }
 
 fn diff_file_exactly_matches(file: &DiffFile, path: &str) -> bool {
     file.old_path.as_deref() == Some(path) || file.new_path.as_deref() == Some(path)
-}
-
-fn path_matches(old: Option<&str>, new: Option<&str>, path: &str) -> bool {
-    let requested = path.trim_end_matches('/');
-    let descendant = |candidate: &str| {
-        candidate.strip_prefix(requested).is_some_and(|suffix| suffix.starts_with('/'))
-    };
-    old.is_some_and(|old| descendant(old) || (!path.ends_with('/') && old == requested))
-        || new.is_some_and(|new| descendant(new) || (!path.ends_with('/') && new == requested))
 }
 
 fn diff_path_argument(target: &Target, path: &str) -> Result<String, Failure> {

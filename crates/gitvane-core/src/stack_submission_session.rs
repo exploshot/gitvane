@@ -211,12 +211,31 @@ pub(crate) fn provider_first_credentials_for_account(
     repository: &Path,
     bound_account: Option<AccountScope>,
 ) -> Arc<dyn git_engine::RepositoryCredentials> {
-    Arc::new(SingleSourceCredentials(Arc::new(ProviderFirstSource {
+    Arc::new(SingleSourceCredentials(provider_first_over(
+        store,
+        git_config_source(repository),
+        bound_account,
+    )))
+}
+
+pub fn provider_first_source(
+    store: &Arc<store::SqlStore>,
+    helper: Arc<dyn git_engine::CredentialSource>,
+) -> Arc<dyn git_engine::CredentialSource> {
+    provider_first_over(store, helper, None)
+}
+
+fn provider_first_over(
+    store: &Arc<store::SqlStore>,
+    helper: Arc<dyn git_engine::CredentialSource>,
+    bound_account: Option<AccountScope>,
+) -> Arc<dyn git_engine::CredentialSource> {
+    Arc::new(ProviderFirstSource {
         store: Arc::clone(store),
-        helper: git_config_source(repository),
+        helper,
         bound_account,
         selected: std::sync::Mutex::new(None),
-    })))
+    })
 }
 
 pub struct UncertainSubmission {

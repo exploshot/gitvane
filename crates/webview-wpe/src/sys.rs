@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, non_snake_case)]
 // Hand-transcribed from the wpewebkit-2.52.6 headers, see NGG-4180.
 
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::{c_char, c_int, c_ulong, c_void};
 
 pub type gboolean = c_int;
 pub type gint = c_int;
@@ -11,7 +11,7 @@ pub type guint64 = u64;
 pub type gint64 = i64;
 pub type gdouble = f64;
 pub type gsize = usize;
-pub type gulong = u64;
+pub type gulong = c_ulong;
 pub type GQuark = guint32;
 pub type GType = gsize;
 pub type gpointer = *mut c_void;
@@ -201,6 +201,8 @@ unsafe extern "C" {
     pub fn wpe_buffer_dma_buf_get_offset(buffer: *mut WPEBuffer, plane: guint32) -> guint32;
     pub fn wpe_buffer_dma_buf_get_stride(buffer: *mut WPEBuffer, plane: guint32) -> guint32;
     pub fn wpe_buffer_dma_buf_get_modifier(buffer: *mut WPEBuffer) -> guint64;
+
+    // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEBufferSHM.h
 
     // wpe-webkit-2.0: Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
     pub fn webkit_web_view_get_type() -> GType;

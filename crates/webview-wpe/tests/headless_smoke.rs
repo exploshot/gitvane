@@ -19,19 +19,17 @@ fn headless_red_fixture_renders_a_red_pixel() {
     let frame = view.pump_until_frame(FRAME_TIMEOUT).expect("buffer-rendered frame");
     assert_eq!(frame.width, VIEW_WIDTH);
     assert_eq!(frame.height, VIEW_HEIGHT);
-    assert_eq!(frame.pixels.len() % 4, 0, "pixel data must be a whole number of BGRA/ARGB pixels");
-    assert!(!frame.pixels.is_empty(), "frame must carry imported pixel data");
+    assert!(frame.stride >= frame.width as usize * 4, "stride must cover a full packed row");
 
-    let center_pixel =
-        (frame.height / 2) as usize * frame.width as usize + (frame.width / 2) as usize;
-    let offset = center_pixel * 4;
+    let row = (frame.height / 2) as usize;
+    let col = (frame.width / 2) as usize;
+    let offset = row * frame.stride + col * 4;
     let pixel = &frame.pixels[offset..offset + 4];
-    let full_channels = pixel.iter().filter(|byte| **byte == 0xFF).count();
-    let zero_channels = pixel.iter().filter(|byte| **byte == 0x00).count();
+    // Cairo CAIRO_FORMAT_ARGB32 (NGG-4180): host-endian 0xAARRGGBB, so a
+    // little-endian capture stores BGRA bytes.
     assert_eq!(
-        (full_channels, zero_channels),
-        (2, 2),
-        "a solid, opaque #ff0000 background must carry exactly one full color \
-         channel plus full alpha, and two zeroed channels: got {pixel:?}"
+        pixel,
+        [0x00, 0x00, 0xFF, 0xFF],
+        "opaque #ff0000 must be stored as BGRA bytes [B,G,R,A], got {pixel:?}"
     );
 }

@@ -1,16 +1,25 @@
 // see NGG-4180
 mod sys;
 
-use std::cell::RefCell;
-use std::ffi::CString;
+use std::cell::{Cell, RefCell};
+use std::ffi::{CStr, CString};
 use std::fmt;
 use std::os::raw::c_char;
 use std::ptr;
+use std::sync::OnceLock;
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 const PROPERTY_DISPLAY: &[u8] = b"display\0";
 const SIGNAL_BUFFER_RENDERED: &[u8] = b"buffer-rendered\0";
 const MAIN_LOOP_POLL_INTERVAL: Duration = Duration::from_millis(2);
+
+static OWNING_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
+fn check_thread(what: &'static str) -> Result<(), Error> {
+    let owner = *OWNING_THREAD.get_or_init(|| thread::current().id());
+    if owner == thread::current().id() { Ok(()) } else { Err(Error::WrongThread(what)) }
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -18,6 +27,10 @@ pub enum Error {
     Rejected(&'static str),
     InvalidArgument(&'static str),
     Timeout(&'static str),
+    WrongThread(&'static str),
+    Busy(&'static str),
+    Os(&'static str, std::io::Error),
+    Native(&'static str, String),
 }
 
 impl fmt::Display for Error {
@@ -27,6 +40,12 @@ impl fmt::Display for Error {
             Error::Rejected(what) => write!(formatter, "{what} was rejected"),
             Error::InvalidArgument(what) => write!(formatter, "invalid argument: {what}"),
             Error::Timeout(what) => write!(formatter, "timed out waiting for {what}"),
+            Error::WrongThread(what) => {
+                write!(formatter, "{what} was called from a thread that does not own WebKit")
+            }
+            Error::Busy(what) => write!(formatter, "{what} state was already borrowed"),
+            Error::Os(what, source) => write!(formatter, "{what} failed: {source}"),
+            Error::Native(what, message) => write!(formatter, "{what} failed: {message}"),
         }
     }
 }
@@ -39,6 +58,7 @@ pub struct Display {
 
 impl Display {
     pub fn new_headless() -> Result<Self, Error> {
+        check_thread("Display::new_headless")?;
         let raw = unsafe { sys::wpe_display_headless_new() };
         if raw.is_null() {
             return Err(Error::NullPointer("wpe_display_headless_new"));
@@ -76,12 +96,14 @@ pub struct DmaBufFrame {
 pub struct Frame {
     pub width: i32,
     pub height: i32,
+    pub stride: usize,
     pub pixels: Vec<u8>,
     pub dmabuf: Option<DmaBufFrame>,
 }
 
 struct RenderedState {
-    frame: RefCell<Option<Frame>>,
+    outcome: RefCell<Option<Result<Frame, Error>>>,
+    reentrant_conflict: Cell<bool>,
 }
 
 unsafe extern "C" fn on_buffer_rendered(
@@ -92,43 +114,68 @@ unsafe extern "C" fn on_buffer_rendered(
     if buffer.is_null() || user_data.is_null() {
         return;
     }
-    let width = unsafe { sys::wpe_buffer_get_width(buffer) };
-    let height = unsafe { sys::wpe_buffer_get_height(buffer) };
-    let pixels = unsafe { import_pixels(buffer) };
-    let dmabuf = unsafe { dma_buf_frame(buffer) };
     let state = unsafe { &*(user_data as *const RenderedState) };
-    if let Ok(mut slot) = state.frame.try_borrow_mut() {
-        *slot = Some(Frame { width, height, pixels, dmabuf });
+    let outcome = unsafe { build_frame(buffer) };
+    match state.outcome.try_borrow_mut() {
+        Ok(mut slot) => *slot = Some(outcome),
+        Err(_) => state.reentrant_conflict.set(true),
     }
 }
 
-unsafe fn import_pixels(buffer: *mut sys::WPEBuffer) -> Vec<u8> {
+unsafe fn build_frame(buffer: *mut sys::WPEBuffer) -> Result<Frame, Error> {
+    let width = unsafe { sys::wpe_buffer_get_width(buffer) };
+    let height = unsafe { sys::wpe_buffer_get_height(buffer) };
+    let pixels = unsafe { import_pixels(buffer) }?;
+    let stride = row_stride(&pixels, height)?;
+    let dmabuf = unsafe { dma_buf_frame(buffer) }?;
+    Ok(Frame { width, height, stride, pixels, dmabuf })
+}
+
+unsafe fn gerror_message(error: *const sys::GError) -> String {
+    let message = unsafe { (*error).message };
+    if message.is_null() {
+        return String::from("(no message)");
+    }
+    unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned()
+}
+
+fn row_stride(pixels: &[u8], height: i32) -> Result<usize, Error> {
+    let rows = usize::try_from(height).map_err(|_| Error::Rejected("wpe_buffer_get_height"))?;
+    if rows == 0 || !pixels.len().is_multiple_of(rows) {
+        return Err(Error::Rejected("wpe_buffer_import_to_pixels"));
+    }
+    Ok(pixels.len() / rows)
+}
+
+unsafe fn import_pixels(buffer: *mut sys::WPEBuffer) -> Result<Vec<u8>, Error> {
     let mut error: *mut sys::GError = ptr::null_mut();
     // The GBytes stays owned by `buffer` (transfer none, NGG-4180).
     let bytes = unsafe { sys::wpe_buffer_import_to_pixels(buffer, &mut error) };
     if !error.is_null() {
+        let message = unsafe { gerror_message(error) };
         unsafe { sys::g_error_free(error) };
+        return Err(Error::Native("wpe_buffer_import_to_pixels", message));
     }
     if bytes.is_null() {
-        return Vec::new();
+        return Err(Error::NullPointer("wpe_buffer_import_to_pixels"));
     }
     let mut size: sys::gsize = 0;
     let data = unsafe { sys::g_bytes_get_data(bytes, &mut size) };
     if data.is_null() || size == 0 {
-        return Vec::new();
+        return Err(Error::Rejected("g_bytes_get_data"));
     }
     if size > (isize::MAX as sys::gsize) {
-        return Vec::new();
+        return Err(Error::Rejected("g_bytes_get_data"));
     }
-    unsafe { std::slice::from_raw_parts(data as *const u8, size) }.to_vec()
+    Ok(unsafe { std::slice::from_raw_parts(data as *const u8, size) }.to_vec())
 }
 
-unsafe fn dma_buf_frame(buffer: *mut sys::WPEBuffer) -> Option<DmaBufFrame> {
+unsafe fn dma_buf_frame(buffer: *mut sys::WPEBuffer) -> Result<Option<DmaBufFrame>, Error> {
     let is_dma_buf = unsafe {
         sys::g_type_check_instance_is_a(buffer as sys::gpointer, sys::wpe_buffer_dma_buf_get_type())
     };
     if is_dma_buf == sys::FALSE {
-        return None;
+        return Ok(None);
     }
     let format = unsafe { sys::wpe_buffer_dma_buf_get_format(buffer) };
     let modifier = unsafe { sys::wpe_buffer_dma_buf_get_modifier(buffer) };
@@ -137,17 +184,17 @@ unsafe fn dma_buf_frame(buffer: *mut sys::WPEBuffer) -> Option<DmaBufFrame> {
     for plane in 0..n_planes {
         let source_fd = unsafe { sys::wpe_buffer_dma_buf_get_fd(buffer, plane) };
         if source_fd < 0 {
-            return None;
+            return Err(Error::Rejected("wpe_buffer_dma_buf_get_fd"));
         }
         let fd = unsafe { libc::dup(source_fd) };
         if fd < 0 {
-            return None;
+            return Err(Error::Os("dup", std::io::Error::last_os_error()));
         }
         let offset = unsafe { sys::wpe_buffer_dma_buf_get_offset(buffer, plane) };
         let stride = unsafe { sys::wpe_buffer_dma_buf_get_stride(buffer, plane) };
         planes.push(DmaBufPlane { fd, offset, stride });
     }
-    Some(DmaBufFrame { format, modifier, planes })
+    Ok(Some(DmaBufFrame { format, modifier, planes }))
 }
 
 pub struct View {
@@ -159,6 +206,7 @@ pub struct View {
 
 impl View {
     pub fn new(display: &Display) -> Result<Self, Error> {
+        check_thread("View::new")?;
         let web_view = unsafe {
             sys::g_object_new(
                 sys::webkit_web_view_get_type(),
@@ -175,7 +223,10 @@ impl View {
             unsafe { sys::g_object_unref(web_view as sys::gpointer) };
             return Err(Error::NullPointer("webkit_web_view_get_wpe_view"));
         }
-        let state = Box::new(RenderedState { frame: RefCell::new(None) });
+        let state = Box::new(RenderedState {
+            outcome: RefCell::new(None),
+            reentrant_conflict: Cell::new(false),
+        });
         let user_data = (&*state) as *const RenderedState as sys::gpointer;
         let callback: unsafe extern "C" fn(*mut sys::WPEView, *mut sys::WPEBuffer, sys::gpointer) =
             on_buffer_rendered;
@@ -228,7 +279,14 @@ impl View {
         Ok(())
     }
 
-    pub fn pointer_move(&self, x: f64, y: f64, delta_x: f64, delta_y: f64, time_ms: u32) {
+    pub fn pointer_move(
+        &self,
+        x: f64,
+        y: f64,
+        delta_x: f64,
+        delta_y: f64,
+        time_ms: u32,
+    ) -> Result<(), Error> {
         let event = unsafe {
             sys::wpe_event_pointer_move_new(
                 sys::WPEEventType::PointerMove,
@@ -242,7 +300,7 @@ impl View {
                 delta_y,
             )
         };
-        self.dispatch(event);
+        self.dispatch(event, "wpe_event_pointer_move_new")
     }
 
     pub fn pointer_button(
@@ -253,7 +311,7 @@ impl View {
         y: f64,
         press_count: u32,
         time_ms: u32,
-    ) {
+    ) -> Result<(), Error> {
         let event_type =
             if pressed { sys::WPEEventType::PointerDown } else { sys::WPEEventType::PointerUp };
         let event = unsafe {
@@ -269,10 +327,17 @@ impl View {
                 press_count,
             )
         };
-        self.dispatch(event);
+        self.dispatch(event, "wpe_event_pointer_button_new")
     }
 
-    pub fn scroll(&self, delta_x: f64, delta_y: f64, x: f64, y: f64, time_ms: u32) {
+    pub fn scroll(
+        &self,
+        delta_x: f64,
+        delta_y: f64,
+        x: f64,
+        y: f64,
+        time_ms: u32,
+    ) -> Result<(), Error> {
         let event = unsafe {
             sys::wpe_event_scroll_new(
                 self.view,
@@ -287,10 +352,10 @@ impl View {
                 y,
             )
         };
-        self.dispatch(event);
+        self.dispatch(event, "wpe_event_scroll_new")
     }
 
-    pub fn key(&self, keycode: u32, keyval: u32, pressed: bool, time_ms: u32) {
+    pub fn key(&self, keycode: u32, keyval: u32, pressed: bool, time_ms: u32) -> Result<(), Error> {
         let event_type = if pressed {
             sys::WPEEventType::KeyboardKeyDown
         } else {
@@ -307,26 +372,38 @@ impl View {
                 keyval,
             )
         };
-        self.dispatch(event);
+        self.dispatch(event, "wpe_event_keyboard_new")
     }
 
-    fn dispatch(&self, event: *mut sys::WPEEvent) {
+    fn dispatch(&self, event: *mut sys::WPEEvent, what: &'static str) -> Result<(), Error> {
         if event.is_null() {
-            return;
+            return Err(Error::NullPointer(what));
         }
         unsafe {
             sys::wpe_view_event(self.view, event);
             sys::wpe_event_unref(event);
         }
+        Ok(())
     }
 
     pub fn pump_until_frame(&self, timeout: Duration) -> Result<Frame, Error> {
+        check_thread("pump_until_frame")?;
         let deadline = Instant::now() + timeout;
         let context = unsafe { sys::g_main_context_default() };
         loop {
-            let ready = self.state.frame.try_borrow_mut().ok().and_then(|mut slot| slot.take());
-            if let Some(frame) = ready {
-                return Ok(frame);
+            if self.state.reentrant_conflict.take() {
+                return Err(Error::Busy("buffer-rendered"));
+            }
+            let ready = {
+                let mut slot = self
+                    .state
+                    .outcome
+                    .try_borrow_mut()
+                    .map_err(|_| Error::Busy("buffer-rendered"))?;
+                slot.take()
+            };
+            if let Some(outcome) = ready {
+                return outcome;
             }
             unsafe { sys::g_main_context_iteration(context, sys::FALSE) };
             if Instant::now() >= deadline {

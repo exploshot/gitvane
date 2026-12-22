@@ -69,11 +69,12 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentsView, DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
-    ForgeWizardRequested, LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged,
-    PlanStackRequested, ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested,
-    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
-    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    AgentWorktreeRequested, AgentsView, DashboardEvent, DashboardView, FeedbackView,
+    ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, LocalPullRequestRequested,
+    MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged,
+    PullRequestPanel, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
+    ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
+    StatusFooter,
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
@@ -667,6 +668,10 @@ impl AppShell {
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentSetupSettingsRequested, cx| {
             this.open_settings(SettingsDestination::Managed(event.0), cx)
+        })
+        .detach();
+        cx.subscribe(&agents, |this, _, event: &AgentWorktreeRequested, cx| {
+            this.open_repository(event.0.clone(), cx)
         })
         .detach();
         self.settings = Some(settings);

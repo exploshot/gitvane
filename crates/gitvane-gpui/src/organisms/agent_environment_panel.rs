@@ -62,6 +62,7 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
                 (copy::AGENT_ENV_FACT_CACHED, copy::agent_env_yes_no(status.cached).to_owned()),
                 (copy::AGENT_ENV_FACT_ENTRIES, status.cache.entries.to_string()),
                 (copy::AGENT_ENV_FACT_SIZE, copy::consent_bytes(status.cache.bytes)),
+                (copy::AGENT_ENV_FACT_BUDGET, copy::consent_bytes(status.cache.budget_bytes)),
             ];
             if let Some(key) = &status.snapshot_key {
                 facts.insert(0, (copy::AGENT_ENV_FACT_SNAPSHOT, escape_control(key)));

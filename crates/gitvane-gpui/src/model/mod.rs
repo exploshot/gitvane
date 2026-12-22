@@ -183,13 +183,14 @@ pub use agent_environment::{
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
 pub use agent_metrics::{
-    DayRow, KindRow, MetricsReady, MetricsView, Share, TILE_LABELS, metrics_view,
+    KindRow, MetricsReady, MetricsView, Share, ShareRow, TILE_LABELS, metrics_view,
     throughput_window_start_ms,
 };
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, ControlRequest, DETAIL_TAB_CONSOLE,
     DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
-    run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
+    line_matches, publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone,
+    run_title,
 };
 pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupStep};
 pub use agent_task_draft::{

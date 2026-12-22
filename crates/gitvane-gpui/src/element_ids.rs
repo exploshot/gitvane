@@ -2658,6 +2658,8 @@ pub const AGENT_RUN_INSPECTOR_SELECTOR: &str = "agent-run-inspector";
 pub const AGENT_RUN_INSPECTOR_ID: &str = "agent-run-inspector-scroll";
 pub const AGENT_RUN_MISSING_SELECTOR: &str = "agent-run-missing";
 pub const AGENT_RUN_ARTIFACT_LOAD_MORE_ID: &str = "agent-run-artifact-load-more";
+pub const AGENT_RUN_HISTORY_LOAD_MORE_ID: &str = "agent-run-history-load-more";
+pub const AGENT_RUN_OPEN_WORKTREE_ID: &str = "agent-run-open-worktree";
 const AGENT_RUN_ARTIFACT_PREFIX: &str = "agent-run-artifact-";
 
 prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX, &str);
@@ -2720,6 +2722,7 @@ pub const AGENT_BUS_UNAVAILABLE_SELECTOR: &str = "agent-bus-unavailable";
 pub const AGENT_BUS_STEER_SEND_ID: &str = "agent-bus-steer-send";
 pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
+pub const AGENT_TOOLING_REFRESH_ID: &str = "agent-tooling-refresh";
 pub const AGENT_TOOLING_APPROVE_ID: &str = "agent-tooling-approve";
 pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "agent-tooling-confirm",
@@ -2782,6 +2785,8 @@ pub const AGENT_MODE_MAP_ID: &str = "agent-mode-map";
 pub const AGENT_MODE_METRICS_ID: &str = "agent-mode-metrics";
 pub const AGENT_MAP_SELECTOR: &str = "agent-map";
 pub const AGENT_MAP_EMPTY_SELECTOR: &str = "agent-map-empty";
+pub const AGENT_MAP_NEW_TASK_ID: &str = "agent-map-new-task";
+pub const AGENT_MAP_OPEN_FLOWS_ID: &str = "agent-map-open-flows";
 pub const AGENT_MAP_NODE_PREFIX: &str = "agent-map-node-";
 pub const AGENT_METRICS_SELECTOR: &str = "agent-metrics";
 pub const AGENT_METRICS_RUNS_SELECTOR: &str = "agent-metrics-runs";
@@ -2790,6 +2795,7 @@ pub const AGENT_METRICS_TOKENS_SELECTOR: &str = "agent-metrics-tokens";
 pub const AGENT_METRICS_COST_SELECTOR: &str = "agent-metrics-cost";
 pub const AGENT_METRICS_KIND_SELECTOR: &str = "agent-metrics-kinds";
 pub const AGENT_METRICS_THROUGHPUT_SELECTOR: &str = "agent-metrics-throughput";
+pub const AGENT_METRICS_ISOLATION_SELECTOR: &str = "agent-metrics-isolation";
 pub const AGENT_METRICS_UNAVAILABLE_SELECTOR: &str = "agent-metrics-unavailable";
 pub const REVISION_BROWSER_MODAL_SELECTOR: &str = "revision-browser-modal";
 pub const REVISION_BROWSER_EMPTY_SELECTOR: &str = "revision-browser-empty";

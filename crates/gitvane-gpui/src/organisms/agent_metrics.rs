@@ -6,11 +6,12 @@ use gpui_component::scroll::Scrollable;
 use crate::atoms::{ScrollRegion, meta_text, muted_text, progress_bar};
 use crate::copy;
 use crate::element_ids::{
-    AGENT_METRICS_COST_SELECTOR, AGENT_METRICS_KIND_SELECTOR, AGENT_METRICS_RUNS_SELECTOR,
-    AGENT_METRICS_SELECTOR, AGENT_METRICS_SUCCESS_SELECTOR, AGENT_METRICS_THROUGHPUT_SELECTOR,
-    AGENT_METRICS_TOKENS_SELECTOR, AGENT_METRICS_UNAVAILABLE_SELECTOR,
+    AGENT_METRICS_COST_SELECTOR, AGENT_METRICS_ISOLATION_SELECTOR, AGENT_METRICS_KIND_SELECTOR,
+    AGENT_METRICS_RUNS_SELECTOR, AGENT_METRICS_SELECTOR, AGENT_METRICS_SUCCESS_SELECTOR,
+    AGENT_METRICS_THROUGHPUT_SELECTOR, AGENT_METRICS_TOKENS_SELECTOR,
+    AGENT_METRICS_UNAVAILABLE_SELECTOR,
 };
-use crate::model::{DayRow, KindRow, MetricsReady, MetricsView, Share, TILE_LABELS};
+use crate::model::{KindRow, MetricsReady, MetricsView, Share, ShareRow, TILE_LABELS};
 use crate::molecules::{
     PanelHeader, PanelState, agent_no_repository, dashboard_panel, empty_state, stat_panel,
 };
@@ -63,7 +64,7 @@ fn kind_table(kinds: &[KindRow]) -> PanelState {
     PanelState::Ready(v_flex().gap_1().child(header).children(rows).into_any_element())
 }
 
-fn day_row(day: &DayRow) -> Div {
+fn share_row(day: &ShareRow) -> Div {
     h_flex()
         .gap_2()
         .child(cell(theme::AGENT_METRICS_DAY_COLUMN_PX, muted_text(day.label.clone())))
@@ -74,11 +75,11 @@ fn day_row(day: &DayRow) -> Div {
         .child(cell(theme::AGENT_METRICS_NUMBER_COLUMN_PX, muted_text(day.runs.to_string())))
 }
 
-fn throughput(days: &[DayRow]) -> PanelState {
-    if days.is_empty() {
+fn share_list(rows: &[ShareRow]) -> PanelState {
+    if rows.is_empty() {
         return PanelState::Empty(copy::AGENT_METRICS_NO_RUNS);
     }
-    PanelState::Ready(v_flex().gap_1().children(days.iter().map(day_row)).into_any_element())
+    PanelState::Ready(v_flex().gap_1().children(rows.iter().map(share_row)).into_any_element())
 }
 
 fn panel_of(
@@ -102,7 +103,8 @@ fn tiles(view: Option<&MetricsReady>) -> Div {
 
 fn sections(view: Option<&MetricsReady>) -> Vec<Div> {
     let kinds = view.map_or(PanelState::Loading, |ready| kind_table(&ready.kinds));
-    let days = view.map_or(PanelState::Loading, |ready| throughput(&ready.days));
+    let days = view.map_or(PanelState::Loading, |ready| share_list(&ready.days));
+    let isolation = view.map_or(PanelState::Loading, |ready| share_list(&ready.isolation));
     vec![
         tiles(view),
         panel_of(AGENT_METRICS_KIND_SELECTOR, copy::AGENT_METRICS_KINDS, None, kinds),
@@ -112,6 +114,7 @@ fn sections(view: Option<&MetricsReady>) -> Vec<Div> {
             Some(copy::agent_metrics_throughput_range(theme::AGENT_METRICS_THROUGHPUT_DAYS)),
             days,
         ),
+        panel_of(AGENT_METRICS_ISOLATION_SELECTOR, copy::AGENT_METRICS_ISOLATION, None, isolation),
     ]
 }
 

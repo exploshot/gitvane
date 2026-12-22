@@ -1,26 +1,28 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ListState, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, Entity, ListState, SharedString, div, px, rgb};
+use gpui_component::input::InputState;
 use shared_types::AgentRun;
 use shared_types::agent_history::AgentArtifact;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, ScrollRegion, SurfaceVariant, action_click, badge, button,
-    muted_text, press, pressable, progress_bar, resize_list, secondary_button, section_title,
-    surface,
+    input_field, muted_text, press, pressable, progress_bar, resize_list, secondary_button,
+    section_title, surface,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID,
-    AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_INSPECTOR_ID,
-    AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_OPEN_FLOW_ID,
-    AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id, agent_run_console_tab_id,
-    agent_run_detail_tab_id, agent_run_toolbar_id,
+    AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_HISTORY_LOAD_MORE_ID,
+    AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR,
+    AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUNS_EMPTY_SELECTOR,
+    agent_run_artifact_id, agent_run_console_tab_id, agent_run_detail_tab_id, agent_run_toolbar_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
     AgentRunAction, AgentRunsModel, ConsoleTab, DETAIL_TAB_CONSOLE, DETAIL_TAB_OVERVIEW,
-    RunControl, run_controls, run_started_label, run_state_label, run_state_tone, run_title,
+    RunControl, line_matches, run_controls, run_started_label, run_state_label, run_state_tone,
+    run_title,
 };
 use crate::molecules::{
     LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
@@ -82,33 +84,62 @@ fn toolbar(run: &AgentRun, on_action: &Handler) -> Div {
 }
 
 fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
-    layout::column(layout::NORMAL).child(section_title(copy::AGENT_RUNS_FACTS_TITLE)).children(
-        model.facts(now_seconds).into_iter().map(|(label, value)| match label {
-            copy::AGENT_RUN_FACT_WORKTREE => inspector_mono_field_row(label, value),
-            copy::AGENT_RUN_FACT_FLOW => {
-                let open = model.flow_link().map(|_| {
-                    secondary_button(
-                        AGENT_RUN_OPEN_FLOW_ID,
-                        copy::AGENT_RUNS_OPEN_FLOW,
-                        action_click(on_action, AgentRunAction::OpenFlowRun),
-                    )
-                });
-                inspector_field_row(label, value, open)
-            }
-            copy::AGENT_RUN_FACT_PROGRESS => labelled_row(
-                label,
-                layout::inline(layout::NORMAL)
-                    .child(div().min_w_0().truncate().child(SharedString::from(value)))
-                    .children(
-                        model
-                            .selected_progress()
-                            .and_then(|progress| progress.percent())
-                            .map(progress_bar),
-                    ),
+    let rows = model.facts(now_seconds).into_iter().map(|(label, value)| match label {
+        copy::AGENT_RUN_FACT_ID => inspector_mono_field_row(label, value),
+        copy::AGENT_RUN_FACT_WORKTREE => {
+            let open = model.openable_worktree().map(|_| {
+                secondary_button(
+                    AGENT_RUN_OPEN_WORKTREE_ID,
+                    copy::AGENT_RUNS_OPEN_WORKTREE,
+                    action_click(on_action, AgentRunAction::OpenWorktree),
+                )
+            });
+            inspector_field_row(label, value, open)
+        }
+        copy::AGENT_RUN_FACT_FLOW => {
+            let open = model.flow_link().map(|_| {
+                secondary_button(
+                    AGENT_RUN_OPEN_FLOW_ID,
+                    copy::AGENT_RUNS_OPEN_FLOW,
+                    action_click(on_action, AgentRunAction::OpenFlowRun),
+                )
+            });
+            inspector_field_row(label, value, open)
+        }
+        copy::AGENT_RUN_FACT_PROGRESS => labelled_row(
+            label,
+            layout::inline(layout::NORMAL)
+                .child(div().min_w_0().truncate().child(SharedString::from(value)))
+                .children(
+                    model
+                        .selected_progress()
+                        .and_then(|progress| progress.percent())
+                        .map(progress_bar),
+                ),
+        ),
+        _ => inspector_field_row(label, value, None),
+    });
+    let layer = model
+        .user_layer_line()
+        .into_iter()
+        .flat_map(|line| [muted_text(line), muted_text(copy::AGENT_RUN_USER_LAYER_DISCLAIMER)]);
+    layout::column(layout::NORMAL)
+        .child(section_title(copy::AGENT_RUNS_FACTS_TITLE))
+        .children(rows)
+        .children(layer)
+}
+
+fn history_more(model: &AgentRunsModel, on_action: &Handler) -> Option<Div> {
+    let notices = model.history_notices();
+    (!notices.is_empty()).then(|| {
+        layout::column(layout::COMPACT).children(notices.into_iter().map(muted_text)).child(
+            secondary_button(
+                AGENT_RUN_HISTORY_LOAD_MORE_ID,
+                copy::AGENT_RUNS_LOAD_MORE,
+                action_click(on_action, AgentRunAction::LoadMoreHistory),
             ),
-            _ => inspector_field_row(label, value, None),
-        }),
-    )
+        )
+    })
 }
 
 fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
@@ -120,7 +151,10 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
     let buffered = |buffer: &crate::model::LineBuffer| {
         let dropped = (buffer.dropped() > 0)
             .then(|| plain(&copy::agent_runs_dropped_lines(buffer.dropped()), palette.text_muted));
-        dropped.into_iter().chain(buffer.lines().iter().map(shared)).collect::<Vec<_>>()
+        let unmatched = (!buffer.lines().is_empty() && buffer.visible().is_empty())
+            .then(|| plain(copy::AGENT_RUNS_LOG_NO_MATCHES, palette.text_muted));
+        let visible = buffer.visible().iter().map(shared);
+        dropped.into_iter().chain(visible).chain(unmatched).collect::<Vec<_>>()
     };
     match console.tab {
         ConsoleTab::Output if model.output_pending() => {
@@ -135,9 +169,17 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
         ConsoleTab::Egress => {
             let lines = model.egress_lines();
             if lines.is_empty() {
-                vec![plain(copy::AGENT_RUNS_EGRESS_EMPTY, palette.text_muted)]
+                return vec![plain(copy::AGENT_RUNS_EGRESS_EMPTY, palette.text_muted)];
+            }
+            let matched: Vec<LogLine> = lines
+                .iter()
+                .filter(|line| line_matches(line, &console.needle))
+                .map(|line| plain(line, palette.text))
+                .collect();
+            if matched.is_empty() {
+                vec![plain(copy::AGENT_RUNS_LOG_NO_MATCHES, palette.text_muted)]
             } else {
-                lines.iter().map(|line| plain(line, palette.text)).collect()
+                matched
             }
         }
     }
@@ -156,22 +198,25 @@ fn artifact_row(
     let palette = theme::palette();
     let created = run_started_label(artifact.created_at_ms, now_seconds);
     let meta = copy::agent_runs_artifact_meta(artifact.size_bytes, &created);
+    let digest = copy::agent_runs_artifact_digest(&escape_control(&artifact.sha256_hex));
+    let head = h_flex().justify_between().gap_2();
     pressable(
-        h_flex()
-            .justify_between()
-            .gap_2()
+        div()
             .px_2()
             .py_1()
             .radius_md()
             .type_primary()
             .when(selected, |body| body.bg(palette.accent_bg.rgba()))
             .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(SharedString::from(escape_control(&artifact.kind))),
+                head.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(escape_control(&artifact.kind))),
+                )
+                .child(muted_text(meta)),
             )
-            .child(muted_text(meta)),
+            .child(div().min_w_0().truncate().child(muted_text(digest))),
         agent_run_artifact_id(&artifact.id),
         press(action_click(on_action, AgentRunAction::OpenArtifact(artifact.id.clone()))),
     )
@@ -197,7 +242,13 @@ fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> D
         }))
 }
 
-fn console(model: &AgentRunsModel, now_seconds: i64, list: &ListState, on_action: &Handler) -> Div {
+fn console(
+    model: &AgentRunsModel,
+    now_seconds: i64,
+    list: &ListState,
+    filter: &Entity<InputState>,
+    on_action: &Handler,
+) -> Div {
     let console = model.console();
     let lines = console_lines(model);
     resize_list(list, lines.len(), theme::LOG_ROW_PX);
@@ -222,6 +273,8 @@ fn console(model: &AgentRunsModel, now_seconds: i64, list: &ListState, on_action
             (console.tab == ConsoleTab::Artifacts)
                 .then(|| artifacts(model, now_seconds, on_action)),
         )
+        .children(history_more(model, on_action))
+        .child(input_field(filter))
         .child(
             log_list(AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, list, lines)
                 .h(px(theme::AGENT_CONSOLE_HEIGHT_PX))
@@ -233,6 +286,7 @@ pub fn agent_run_inspector(
     model: &AgentRunsModel,
     now_seconds: i64,
     list: &ListState,
+    filter: &Entity<InputState>,
     on_action: &Handler,
     panels: Vec<DetailPanel>,
 ) -> Div {
@@ -264,20 +318,23 @@ pub fn agent_run_inspector(
         .child(tab(DETAIL_TAB_CONSOLE, copy::AGENT_RUN_DETAIL_CONSOLE))
         .children(panels.iter().map(|&(id, label, _)| tab(id, label)));
     let body = if selected == DETAIL_TAB_CONSOLE {
-        console(model, now_seconds, list, on_action).into_any_element()
+        console(model, now_seconds, list, filter, on_action).into_any_element()
     } else if let Some((.., body)) = panels.into_iter().find(|(id, ..)| *id == selected) {
         body
     } else {
         let rows = model.timeline(now_seconds);
         layout::column(px(theme::SPACE_16_PX))
             .child(facts(model, now_seconds, on_action))
-            .when(!rows.is_empty(), |body| {
-                body.child(
-                    layout::column(layout::NORMAL)
-                        .child(section_title(copy::AGENT_RUNS_STEPS_TITLE))
-                        .child(timeline_rows(&rows)),
-                )
+            .when(model.history_loaded(), |body| {
+                let steps = layout::column(layout::NORMAL)
+                    .child(section_title(copy::AGENT_RUNS_STEPS_TITLE));
+                body.child(if rows.is_empty() {
+                    steps.child(muted_text(copy::AGENT_RUNS_STEPS_EMPTY))
+                } else {
+                    steps.child(timeline_rows(&rows))
+                })
             })
+            .children(history_more(model, on_action))
             .into_any_element()
     };
     pane.child(toolbar(run, on_action)).child(

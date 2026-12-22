@@ -7,6 +7,7 @@ use shared_types::flow::FlowExecution;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
+use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::element_ids::AGENT_MAP_SELECTOR;
 use crate::model::{AgentRunAction, AgentsMode, FlowAction, MapTarget};
@@ -84,7 +85,12 @@ impl AgentsView {
             let map = self.map.current(self.runs.runs());
             let area = self.map.bounds.get();
             self.map.canvas.settle(AGENT_MAP_SELECTOR, (area.width, area.height), map.scene.bounds);
-            agent_map(&map, &self.map, self.selected_run_id(), &self.canvas_focus, &on_canvas)
+            let entity = cx.entity();
+            let on_action: ActionHandler<AgentRunAction> = Rc::new(move |action, cx: &mut App| {
+                entity.update(cx, |view, cx| view.run_action(action, cx))
+            });
+            let focus = &self.canvas_focus;
+            agent_map(&map, &self.map, self.selected_run_id(), focus, &on_canvas, &on_action)
         }
     }
 }

@@ -1,13 +1,16 @@
+use std::collections::HashMap;
+
 use gpui::SharedString;
-use shared_types::AgentRunId;
 use shared_types::agent_bus::{
     BusConversationEntry, BusDeliveryId, BusDeliverySummary, BusMailbox, BusMessageKind,
     BusPrincipalId, BusPrincipalKind, BusProvenance, MailboxMode,
 };
+use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrantPreview, ToolApprovalScope, ToolCallRecord, ToolDecision,
-    ToolingConfigurationStatus,
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallRecord,
+    ToolDecision, ToolingConfigurationStatus,
 };
+use shared_types::{AgentRunId, RunState};
 
 use crate::copy;
 use crate::messages::escape_control;
@@ -42,6 +45,7 @@ pub enum ChannelAction {
     SetActivation { server_id: String, digest: String, active: bool },
     ConfirmPending,
     DismissPending,
+    Refresh,
 }
 
 #[derive(Default)]
@@ -51,6 +55,7 @@ pub struct AgentChannelsModel {
     pub tooling: PanelGate<RunToolingSnapshot>,
     pending: Option<ChannelAction>,
     preview: Option<RunToolGrantPreview>,
+    grants: HashMap<AgentRunId, RunToolGrant>,
     selected_tools: Vec<GitVaneTool>,
     draft: String,
     draft_key: String,
@@ -95,6 +100,41 @@ impl AgentChannelsModel {
             self.selected_tools.clear();
             self.preview = Some(preview);
         }
+    }
+
+    pub fn apply_grant(&mut self, grant: RunToolGrant) {
+        self.grants.insert(grant.run_id(), grant);
+    }
+
+    pub fn drop_grant(&mut self, run: AgentRunId) {
+        self.grants.remove(&run);
+    }
+
+    pub fn drop_grants(&mut self) {
+        self.grants.clear();
+    }
+
+    pub fn retire_grants(&mut self, replay: &AgentRunReplay) {
+        if replay.gap_after_sequence.is_some() {
+            self.drop_grants();
+        }
+        for event in replay.events.iter().filter(|event| event.state != RunState::Running) {
+            self.drop_grant(event.run_id);
+        }
+    }
+
+    pub fn grant_state(&self) -> &'static str {
+        let Some(grant) = self.run.and_then(|run| self.grants.get(&run)) else {
+            return copy::AGENT_TOOLING_GRANT_NONE;
+        };
+        if chrono::Utc::now().timestamp_millis() >= grant.expires_at_ms() {
+            return copy::AGENT_TOOLING_GRANT_EXPIRED;
+        }
+        let superseded = self.preview.as_ref().is_some_and(|preview| {
+            preview.fence() != grant.fence()
+                || preview.configuration_digest() != grant.configuration_digest()
+        });
+        if superseded { copy::AGENT_TOOLING_GRANT_STALE } else { copy::AGENT_TOOLING_GRANT_CURRENT }
     }
 
     pub fn set_draft(&mut self, draft: String) {

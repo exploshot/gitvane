@@ -10,7 +10,7 @@ use agents::{
 use agents::{OwnedProcess, start_owned_process_with_start_check};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
-use shared_types::flow::{FlowExecution, FlowNode};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode};
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
@@ -347,6 +347,10 @@ impl FlowNodeRunner for DaemonFlowRunner {
             return Err(grant_unavailable());
         }
         self.inner.admit_repository(repository_path)
+    }
+
+    fn admit_agents(&self, definition: &FlowDefinition) -> Result<()> {
+        self.inner.admit_agents(definition)
     }
 
     fn cancel_requested(&self) -> bool {

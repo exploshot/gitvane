@@ -1,4 +1,6 @@
-use shared_types::flow::{FlowDefinition, FlowNodeType};
+use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
+
+use crate::flows::FlowAgent;
 
 use super::*;
 
@@ -33,6 +35,18 @@ fn agent_kind(node: FlowNodeType) -> Option<RunKind> {
     }
 }
 
+fn chosen_agent(node: &FlowNode) -> Result<Option<(AgentCli, AgentRunInput)>> {
+    let Some(value) = node.settings.provider.as_deref() else {
+        return Ok(None);
+    };
+    let agent = FlowAgent::parse(value)?;
+    let FlowAgent::Chosen { cli, .. } = agent else {
+        return Ok(None);
+    };
+    let input = AgentRunInput::new(BoundedText::new(node.label.clone())?, Vec::new())?;
+    Ok(Some((cli, agent.select(input))))
+}
+
 type Selection = (Result<IsolationClass>, Option<MicroVmRefusal>);
 
 fn refused(error: Error) -> Result<Selection> {
@@ -53,8 +67,13 @@ impl RunServices {
             refusal: None,
             sandbox_opt_in: false,
         };
-        for kind in definition.nodes.iter().filter_map(|node| agent_kind(node.kind)) {
-            let (selected, refusal) = self.admit_isolation(kind, None)?;
+        for node in &definition.nodes {
+            let Some(kind) = agent_kind(node.kind) else {
+                continue;
+            };
+            let chosen = chosen_agent(node)?;
+            let (selected, refusal) =
+                self.admit_isolation(kind, chosen.as_ref().map(|(_, input)| input))?;
             let backend = selected.ok();
             if backend == Some(IsolationClass::MicroVm) {
                 continue;
@@ -67,6 +86,24 @@ impl RunServices {
             }
         }
         Ok(preflight)
+    }
+
+    pub(crate) fn admit_chosen_agents(&self, definition: &FlowDefinition) -> Result<()> {
+        for node in &definition.nodes {
+            let Some((cli, input)) = chosen_agent(node)? else {
+                continue;
+            };
+            let isolation = self.effective_isolation_for(RunKind::Author, Some(&input))?;
+            self.resolve_run_launch(isolation, cli)?;
+            if isolation == IsolationClass::MicroVm && self.account_lanes_configured() {
+                let tool = tool_for_cli(cli);
+                let registry = self.store.load_configured_account_registry()?;
+                if !registry.accounts().iter().any(|account| account.tool == tool) {
+                    return Err(run_error(AgentRunError::PoolNoAccounts));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn os_sandbox_opted_in(&self, repository: &Path) -> Result<bool> {

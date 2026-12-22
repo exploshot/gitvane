@@ -380,6 +380,7 @@ define_error_codes! {
     Error::Flow { reason: FlowRejection::NodeId } => "flow_node_id", InvalidInput,
     Error::Flow { reason: FlowRejection::NodeShape } => "flow_node_shape", InvalidInput,
     Error::Flow { reason: FlowRejection::Settings } => "flow_settings", InvalidInput,
+    Error::Flow { reason: FlowRejection::UnknownAgent } => "flow_unknown_agent", InvalidInput,
     Error::Flow { reason: FlowRejection::Trigger } => "flow_trigger", InvalidInput,
     Error::Flow { reason: FlowRejection::Worker } => "flow_worker", InvalidInput,
     Error::Flow { reason: FlowRejection::UnknownNode } => "flow_unknown_node", InvalidInput,

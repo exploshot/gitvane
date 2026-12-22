@@ -1,0 +1,139 @@
+use std::collections::HashSet;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use git_engine::{CodeIndexReader, IndexableFile, code_symbols};
+use shared_errors::{CodeIndexSkip, Error, Result};
+use store::{CodeChunk, CodeIndexView, CodePostings, CodeSegment};
+
+use crate::multiplan::now_ms;
+
+use super::{CodeIndexReport, CodeIndexService, namespace, searchable_files, text};
+
+const BUILD_SLICE: Duration = Duration::from_secs(5);
+const BATCH_MAX_BLOBS: usize = 4096;
+const BATCH_MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
+const SMALL_SEGMENT_BLOBS: u32 = 128;
+const MAX_SMALL_SEGMENTS: usize = 16;
+const COUNT_TOO_LARGE: &str = "code index batch exceeds supported units";
+
+#[derive(Default)]
+struct Batch {
+    segment: CodeSegment,
+    postings: CodePostings,
+    source_bytes: usize,
+}
+
+impl Batch {
+    fn is_full(&self) -> bool {
+        self.segment.blobs.len() >= BATCH_MAX_BLOBS || self.source_bytes >= BATCH_MAX_SOURCE_BYTES
+    }
+
+    fn add(&mut self, file: &IndexableFile, source: &str) -> Result<()> {
+        let blob = count(self.segment.blobs.len())?;
+        self.segment.blobs.push(file.blob_oid.clone());
+        self.source_bytes += source.len();
+        let symbols = match code_symbols(&file.path, source) {
+            Err(Error::CodeIndexSkipped { .. }) => Vec::new(),
+            outcome => outcome?,
+        };
+        for chunk in text::chunks(source, &symbols) {
+            let ordinal = count(self.segment.chunks.len())?;
+            self.segment.chunks.push(CodeChunk {
+                blob,
+                first_line: count(chunk.lines.start + 1)?,
+                last_line: count(chunk.lines.end)?,
+                terms: chunk.terms,
+            });
+            for (term, frequency) in chunk.frequencies {
+                self.postings.entry(term).or_default().push((ordinal, frequency));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn count(value: usize) -> Result<u32> {
+    u32::try_from(value).map_err(|_| Error::Validation { reason: COUNT_TOO_LARGE.to_owned() })
+}
+
+impl CodeIndexService {
+    pub(crate) fn build(
+        &self,
+        repo_path: &str,
+        common_directory: &Path,
+        checkpoint: &dyn Fn() -> Result<()>,
+        progress: &dyn Fn(u32, Option<u32>) -> Result<()>,
+    ) -> Result<CodeIndexReport> {
+        let store = self.store()?;
+        let namespace = namespace(common_directory);
+        let reader = CodeIndexReader::open(repo_path)?;
+        let files = searchable_files(&reader)?;
+        let view = store.view(namespace)?;
+        let (mut retired, mut covered) = survey(&view, &files)?;
+        let mut room = view.has_room() || !retired.is_empty();
+        drop(view);
+        let pending: Vec<&IndexableFile> =
+            files.iter().filter(|file| !covered.contains(&file.blob_oid)).collect();
+        let total = count(pending.len())?;
+        let deadline = Instant::now() + BUILD_SLICE;
+        let mut visited = 0;
+        let mut report = CodeIndexReport::default();
+        let mut batch = Batch::default();
+        for file in &pending {
+            if !room || Instant::now() >= deadline {
+                break;
+            }
+            checkpoint()?;
+            visited += 1;
+            if reader.is_ignored(&file.path)? || !covered.insert(file.blob_oid.clone()) {
+                continue;
+            }
+            match reader.text(&file.blob_oid) {
+                Ok(source) => {
+                    batch.add(file, &source)?;
+                    report.indexed += 1;
+                }
+                Err(Error::CodeIndexSkipped { reason }) => {
+                    if reason != CodeIndexSkip::Absent {
+                        batch.segment.blobs.push(file.blob_oid.clone());
+                    }
+                    report.skipped += 1;
+                }
+                Err(error) => return Err(error),
+            }
+            progress(visited, Some(total))?;
+            if batch.is_full() {
+                let Batch { segment, postings, .. } = std::mem::take(&mut batch);
+                room = store.append(namespace, &segment, postings, &retired, now_ms()?)?;
+                retired.clear();
+            }
+        }
+        if !batch.segment.blobs.is_empty() || !retired.is_empty() {
+            let Batch { segment, postings, .. } = batch;
+            room = store.append(namespace, &segment, postings, &retired, now_ms()?)?;
+        }
+        report.remaining = total - visited;
+        report.over_budget = !room && report.remaining > 0;
+        Ok(report)
+    }
+}
+
+fn survey(view: &CodeIndexView, files: &[IndexableFile]) -> Result<(Vec<u64>, HashSet<String>)> {
+    let live: HashSet<&str> = files.iter().map(|file| file.blob_oid.as_str()).collect();
+    let small = view.segments().iter().filter(|entry| entry.blobs < SMALL_SEGMENT_BLOBS).count();
+    let merge_small = small > MAX_SMALL_SEGMENTS;
+    let mut retired = Vec::new();
+    let mut covered = HashSet::new();
+    for entry in view.segments() {
+        let blobs = view.segment(entry.id)?.blobs;
+        let live_blobs = blobs.iter().filter(|blob| live.contains(blob.as_str())).count();
+        let mostly_dead = view.is_crowded() && live_blobs * 2 < blobs.len();
+        if mostly_dead || (merge_small && entry.blobs < SMALL_SEGMENT_BLOBS) {
+            retired.push(entry.id);
+        } else {
+            covered.extend(blobs);
+        }
+    }
+    Ok((retired, covered))
+}

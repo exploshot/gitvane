@@ -38,6 +38,7 @@ use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
 };
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
 use workspace_runtime::jobs::GitScheduler;
@@ -355,6 +356,10 @@ async fn serve_claimed(
                     store::open_peer_sql_store(&data_dir).map(Arc::new)
                 }
             })),
+            code_index: Some(Arc::new(CodeIndexService::new(daemon_data_directory(
+                &config.path,
+                owned,
+            )))),
         };
         let leases = Arc::new(
             agents::LeaseService::new(MAX_AGENT_WORKERS, Arc::new(agents::SystemLeaseClock))
@@ -498,6 +503,7 @@ async fn initialize_agent_runs(
         scheduler.clone(),
         Arc::clone(&store),
         Some(bus.clone()),
+        Arc::new(CodeIndexService::new(app_data_dir.clone())),
     ));
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         Arc::clone(&store),

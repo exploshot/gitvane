@@ -12,11 +12,11 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
     'crates/git-engine': ('git-engine', 142),
-    'crates/store': ('store', 106),
+    'crates/store': ('store', 105),
     'crates/providers': ('providers', 60),
     'crates/shared-types': ('shared-types', 58),
-    'crates/workspace-runtime': ('workspace-runtime', 122),
-    'crates/cli': ('cli', 99),
+    'crates/workspace-runtime': ('workspace-runtime', 123),
+    'crates/cli': ('cli', 100),
     'crates/gitvane-gpui': ('gitvane-gpui', 84),
 }
 STANDALONE_TARGETS = {'crates/store': {'owned_remote_data'}}

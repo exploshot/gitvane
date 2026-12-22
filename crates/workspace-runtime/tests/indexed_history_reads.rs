@@ -130,6 +130,7 @@ impl Fixture {
             graph_pages: None,
             history_index: Some(history),
             review_store: None,
+            code_index: None,
         };
         Self { _root: root, path, scope, scheduler, services, events }
     }

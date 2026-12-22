@@ -176,6 +176,9 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
         ToolCallInput::BlobRead(request) => {
             crate::retrieval::blob_read(source, grant, request, checkpoint.clone()).await?
         }
+        ToolCallInput::CodeSearch(request) => {
+            crate::retrieval::code_search(source, grant, request, checkpoint.clone()).await?
+        }
         ToolCallInput::TeamDocumentEdge(request) => {
             // apply: NGG-46
             ToolResult::TeamDocumentEdge {

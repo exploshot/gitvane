@@ -30,6 +30,7 @@ use tokio::net::UnixStream;
 use workspace_runtime::{
     agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
+    code_index::CodeIndexService,
     credential_settlement::settle_credentials_off_runtime,
     daemon_runtime::{
         self, DISCOVERY_TIMEOUT, RUNTIME_INSPECTION_OPERATION, RuntimeBase, RuntimeFault,
@@ -1118,6 +1119,9 @@ impl Local {
             graph_pages: Some(Arc::new(Mutex::new(pages))),
             history_index: Some(Arc::new(history_index)),
             review_store: None,
+            code_index: Some(Arc::new(CodeIndexService::new(
+                workspace_runtime::app_data::app_data_dir(),
+            ))),
         };
         let credential_source = Arc::new(GitConfigCredentialSource::with_interaction(
             canonical.clone(),

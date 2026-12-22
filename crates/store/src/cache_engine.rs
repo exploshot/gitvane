@@ -17,15 +17,22 @@ pub fn cache_engine_path(app_data_dir: &Path) -> PathBuf {
 }
 
 pub fn open_cache_engine(app_data_dir: &Path) -> Result<Engine> {
+    open_rebuildable_engine(&cache_engine_path(&rebuildable_directory(app_data_dir)?))
+}
+
+pub(crate) fn rebuildable_directory(app_data_dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(app_data_dir)
         .map_err(store_err("create_directory", CACHE_ENGINE_SUBJECT))?;
     let directory = app_data_dir
         .canonicalize()
         .map_err(store_err("canonicalize_directory", CACHE_ENGINE_SUBJECT))?;
     open_private_directory(&directory)?;
-    let path = cache_engine_path(&directory);
-    match Engine::open_rebuildable(&path, DEFAULT_COMMIT_LIMITS) {
-        Err(Error::Store { .. } | Error::Migration { .. }) => rebuild(&path),
+    Ok(directory)
+}
+
+pub(crate) fn open_rebuildable_engine(path: &Path) -> Result<Engine> {
+    match Engine::open_rebuildable(path, DEFAULT_COMMIT_LIMITS) {
+        Err(Error::Store { .. } | Error::Migration { .. }) => rebuild(path),
         opened => opened,
     }
 }

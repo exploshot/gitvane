@@ -18,6 +18,7 @@ use store::SqlStore;
 use workspace_runtime::agent_bus::{BusReconcileReport, BusReconciler, BusService};
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 
@@ -467,6 +468,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         scheduler.clone(),
         Arc::clone(&store),
         Some(bus.clone()),
+        Arc::new(CodeIndexService::new(root.clone())),
     ));
     let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory();
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(

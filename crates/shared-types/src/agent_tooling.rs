@@ -12,7 +12,7 @@ pub const MAX_REPOSITORY_IDENTITY_BYTES: usize = 4096;
 pub const MAX_TOOL_PAYLOAD_BYTES: usize = 65_536;
 pub const MAX_TOOL_CALL_ELAPSED_MS: u64 = 86_400_000;
 pub const TOOL_DIGEST_HEX_BYTES: usize = 64;
-pub const MAX_ROLE_TOOLS: usize = 6;
+pub const MAX_ROLE_TOOLS: usize = 7;
 pub const MAX_TOOL_PATH_BYTES: usize = 4096;
 pub const MAX_TOOL_TEXT_BYTES: usize = 4096;
 pub const MAX_TOOL_PATCH_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - MAX_TOOL_TEXT_BYTES;
@@ -245,14 +245,20 @@ fn de_elapsed<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result
 
 fn role_tools(role: AgentRole) -> &'static [GitVaneTool] {
     use GitVaneTool::{
-        BlobRead, CodeGrep, CodeTree, CommitDiff, CommitProposal, ConflictProposal,
+        BlobRead, CodeGrep, CodeSearch, CodeTree, CommitDiff, CommitProposal, ConflictProposal,
         RepositoryStatus, ReviewSuggestionDraft, TeamDocumentEdge,
     };
     match role {
         AgentRole::Author => &[RepositoryStatus, CommitDiff, CommitProposal, TeamDocumentEdge],
-        AgentRole::Reviewer => {
-            &[RepositoryStatus, CommitDiff, ReviewSuggestionDraft, CodeGrep, CodeTree, BlobRead]
-        }
+        AgentRole::Reviewer => &[
+            RepositoryStatus,
+            CommitDiff,
+            ReviewSuggestionDraft,
+            CodeGrep,
+            CodeTree,
+            BlobRead,
+            CodeSearch,
+        ],
         AgentRole::Conflict => &[RepositoryStatus, CommitDiff, ConflictProposal],
     }
 }
@@ -292,7 +298,7 @@ fn de_tools<'de, D: Deserializer<'de>>(
 
 impl GitVaneTool {
     pub const fn is_retrieval(self) -> bool {
-        matches!(self, Self::CodeGrep | Self::CodeTree | Self::BlobRead)
+        matches!(self, Self::CodeGrep | Self::CodeTree | Self::BlobRead | Self::CodeSearch)
     }
 }
 
@@ -790,10 +796,11 @@ pub enum GitVaneTool {
     CodeGrep,
     CodeTree,
     BlobRead,
+    CodeSearch,
 }
 
 impl GitVaneTool {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::RepositoryStatus,
         Self::CommitDiff,
         Self::ReviewSuggestionDraft,
@@ -803,6 +810,7 @@ impl GitVaneTool {
         Self::CodeGrep,
         Self::CodeTree,
         Self::BlobRead,
+        Self::CodeSearch,
     ];
 
     pub const fn wire_name(self) -> &'static str {
@@ -816,6 +824,7 @@ impl GitVaneTool {
             Self::CodeGrep => "code_grep",
             Self::CodeTree => "code_tree",
             Self::BlobRead => "blob_read",
+            Self::CodeSearch => "code_search",
         }
     }
 
@@ -830,6 +839,7 @@ impl GitVaneTool {
             "code_grep" => Some(Self::CodeGrep),
             "code_tree" => Some(Self::CodeTree),
             "blob_read" => Some(Self::BlobRead),
+            "code_search" => Some(Self::CodeSearch),
             _ => None,
         }
     }
@@ -1525,6 +1535,12 @@ pub struct BlobReadRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodeSearchRequest {
+    pub query: ToolText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "name", content = "arguments", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolCallInput {
     RepositoryStatus(RepositoryStatusRequest),
@@ -1536,6 +1552,7 @@ pub enum ToolCallInput {
     CodeGrep(CodeGrepRequest),
     CodeTree(CodeTreeRequest),
     BlobRead(BlobReadRequest),
+    CodeSearch(CodeSearchRequest),
 }
 
 impl ToolCallInput {
@@ -1550,6 +1567,7 @@ impl ToolCallInput {
             Self::CodeGrep(_) => GitVaneTool::CodeGrep,
             Self::CodeTree(_) => GitVaneTool::CodeTree,
             Self::BlobRead(_) => GitVaneTool::BlobRead,
+            Self::CodeSearch(_) => GitVaneTool::CodeSearch,
         }
     }
 }
@@ -1599,6 +1617,11 @@ pub enum ToolResult {
     },
     BlobRead {
         excerpt: RetrievalExcerpt,
+    },
+    CodeSearch {
+        excerpts: Vec<RetrievalExcerpt>,
+        truncated: bool,
+        complete: bool,
     },
     Rejected {
         reason: ToolText,

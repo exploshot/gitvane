@@ -236,6 +236,7 @@ impl DashboardSession {
                 Arc::new(|_| Ok(())),
             ))),
             review_store: Some(crate::reads::ReviewStoreSource::ready(Arc::clone(&store))),
+            code_index: None,
         };
         let watches = RepositoryWatchHub::new(runtime);
         let statuses = Arc::new(StatusCoalescer::default());

@@ -44,6 +44,8 @@ mod cherry_pick;
 mod ci_insights;
 #[path = "../cli.rs"]
 mod cli;
+#[path = "../code.rs"]
+mod code;
 #[path = "../commit.rs"]
 mod commit;
 #[path = "../commit_git_parity.rs"]

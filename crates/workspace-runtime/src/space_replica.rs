@@ -18,7 +18,7 @@ use team_docs::{
 use crate::blocking::run_blocking;
 use crate::local_review_quality::timestamp;
 use crate::team_document_access::require_claimable_document;
-use crate::team_document_generations::is_retired;
+use crate::team_document_generations::Generations;
 use crate::team_document_sync::{NamedReplica, fold_local_store};
 
 const OPERATION: &str = "space_sync";
@@ -197,7 +197,6 @@ pub(crate) struct OpenSpace {
     pub(crate) space: SpaceId,
     pub(crate) keys: SpaceKeys,
     pub(crate) opened_programmes: BTreeSet<String>,
-    pub(crate) checked_reviews: BTreeMap<String, usize>,
     generation: u64,
     relisted: bool,
     list_in_doubt: bool,
@@ -229,7 +228,6 @@ impl OpenSpace {
             space,
             keys,
             opened_programmes: BTreeSet::new(),
-            checked_reviews: BTreeMap::new(),
             generation: stored.generation,
             relisted: false,
             list_in_doubt: true,
@@ -312,7 +310,8 @@ impl OpenSpace {
             .into_iter()
             .find(|document| document.name == name)
             .ok_or_else(|| refuse(RelaySpaceError::NoSpaceVersion))?;
-        if self.owner(&document_identity(&document)?)?.is_none() {
+        let generations = Generations::load(&self.store)?;
+        if self.owner(&generations, &document_identity(&document)?)?.is_none() {
             return Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere });
         }
         let mut waiting = Vec::new();
@@ -450,6 +449,7 @@ impl OpenSpace {
         }
         let rows = self.rows()?;
         let superseded = self.superseded_documents()?;
+        let generations = Generations::load(&self.store)?;
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
             let concerns = |row: &StoredSpaceEntry| {
                 row.state == StoredSpaceEntryState::Merged
@@ -459,7 +459,7 @@ impl OpenSpace {
                 vanished.iter().filter(|row| concerns(row)).collect();
             if lost.is_empty()
                 || superseded.contains(&document.name)
-                || self.owner(&document_identity(&document)?)?.is_none()
+                || self.owner(&generations, &document_identity(&document)?)?.is_none()
             {
                 continue;
             }
@@ -479,12 +479,16 @@ impl OpenSpace {
         self.keys.role_of(self.identity.device_id()).is_some_and(SpaceRole::is_admin)
     }
 
-    pub(crate) fn owner(&self, identity: &DocumentIdentity) -> Result<Option<String>> {
+    pub(crate) fn owner(
+        &self,
+        generations: &Generations,
+        identity: &DocumentIdentity,
+    ) -> Result<Option<String>> {
         if !matches!(
             identity.kind(),
             TeamDocumentKind::Threads | TeamDocumentKind::ReviewState | TeamDocumentKind::Multiplan
         ) || !identity.belongs_to(self.space)
-            || is_retired(&self.store, &identity.name())?
+            || generations.is_closed(identity)
         {
             return Ok(None);
         }
@@ -512,10 +516,13 @@ impl OpenSpace {
             return Err(refuse(RelaySpaceError::UnknownEpoch));
         }
         let superseded = self.superseded_documents()?;
+        let generations = Generations::load(&self.store)?;
         let mut owned = Vec::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
             let identity = document_identity(&document)?;
-            if !superseded.contains(&document.name) && self.owner(&identity)?.is_some() {
+            if !superseded.contains(&document.name)
+                && self.owner(&generations, &identity)?.is_some()
+            {
                 owned.push(identity);
             }
         }
@@ -568,7 +575,7 @@ impl OpenSpace {
             return Ok(nothing);
         }
         let replica = NamedReplica::stored(&self.store, &name)?;
-        if self.owner(document)?.is_none() {
+        if self.owner(&Generations::load(&self.store)?, document)?.is_none() {
             return Ok(nothing);
         }
         let sealed = replica
@@ -587,6 +594,7 @@ impl OpenSpace {
                 .into_iter()
                 .map(|document| (document.name.clone(), document))
                 .collect();
+        let generations = Generations::load(&self.store)?;
         let mut alone = Vec::new();
         let mut together = Vec::new();
         for (seq, row) in self.rows()? {
@@ -613,7 +621,9 @@ impl OpenSpace {
                 }
                 StoredSpaceEntryState::NotLinked => {
                     match row.document.as_ref().and_then(|name| documents.get(name)) {
-                        Some(document) => self.owner(&document_identity(document)?)?.is_some(),
+                        Some(document) => {
+                            self.owner(&generations, &document_identity(document)?)?.is_some()
+                        }
                         None => false,
                     }
                 }
@@ -843,7 +853,9 @@ impl OpenSpace {
         mut waiting: Vec<Candidate>,
     ) -> Result<Vec<(u64, StoredSpaceEntry)>> {
         let owner = match waiting.first().map(|candidate| candidate.update.origin()) {
-            Some(UpdateOrigin::Space { identity, .. }) => self.owner(identity)?,
+            Some(UpdateOrigin::Space { identity, .. }) => {
+                self.owner(&Generations::load(&self.store)?, identity)?
+            }
             Some(UpdateOrigin::Repository(_)) | None => None,
         };
         let claimed = match owner {

@@ -5,9 +5,7 @@ use crate::space_link::register_documents;
 use crate::team_document_access::{
     claim_document, require_claimable_document, require_git_publishing, require_held_document,
 };
-use crate::team_document_generations::{
-    Offered, Settlement, later_generations, live_generations, next_generation,
-};
+use crate::team_document_generations::{Generations, Offered, Settlement, later_generations};
 use crate::transport::LazyPublication;
 use git_engine::Converged;
 use serde::{Deserialize, Serialize};
@@ -97,20 +95,21 @@ impl TeamDocumentReplica {
                         reason: shared_errors::TeamDocumentRejection::UntrustedPeer,
                     });
                 }
-                let settlement = Settlement {
+                let mut settlement = Settlement {
                     store: &store,
                     path,
                     trust_scope: &trust_scope,
                     own: key.device_id(),
                     trusted: &trusted,
+                    generations: Generations::load(&store)?,
                 };
                 let open_remote =
                     |bytes: &Vec<u8>| SignedUpdate::open(bytes, &name, &trust_scope, &trusted);
                 let arrived = remote.as_ref().map(open_remote).transpose()?;
                 match (settlement.offered(&name, arrived.is_some())?, &arrived) {
                     (Offered::Known, _) => {}
-                    (Offered::Unseen, Some(update)) => settlement.adopt(update)?,
-                    (Offered::Unseen, None) => {
+                    (Offered::Unseen(unseen), Some(update)) => settlement.adopt(update, unseen)?,
+                    (Offered::Unseen(_), None) => {
                         let peer = store::repository_document_peer(&store, &common, &name)?;
                         let empty = NamedReplica::open(&name, peer)?.document.snapshot()?;
                         let snapshot = SignedUpdate::seal(&key, &name, &empty)?;
@@ -165,7 +164,7 @@ impl TeamDocumentReplica {
                     )?;
                 }
                 if remote.is_some() {
-                    settlement.settle(&name, merged.document(), &merged_updates, &mut skipped)?;
+                    settlement.settle(&name, &merged_updates, &mut skipped)?;
                 }
                 Ok(Converged { snapshot, skipped })
             },
@@ -369,7 +368,10 @@ pub(crate) fn synchronise(
     require_claimable_document(&store, &request.document, trust_scope, request.take_ownership)?;
     git_engine::fetch_team_documents(path, &request.remote_name, credentials, environment)?;
     let own = key.device_id();
-    let settlement = Settlement { store: &store, path, trust_scope, own, trusted: &trusted };
+    let generations = Generations::load(&store)?;
+    let mut upcoming = generations.live(&store, &request.document)?.into_iter().next();
+    let mut settlement =
+        Settlement { store: &store, path, trust_scope, own, trusted: &trusted, generations };
     let mut outcome = TeamDocumentSyncOutcome {
         document: request.document.clone(),
         peer: peer_id,
@@ -377,7 +379,6 @@ pub(crate) fn synchronise(
         records: 0,
         skipped: Vec::new(),
     };
-    let mut upcoming = live_generations(&store, &request.document)?.into_iter().next();
     while let Some(document) = upcoming {
         let peer_id = store::repository_document_peer(&store, common, &document)?;
         let peer = peer_ref_name(peer_id);
@@ -403,8 +404,8 @@ pub(crate) fn synchronise(
         )?;
         outcome.merged_updates += merged.len();
         outcome.records = replica.document.record_count();
-        settlement.settle(&document, replica.document(), &merged, skipped)?;
-        upcoming = next_generation(&store, &document)?;
+        settlement.settle(&document, &merged, skipped)?;
+        upcoming = settlement.generations.next(&document).map(str::to_owned);
     }
     Ok(outcome)
 }
@@ -507,7 +508,7 @@ impl PeerDocumentReplica {
     }
 
     pub fn live_generations(&self, document: &str) -> Result<Vec<String>, Error> {
-        live_generations(&self.store, document)
+        Generations::load(&self.store)?.live(&self.store, document)
     }
 
     pub fn later_generations(&self, document: &str) -> Result<Vec<String>, Error> {

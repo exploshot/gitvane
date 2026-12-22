@@ -29,6 +29,7 @@ use crate::multiplan::analyse_multiplan;
 use crate::multiplan_imports::refresh_provider_facts;
 use crate::repository_scope::repository_identity_from_directory;
 use crate::space_replica::{OpenSpace, document_identity};
+use crate::team_document_generations::Generations;
 use crate::team_identity::local_device;
 
 const OPERATION: &str = "space_programmes";
@@ -517,16 +518,16 @@ impl OpenSpace {
             let unsettled = held.filter(|document| !settled.contains(document));
             live.extend(unsettled.map(DocumentIdentity::name));
         }
-        let mut superseded = self.superseded_reviews()?;
-        superseded.extend(
-            store::list_space_documents(&self.store, self.space.as_bytes())?
-                .into_iter()
-                .map(|document| document.name)
-                .filter(|name| {
-                    TeamDocumentKind::for_document(name) == Some(TeamDocumentKind::Multiplan)
-                        && !live.contains(name)
-                }),
-        );
+        let generations = Generations::load(&self.store)?;
+        let mut superseded = BTreeSet::new();
+        for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
+            let identity = document_identity(&document)?;
+            let is_programme = identity.kind() == TeamDocumentKind::Multiplan;
+            if generations.is_closed(&identity) || (is_programme && !live.contains(&document.name))
+            {
+                superseded.insert(document.name);
+            }
+        }
         Ok(superseded)
     }
 
@@ -534,7 +535,10 @@ impl OpenSpace {
         let name = lineage.current.name();
         let stored: usize =
             store::list_team_changes(&self.store, &name)?.iter().map(Vec::len).sum();
-        if stored <= PROGRAMME_ROTATION_BYTES || self.owner(&lineage.current)?.is_none() {
+        let generations = Generations::load(&self.store)?;
+        if stored <= PROGRAMME_ROTATION_BYTES
+            || self.owner(&generations, &lineage.current)?.is_none()
+        {
             return Ok(None);
         }
         let members = self.members().into_keys().collect();
@@ -607,7 +611,7 @@ fn state(
     arrives: bool,
     restate: impl FnOnce(&MultiplanDocument, &DeviceKey) -> Result<Option<StateOutcome>>,
 ) -> Result<StateOutcome> {
-    let Some(owner) = open.owner(identity)? else {
+    let Some(owner) = open.owner(&Generations::load(&open.store)?, identity)? else {
         return Ok(StateOutcome::Unchanged);
     };
     let name = identity.name();

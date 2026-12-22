@@ -8,8 +8,8 @@ use store::{
     StoredSpaceEntryKind, StoredSpaceEntryState,
 };
 use team_docs::{
-    DeviceId, DocumentIdentity, REVIEW_ROTATION_BYTES, ReplicaDocument, ReviewCarry, SignedUpdate,
-    SpaceId, TeamDocumentKind, VerifiedUpdate, carry_review, give_back_review, has_outgrown_review,
+    DeviceId, DocumentIdentity, REVIEW_ROTATION_BYTES, ReviewCarry, SignedUpdate, SpaceId,
+    TeamDocumentKind, VerifiedUpdate, carry_review, give_back_review, has_outgrown_review,
     rejected,
 };
 
@@ -19,8 +19,113 @@ use crate::space_replica::{OpenSpace, document_identity};
 use crate::team_document_sync::NamedReplica;
 
 const GENERATION_LOOKAHEAD: u32 = 8;
+const NEAR_ROTATION_BYTES: usize = REVIEW_ROTATION_BYTES / 2;
 
-type Generations = BTreeMap<String, StoredGeneration>;
+pub(crate) struct Generations(BTreeMap<String, StoredGeneration>);
+
+impl Generations {
+    pub(crate) fn load(store: &SqlStore) -> Result<Self> {
+        store::team_document_generations(store).map(Self)
+    }
+
+    fn chain(&self, name: &str) -> Vec<String> {
+        let next = |name: &String| self.0.get(name).map(|held| held.next.clone());
+        std::iter::successors(Some(name.to_owned()), next).take(self.0.len() + 1).collect()
+    }
+
+    fn predecessor(&self, name: &str) -> Option<(&String, &StoredGeneration)> {
+        self.0.iter().find(|(_, held)| held.next == name)
+    }
+
+    pub(crate) fn next(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(|held| held.next.as_str())
+    }
+
+    pub(crate) fn current<'a>(&'a self, name: &'a str) -> &'a str {
+        let chain = std::iter::successors(Some(name), |name| self.next(name));
+        chain.take(self.0.len() + 1).fold(name, |_, last| last)
+    }
+
+    pub(crate) fn is_retired(&self, name: &str) -> bool {
+        self.0.get(name).is_some_and(|held| held.retired)
+    }
+
+    pub(crate) fn is_closed(&self, identity: &DocumentIdentity) -> bool {
+        let name = identity.name();
+        self.is_retired(&name)
+            || (identity.review_generation_of().is_some() && self.predecessor(&name).is_none())
+    }
+
+    pub(crate) fn accepts_edits(&self, base: &str, name: &str) -> bool {
+        !self.is_retired(name) && self.chain(base).iter().any(|held| held == name)
+    }
+
+    pub(crate) fn live(&self, store: &SqlStore, name: &str) -> Result<Vec<String>> {
+        let mut live = Vec::new();
+        for name in self.chain(name) {
+            if !self.is_retired(&name) || store::has_team_changes(store, &name)? {
+                live.push(name);
+            }
+        }
+        Ok(live)
+    }
+
+    pub(crate) fn linked_document(
+        &self,
+        store: &SqlStore,
+        repository: &str,
+        name: &str,
+        (root, scope): (&str, &str),
+    ) -> Result<Option<StoredSpaceDocument>> {
+        let Some(link) = store::get_space_link(store, repository)? else {
+            return Ok(None);
+        };
+        let (root, scope) = match self.predecessor(name) {
+            Some((_, held)) => {
+                if !generation_identity(held)?.belongs_to(SpaceId::from_bytes(link.space)) {
+                    return Ok(None);
+                }
+                (held.root.as_str(), held.scope.as_str())
+            }
+            None => (root, scope),
+        };
+        let (name, root, scope) = (name.to_owned(), root.to_owned(), scope.to_owned());
+        Ok(Some(StoredSpaceDocument { name, root, scope }))
+    }
+
+    fn advance(
+        &mut self,
+        store: &SqlStore,
+        earlier: &str,
+        step: &GenerationStep<'_>,
+        mover: Option<DeviceId>,
+        arrived: &[Vec<u8>],
+    ) -> Result<()> {
+        let kind = review_kind(earlier)?;
+        let held =
+            store::advance_generation(store, earlier, step, |generation, earlier, later| {
+                carry_review(kind, &ReviewCarry { generation, mover, earlier, later, arrived })
+            })?;
+        self.0.extend(held.map(|held| (earlier.to_owned(), held)));
+        Ok(())
+    }
+
+    pub(crate) fn carry_late_edit(
+        &mut self,
+        store: &SqlStore,
+        repository: &str,
+        name: &str,
+    ) -> Result<()> {
+        let step = GenerationStep {
+            repository,
+            opened: None,
+            moved: BTreeSet::new(),
+            expected: None,
+            now_ms: now_ms()?,
+        };
+        self.advance(store, name, &step, None, &[])
+    }
+}
 
 struct ReviewDocument {
     name: String,
@@ -32,12 +137,12 @@ struct ReviewDocument {
 
 impl ReviewDocument {
     fn current(generations: &Generations, base: &str, root: &str, space: Option<SpaceId>) -> Self {
-        let last = chain(generations, base).pop().and_then(|name| predecessor(generations, &name));
+        let name = generations.current(base);
         Self {
-            name: last.map_or(base, |(_, held)| held.next.as_str()).to_owned(),
+            name: name.to_owned(),
             base: base.to_owned(),
             root: root.to_owned(),
-            number: last.map_or(0, |(_, held)| held.number),
+            number: generations.predecessor(name).map_or(0, |(_, held)| held.number),
             space,
         }
     }
@@ -70,6 +175,7 @@ impl ReviewDocument {
                     rotated_at_ms: now_ms,
                     moved: BTreeSet::new(),
                     retired: false,
+                    copied: None,
                 }));
             }
         }
@@ -77,22 +183,14 @@ impl ReviewDocument {
     }
 }
 
-struct ReviewDocuments {
-    documents: Vec<ReviewDocument>,
-    hidden: Option<Error>,
-}
-
-impl ReviewDocuments {
-    fn named(self, name: &str) -> Result<Option<ReviewDocument>> {
-        match (self.documents.into_iter().find(|document| document.name == name), self.hidden) {
-            (None, Some(hidden)) => Err(hidden),
-            (found, _) => Ok(found),
-        }
-    }
-}
-
 fn stored_bytes(store: &SqlStore, name: &str) -> Result<usize> {
     Ok(store::list_team_changes(store, name)?.iter().map(Vec::len).sum())
+}
+
+fn has_outgrown(store: &SqlStore, name: &str) -> Result<bool> {
+    let size = stored_bytes(store, name)?;
+    Ok(size >= REVIEW_ROTATION_BYTES
+        && has_outgrown_review(size, NamedReplica::stored(store, name)?.document()))
 }
 
 fn generation_identity(held: &StoredGeneration) -> Result<DocumentIdentity> {
@@ -109,100 +207,9 @@ fn rotates(name: &str) -> bool {
     TeamDocumentKind::for_document(name).is_some_and(TeamDocumentKind::rotates_as_review)
 }
 
-fn chain(generations: &Generations, name: &str) -> Vec<String> {
-    let next = |name: &String| generations.get(name).map(|held| held.next.clone());
-    std::iter::successors(Some(name.to_owned()), next).take(generations.len() + 1).collect()
-}
-
-fn predecessor<'a>(
-    generations: &'a Generations,
-    name: &str,
-) -> Option<(&'a String, &'a StoredGeneration)> {
-    generations.iter().find(|(_, held)| held.next == name)
-}
-
-pub(crate) fn current_generation(store: &SqlStore, name: &str) -> Result<String> {
-    let mut names = chain(&store::team_document_generations(store)?, name);
-    names.pop().ok_or_else(|| rejected(TeamDocumentRejection::UnknownDocument))
-}
-
-pub(crate) fn next_generation(store: &SqlStore, name: &str) -> Result<Option<String>> {
-    Ok(store::team_document_generations(store)?.remove(name).map(|held| held.next))
-}
-
-fn is_deleted(store: &SqlStore, generations: &Generations, name: &str) -> Result<bool> {
-    Ok(generations.get(name).is_some_and(|held| held.retired)
-        && !store::has_team_changes(store, name)?)
-}
-
-pub(crate) fn is_retired(store: &SqlStore, name: &str) -> Result<bool> {
-    Ok(store::team_document_generations(store)?.get(name).is_some_and(|held| held.retired))
-}
-
-pub(crate) fn accepts_edits(store: &SqlStore, base: &str, name: &str) -> Result<bool> {
-    let generations = store::team_document_generations(store)?;
-    let retired = generations.get(name).is_some_and(|held| held.retired);
-    Ok(!retired && chain(&generations, base).iter().any(|held| held == name))
-}
-
-pub(crate) fn live_generations(store: &SqlStore, name: &str) -> Result<Vec<String>> {
-    let generations = store::team_document_generations(store)?;
-    let mut live = Vec::new();
-    for name in chain(&generations, name) {
-        if !is_deleted(store, &generations, &name)? {
-            live.push(name);
-        }
-    }
-    Ok(live)
-}
-
-pub(crate) fn linked_document(
-    store: &SqlStore,
-    repository: &str,
-    name: &str,
-    root: &str,
-    scope: &str,
-) -> Result<Option<StoredSpaceDocument>> {
-    let Some(link) = store::get_space_link(store, repository)? else {
-        return Ok(None);
-    };
-    let generations = store::team_document_generations(store)?;
-    let (root, scope) = match predecessor(&generations, name) {
-        Some((_, held)) => {
-            if !generation_identity(held)?.belongs_to(SpaceId::from_bytes(link.space)) {
-                return Ok(None);
-            }
-            (held.root.as_str(), held.scope.as_str())
-        }
-        None => (root, scope),
-    };
-    let (name, root, scope) = (name.to_owned(), root.to_owned(), scope.to_owned());
-    Ok(Some(StoredSpaceDocument { name, root, scope }))
-}
-
-fn advance(
-    store: &SqlStore,
-    earlier: &str,
-    step: &GenerationStep<'_>,
-    mover: Option<DeviceId>,
-    arrived: &[Vec<u8>],
-) -> Result<()> {
-    let kind = review_kind(earlier)?;
-    store::advance_generation(store, earlier, step, |generation, earlier, later| {
-        carry_review(kind, &ReviewCarry { generation, mover, earlier, later, arrived })
-    })?;
-    Ok(())
-}
-
-pub(crate) fn carry_late_edit(store: &SqlStore, repository: &str, name: &str) -> Result<()> {
-    let step = GenerationStep {
-        repository,
-        opened: None,
-        moved: BTreeSet::new(),
-        expected: None,
-        now_ms: now_ms()?,
-    };
-    advance(store, name, &step, None, &[])
+struct ReviewDocuments {
+    documents: Vec<ReviewDocument>,
+    hidden: Option<Error>,
 }
 
 fn review_documents(
@@ -239,13 +246,28 @@ fn review_documents(
     Ok(ReviewDocuments { documents, hidden })
 }
 
+fn review_document(
+    store: &SqlStore,
+    path: &str,
+    generations: &Generations,
+    name: &str,
+) -> Result<Option<ReviewDocument>> {
+    if let Some((_, held)) = generations.predecessor(name) {
+        return Ok(Some(ReviewDocument::current(generations, &held.base, &held.root, None)));
+    }
+    let ReviewDocuments { documents, hidden } = review_documents(store, path, generations)?;
+    match (documents.into_iter().find(|document| document.name == name), hidden) {
+        (None, Some(hidden)) => Err(hidden),
+        (found, _) => Ok(found),
+    }
+}
+
 pub(crate) fn later_generations(store: &SqlStore, path: &str, name: &str) -> Result<Vec<String>> {
     if !rotates(name) {
         return Ok(Vec::new());
     }
-    let generations = store::team_document_generations(store)?;
-    let current = current_generation(store, name)?;
-    match review_documents(store, path, &generations)?.named(&current)? {
+    let generations = Generations::load(store)?;
+    match review_document(store, path, &generations, generations.current(name))? {
         Some(document) => {
             Ok(document.upcoming()?.into_iter().map(|(_, next)| next.name()).collect())
         }
@@ -259,38 +281,24 @@ pub(crate) struct Settlement<'a> {
     pub(crate) trust_scope: &'a str,
     pub(crate) own: DeviceId,
     pub(crate) trusted: &'a HashSet<DeviceId>,
+    pub(crate) generations: Generations,
 }
 
-struct Unseen {
-    follower: Option<(String, StoredGeneration)>,
-    hidden: Option<Error>,
+pub(crate) struct Unseen {
+    earlier: String,
+    opened: StoredGeneration,
 }
 
 pub(crate) enum Offered {
     Known,
-    Unseen,
+    Unseen(Unseen),
     Refused,
     Retired,
 }
 
-impl Settlement<'_> {
+impl<'a> Settlement<'a> {
     fn is_linked(&self) -> Result<bool> {
         Ok(store::get_space_link(self.store, self.trust_scope)?.is_some())
-    }
-
-    fn unseen_follower(&self, name: &str) -> Result<Unseen> {
-        let generations = store::team_document_generations(self.store)?;
-        if !rotates(name) || predecessor(&generations, name).is_some() {
-            return Ok(Unseen { follower: None, hidden: None });
-        }
-        let ReviewDocuments { documents, hidden } =
-            review_documents(self.store, self.path, &generations)?;
-        for document in documents {
-            if let Some(opened) = document.follower(now_ms()?, |next| Ok(next == name))? {
-                return Ok(Unseen { follower: Some((document.name, opened)), hidden: None });
-            }
-        }
-        Ok(Unseen { follower: None, hidden })
     }
 
     fn holds(&self, name: &str) -> Result<bool> {
@@ -298,31 +306,38 @@ impl Settlement<'_> {
         Ok(holding == DocumentHolding::Held)
     }
 
-    pub(crate) fn offered(&self, name: &str, arrived: bool) -> Result<Offered> {
-        let generations = store::team_document_generations(self.store)?;
-        if generations.get(name).is_some_and(|held| held.retired) {
-            if !is_deleted(self.store, &generations, name)? {
-                carry_late_edit(self.store, self.trust_scope, name)?;
-            }
+    pub(crate) fn offered(&mut self, name: &str, arrived: bool) -> Result<Offered> {
+        if self.generations.is_retired(name) {
+            self.generations.carry_late_edit(self.store, self.trust_scope, name)?;
             return Ok(Offered::Retired);
         }
-        match self.unseen_follower(name)? {
-            Unseen { follower: Some(_), .. } if self.is_linked()? => Ok(Offered::Refused),
-            Unseen { follower: Some(_), .. } => Ok(Offered::Unseen),
-            Unseen { hidden: Some(hidden), .. } if arrived && !self.holds(name)? => Err(hidden),
-            Unseen { .. } => Ok(Offered::Known),
+        if !rotates(name) || self.generations.predecessor(name).is_some() || self.holds(name)? {
+            return Ok(Offered::Known);
+        }
+        let ReviewDocuments { documents, hidden } =
+            review_documents(self.store, self.path, &self.generations)?;
+        for document in documents {
+            if let Some(opened) = document.follower(now_ms()?, |next| Ok(next == name))? {
+                return Ok(if self.is_linked()? {
+                    Offered::Refused
+                } else {
+                    Offered::Unseen(Unseen { earlier: document.name, opened })
+                });
+            }
+        }
+        match hidden {
+            Some(hidden) if arrived => Err(hidden),
+            _ => Ok(Offered::Known),
         }
     }
 
-    pub(crate) fn adopt(&self, update: &VerifiedUpdate) -> Result<()> {
-        let refused = || rejected(TeamDocumentRejection::DocumentMismatch);
-        let (earlier, opened) =
-            self.unseen_follower(update.document())?.follower.ok_or_else(refused)?;
-        if !self.holds(&earlier)? || !self.has_records(update)? {
-            return Err(refused());
+    pub(crate) fn adopt(&mut self, update: &VerifiedUpdate, unseen: Unseen) -> Result<()> {
+        if !self.holds(&unseen.earlier)? || !self.has_records(update)? {
+            return Err(rejected(TeamDocumentRejection::DocumentMismatch));
         }
-        let step = self.step(Some(opened), BTreeSet::new(), None)?;
-        advance(self.store, &earlier, &step, Some(self.own), &[update.payload().to_vec()])
+        let step = self.step(Some(unseen.opened), BTreeSet::new(), None)?;
+        let arrived = [update.payload().to_vec()];
+        self.generations.advance(self.store, &unseen.earlier, &step, None, &arrived)
     }
 
     fn has_records(&self, update: &VerifiedUpdate) -> Result<bool> {
@@ -332,26 +347,28 @@ impl Settlement<'_> {
     }
 
     fn step<'b>(
-        &'b self,
+        &self,
         opened: Option<StoredGeneration>,
         moved: BTreeSet<String>,
         expected: Option<&'b BTreeSet<String>>,
-    ) -> Result<GenerationStep<'b>> {
+    ) -> Result<GenerationStep<'b>>
+    where
+        'a: 'b,
+    {
         let repository = self.trust_scope;
         Ok(GenerationStep { repository, opened, moved, expected, now_ms: now_ms()? })
     }
 
     pub(crate) fn settle(
-        &self,
+        &mut self,
         name: &str,
-        document: &dyn ReplicaDocument,
         merged: &[VerifiedUpdate],
         skipped: &mut Vec<SkippedTeamDocumentRef>,
     ) -> Result<()> {
         if !rotates(name) || self.is_linked()? {
             return Ok(());
         }
-        let (reason, cause) = match self.settle_review(name, document, merged, skipped) {
+        let (reason, cause) = match self.settle_review(name, merged, skipped) {
             Err(Error::TeamDocument { reason }) => (reason, None),
             Err(hidden @ (Error::Validation { .. } | Error::LocalReviewRefused { .. })) => {
                 (TeamDocumentRejection::UnknownDocument, Some(hidden.to_string()))
@@ -364,51 +381,50 @@ impl Settlement<'_> {
     }
 
     fn settle_review(
-        &self,
+        &mut self,
         name: &str,
-        document: &dyn ReplicaDocument,
         merged: &[VerifiedUpdate],
         skipped: &mut Vec<SkippedTeamDocumentRef>,
     ) -> Result<()> {
-        let mover = Some(self.own);
         let others = self.trusted.iter().filter(|device| **device != self.own);
         let expected: BTreeSet<String> = others.map(DeviceId::to_hex).collect();
-        let generations = store::team_document_generations(self.store)?;
-        if let Some((earlier, _)) = predecessor(&generations, name) {
+        if let Some((earlier, held)) = self.generations.predecessor(name) {
+            let earlier = earlier.clone();
             let mut moved = BTreeSet::new();
             for update in merged {
-                if self.has_records(update)? {
-                    moved.insert(update.signer().to_hex());
+                let signer = update.signer().to_hex();
+                if !held.moved.contains(&signer) && self.has_records(update)? {
+                    moved.insert(signer);
                 }
             }
             let step = self.step(None, moved, Some(&expected))?;
-            advance(self.store, earlier, &step, mover, &[])?;
+            self.generations.advance(self.store, &earlier, &step, None, &[])?;
         }
-        if generations.contains_key(name) {
+        if self.generations.next(name).is_some() {
             let step = self.step(None, BTreeSet::new(), Some(&expected))?;
-            return advance(self.store, name, &step, mover, &[]);
+            return self.generations.advance(self.store, name, &step, None, &[]);
         }
-        let documents = review_documents(self.store, self.path, &generations)?;
-        let Some(review) = documents.named(name)? else {
+        if stored_bytes(self.store, name)? < NEAR_ROTATION_BYTES {
+            return Ok(());
+        }
+        let Some(review) = review_document(self.store, self.path, &self.generations, name)? else {
             return Ok(());
         };
         let mut arrived = Vec::new();
-        let follower = review.follower(now_ms()?, |next| {
+        let mut opened = review.follower(now_ms()?, |next| {
             arrived = self.published(next, skipped)?;
             Ok(!arrived.is_empty())
         })?;
-        if follower.is_some() {
-            let step = self.step(follower, BTreeSet::new(), None)?;
-            return advance(self.store, name, &step, mover, &arrived);
+        let mut counted = None;
+        if opened.is_none() && self.trusted.contains(&self.own) && has_outgrown(self.store, name)? {
+            opened = review.follower(now_ms()?, |_| Ok(true))?;
+            counted = Some(&expected);
         }
-        if !self.trusted.contains(&self.own)
-            || !has_outgrown_review(stored_bytes(self.store, name)?, document)
-        {
+        if opened.is_none() {
             return Ok(());
         }
-        let opened = review.follower(now_ms()?, |_| Ok(true))?;
-        let step = self.step(opened, BTreeSet::new(), Some(&expected))?;
-        advance(self.store, name, &step, mover, &[])
+        let step = self.step(opened, BTreeSet::new(), counted)?;
+        self.generations.advance(self.store, name, &step, None, &arrived)
     }
 
     fn published(
@@ -438,6 +454,12 @@ impl Settlement<'_> {
 }
 
 #[derive(Default)]
+pub(crate) struct HandedOver {
+    pub(crate) held: Vec<String>,
+    pub(crate) opened: bool,
+}
+
+#[derive(Default)]
 struct SpaceEvidence {
     opened_by_admins: BTreeSet<String>,
     ever_by_admins: BTreeSet<String>,
@@ -448,7 +470,9 @@ impl OpenSpace {
     fn review_evidence(&self) -> Result<SpaceEvidence> {
         let mut evidence = SpaceEvidence::default();
         for (_, row) in self.rows()? {
-            let (StoredSpaceEntryState::Merged, Some(name)) = (&row.state, row.document) else {
+            let (StoredSpaceEntryState::Merged | StoredSpaceEntryState::NotLinked, Some(name)) =
+                (&row.state, row.document)
+            else {
                 continue;
             };
             let author = DeviceId::from_bytes(row.author);
@@ -458,14 +482,16 @@ impl OpenSpace {
             if self.keys.role_of(author).is_some_and(SpaceRole::is_admin) {
                 evidence.opened_by_admins.insert(name.clone());
             }
-            if row.kind == StoredSpaceEntryKind::Difference {
+            if row.kind == StoredSpaceEntryKind::Difference
+                && row.state == StoredSpaceEntryState::Merged
+            {
                 evidence.movers.entry(name).or_default().insert(author.to_hex());
             }
         }
         Ok(evidence)
     }
 
-    pub(crate) fn hand_over_reviews(&mut self, now_ms: i64) -> Result<Vec<String>> {
+    pub(crate) fn hand_over_reviews(&self, now_ms: i64) -> Result<HandedOver> {
         let mut bases = BTreeSet::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
             let identity = document_identity(&document)?;
@@ -478,28 +504,27 @@ impl OpenSpace {
             }
         }
         let evidence = self.review_evidence()?;
-        let mut checked = std::mem::take(&mut self.checked_reviews);
-        let mut held = Vec::new();
+        let mut generations = Generations::load(&self.store)?;
+        let mut outcome = HandedOver::default();
         for (repository, link) in store::list_space_links(&self.store)? {
             if link.space != *self.space.as_bytes() {
                 continue;
             }
             for (root, base) in bases.iter().filter(|(root, _)| *root == link.root) {
-                let handed_over = self.hand_over_review(
+                let review = (root.as_str(), base.as_str());
+                match self.hand_over_review(
                     &repository,
-                    (root, base),
+                    review,
                     &evidence,
-                    &mut checked,
+                    &mut generations,
                     now_ms,
-                );
-                match handed_over {
-                    Err(Error::TeamDocument { .. }) => held.push(base.clone()),
-                    handed_over => handed_over?,
+                ) {
+                    Err(Error::TeamDocument { .. }) => outcome.held.push(base.clone()),
+                    opened => outcome.opened |= opened?,
                 }
             }
         }
-        self.checked_reviews = checked;
-        Ok(held)
+        Ok(outcome)
     }
 
     fn hand_over_review(
@@ -507,13 +532,13 @@ impl OpenSpace {
         repository: &str,
         (root, base): (&str, &str),
         evidence: &SpaceEvidence,
-        checked: &mut BTreeMap<String, usize>,
+        generations: &mut Generations,
         now_ms: i64,
-    ) -> Result<()> {
-        let holds = |name: &str| -> Result<bool> {
-            let holding = store::team_document_holding(&self.store, name, repository)?;
-            Ok(holding == DocumentHolding::Held)
-        };
+    ) -> Result<bool> {
+        let store: &SqlStore = &self.store;
+        let holding = |name: &str| store::team_document_holding(store, name, repository);
+        let holds = |name: &str| Ok::<_, Error>(holding(name)? == DocumentHolding::Held);
+        let is_free = |name: &str| Ok::<_, Error>(holding(name)? != DocumentHolding::Elsewhere);
         let step = |opened, moved, expected| GenerationStep {
             repository,
             opened,
@@ -528,107 +553,67 @@ impl OpenSpace {
         let own = self.identity.device_id();
         let mut expected: BTreeSet<String> = self.members().into_keys().collect();
         expected.remove(&own.to_hex());
-        let mut generations = store::team_document_generations(&self.store)?;
-        for name in chain(&generations, base) {
-            let Some(held) = generations.get(&name) else {
+        for name in generations.chain(base) {
+            let Some(held) = generations.0.get(&name) else {
                 continue;
             };
             if holds(&held.next)? {
                 let moved = evidence.movers.get(&held.next).into_iter().flatten().cloned();
                 let step = step(None, moved.collect(), kept(held)?.then_some(&expected));
-                advance(&self.store, &name, &step, Some(own), &[])?;
+                generations.advance(store, &name, &step, Some(own), &[])?;
             }
         }
-        loop {
-            let current = ReviewDocument::current(&generations, base, root, Some(self.space));
-            let Some((earlier, held)) = predecessor(&generations, &current.name) else {
-                break;
-            };
+        while let Some((earlier, held)) = generations.predecessor(generations.current(base)) {
             if kept(held)? || !holds(&held.next)? {
                 break;
             }
-            let kind = review_kind(earlier)?;
-            store::withdraw_generation(&self.store, earlier, |earlier, withdrawn| {
+            let earlier = earlier.clone();
+            let kind = review_kind(&earlier)?;
+            store::withdraw_generation(store, &earlier, |earlier, withdrawn| {
                 give_back_review(kind, earlier, withdrawn, store::fresh_team_document_peer()?)
             })?;
-            generations = store::team_document_generations(&self.store)?;
+            generations.0.remove(&earlier);
         }
-        while let Some((name, opened)) =
-            self.follower_in_space(root, base, evidence, checked, now_ms, &holds)?
-        {
-            let step = step(Some(opened), BTreeSet::new(), None);
-            advance(&self.store, &name, &step, Some(own), &[])?;
+        let mut handed_over = false;
+        loop {
+            let current = ReviewDocument::current(generations, base, root, Some(self.space));
+            let mut opened = current.follower(now_ms, |next| {
+                let admitted = evidence.opened_by_admins.contains(next)
+                    || (self.is_admin() && evidence.ever_by_admins.contains(next));
+                Ok(admitted && is_free(&current.name)? && is_free(next)?)
+            })?;
+            if opened.is_none()
+                && self.is_admin()
+                && holds(&current.name)?
+                && has_outgrown(store, &current.name)?
+            {
+                opened = current.follower(now_ms, |_| Ok(true))?;
+            }
+            if opened.is_none() {
+                break;
+            }
+            let step = step(opened, BTreeSet::new(), None);
+            generations.advance(store, &current.name, &step, Some(own), &[])?;
+            handed_over = true;
         }
-        for name in live_generations(&self.store, base)?.iter().filter(|name| *name != base) {
+        for name in generations.live(store, base)?.iter().filter(|name| *name != base) {
             if !holds(name)? {
                 continue;
             }
-            if let Some(document) = linked_document(&self.store, repository, name, root, base)? {
-                store::register_linked_document(&self.store, repository, &document)?;
+            let linked = generations.linked_document(store, repository, name, (root, base))?;
+            if let Some(document) = linked {
+                store::register_linked_document(store, repository, &document)?;
             }
         }
-        Ok(())
-    }
-
-    fn follower_in_space(
-        &self,
-        root: &str,
-        base: &str,
-        evidence: &SpaceEvidence,
-        checked: &mut BTreeMap<String, usize>,
-        now_ms: i64,
-        holds: &dyn Fn(&str) -> Result<bool>,
-    ) -> Result<Option<(String, StoredGeneration)>> {
-        let generations = store::team_document_generations(&self.store)?;
-        let current = ReviewDocument::current(&generations, base, root, Some(self.space));
-        let mut opened = current.follower(now_ms, |next| {
-            Ok(evidence.opened_by_admins.contains(next) && holds(next)?)
-        })?;
-        if opened.is_none()
-            && self.is_admin()
-            && holds(&current.name)?
-            && self.has_outgrown(&current.name, checked)?
-        {
-            opened = current.follower(now_ms, |_| Ok(true))?;
-        }
-        Ok(opened.map(|opened| (current.name, opened)))
-    }
-
-    fn has_outgrown(&self, name: &str, checked: &mut BTreeMap<String, usize>) -> Result<bool> {
-        let size = stored_bytes(&self.store, name)?;
-        if size < REVIEW_ROTATION_BYTES || checked.get(name) == Some(&size) {
-            return Ok(false);
-        }
-        let outgrown =
-            has_outgrown_review(size, NamedReplica::stored(&self.store, name)?.document());
-        if !outgrown {
-            checked.insert(name.to_owned(), size);
-        }
-        Ok(outgrown)
-    }
-
-    pub(crate) fn superseded_reviews(&self) -> Result<BTreeSet<String>> {
-        let generations = store::team_document_generations(&self.store)?;
-        let mut superseded = BTreeSet::new();
-        for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
-            let retired = generations.get(&document.name).is_some_and(|held| held.retired);
-            let unseen = document_identity(&document)?.review_generation_of().is_some()
-                && predecessor(&generations, &document.name).is_none();
-            if retired || unseen {
-                superseded.insert(document.name);
-            }
-        }
-        Ok(superseded)
+        Ok(handed_over)
     }
 
     pub(crate) fn retired_reviews(&self) -> Result<Vec<(String, Vec<DocumentIdentity>)>> {
-        let generations = store::team_document_generations(&self.store)?;
+        let generations = Generations::load(&self.store)?;
         let mut retired: BTreeMap<String, Vec<DocumentIdentity>> = BTreeMap::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
-            if !generations.get(&document.name).is_some_and(|held| held.retired) {
-                continue;
-            }
-            if let Some(current) = chain(&generations, &document.name).pop() {
+            if generations.is_retired(&document.name) {
+                let current = generations.current(&document.name).to_owned();
                 retired.entry(current).or_default().push(document_identity(&document)?);
             }
         }

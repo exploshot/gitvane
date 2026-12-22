@@ -7,9 +7,9 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, ReviewAnchor};
 use store::{GenerationStep, SqlStore, StoredGeneration};
 use team_docs::{
-    DeviceKey, DocumentIdentity, KeyVault, REVIEW_ROTATION_BYTES, RecordId, ReviewCarry,
-    SignedUpdate, SpaceEntry, TeamDocument, TeamDocumentKind, ThreadAnchor, Threads, UpdateForm,
-    carry_review, encode_hex,
+    DeviceCode, DeviceKey, DocumentIdentity, KeyVault, REVIEW_ROTATION_BYTES, RecordId,
+    ReviewCarry, Seat, SignedUpdate, SpaceChange, SpaceEntry, TeamDocument, TeamDocumentKind,
+    ThreadAnchor, Threads, UpdateForm, carry_review, encode_hex,
 };
 use workspace_runtime::branch_review::BranchReview;
 use workspace_runtime::jobs::GitScheduler;
@@ -27,6 +27,7 @@ const BUSY: &str = "busy";
 const FORGED: &str = "forged";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const OLD_HEAD: &str = "b";
+const SECOND_ADMIN: u8 = 4;
 
 fn noise(seed: usize) -> String {
     let part = |part: usize| [seed.to_be_bytes(), part.to_be_bytes()].concat();
@@ -102,7 +103,19 @@ fn opened(base: &DocumentIdentity, next: &DocumentIdentity) -> StoredGeneration 
         rotated_at_ms: 0,
         moved: Default::default(),
         retired: false,
+        copied: None,
     }
+}
+
+fn open(store: &SqlStore, base: &DocumentIdentity, next: &DocumentIdentity) {
+    let step = GenerationStep {
+        repository: REPOSITORY,
+        opened: Some(opened(base, next)),
+        moved: Default::default(),
+        expected: None,
+        now_ms: 0,
+    };
+    store::advance_generation(store, &base.name(), &step, copy).expect("opened");
 }
 
 fn generation(store: &SqlStore, name: &str) -> Option<StoredGeneration> {
@@ -391,14 +404,7 @@ async fn a_withdrawn_generation_brings_no_resolve_back_into_the_space() {
 
     reader.write(EARLY);
     resolve(&reader.store, &base, EARLY, true);
-    let step = GenerationStep {
-        repository: REPOSITORY,
-        opened: Some(opened(&review, &outside)),
-        moved: Default::default(),
-        expected: None,
-        now_ms: 0,
-    };
-    store::advance_generation(&reader.store, &base, &step, copy).expect("opened");
+    open(&reader.store, &review, &outside);
     assert!(is_resolved(&reader.store, &outside.name(), EARLY));
     resolve(&reader.store, &outside.name(), EARLY, false);
 
@@ -418,5 +424,44 @@ async fn a_withdrawn_generation_brings_no_resolve_back_into_the_space() {
         assert_eq!(held.next, shared.name());
         assert_eq!(device.threads_of(&shared), [BUSY, EARLY, "late"]);
         assert!(!is_resolved(&device.store, &shared.name(), EARLY));
+    }
+}
+
+#[tokio::test]
+async fn a_generation_outlives_the_admin_who_started_it() {
+    let mut team = Team::new();
+    let code = DeviceCode::new(&identity(SECOND_ADMIN), "second").expect("device code");
+    let seat = Seat::SameMemberAs(identity(OWNER).device_id());
+    let pasted_at = team.keys.head();
+    team.change(&[SpaceChange::Admit { code: &code, seat, pasted_at }]);
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    let second = team.device(SECOND_ADMIN);
+    let review = document('a');
+    let base = review.name();
+    let next = DocumentIdentity::review_generation(review.root(), &base, 1, Some(space()));
+    let next = next.expect("generation");
+
+    reader.write("early");
+    reader.publish().await;
+    owner.pull().await;
+    second.pull().await;
+    open(&second.store, &review, &next);
+    second.publish().await;
+    reader.pull().await;
+    reader.publish().await;
+    assert_eq!(generation(&reader.store, &base).expect("moved").next, next.name());
+    owner.pull().await;
+    assert_eq!(generation(&owner.store, &base), None);
+
+    team.change(&[SpaceChange::RemoveDevice(identity(SECOND_ADMIN).device_id())]);
+    owner.write("late");
+    owner.pull().await;
+    owner.publish().await;
+    reader.pull().await;
+    reader.publish().await;
+    owner.pull().await;
+    for device in [&owner, &reader] {
+        assert_eq!(generation(&device.store, &base).expect("moved").next, next.name());
+        assert_eq!(device.threads_of(&next), ["early", "late"]);
     }
 }

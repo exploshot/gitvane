@@ -22,9 +22,7 @@ use team_docs::{
 pub use team_docs::ReviewVerdict;
 
 use crate::repository_scope::RepositoryAdmission;
-use crate::team_document_generations::{
-    accepts_edits, carry_late_edit, current_generation, is_retired, linked_document,
-};
+use crate::team_document_generations::Generations;
 use crate::team_identity::{device_identity, trust_scope_at};
 
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -111,9 +109,11 @@ pub(crate) fn load_scoped<S: Schema>(
     store: &SqlStore,
     scope: &ReviewScope,
 ) -> Result<TeamDocument<S>> {
-    let name = current_generation(store, &scoped_name::<S>(scope))?;
-    let document = TeamDocument::named(&name, fresh_team_document_peer()?)?;
-    for stored in list_team_changes(store, &name)? {
+    let base = scoped_name::<S>(scope);
+    let generations = Generations::load(store)?;
+    let name = generations.current(&base);
+    let document = TeamDocument::named(name, fresh_team_document_peer()?)?;
+    for stored in list_team_changes(store, name)? {
         document.merge_stored(&stored)?;
     }
     Ok(document)
@@ -126,7 +126,8 @@ pub(crate) fn persist_scoped<S: Schema>(
     document: &TeamDocument<S>,
 ) -> Result<()> {
     let name = document.name()?;
-    if !accepts_edits(store, &scoped_name::<S>(scope), name)? {
+    let mut generations = Generations::load(store)?;
+    if !generations.accepts_edits(&scoped_name::<S>(scope), name) {
         return Err(Error::TeamDocument { reason: TeamDocumentRejection::GenerationRetired });
     }
     let trust_scope = trust_scope_at(path)?;
@@ -137,14 +138,15 @@ pub(crate) fn persist_scoped<S: Schema>(
         }
         document.snapshot()
     })?;
+    generations.carry_late_edit(store, &trust_scope, name)?;
+    if generations.is_retired(name) {
+        return Ok(());
+    }
     let (root, key) = scope.key();
-    if is_retired(store, name)? {
-        return carry_late_edit(store, &trust_scope, name);
+    match generations.linked_document(store, &trust_scope, name, (root, &key))? {
+        Some(linked) => register_linked_document(store, &trust_scope, &linked),
+        None => Ok(()),
     }
-    if let Some(linked) = linked_document(store, &trust_scope, name, root, &key)? {
-        register_linked_document(store, &trust_scope, &linked)?;
-    }
-    carry_late_edit(store, &trust_scope, name)
 }
 
 fn human_meta() -> Result<CommentMeta> {

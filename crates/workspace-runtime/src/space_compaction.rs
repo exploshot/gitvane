@@ -13,6 +13,7 @@ use crate::space_log::{Replacement, SpaceLog};
 use crate::space_programmes::MAX_FIRST_GENERATION;
 use crate::space_replica::{OpenSpace, SpaceReplica, accepted_record};
 use crate::space_sync::{append_record, list_again};
+use crate::team_document_generations::Generations;
 use crate::team_document_sync::NamedReplica;
 
 const MAX_REPLACED_ENTRIES: usize = 1_000;
@@ -270,7 +271,7 @@ impl OpenSpace {
     fn replacements(&self, document: &DocumentIdentity) -> Result<Vec<Replacement>> {
         let name = document.name();
         let replica = NamedReplica::stored(&self.store, &name)?;
-        if self.owner(document)?.is_none() {
+        if self.owner(&Generations::load(&self.store)?, document)?.is_none() {
             return Ok(Vec::new());
         }
         let rows = self.rows()?;

@@ -1,6 +1,8 @@
 use std::marker::PhantomData;
 
-use loro::{ExportMode, ID, IdSpan, LoroDoc, LoroError, LoroValue, VersionVector};
+use loro::{
+    ExportMode, ID, IdSpan, ImportStatus, LoroDoc, LoroError, LoroResult, LoroValue, VersionVector,
+};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{MAX_TEAM_DOCUMENT_BYTES, OperationSpan};
 
@@ -281,8 +283,8 @@ impl<S: Schema> TeamDocument<S> {
         self.doc.oplog_vv()
     }
 
-    pub(crate) fn absorb(&self, part: &Self) -> Result<()> {
-        import_into(&self.doc, &part.all_updates()?)
+    pub(crate) fn absorb(&self, parts: &[Vec<u8>]) -> Result<()> {
+        imported(self.doc.import_batch(parts))
     }
 
     fn verify(&self, doc: &LoroDoc, verify_content: fn(&Records) -> Result<()>) -> Result<()> {
@@ -384,7 +386,11 @@ pub(crate) fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
 }
 
 pub(crate) fn import_into(doc: &LoroDoc, bytes: &[u8]) -> Result<()> {
-    let status = doc.import(bytes).map_err(|error| match error {
+    imported(doc.import(bytes))
+}
+
+fn imported(status: LoroResult<ImportStatus>) -> Result<()> {
+    let status = status.map_err(|error| match error {
         LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
             rejected(TeamDocumentRejection::OutdatedUpdate)
         }

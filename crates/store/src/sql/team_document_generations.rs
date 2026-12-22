@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
 use super::team_docs::{TEAM_SNAPSHOT_ID, changes_in, has_changes_in, identifier};
@@ -22,6 +23,7 @@ pub struct StoredGeneration {
     pub rotated_at_ms: i64,
     pub moved: BTreeSet<String>,
     pub retired: bool,
+    pub copied: Option<[u8; 32]>,
 }
 
 pub struct GenerationStep<'a> {
@@ -35,7 +37,9 @@ pub struct GenerationStep<'a> {
 pub fn team_document_generations(store: &SqlStore) -> Result<BTreeMap<String, StoredGeneration>> {
     let mut generations = BTreeMap::new();
     for (key, record) in store.durable().scan(&TEAM_DOCUMENT_GENERATIONS)? {
-        generations.extend(key.texts()?.pop().map(|earlier| (earlier, record.value)));
+        let earlier = key.texts()?.pop();
+        let earlier = earlier.ok_or_else(|| rejected(TeamDocumentRejection::Decode))?;
+        generations.insert(earlier, record.value);
     }
     Ok(generations)
 }
@@ -85,6 +89,11 @@ fn follows_unretired(snapshot: &Snapshot, document: &str) -> Result<bool> {
     Ok(generations.iter().any(|(_, held)| held.value.next == document && !held.value.retired))
 }
 
+fn digest_of(changes: &[Vec<u8>]) -> [u8; 32] {
+    let digests = changes.iter().map(Sha256::digest);
+    digests.fold(Sha256::new(), |all, change| all.chain_update(change)).finalize().into()
+}
+
 pub fn advance_generation(
     store: &SqlStore,
     earlier: &str,
@@ -112,10 +121,7 @@ pub fn advance_generation(
         identifier(&generation.next)?;
         stage_binding(snapshot, &mut writes, &generation.next, step.repository)?;
         let source = changes_in(snapshot, earlier)?;
-        let later = changes_in(snapshot, &generation.next)?;
-        if let Some(merged) = carry(&generation.next, &source, &later)? {
-            stage_snapshot(snapshot, &mut writes, &generation.next, merged)?;
-        }
+        let digest = Some(digest_of(&source));
         generation.moved.extend(step.moved.iter().cloned());
         let age = step.now_ms.saturating_sub(generation.rotated_at_ms);
         let finished = step.expected.is_some_and(|expected| {
@@ -123,6 +129,13 @@ pub fn advance_generation(
         });
         if finished && !follows_unretired(snapshot, earlier)? {
             generation.retired = true;
+        }
+        if step.opened.is_some() || generation.retired || generation.copied != digest {
+            let later = changes_in(snapshot, &generation.next)?;
+            if let Some(merged) = carry(&generation.next, &source, &later)? {
+                stage_snapshot(snapshot, &mut writes, &generation.next, merged)?;
+            }
+            generation.copied = digest;
         }
         if generation.retired {
             stage_removal(snapshot, &mut writes, &key)?;

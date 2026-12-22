@@ -184,3 +184,7 @@ pub const REVIEW_SYNC_RATE_LIMITED: &str =
 pub const REVIEW_SYNC_OFFLINE: &str = "The provider is unreachable; showing cached pull requests";
 pub const REVIEW_SYNC_SAAS_DOWN: &str = "The GitVane service is unreachable; team sync is paused";
 pub const REVIEW_SYNC_SAAS_DISABLED: &str = "Team sync is disabled for this workspace";
+
+pub fn review_group_file_missing(path: &str) -> String {
+    format!("Analysis file {path} is unavailable in this review.")
+}

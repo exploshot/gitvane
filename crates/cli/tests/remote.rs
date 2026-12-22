@@ -526,7 +526,7 @@ fn remote_show_rebase_and_mirror_match_git() {
     config.set_str("branch.main.remote", "origin").unwrap();
     config.set_str("branch.main.merge", "refs/heads/main").unwrap();
     let mut cases = 0;
-    for rebase in ["true", "interactive", "merges"] {
+    for rebase in ["true", "false", "interactive", "i", "merges", "m", "preserve", "invalid"] {
         config.set_str("branch.main.rebase", rebase).unwrap();
         for mirror in [false, true] {
             config.set_bool("remote.origin.mirror", mirror).unwrap();
@@ -540,7 +540,7 @@ fn remote_show_rebase_and_mirror_match_git() {
             cases += 1;
         }
     }
-    assert_eq!(cases, 6);
+    assert_eq!(cases, 16);
 }
 
 #[test]
@@ -550,48 +550,104 @@ fn remote_show_prints_each_pushurl_like_git() {
     git2::Repository::init_bare(&remote_path).unwrap();
     fixture.repo.remote("origin", remote_path.to_str().unwrap()).unwrap();
     let mut config = fixture.repo.config().unwrap();
-    config.set_multivar("remote.origin.pushurl", "^$", "https://example.test/first.git").unwrap();
-    config.set_multivar("remote.origin.pushurl", "^$", "https://example.test/second.git").unwrap();
-    let expected = git_in(&fixture.path, &["remote", "show", "origin"]);
-    let observed = gv_in(&fixture.path, ["remote", "show", "origin"]);
-    assert!(expected.status.success());
-    assert_eq!(String::from_utf8_lossy(&expected.stdout).matches("Push  URL:").count(), 2);
-    assert_eq!(observed.stdout, expected.stdout);
-    assert_eq!(observed.stderr, expected.stderr);
+    config.set_str("url.https://example.test/.insteadOf", "alias:").unwrap();
+    config.set_str("url.https://example.test/first.git.insteadOf", "alias:first").unwrap();
+    config.set_str("url.https://push.example.test/.pushInsteadOf", "alias:").unwrap();
+    config
+        .set_multivar(
+            "url.https://push.example.test/.pushInsteadOf",
+            "^$",
+            remote_path.to_str().unwrap(),
+        )
+        .unwrap();
+    for explicit in [true, false] {
+        if explicit {
+            config.set_multivar("remote.origin.pushurl", "^$", "alias:first").unwrap();
+            config.set_multivar("remote.origin.pushurl", "^$", "alias:second.git").unwrap();
+        } else {
+            config.remove_multivar("remote.origin.pushurl", ".*").unwrap();
+        }
+        let expected = git_in(&fixture.path, &["remote", "show", "origin"]);
+        let observed = gv_in(&fixture.path, ["remote", "show", "origin"]);
+        assert!(expected.status.success(), "{expected:?}");
+        let output = String::from_utf8_lossy(&expected.stdout);
+        assert_eq!(output.matches("Push  URL:").count(), if explicit { 2 } else { 1 });
+        assert!(output.contains(if explicit {
+            "https://example.test/first.git"
+        } else {
+            "https://push.example.test/"
+        }));
+        assert_eq!(observed.status.code(), expected.status.code());
+        assert_eq!(observed.stdout, expected.stdout);
+        assert_eq!(observed.stderr, expected.stderr);
+    }
 }
 
 #[test]
-fn remote_add_fetch_only_name_matches_git() {
-    let actual = common::repository();
-    let stock = common::repository();
-    for fixture in [&actual, &stock] {
-        fixture
-            .repo
-            .config()
-            .unwrap()
-            .set_str("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
-            .unwrap();
+fn remote_add_local_and_worktree_names_match_git() {
+    for worktree in [false, true] {
+        let actual = common::repository();
+        let stock = common::repository();
+        for fixture in [&actual, &stock] {
+            fixture.repo.config().unwrap().set_bool("extensions.worktreeConfig", true).unwrap();
+            let scope = if worktree { "--worktree" } else { "--local" };
+            assert!(
+                git_in(
+                    &fixture.path,
+                    &[
+                        "config",
+                        scope,
+                        "remote.origin.fetch",
+                        "+refs/heads/*:refs/remotes/origin/*"
+                    ]
+                )
+                .status
+                .success()
+            );
+        }
+        let worktree_config = std::fs::read(actual.repo.path().join("config.worktree")).ok();
+        assert_eq!(worktree_config.is_some(), worktree);
+        let arguments = ["remote", "add", "origin", "https://example.test/new.git"];
+        let expected = git_in(&stock.path, &arguments);
+        let observed = gv_in(&actual.path, arguments);
+        assert_eq!(expected.status.code(), Some(3));
+        assert_eq!(observed.status.code(), expected.status.code());
+        assert_eq!(observed.stderr, expected.stderr);
+        assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+        assert_eq!(std::fs::read(actual.repo.path().join("config.worktree")).ok(), worktree_config);
     }
-    let arguments = ["remote", "add", "origin", "https://example.test/new.git"];
-    let expected = git_in(&stock.path, &arguments);
-    let observed = gv_in(&actual.path, arguments);
-    assert_eq!(expected.status.code(), Some(3));
-    assert_eq!(observed.status.code(), expected.status.code());
-    assert_eq!(observed.stderr, expected.stderr);
-    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
 }
 
 #[test]
 fn remote_add_ignores_global_name_like_git() {
     let fixture = common::repository();
-    let global = fixture.temp.path().join("global.config");
+    let global = fixture.temp.path().join(".gitconfig");
     std::fs::write(&global, "[remote \"origin\"]\nurl = https://example.test/global.git\n")
         .unwrap();
     for program in ["git", env!("CARGO_BIN_EXE_gv")] {
+        let visible = Command::new(program)
+            .current_dir(&fixture.path)
+            .args(if program == "git" {
+                &["config", "--get", "remote.origin.url"][..]
+            } else {
+                &["remote", "list"][..]
+            })
+            .env("HOME", fixture.temp.path())
+            .env("XDG_CONFIG_HOME", fixture.temp.path())
+            .env_remove("GIT_CONFIG_GLOBAL")
+            .output()
+            .unwrap();
+        assert!(visible.status.success(), "{program}: {visible:?}");
+        assert!(
+            String::from_utf8_lossy(&visible.stdout).contains("https://example.test/global.git"),
+            "{program}: {visible:?}"
+        );
         let output = Command::new(program)
             .current_dir(&fixture.path)
             .args(["remote", "add", "origin", "https://example.test/local.git"])
-            .env("GIT_CONFIG_GLOBAL", &global)
+            .env("HOME", fixture.temp.path())
+            .env("XDG_CONFIG_HOME", fixture.temp.path())
+            .env_remove("GIT_CONFIG_GLOBAL")
             .output()
             .unwrap();
         assert!(output.status.success(), "{program}: {output:?}");

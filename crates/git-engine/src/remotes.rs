@@ -50,10 +50,7 @@ const BRANCH_REMOTE_SUFFIX: &str = ".remote";
 const BRANCH_MERGE_SUFFIX: &str = ".merge";
 const BRANCH_REBASE_SUFFIX: &str = ".rebase";
 const BRANCH_REMOTE_PATTERN: &str = "^branch\\..*\\.remote$";
-const REBASE_MERGES: &str = "merges";
-const REBASE_PRESERVE: &str = "preserve";
 const HEAD_REF_BYTES: &[u8] = b"HEAD";
-const REBASE_INTERACTIVE: &str = "interactive";
 const MIRROR_SUFFIX: &str = ".mirror";
 const SCHEME_SEPARATOR: &str = "://";
 const FILE_SCHEME_PREFIX: &str = "file://";
@@ -178,12 +175,14 @@ pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<RemoteMutati
     validated_remote_name(name)?;
     let repo = open_repository(repo_path)?;
     let fault = |error| git_err(REMOTE_MUTATION_OPERATION, error);
-    let config =
-        repo.config().map_err(fault)?.open_level(git2::ConfigLevel::Local).map_err(fault)?;
+    let config = repo.config().map_err(fault)?;
     let prefix = format!("{REMOTE_CONFIG_PREFIX}{name}.");
     let mut entries = config.entries(None).map_err(fault)?;
     while let Some(entry) = entries.next() {
-        if entry.map_err(fault)?.name().map_err(fault)?.starts_with(&prefix) {
+        let entry = entry.map_err(fault)?;
+        if matches!(entry.level(), git2::ConfigLevel::Local | git2::ConfigLevel::Worktree)
+            && entry.name().map_err(fault)?.starts_with(&prefix)
+        {
             return Ok(RemoteMutationOutcome {
                 stdout: String::new(),
                 stderr: copy::duplicate(&scrub_userinfo(name)),
@@ -191,7 +190,7 @@ pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<RemoteMutati
             });
         }
     }
-    repo.set_config(&config).map_err(fault)?;
+    repo.set_config(&config.open_level(git2::ConfigLevel::Local).map_err(fault)?).map_err(fault)?;
     repo.remote(name, url).map_err(fault)?;
     Ok(RemoteMutationOutcome { stdout: String::new(), stderr: String::new(), exit_code: 0 })
 }
@@ -304,18 +303,23 @@ pub fn show_remote(
             });
         }
     };
-    let stdout = format_remote_show(&repo, connection.remote(), name, &bounded);
+    let mut stderr = String::new();
+    let stdout = format_remote_show(&repo, connection.remote(), name, &bounded, &mut stderr);
     drop(connection);
     session.authenticated()?;
     bounded()?;
     let stdout = stdout?;
-    if stdout.len() > MAX_REMOTE_SHOW_OUTPUT_BYTES {
+    if stdout.len().saturating_add(stderr.len()) > MAX_REMOTE_SHOW_OUTPUT_BYTES {
         return Err(Error::OutputLimitExceeded {
             operation: REMOTE_SHOW_OPERATION,
             limit: MAX_REMOTE_SHOW_OUTPUT_BYTES,
         });
     }
-    Ok(RemoteShowOutcome { stdout: scrub_userinfo(&stdout), stderr: String::new(), exit_code: 0 })
+    Ok(RemoteShowOutcome {
+        stdout: scrub_userinfo(&stdout),
+        stderr: scrub_userinfo(&stderr),
+        exit_code: 0,
+    })
 }
 
 pub(crate) fn continue_transport(
@@ -352,6 +356,7 @@ fn format_remote_show(
     remote: &Remote<'_>,
     name: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
+    stderr: &mut String,
 ) -> Result<String, Error> {
     let fault = |error| git_err(REMOTE_SHOW_OPERATION, error);
     let config = repo.config().map_err(fault)?;
@@ -362,10 +367,9 @@ fn format_remote_show(
         .map_err(fault)?;
     let mut push_count = 0;
     while let Some(entry) = push_urls.next() {
-        output.push_str(&format!(
-            "{PUSH}: {}\n",
-            url_without_userinfo(entry.map_err(fault)?.value().map_err(fault)?)
-        ));
+        let rewritten =
+            repo.remote_anonymous(entry.map_err(fault)?.value().map_err(fault)?).map_err(fault)?;
+        output.push_str(&format!("{PUSH}: {}\n", url_without_userinfo(fetch_url(&rewritten)?)));
         push_count += 1;
     }
     if push_count == 0 {
@@ -453,9 +457,17 @@ fn format_remote_show(
             Ok(merge) => {
                 let rebase = format!("{BRANCH_CONFIG_PREFIX}{branch}{BRANCH_REBASE_SUFFIX}");
                 let verb = match config.get_string(&rebase) {
-                    Ok(value) if value == REBASE_INTERACTIVE => REBASE_INTERACTIVELY,
-                    Ok(value) if value == REBASE_MERGES || value == REBASE_PRESERVE => REBASE,
-                    Ok(value) if git2::Config::parse_bool(&value).map_err(fault)? => REBASE,
+                    Ok(value) if matches!(value.as_str(), "interactive" | "i") => {
+                        REBASE_INTERACTIVELY
+                    }
+                    Ok(value) if matches!(value.as_str(), "merges" | "m") => REBASE_WITH_MERGES,
+                    Ok(value) if git2::Config::parse_bool(&value).is_ok_and(|value| value) => {
+                        REBASE
+                    }
+                    Ok(value) if git2::Config::parse_bool(&value).is_err() => {
+                        stderr.push_str(&copy::unhandled_rebase(branch, &value));
+                        MERGE
+                    }
                     Ok(_) => MERGE,
                     Err(error) if error.code() == ErrorCode::NotFound => MERGE,
                     Err(error) => return Err(fault(error)),

@@ -31,6 +31,16 @@ pub fn missing(name: &str) -> String {
 }
 pub const TO: &str = "to";
 pub const REBASE: &str = "rebases onto remote";
+pub const REBASE_WITH_MERGES: &str = "rebases interactively (with merges) onto remote";
 pub const REBASE_INTERACTIVELY: &str = "rebases interactively onto remote";
 pub const MIRROR: &str = "  Local refs will be mirrored by 'git push'\n";
 pub const CREDENTIALS_REQUIRED: &str = "remote show credential service is unavailable";
+pub fn unhandled_rebase(branch: &str, value: &str) -> String {
+    let mut warning = String::new();
+    if value == "preserve" {
+        warning.push_str("error: preserve: 'preserve' superseded by 'merges'\n");
+    }
+    warning
+        .push_str(&format!("warning: unhandled branch.{branch}.rebase={value}; assuming 'true'\n"));
+    warning
+}

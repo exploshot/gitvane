@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
 sys.path.insert(0, str(SCRIPT.parent))
@@ -503,6 +504,12 @@ class TrackerTests(unittest.TestCase):
         tracker = self.tracker(keys)
         self.report(tracker, True)
         self.assertEqual(self.report(tracker, True), keys)
+
+    def test_markers_do_not_wait_for_the_disk(self):
+        tracker = self.tracker()
+        with mock.patch.object(os, 'fsync', side_effect=AssertionError('fsync blocks the reader of cargo output')):
+            self.report(tracker, False)
+            self.assertEqual(self.report(tracker, False), tracker.plan.required['fx@0.1.0'])
 
     def test_package_with_a_unit_of_an_unknown_mode_is_never_finished(self):
         for modes, finished in ((('build',), True), (('build', 'new-mode'), False)):

@@ -317,22 +317,16 @@ def purge(directory):
 
 
 def write_marker(directory, marker):
+    # No fsync: cargo's artifacts are not synced either, a marker lost or cut by a host crash
+    # means a clean, and a slow disk would hold up the reader of cargo's output for seconds.
     directory.mkdir(exist_ok=True)
     path = directory / f"{marker['key']}.json"
     temporary = directory / f"{marker['key']}.tmp.{os.getpid()}"
     try:
-        with temporary.open('wb') as output:
-            output.write(canonical(marker).encode())
-            output.flush()
-            os.fsync(output.fileno())
+        temporary.write_bytes(canonical(marker).encode())
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
-    descriptor = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 class Tracker:

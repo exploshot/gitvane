@@ -19,7 +19,7 @@ use std::{
 
 use git2::{
     AutotagOption, Config, Direction, ErrorCode, FetchOptions, FetchPrune, ObjectType, Oid,
-    ProxyOptions, RemoteRedirect, Repository, RepositoryInitOptions,
+    RemoteRedirect, Repository, RepositoryInitOptions,
 };
 use rustix::fs::{
     AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, flock, fstat, mkdirat, open, openat,
@@ -1621,7 +1621,7 @@ fn fetch(
     for attempt in 0..=MAX_REF_FALLBACKS {
         control.check()?;
         let previous = totals.get();
-        let mut callbacks = session.callbacks(RemoteIntent::Fetch);
+        let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Fetch)?;
         callbacks.transfer_progress(|progress| {
             let bytes = previous.0.saturating_add(progress.received_bytes());
             let observed = progress.indexed_objects().max(progress.received_objects());
@@ -1635,25 +1635,20 @@ fn fetch(
                 }
             }
         });
-        callbacks.sideband_progress(|_| match control.check() {
-            Ok(()) => true,
-            Err(error) => {
-                failure.set(Some(error));
-                false
-            }
+        callbacks.sideband_progress(|_| {
+            crate::remotes::continue_transport(&|| control.check(), &failure)
         });
-        let mut connect_callbacks = session.callbacks(RemoteIntent::Fetch);
-        connect_callbacks.sideband_progress(|_| match control.check() {
-            Ok(()) => true,
-            Err(error) => {
-                failure.set(Some(error));
-                false
-            }
+        let (mut connect_callbacks, connect_proxy) =
+            session.connection_options(&remote, RemoteIntent::Fetch)?;
+        connect_callbacks.sideband_progress(|_| {
+            crate::remotes::continue_transport(&|| control.check(), &failure)
         });
-        let mut connection = match remote.connect_auth_with_redirects(
+        let mut connection = match remote.connect_auth_with_checkpoint(
             Direction::Fetch,
-            connect_callbacks,
+            Box::new(connect_callbacks),
+            connect_proxy,
             RemoteRedirect::None,
+            || crate::remotes::continue_transport(&|| control.check(), &failure),
         ) {
             Ok(connection) => connection,
             Err(error) => {
@@ -1692,7 +1687,7 @@ fn fetch(
             .prune(FetchPrune::Off)
             .update_fetchhead(false)
             .follow_redirects(RemoteRedirect::None)
-            .proxy_options(ProxyOptions::new());
+            .proxy_options(proxy);
         let outcome = download_after_advertisement(&bounded, || {
             let (downloaded, closed) = download_and_disconnect(connection.remote(), &refs, options);
             downloaded.and(closed).map_err(|error| session.error(MANAGED_FETCH_OPERATION, error))

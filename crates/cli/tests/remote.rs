@@ -369,3 +369,135 @@ fn remote_show_missing_remote_matches_git_exit_and_error() {
     assert_eq!(actual.stdout, stock.stdout);
     assert_eq!(actual.stderr, stock.stderr);
 }
+
+#[test]
+fn remote_add_stores_literal_url_despite_instead_of() {
+    let actual = common::repository();
+    let stock = common::repository();
+    for fixture in [&actual, &stock] {
+        fixture
+            .repo
+            .config()
+            .unwrap()
+            .set_str("url.https://example.invalid/.insteadOf", "alias:")
+            .unwrap();
+    }
+    let arguments = ["remote", "add", "origin", "alias:project.git"];
+    let expected = git_in(&stock.path, &arguments);
+    let observed = gv_in(&actual.path, arguments);
+    assert!(expected.status.success());
+    assert_eq!(observed.status.code(), expected.status.code());
+    assert_eq!(observed.stdout, expected.stdout);
+    assert_eq!(observed.stderr, expected.stderr);
+    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+    assert_eq!(
+        actual.repo.config().unwrap().get_string("remote.origin.url").unwrap(),
+        "alias:project.git"
+    );
+}
+
+#[test]
+fn remote_show_matches_git_for_branch_states_and_ambiguous_head() {
+    let fixture = common::repository();
+    let remote_path = fixture.temp.path().join("remote.git");
+    let remote = git2::Repository::init_bare(&remote_path).unwrap();
+    fixture.repo.remote("origin", remote_path.to_str().unwrap()).unwrap();
+    fixture
+        .repo
+        .find_remote("origin")
+        .unwrap()
+        .push(
+            &[
+                "HEAD:refs/heads/main",
+                "HEAD:refs/heads/alias",
+                "HEAD:refs/heads/ahead",
+                "HEAD:refs/heads/é",
+            ],
+            None,
+        )
+        .unwrap();
+    remote.set_head("refs/heads/main").unwrap();
+    let tree = fixture.repo.find_commit(fixture.head).unwrap().tree().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let newer =
+        fixture.repo.commit(None, &signature, &signature, "newer", &tree, &[&parent]).unwrap();
+    for (name, oid) in
+        [("main", fixture.head), ("ahead", newer), ("behind", fixture.head), ("é", fixture.head)]
+    {
+        fixture.repo.reference(&format!("refs/heads/{name}"), oid, true, "fixture").unwrap();
+    }
+    fixture
+        .repo
+        .find_remote("origin")
+        .unwrap()
+        .push(&["refs/heads/ahead:refs/heads/behind"], None)
+        .unwrap();
+    fixture.repo.reference("refs/remotes/origin/stale", fixture.head, false, "fixture").unwrap();
+    fixture.repo.reference("refs/remotes/origin/main", fixture.head, false, "fixture").unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("branch.main.remote", "origin").unwrap();
+    config.set_str("branch.main.merge", "refs/heads/main").unwrap();
+    config.set_str("remote.origin.push", "refs/heads/*:refs/heads/*").unwrap();
+    for ambiguous in [false, true] {
+        if ambiguous {
+            std::fs::write(remote.path().join("HEAD"), format!("{}\n", fixture.head)).unwrap();
+        }
+        assert!(remote.references().unwrap().count() >= 3);
+        let expected = git_in(&fixture.path, &["remote", "show", "origin"]);
+        let observed = gv_in(&fixture.path, ["remote", "show", "origin"]);
+        assert!(expected.status.success());
+        assert_eq!(observed.status.code(), expected.status.code());
+        assert_eq!(observed.stdout, expected.stdout);
+        assert_eq!(observed.stderr, expected.stderr);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_show_preserves_configured_ssh_command_and_caller_environment() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = common::repository();
+    let remote_path = fixture.temp.path().join("remote.git");
+    git2::Repository::init_bare(&remote_path).unwrap();
+    fixture.repo.remote("origin", remote_path.to_str().unwrap()).unwrap();
+    fixture.repo.find_remote("origin").unwrap().push(&["HEAD:refs/heads/main"], None).unwrap();
+    let helper = fixture.temp.path().join("ssh-helper");
+    let trace = fixture.temp.path().join("ssh-trace");
+    std::fs::write(&helper, "#!/bin/sh\ntest \"$GITVANE_REMOTE_SHOW_CALLER\" = inherited || exit 91\nprintf '%s\\n' \"$@\" >> \"$GITVANE_REMOTE_SHOW_TRACE\"\nfor argument do command=$argument; done\nexec sh -c \"$command\"\n").unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fixture.repo.config().unwrap().set_str("core.sshCommand", helper.to_str().unwrap()).unwrap();
+    fixture
+        .repo
+        .remote_set_url("origin", &format!("ssh://example.test{}", remote_path.display()))
+        .unwrap();
+    let expected = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["remote", "show", "origin"])
+        .env("GITVANE_REMOTE_SHOW_CALLER", "inherited")
+        .env("GITVANE_REMOTE_SHOW_TRACE", &trace)
+        .env("GIT_SSH_VARIANT", "ssh")
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_SSH")
+        .output()
+        .unwrap();
+    let previous = std::fs::metadata(&trace).unwrap().len();
+    assert!(previous > 0);
+    let observed = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .args(["remote", "show", "origin"])
+        .env("GITVANE_REMOTE_SHOW_CALLER", "inherited")
+        .env("GITVANE_REMOTE_SHOW_TRACE", &trace)
+        .env("GIT_SSH_VARIANT", "ssh")
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_SSH")
+        .output()
+        .unwrap();
+    assert!(expected.status.success(), "{expected:?}");
+    assert_eq!(observed.status.code(), expected.status.code(), "{observed:?}");
+    assert_eq!(observed.stdout, expected.stdout);
+    assert_eq!(observed.stderr, expected.stderr);
+    assert!(std::fs::metadata(trace).unwrap().len() > previous);
+}

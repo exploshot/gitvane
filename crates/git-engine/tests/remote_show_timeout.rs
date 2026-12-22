@@ -1,34 +1,57 @@
 use git2::Repository;
+use std::net::TcpListener;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
-use crate::common::script_fixture;
-
-const REMOTE_NAME: &str = "origin";
-const REMOTE_URL: &str = "ssh://example.test/repository.git";
-const SSH_COMMAND_KEY: &str = "core.sshCommand";
-const SSH_HELPER_SCRIPT: &str = "sleep 60 &\nwait\n";
-const SSH_HELPER_FILE: &str = "ssh-helper";
-const EXPECTED_TIMEOUT_MILLISECONDS: u64 = 30_000;
-
-#[test]
-fn remote_show_kills_and_reaps_a_stalled_network_subprocess() {
+fn stalled_native_connection(cancel_after: Option<Duration>, expected_milliseconds: u64) {
     let directory = tempfile::tempdir().unwrap();
-    let helper = directory.path().join(SSH_HELPER_FILE);
-    script_fixture::write_executable(&helper, SSH_HELPER_SCRIPT);
     let repository = Repository::init(directory.path()).unwrap();
-    repository.remote(REMOTE_NAME, REMOTE_URL).unwrap();
-    repository.config().unwrap().set_str(SSH_COMMAND_KEY, helper.to_str().unwrap()).unwrap();
-
-    let result = git_engine::show_remote(
-        directory.path().to_str().unwrap(),
-        REMOTE_NAME,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    );
-
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("git://{}/repository.git", listener.local_addr().unwrap());
+    repository.remote("origin", &url).unwrap();
+    let (connected, connection) = mpsc::channel();
+    let server = std::thread::spawn(move || connected.send(listener.accept().unwrap().0).unwrap());
+    let path = directory.path().to_str().unwrap().to_owned();
+    let (completed, outcome) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let started = Instant::now();
+        completed
+            .send(git_engine::show_remote(
+                &path,
+                "origin",
+                &git_engine::MissingCredentialSource,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                &|| {
+                    if cancel_after.is_some_and(|budget| started.elapsed() >= budget) {
+                        return Err(shared_errors::Error::GitSubprocessTimeout {
+                            operation: "remote_show",
+                            timeout_milliseconds: expected_milliseconds,
+                        });
+                    }
+                    Ok(())
+                },
+            ))
+            .unwrap();
+    });
+    let socket = connection.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(matches!(
-        result,
+        outcome.recv_timeout(Duration::from_secs(35)).unwrap(),
         Err(shared_errors::Error::GitSubprocessTimeout {
             operation: "remote_show",
-            timeout_milliseconds: EXPECTED_TIMEOUT_MILLISECONDS
-        })
+            timeout_milliseconds
+        }) if timeout_milliseconds == expected_milliseconds
     ));
+    drop(socket);
+    reader.join().unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn remote_show_cancels_a_stalled_native_connection() {
+    stalled_native_connection(Some(Duration::from_millis(100)), 100);
+}
+
+#[test]
+fn remote_show_times_out_a_stalled_native_connection() {
+    stalled_native_connection(None, 30_000);
 }

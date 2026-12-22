@@ -63,6 +63,7 @@ pub(crate) type CheckpointHook<'a> = &'a dyn Fn(TransportCheckpointPhase) -> Res
 #[derive(Clone, Copy)]
 pub(crate) struct SshContext<'repo, 'a> {
     pub(crate) repo: Option<&'repo Repository>,
+    pub(crate) native_config: bool,
     pub(crate) remote_name: Option<&'repo str>,
     pub(crate) environment: GitEnvironmentPolicy,
     pub(crate) cancelled: Option<&'a dyn Fn() -> bool>,
@@ -71,11 +72,18 @@ pub(crate) struct SshContext<'repo, 'a> {
 
 impl<'repo, 'a> SshContext<'repo, 'a> {
     pub(crate) fn new(repo: &'repo Repository, environment: GitEnvironmentPolicy) -> Self {
-        Self { repo: Some(repo), remote_name: None, environment, cancelled: None, checkpoint: None }
+        Self { repo: Some(repo), ..Self::detached(environment) }
     }
 
     pub(crate) fn detached(environment: GitEnvironmentPolicy) -> Self {
-        Self { repo: None, remote_name: None, environment, cancelled: None, checkpoint: None }
+        Self {
+            repo: None,
+            native_config: false,
+            remote_name: None,
+            environment,
+            cancelled: None,
+            checkpoint: None,
+        }
     }
 }
 
@@ -304,7 +312,7 @@ fn ssh_command(policy: &SshTransport, context: SshContext<'_, '_>) -> Result<Ssh
     if let Some(line) = std::env::var_os(GIT_SSH_COMMAND) {
         return Ok(SshCommand { line, shell: true });
     }
-    if let Some(line) = core_ssh_command(context)? {
+    if let Some(line) = configuration(context, CORE_SSH_COMMAND)? {
         return Ok(SshCommand { line: line.into(), shell: true });
     }
     if let Some(line) = std::env::var_os(GIT_SSH) {
@@ -313,13 +321,18 @@ fn ssh_command(policy: &SshTransport, context: SshContext<'_, '_>) -> Result<Ssh
     Ok(SshCommand { line: SSH.into(), shell: false })
 }
 
-fn core_ssh_command(context: SshContext<'_, '_>) -> Result<Option<String>, Error> {
+fn configuration(context: SshContext<'_, '_>, key: &str) -> Result<Option<String>, Error> {
     if let Some(repo) = context.repo {
-        return configured_pull_value(repo, CORE_SSH_COMMAND, context.environment);
+        let policy = if context.native_config {
+            GitEnvironmentPolicy::ScrubInherited
+        } else {
+            context.environment
+        };
+        return configured_pull_value(repo, key, policy);
     }
     let config =
         git2::Config::open_default().map_err(|error| crate::repository::git_err(SSH, error))?;
-    match config.get_string(CORE_SSH_COMMAND) {
+    match config.get_string(key) {
         Ok(command) => Ok(Some(command)),
         Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
         Err(error) => Err(crate::repository::git_err(SSH, error)),
@@ -327,13 +340,11 @@ fn core_ssh_command(context: SshContext<'_, '_>) -> Result<Option<String>, Error
 }
 
 fn server_command(context: SshContext<'_, '_>, suffix: &str) -> Result<Option<CString>, Error> {
-    let (Some(repo), Some(remote_name)) = (context.repo, context.remote_name) else {
+    let Some(remote_name) = context.remote_name else {
         return Ok(None);
     };
     let key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{suffix}");
-    configured_pull_value(repo, &key, context.environment)?
-        .map(|command| c_string(command.into_bytes()))
-        .transpose()
+    configuration(context, &key)?.map(|command| c_string(command.into_bytes())).transpose()
 }
 
 fn environment(

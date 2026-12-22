@@ -70,6 +70,28 @@ int git_remote_fetch_with_checkpoint(
 	return error;
 }
 
+int git_remote_connect_with_checkpoint(
+	git_remote *remote, git_direction direction,
+	const git_remote_connect_options *options,
+	git_network_checkpoint_cb checkpoint, void *payload)
+{
+	git_network_checkpoint_cb previous = network_checkpoint;
+	void *previous_payload = network_payload;
+	int error;
+	GIT_ASSERT_ARG(remote);
+	GIT_ASSERT_ARG(checkpoint);
+	network_checkpoint = checkpoint;
+	network_payload = payload;
+	error = checkpoint(payload);
+	if (!error)
+		error = git_remote_connect_ext(remote, direction, options);
+	if (error)
+		git_remote_disconnect(remote);
+	network_checkpoint = previous;
+	network_payload = previous_payload;
+	return error;
+}
+
 bool git_socket_stream__has_checkpoint(void)
 {
 	return network_checkpoint != NULL;

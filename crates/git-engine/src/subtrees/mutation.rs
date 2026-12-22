@@ -9,8 +9,7 @@ use std::time::Duration;
 use git2::build::{CheckoutBuilder, TreeUpdateBuilder};
 use git2::{
     AutotagOption, Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, ObjectType, Oid,
-    ProxyOptions, PushOptions, Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort,
-    StatusOptions, Tree,
+    PushOptions, Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort, StatusOptions, Tree,
 };
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
 use shared_types::{
@@ -1124,13 +1123,13 @@ pub(super) fn perform_fetch(
     }
     let headers = fetch_headers(operation, repo, url, configured)?;
     let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
-    let mut proxy = ProxyOptions::new();
-    if matches!(source.scheme, SubmoduleUrlScheme::Http | SubmoduleUrlScheme::Https) {
-        let configured_proxy = remote.http_proxy_config().map_err(fault)?;
-        if !configured_proxy.is_empty() {
-            proxy.url(&configured_proxy).map_err(fault)?;
-        }
-    }
+    let session = crate::remotes::RemoteSession::open(
+        url,
+        &crate::MissingCredentialSource,
+        crate::RemoteIntent::Fetch,
+        crate::remotes::SshContext::new(repo, crate::GitEnvironmentPolicy::ScrubInherited),
+    )?;
+    let (mut callbacks, proxy) = session.connection_options(&remote, crate::RemoteIntent::Fetch)?;
     let mut options = FetchOptions::new();
     options
         .follow_redirects(RemoteRedirect::None)
@@ -1140,14 +1139,7 @@ pub(super) fn perform_fetch(
         .custom_headers(&headers)
         .map_err(fault)?;
     let failure = Cell::new(None);
-    let check = || match checkpoint() {
-        Ok(()) => true,
-        Err(error) => {
-            failure.set(Some(error));
-            false
-        }
-    };
-    let mut callbacks = RemoteCallbacks::new();
+    let check = || crate::remotes::continue_transport(checkpoint, &failure);
     callbacks.transfer_progress(|_| check());
     callbacks.sideband_progress(|_| check());
     options.remote_callbacks(callbacks);

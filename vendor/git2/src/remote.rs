@@ -11,10 +11,10 @@ use std::{ffi::CString, os::raw::c_char};
 
 use crate::string_array::StringArray;
 use crate::util::Binding;
-use crate::{
-    call, raw, Buf, Direction, Error, FetchPrune, ObjectFormat, Oid, ProxyOptions, Refspec,
-};
 use crate::{AutotagOption, Progress, RemoteCallbacks, RemoteUpdateFlags, Repository};
+use crate::{
+    Buf, Direction, Error, FetchPrune, ObjectFormat, Oid, ProxyOptions, Refspec, call, raw,
+};
 
 /// A structure representing a [remote][1] of a git repository.
 ///
@@ -103,11 +103,7 @@ impl<'repo> Remote<'repo> {
         max_refs: usize,
     ) -> Result<(), Error> {
         unsafe {
-            try_call!(raw::git_remote_set_advertisement_limits(
-                self.raw,
-                max_bytes,
-                max_refs
-            ));
+            try_call!(raw::git_remote_set_advertisement_limits(self.raw, max_bytes, max_refs));
         }
         Ok(())
     }
@@ -243,45 +239,41 @@ impl<'repo> Remote<'repo> {
     ) -> Result<RemoteConnection<'repo, 'connection, 'cb>, Error> {
         let cb = Box::new(cb.unwrap_or_default());
         let proxy_options = proxy_options.unwrap_or_default();
-        unsafe {
-            try_call!(raw::git_remote_connect(
-                self.raw,
-                dir,
-                &cb.raw(),
-                &proxy_options.raw(),
-                ptr::null()
-            ));
-        }
+        self.connect_auth_with_checkpoint(dir, cb, proxy_options, RemoteRedirect::Initial, || true)
+    }
 
-        Ok(RemoteConnection {
-            _callbacks: cb,
-            _proxy: proxy_options,
-            remote: self,
-        })
+    extern "C" fn check<F: FnMut() -> bool>(payload: *mut std::os::raw::c_void) -> i32 {
+        let callback = unsafe { &mut *(payload as *mut F) };
+        match crate::panic::wrap(std::panic::AssertUnwindSafe(callback)) {
+            Some(true) => 0,
+            Some(false) | None => raw::GIT_EUSER as i32,
+        }
     }
 
     /// Connect with an explicit redirect policy (NGG-143, NGG-144).
-    pub fn connect_auth_with_redirects<'connection, 'cb>(
+    pub fn connect_auth_with_checkpoint<'connection, 'cb, F: FnMut() -> bool>(
         &'connection mut self,
         dir: Direction,
-        cb: RemoteCallbacks<'cb>,
+        callbacks: Box<RemoteCallbacks<'cb>>,
+        proxy: ProxyOptions<'cb>,
         redirects: RemoteRedirect,
+        mut checkpoint: F,
     ) -> Result<RemoteConnection<'repo, 'connection, 'cb>, Error> {
-        let cb = Box::new(cb);
-        let proxy_options = ProxyOptions::new();
         unsafe {
             let mut opts: raw::git_remote_connect_options = mem::zeroed();
             try_call!(raw::git_remote_connect_options_init(&mut opts, 1));
-            opts.callbacks = cb.raw();
-            opts.proxy_opts = proxy_options.raw();
+            opts.callbacks = callbacks.raw();
+            opts.proxy_opts = proxy.raw();
             opts.follow_redirects = redirects.raw();
-            try_call!(raw::git_remote_connect_ext(self.raw, dir, &opts));
+            try_call!(raw::git_remote_connect_with_checkpoint(
+                self.raw,
+                dir,
+                &opts,
+                Self::check::<F>,
+                &mut checkpoint as *mut F as *mut std::os::raw::c_void
+            ));
         }
-        Ok(RemoteConnection {
-            _callbacks: cb,
-            _proxy: proxy_options,
-            remote: self,
-        })
+        Ok(RemoteConnection { _callbacks: callbacks, _proxy: proxy, remote: self })
     }
 
     /// Check whether the remote is connected
@@ -334,10 +326,7 @@ impl<'repo> Remote<'repo> {
     /// Get the number of refspecs for a remote
     pub fn refspecs(&self) -> Refspecs<'_> {
         let cnt = unsafe { raw::git_remote_refspec_count(&*self.raw) as usize };
-        Refspecs {
-            range: 0..cnt,
-            remote: self,
-        }
+        Refspecs { range: 0..cnt, remote: self }
     }
 
     /// Get the `nth` refspec from this remote.
@@ -405,13 +394,6 @@ impl<'repo> Remote<'repo> {
         Str: AsRef<str> + crate::IntoCString + Clone,
         F: FnMut() -> bool,
     {
-        extern "C" fn check<F: FnMut() -> bool>(payload: *mut std::os::raw::c_void) -> i32 {
-            let callback = unsafe { &mut *(payload as *mut F) };
-            match crate::panic::wrap(std::panic::AssertUnwindSafe(|| callback())) {
-                Some(true) => 0,
-                Some(false) | None => raw::GIT_EUSER as i32,
-            }
-        }
         let (_a, _b, arr) = crate::util::iter2cstrs(refspecs.iter())?;
         let msg = crate::opt_cstr(reflog_msg)?;
         let raw = opts.map(|o| o.raw());
@@ -421,7 +403,7 @@ impl<'repo> Remote<'repo> {
                 &arr,
                 raw.as_ref(),
                 msg,
-                check::<F> as extern "C" fn(*mut std::os::raw::c_void) -> i32,
+                Self::check::<F> as extern "C" fn(*mut std::os::raw::c_void) -> i32,
                 &mut checkpoint as *mut F as *mut std::os::raw::c_void
             ));
         }
@@ -490,10 +472,7 @@ impl<'repo> Remote<'repo> {
         unsafe {
             try_call!(raw::git_remote_ls(&mut base, &mut size, self.raw));
         }
-        assert_eq!(
-            mem::size_of::<RemoteHead<'_>>(),
-            mem::size_of::<*const raw::git_remote_head>()
-        );
+        assert_eq!(mem::size_of::<RemoteHead<'_>>(), mem::size_of::<*const raw::git_remote_head>());
         if base.is_null() {
             // We cannot use slice::from_raw_parts() since that requires
             // that the pointer be non-null, but that is fine since the size
@@ -508,10 +487,7 @@ impl<'repo> Remote<'repo> {
         }
         unsafe {
             let slice = slice::from_raw_parts(base as *const _, size as usize);
-            Ok(mem::transmute::<
-                &[*const raw::git_remote_head],
-                &[RemoteHead<'_>],
-            >(slice))
+            Ok(mem::transmute::<&[*const raw::git_remote_head], &[RemoteHead<'_>]>(slice))
         }
     }
 
@@ -548,10 +524,7 @@ impl<'repo> Clone for Remote<'repo> {
         let mut ret = ptr::null_mut();
         let rc = unsafe { call!(raw::git_remote_dup(&mut ret, self.raw)) };
         assert_eq!(rc, 0);
-        Remote {
-            raw: ret,
-            _marker: marker::PhantomData,
-        }
+        Remote { raw: ret, _marker: marker::PhantomData }
     }
 }
 
@@ -559,10 +532,7 @@ impl<'repo> Binding for Remote<'repo> {
     type Raw = *mut raw::git_remote;
 
     unsafe fn from_raw(raw: *mut raw::git_remote) -> Remote<'repo> {
-        Remote {
-            raw,
-            _marker: marker::PhantomData,
-        }
+        Remote { raw, _marker: marker::PhantomData }
     }
     fn raw(&self) -> *mut raw::git_remote {
         self.raw
@@ -586,9 +556,7 @@ impl<'repo> Iterator for Refspecs<'repo> {
 }
 impl<'repo> DoubleEndedIterator for Refspecs<'repo> {
     fn next_back(&mut self) -> Option<Refspec<'repo>> {
-        self.range
-            .next_back()
-            .and_then(|i| self.remote.get_refspec(i))
+        self.range.next_back().and_then(|i| self.remote.get_refspec(i))
     }
 }
 impl<'repo> FusedIterator for Refspecs<'repo> {}
@@ -616,6 +584,10 @@ impl<'remote> RemoteHead<'remote> {
     /// Advertised reference name bytes, absent when libgit2 reports none.
     pub fn name_bytes(&self) -> Option<&[u8]> {
         unsafe { crate::opt_bytes(self, (*self.raw).name) }
+    }
+
+    pub fn symref_target_bytes(&self) -> Option<&[u8]> {
+        unsafe { crate::opt_bytes(self, (*self.raw).symref_target) }
     }
 
     pub fn symref_target(&self) -> Option<&str> {
@@ -668,8 +640,7 @@ impl<'cb> FetchOptions<'cb> {
     ///
     /// Defaults to `true`.
     pub fn update_fetchhead(&mut self, update: bool) -> &mut Self {
-        self.update_flags
-            .set(RemoteUpdateFlags::UPDATE_FETCHHEAD, update);
+        self.update_flags.set(RemoteUpdateFlags::UPDATE_FETCHHEAD, update);
         self
     }
 
@@ -677,8 +648,7 @@ impl<'cb> FetchOptions<'cb> {
     ///
     /// Defaults to `false`.
     pub fn report_unchanged(&mut self, update: bool) -> &mut Self {
-        self.update_flags
-            .set(RemoteUpdateFlags::REPORT_UNCHANGED, update);
+        self.update_flags.set(RemoteUpdateFlags::REPORT_UNCHANGED, update);
         self
     }
 
@@ -713,10 +683,8 @@ impl<'cb> FetchOptions<'cb> {
 
     /// Set extra headers for this fetch operation.
     pub fn custom_headers(&mut self, custom_headers: &[&str]) -> Result<&mut Self, Error> {
-        self.custom_headers = custom_headers
-            .iter()
-            .map(|&s| CString::new(s))
-            .collect::<Result<Vec<_>, _>>()?;
+        self.custom_headers =
+            custom_headers.iter().map(|&s| CString::new(s)).collect::<Result<Vec<_>, _>>()?;
         self.custom_headers_ptrs = self.custom_headers.iter().map(|s| s.as_ptr()).collect();
         Ok(self)
     }
@@ -813,10 +781,8 @@ impl<'cb> PushOptions<'cb> {
 
     /// Set extra headers for this push operation.
     pub fn custom_headers(&mut self, custom_headers: &[&str]) -> Result<&mut Self, Error> {
-        self.custom_headers = custom_headers
-            .iter()
-            .map(|&s| CString::new(s))
-            .collect::<Result<Vec<_>, _>>()?;
+        self.custom_headers =
+            custom_headers.iter().map(|&s| CString::new(s)).collect::<Result<Vec<_>, _>>()?;
         self.custom_headers_ptrs = self.custom_headers.iter().map(|s| s.as_ptr()).collect();
         Ok(self)
     }
@@ -826,15 +792,10 @@ impl<'cb> PushOptions<'cb> {
         &mut self,
         remote_push_options: &[&str],
     ) -> Result<&mut Self, Error> {
-        self.remote_push_options = remote_push_options
-            .iter()
-            .map(|&s| CString::new(s))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.remote_push_options_ptrs = self
-            .remote_push_options
-            .iter()
-            .map(|s| s.as_ptr())
-            .collect();
+        self.remote_push_options =
+            remote_push_options.iter().map(|&s| CString::new(s)).collect::<Result<Vec<_>, _>>()?;
+        self.remote_push_options_ptrs =
+            self.remote_push_options.iter().map(|s| s.as_ptr()).collect();
         Ok(self)
     }
 }

@@ -1,39 +1,35 @@
-use gpui::{AsyncApp, Context, WeakEntity};
-use shared_types::GraphSeedFilter;
+use gpui::Context;
+use shared_errors::Result;
 
 use super::operations::push_note;
 use super::{RepositoryState, RepositoryView, WriteQueue};
 use crate::copy;
+use crate::runtime::SavedGraphView;
 
 impl RepositoryView {
-    pub(super) fn restore_graph_view(&mut self, cx: &mut Context<Self>) {
-        let loading = self.runtime.graph_view(self.path.clone());
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = loading.await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| match outcome {
-                Ok(saved) => {
-                    if saved.pinned_ref.is_none() {
-                        view.load_history_preview(saved.seed_filter.clone(), cx);
-                    }
-                    if view.graph.pinned_ref().is_none()
-                        && let Some(reference) = saved.pinned_ref
-                    {
-                        view.apply_pin(Some(reference), cx);
-                    }
-                    if view.graph.seed_filter().is_none() {
-                        view.apply_seed_filter(saved.seed_filter, cx);
-                    }
+    pub(super) fn open_with_graph_view(
+        &mut self,
+        saved: Result<SavedGraphView>,
+        cx: &mut Context<Self>,
+    ) {
+        match saved {
+            Ok(saved) => {
+                if saved.pinned_ref.is_none() {
+                    self.load_history_preview(saved.seed_filter.clone(), cx);
                 }
-                Err(error) => {
-                    push_note(&messages, copy::GRAPH_VIEW_LOAD_FAILED, Some(error.to_string()), cx)
+                if self.graph.pinned_ref().is_none() {
+                    self.graph.pin(saved.pinned_ref, &[]);
                 }
-            });
-        })
-        .detach();
+                if self.graph.seed_filter().is_none() {
+                    self.graph.set_seed_filter(saved.seed_filter);
+                }
+            }
+            Err(error) => {
+                push_note(&self.messages, copy::GRAPH_VIEW_LOAD_FAILED, Some(error.to_string()), cx)
+            }
+        }
+        self.reload(cx);
+        self.restart_history(cx);
     }
 
     pub(super) fn pin_graph(&mut self, reference: Option<String>, cx: &mut Context<Self>) {
@@ -80,20 +76,6 @@ impl RepositoryView {
     fn filter_changed(&mut self, cx: &mut Context<Self>) {
         self.persist_seed_filter(cx);
         self.reload_history(cx);
-        cx.notify();
-    }
-
-    fn apply_seed_filter(&mut self, filter: Option<GraphSeedFilter>, cx: &mut Context<Self>) {
-        let mut changed = self.graph.set_seed_filter(filter);
-        if let RepositoryState::Ready(data) = &self.state
-            && self.graph.reconcile(&data.branches).filter_dropped
-        {
-            self.persist_seed_filter(cx);
-            changed = true;
-        }
-        if changed {
-            self.reload_history(cx);
-        }
         cx.notify();
     }
 

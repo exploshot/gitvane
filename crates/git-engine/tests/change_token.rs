@@ -297,3 +297,35 @@ fn unborn_repositories_have_stable_tokens_and_detect_the_first_index_write() {
     assert_eq!(index.len(), 1, "unborn index population");
     assert_ne!(git_engine::get_repository_change_token(path).unwrap(), before);
 }
+
+#[test]
+fn watch_impact_names_only_the_checkout_a_change_touches() {
+    let fixture = Fixture::new();
+    let outside = tempfile::tempdir().unwrap();
+    let linked = outside.path().canonicalize().unwrap().join(LINKED_WORKTREE_NAME);
+    let main = fixture.directory.path().canonicalize().unwrap();
+    fixture.repo.worktree(LINKED_WORKTREE_NAME, &linked, None).unwrap();
+    let git_dir = main.join(".git");
+    let watch = git_engine::repository_watch_relevance(fixture.path()).unwrap();
+    let cases = [
+        (main.join(TRACKED), false, true, Some(&main)),
+        (git_dir.join("index"), false, true, Some(&main)),
+        (linked.join(TRACKED), false, false, Some(&linked)),
+        (git_dir.join("worktrees/linked/index"), false, false, Some(&linked)),
+        (git_dir.join("worktrees/linked/HEAD"), true, false, None),
+        (git_dir.join("refs/heads/feature"), true, false, None),
+        (main.join("target/output.o"), false, false, None),
+    ];
+    let mut touched = 0;
+    for (path, repository, current, checkout) in cases {
+        let impact = watch.impact(std::slice::from_ref(&path)).unwrap();
+        let expected = git_engine::RepositoryWatchImpact {
+            repository,
+            current,
+            checkouts: checkout.into_iter().cloned().collect(),
+        };
+        assert_eq!(impact, expected, "{}", path.display());
+        touched += impact.checkouts.len();
+    }
+    assert_eq!(touched, 4);
+}

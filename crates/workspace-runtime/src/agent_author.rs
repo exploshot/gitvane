@@ -17,8 +17,9 @@ use shared_types::agent_runtime::{
 use shared_types::durable::AgentCli;
 use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
-use store::{AgentRunRecord, SqlStore};
+use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits};
 
+use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::RunServices;
 use crate::blocking::run_blocking;
 use crate::dashboard_session::DashboardSession;
@@ -558,7 +559,7 @@ pub async fn runs_behind_pull_request(
     let mut runs = Vec::new();
     let mut unreadable = 0;
     if !stamp.pull_requests.is_empty() {
-        for record in store.agent_run_records(stamp.repository_id.clone()).await? {
+        for record in store.agent_run_records([stamp.repository_id.clone()].into()).await? {
             match record.and_then(|record| Ok((authored_pull_request(&record)?, record.run))) {
                 Ok((Some(id), run)) if stamp.pull_requests.contains(&id) => runs.push(run),
                 Ok(_) => {}
@@ -589,7 +590,39 @@ pub async fn publish_author_run(
     } else {
         author_artifact(repo_path, record, &GitAuthor)?
     };
-    publish_author_artifact(repo_path, artifact, store, environment).await
+    let delivery = author_delivery(record, &artifact)?;
+    let outcome = publish_author_artifact(repo_path, artifact, store, environment).await?;
+    if let (
+        Some(delivery),
+        AuthorPublishOutcome::Published { .. } | AuthorPublishOutcome::ProjectionPending { .. },
+    ) = (delivery, &outcome)
+    {
+        record_delivery(store, delivery).await;
+    }
+    Ok(outcome)
+}
+
+pub(crate) fn author_delivery(
+    record: &AgentRunRecord,
+    artifact: &AuthorArtifact,
+) -> Result<Option<StoredAgentRunDelivery>> {
+    let (AuthorArtifact::New { id, head_oid, .. } | AuthorArtifact::Revision { id, head_oid, .. }) =
+        artifact
+    else {
+        return Ok(None);
+    };
+    Ok(parse_author_task(&record.task_ref)?.map(|task| {
+        let (AuthorTask::New { base_oid, .. } | AuthorTask::Revision { base_oid, .. }) = task;
+        StoredAgentRunDelivery {
+            run_id: record.run.run_id.to_hex(),
+            repository_id: record.run.repository_id.clone(),
+            local_pull_request_id: id.clone(),
+            delivered_at_ms: record.run.updated_at_ms,
+            commits: Some(StoredDeliveredCommits { base_oid, head_oid: head_oid.clone() }),
+            local_merge: None,
+            pull_request: None,
+        }
+    }))
 }
 
 pub async fn publish_author_artifact(

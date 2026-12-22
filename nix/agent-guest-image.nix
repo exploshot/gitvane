@@ -40,6 +40,8 @@ let
   claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
   antigravityPermissions = pkgs.writeText "antigravity-settings.json" (builtins.toJSON {
+    agentMode = "default";
+    toolPermission = "request-review";
     permissions = {
       allow = [ "mcp(*)" ];
       deny = [
@@ -55,17 +57,49 @@ let
   # see NGG-4350: Google's terms forbid shipping agy, the host supplies it
   antigravity = pkgs.writeScriptBin "agy" ''
     #!${busybox}/bin/sh
+    set -e
+    clear_except() {
+      directory=$1
+      shift
+      if [ -L "$directory" ] || [ ! -d "$directory" ]; then
+        rm -rf "$directory"
+        mkdir "$directory"
+      fi
+      for entry in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        for kept in "$@"; do
+          if [ "''${entry##*/}" = "$kept" ]; then
+            continue 2
+          fi
+        done
+        rm -rf "$entry"
+      done
+    }
     export AGY_CLI_DISABLE_AUTO_UPDATE=true
     export HOME=/run/gitvane/antigravity-home
     export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
     export HTTPS_PROXY=http://127.0.0.1:43175
     umask 077
-    mkdir -p "$HOME/.gemini/config" "$HOME/.gemini/antigravity-cli"
+    state="$HOME/.gemini/antigravity-cli"
+    clear_except "$HOME" .gemini
+    clear_except "$HOME/.gemini" antigravity-cli
+    clear_except "$state" antigravity-oauth-token conversations
+    if [ -L "$state/antigravity-oauth-token" ] || [ ! -f "$state/antigravity-oauth-token" ]; then
+      rm -rf "$state/antigravity-oauth-token"
+    fi
+    if [ -L "$state/conversations" ] || [ ! -d "$state/conversations" ]; then
+      rm -rf "$state/conversations"
+    else
+      find "$state/conversations" -type l -exec rm -f {} ';'
+    fi
+    mkdir "$HOME/.gemini/config"
     if [ -z "''${GITVANE_ANTIGRAVITY_MCP:-}" ]; then
       GITVANE_ANTIGRAVITY_MCP='{}'
     fi
     printf '%s' "$GITVANE_ANTIGRAVITY_MCP" > "$HOME/.gemini/config/mcp_config.json"
-    cat ${antigravityPermissions} > "$HOME/.gemini/antigravity-cli/settings.json"
+    printf '{}' > "$HOME/.gemini/config/hooks.json"
+    chmod 0400 "$HOME/.gemini/config/mcp_config.json" "$HOME/.gemini/config/hooks.json"
+    cat ${antigravityPermissions} > "$state/settings.json"
     unset GITVANE_ANTIGRAVITY_MCP
     cd /run/gitvane/antigravity
     exec /run/gitvane/antigravity/antigravity "$@"

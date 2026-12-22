@@ -58,6 +58,47 @@ pub struct StoredAgentRunUsage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAgentRunDelivery {
+    pub run_id: String,
+    pub repository_id: String,
+    pub local_pull_request_id: String,
+    pub delivered_at_ms: i64,
+    pub commits: Option<StoredDeliveredCommits>,
+    pub local_merge: Option<StoredDeliveryMerge>,
+    pub pull_request: Option<StoredDeliveredPullRequest>,
+}
+
+impl StoredAgentRunDelivery {
+    pub fn merge(&self) -> Option<&StoredDeliveryMerge> {
+        match &self.pull_request {
+            Some(pull_request) => pull_request.merge.as_ref(),
+            None => self.local_merge.as_ref(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDeliveredCommits {
+    pub base_oid: String,
+    pub head_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDeliveryMerge {
+    pub oid: String,
+    pub merged_at_ms: i64,
+    pub edited: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDeliveredPullRequest {
+    pub provider_repository_id: String,
+    pub remote_id: String,
+    pub number: i32,
+    pub merge: Option<StoredDeliveryMerge>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAgentRunProvenance {
     pub run_id: String,
     pub fence: i64,

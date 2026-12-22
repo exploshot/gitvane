@@ -4,6 +4,8 @@ mod admitted_reads;
 mod agent_author;
 #[path = "../agent_bus.rs"]
 mod agent_bus;
+#[path = "../agent_deliveries.rs"]
+mod agent_deliveries;
 #[path = "../agent_environment.rs"]
 mod agent_environment;
 #[path = "../agent_history.rs"]

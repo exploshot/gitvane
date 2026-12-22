@@ -3,7 +3,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use gitvane_core::antigravity::{ANTIGRAVITY_TERMS_URL, AntigravityAvailability};
+use gitvane_core::antigravity::{
+    ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL, AntigravityAvailability,
+};
 use gitvane_core::model_providers::{
     ModelKeyService, ModelProviderAccount, ModelProviderAvailability, ModelProviderLane,
     ModelProviderSnapshot,
@@ -667,6 +669,10 @@ fn account_actions(
             actions.push(action(
                 copy::MODEL_ANTIGRAVITY_SIGN_OUT,
                 ManagedCommand::SignOutModel(id.clone()),
+            ));
+            actions.push(action(
+                copy::MODEL_ANTIGRAVITY_REMOVE_ACCESS,
+                ManagedCommand::OpenLink(ANTIGRAVITY_ACCESS_URL.to_owned()),
             ));
         }
     }

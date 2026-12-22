@@ -1,23 +1,31 @@
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
+    WorktreeDisposition,
+};
 use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource,
     MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
     MultiplanSnapshot,
 };
 use store::{
-    ForeignOwner, LocalDirectoryPath, RecordId, RepositoryRecord, StoredSpaceDocument,
-    StoredSpaceEntry, StoredSpaceEntryKind, StoredSpaceEntryState, StoredSpaceLink,
+    AgentRunRecord, ForeignOwner, LocalDirectoryPath, RecordId, RepositoryRecord,
+    StoredSpaceDocument, StoredSpaceEntry, StoredSpaceEntryKind, StoredSpaceEntryState,
+    StoredSpaceLink,
 };
 use team_docs::{
     DeviceCode, DeviceKey, DocumentIdentity, KeyVault, MAX_PAYLOAD_BYTES, MultiplanDocument,
     PROGRAMME_ROTATION_BYTES, ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReplicaDocument,
-    Seat, SpaceChange, SpaceEntry, UpdateForm, encode_hex,
+    Seat, SpaceChange, SpaceEntry, UpdateForm, WEEK_MS, WeeklyTotal, WeeklyTotalsDocument,
+    encode_hex, week_start_ms,
 };
+use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::multiplan_actions::create;
-use workspace_runtime::operational_settings::answer_pointer_question;
+use workspace_runtime::operational_settings::{answer_pointer_question, update_app_settings};
 use workspace_runtime::space_presence::{
     Followed, PlanPoint, PlanPresence, PresenceDelivery, SpacePresence,
 };
@@ -79,7 +87,7 @@ async fn record(device: &Device, git_dir: &str) -> RecordId {
 async fn register(device: &Device, git_dir: &str) -> RecordId {
     let repository = record(device, git_dir).await;
     let link = StoredSpaceLink { root: "a".repeat(40), space: SPACE };
-    let scope = trust_scope_at(git_dir).expect("trust scope");
+    let scope = trust_scope_at(&device.store, git_dir).expect("trust scope");
     store::link_space_repository(&device.store, &scope, &link, None).expect("link");
     repository
 }
@@ -338,10 +346,16 @@ fn unplanned() -> ProgrammeStatement {
 }
 
 fn long_history(team: &Team, author: u8, programme: &DocumentIdentity) -> Vec<Vec<u8>> {
-    let document = MultiplanDocument::named(&programme.name(), 1).expect("document");
+    let name = programme.name();
+    let begun = MultiplanDocument::named(&name, 1).expect("document");
+    let mut written = begun.all_updates().expect("updates");
     let mut statement = unplanned();
     let (mut logged, mut entries) = (Vec::new(), Vec::new());
-    while document.all_updates().expect("updates").len() <= MAX_PAYLOAD_BYTES * 17 / 16 {
+    let mut peer = 1;
+    while written.len() <= MAX_PAYLOAD_BYTES * 17 / 16 {
+        peer += 1;
+        let document = MultiplanDocument::replica(&name, peer).expect("replica");
+        document.merge(&written).expect("merged");
         let count = 15 * entries.len();
         statement.plans = noisy_plans(count..count + 15);
         document.state(&key(author), Some(&statement)).expect("stated");
@@ -353,6 +367,8 @@ fn long_history(team: &Team, author: u8, programme: &DocumentIdentity) -> Vec<Ve
             logged.extend(opened.spans().expect("spans"));
             entries.push(entry);
         }
+        written = document.all_updates().expect("updates");
+        document.snapshot().expect("a document that a device can store");
     }
     entries
 }
@@ -428,7 +444,7 @@ async fn an_outgrown_programme_moves_to_a_new_document_that_only_an_admin_can_op
     let name = programme.name();
     let old = logged.iter().filter(|(_, row)| row.document.as_ref() == Some(&name));
     let old: Vec<u64> = old.map(|(seq, _)| *seq).collect();
-    assert!(old.len() > 2);
+    assert_eq!(old.len(), 2);
     team.log.overwrite(&old).await;
     assert_ne!(reader.pull().await.unsaved_entries, 0);
     owner.publish().await;
@@ -556,4 +572,98 @@ async fn a_copy_that_another_device_of_the_owner_removed_is_not_relied_on() {
     let rows = logged(&late);
     assert!(rows.len() > later.len());
     assert!(rows.iter().all(|row| row.state == StoredSpaceEntryState::Merged));
+}
+
+fn run_of_last_week(repository: &str) -> AgentRunRecord {
+    let started_at_ms = now_ms().expect("clock") - WEEK_MS;
+    AgentRunRecord {
+        run: AgentRun {
+            run_id: AgentRunId::from_bytes([1; 16]),
+            run_group_id: RunGroupId::new("group".to_owned()).expect("group"),
+            repository_id: repository.to_owned(),
+            display_name: Some("Fix the secret customer import".to_owned()),
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::Author,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: started_at_ms,
+            updated_at_ms: started_at_ms,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: "secret task".to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    }
+}
+
+fn weekly_totals(device: &Device) -> Vec<WeeklyTotal> {
+    let name = DocumentIdentity::weekly_totals(space(), &"a".repeat(40)).expect("identity").name();
+    let document = WeeklyTotalsDocument::named(&name, 1).expect("document");
+    for update in store::list_team_changes(&device.store, &name).expect("stored") {
+        document.merge(&update).expect("merge");
+    }
+    let owner = BTreeSet::from([key(OWNER).device_id().to_hex()]);
+    document.totals(&owner).expect("totals").into_iter().map(|stated| stated.total).collect()
+}
+
+#[tokio::test]
+async fn weekly_totals_leave_the_device_only_while_the_switch_is_on() {
+    let (_repository, git_dir) = bare_repository();
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    for device in [&owner, &reader] {
+        register(device, &git_dir).await;
+    }
+    let record = run_of_last_week(&git_dir);
+    let expected = WeeklyTotal {
+        week_start_ms: week_start_ms(record.run.created_at_ms),
+        repository: None,
+        agent: None,
+        runs: 1,
+        finished: 0,
+        completed: 0,
+        duration_ms: 0,
+        delivered: 0,
+        merged: 0,
+        edited: 0,
+        edit_known: 0,
+    };
+    owner.store.insert_agent_run(record).await.expect("run");
+    let share = |on| {
+        update_app_settings(&owner.store, |settings| {
+            settings.presence.share_weekly_totals = on;
+            Ok(())
+        })
+        .expect("settings");
+    };
+    assert_eq!(owner.publish().await, 0);
+    share(true);
+    assert_eq!(owner.publish().await, 1);
+    reader.pull().await;
+    assert_eq!(weekly_totals(&reader), [expected]);
+    share(false);
+    assert_eq!(owner.publish().await, 1);
+    reader.pull().await;
+    assert!(weekly_totals(&reader).is_empty());
+    share(true);
+    assert_eq!(owner.publish().await, 1);
+    let scope = trust_scope_at(&owner.store, &git_dir).expect("trust scope");
+    assert!(store::unlink_space_repository(&owner.store, &scope).expect("unlinked"));
+    assert_eq!(owner.publish().await, 1);
+    reader.pull().await;
+    assert!(weekly_totals(&reader).is_empty());
 }

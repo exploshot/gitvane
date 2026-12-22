@@ -79,7 +79,6 @@ cleanup_checks! {
     CheckoutIdentity => "checkout device and inode match the record",
     CheckoutAbsent => "restore destination is absent",
     CheckoutPresent => "checkout exists for its recorded branch",
-    QuarantineAbsent => "quarantine is not already recorded",
     QuarantineParent => "quarantine belongs to the recorded staging directory",
     QuarantinePrefix => "quarantine filename has the staged deletion prefix",
     QuarantineIdentity => "quarantine staged identity matches the checkout",

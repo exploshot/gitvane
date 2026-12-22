@@ -3,6 +3,7 @@ use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rustix::fs::{FlockOperation, OFlags, flock};
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,8 @@ use crate::sidecar_lock::open_private_file;
 
 const DIRECTORY: &str = "antigravity";
 const PROGRAM_FILE: &str = "program";
+const TEMPORARY_PREFIX: &str = ".download-";
+const ABANDONED_DOWNLOAD_IDLE: Duration = Duration::from_secs(60 * 60);
 const RECORD_FILE: &str = "program.json";
 const ACCOUNT_DISK_FILE: &str = "antigravity-account.ext4";
 const ACCOUNT_LOCK_FILE: &str = "antigravity-account.lock";
@@ -84,7 +87,8 @@ impl AntigravityDownload {
     pub fn begin(data_dir: &Path, pin: AntigravityPin) -> Result<Self> {
         let directory = data_dir.join(DIRECTORY);
         create_private_directory(&directory)?;
-        let archive = NamedTempFile::new_in(&directory).map_err(storage)?;
+        remove_abandoned_downloads(&directory)?;
+        let archive = temporary_file(&directory)?;
         Ok(Self { directory, archive, digest: Sha512::new(), received: 0, pin })
     }
 
@@ -107,14 +111,14 @@ impl AntigravityDownload {
             return Err(download_failed(AntigravityDownloadFailure::ChecksumMismatch));
         }
         archive.seek(SeekFrom::Start(0)).map_err(storage)?;
-        let mut program = NamedTempFile::new_in(&directory).map_err(storage)?;
+        let mut program = temporary_file(&directory)?;
         let (sha256, bytes) = unpack_program(archive.as_file_mut(), program.as_file_mut())?;
         program
             .as_file()
             .set_permissions(fs::Permissions::from_mode(GUEST_DISK_FILE_MODE))
             .map_err(storage)?;
         program.as_file().sync_all().map_err(storage)?;
-        let mut record = NamedTempFile::new_in(&directory).map_err(storage)?;
+        let mut record = temporary_file(&directory)?;
         serde_json::to_writer(
             record.as_file_mut(),
             &ProgramRecord { version: pin.version.to_owned(), sha256, bytes },
@@ -125,6 +129,29 @@ impl AntigravityDownload {
         record.persist(directory.join(RECORD_FILE)).map_err(|error| storage(error.error))?;
         File::open(&directory).and_then(|directory| directory.sync_all()).map_err(storage)
     }
+}
+
+fn temporary_file(directory: &Path) -> Result<NamedTempFile> {
+    tempfile::Builder::new().prefix(TEMPORARY_PREFIX).tempfile_in(directory).map_err(storage)
+}
+
+fn remove_abandoned_downloads(directory: &Path) -> Result<()> {
+    for entry in fs::read_dir(directory).map_err(storage)? {
+        let entry = entry.map_err(storage)?;
+        if !entry.file_name().as_encoded_bytes().starts_with(TEMPORARY_PREFIX.as_bytes()) {
+            continue;
+        }
+        let modified = match entry.metadata() {
+            Ok(metadata) => metadata.modified().map_err(storage)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(storage(error)),
+        };
+        if modified.elapsed().is_ok_and(|idle| idle > ABANDONED_DOWNLOAD_IDLE) {
+            remove_file(&entry.path())
+                .map_err(|_| download_failed(AntigravityDownloadFailure::Storage))?;
+        }
+    }
+    Ok(())
 }
 
 fn unpack_program(archive: &mut File, program: &mut File) -> Result<([u8; 32], u64)> {

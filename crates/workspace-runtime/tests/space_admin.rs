@@ -346,7 +346,7 @@ async fn a_peer_gets_a_linked_document_and_git_does_not() {
     let linked = Linked::new().await;
     let admission = Arc::new(linked.scope.admit(&linked.path).expect("admission"));
     let requester = identity(READER).device_id();
-    let repository = trust_scope(&admission).expect("trust scope");
+    let repository = trust_scope(&linked.store, admission.common()).expect("trust scope");
     store::trust_device(&linked.store, &repository, &requester.to_hex()).expect("trusted");
     let vault = memory_vault();
     vault.write(&[OWNER; 32]).expect("seed");
@@ -394,7 +394,7 @@ async fn a_repository_moves_to_another_space_only_after_unlinking_and_naming_the
     };
     assert_refused(None);
     assert_refused(Some(space()));
-    let repository = trust_scope_at(path).expect("trust scope");
+    let repository = trust_scope_at(&linked.store, path).expect("trust scope");
     assert!(store::unlink_space_repository(&linked.store, &repository).expect("unlinked"));
     assert_refused(None);
     assert!(relink(Some(space())).expect("moved").linked);

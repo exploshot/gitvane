@@ -390,16 +390,14 @@ fn mutate_prepared(
         _ => None,
     };
     let mut stored_key = None;
+    let mut signed_in_disk = None;
     if let Some(account) = &removed {
-        let (registry, revision) = store.load_configured_account_registry_revision()?;
-        if let Some(profile) = registry
-            .accounts()
-            .iter()
-            .find(|profile| &profile.id == account)
-            .filter(|_| revision == expected_revision)
-        {
+        let (registry, _) = store.load_configured_account_registry_revision()?;
+        if let Some(profile) = registry.accounts().iter().find(|profile| &profile.id == account) {
             if profile.tool == AccountToolKind::Antigravity {
-                antigravity::delete_account_disk(&profile_root.join(profile.directory_name()))?;
+                signed_in_disk =
+                    antigravity::account_disk(&profile_root.join(profile.directory_name()))?
+                        .map(|disk| (disk, profile.clone()));
             }
             stored_key = Some(model_key_handle(account.as_str()))
                 .filter(|own| profile.credential.key_handle() == Some(own.as_str()));
@@ -407,6 +405,18 @@ fn mutate_prepared(
     }
     let (registry, revision) =
         store.mutate_configured_account_registry(expected_revision, mutation)?;
+    if let Some((disk, profile)) = signed_in_disk
+        && let Err(error) = disk.delete()
+    {
+        return Err(
+            match store
+                .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(profile))
+            {
+                Ok(_) => error,
+                Err(restore) => error.with_cleanup(restore),
+            },
+        );
+    }
     if let Some(account) = &removed {
         key_checks()?.remove(account.as_str());
     }
@@ -708,12 +718,11 @@ pub fn agent_setup_gaps(
     let provider = registry.accounts().iter().any(|account| {
         account.enabled
             && account_usable(account)
+            && account.tool != AccountToolKind::Antigravity
             && !matches!(account.credential, AccountCredentialReference::Endpoint { .. })
     });
     let guest = status.effective_backend == Some(IsolationClass::MicroVm);
-    let agent =
-        [status.codex_installed, status.claude_code_installed, status.antigravity_installed]
-            .contains(&Some(true));
+    let agent = [status.codex_installed, status.claude_code_installed].contains(&Some(true));
     [
         (!provider).then_some(AgentSetupGap::ModelProvider),
         (!guest).then_some(AgentSetupGap::GuestImage),

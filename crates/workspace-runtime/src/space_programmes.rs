@@ -13,23 +13,22 @@ use shared_types::multiplan::{
 };
 use shared_types::provider::ProviderKind;
 use store::{
-    ForeignOwner, ProviderAccountRecord, RecordId, SpaceHash, SpacePendingReason, SqlStore,
-    StoredProviderKind, StoredSpaceDocument, StoredSpaceEntryState, StoredSpaceLink,
+    ForeignOwner, ProviderAccountRecord, RecordId, RepositoryRecord, SpaceHash, SpacePendingReason,
+    SqlStore, StoredProviderKind, StoredSpaceDocument, StoredSpaceEntryState, StoredSpaceLink,
 };
 use team_docs::{
     DeviceId, DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PROGRAMME_HISTORY_SHARE,
     PROGRAMME_ROTATION_BYTES, PlanFacts, Programme, ProgrammeDependency, ProgrammeGroup,
-    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ProgrammeStep, ReportedPlan, SpaceId,
-    SpaceIdentity, SpaceKeys, StateOutcome, TeamDocumentKind,
+    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ProgrammeStep, ReportedPlan, Schema,
+    SpaceId, SpaceIdentity, SpaceKeys, StateOutcome, TeamDocument, TeamDocumentKind,
 };
 use url::Url;
 
 use crate::blocking::run_blocking;
 use crate::multiplan::analyse_multiplan;
 use crate::multiplan_imports::refresh_provider_facts;
-use crate::repository_scope::repository_identity_from_directory;
 use crate::space_replica::{OpenSpace, document_identity};
-use crate::team_identity::local_device;
+use crate::team_identity::{RepositoryMark, local_device, recognise};
 
 const OPERATION: &str = "space_programmes";
 const SHARED_PROGRAMME_PREFIX: &str = "shared:";
@@ -149,7 +148,7 @@ impl SharedProgramme {
 
 type SpaceLinks = Vec<(String, StoredSpaceLink)>;
 
-fn linked_roots(links: SpaceLinks, space: SpaceId) -> BTreeMap<String, String> {
+pub(crate) fn linked_roots(links: SpaceLinks, space: SpaceId) -> BTreeMap<String, String> {
     links
         .into_iter()
         .filter(|(_, link)| link.space == *space.as_bytes())
@@ -201,15 +200,27 @@ async fn linked_root(
     let Some(record) = store.find_repository(id).await? else {
         return Ok(None);
     };
+    repository_root(store, &record, roots).await
+}
+
+pub(crate) async fn repository_root(
+    store: &SqlStore,
+    record: &RepositoryRecord,
+    roots: &BTreeMap<String, String>,
+) -> Result<Option<String>> {
     let directory = PathBuf::from(record.canonical_git_dir.as_str());
-    let identity = run_blocking(OPERATION, move || {
+    let mark = run_blocking(OPERATION, move || {
         if git_engine::git_directory_unavailable_reason(&directory).is_some() {
             return Err(Error::RepositoryPathUnavailable { path: directory });
         }
-        repository_identity_from_directory(&directory)
+        RepositoryMark::of(&directory)
     })
     .await?;
-    Ok(roots.get(identity.as_str()).cloned())
+    let repository = recognise(store, mark)?;
+    if store::get_space_link(store, &repository)?.is_none() {
+        return Ok(None);
+    }
+    Ok(roots.get(&repository).cloned())
 }
 
 struct LinkedRepositories {
@@ -342,16 +353,20 @@ async fn provider_view(store: &SqlStore, pr: &MultiplanPr) -> Result<(String, Op
     Ok((repository.full_path, url))
 }
 
+pub(crate) const fn provider_kind(account: &ProviderAccountRecord) -> ProviderKind {
+    match account.provider_kind {
+        StoredProviderKind::GitHub => ProviderKind::GitHub,
+        StoredProviderKind::GitLab => ProviderKind::GitLab,
+        StoredProviderKind::Forgejo => ProviderKind::Forgejo,
+    }
+}
+
 fn change_request_url(
     account: &ProviderAccountRecord,
     full_path: &str,
     number: i32,
 ) -> Result<String> {
-    let kind = match account.provider_kind {
-        StoredProviderKind::GitHub => ProviderKind::GitHub,
-        StoredProviderKind::GitLab => ProviderKind::GitLab,
-        StoredProviderKind::Forgejo => ProviderKind::Forgejo,
-    };
+    let kind = provider_kind(account);
     let unreadable = || team_docs::rejected(TeamDocumentRejection::Encode);
     let mut url = Url::parse(&account.origin).map_err(|_| unreadable())?;
     url.path_segments_mut()
@@ -589,10 +604,10 @@ pub(crate) fn state_programmes(
         };
         let kept = unavailable.is_some();
         outcome.unread.extend(unavailable);
-        let stated = state(open, &identity, arrives, |document, key| match kept {
+        let stated = state(open, &identity, |document: &MultiplanDocument, key| match kept {
             true if arrives && !document.present()?.contains(&key.device_id().to_hex()) => Ok(None),
-            true => document.state_readable(key, &statement).map(Some),
-            false => document.state(key, Some(&statement)).map(Some),
+            true => arrived(document, key, arrives, document.state_readable(key, &statement)?),
+            false => arrived(document, key, arrives, document.state(key, Some(&statement))?),
         });
         match stated {
             Err(Error::TeamDocument { .. }) => outcome.held.push(identity.name()),
@@ -601,31 +616,35 @@ pub(crate) fn state_programmes(
         settled.insert(id);
     }
     for lineage in lineages.iter().filter(|lineage| !settled.contains(&lineage.id)) {
-        state(open, &lineage.current, lineage.generation > 0, |document, key| {
-            document.state(key, None).map(Some)
+        state(open, &lineage.current, |document: &MultiplanDocument, key| {
+            arrived(document, key, lineage.generation > 0, document.state(key, None)?)
         })?;
     }
     Ok(outcome)
 }
 
-fn state(
+fn arrived(
+    document: &MultiplanDocument,
+    key: &DeviceKey,
+    arrives: bool,
+    outcome: StateOutcome,
+) -> Result<Option<StateOutcome>> {
+    Ok(Some(if arrives && document.arrive(key)? { StateOutcome::Stated } else { outcome }))
+}
+
+pub(crate) fn state<S: Schema>(
     open: &OpenSpace,
     identity: &DocumentIdentity,
-    arrives: bool,
-    restate: impl FnOnce(&MultiplanDocument, &DeviceKey) -> Result<Option<StateOutcome>>,
+    restate: impl FnOnce(&TeamDocument<S>, &DeviceKey) -> Result<Option<StateOutcome>>,
 ) -> Result<StateOutcome> {
     let Some(owner) = open.owner(identity)? else {
         return Ok(StateOutcome::Unchanged);
     };
     let name = identity.name();
-    let document = stored_programme(&open.store, &name)?;
-    let key = open.identity.signing();
-    let Some(mut outcome) = restate(&document, key)? else {
+    let document = stored_document::<S>(&open.store, &name)?;
+    let Some(outcome) = restate(&document, open.identity.signing())? else {
         return Ok(StateOutcome::Unchanged);
     };
-    if arrives && document.arrive(key)? {
-        outcome = StateOutcome::Stated;
-    }
     if !store::claim_team_document(&open.store, &name, &owner, ForeignOwner::Keep)? {
         return Ok(StateOutcome::Unchanged);
     }
@@ -652,7 +671,11 @@ fn state(
 }
 
 pub(crate) fn stored_programme(store: &SqlStore, name: &str) -> Result<MultiplanDocument> {
-    let document = MultiplanDocument::named(name, store::fresh_team_document_peer()?)?;
+    stored_document(store, name)
+}
+
+fn stored_document<S: Schema>(store: &SqlStore, name: &str) -> Result<TeamDocument<S>> {
+    let document = TeamDocument::<S>::named(name, store::fresh_team_document_peer()?)?;
     for update in store::list_team_changes(store, name)? {
         document.merge(&update)?;
     }

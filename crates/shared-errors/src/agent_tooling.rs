@@ -66,6 +66,8 @@ pub enum AgentStreamRejection {
     SessionMissing,
     #[error("resume was requested while no account limit is pending")]
     ResumeWithoutLimit,
+    #[error("Antigravity used one of its own tools, which GitVane does not allow")]
+    BuiltInTool,
     #[error("unknown event sha256:{sha256}")]
     UnknownEvent { sha256: CliEventDigest },
 }

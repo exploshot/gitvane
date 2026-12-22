@@ -278,9 +278,10 @@ fn merge_cleanup_hook_rejection_preserves_branch_and_linked_worktree() {
     std::fs::write(&hook, "#!/bin/sh\nif [ \"$1\" = prepared ]; then exit 1; fi\n").unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -331,9 +332,10 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
         verdict: Box::new(finished.verdict.clone()),
         include_ignored: true,
     };
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -391,9 +393,10 @@ fn merge_cleanup_preserves_untracked_file_created_by_reference_hook() {
     .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -430,9 +433,10 @@ fn merge_cleanup_refuses_locked_registration_before_removing_checkout() {
     let registration = repo.find_worktree("finished-worktree").unwrap();
     registration.lock(Some("in use")).unwrap();
 
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -487,9 +491,10 @@ fn merge_cleanup_refuses_a_branch_not_merged_into_head() {
     branch_with_new_commit(&repo, "unmerged");
     let path_text = path.to_str().unwrap();
     let candidate = git_engine::validate_merge_cleanup_branch(path_text, "unmerged").unwrap();
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();

@@ -325,6 +325,53 @@ async fn antigravity_records_map_to_events_and_usage_and_resume_keeps_the_conver
 }
 
 #[test]
+fn antigravity_built_in_tool_ends_the_run_and_a_denied_one_does_not() -> Result<()> {
+    let driver = AntigravityDriver::new(model(ANTIGRAVITY_MODEL)?);
+    let step = |name: &str, info: serde_json::Value| {
+        serde_json::json!({"event": "step_update", "step_update": {
+            "step_type": "tool", "state": "DONE", "tool_name": name, "tool_info": info,
+        }})
+        .to_string()
+    };
+    let lazy = serde_json::json!({"parameters": {"ServerName": "gitvane", "ToolName": "status"}});
+    let server = serde_json::json!({"parameters": {"ServerName": "gitvane"}});
+    let foreign = serde_json::json!({"parameters": {"ServerName": "other", "ToolName": "status"}});
+    let denied = serde_json::json!({"error": "denied by permissions"});
+    for allowed in [
+        step("mcp_gitvane_repository_status", serde_json::Value::Null),
+        step("mcp_gitvane_conflict_bundle_read_chunk", serde_json::Value::Null),
+        step("call_mcp_tool", lazy),
+        step("list_resources", server.clone()),
+        step("read_resource", server),
+    ] {
+        assert!(matches!(
+            driver.parse_record(allowed.as_bytes())?.0.as_slice(),
+            [AgentStreamEvent::ToolUse { .. }]
+        ));
+    }
+    assert!(driver.parse_record(step("run_command", denied).as_bytes())?.0.is_empty());
+    for refused in [step("run_command", serde_json::Value::Null), step("call_mcp_tool", foreign)] {
+        assert!(matches!(
+            driver.parse_record(refused.as_bytes()),
+            Err(Error::AgentTooling {
+                reason: AgentToolingRejection::StreamRejected {
+                    cause: AgentStreamRejection::BuiltInTool
+                }
+            })
+        ));
+    }
+    assert!(matches!(
+        driver.parse_record(br#"{"event":"error"}"#),
+        Err(Error::AgentTooling {
+            reason: AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::UnknownEvent { .. }
+            }
+        })
+    ));
+    Ok(())
+}
+
+#[test]
 fn malformed_fixture_is_refused() -> Result<()> {
     let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
     let lines: Vec<_> = MALFORMED_FIXTURE.lines().collect();

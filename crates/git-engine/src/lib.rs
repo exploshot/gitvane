@@ -258,13 +258,13 @@ pub use merge::{
 pub use merge_cleanup::{
     BranchCleanupCondition, BranchCleanupPreflight, MergeCleanupCandidate, MergeCleanupMovePhase,
     abandon_merge_cleanup, cleanup_branch, cleanup_branch_with_recovery_move,
-    cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
-    read_merge_cleanup_record, record_merge_cleanup, validate_merge_cleanup_branch,
+    clear_merge_cleanup_record, merge_cleanup_candidate, read_merge_cleanup_record,
+    record_merge_cleanup, stage_branch_cleanup, validate_merge_cleanup_branch,
 };
 #[cfg(unix)]
 pub use merge_cleanup::{
     merge_cleanup_journal_path, move_merge_cleanup_recovery_with, recovery_checkout_with,
-    remove_merge_cleanup_snapshot_with, stage_merge_cleanup_worktree_with,
+    stage_merge_cleanup_worktree_with,
 };
 pub use merge_discard::MERGE_DISCARD_WORKING_PATCH;
 pub use merge_recovery::{
@@ -453,8 +453,8 @@ mod checkout_reservations;
 
 pub use anchor_source::{
     MAX_BLOB_TEXT_BYTES, MAX_MANIFEST_BLOB_BYTES, MAX_MANIFEST_MATCHES, MAX_MANIFEST_TREE_DEPTH,
-    MAX_MANIFEST_TREE_ENTRIES_WALKED, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
-    RevisionTreeListingTruncation, VENDORED_TREE_DIRECTORY_NAMES,
+    MAX_MANIFEST_TREE_ENTRIES_WALKED, RangeCommit, RevisionBlobReader, RevisionBlobSource,
+    RevisionTreeListing, RevisionTreeListingTruncation, VENDORED_TREE_DIRECTORY_NAMES,
 };
 
 mod review_anchor;

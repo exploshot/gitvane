@@ -2940,6 +2940,7 @@ pub const AGENT_METRICS_SUCCESS_SELECTOR: &str = "agent-metrics-success";
 pub const AGENT_METRICS_TOKENS_SELECTOR: &str = "agent-metrics-tokens";
 pub const AGENT_METRICS_COST_SELECTOR: &str = "agent-metrics-cost";
 pub const AGENT_METRICS_KIND_SELECTOR: &str = "agent-metrics-kinds";
+pub const AGENT_METRICS_AGENT_SELECTOR: &str = "agent-metrics-agents";
 pub const AGENT_METRICS_THROUGHPUT_SELECTOR: &str = "agent-metrics-throughput";
 pub const AGENT_METRICS_ISOLATION_SELECTOR: &str = "agent-metrics-isolation";
 pub const AGENT_METRICS_UNAVAILABLE_SELECTOR: &str = "agent-metrics-unavailable";

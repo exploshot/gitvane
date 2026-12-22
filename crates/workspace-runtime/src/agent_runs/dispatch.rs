@@ -432,6 +432,7 @@ impl RunServices {
                                 stop: Some((&slot.stop_output, &slot.stop_output_notify)),
                                 await_on_interruption: true,
                                 pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
+                                handle: Some(&output_handle),
                             },
                             OutputCapture {
                                 stderr_tail: Some(slot.stderr_tail.as_ref()),

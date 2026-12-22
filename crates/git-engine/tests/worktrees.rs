@@ -1253,8 +1253,10 @@ fn prune_replays_recorded_removal_across_checkout_admin_and_partial_deletion_cra
 #[cfg(unix)]
 #[test]
 fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_interrupted_one() {
-    for interrupted in [false, true] {
-        let fixture = build_fixture(&format!("staged-removal-{interrupted}"));
+    for (interrupted, branch_cleanup) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let fixture = build_fixture(&format!("staged-removal-{interrupted}-{branch_cleanup}"));
         let added = git_engine::add_worktree(
             repo_path(&fixture),
             FEATURE_WORKTREE_NAME,
@@ -1266,13 +1268,28 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
         let checkout = PathBuf::from(&added.worktree.path);
         let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
         let mut staged = None;
-        git_engine::stage_worktree_removal(
-            repo_path(&fixture),
-            &added.worktree.path,
-            0,
-            &mut staged,
-        )
-        .expect("removal must be staged");
+        if branch_cleanup {
+            let candidate =
+                git_engine::validate_merge_cleanup_branch(repo_path(&fixture), FEATURE_BRANCH)
+                    .expect("cleanup candidate");
+            let cleaned = git_engine::stage_branch_cleanup(
+                repo_path(&fixture),
+                &candidate,
+                &git_engine::BranchCleanupCondition::Head,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                &mut staged,
+            )
+            .expect("branch cleanup must be staged");
+            assert!(cleaned.branch_deleted);
+        } else {
+            git_engine::stage_worktree_removal(
+                repo_path(&fixture),
+                &added.worktree.path,
+                0,
+                &mut staged,
+            )
+            .expect("removal must be staged");
+        }
         let staged = staged.expect("files must still wait for deletion");
         assert!(!checkout.exists());
         let records: Vec<_> = std::fs::read_dir(&recovery)

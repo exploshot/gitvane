@@ -3,6 +3,8 @@ mod advisory_store;
 #[cfg(unix)]
 #[path = "../agent_environment_cache.rs"]
 mod agent_environment_cache;
+#[path = "../agent_records_migration.rs"]
+mod agent_records_migration;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]
@@ -203,8 +205,6 @@ mod store_busy_retry;
 mod team_spaces;
 #[path = "../team_trusted_devices_migration.rs"]
 mod team_trusted_devices_migration;
-#[path = "../tool_call_answer_migration.rs"]
-mod tool_call_answer_migration;
 #[path = "../window_bounds.rs"]
 mod window_bounds;
 #[path = "../worktree_view_state.rs"]

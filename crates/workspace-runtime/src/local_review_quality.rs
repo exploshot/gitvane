@@ -22,6 +22,7 @@ use shared_types::{
     RunLocalChecksRequest,
 };
 
+use crate::agent_deliveries::{UNSETTLED_DELIVERIES, settle_local_deliveries};
 use crate::flow_execution::FlowProgress;
 use crate::local_checks::{
     LocalCheckGuest, LocalCheckMutationGate, resolve_local_check_programs,
@@ -876,6 +877,9 @@ async fn merge_with_target(
             }
             Err(error) => Err(error),
         };
+        if let Err(error) = settle_local_deliveries(store, common).await {
+            tracing::warn!(%error, "{UNSETTLED_DELIVERIES}");
+        }
         return Ok(completed_merge(outcome, projection_result));
     }
     Ok(outcome)

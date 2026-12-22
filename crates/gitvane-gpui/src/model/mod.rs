@@ -194,7 +194,7 @@ pub use agent_environment::{
 };
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget, MapWorktree, Worktrees};
 pub use agent_metrics::{
-    KindRow, MetricsReady, MetricsView, RunInspection, Share, ShareRow, TILE_LABELS, metrics_view,
+    MetricsReady, MetricsView, RunInspection, Share, ShareRow, StatsRow, TILE_LABELS, metrics_view,
     throughput_window_start_ms,
 };
 pub use agent_runs::{

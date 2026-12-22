@@ -2,6 +2,7 @@ import importlib.util
 import http.client
 import io
 import json
+import re
 import socket
 import struct
 import threading
@@ -12,6 +13,7 @@ from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[3] / 'nix' / 'guest-egress.py'
+EGRESS_SOURCE = MODULE_PATH.parents[1] / 'crates' / 'providers' / 'src' / 'egress.rs'
 SPEC = importlib.util.spec_from_file_location('guest_egress', MODULE_PATH)
 assert SPEC is not None
 assert SPEC.loader is not None
@@ -24,6 +26,7 @@ SOCKET_TIMEOUT_SECONDS = 0.05
 ROUTING_DEADLINE_SECONDS = 1
 HTTP_FIXTURE_DEADLINE_SECONDS = 5
 HTTP_OK = 200
+ANTIGRAVITY_HOST_COUNT = 6
 LARGE_REPLY_BYTES = 128 * 1024
 HOST_SEND_BUFFER_BYTES = 4096
 SELECTED_CHATGPT_ACCOUNT = 'acct-subscription'
@@ -326,6 +329,13 @@ class GuestEgressTests(unittest.TestCase):
             'account_id': '', 'url': 'https://oauth2.googleapis.com/', 'method': 'CONNECT',
             'body': [], 'headers': [],
         }])
+
+    def test_antigravity_hosts_match_the_hosts_the_app_allows(self):
+        source = EGRESS_SOURCE.read_text(encoding='utf-8')
+        listed = [host for name in ('RUN', 'SIGN_IN') for host in re.findall(
+            r'"([^"]+)"', source.split(f'const ANTIGRAVITY_{name}_HOSTS', 1)[1].split('];', 1)[0])]
+        self.assertEqual(len(listed), ANTIGRAVITY_HOST_COUNT)
+        self.assertEqual(sorted(listed), sorted(module.ANTIGRAVITY_HOSTS))
 
     def test_package_cache_route_rejects_invalid_paths_and_post(self):
         cases = (('GET', '/package/cache.nixos.org/../secrets'),

@@ -502,23 +502,6 @@ pub fn remove_snapshot_directory_with(
 }
 
 #[cfg(unix)]
-pub fn remove_snapshot_directory_recorded_with(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-    after_phase: impl FnMut(SnapshotRemovalPhase, &Path) -> io::Result<()>,
-) -> io::Result<()> {
-    remove_snapshot_directory_bound_with_record(
-        root,
-        entries,
-        SnapshotBounds { parent: None, root: None, protected: None },
-        |_| Ok(()),
-        record_quarantine,
-        after_phase,
-    )
-}
-
-#[cfg(unix)]
 pub fn remove_snapshot_directory_bound_all_recorded(
     root: &Path,
     entries: &[SnapshotEntry],
@@ -887,37 +870,6 @@ fn restore_snapshot_entry(
             quarantine_path.display()
         ))
     })
-}
-
-#[cfg(not(unix))]
-pub fn record_snapshot_directory(root: &Path) -> io::Result<Vec<SnapshotEntry>> {
-    let mut pending = vec![root.to_path_buf()];
-    let mut entries = Vec::new();
-    while let Some(directory) = pending.pop() {
-        let metadata = std::fs::symlink_metadata(&directory)?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        for entry in std::fs::read_dir(&directory)? {
-            let path = entry?.path();
-            let relative = path.strip_prefix(root).map_err(|_| io::ErrorKind::InvalidData)?;
-            let metadata = std::fs::symlink_metadata(&path)?;
-            let kind = if metadata.file_type().is_symlink() {
-                SnapshotKind::Symlink
-            } else if metadata.is_dir() {
-                pending.push(path.clone());
-                SnapshotKind::Directory
-            } else if metadata.is_file() {
-                SnapshotKind::File
-            } else {
-                return Err(io::ErrorKind::InvalidData.into());
-            };
-            let mut entry = SnapshotEntry::new(relative.to_path_buf(), kind);
-            entry.record(root)?;
-            entries.push(entry);
-        }
-    }
-    Ok(entries)
 }
 
 fn recorded_snapshot_metadata(

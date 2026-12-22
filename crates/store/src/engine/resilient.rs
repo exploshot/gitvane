@@ -15,16 +15,11 @@ enum Slot {
 
 pub(crate) struct ResilientEngine {
     slot: Mutex<Slot>,
-    discardable: bool,
 }
 
 impl ResilientEngine {
     pub(crate) fn new(engine: Arc<Engine>) -> Self {
-        Self { slot: Mutex::new(Slot::Open(engine)), discardable: true }
-    }
-
-    pub(crate) fn permanent(engine: Arc<Engine>) -> Self {
-        Self { slot: Mutex::new(Slot::Open(engine)), discardable: false }
+        Self { slot: Mutex::new(Slot::Open(engine)) }
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Slot>> {
@@ -62,7 +57,7 @@ impl ResilientEngine {
     ) -> Result<T> {
         let engine = self.get(open)?;
         let outcome = operation(&engine);
-        if self.discardable && matches!(&outcome, Err(Error::Store { .. })) {
+        if matches!(&outcome, Err(Error::Store { .. })) && engine.is_damaged() {
             self.discard(&engine)?;
             on_discard(&engine)?;
         }

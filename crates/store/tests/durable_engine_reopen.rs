@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use shared_errors::Error;
 use shared_types::{LocalCheckDefinition, LocalRepositoryIdentity};
 use store::{JobSequenceLedger, SqlStore, durable_engine_path, open_peer_sql_store};
 
@@ -41,8 +42,12 @@ fn write_until_failure(runtime: &tokio::runtime::Runtime, store: &SqlStore) -> u
         let identity = LocalRepositoryIdentity::new(format!("repo-oversized-{attempt}"));
         let definition =
             definition("oversized", OVERSIZED_ARGUMENT_COUNT, OVERSIZED_ARGUMENT_BYTES);
-        if runtime.block_on(store.put_local_check_definition(identity, definition)).is_err() {
-            return attempt;
+        match runtime.block_on(store.put_local_check_definition(identity, definition)) {
+            Ok(()) => continue,
+            Err(Error::Store { .. }) => return attempt,
+            Err(other) => {
+                panic!("expected a store I/O failure under the fsize limit, got {other:?}")
+            }
         }
     }
     MAX_OVERSIZED_ATTEMPTS
@@ -93,14 +98,23 @@ fn child_main(root: &Path) {
     for attempt in 0..MAX_LEDGER_ATTEMPTS {
         let sequence = match ledger.reserve_next(0) {
             Ok(sequence) => sequence,
-            Err(_) => {
+            Err(Error::Store { .. }) => {
                 ledger_failed = true;
                 break;
             }
+            Err(other) => {
+                panic!("expected a store I/O failure under the fsize limit, got {other:?}")
+            }
         };
-        if ledger.accept(&format!("job-key-{attempt}"), sequence).is_err() {
-            ledger_failed = true;
-            break;
+        match ledger.accept(&format!("job-key-{attempt}"), sequence) {
+            Ok(_) => {}
+            Err(Error::Store { .. }) => {
+                ledger_failed = true;
+                break;
+            }
+            Err(other) => {
+                panic!("expected a store I/O failure under the fsize limit, got {other:?}")
+            }
         }
     }
     assert!(ledger_failed, "expected a job ledger write to fail under the fsize limit");

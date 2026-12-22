@@ -133,6 +133,41 @@ async fn repo_less_github_mapping_rejects_a_reassigned_cached_path() {
     ));
 }
 
+#[tokio::test]
+async fn repo_less_github_mapping_follows_a_confirmed_rename_to_the_same_repository_id() {
+    let locator = RepositoryLocator::parse(OLD_PATH).unwrap();
+    let mapped = map_account_repository(
+        GITHUB_CONNECTION_ID,
+        ProviderKind::GitHub,
+        &locator,
+        Some(REMOTE_ID),
+        || async {
+            Err(Error::ProviderResponse {
+                provider: "github".to_owned(),
+                status_code: MOVED_STATUS,
+                detail: "old path moved".to_owned(),
+            })
+        },
+        |_| async {
+            Ok(RepositorySummary {
+                remote_id: RemoteRepositoryId::new(REMOTE_ID).unwrap(),
+                full_path: NEW_PATH.to_owned(),
+                default_branch: None,
+                is_fork: false,
+                upstream: None,
+                upstream_full_path: None,
+                permissions: RepositoryPermissions::default(),
+                web_url: GITHUB_WEB_URL.to_owned(),
+            })
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(mapped.repository.full_path, NEW_PATH);
+    assert_eq!(mapped.stale_remote_url.unwrap().remote_full_path, OLD_PATH);
+}
+
 #[test]
 fn gv_account_map_and_issue_provider_accept_a_numeric_project_id() {
     let map = Cli::try_parse_from([

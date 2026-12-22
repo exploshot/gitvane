@@ -449,6 +449,18 @@ pub async fn map_provider_repository_and_cache_impl(
 }
 
 pub const RENAMED_REPOSITORY_STATUS_CODES: [u16; 6] = [301, 302, 303, 307, 308, 404];
+const GITHUB_RENAMED_STATUS: u16 = 301;
+
+fn confirms_rename(kind: identity::ProviderKind, error: &Error) -> bool {
+    let Error::ProviderResponse { status_code, .. } = error else {
+        return false;
+    };
+    match kind {
+        identity::ProviderKind::GitLab => RENAMED_REPOSITORY_STATUS_CODES.contains(status_code),
+        identity::ProviderKind::GitHub => *status_code == GITHUB_RENAMED_STATUS,
+        identity::ProviderKind::Forgejo => false,
+    }
+}
 
 pub struct LinkedRepositoryRequest {
     pub connection_id: String,
@@ -474,8 +486,8 @@ fn require_cached_identity(
     }
 }
 
-// see NGG-1642: only a GitLab path miss with a redirect or not-found status,
-// whose stored id still names a project at another path, counts as a rename.
+// see NGG-1642, NGG-4270: a path miss is a rename only when the provider
+// confirms it and the stored id still names a repository at another path.
 pub async fn resolve_repository_by_path_or_remote_id<F, Fut>(
     kind: identity::ProviderKind,
     path_lookup: Result<domain::RepositorySummary, Error>,
@@ -494,13 +506,7 @@ where
         }
         Err(error) => error,
     };
-    let renamed = kind == identity::ProviderKind::GitLab
-        && matches!(
-            &error,
-            Error::ProviderResponse { status_code, .. }
-                if RENAMED_REPOSITORY_STATUS_CODES.contains(status_code)
-        );
-    let Some(cached_remote_id) = cached_remote_id.filter(|_| renamed) else {
+    let Some(cached_remote_id) = cached_remote_id.filter(|_| confirms_rename(kind, &error)) else {
         return Err(error);
     };
     let summary = by_remote_id(identity::RemoteRepositoryId::new(cached_remote_id)?).await?;
@@ -587,7 +593,7 @@ where
     B: FnOnce(identity::RemoteRepositoryId) -> BF,
     BF: Future<Output = Result<domain::RepositorySummary, Error>>,
 {
-    if kind == identity::ProviderKind::GitLab
+    if kind != identity::ProviderKind::Forgejo
         && let Some(remote_id) = remote_id
     {
         if remote_id.is_empty() || !remote_id.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -595,14 +601,15 @@ where
         }
         match by_path().await {
             Ok(summary) => {
+                if kind == identity::ProviderKind::GitHub {
+                    require_cached_identity(Some(remote_id), &summary)?;
+                }
                 return Ok(MappedProviderRepository {
                     repository: mapped_repository(connection_id, locator, summary)?,
                     stale_remote_url: None,
                 });
             }
-            Err(error @ Error::ProviderResponse { status_code, .. })
-                if RENAMED_REPOSITORY_STATUS_CODES.contains(&status_code) =>
-            {
+            Err(error) if confirms_rename(kind, &error) => {
                 let mapped =
                     map_repository_by_remote_id(connection_id, locator, remote_id, by_remote_id)
                         .await?;

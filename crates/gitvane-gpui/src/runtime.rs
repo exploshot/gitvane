@@ -39,7 +39,7 @@ use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueMarks, IssueScope, cached_provider_issue_page,
     read_tracker_bindings, refresh_provider_issue_page,
 };
-use gitvane_core::issue_trackers::{JiraIssueAction, PREFIX_UNBOUND};
+use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
@@ -265,7 +265,6 @@ const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configu
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const GRAPH_POSITION_UNRESOLVED: &str =
     "the selected date range has no commit at its first position";
-const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
 const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
@@ -328,27 +327,12 @@ async fn open_tracked_issue(
     issues: Result<Arc<IssueIntake>>,
     path: PathBuf,
     issue_id: String,
-    connection: Option<String>,
+    connection_id: String,
 ) -> Result<()> {
     let issues = issues?;
     let repository = path_text(&path)?;
     let configured = tracker_bindings(&session, &issues, &path).await?;
-    let connection_id = match connection {
-        Some(connection_id) => connection_id,
-        None => key_connection(&configured, &issue_id)?,
-    };
     issues.open(repository, &connection_id, &issue_id, configured).await
-}
-
-fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Result<String> {
-    let prefix = gitvane_core::issue_trackers::issue_prefix(issue_id)?;
-    let mut linked =
-        bindings.iter().filter(|binding| binding.prefixes.iter().any(|known| known == prefix));
-    match (linked.next(), linked.next()) {
-        (Some(binding), None) => Ok(binding.connection_id.clone()),
-        (Some(_), Some(_)) => Err(Error::Validation { reason: ISSUE_PREFIX_AMBIGUOUS.to_owned() }),
-        (None, _) => Err(Error::Validation { reason: PREFIX_UNBOUND.to_owned() }),
-    }
 }
 
 fn repository_text(path: &Path) -> Result<&str> {
@@ -2501,16 +2485,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
         let session = Arc::clone(&self.session);
-        run_on(
-            &self.handle,
-            open_tracked_issue(session, issues, path, issue_id, Some(connection_id)),
-        )
-    }
-
-    pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
-        let issues = self.issue_intake();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, open_tracked_issue(session, issues, path, issue_id, None))
+        run_on(&self.handle, open_tracked_issue(session, issues, path, issue_id, connection_id))
     }
 
     pub fn issue_preview(

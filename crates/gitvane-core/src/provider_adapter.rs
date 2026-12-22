@@ -331,9 +331,8 @@ impl Adapter {
         remote_id: &identity::RemoteRepositoryId,
     ) -> Result<domain::RepositorySummary, Error> {
         match self {
-            Self::GitHub(_) | Self::Forgejo(_) => {
-                Err(invalid("this provider's repositories are looked up by path"))
-            }
+            Self::GitHub(adapter) => adapter.repository_by_remote_id(remote_id).await,
+            Self::Forgejo(_) => Err(invalid("this provider's repositories are looked up by path")),
             Self::GitLab(adapter) => {
                 adapter.repository_by_remote_id_within_token_scope(remote_id).await
             }

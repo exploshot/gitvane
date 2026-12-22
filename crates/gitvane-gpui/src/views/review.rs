@@ -33,7 +33,7 @@ use crate::element_ids::{
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
-use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
+use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, track_routine, tracked_view};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
@@ -2117,6 +2117,7 @@ impl ReviewView {
                         |view: &mut Self| view.model.diff_mut(),
                         cx,
                     );
+                    view.load_sources(path, cx);
                 }
                 Ok(DiffEffect::Failed(detail)) => view.messages.update(cx, |messages, cx| {
                     messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
@@ -2125,6 +2126,31 @@ impl ReviewView {
                 Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
             }
         });
+    }
+
+    fn load_sources(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let requests = self.model.diff_mut().source_requests();
+        if requests.is_empty() {
+            return;
+        }
+        let loading = self.runtime.diff_sources(path, requests);
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this, cx| {
+            let label = copy::JOB_LOADING_HIGHLIGHTING;
+            let outcome = track_routine(&jobs, &messages, label, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if let DiffEffect::Failed(detail) = view.model.diff_mut().apply_sources(outcome)
+                    {
+                        messages.update(cx, |messages, cx| {
+                            messages.push(copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx)
+                        });
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {

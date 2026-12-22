@@ -200,10 +200,10 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FlowDecision,
-    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest,
+    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources,
     PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary,
-    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, StackOutcome,
-    StackPlan, commit_range, conversation_comments,
+    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin,
+    SourceRequest, SourceSyntax, StackOutcome, StackPlan, commit_range, conversation_comments,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -230,6 +230,7 @@ const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
+const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
@@ -595,6 +596,29 @@ pub fn run_started_on<T: Send + 'static>(
     task: impl Future<Output = Result<T>> + Send + 'static,
 ) -> ReadFuture<T> {
     spawned(handle, task, true)
+}
+
+async fn source_text(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    origin: SourceOrigin,
+) -> Result<Option<String>> {
+    Ok(match origin {
+        SourceOrigin::Blob(object) => {
+            let read = ReadOperation::ReadObject { object, content: true };
+            match session.load(path, read).await {
+                Err(Error::FileInspectionRefused { .. }) => None,
+                read => Some(read?.into_read_object()?.pretty),
+            }
+        }
+        SourceOrigin::WorkingFile(file) => {
+            let read = ReadOperation::WorkingFile { path: file };
+            match session.load(path, read).await?.into_working_file()? {
+                WorkingFileRead::Editable { content, .. } => Some(content),
+                WorkingFileRead::Unavailable { .. } => None,
+            }
+        }
+    })
 }
 
 async fn read_superseding(
@@ -4442,6 +4466,29 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session.load(path, ReadOperation::DiffContext { request }).await?.into_diff_context()
+        })
+    }
+
+    pub fn diff_sources(
+        &self,
+        path: PathBuf,
+        requests: Vec<SourceRequest>,
+    ) -> RuntimeFuture<ParsedSources> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let mut texts = Vec::with_capacity(requests.len());
+            for SourceRequest { key, language, origin } in requests {
+                texts.push((key, language, source_text(&session, path.clone(), origin).await));
+            }
+            run_blocking(HIGHLIGHT_OPERATION, move || {
+                let parse = |(key, language, text): (String, _, Result<Option<String>>)| {
+                    let source =
+                        text.map(|text| text.and_then(|text| SourceSyntax::parse(language, &text)));
+                    (key, source)
+                };
+                Ok(texts.into_iter().map(parse).collect())
+            })
+            .await
         })
     }
 

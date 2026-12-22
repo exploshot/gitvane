@@ -474,6 +474,17 @@ pub async fn track_read<T>(
     result
 }
 
+pub async fn track_routine<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    work: impl Future<Output = Result<T>>,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    let id = jobs.update(cx, |jobs, cx| jobs.start_routine(label, cx));
+    settle_work(jobs, messages, id, work, |_| JobOutcome::Finished, cx).await
+}
+
 pub async fn track_classified<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,

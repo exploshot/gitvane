@@ -414,7 +414,7 @@ fn format_remote_show(
     for reference in repo.references().map_err(fault)? {
         checkpoint()?;
         let reference = reference.map_err(fault)?;
-        if reference.symbolic_target().is_none() {
+        if reference.symbolic_target().map_err(fault)?.is_none() {
             local.insert(reference.name().map_err(fault)?.to_owned(), reference);
         }
     }

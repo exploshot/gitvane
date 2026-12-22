@@ -49,10 +49,10 @@ const MULTIPLE_WORKTREES: &str = "the branch is checked out in multiple worktree
 const MULTIPLE_BRANCHES: &str = "multiple local branches match MERGE_HEAD";
 const NO_BRANCH: &str = "no local branch matches MERGE_HEAD";
 const OPERATION_ACTIVE: &str = "another worktree has an operation in progress";
-const REBASE_DIRECTORIES: [&str; 2] = ["rebase-merge", "rebase-apply"];
-const REBASE_HEAD_NAME: &str = "head-name";
+const REBASE_BRANCH_FILES: [&str; 3] =
+    ["rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name"];
 const BISECT_START: &str = "BISECT_START";
-const MAX_OPERATION_FILE_BYTES: u64 = 4096;
+const MAX_OPERATION_FILE_BYTES: u64 = 64 * 1024;
 const OPERATION_FILE_TOO_LARGE: &str = "operation state file exceeds its bound";
 const STATUS: &str = "status";
 const PORCELAIN: &str = "--porcelain=v1";
@@ -790,20 +790,21 @@ fn operation_holds_branch(
                 .map_err(|error| git_err(OPERATION, error))?;
             Ok(merge_heads.contains(&tip))
         }
-        RepositoryState::Rebase
-        | RepositoryState::RebaseInteractive
-        | RepositoryState::RebaseMerge => rebase_claims_branch(repo.path(), &candidate.branch_name),
-        RepositoryState::Bisect => Ok(read_operation_file(&repo.path().join(BISECT_START))?
-            .is_some_and(|name| name.trim_end() == candidate.branch_name)),
-        _ => Ok(false),
+        _ => operation_claims_branch(repo.path(), &candidate.branch_name),
     }
+}
+
+pub(crate) fn operation_claims_branch(admin: &Path, branch_name: &str) -> Result<bool, Error> {
+    Ok(rebase_claims_branch(admin, branch_name)?
+        || read_operation_file(&admin.join(BISECT_START))?
+            .is_some_and(|name| name.trim_end() == branch_name))
 }
 
 fn rebase_claims_branch(admin: &Path, branch_name: &str) -> Result<bool, Error> {
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    for directory in REBASE_DIRECTORIES {
-        if read_operation_file(&admin.join(directory).join(REBASE_HEAD_NAME))?
-            .is_some_and(|head| head.trim_end() == branch_ref)
+    for path in REBASE_BRANCH_FILES {
+        if read_operation_file(&admin.join(path))?
+            .is_some_and(|content| content.lines().any(|line| line.trim_end() == branch_ref))
         {
             return Ok(true);
         }

@@ -242,10 +242,10 @@ pub(crate) fn discard_local_check_reference(
     }
 }
 
-fn refuse_checked_out_branch(repo: &Repository, name: &str) -> Result<(), SharedError> {
-    let Some(branch) = name.strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX) else {
-        return Ok(());
-    };
+pub(crate) fn refuse_checked_out_branch(
+    repo: &Repository,
+    branch: &str,
+) -> Result<(), SharedError> {
     let common = repo.commondir();
     let main = crate::repository::open_repository_directory(common, CHECKED_OUT)?;
     if let Some(checkout) = main.workdir() {
@@ -270,21 +270,24 @@ fn refuse_checkout_of(
     checkout: impl FnOnce() -> Result<PathBuf, SharedError>,
 ) -> Result<(), SharedError> {
     let head = admin.join(HEAD_FILE);
-    let checked_out =
-        format!("{SYMBOLIC_PREFIX}{}{branch}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
-    match std::fs::read(&head) {
-        Ok(content) if content.trim_ascii_end() == checked_out.as_bytes() => {
-            Err(SharedError::WorktreeBranchCheckedOut {
-                branch_name: branch.to_owned(),
-                worktree_path: checkout()?.display().to_string(),
-            })
+    let branch_ref = format!("{}{branch}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
+    let checked_out = match std::fs::read(&head) {
+        Ok(content) => {
+            content.trim_ascii_end() == format!("{SYMBOLIC_PREFIX}{branch_ref}").as_bytes()
+                || std::fs::read_link(&head).is_ok_and(|target| target == Path::new(&branch_ref))
         }
-        Ok(_) => Ok(()),
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            Ok(())
+            return Ok(());
         }
-        Err(error) => Err(head_error(&head, error)),
+        Err(error) => return Err(head_error(&head, error)),
+    };
+    if checked_out || crate::merge_cleanup::operation_claims_branch(admin, branch)? {
+        return Err(SharedError::WorktreeBranchCheckedOut {
+            branch_name: branch.to_owned(),
+            worktree_path: checkout()?.display().to_string(),
+        });
     }
+    Ok(())
 }
 
 fn linked_checkout(admin: &Path) -> Result<PathBuf, SharedError> {
@@ -304,13 +307,12 @@ pub(crate) fn delete_branch(
     branch: &git2::Branch<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), SharedError> {
-    let name = branch.get().name().map_err(|error| git_err(HOOK, error))?;
-    refuse_checked_out_branch(repo, name)?;
+    let name = branch.name().map_err(|error| git_err(HOOK, error))?;
+    if !branch.get().is_remote() {
+        refuse_checked_out_branch(repo, name)?;
+    }
     delete_reference(repo, branch.get(), environment)?;
-    crate::checkout::remove_branch_config(
-        repo,
-        branch.name().map_err(|error| git_err(HOOK, error))?,
-    )
+    crate::checkout::remove_branch_config(repo, name)
 }
 
 pub(crate) fn transaction<'repo>(

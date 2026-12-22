@@ -265,8 +265,12 @@ impl PullRequestRuntime {
         self.team_documents.tick(programme)
     }
 
-    pub fn sync_due(&self, programme: String) -> RuntimeFuture<bool> {
-        self.team_documents.sync_due(programme)
+    pub fn sync_wake(&self) -> Arc<Notify> {
+        self.environment.store().multiplan_changes()
+    }
+
+    pub fn wait_for_sync(&self) -> RuntimeFuture<()> {
+        self.team_documents.wait_for_sync()
     }
 
     pub fn sync_tick(

@@ -58,33 +58,44 @@ fn each_severity_logs_at_its_tracing_level() {
 }
 
 #[gpui::test]
-fn team_sync_failures_report_each_distinct_detail_once(cx: &mut TestAppContext) {
+fn team_sync_failures_dismiss_resolved_peers_and_bound_changing_details(cx: &mut TestAppContext) {
+    use gitvane_core::team_document_endpoint::TeamDocumentFailure;
     use gitvane_gpui::messages::MessageKind;
+    use shared_errors::{Error, TransportCause};
+    use team_docs::DeviceId;
     let messages = cx.new(|_| MessageCentre::new());
-    for details in [
-        vec!["peer A unreachable"],
-        vec!["peer A unreachable", "peer B timed out"],
-        vec!["peer B timed out"],
+    let failure = |peer, detail: &str| TeamDocumentFailure {
+        peer: Some(DeviceId::from_bytes([peer; 32])),
+        error: Error::Transport {
+            host: detail.to_owned(),
+            username: None,
+            cause: TransportCause::TimedOut,
+        },
+    };
+    for (failures, expected) in [
+        (vec![failure(1, "A:1000")], 1),
+        (vec![failure(1, "A:1001"), failure(2, "B:2000")], 2),
+        (vec![failure(2, "B:2001")], 1),
+        (vec![failure(2, "B:2002")], 1),
+        (vec![], 0),
     ] {
         messages.update(cx, |messages, cx| {
             messages.report_failures(
                 "programme-sync",
                 MessageKind::TeamDocumentSyncFailed,
                 "Sync failed",
-                &details.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                &failures,
                 cx,
             );
         });
+        assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), expected);
+        messages.read_with(cx, |messages, _| {
+            for entry in messages.entries() {
+                let key = entry.key.as_ref().unwrap();
+                let code = key.code.as_ref().unwrap();
+                assert!(failures.iter().any(|failure| *code
+                    == format!("{}:{}", failure.error.code(), failure.peer.unwrap().to_hex())));
+            }
+        });
     }
-    assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 2);
-    messages.update(cx, |messages, cx| {
-        messages.report_failures(
-            "programme-sync",
-            MessageKind::TeamDocumentSyncFailed,
-            "Sync failed",
-            &[],
-            cx,
-        );
-    });
-    assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 0);
 }

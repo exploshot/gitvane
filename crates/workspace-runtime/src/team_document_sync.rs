@@ -9,8 +9,6 @@ use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use store::TeamLogHead;
 use team_docs::{DeviceId, DeviceKey, ReplicaDocument, SignedUpdate};
 
 const COMMAND_NAME: &str = "team_document_sync";
@@ -219,7 +217,7 @@ fn fold_local_store(
     document: &dyn ReplicaDocument,
 ) -> Result<(), Error> {
     let store = store::open_peer_sql_store(data_dir)?;
-    store::merge_received_team_snapshot(&store, name, |stored| {
+    store::merge_team_snapshot(&store, name, |stored| {
         for update in stored {
             document.merge(update)?;
         }
@@ -427,39 +425,4 @@ pub fn peer_routes(
         routes.push((id, addresses));
     }
     Ok(routes)
-}
-
-impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica {
-    async fn converge(
-        &self,
-        document: String,
-        remote: Option<Vec<u8>>,
-    ) -> Result<Converged, Error> {
-        self.converge(document, remote).await
-    }
-
-    async fn trusted_devices(&self) -> Result<Vec<String>, Error> {
-        self.trusted_devices()
-    }
-}
-
-pub const TEAM_DOCUMENT_SYNC_INTERVAL: Duration = Duration::from_secs(15);
-
-#[derive(Default)]
-pub struct TeamDocumentSyncSchedule {
-    last: Option<(String, TeamLogHead, Instant)>,
-}
-
-impl TeamDocumentSyncSchedule {
-    pub fn due(&mut self, document: &str, head: TeamLogHead, now: Instant) -> bool {
-        if self.last.as_ref().is_some_and(|(previous, seen, started)| {
-            previous == document
-                && *seen == head
-                && now.duration_since(*started) < TEAM_DOCUMENT_SYNC_INTERVAL
-        }) {
-            return false;
-        }
-        self.last = Some((document.to_owned(), head, now));
-        true
-    }
 }

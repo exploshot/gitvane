@@ -31,7 +31,6 @@ const PROGRAMME_SERVE_GROUP: &str = "programme-presence-serve";
 const PROGRAMME_SYNC_GROUP: &str = "programme-sync";
 const PROGRAMME_SYNC_SKIPPED_GROUP: &str = "programme-sync-skipped";
 const PRESENCE_TICK_INTERVAL: Duration = Duration::from_secs(1);
-const SYNC_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 tracked_view!(PullRequestPanel);
 
@@ -192,6 +191,7 @@ impl PullRequestPanel {
                     panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
                     return;
                 }
+                panel.runtime.sync_wake().notify_one();
                 panel.report_new_cycle(cx);
                 panel.load_multiplan_nearby(generation, cx);
                 panel.load_multiplan_history(cx);
@@ -933,10 +933,21 @@ impl PullRequestPanel {
     pub(super) fn drive_sync(cx: &mut Context<Self>) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                cx.background_executor().timer(SYNC_POLL_INTERVAL).await;
                 let Some(panel) = this.upgrade() else {
                     break;
                 };
+                let waiting = panel.update(cx, |panel, _| panel.runtime.wait_for_sync());
+                drop(panel);
+                let result = waiting.await;
+                let Some(panel) = this.upgrade() else {
+                    break;
+                };
+                if let Err(error) = result {
+                    panel.update(cx, |panel, cx| {
+                        panel.report_error(copy::MULTIPLAN_SYNC_FAILED, &error, cx)
+                    });
+                    break;
+                }
                 let (runtime, jobs, messages, programme, repository) =
                     panel.update(cx, |panel, _| {
                         (
@@ -950,14 +961,6 @@ impl PullRequestPanel {
                 let (Some(programme), Some(repository)) = (programme, repository) else {
                     continue;
                 };
-                match runtime.sync_due(programme.clone()).await {
-                    Ok(false) => continue,
-                    Ok(true) => {}
-                    Err(error) => {
-                        panel.update(cx, |panel, cx| panel.apply_sync(&programme, Err(error), cx));
-                        continue;
-                    }
-                }
                 let syncing = runtime.sync_tick(programme.clone(), PathBuf::from(repository));
                 let tick = track(
                     &jobs,
@@ -976,7 +979,7 @@ impl PullRequestPanel {
     fn apply_sync(&mut self, programme: &str, tick: Result<SyncTick>, cx: &mut Context<Self>) {
         let (changed, failures, skipped) = match tick {
             Ok(tick) => (tick.changed, tick.failures, tick.skipped),
-            Err(error) => (false, vec![error.to_string()], Vec::new()),
+            Err(error) => (false, vec![error.into()], Vec::new()),
         };
         let skipped_key =
             MessageKey::bare(PROGRAMME_SYNC_SKIPPED_GROUP, MessageKind::TeamDocumentSyncFailed);
@@ -1008,7 +1011,7 @@ impl PullRequestPanel {
     fn apply_presence(&mut self, tick: Result<PresenceTick>, cx: &mut Context<Self>) {
         let (names, serve_failure, peer_failures) = match tick {
             Ok(tick) => (tick.names, tick.serve_failure, tick.peer_failures),
-            Err(error) => (Vec::new(), Some(error.to_string()), Vec::new()),
+            Err(error) => (Vec::new(), Some(error.into()), Vec::new()),
         };
         if self.multiplan.present() != names {
             self.multiplan.set_present(names);

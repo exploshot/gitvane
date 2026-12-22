@@ -109,7 +109,7 @@ impl TeamDocumentEndpoint {
         self.relay.is_some()
     }
 
-    pub fn target(&self, peer: EndpointId, addresses: &[SocketAddr]) -> EndpointAddr {
+    fn target(&self, peer: EndpointId, addresses: &[SocketAddr]) -> EndpointAddr {
         let mut target = EndpointAddr::new(peer);
         if let Some(relay) = &self.relay {
             target = target.with_relay_url(relay.clone());

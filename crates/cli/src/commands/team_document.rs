@@ -1,7 +1,9 @@
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
-use gitvane_core::team_document_endpoint::{bind_team_endpoint, skipped_entry_text};
+use gitvane_core::team_document_endpoint::{
+    PeerDocumentReplica, bind_team_endpoint, skipped_entry_text,
+};
 use providers::team_document_iroh::TeamDocumentEndpoint;
 use serde::Serialize;
 use shared_errors::Error;
@@ -9,9 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use team_docs::DeviceId;
 use workspace_runtime::presence::PresenceHost;
-use workspace_runtime::team_document_sync::{
-    PeerDocumentReplica, TeamDocumentSyncRequest, peer_ref_name,
-};
+use workspace_runtime::team_document_sync::{TeamDocumentSyncRequest, peer_ref_name};
 
 const CREATE_ABOUT: &str = "Create a signed team document bound to this repository";
 const SYNC_ABOUT: &str = "Publish, push, fetch and merge a team document";
@@ -109,7 +109,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let (replica, _, endpoint) = bind(target).await?;
             let synced = async {
                 let peer = peer.as_deref().map(DeviceId::from_hex).transpose()?;
-                let routes = replica.sync_routes(peer, &address, endpoint.has_relay())?;
+                let routes = replica.0.sync_routes(peer, &address, endpoint.has_relay())?;
                 Ok::<_, Error>(endpoint.sync_peers(replica.as_ref(), &document, &routes).await)
             }
             .await;
@@ -159,10 +159,10 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
 async fn bind(
     target: &Target,
 ) -> Result<(Arc<PeerDocumentReplica>, Arc<PresenceHost>, TeamDocumentEndpoint), Failure> {
-    let replica = Arc::new(target.local()?.peer_document_replica()?);
+    let replica = Arc::new(PeerDocumentReplica(target.local()?.peer_document_replica()?));
     let trusted = Arc::clone(&replica);
     let (endpoint, presence) =
-        bind_team_endpoint(replica.key(), move || trusted.trusted_devices()).await?;
+        bind_team_endpoint(replica.0.key(), move || trusted.0.trusted_devices()).await?;
     Ok((replica, presence, endpoint))
 }
 

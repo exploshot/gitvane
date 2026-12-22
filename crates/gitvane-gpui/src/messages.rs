@@ -622,15 +622,20 @@ impl MessageCentre {
         group: &str,
         kind: MessageKind,
         summary: &'static str,
-        failures: &[String],
+        failures: &[gitvane_core::team_document_endpoint::TeamDocumentFailure],
         cx: &mut Context<Self>,
     ) {
-        if failures.is_empty() {
-            self.dismiss_group(group, cx);
-        }
-        for failure in failures {
-            let key = MessageKey { group: group.to_owned(), kind, code: Some(failure.clone()) };
-            self.push_keyed(key, summary, Some(failure.clone()), cx);
+        let codes: Vec<_> = failures
+            .iter()
+            .map(|failure| match failure.peer {
+                Some(peer) => format!("{}:{}", failure.error.code(), peer.to_hex()),
+                None => failure.error.code().to_owned(),
+            })
+            .collect();
+        self.dismiss_group_except(group, &codes.iter().map(String::as_str).collect::<Vec<_>>(), cx);
+        for (failure, code) in failures.iter().zip(codes) {
+            let key = MessageKey { group: group.to_owned(), kind, code: Some(code) };
+            self.push_keyed(key, summary, Some(failure.error.to_string()), cx);
         }
     }
 

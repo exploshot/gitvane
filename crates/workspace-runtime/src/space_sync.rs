@@ -92,7 +92,9 @@ async fn advance(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<b
         return Ok(true);
     }
     let listed = list_log(space, log, 0).await?;
-    let absent = replica.run(move |open| open.absent(listed)).await?;
+    let Some(absent) = replica.run(move |open| open.absent(listed)).await? else {
+        return Ok(false);
+    };
     read(replica, log, 0, &absent).await?;
     retry_due(replica, log).await
 }
@@ -138,20 +140,27 @@ async fn take(
     known: &BTreeSet<SpaceHash>,
 ) -> Result<u64> {
     let space = replica.space();
+    let mut seen = BTreeSet::new();
+    let (once, repeated): (Vec<_>, Vec<_>) =
+        listed.iter().copied().partition(|(_, hash)| seen.insert(*hash));
     let mut arrivals = Vec::new();
     let mut size = 0;
-    for (index, &(seq, hash)) in listed.iter().enumerate() {
+    for (index, &(seq, hash)) in once.iter().enumerate() {
         let bytes = if known.contains(&hash) { None } else { Some(log.get(space, hash).await?) };
         size += bytes.as_ref().map_or(0, Vec::len);
         arrivals.push(Arrival { seq, hash, bytes });
-        if size >= BATCH_BYTES || arrivals.len() >= BATCH_ENTRIES || index + 1 == listed.len() {
+        if size >= BATCH_BYTES || arrivals.len() >= BATCH_ENTRIES || index + 1 == once.len() {
             let batch = std::mem::take(&mut arrivals);
             size = 0;
             replica.run(move |open| open.ingest(after, batch)).await?;
             after = seq;
         }
     }
-    Ok(after)
+    for part in repeated.chunks(BATCH_ENTRIES) {
+        let rows = part.iter().map(|&(seq, hash)| Arrival { seq, hash, bytes: None }).collect();
+        replica.run(move |open| open.ingest(0, rows)).await?;
+    }
+    Ok(listed.last().map_or(after, |(seq, _)| *seq))
 }
 
 pub(crate) async fn list_log(

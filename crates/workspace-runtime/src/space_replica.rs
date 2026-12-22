@@ -256,9 +256,18 @@ impl OpenSpace {
         Ok(false)
     }
 
-    pub(crate) fn absent(&self, listed: Vec<(u64, SpaceHash)>) -> Result<Vec<(u64, SpaceHash)>> {
-        let held: BTreeSet<u64> = self.rows()?.into_iter().map(|(seq, _)| seq).collect();
-        Ok(listed.into_iter().filter(|(seq, _)| !held.contains(seq)).collect())
+    pub(crate) fn absent(
+        &self,
+        listed: Vec<(u64, SpaceHash)>,
+    ) -> Result<Option<Vec<(u64, SpaceHash)>>> {
+        let held: BTreeMap<u64, SpaceHash> =
+            self.rows()?.into_iter().map(|(seq, row)| (seq, row.hash)).collect();
+        let replaced =
+            |(seq, hash): &(u64, SpaceHash)| held.get(seq).is_some_and(|old| old != hash);
+        if listed.iter().any(replaced) {
+            return Ok(None);
+        }
+        Ok(Some(listed.into_iter().filter(|(seq, _)| !held.contains_key(seq)).collect()))
     }
 
     fn is_admin(&self) -> bool {
@@ -528,7 +537,7 @@ impl OpenSpace {
 
     pub(crate) fn ingest(&mut self, after: u64, arrivals: Vec<Arrival>) -> Result<()> {
         let held: BTreeMap<SpaceHash, StoredSpaceEntry> =
-            self.rows()?.into_iter().map(|(_, row)| (row.hash, row)).collect();
+            self.rows()?.into_iter().rev().map(|(_, row)| (row.hash, row)).collect();
         let now = timestamp()?;
         let head = self.keys.head();
         let mut page =

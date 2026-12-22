@@ -81,6 +81,8 @@ const MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple
 const MACOS_TARGET_UNSUPPORTED = 'macOS builds support only aarch64-apple-darwin'
 const STRUCTURAL_HELPER = 'gitvane-structural-helper'
 const CLI_SCHEMA_FILE = 'schema'
+const CLI_SCHEMA_SOURCE = 'crates/store/src/engine/format.rs'
+const CLI_SCHEMA_SOURCE_SED = 's/^pub const ENGINE_FORMAT: u32 = ([0-9]+);$/\\1/p'
 const CLI_SCHEMA_SED = 's/.* schema ([0-9]+)[[:space:]]*$/\\1/p'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
 const BUILD_COMMIT_VARIABLE = 'GITVANE_BUILD_COMMIT'
@@ -1656,6 +1658,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
+      .withExec(['sh', '-ec', `sed -En '${CLI_SCHEMA_SOURCE_SED}' ${CLI_SCHEMA_SOURCE} > /cli-output/${CLI_SCHEMA_FILE} && test -s /cli-output/${CLI_SCHEMA_FILE}`])
     return builder.directory('/cli-output')
   }
 

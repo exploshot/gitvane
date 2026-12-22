@@ -1,11 +1,11 @@
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 
 pub fn validate_entitlement(
-    valid_signature: bool,
+    signature: std::result::Result<(), i64>,
     entitlement: std::result::Result<Option<bool>, i64>,
 ) -> Result<()> {
-    let reason = if !valid_signature {
-        MicroVmRefusal::InvalidSignature
+    let reason = if let Err(code) = signature {
+        MicroVmRefusal::InvalidSignature { code }
     } else {
         match entitlement {
             Ok(Some(true)) => return Ok(()),

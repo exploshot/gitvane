@@ -796,7 +796,6 @@ fn missing_tampered_and_symlinked_sidecars_are_refused() {
         );
         executed += 1;
     }
-    assert!(executed > 0);
     assert_eq!(executed, 4);
 }
 
@@ -905,7 +904,6 @@ fn child_pre_exec_isolation_failures_have_typed_refusals() {
         ));
         checked += 1;
     }
-    assert!(checked > 0);
     assert_eq!(checked, cases.len());
     let ordinary_error = io::Error::from_raw_os_error(libc::ENOENT);
     assert!(matches!(
@@ -984,7 +982,6 @@ fn parent_apparmor_label_must_be_gitvane_enforce_before_launch() {
     let plan = fixture.plan();
     let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let rejected = [UNCONFINED_PARENT_PROFILE, COMPLAIN_PARENT_PROFILE, DIFFERENT_PARENT_PROFILE];
-    let mut checked = 0;
     for label in rejected {
         let host = FakeHost::with_parent_profile(label);
         assert!(matches!(
@@ -997,9 +994,7 @@ fn parent_apparmor_label_must_be_gitvane_enforce_before_launch() {
         assert!(!fixture.runtime.join(session_directory_name()).exists());
         assert!(!fixture.root.path().join("virtiofsd.pid").exists());
         assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
-        checked += 1;
     }
-    assert!(checked > 0);
     let mut unconfined_without_kvm = FakeHost::with_parent_profile(UNCONFINED_PARENT_PROFILE);
     unconfined_without_kvm.fails_at = Some("kvm");
     assert!(matches!(
@@ -2306,6 +2301,5 @@ fn preflight_refuses_in_order_before_creating_runtime() {
         assert!(!fixture.runtime.join(session_directory_name()).exists());
         executed += 1;
     }
-    assert!(executed > 0);
     assert_eq!(executed, 3);
 }

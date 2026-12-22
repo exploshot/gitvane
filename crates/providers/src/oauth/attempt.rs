@@ -26,7 +26,7 @@ pub const MAX_ACTIVE_ATTEMPTS: usize = 4;
 pub const MAX_RETAINED_ATTEMPTS: usize = 16;
 pub const MAX_ATTEMPT_LIFETIME_SECONDS: u64 = 60 * 15;
 pub const ATTEMPT_ID_CHARACTERS: usize = ATTEMPT_ID_BYTES * 2;
-const READY_TIMEOUT: Duration = Duration::from_secs(15);
+pub const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const BROWSER_LAUNCH_CHECK: Duration = Duration::from_millis(100);
 
 pub const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";

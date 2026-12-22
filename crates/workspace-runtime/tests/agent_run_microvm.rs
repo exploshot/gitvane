@@ -961,9 +961,7 @@ fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
         (linked.as_os_str().to_owned(), "invalid"),
         (std::ffi::OsString::from(format!("/{}", "a".repeat(MAX_PATH_BYTES))), "invalid"),
     ];
-    let mut tested = 0;
     for (setting, expected) in cases {
-        tested += 1;
         let result = Command::new(std::env::current_exe().expect("test executable"))
             .arg("bundle_accepts_only_a_private_bounded_external_scratch_root")
             .arg("--nocapture")
@@ -973,7 +971,6 @@ fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
             .expect("child result");
         assert!(result.success());
     }
-    assert!(tested > 0);
 }
 
 #[test]

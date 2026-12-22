@@ -882,8 +882,8 @@ fn forward(
                 client.write_all(response.as_bytes()).map_err(|_| failure())?;
                 continue;
             }
-            let _admission = admission.serial.lock().map_err(|_| failure())?;
             client.write_all(response.as_bytes()).map_err(|_| failure())?;
+            let _admission = admission.serial.lock().map_err(|_| failure())?;
             admit_authenticated_connection(connections, id, &client, &admission.wake, stopping)?;
             break;
         }

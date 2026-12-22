@@ -319,7 +319,6 @@ fn remote_message_sample_wire_rejects_derived_fields() {
         forged["data"][field] = serde_json::json!("poisoned");
         assert!(serde_json::from_value::<ReadResult>(forged).is_err(), "{field}");
     }
-    assert!(checked > 0);
     assert_eq!(checked, fields.len());
 }
 

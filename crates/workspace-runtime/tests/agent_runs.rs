@@ -3077,8 +3077,6 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
 async fn micro_vm_run_resolves_guest_launch_without_host_cli() {
     let launch = launch_without_explicit_profile().with_installed_guest_image();
     let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
-    let population = cases.len();
-    assert!(population > 0);
     for (cli, program) in cases {
         let guest = launch.resolve_guest_run(cli).expect("guest launch without host CLI");
         assert_eq!(guest.profile.program, program);
@@ -8065,7 +8063,6 @@ async fn assert_blocked_guest_retained_causes(clip: bool) {
                 checked += 1;
             }
         }
-        assert!(checked > 0);
         assert_eq!(checked, RETAINED_OUTPUT_READS_PER_SERVICE * RETAINED_OUTPUT_SERVICE_COUNT);
     }
     stop.release.notify_one();
@@ -9073,7 +9070,6 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     checked += 1;
                 }
             }
-            assert!(checked > 0);
             assert_eq!(checked, RETAINED_OUTPUT_READS_PER_SERVICE * RETAINED_OUTPUT_SERVICE_COUNT);
         }
         if expect_partial_output {
@@ -12109,7 +12105,6 @@ async fn pr_review_and_conflict_direct_process_requests_are_refused_before_admis
     let sources =
         [(RunProvenance::ThirdParty, THIRD_PARTY_TASK_REF), (RunProvenance::Local, TASK_REF)];
     let population = cases.len() * sources.len();
-    assert!(population > 0);
     let mut refused = 0;
     for kind in cases {
         for (provenance, task_ref) in sources {

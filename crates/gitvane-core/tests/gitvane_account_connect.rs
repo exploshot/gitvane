@@ -292,17 +292,24 @@ async fn poll_conflict_through_service_explains_how_to_release_the_old_device() 
     );
     let service = workspace_runtime::gitvane_account::GitVaneAccountService::new(Arc::new(relay));
     service.begin().await.unwrap();
-    let error = tokio::time::timeout(std::time::Duration::from_secs(25), async {
-        loop {
-            match service.status().await {
-                Err(error) => break error,
-                Ok(status) => assert_eq!(status.state, GitVaneConnectionState::Pending),
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    const WALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+    const CLOCK_STEP: std::time::Duration = std::time::Duration::from_millis(100);
+    const IO_TURN: std::time::Duration = std::time::Duration::from_millis(1);
+    tokio::time::pause();
+    let started = std::time::Instant::now();
+    let mut next_tick = started;
+    let error = loop {
+        assert!(started.elapsed() < WALL_BUDGET, "enrollment polling stalled");
+        match service.status().await {
+            Err(error) => break error,
+            Ok(status) => assert_eq!(status.state, GitVaneConnectionState::Pending),
         }
-    })
-    .await
-    .unwrap();
+        if std::time::Instant::now() >= next_tick {
+            tokio::time::advance(CLOCK_STEP).await;
+            next_tick = std::time::Instant::now() + IO_TURN;
+        }
+        tokio::task::yield_now().await;
+    };
     assert!(matches!(error, Error::GitVaneEndpointKeyInUse));
     assert_eq!(error.code(), "gitvane_endpoint_key_in_use");
     assert!(error.to_string().contains("revoke the old device on the web"));

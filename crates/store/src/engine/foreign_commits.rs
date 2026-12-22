@@ -34,16 +34,16 @@ impl Signals {
     }
 
     fn deliver(&self, event: notify::Result<Event>, file_name: &OsStr) {
-        match event {
-            Ok(event) if modifies(&event, file_name) => {
-                self.pending.store(true, Ordering::Release);
-                self.wake();
-            }
-            Ok(_unrelated) => {}
+        let changed = match event {
+            Ok(event) => modifies(&event, file_name),
             Err(error) => {
                 self.failure.get_or_init(|| store_err("watch", ENGINE_SUBJECT)(error));
-                self.wake();
+                true
             }
+        };
+        if changed {
+            self.pending.store(true, Ordering::Release);
+            self.wake();
         }
     }
 }
@@ -94,9 +94,15 @@ impl ForeignCommitWatch {
         self.signals.stopped.store(true, Ordering::Release);
         self.signals.wake();
         match self.observer.take() {
-            Some(observer) => observer.join().map_err(|_panic| {
-                store_failure("close", ENGINE_SUBJECT, "observer thread panicked")
-            })?,
+            Some(observer) => {
+                observer.join().map_err(|_panic| {
+                    store_failure("close", ENGINE_SUBJECT, "observer thread panicked")
+                })??;
+                match self.signals.failure.get() {
+                    Some(error) => Err(error.clone()),
+                    None => Ok(()),
+                }
+            }
             None => Ok(()),
         }
     }
@@ -127,9 +133,6 @@ fn follow(
     refresh(database, published)?;
     loop {
         thread::park();
-        if let Some(failure) = signals.failure.get() {
-            return Err(failure.clone());
-        }
         if signals.stopped.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -144,8 +147,13 @@ fn refresh(database: &Database, published: &PublishedCounter) -> Result<(), Erro
 }
 
 fn modifies(event: &Event, file_name: &OsStr) -> bool {
-    matches!(
-        event.kind,
-        EventKind::Modify(_) | EventKind::Create(_) | EventKind::Any | EventKind::Other
-    ) && event.paths.iter().any(|path| path.file_name() == Some(file_name))
+    event.need_rescan()
+        || matches!(
+            event.kind,
+            EventKind::Modify(_) | EventKind::Create(_) | EventKind::Any | EventKind::Other
+        ) && event.paths.iter().any(|path| path.file_name() == Some(file_name))
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/foreign_commits.rs"]
+mod tests;

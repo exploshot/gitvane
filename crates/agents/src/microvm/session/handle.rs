@@ -764,6 +764,32 @@ impl MicroVmSession {
         )
     }
 
+    pub async fn write_stdin(&self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() > FrameLimits::default().max_payload_bytes() {
+            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+        }
+        let _traffic = self.inner.traffic_lock.lock().await;
+        if self.inner.stdin_closed.load(Ordering::Acquire)
+            || self.inner.stopping.load(Ordering::Acquire)
+            || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
+        {
+            return Err(failed(MicroVmStage::Stream, &self.inner.description.session_id));
+        }
+        let frame = GuestFrame::new(
+            GuestChannel::Stdio(StdioChannel::Stdin),
+            self.inner.description.session_id.clone(),
+            self.inner.nonce,
+            self.inner.next_sequence()?,
+            bytes.to_vec(),
+            FrameLimits::default(),
+        )?;
+        let transport = Arc::clone(&self.inner.services.transport);
+        let id = self.inner.description.session_id.clone();
+        tokio::task::spawn_blocking(move || transport.send(frame))
+            .await
+            .map_err(|_| failed(MicroVmStage::Stream, &id))?
+    }
+
     pub async fn close_stdin(&self) -> Result<()> {
         let _traffic = self.inner.traffic_lock.lock().await;
         if !self.inner.stdin_closed.load(Ordering::Acquire) {

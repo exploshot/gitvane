@@ -1,3 +1,9 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
+mod provider_service_support;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -15,7 +21,10 @@ use shared_types::{
     CiInsights, ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
     WorkspaceReview,
-    provider::{ProviderAccount, ProviderDeployment, ProviderKind, ProviderRepository},
+    provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository,
+        ProviderTokenKind,
+    },
 };
 use workspace_runtime::repository_scope::RepositoryScope;
 const STORE_DIRECTORY: &str = "app";
@@ -65,45 +74,28 @@ async fn connected_service(
 ) -> (ProviderService, store::StoreHandle) {
     let sql =
         Arc::new(store::open_app_sql_store(&directory.join(STORE_DIRECTORY)).expect("sql store"));
-    let service =
-        ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::ManualRefresh)
-            .expect("provider service");
-    let kind = providers::contract::identity::ProviderKind::GitHub;
-    let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
-    let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
-    let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
-    let scope =
-        AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("remote account"));
-    let credential = BoundCredential::new(
-        scope,
-        api,
-        AuthScheme::default_for(kind),
-        ApiToken::new("fixture-token").expect("token"),
-    )
-    .expect("bound credential");
-    let adapter = Adapter::GitHub(Box::new(
-        GithubAdapter::new(
-            ApiClient::new(credential, transport, SpendCaller::ManualRefresh).expect("client"),
-        )
-        .expect("adapter"),
-    ));
-    let connection = Arc::new(Connection::new(
-        shared_types::provider::ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: shared_types::provider::ProviderDeployment::Cloud,
-            account_id: REMOTE_ACCOUNT_ID.to_owned(),
-            login: "fixture".to_owned(),
-            api_origin: API_ORIGIN.to_owned(),
-            web_origin: WEB_ORIGIN.to_owned(),
-            server_version: None,
+    let service = provider_service_support::restored(
+        sql,
+        &ProviderProfile {
+            account: ProviderAccount {
+                connection_id: CONNECTION_ID.to_owned(),
+                kind: ProviderKind::GitHub,
+                deployment: ProviderDeployment::Cloud,
+                account_id: REMOTE_ACCOUNT_ID.to_owned(),
+                login: "fixture".to_owned(),
+                api_origin: API_ORIGIN.to_owned(),
+                web_origin: WEB_ORIGIN.to_owned(),
+                server_version: None,
+            },
+            token_kind: ProviderTokenKind::PersonalAccess,
+            proxy: None,
+            trusted_root_pem: None,
+            oauth: None,
         },
-        adapter,
-        true,
-    ));
-    service
-        .install_test_connection(connection, store::RecordId::generate().expect("account id"))
-        .await;
+        transport,
+        SpendCaller::ManualRefresh,
+    )
+    .await;
     let (cache, _) =
         store::open_cache_store(&directory.join(CACHE_DIRECTORY), &store::CacheInstance::gui())
             .expect("cache store");
@@ -157,7 +149,10 @@ impl HttpTransport for CheckedPullRequestHttp {
             let branch =
                 |name: &str, oid: &str| json!({"ref": name, "sha": oid, "repo": repository});
             let head = if path.contains(BASE_OID) { BASE_OID } else { HEAD_OID };
-            let body = if path.ends_with("/pulls/7") {
+            let body = if path == "/user" {
+                json!({"id": REMOTE_ACCOUNT_ID.parse::<u64>().expect("account id"),
+                    "login": "fixture"})
+            } else if path.ends_with("/pulls/7") {
                 json!({"id": 900, "number": 7, "title": "title", "body": "", "state": "open",
                     "user": {"login": "ada"}, "head": branch("topic", stage.head),
                     "base": branch("main", BASE_OID), "created_at": TIMESTAMP,

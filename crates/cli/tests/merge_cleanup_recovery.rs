@@ -49,6 +49,8 @@ const DIVERGED_FILE: &str = "diverged";
 
 const FOREIGN_BYTES: &[u8] = b"user data";
 
+const RECOVERY_COMMAND_LABEL: &str = "Recovery command";
+const COMPLETED_LABEL: &str = "Completed merge cleanup";
 const ATTENTION_LABEL: &str = "Merge cleanup requires attention";
 
 fn run(fixture: &common::Fixture, repository: &Path, arguments: &[&str]) -> Output {

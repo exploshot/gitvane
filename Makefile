@@ -367,7 +367,7 @@ NIX_PACKAGE ?=
 NIX_PACKAGE_ARCH ?=
 .PHONY: nix-package
 nix-package:
-	@test -n "$(NIX_PACKAGE)" || { echo 'nix-package: set NIX_PACKAGE=<gitvane-daemon|gitvane-gpui>' >&2; exit 1; }
+	@test -n "$(NIX_PACKAGE)" || { echo 'nix-package: set NIX_PACKAGE=<gitvane-daemon|gitvane-gpui|webview-wpe>' >&2; exit 1; }
 	@$(DAGGER_RUN) nix-package --source=. --package-name="$(NIX_PACKAGE)" --arch="$(NIX_PACKAGE_ARCH)"
 
 .PHONY: test-e2e-auto-fast-fixtures

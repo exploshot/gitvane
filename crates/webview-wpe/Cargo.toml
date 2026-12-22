@@ -1,0 +1,25 @@
+[workspace]
+
+[package]
+name = "webview-wpe"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Headless WPE Platform WebKit bindings (NGG-4180/NGG-4155 FFI foundation)"
+publish = false
+build = "build.rs"
+
+[lib]
+name = "webview_wpe"
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2.189"
+
+[build-dependencies]
+pkg-config = "0.3.34"
+
+[[test]]
+name = "headless_smoke"
+path = "tests/headless_smoke.rs"
+harness = false

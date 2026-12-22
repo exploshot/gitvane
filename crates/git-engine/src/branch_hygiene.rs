@@ -234,6 +234,12 @@ enum DetectionOutcome {
     Exceeded(BranchScanLimitEvidence),
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+struct ReferenceTarget {
+    name: Vec<u8>,
+    target: Option<String>,
+}
+
 struct ScannedBranch {
     branch: ListedBranch,
     upstream: Result<Option<UpstreamBinding>, Error>,
@@ -333,14 +339,14 @@ impl LocalBranchScan {
         Ok(Some(material))
     }
 
-    fn reference_targets(&self) -> Result<Vec<(Vec<u8>, Option<String>)>, Error> {
+    fn reference_targets(&self) -> Result<Vec<ReferenceTarget>, Error> {
         let mut targets = Vec::new();
         for reference in self.repository.references().map_err(|err| git_err(OPERATION, err))? {
             let reference = reference.map_err(|err| git_err(OPERATION, err))?;
-            targets.push((
-                reference.name_bytes().to_vec(),
-                reference.target().map(|target| target.to_string()),
-            ));
+            targets.push(ReferenceTarget {
+                name: reference.name_bytes().to_vec(),
+                target: reference.target().map(|target| target.to_string()),
+            });
         }
         targets.sort();
         Ok(targets)

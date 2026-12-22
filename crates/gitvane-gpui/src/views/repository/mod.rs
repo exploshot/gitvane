@@ -1398,6 +1398,7 @@ impl RepositoryView {
         self.dismiss_dependency_card();
         self.dismiss_blame_card();
         self.stack_pr_card.dismiss();
+        self.dismiss_issue_card();
         self.toolbar_menu = None;
         self.views_menu_open = false;
         RepositorySurfaces {
@@ -1448,7 +1449,9 @@ impl RepositoryView {
     }
 
     fn close_topmost_surface(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(index) = self.open_step_menu() {
+        if self.dismiss_issue_card() {
+            cx.notify();
+        } else if let Some(index) = self.open_step_menu() {
             self.operation_action(OperationAction::ToggleStepMenu(index), cx);
         } else if self.graph_menu.is_some() {
             self.close_ref_menu(cx);
@@ -1490,6 +1493,7 @@ impl RepositoryView {
 
     fn surface_open(&self) -> bool {
         self.graph_menu.is_some()
+            || self.pill_card.pinned()
             || self.toolbar_menu.is_some()
             || self.management.branch_form_open()
             || self.switcher_menu.is_some()
@@ -2690,6 +2694,7 @@ impl RepositoryView {
         let (title, path) = (file.title.clone(), file.path.to_string());
         self.detail_mut().inspection_mut().close();
         self.dismiss_blame_card();
+        self.dismiss_issue_card();
         self.sync_blame(cx);
         self.open_diff(cx);
         if self.comparing() {
@@ -6167,7 +6172,7 @@ impl Render for RepositoryView {
         }
         let entity = cx.entity();
         let (_, on_issue, _) = self.card_actions(&entity);
-        let issue_card = self.issue_card_host(&entity, &on_issue, None);
+        let issue_card = self.issue_card_host(&entity, &on_issue);
         let view =
             div()
                 .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
@@ -6189,9 +6194,10 @@ impl Render for RepositoryView {
                 .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
                     this.step_switcher(PaletteStep::Next, cx)
                 }))
-                .on_scroll(
-                    cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_context_on_scroll(cx)),
-                )
+                .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                    this.dismiss_context_on_scroll(cx);
+                    this.dismiss_ticket_card(cx);
+                }))
                 .size_full()
                 .flex()
                 .flex_col()

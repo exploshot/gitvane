@@ -12,8 +12,8 @@ use crate::copy;
 use crate::jobs::{is_live_duplicate, retry_superseded};
 use crate::model::{CardTarget, CardView, PillCardBody, RepositorySubview};
 use crate::molecules::{
-    DismissHandler, IssueClick, IssueOpen, SourcePick, SourcePicker, TicketHover, hovercard_host,
-    issue_hovercard, issue_hovercard_loading, keyed_hover,
+    IssueClick, IssueOpen, SourcePick, SourcePicker, TicketHover, hovercard_host, issue_hovercard,
+    issue_hovercard_loading, keyed_hover,
 };
 use crate::theme;
 use crate::views::CardOpened;
@@ -166,7 +166,11 @@ impl RepositoryView {
         self.pill_card.dismiss();
     }
 
-    pub(crate) fn point_ticket(
+    pub fn ticket_card_key(&self) -> Option<&str> {
+        self.pill_card.hovered()
+    }
+
+    pub fn point_ticket(
         &mut self,
         keys: &[SharedString],
         over: Option<usize>,
@@ -197,7 +201,6 @@ impl RepositoryView {
         &self,
         entity: &Entity<Self>,
         on_open: &IssueOpen,
-        on_dismiss: Option<DismissHandler>,
     ) -> Option<Deferred> {
         let key = self.pill_card.open()?.to_owned();
         let panel = match self.issue_pill_card() {
@@ -219,7 +222,8 @@ impl RepositoryView {
         };
         let on_hover = keyed_hover(&Self::hover_action(entity, Self::hover_pill_card), &key);
         let anchor = self.pill_card.anchor();
-        Some(hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, anchor, on_hover, on_dismiss))
+        let dismiss = Self::view_action(entity, Self::dismiss_ticket_card);
+        Some(hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, anchor, on_hover, Some(dismiss)))
     }
 
     pub(crate) fn dismiss_ticket_card(&mut self, cx: &mut Context<Self>) {

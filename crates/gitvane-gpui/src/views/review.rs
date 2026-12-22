@@ -12,7 +12,7 @@ use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
     EventEmitter, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle,
     SharedString, Subscription, WeakEntity, Window, canvas, point, px,
 };
 
@@ -58,8 +58,8 @@ use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
 };
 use crate::molecules::{
-    CardReview, DismissHandler, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick,
-    IssueOpen, ThreadAction, ThreadIntent, TicketLinks, draft_editor, hovercard_host, keyed_hover,
+    CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
+    ThreadAction, ThreadIntent, TicketLinks, draft_editor, hovercard_host, keyed_hover,
     preview_runtime_hovercard,
 };
 use crate::organisms::{
@@ -1769,6 +1769,7 @@ impl ReviewView {
             return;
         }
         self.discard_draft_composer(cx);
+        self.dismiss_ticket(cx);
         self.mode = mode;
         cx.notify();
     }
@@ -1790,6 +1791,19 @@ impl ReviewView {
     }
 
     fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
+        if matches!(
+            action,
+            CanvasAction::Wheel { .. }
+                | CanvasAction::Pinch { .. }
+                | CanvasAction::Zoom { .. }
+                | CanvasAction::DragBegin(_)
+                | CanvasAction::Jump(_)
+                | CanvasAction::Fit
+                | CanvasAction::FitWidth
+                | CanvasAction::Step(_)
+        ) {
+            self.dismiss_ticket(cx);
+        }
         match action {
             CanvasAction::Wheel { delta_x, delta_y } => self.constellation.pan((delta_x, delta_y)),
             CanvasAction::Pinch { delta, at, phase } => self.constellation.pinch(delta, at, phase),
@@ -1989,6 +2003,7 @@ impl ReviewView {
             return;
         }
         self.discard_draft_composer(cx);
+        self.dismiss_ticket(cx);
         self.pending_jump = None;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.select(index) {
@@ -3013,16 +3028,32 @@ impl ReviewView {
     }
 
     fn sync_escape_watch(&mut self, cx: &mut Context<Self>) {
-        if !self.range_held() {
+        let repository = self.repository.as_ref().and_then(WeakEntity::upgrade);
+        let carded = repository.is_some_and(|view| view.read(cx).ticket_card_key().is_some());
+        if !self.range_held() && !carded {
             self.escape_watch = None;
         } else if self.escape_watch.is_none() {
             let view = cx.weak_entity();
             self.escape_watch = Some(cx.intercept_keystrokes(move |event, _, cx| {
                 if let (KEY_ESCAPE, Some(view)) = (event.keystroke.key.as_str(), view.upgrade()) {
-                    view.update(cx, |view, cx| view.end_gesture(cx));
+                    view.update(cx, |view, cx| {
+                        view.dismiss_ticket(cx);
+                        view.end_gesture(cx)
+                    });
                 }
             }));
         }
+    }
+
+    fn dismiss_ticket(&self, cx: &mut Context<Self>) {
+        if let Some(repository) = self.repository.as_ref().and_then(WeakEntity::upgrade) {
+            repository.update(cx, |view, cx| view.dismiss_ticket_card(cx));
+        }
+    }
+
+    pub(crate) fn unattached_target(&self) -> Option<&ReviewTarget> {
+        let attached = self.repository.as_ref().and_then(WeakEntity::upgrade).is_some();
+        (!attached).then(|| self.model.target())
     }
 
     fn end_gesture(&mut self, cx: &mut Context<Self>) {
@@ -3523,11 +3554,7 @@ impl Render for ReviewView {
             TicketLinks { binding, on_open, on_hover }
         });
         let ticket_card = ticketed.as_ref().and_then(|(repository, _, _, on_open, _)| {
-            let dismissed = repository.clone();
-            let dismiss: DismissHandler = Rc::new(move |cx: &mut App| {
-                dismissed.update(cx, |view, cx| view.dismiss_ticket_card(cx));
-            });
-            repository.read(cx).issue_card_host(repository, on_open, Some(dismiss))
+            repository.read(cx).issue_card_host(repository, on_open)
         });
         let diff = diff_viewer(
             &DiffViewer {
@@ -3930,6 +3957,7 @@ impl Render for ReviewView {
             overview,
             &on_action,
         )
+        .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_ticket(cx)))
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))
         .on_mouse_up(
             MouseButton::Left,

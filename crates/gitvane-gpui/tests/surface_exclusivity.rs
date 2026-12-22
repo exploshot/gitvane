@@ -12,7 +12,7 @@ use gitvane_gpui::element_ids::{
     commit_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
-use gitvane_gpui::model::{RepositorySubview, RepositorySurface, SettingsDestination};
+use gitvane_gpui::model::{RepositorySubview, RepositorySurface, SettingsDestination, ShellPage};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{
@@ -497,4 +497,27 @@ fn every_subview_and_overlay_fills_the_repository_body_area() {
         assert_eq!(panel.size.width, body.size.width, "{overlay:?}");
         mounted.show(RepositorySubview::History);
     }
+}
+
+#[test]
+fn a_ticket_card_closes_on_scroll_and_on_a_page_change() {
+    let (root, tokio) = fixture(SINGLE_COMMIT);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let view = mounted
+        .shell
+        .read_with(&*mounted.cx, |shell, _| shell.repository_view().cloned())
+        .expect("repository view");
+    let hover = |mounted: &mut Mounted| {
+        view.update(mounted.cx, |view, cx| {
+            view.point_ticket(&["NGG-1".into()], Some(0), point(px(0.0), px(0.0)), cx);
+            assert_eq!(view.ticket_card_key(), Some("NGG-1"));
+        });
+    };
+    hover(&mut mounted);
+    mounted.scroll_graph_to_the_end();
+    assert!(view.read_with(&*mounted.cx, |view, _| view.ticket_card_key().is_none()));
+    hover(&mut mounted);
+    mounted.shell.update(mounted.cx, |shell, cx| shell.qa_open_page(ShellPage::Agents, cx));
+    assert!(view.read_with(&*mounted.cx, |view, _| view.ticket_card_key().is_none()));
 }

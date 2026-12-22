@@ -1051,6 +1051,7 @@ impl AppShell {
             self.history.record(page);
         }
         self.navigation.select(page);
+        self.dismiss_ticket_cards(cx);
         self.show_page(cx);
         self.cancel_review_open_away_from(page, cx);
         if page == ShellPage::PullRequests {
@@ -1249,7 +1250,27 @@ impl AppShell {
         }
     }
 
+    fn dismiss_ticket_cards(&self, cx: &mut Context<Self>) {
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.dismiss_ticket_card(cx));
+        }
+    }
+
+    fn attach_reviews(&self, cx: &mut Context<Self>) {
+        let repositories = self.open_repository_views();
+        for review in self.tabs.tabs().iter().filter_map(OpenRepository::review) {
+            let linked = review.read(cx).unattached_target().and_then(|target| {
+                repositories.iter().find(|view| view.read(cx).is_linked_to_target(target))
+            });
+            if let Some(repository) = linked.cloned() {
+                review.update(cx, |review, cx| review.attach_repository(repository, cx));
+            }
+        }
+    }
+
     fn tab_changed(&mut self, cx: &mut Context<Self>) {
+        self.dismiss_ticket_cards(cx);
+        self.attach_reviews(cx);
         self.show_tabs(cx);
         self.persist_tabs(cx);
     }

@@ -376,3 +376,36 @@ async fn non_text_redirect_location_returns_a_typed_conversion_error() {
     }
     transport.assert_exhausted(2);
 }
+
+#[tokio::test]
+async fn a_failed_run_lookup_does_not_stop_other_runs_from_being_cached() {
+    let mut broken: Value = serde_json::from_str(ACTIONS_CHECK_RUN).unwrap();
+    broken["id"] = json!(72021876182_u64);
+    broken["details_url"] = json!("https://github.com/o/r/actions/runs/7/job/72021876182");
+    let healthy: Value = serde_json::from_str(ACTIONS_CHECK_RUN).unwrap();
+    let checks = json!({"total_count":2,"check_runs":[broken,healthy]});
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(checks.clone()),
+        response(json!({})),
+        response(json!({"name":"Repo Guard"})),
+        response(checks),
+        response(json!({})),
+    ]);
+    let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
+
+    for _ in 0..2 {
+        let outcome = adapter
+            .check_runs(
+                &github_identity(),
+                ACTIONS_HEAD,
+                providers::transport::pagination::PageCursor::First,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.errors.len(), 1);
+        assert_eq!(outcome.page.items.len(), 2);
+    }
+
+    transport.assert_exhausted(6);
+}

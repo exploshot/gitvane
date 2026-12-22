@@ -38,6 +38,17 @@ impl PageCursor {
         }
         Url::parse(raw).map(Self::Next).map_err(|_| malformed())
     }
+
+    pub(crate) fn take_sweep(&mut self) -> Option<String> {
+        match self {
+            Self::First => None,
+            Self::Next(url) | Self::Walk { url, .. } => {
+                let sweep = url.fragment().map(str::to_owned);
+                url.set_fragment(None);
+                sweep
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

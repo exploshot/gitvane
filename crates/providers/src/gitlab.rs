@@ -677,14 +677,6 @@ impl GitlabAdapter {
         self.issue_with_details(repository, issue).await
     }
 
-    pub async fn issue(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-    ) -> Result<ProviderIssue> {
-        self.reference_issue(repository, number).await
-    }
-
     pub async fn transition_issue(
         &self,
         repository: &RepositoryIdentity,

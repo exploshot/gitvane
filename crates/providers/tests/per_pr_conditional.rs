@@ -15,7 +15,10 @@ use providers::github_conversation::GithubConversationChange;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    conditional::ConditionalFetch, jitter::Jitter, origin::InstanceOrigin, pagination::PageCursor,
+    conditional::ConditionalFetch,
+    jitter::Jitter,
+    origin::InstanceOrigin,
+    pagination::{DEFAULT_PAGE_SIZE, PageCursor},
     rate_limit::RateLimitLedger,
 };
 use reqwest::Url;
@@ -300,8 +303,96 @@ async fn unchanged_pr_is_304s_then_an_edit_is_one_fresh_page() {
         panic!("expected a fresh page");
     };
     assert!(value.next.is_some());
-    assert_eq!(validator, None);
+    assert!(validator.is_some_and(|validator| validator != ETAG));
     assert_eq!(transport.request_header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
+}
+
+const SECOND_PAGE_ETAG: &str = "\"discussions-page-2\"";
+const NEXT_LINK: &str = "<https://gitlab.com/api/v4/projects/42/merge_requests/7/discussions?per_page=100&page=2>; rel=\"next\"";
+
+#[tokio::test]
+async fn a_two_page_list_is_not_modified_until_either_page_changes() {
+    let scope = scope();
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+        reply(StatusCode::OK, FULL, &[("etag", SECOND_PAGE_ETAG)]),
+        reply(StatusCode::NOT_MODIFIED, "", &[]),
+        reply(StatusCode::NOT_MODIFIED, "", &[]),
+        reply(StatusCode::NOT_MODIFIED, "", &[]),
+        reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
+        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+    let repository = repository(&scope);
+    let fetch = |cursor, validator| {
+        adapter.discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, cursor, validator)
+    };
+
+    let ConditionalFetch::Fresh { value, validator, .. } =
+        fetch(PageCursor::First, None).await.unwrap()
+    else {
+        panic!("expected a fresh page");
+    };
+    fetch(value.cursor().unwrap(), None).await.unwrap();
+    let unchanged = fetch(PageCursor::First, validator.as_deref()).await.unwrap();
+    let changed = fetch(PageCursor::First, validator.as_deref()).await.unwrap();
+
+    assert!(matches!(unchanged, ConditionalFetch::NotModified { .. }));
+    assert!(matches!(changed, ConditionalFetch::Fresh { .. }));
+    assert_eq!(transport.request_header(2, IF_NONE_MATCH).as_deref(), Some(ETAG));
+    assert_eq!(transport.request_header(3, IF_NONE_MATCH).as_deref(), Some(SECOND_PAGE_ETAG));
+    assert_eq!(transport.requests.lock().unwrap().len(), 7);
+}
+
+#[tokio::test]
+async fn a_page_read_with_an_older_cursor_does_not_complete_the_newer_sweep() {
+    let scope = scope();
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+        reply(StatusCode::OK, FULL, &[("etag", SECOND_PAGE_ETAG)]),
+        reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+    let repository = repository(&scope);
+    let fetch = |cursor, validator| {
+        adapter.discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, cursor, validator)
+    };
+
+    let ConditionalFetch::Fresh { value: older, .. } =
+        fetch(PageCursor::First, None).await.unwrap()
+    else {
+        panic!("expected a fresh page");
+    };
+    let ConditionalFetch::Fresh { validator, .. } = fetch(PageCursor::First, None).await.unwrap()
+    else {
+        panic!("expected a fresh page");
+    };
+    fetch(older.cursor().unwrap(), None).await.unwrap();
+    let polled = fetch(PageCursor::First, validator.as_deref()).await.unwrap();
+
+    assert!(matches!(polled, ConditionalFetch::Fresh { .. }));
+    assert_eq!(transport.requests.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn a_full_single_page_hands_out_no_validator() {
+    let scope = scope();
+    let thread = serde_json::from_str::<Value>(FULL).unwrap().as_array().unwrap()[0].clone();
+    let full_page = Value::Array(vec![thread; DEFAULT_PAGE_SIZE as usize]).to_string();
+    let transport =
+        ScriptedTransport::new(vec![reply(StatusCode::OK, &full_page, &[("etag", ETAG)])]);
+    let adapter = adapter(&scope, transport);
+
+    let fetched = adapter
+        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, PageCursor::First, None)
+        .await
+        .unwrap();
+
+    let ConditionalFetch::Fresh { validator, .. } = fetched else {
+        panic!("expected a fresh page");
+    };
+    assert_eq!(validator, None);
 }
 
 const GITHUB_HEAD: &str = "2a20ba5eda32d793be4a29ea1ca6744865969d92";

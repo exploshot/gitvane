@@ -1936,8 +1936,9 @@ mod github_merge_controls {
             run(51, 5, Some("timed_out")),
         ];
 
+        let workflow_runs = [replaced.as_slice(), ended.as_slice()].concat();
         let mut replies = target();
-        replies.push(json!({"workflow_runs":[replaced.as_slice(), ended.as_slice()].concat()}));
+        replies.push(json!({"workflow_runs": workflow_runs}));
         replies.extend([json!({}), json!({}), json!({})]);
         let (github, repo, transport) = adapter(replies);
         let action = Action::RerunFailedChecks;

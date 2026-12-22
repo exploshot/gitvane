@@ -14,7 +14,7 @@ use crate::secure_fs::{create_private_directory, create_private_file};
 use crate::sql::worker::SqlStore;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
-const TEAM_SNAPSHOT_ID: &str = "snapshot";
+pub(super) const TEAM_SNAPSHOT_ID: &str = "snapshot";
 const TEAM_HEAD_ID: &str = "head";
 const RETIRED_REPOSITORY_SEPARATOR: char = '@';
 const DOCUMENT_COPY_DIRECTORY: &str = "team-document-copies";
@@ -467,7 +467,7 @@ fn change_id(key: &RecordKey) -> Result<String> {
         .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::Decode })
 }
 
-fn changes_in(snapshot: &Snapshot, document: &str) -> Result<Vec<Vec<u8>>> {
+pub(super) fn changes_in(snapshot: &Snapshot, document: &str) -> Result<Vec<Vec<u8>>> {
     let mut records = Vec::new();
     for (key, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &RecordKey::new().text(document))? {
         if key.texts()?.get(1).map(String::as_str) != Some(TEAM_HEAD_ID) {
@@ -476,6 +476,20 @@ fn changes_in(snapshot: &Snapshot, document: &str) -> Result<Vec<Vec<u8>>> {
     }
     records.sort_by_key(|record| record.version);
     Ok(records.into_iter().map(|record| record.value).collect())
+}
+
+pub(super) fn has_changes_in(snapshot: &Snapshot, document: &str) -> Result<bool> {
+    for key in snapshot.keys_in_prefix(&TEAM_CHANGE_LOG, &RecordKey::new().text(document))? {
+        if key.texts()?.get(1).map(String::as_str) != Some(TEAM_HEAD_ID) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn has_team_changes(store: &SqlStore, document: &str) -> Result<bool> {
+    identifier(document)?;
+    has_changes_in(&store.durable().snapshot()?, document)
 }
 
 pub fn list_team_changes(store: &SqlStore, document: &str) -> Result<Vec<Vec<u8>>> {

@@ -116,6 +116,13 @@ pub enum TeamDocumentRejection {
     RebindUnconfirmed,
     #[error("team document update reuses an operation id")]
     ReusedOperationId,
+    #[error(
+        "this version of the team document was replaced by a newer one and is no longer edited; \
+         reload the review and repeat the change"
+    )]
+    GenerationRetired,
+    #[error("team document generation ran out of reserved ids for one key's decisions")]
+    GenerationLamportsExhausted,
     #[error("a team document name with this prefix is reserved for synced reviews and plans")]
     ReservedIdentifier,
 }

@@ -7,9 +7,9 @@ use shared_types::multiplan::{
 use shared_types::provider::ProviderKind;
 use team_docs::{
     DeviceKey, KeyVault, MultiplanDocument, PlanFacts, ProgrammeDependency, ProgrammeGroup,
-    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReadMarksDocument, ReviewStateDocument,
-    ReviewThreadDocument, ReviewVerdict, StateOutcome, WEEK_MS, WeeklyRepository, WeeklyTotal,
-    WeeklyTotalsDocument, week_start_ms,
+    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReadMarksDocument, ReviewCarry,
+    ReviewStateDocument, ReviewThreadDocument, ReviewVerdict, StateOutcome, TeamDocumentKind,
+    WEEK_MS, WeeklyRepository, WeeklyTotal, WeeklyTotalsDocument, week_start_ms,
 };
 
 const FIRST_PEER: u64 = 1;
@@ -234,6 +234,178 @@ fn pruning_removes_only_the_anchors_the_predicate_selects() -> Result<()> {
         (pruned, heads("t1"), heads("t2")),
         (2, vec!["h2".to_owned()], vec!["h0".to_owned()])
     );
+    Ok(())
+}
+
+#[test]
+fn a_deleted_key_keeps_its_last_editor_after_a_reload() {
+    let (written, deleted) = (loro::LoroDoc::new(), loro::LoroDoc::new());
+    written.set_peer_id(FIRST_PEER).expect("peer");
+    deleted.set_peer_id(SECOND_PEER).expect("peer");
+    written.get_map("records").insert("key", true).expect("inserted");
+    let snapshot = written.export(loro::ExportMode::snapshot()).expect("snapshot");
+    deleted.import(&snapshot).expect("imported");
+    deleted.get_map("records").delete("key").expect("deleted");
+    let reloaded = loro::LoroDoc::new();
+    let snapshot = deleted.export(loro::ExportMode::snapshot()).expect("snapshot");
+    reloaded.import(&snapshot).expect("imported");
+    for replica in [&deleted, &reloaded] {
+        let records = replica.get_map("records");
+        assert!(records.get("key").is_none());
+        assert_eq!(records.get_last_editor("key"), Some(SECOND_PEER));
+        assert_eq!(records.get_last_editor("unknown"), None);
+    }
+}
+
+fn carry(
+    kind: TeamDocumentKind,
+    earlier: Vec<u8>,
+    later: &[Vec<u8>],
+    arrived: &[Vec<u8>],
+) -> Result<Option<Vec<u8>>> {
+    let earlier = &[earlier];
+    team_docs::carry_review(
+        kind,
+        &ReviewCarry { generation: "next", mover: None, earlier, later, arrived },
+    )
+}
+
+fn is_resolved(replica: &ReviewThreadDocument) -> Result<bool> {
+    let threads = replica.threads()?;
+    Ok(threads.iter().find(|thread| thread.id == "t1").expect("kept").resolved)
+}
+
+#[test]
+fn a_removal_after_one_of_two_different_copies_wins_in_both() -> Result<()> {
+    const EXTRA_THREADS: usize = 40;
+    const COMMENTS: usize = 20;
+    let small = ReviewThreadDocument::new(FIRST_PEER)?;
+    small.open_thread("t1", &anchor())?;
+    small.set_resolved("t1", true)?;
+    let large = ReviewThreadDocument::from_snapshot(SECOND_PEER, &small.snapshot()?)?;
+    for thread in 0..EXTRA_THREADS {
+        let thread = format!("a{thread}");
+        large.open_thread(&thread, &anchor())?;
+        for comment in 0..COMMENTS {
+            large.add_comment(&thread, &format!("c{comment}"), "ann", "body", &meta())?;
+        }
+    }
+    let copied = |source: &ReviewThreadDocument, peer: u64| {
+        let copy = carry(TeamDocumentKind::Threads, source.snapshot()?, &[], &[])?;
+        ReviewThreadDocument::from_snapshot(peer, &copy.expect("copied"))
+    };
+    for (edited, untouched) in [(&small, &large), (&large, &small)] {
+        let (edited, untouched) = (copied(edited, FIRST_PEER)?, copied(untouched, SECOND_PEER)?);
+        assert!(is_resolved(&edited)? && is_resolved(&untouched)?);
+        edited.set_resolved("t1", false)?;
+        exchange(&edited, &untouched)?;
+        for replica in [&edited, &untouched] {
+            assert!(!is_resolved(replica)?);
+            assert_eq!(replica.threads()?.len(), EXTRA_THREADS + 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_decision_taken_again_in_the_old_document_is_copied_until_the_new_one_has_its_own() -> Result<()>
+{
+    let kind = TeamDocumentKind::Threads;
+    let old = ReviewThreadDocument::new(FIRST_PEER)?;
+    old.open_thread("t1", &anchor())?;
+    let mut later = Vec::new();
+    for resolved in [true, false, true, false, true] {
+        old.set_resolved("t1", resolved)?;
+        later = vec![carry(kind, old.snapshot()?, &later, &[])?.expect("copied")];
+        let copy = ReviewThreadDocument::from_snapshot(SECOND_PEER, &later[0])?;
+        assert_eq!(is_resolved(&copy)?, resolved);
+        assert_eq!(carry(kind, old.snapshot()?, &later, &[])?, None);
+    }
+
+    let edited = ReviewThreadDocument::from_snapshot(SECOND_PEER, &later[0])?;
+    edited.set_resolved("t1", false)?;
+    for resolved in [false, true] {
+        old.set_resolved("t1", resolved)?;
+        assert_eq!(carry(kind, old.snapshot()?, &[edited.snapshot()?], &[])?, None);
+    }
+    let first_copy = carry(kind, old.snapshot()?, &[], &[])?.expect("copied");
+    let fresh = ReviewThreadDocument::from_snapshot(FIRST_PEER, &first_copy)?;
+    exchange(&edited, &fresh)?;
+    assert!(!is_resolved(&edited)? && !is_resolved(&fresh)?);
+    Ok(())
+}
+
+#[test]
+fn a_verdict_given_again_in_the_old_document_is_copied() -> Result<()> {
+    use ReviewVerdict::{Approve, RequestChanges};
+    let old = ReviewStateDocument::new(FIRST_PEER)?;
+    let mut later = Vec::new();
+    for verdict in [Approve, RequestChanges, Approve, RequestChanges, Approve] {
+        old.set_verdict("ann", "h1", verdict)?;
+        let copy = carry(TeamDocumentKind::ReviewState, old.snapshot()?, &later, &[])?;
+        later = vec![copy.expect("copied")];
+        let copy = ReviewStateDocument::from_snapshot(SECOND_PEER, &later[0])?;
+        assert_eq!(copy.verdict("ann", "h1")?, Some(verdict));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_withdrawn_document_gives_back_what_its_users_decided_and_not_what_was_copied() -> Result<()> {
+    let kind = TeamDocumentKind::Threads;
+    let old = ReviewThreadDocument::new(FIRST_PEER)?;
+    old.open_thread("t1", &anchor())?;
+    let mut later = Vec::new();
+    for resolved in [true, false] {
+        old.set_resolved("t1", resolved)?;
+        later = vec![carry(kind, old.snapshot()?, &later, &[])?.expect("copied")];
+    }
+    old.set_resolved("t1", true)?;
+    let give_back = |withdrawn: Vec<u8>| {
+        team_docs::give_back_review(kind, &[old.snapshot()?], &[withdrawn], SECOND_PEER)
+    };
+    assert_eq!(give_back(later[0].clone())?, None);
+
+    let edited = ReviewThreadDocument::from_snapshot(SECOND_PEER, &later[0])?;
+    edited.set_resolved("t1", true)?;
+    edited.set_resolved("t1", false)?;
+    let given = give_back(edited.snapshot()?)?.expect("given back");
+    assert!(!is_resolved(&ReviewThreadDocument::from_snapshot(SECOND_PEER, &given)?)?);
+    Ok(())
+}
+
+#[test]
+fn an_operation_id_taken_by_other_content_does_not_block_the_copy() -> Result<()> {
+    let kind = TeamDocumentKind::Threads;
+    let old = ReviewThreadDocument::new(FIRST_PEER)?;
+    old.open_thread("t1", &anchor())?;
+    old.set_resolved("t1", true)?;
+    let copy = carry(kind, old.snapshot()?, &[], &[])?.expect("copied");
+    let logged = loro::LoroDoc::new();
+    logged.import(&copy).expect("imported");
+    let logged = logged.oplog_vv();
+    let taken_by = |peer: u64| -> Result<Vec<u8>> {
+        let other = ReviewThreadDocument::new(peer)?;
+        other.open_thread("t2", &anchor())?;
+        other.all_updates()
+    };
+
+    let arrived = logged.keys().copied().map(taken_by).collect::<Result<Vec<_>>>()?;
+    assert_eq!(arrived.len(), 3);
+    let copied = carry(kind, old.snapshot()?, &[], &arrived)?.expect("copied");
+    let copied = ReviewThreadDocument::from_snapshot(SECOND_PEER, &copied)?;
+    let honest = ReviewThreadDocument::from_snapshot(FIRST_PEER, &copy)?;
+    exchange(&copied, &honest)?;
+    assert_eq!(copied.threads()?, honest.threads()?);
+    assert!(is_resolved(&copied)?);
+
+    let copies: Vec<u64> =
+        logged.iter().filter(|(_, end)| **end == 1).map(|(peer, _)| *peer).collect();
+    assert_eq!(copies.len(), 2);
+    for peer in copies {
+        let merged = carry(kind, old.snapshot()?, &[taken_by(peer)?], &[])?.expect("copied");
+        assert!(is_resolved(&ReviewThreadDocument::from_snapshot(SECOND_PEER, &merged)?)?);
+    }
     Ok(())
 }
 

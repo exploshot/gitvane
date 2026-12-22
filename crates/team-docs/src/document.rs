@@ -1,6 +1,8 @@
 use std::marker::PhantomData;
 
-use loro::{ExportMode, ID, IdSpan, LoroDoc, LoroError, LoroValue, VersionVector};
+use loro::{
+    ExportMode, ID, IdSpan, ImportStatus, LoroDoc, LoroError, LoroResult, LoroValue, VersionVector,
+};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{MAX_TEAM_DOCUMENT_BYTES, OperationSpan};
 
@@ -12,7 +14,7 @@ use crate::{
 pub const SCHEMA_VERSION: u32 = 1;
 
 pub(crate) const SEPARATOR: char = '\u{1f}';
-const META: &str = "meta";
+pub(crate) const META: &str = "meta";
 const VERSION_MARK: char = '@';
 const POSITION_DIGITS: usize = 20;
 pub const NAME_SEPARATOR: char = '-';
@@ -67,6 +69,10 @@ impl TeamDocumentKind {
         })
     }
 
+    pub const fn rotates_as_review(self) -> bool {
+        matches!(self, Self::Threads | Self::ReviewState)
+    }
+
     fn new_document(self, name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
         Ok(match self {
             Self::Threads => Box::new(TeamDocument::<Threads>::new(peer)?),
@@ -101,7 +107,10 @@ pub trait ReplicaDocument {
     fn snapshot(&self) -> Result<Vec<u8>>;
     fn updates_since(&self, logged: &[OperationSpan]) -> Result<Vec<Vec<u8>>>;
     fn held_operations(&self) -> HeldOperations;
-    fn record_count(&self) -> usize;
+    fn record_keys(&self) -> Vec<String>;
+    fn record_count(&self) -> usize {
+        self.record_keys().len()
+    }
 }
 
 pub struct HeldOperations(VersionVector);
@@ -141,8 +150,8 @@ impl<S: Schema> ReplicaDocument for TeamDocument<S> {
         HeldOperations::in_document(&self.doc)
     }
 
-    fn record_count(&self) -> usize {
-        S::CONTAINERS.iter().map(|shape| self.keys(shape.name).len()).sum()
+    fn record_keys(&self) -> Vec<String> {
+        S::CONTAINERS.iter().flat_map(|shape| self.keys(shape.name)).collect()
     }
 }
 
@@ -228,7 +237,7 @@ impl<S: Schema> TeamDocument<S> {
 
     fn begun(name: Option<&str>, peer: u64) -> Result<Self> {
         let document = Self::bare(name, peer)?;
-        document.put(META, &format!("{}{VERSION_MARK}{}", S::KIND.as_str(), S::VERSION))?;
+        document.put(META, &version_mark::<S>(S::VERSION))?;
         document.commit();
         Ok(document)
     }
@@ -255,12 +264,34 @@ impl<S: Schema> TeamDocument<S> {
         merge_verified(&self.doc, &[bytes], |doc| self.verify(doc, S::verify_stored_content))
     }
 
-    fn bare(name: Option<&str>, peer: u64) -> Result<Self> {
+    pub(crate) fn bare(name: Option<&str>, peer: u64) -> Result<Self> {
         Ok(Self { name: name.map(str::to_owned), doc: new_doc(peer)?, schema: PhantomData })
     }
 
-    pub(crate) fn name(&self) -> Result<&str> {
+    pub fn name(&self) -> Result<&str> {
         named_document(self.name.as_deref())
+    }
+
+    pub(crate) fn verify_stored(&self) -> Result<()> {
+        self.verify(&self.doc, S::verify_stored_content)
+    }
+
+    pub(crate) fn last_editor(&self, container: &str, key: &str) -> Option<u64> {
+        self.doc.get_map(container).get_last_editor(key)
+    }
+
+    pub(crate) fn last_lamport(&self, peer: u64) -> Result<u32> {
+        let version = self.doc.oplog_vv();
+        let end = version.get(&peer).ok_or_else(|| rejected(TeamDocumentRejection::Decode))?;
+        lamport_at(&self.doc, peer, end - 1)
+    }
+
+    pub(crate) fn version(&self) -> VersionVector {
+        self.doc.oplog_vv()
+    }
+
+    pub(crate) fn absorb(&self, parts: &[Vec<u8>]) -> Result<()> {
+        imported(self.doc.import_batch(parts))
     }
 
     fn verify(&self, doc: &LoroDoc, verify_content: fn(&Records) -> Result<()>) -> Result<()> {
@@ -315,6 +346,10 @@ impl<S: Schema> TeamDocument<S> {
     }
 }
 
+pub(crate) fn version_mark<S: Schema>(version: u32) -> String {
+    format!("{}{VERSION_MARK}{version}", S::KIND.as_str())
+}
+
 pub(crate) fn mutation_failed<E>(_: E) -> Error {
     rejected(TeamDocumentRejection::Mutation)
 }
@@ -358,7 +393,11 @@ pub(crate) fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
 }
 
 pub(crate) fn import_into(doc: &LoroDoc, bytes: &[u8]) -> Result<()> {
-    let status = doc.import(bytes).map_err(|error| match error {
+    imported(doc.import(bytes))
+}
+
+fn imported(status: LoroResult<ImportStatus>) -> Result<()> {
+    let status = status.map_err(|error| match error {
         LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
             rejected(TeamDocumentRejection::OutdatedUpdate)
         }

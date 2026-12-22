@@ -3,7 +3,7 @@ use crate::target::Target;
 use clap::Subcommand;
 use git_engine::Converged;
 use gitvane_core::team_document_endpoint::{
-    PeerDocumentReplica, bind_team_endpoint, skipped_entry_text,
+    PeerDocumentReplica, bind_team_endpoint, skipped_entry_text, sync_generations,
 };
 use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
 use serde::Serialize;
@@ -182,7 +182,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
                     endpoint.relay_settled().await;
                 }
                 let routes = replica.0.sync_routes(peer, &address, endpoint.has_relay())?;
-                Ok::<_, Error>(endpoint.sync_peers(replica.as_ref(), &document, &routes).await)
+                sync_generations(&endpoint, replica.as_ref(), &document, &routes).await
             }
             .await;
             endpoint.close().await;

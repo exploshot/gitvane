@@ -1,6 +1,7 @@
 mod attributed;
 mod authored;
 mod document;
+mod generation;
 mod identity;
 mod multiplan;
 mod presence;
@@ -36,6 +37,9 @@ use crate::document::{
 pub use document::{
     ContainerShape, HeldOperations, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION,
     Schema, TeamDocument, TeamDocumentKind, open_document, open_replica,
+};
+pub use generation::{
+    REVIEW_ROTATION_BYTES, ReviewCarry, carry_review, give_back_review, has_outgrown_review,
 };
 pub use multiplan::{
     MAX_PLAN_MINUTES, MAX_PROGRAMME_ID_BYTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_RECORDS,

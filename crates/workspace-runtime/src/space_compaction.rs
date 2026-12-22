@@ -10,9 +10,10 @@ use team_docs::{
 };
 
 use crate::space_log::{Replacement, SpaceLog};
-use crate::space_programmes::RetiredGeneration;
+use crate::space_programmes::MAX_FIRST_GENERATION;
 use crate::space_replica::{OpenSpace, SpaceReplica, accepted_record};
 use crate::space_sync::{append_record, list_again};
+use crate::team_document_generations::Generations;
 use crate::team_document_sync::NamedReplica;
 
 const MAX_REPLACED_ENTRIES: usize = 1_000;
@@ -136,9 +137,15 @@ impl OpenSpace {
     ) -> Result<BTreeMap<String, Vec<(u64, u64)>>> {
         let logged: BTreeSet<&str> = rows.iter().filter_map(|(_, row)| merged_into(row)).collect();
         let mut retired = BTreeMap::new();
-        for (current, generations) in self.retired_programmes(&logged)? {
+        for (current, generations) in
+            self.retired_programmes(&logged)?.into_iter().chain(self.retired_reviews()?)
+        {
             let mut entries = Vec::new();
-            for RetiredGeneration { name, links_later } in generations {
+            for document in generations {
+                let name = document.name();
+                let links_later = document
+                    .programme_in(self.space)
+                    .is_some_and(|(_, generation)| generation >= MAX_FIRST_GENERATION);
                 let mut held: Vec<&(u64, StoredSpaceEntry)> = rows
                     .iter()
                     .filter(|(_, row)| merged_into(row) == Some(name.as_str()))
@@ -264,7 +271,7 @@ impl OpenSpace {
     fn replacements(&self, document: &DocumentIdentity) -> Result<Vec<Replacement>> {
         let name = document.name();
         let replica = NamedReplica::stored(&self.store, &name)?;
-        if self.owner(document)?.is_none() {
+        if self.owner(&Generations::load(&self.store)?, document)?.is_none() {
             return Ok(Vec::new());
         }
         let rows = self.rows()?;

@@ -16,6 +16,7 @@ const DOCUMENT_NAME_BYTES: usize = 64;
 const MAX_SCOPE_BYTES: usize = 256;
 const PROGRAMME_SEPARATOR: char = ':';
 const GENERATION_SEPARATOR: char = '#';
+const REVIEW_GENERATION: &str = "generation";
 const SHA1_HEX_BYTES: usize = 40;
 const SHA256_HEX_BYTES: usize = 64;
 
@@ -60,6 +61,19 @@ fn kind_of(tag: u8) -> Result<TeamDocumentKind> {
         .ok_or_else(unsupported)
 }
 
+fn generation_scope(place: &str, generation: u32, id: &str) -> String {
+    format!("{place}{GENERATION_SEPARATOR}{generation}{PROGRAMME_SEPARATOR}{id}")
+}
+
+fn split_generation(scope: &str) -> Option<(&str, u32, &str)> {
+    let (place, id) = scope.split_once(PROGRAMME_SEPARATOR)?;
+    let Some((named, text)) = place.split_once(GENERATION_SEPARATOR) else {
+        return Some((place, 0, id));
+    };
+    let later = |generation: &u32| *generation > 0 && generation.to_string() == text;
+    Some((named, text.parse::<u32>().ok().filter(later)?, id))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentIdentity {
     root: String,
@@ -93,29 +107,43 @@ impl DocumentIdentity {
     pub fn next_generation(&self, space: SpaceId) -> Option<Self> {
         let (id, generation) = self.programme_in(space)?;
         let next = generation.checked_add(1)?;
-        let scope =
-            format!("{}{GENERATION_SEPARATOR}{next}{PROGRAMME_SEPARATOR}{id}", space.to_hex());
-        Self::new(&self.root, self.kind, &scope).ok()
+        Self::new(&self.root, self.kind, &generation_scope(&space.to_hex(), next, id)).ok()
     }
 
     pub fn programme_in(&self, space: SpaceId) -> Option<(&str, u32)> {
-        let (place, id) = self.scope.split_once(PROGRAMME_SEPARATOR)?;
-        let (named, generation) = match place.split_once(GENERATION_SEPARATOR) {
-            Some((named, text)) => {
-                let later = |generation: &u32| *generation > 0 && generation.to_string() == text;
-                (named, text.parse::<u32>().ok().filter(later)?)
-            }
-            None => (place, 0),
-        };
+        let (named, generation, id) = split_generation(&self.scope)?;
         let here = self.kind == TeamDocumentKind::Multiplan && named == space.to_hex();
         (here && !id.is_empty()).then_some((id, generation))
     }
 
+    pub fn review_generation(
+        root: &str,
+        base: &str,
+        generation: u32,
+        space: Option<SpaceId>,
+    ) -> Result<Self> {
+        let kind = TeamDocumentKind::for_document(base)
+            .filter(|kind| kind.rotates_as_review() && generation > 0)
+            .ok_or_else(malformed)?;
+        let place = space.map_or_else(|| REVIEW_GENERATION.to_owned(), |space| space.to_hex());
+        Self::new(root, kind, &generation_scope(&place, generation, base))
+    }
+
+    pub fn review_generation_of(&self) -> Option<(&str, &str)> {
+        let (place, generation, base) = split_generation(&self.scope)?;
+        let same_kind = TeamDocumentKind::for_document(base) == Some(self.kind);
+        let later = generation > 0 && same_kind && self.kind.rotates_as_review();
+        later.then_some((place, base))
+    }
+
     pub fn belongs_to(&self, space: SpaceId) -> bool {
-        match self.kind {
-            TeamDocumentKind::Multiplan => self.programme_in(space).is_some(),
-            TeamDocumentKind::WeeklyTotals => self.scope == space.to_hex(),
-            _ => true,
+        match self.review_generation_of() {
+            Some((place, _)) => place == space.to_hex(),
+            None => match self.kind {
+                TeamDocumentKind::Multiplan => self.programme_in(space).is_some(),
+                TeamDocumentKind::WeeklyTotals => self.scope == space.to_hex(),
+                _ => true,
+            },
         }
     }
 

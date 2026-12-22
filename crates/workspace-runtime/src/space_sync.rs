@@ -92,6 +92,12 @@ pub(crate) async fn send(
         outcome.facts_wait = stated.facts_wait;
         outcome.unread = stated.unread;
         outcome.oversized = stated.oversized;
+        let now = now_ms()?;
+        let reviews = replica.run(move |open| open.hand_over_reviews(now)).await?;
+        outcome.held.extend(reviews.held);
+        if reviews.opened {
+            drain(replica, log).await?;
+        }
         let totals = local_totals(&store, space).await?;
         let unstated = replica.run(move |open| state_weekly_totals(open, totals)).await?;
         outcome.held.extend(unstated);

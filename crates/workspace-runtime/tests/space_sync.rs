@@ -370,7 +370,7 @@ impl Device {
         self.threads_of(&document('a'))
     }
 
-    fn threads_of(&self, document: &DocumentIdentity) -> Vec<String> {
+    pub(crate) fn threads_of(&self, document: &DocumentIdentity) -> Vec<String> {
         let threads = self.replica(document).threads().expect("threads");
         threads.into_iter().map(|thread| thread.id).collect()
     }

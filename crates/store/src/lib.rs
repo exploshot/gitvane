@@ -192,7 +192,7 @@ pub use sql::agent_history::{
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
 };
-pub use sql::branch_review_roots::{branch_review_root, reviewed_branches};
+pub use sql::branch_review_roots::{branch_review_root, review_roots, reviewed_branches};
 pub use sql::companion::{
     begin_companion_action, companion_device, finish_companion_action, list_companion_actions,
     list_companion_devices, pair_companion_device, record_companion_activity,
@@ -204,12 +204,16 @@ pub use sql::local_agent_reviews::{
 };
 pub use sql::team_docs::{
     DocumentHolding, ForeignOwner, ReboundTeamDocuments, TeamLogHead, TeamLogRead,
-    append_team_change_after, claim_team_document, create_team_document, keep_team_document_copy,
-    list_all_trusted_devices, list_team_changes, list_team_documents_of, list_trusted_devices,
-    merge_team_snapshot, migrate_team_document, read_team_log, rebind_team_documents,
-    recognise_team_repository, remember_team_peer_address, replace_team_changes,
-    team_document_holding, team_document_repository, team_peer_addresses, trust_device,
-    untrust_device,
+    append_team_change_after, claim_team_document, create_team_document, has_team_changes,
+    keep_team_document_copy, list_all_trusted_devices, list_team_changes, list_team_documents_of,
+    list_trusted_devices, merge_team_snapshot, migrate_team_document, read_team_log,
+    rebind_team_documents, recognise_team_repository, remember_team_peer_address,
+    replace_team_changes, team_document_holding, team_document_repository, team_peer_addresses,
+    trust_device, untrust_device,
+};
+pub use sql::team_document_generations::{
+    GenerationStep, StoredGeneration, advance_generation, forget_generation_copy,
+    team_document_generations, withdraw_generation,
 };
 pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,

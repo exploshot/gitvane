@@ -1524,7 +1524,6 @@ fn identical_recents_do_not_notify_the_repository_view() {
     window.run_until_parked();
     assert_eq!(notifications.get(), 1);
 }
-||||||| ee3548f839
 
 #[test]
 fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {

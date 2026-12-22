@@ -6,6 +6,7 @@ use shared_errors::Error;
 use shared_types::WorktreeUnavailableReason;
 
 use crate::repository::{git_err, open_repository, with_read_repository};
+use crate::watch_snapshot::head_oid;
 use crate::worktrees::list_worktrees;
 
 // see NGG-172
@@ -69,10 +70,23 @@ pub fn get_repository_change_token(repo_path: &str) -> Result<String, Error> {
                 }
             }
         }
-        Oid::hash_object(ObjectType::Blob, &bytes)
-            .map(|oid| oid.to_string())
-            .map_err(|err| git_err(CHANGE_TOKEN_OPERATION, err))
+        hash_token(&bytes)
     })
+}
+
+pub fn get_checkout_change_token(repo_path: &str) -> Result<String, Error> {
+    with_read_repository(repo_path, |repo| {
+        let mut bytes = Vec::new();
+        append_optional_text(&mut bytes, head_oid(repo)?.as_deref());
+        append_repository_metadata(repo, &mut bytes)?;
+        hash_token(&bytes)
+    })
+}
+
+fn hash_token(bytes: &[u8]) -> Result<String, Error> {
+    Oid::hash_object(ObjectType::Blob, bytes)
+        .map(|oid| oid.to_string())
+        .map_err(|err| git_err(CHANGE_TOKEN_OPERATION, err))
 }
 
 fn append_repository_metadata(repo: &Repository, bytes: &mut Vec<u8>) -> Result<(), Error> {

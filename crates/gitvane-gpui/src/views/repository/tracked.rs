@@ -83,7 +83,7 @@ impl RepositoryView {
 
     fn rerun(&mut self, kind: LoadKind, cx: &mut Context<Self>) {
         match kind {
-            LoadKind::Repository => self.reload(cx),
+            LoadKind::Repository => self.start_reload(cx),
             LoadKind::Listings => self.load_listings(cx),
             LoadKind::Identity => self.load_identity(cx),
             LoadKind::Subtrees => self.load_subtrees(cx),

@@ -101,11 +101,13 @@ fn delta_spec(column: DependencyColumn) -> ColumnSpec {
 }
 
 fn column_frame(spec: &ColumnSpec) -> Div {
-    match spec.width {
-        Some(width) => fixed_column(width),
-        None => name_column(),
+    match (spec.column, spec.width) {
+        (DependencyColumn::Manifest | DependencyColumn::Status, Some(width)) => {
+            fixed_column(width).flex_shrink().min_w_0()
+        }
+        (_, Some(width)) => fixed_column(width),
+        (_, None) => name_column(),
     }
-    .min_w_0()
     .truncate()
 }
 

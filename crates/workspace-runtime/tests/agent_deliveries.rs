@@ -85,28 +85,58 @@ async fn linked(store: &SqlStore, git_dir: &str) -> RecordId {
     }
 }
 
-#[tokio::test]
-async fn a_squash_merged_run_keeps_its_pull_request_and_tells_later_edits_apart() {
-    let directory = tempfile::tempdir().expect("directory");
-    let repository = Repository::init(directory.path().join("repository")).expect("repository");
+struct History {
+    base: Oid,
+    before: Oid,
+    edited_run: Oid,
+    by_hand: Oid,
+    kept_run: Oid,
+}
+
+fn checkout(path: &std::path::Path) -> (Repository, String, History) {
+    let repository = Repository::init(path).expect("repository");
+    repository.remote("origin", "git@github.com:acme/repository.git").expect("remote");
     let git_dir = std::fs::canonicalize(repository.path()).expect("canonical");
-    let git_dir = git_dir.to_str().expect("path");
-    let store = store::open_app_sql_store(&directory.path().join("state")).expect("store");
-    let provider = linked(&store, git_dir).await;
+    let git_dir = git_dir.to_str().expect("path").to_owned();
     let base = commit(&repository, None, "base");
-    let edited_run = commit(&repository, Some(base), "first run");
+    let before = commit(&repository, Some(base), "by hand before the runs");
+    let edited_run = commit(&repository, Some(before), "first run");
     let by_hand = commit(&repository, Some(edited_run), "by hand");
-    let kept_run = commit(&repository, Some(base), "second run");
-    for (run, head) in [("a1", edited_run), ("b2", kept_run)] {
-        store.record_agent_run_delivery(delivery(git_dir, run, base, head)).await.expect("run");
+    let kept_run = commit(&repository, Some(before), "second run");
+    (repository, git_dir, History { base, before, edited_run, by_hand, kept_run })
+}
+
+#[tokio::test]
+async fn squash_merged_runs_of_two_clones_keep_their_pull_request_and_tell_later_edits_apart() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = store::open_app_sql_store(&directory.path().join("state")).expect("store");
+    let (_first, git_dir, history) = checkout(&directory.path().join("first"));
+    let (_second, second_dir, _) = checkout(&directory.path().join("second"));
+    let History { base, before, edited_run, by_hand, kept_run } = history;
+    let provider = linked(&store, &git_dir).await;
+    let second = RepositoryRecord {
+        id: RecordId::generate().expect("id"),
+        canonical_git_dir: LocalDirectoryPath::parse(&second_dir).expect("directory"),
+        display_name: "second".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    store.upsert_repository(second).await.expect("second clone");
+    for (path, run, head) in [(&git_dir, "a1", edited_run), (&second_dir, "b2", kept_run)] {
+        store.record_agent_run_delivery(delivery(path, run, before, head)).await.expect("run");
     }
+    let deliveries = async || {
+        let mut all = store.list_agent_run_deliveries(git_dir.clone()).await.expect("first");
+        all.extend(store.list_agent_run_deliveries(second_dir.clone()).await.expect("second"));
+        all
+    };
     let mut requests =
         [pull_request(&provider, 7, base, by_hand), pull_request(&provider, 8, base, kept_run)];
     for request in &requests {
         store.upsert_pull_request(request.clone()).await.expect("open request");
     }
     settle_linked_deliveries(&store, provider.clone()).await.expect("link");
-    let open = store.list_agent_run_deliveries(git_dir.to_owned()).await.expect("linked");
+    let open = deliveries().await;
     assert_eq!(open.len(), 2);
     assert!(open.iter().all(|delivery| delivery.merge().is_none()));
 
@@ -116,7 +146,7 @@ async fn a_squash_merged_run_keeps_its_pull_request_and_tells_later_edits_apart(
         store.upsert_pull_request(request.clone()).await.expect("merged request");
     }
     settle_linked_deliveries(&store, provider).await.expect("settle");
-    let settled = store.list_agent_run_deliveries(git_dir.to_owned()).await.expect("settled");
+    let settled = deliveries().await;
     let ends: Vec<_> = settled
         .iter()
         .map(|delivery| {

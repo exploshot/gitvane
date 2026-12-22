@@ -17,6 +17,7 @@ use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits};
 
+use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::RunServices;
 use crate::blocking::run_blocking;
 use crate::dashboard_session::DashboardSession;
@@ -547,7 +548,7 @@ pub async fn runs_behind_pull_request(
     let mut runs = Vec::new();
     let mut unreadable = 0;
     if !stamp.pull_requests.is_empty() {
-        for record in store.agent_run_records(stamp.repository_id.clone()).await? {
+        for record in store.agent_run_records([stamp.repository_id.clone()].into()).await? {
             match record.and_then(|record| Ok((authored_pull_request(&record)?, record.run))) {
                 Ok((Some(id), run)) if stamp.pull_requests.contains(&id) => runs.push(run),
                 Ok(_) => {}
@@ -585,7 +586,7 @@ pub async fn publish_author_run(
         AuthorPublishOutcome::Published { .. } | AuthorPublishOutcome::ProjectionPending { .. },
     ) = (delivery, &outcome)
     {
-        store.record_agent_run_delivery(delivery).await?;
+        record_delivery(store, delivery).await;
     }
     Ok(outcome)
 }

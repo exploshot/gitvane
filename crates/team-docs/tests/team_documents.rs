@@ -4,11 +4,12 @@ use shared_errors::Result;
 use shared_types::multiplan::{
     MultiplanCiStatus, MultiplanDependencyKind, MultiplanPrStatus, MultiplanSize,
 };
+use shared_types::provider::ProviderKind;
 use team_docs::{
     DeviceKey, KeyVault, MultiplanDocument, PlanFacts, ProgrammeDependency, ProgrammeGroup,
     ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReadMarksDocument, ReviewStateDocument,
-    ReviewThreadDocument, ReviewVerdict, StateOutcome, WEEK_MS, WeeklyTotal, WeeklyTotalsDocument,
-    week_start_ms,
+    ReviewThreadDocument, ReviewVerdict, StateOutcome, WEEK_MS, WeeklyRepository, WeeklyTotal,
+    WeeklyTotalsDocument, week_start_ms,
 };
 
 const FIRST_PEER: u64 = 1;
@@ -266,6 +267,9 @@ fn weekly_totals_add_up_per_device_and_never_shrink_until_withdrawn() -> Result<
     assert_eq!(runs(&first)?, 10);
     let overstated = WeeklyTotal { edited: 2, ..total(2901, 5) };
     assert!(first.state(&keys[0], Some(&[overstated])).is_err());
+    let remote = WeeklyRepository { provider: ProviderKind::GitHub, id: "42".to_owned() };
+    first.state(&keys[0], Some(&[WeeklyTotal { repository: Some(remote), ..total(2901, 5) }]))?;
+    assert_eq!(runs(&first)?, 10);
     first.state(&keys[0], None)?;
     exchange(&first, &second)?;
     assert_eq!(runs(&second)?, 2);

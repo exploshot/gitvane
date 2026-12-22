@@ -1,14 +1,18 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::repository_insights::AgentToolRunStats;
-use store::{AgentRunTool, RecordId, RepositoryRecord, SpaceHash, SqlStore};
+use store::{
+    AgentRunTool, ProviderRepositoryRecord, RepositoryRecord, SpaceHash, SqlStore,
+    StoredAgentRunDelivery,
+};
 use team_docs::{
     DocumentIdentity, SpaceId, StateOutcome, TeamDocumentKind, WEEK_MS, WeeklyRepository,
     WeeklyTotal, WeeklyTotalsDocument, week_start_ms,
 };
 
+use crate::agent_deliveries::is_checkout_of;
 use crate::agent_stats::tally;
 use crate::multiplan::now_ms;
 use crate::operational_settings::app_settings;
@@ -19,7 +23,7 @@ const STATED_WEEKS: i64 = 4;
 const UNREAD_TOTALS: &str = "the weekly totals of a repository could not be read for its space";
 
 type TotalsByRoot = BTreeMap<String, Vec<WeeklyTotal>>;
-type Weeks = std::ops::Range<i64>;
+type RowsOfWeek = BTreeMap<(i64, Option<WeeklyRepository>), Vec<AgentToolRunStats>>;
 
 pub(crate) async fn local_totals(store: &SqlStore, space: SpaceId) -> Result<Option<TotalsByRoot>> {
     if !app_settings(store)?.presence.share_weekly_totals {
@@ -27,28 +31,77 @@ pub(crate) async fn local_totals(store: &SqlStore, space: SpaceId) -> Result<Opt
     }
     let this_week = week_start_ms(now_ms()?);
     let weeks = this_week - STATED_WEEKS * WEEK_MS..this_week;
-    let mut totals = TotalsByRoot::new();
     let roots = linked_roots(store::list_space_links(store)?, space);
     if roots.is_empty() {
-        return Ok(Some(totals));
+        return Ok(Some(TotalsByRoot::new()));
     }
-    let mut clones: BTreeMap<String, Vec<RepositoryRecord>> = BTreeMap::new();
+    let checkouts = shared_checkouts(store, &roots).await?;
+    let mut rows: BTreeMap<String, RowsOfWeek> =
+        checkouts.values().map(|checkout| (checkout.root.clone(), RowsOfWeek::new())).collect();
+    for record in store.agent_run_records(checkouts.keys().cloned().collect()).await? {
+        let record = match record {
+            Ok(record) => record,
+            Err(error) => {
+                tracing::debug!(%error, "{UNREAD_TOTALS}");
+                continue;
+            }
+        };
+        let week = week_start_ms(record.run.created_at_ms);
+        let Some(checkout) =
+            checkouts.get(&record.run.repository_id).filter(|_| weeks.contains(&week))
+        else {
+            continue;
+        };
+        let cli = record.input.as_ref().and_then(|input| input.selected_cli());
+        let tool = AgentRunTool { cli, provider: None };
+        let delivery = checkout.deliveries.get(&record.run.run_id.to_hex());
+        let rows = rows.entry(checkout.root.clone()).or_default();
+        let rows = rows.entry((week, checkout.remote.clone())).or_default();
+        if let Err(error) = tally(rows, tool, &record.run, delivery) {
+            tracing::debug!(%error, "{UNREAD_TOTALS}");
+        }
+    }
+    Ok(Some(rows.into_iter().map(|(root, rows)| (root, stated_totals(rows))).collect()))
+}
+
+struct Checkout {
+    root: String,
+    remote: Option<WeeklyRepository>,
+    deliveries: HashMap<String, StoredAgentRunDelivery>,
+}
+
+async fn shared_checkouts(
+    store: &SqlStore,
+    roots: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Checkout>> {
+    let mut shared = Vec::new();
+    let mut remotes = Vec::new();
     for repository in store.list_repositories().await? {
-        match repository_root(&repository, &roots).await {
-            Ok(Some(root)) => clones.entry(root).or_default().push(repository),
+        match repository_root(&repository, roots).await {
+            Ok(Some(root)) => {
+                remotes.extend(linked_remote(store, &repository).await?);
+                shared.push((repository, root));
+            }
             Ok(None) => {}
             Err(error) => tracing::debug!(%error, "{UNREAD_TOTALS}"),
         }
     }
-    for (root, repositories) in clones {
-        match weekly_totals(store, repositories, &weeks).await {
-            Ok(stated) => {
-                totals.insert(root, stated);
+    let mut checkouts = BTreeMap::new();
+    for (repository, root) in shared {
+        let remote = match remote_of(store, &repository, &remotes).await {
+            Ok(remote) => remote,
+            Err(error) => {
+                tracing::debug!(%error, "{UNREAD_TOTALS}");
+                continue;
             }
-            Err(error) => tracing::warn!(%error, "{UNREAD_TOTALS}"),
-        }
+        };
+        let path = repository.canonical_git_dir.as_str().to_owned();
+        let deliveries = store.list_agent_run_deliveries(path.clone()).await?;
+        let deliveries =
+            deliveries.into_iter().map(|delivery| (delivery.run_id.clone(), delivery)).collect();
+        checkouts.insert(path, Checkout { root, remote, deliveries });
     }
-    Ok(Some(totals))
+    Ok(checkouts)
 }
 
 pub(crate) async fn totals_digest(store: &SqlStore, space: SpaceId) -> Result<SpaceHash> {
@@ -57,34 +110,20 @@ pub(crate) async fn totals_digest(store: &SqlStore, space: SpaceId) -> Result<Sp
     Ok(Sha256::digest(text).into())
 }
 
-async fn weekly_totals(
+async fn remote_of(
     store: &SqlStore,
-    repositories: Vec<RepositoryRecord>,
-    weeks: &Weeks,
-) -> Result<Vec<WeeklyTotal>> {
-    let mut rows: BTreeMap<(i64, Option<WeeklyRepository>), Vec<AgentToolRunStats>> =
-        BTreeMap::new();
-    for repository in repositories {
-        let remote = remote_repository(store, repository.id).await?;
-        let repository = repository.canonical_git_dir.as_str().to_owned();
-        let deliveries: HashMap<_, _> = store
-            .list_agent_run_deliveries(repository.clone())
-            .await?
-            .into_iter()
-            .map(|delivery| (delivery.run_id.clone(), delivery))
-            .collect();
-        for record in store.agent_run_records(repository).await? {
-            let record = record?;
-            let week = week_start_ms(record.run.created_at_ms);
-            if weeks.contains(&week) {
-                let cli = record.input.as_ref().and_then(|input| input.selected_cli());
-                let tool = AgentRunTool { cli, provider: None };
-                let delivery = deliveries.get(&record.run.run_id.to_hex());
-                let rows = rows.entry((week, remote.clone())).or_default();
-                tally(rows, tool, &record.run, delivery)?;
-            }
+    repository: &RepositoryRecord,
+    remotes: &[(ProviderRepositoryRecord, WeeklyRepository)],
+) -> Result<Option<WeeklyRepository>> {
+    for (remote, named) in remotes {
+        if is_checkout_of(store, repository, remote).await? {
+            return Ok(Some(named.clone()));
         }
     }
+    Ok(None)
+}
+
+fn stated_totals(rows: RowsOfWeek) -> Vec<WeeklyTotal> {
     let totals = rows.into_iter().flat_map(|((week, repository), rows)| {
         rows.into_iter().map(move |row| WeeklyTotal {
             week_start_ms: week,
@@ -100,24 +139,25 @@ async fn weekly_totals(
             edit_known: row.edit_known_count,
         })
     });
-    Ok(totals.collect())
+    totals.collect()
 }
 
-async fn remote_repository(
+async fn linked_remote(
     store: &SqlStore,
-    repository: RecordId,
-) -> Result<Option<WeeklyRepository>> {
-    let link = store.find_repository_provider_link_by_local_repository(repository).await?;
+    repository: &RepositoryRecord,
+) -> Result<Option<(ProviderRepositoryRecord, WeeklyRepository)>> {
+    let link =
+        store.find_repository_provider_link_by_local_repository(repository.id.clone()).await?;
     let Some(link) = link else {
         return Ok(None);
     };
     let Some(remote) = store.find_provider_repository(link.provider_repository_id).await? else {
         return Ok(None);
     };
-    let account = store.find_provider_account(remote.provider_account_id).await?;
-    Ok(account.map(|account| WeeklyRepository {
-        provider: provider_kind(&account),
-        id: remote.remote_repository_id,
+    let account = store.find_provider_account(remote.provider_account_id.clone()).await?;
+    Ok(account.map(|account| {
+        let id = remote.remote_repository_id.clone();
+        (remote, WeeklyRepository { provider: provider_kind(&account), id })
     }))
 }
 
@@ -125,22 +165,22 @@ pub(crate) fn state_weekly_totals(
     open: &OpenSpace,
     local: Option<TotalsByRoot>,
 ) -> Result<Vec<String>> {
+    let linked: BTreeSet<String> = match local {
+        Some(_) => {
+            linked_roots(store::list_space_links(&open.store)?, open.space).into_values().collect()
+        }
+        None => BTreeSet::new(),
+    };
     let mut held = Vec::new();
-    match local {
-        Some(totals) => {
-            for (root, totals) in totals.into_iter().filter(|(_, totals)| !totals.is_empty()) {
-                let identity = DocumentIdentity::weekly_totals(open.space, &root)?;
-                held.extend(restate(open, &identity, Some(&totals))?);
-            }
+    for document in store::list_space_documents(&open.store, open.space.as_bytes())? {
+        let identity = document_identity(&document)?;
+        if identity.kind() == TeamDocumentKind::WeeklyTotals && !linked.contains(identity.root()) {
+            held.extend(restate(open, &identity, None)?);
         }
-        None => {
-            for document in store::list_space_documents(&open.store, open.space.as_bytes())? {
-                let identity = document_identity(&document)?;
-                if identity.kind() == TeamDocumentKind::WeeklyTotals {
-                    held.extend(restate(open, &identity, None)?);
-                }
-            }
-        }
+    }
+    for (root, totals) in local.into_iter().flatten().filter(|(_, totals)| !totals.is_empty()) {
+        let identity = DocumentIdentity::weekly_totals(open.space, &root)?;
+        held.extend(restate(open, &identity, Some(&totals))?);
     }
     Ok(held)
 }

@@ -342,9 +342,8 @@ pub use review_diff::{
     exact_tree_to_tree_review_evidence, review_commit_pair_present,
 };
 pub use revision::{
-    FirstParentCommit, FirstParentWindow, RangeCommit, commits_between, first_parent_root,
-    first_parent_window, is_ancestor, resolve_commit_oid_prefix, resolve_head_commit,
-    resolve_merge_base, resolve_revision,
+    FirstParentCommit, FirstParentWindow, first_parent_root, first_parent_window, is_ancestor,
+    resolve_commit_oid_prefix, resolve_head_commit, resolve_merge_base, resolve_revision,
 };
 pub use signing::{get_signing_settings, set_global_signing_value};
 pub use stack_push::{
@@ -450,8 +449,8 @@ mod checkout_reservations;
 
 pub use anchor_source::{
     MAX_BLOB_TEXT_BYTES, MAX_MANIFEST_BLOB_BYTES, MAX_MANIFEST_MATCHES, MAX_MANIFEST_TREE_DEPTH,
-    MAX_MANIFEST_TREE_ENTRIES_WALKED, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
-    RevisionTreeListingTruncation, VENDORED_TREE_DIRECTORY_NAMES,
+    MAX_MANIFEST_TREE_ENTRIES_WALKED, RangeCommit, RevisionBlobReader, RevisionBlobSource,
+    RevisionTreeListing, RevisionTreeListingTruncation, VENDORED_TREE_DIRECTORY_NAMES,
 };
 
 mod review_anchor;

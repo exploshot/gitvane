@@ -30,6 +30,7 @@ use tokio::sync::watch;
 use crate::agent_author::{
     AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason, author_delivery,
 };
+use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::RunServices;
 use crate::flow_execution::{
     FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED,
@@ -1129,7 +1130,7 @@ impl LiveFlowRunner {
             RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
         };
         if let Some(delivery) = delivery {
-            self.store.record_agent_run_delivery(delivery).await?;
+            record_delivery(self.store.as_ref(), delivery).await;
         }
         if settlement == AuthorSettlement::Idle {
             self.cancel_author(run_id).await?;

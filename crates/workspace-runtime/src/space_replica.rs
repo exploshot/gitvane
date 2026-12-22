@@ -497,6 +497,9 @@ impl OpenSpace {
                 Err(error) => return Err(error),
             }
         }
+        if identity.kind() == TeamDocumentKind::WeeklyTotals {
+            return store::team_document_repository(&self.store, &identity.name());
+        }
         Ok(None)
     }
 

@@ -92,24 +92,31 @@ impl Schema for WeeklyTotals {
     }
 }
 
+fn is_superseded(held: &WeeklyTotal, totals: &[WeeklyTotal]) -> bool {
+    let mut week = totals.iter().filter(|total| total.week_start_ms == held.week_start_ms);
+    let has_remote = held.repository.is_some();
+    let kept = |total: &WeeklyTotal| total.repository.is_some() == has_remote;
+    week.clone().next().is_some() && !week.any(kept)
+}
+
 pub type WeeklyTotalsDocument = TeamDocument<WeeklyTotals>;
 
 impl WeeklyTotalsDocument {
     pub fn state(&self, key: &DeviceKey, totals: Option<&[WeeklyTotal]>) -> Result<StateOutcome> {
         let author = key.device_id().to_hex();
-        let change = match totals {
-            Some(totals) => {
-                let held = self.latest(|device| device == author)?;
-                let grown = |total: &WeeklyTotal| match held.get(&(author.clone(), total.subject()))
-                {
-                    Some(earlier) if earlier.runs > total.runs => earlier.clone(),
-                    _ => total.clone(),
-                };
-                let stated: Vec<WeeklyTotal> = totals.iter().map(grown).collect();
-                self.changes(&author, &stated, true)?
+        let mut stated = BTreeMap::new();
+        if let Some(totals) = totals {
+            stated = self.latest(|device| device == author)?;
+            stated.retain(|_, held| !is_superseded(held, totals));
+            for total in totals {
+                let subject = (author.clone(), total.subject());
+                if stated.get(&subject).is_none_or(|earlier| earlier.runs <= total.runs) {
+                    stated.insert(subject, total.clone());
+                }
             }
-            None => self.changes::<WeeklyTotal>(&author, &[], false)?,
-        };
+        }
+        let stated: Vec<WeeklyTotal> = stated.into_values().collect();
+        let change = self.changes(&author, &stated, false)?;
         if change.is_empty() {
             return Ok(StateOutcome::Unchanged);
         }

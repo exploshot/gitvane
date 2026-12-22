@@ -75,10 +75,14 @@ pub(crate) fn tally(
 ) -> Result<()> {
     let AgentRunTool { cli: agent, provider } = tool;
     let known = rows.iter().position(|row| row.agent == agent && row.provider == provider);
-    let mut row = match known {
-        Some(index) => rows.swap_remove(index),
-        None => AgentToolRunStats { agent, provider, ..AgentToolRunStats::default() },
+    let index = match known {
+        Some(index) => index,
+        None => {
+            rows.push(AgentToolRunStats { agent, provider, ..AgentToolRunStats::default() });
+            rows.len() - 1
+        }
     };
+    let row = &mut rows[index];
     add(&mut row.run_count, 1)?;
     if matches!(run.state, RunState::Completed | RunState::Failed | RunState::Cancelled) {
         add(&mut row.finished_count, 1)?;
@@ -93,7 +97,6 @@ pub(crate) fn tally(
         add(&mut row.edited_count, u64::from(edited == Some(true)))?;
         add(&mut row.edit_known_count, u64::from(edited.is_some()))?;
     }
-    rows.push(row);
     Ok(())
 }
 

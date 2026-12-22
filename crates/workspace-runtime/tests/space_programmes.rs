@@ -651,4 +651,11 @@ async fn weekly_totals_leave_the_device_only_while_the_switch_is_on() {
     assert_eq!(owner.publish().await, 1);
     reader.pull().await;
     assert!(weekly_totals(&reader).is_empty());
+    share(true);
+    assert_eq!(owner.publish().await, 1);
+    let scope = trust_scope_at(&git_dir).expect("trust scope");
+    assert!(store::unlink_space_repository(&owner.store, &scope).expect("unlinked"));
+    assert_eq!(owner.publish().await, 1);
+    reader.pull().await;
+    assert!(weekly_totals(&reader).is_empty());
 }

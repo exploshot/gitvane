@@ -132,6 +132,7 @@ struct CoordinatorState {
     sequence: u64,
     provider: ProviderState,
     saas: SaasState,
+    list_refresh: Option<jiff::Timestamp>,
 }
 
 pub struct PullRequestSyncCoordinator {
@@ -174,6 +175,7 @@ impl PullRequestSyncCoordinator {
                 sequence: 0,
                 provider: ProviderState::Ok,
                 saas: SaasState::Ok,
+                list_refresh: None,
             }),
         })
     }
@@ -313,11 +315,20 @@ impl PullRequestSyncCoordinator {
         Ok(())
     }
 
+    pub fn list_refresh_due(&self, fetched_at: i64) -> Result<bool, Error> {
+        let completed = jiff::Timestamp::from_second(fetched_at)
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        Ok(self.locked()?.list_refresh.is_some_and(|refresh| completed < refresh))
+    }
+
     pub fn refresh_open_reviews(
         self: &Arc<Self>,
         repositories: Option<&[store::RecordId]>,
     ) -> Result<usize, Error> {
         let mut state = self.locked()?;
+        if repositories.is_none() {
+            state.list_refresh = Some(jiff::Timestamp::now());
+        }
         let keys: Vec<_> = state
             .external_watches
             .keys()

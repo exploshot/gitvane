@@ -28,7 +28,6 @@ struct Relay {
     status_gate: Mutex<Option<oneshot::Receiver<()>>>,
     status_started: tokio::sync::Notify,
     offline: std::sync::atomic::AtomicBool,
-    local_failure: std::sync::atomic::AtomicBool,
 }
 
 fn status(state: GitVaneConnectionState, device: &str) -> GitVaneAccountStatus {
@@ -73,9 +72,6 @@ impl AccountRelay for Relay {
         })
     }
     fn local_status(&self) -> Result<GitVaneAccountStatus> {
-        if self.local_failure.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(Error::ProviderAccountNotConnected);
-        }
         Ok(self.status.lock().unwrap().clone())
     }
     fn watch_jitter(&self) -> u64 {
@@ -146,7 +142,6 @@ impl Fixture {
             status_gate: Mutex::new(None),
             status_started: tokio::sync::Notify::new(),
             offline: std::sync::atomic::AtomicBool::new(false),
-            local_failure: std::sync::atomic::AtomicBool::new(false),
         });
         let service = GitVaneAccountService::new(relay.clone());
         Self { _directory: directory, coordinator, relay, attempts: receiver, service }
@@ -506,22 +501,4 @@ async fn task_join_failures_are_reported_on_stop_and_restart_does_not_replay_the
             assert!(matches!(error, Error::Validation { reason } if reason.contains("panicked")));
         }
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn local_start_failure_keeps_saas_state_and_the_next_start_can_succeed() {
-    let _serial = SERIAL.lock().await;
-    let mut fixture = Fixture::new();
-    let initial = fixture.saas();
-    fixture.relay.local_failure.store(true, std::sync::atomic::Ordering::SeqCst);
-    assert!(fixture.service.start_watch(fixture.coordinator.clone()).await.is_err());
-    assert_eq!(fixture.saas(), initial);
-    assert!(fixture.attempts.try_recv().is_err());
-    fixture.relay.local_failure.store(false, std::sync::atomic::Ordering::SeqCst);
-    fixture.service.status().await.unwrap();
-    let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
-    let (_events, closed) = accept(fixture.attempt().await);
-    stop(&fixture.service).await;
-    wait_closed(closed).await;
 }

@@ -44,15 +44,17 @@ impl AppShell {
                     let repos = open.iter().map(|(_, repository)| repository.clone()).collect();
                     let (targets, ids) = runtime.watch_repositories(hint, repos).await?;
                     shell.update(cx, |_, cx| {
-                        let states = open
+                        let states = ids
                             .iter()
-                            .zip(ids)
-                            .map(|((view, repo), id)| (id, view.read(cx).watch_sync_busy(repo)))
+                            .map(|(index, id)| {
+                                let (view, repo) = &open[*index];
+                                (id.clone(), view.read(cx).watch_sync_busy(repo))
+                            })
                             .collect::<Vec<_>>();
                         for index in
                             dispatch(&mut window, targets.as_deref(), &states, started.elapsed())
                         {
-                            open[index]
+                            open[ids[index].0]
                                 .0
                                 .update(cx, |view, cx| view.start_quiet_pull_request_sync(cx));
                         }

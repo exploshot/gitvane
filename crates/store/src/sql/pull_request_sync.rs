@@ -24,7 +24,6 @@ use crate::sql::types::{
     PullRequestSyncStatus, RecordId,
 };
 
-const INVALIDATED_SYNC_TIMESTAMP: i64 = 0;
 const NEGATIVE_TIMESTAMP: &str = "timestamp must not be negative";
 const NON_POSITIVE_GENERATION: &str = "generation must be positive";
 const NEGATIVE_REVISION: &str = "revision must not be negative";
@@ -489,18 +488,4 @@ pub(crate) fn find_state(
 ) -> Result<Option<PullRequestSyncState>> {
     verify_ownership(snapshot, scope)?;
     Ok(find_stored_state(snapshot, &scope.provider_repository_id)?.map(|stored| stored.record))
-}
-
-pub(crate) fn invalidate_lists(engine: &DurableEngine) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        for (_, entry) in snapshot.scan_prefix(&PULL_REQUEST_SYNC_STATES, &RecordKey::new())? {
-            let mut current = entry.value;
-            if current.record.status == PullRequestSyncStatus::Complete {
-                current.record.last_complete_at = Some(INVALIDATED_SYNC_TIMESTAMP);
-                stage_state(&mut writes, &current.record, current.fact_refresh_pending)?;
-            }
-        }
-        Ok((writes, ()))
-    })
 }

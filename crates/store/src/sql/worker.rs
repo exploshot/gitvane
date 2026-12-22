@@ -3050,14 +3050,6 @@ impl SqlStore {
         .await
     }
 
-    pub async fn invalidate_pull_request_lists(&self) -> Result<()> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&())?, move || {
-            super::pull_request_sync::invalidate_lists(&durable)
-        })
-        .await
-    }
-
     pub async fn find_pull_request_sync_state(
         &self,
         scope: PullRequestSyncScope,

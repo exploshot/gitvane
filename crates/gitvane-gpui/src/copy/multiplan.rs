@@ -12,6 +12,10 @@ pub const MULTIPLAN_HISTORY_FAILED: &str = "Could not load the multiplan history
 pub const JOB_SYNCING_PROGRAMME: &str = "Syncing programme with collaborators";
 pub const MULTIPLAN_SYNC_FAILED: &str = "Could not sync the programme with collaborators";
 pub const MULTIPLAN_SYNC_SKIPPED: &str = "Some collaborator changes were skipped while syncing";
+pub const MULTIPLAN_POINTER_TITLE: &str = "Show your pointer to other members?";
+pub const MULTIPLAN_POINTER_DETAIL: &str = "Members of this programme's space would see where you point, what you select and when you type, and you would see theirs. Your devices then connect directly, so members can see each other's IP address. Nothing is sent or received until you answer. You can change the answer in the settings.";
+pub const MULTIPLAN_POINTER_SHOW: &str = "Show my pointer";
+pub const MULTIPLAN_POINTER_HIDE: &str = "Do not show it";
 pub const MULTIPLAN_PRESENCE_FAILED: &str = "Could not reach programme collaborators";
 pub const MULTIPLAN_LIST_FAILED: &str = "Could not load multiplans";
 pub const MULTIPLAN_SHARED_CUT: &str =
@@ -187,6 +191,11 @@ pub fn programme_author(label: Option<&str>, device_id: &str) -> String {
         Some(label) => label.to_owned(),
         None => device_id.chars().take(PROGRAMME_AUTHOR_HEX_CHARS).collect(),
     }
+}
+
+pub fn multiplan_typing(names: &[String]) -> String {
+    let verb = if names.len() == 1 { "is" } else { "are" };
+    format!("{} {verb} typing", names.join(", "))
 }
 
 pub fn programme_shared_title(title: &str, authors: &[String]) -> String {

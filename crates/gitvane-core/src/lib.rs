@@ -75,6 +75,7 @@ pub mod review_marks;
 pub mod saved_pr_views;
 pub mod snapshot_quota;
 mod space_log;
+pub mod space_presence;
 pub mod space_service;
 pub mod stack_commands;
 pub mod stack_convert;

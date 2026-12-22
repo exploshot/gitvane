@@ -384,8 +384,9 @@ pub use durable::{
     AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
     FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
-    KeyboardSettings, PerformanceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity,
-    SyntaxScheme, WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings,
+    KeyboardSettings, PerformanceSettings, PointerSharing, PresenceSettings, SandboxingSettings,
+    StoreIdentity, SurfaceDensity, SyntaxScheme, WorkspaceReview, WorkspaceSession, WorkspaceTab,
+    WorktreeSettings,
 };
 
 pub use signing::{

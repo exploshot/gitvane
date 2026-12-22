@@ -295,6 +295,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::RestoreSessionOnLaunch, General, Toggle),
     SettingDescriptor::global(SettingId::FeedbackEmail, General, Text),
     SettingDescriptor::global(SettingId::FeedbackIdentified, General, Toggle),
+    SettingDescriptor::global(SettingId::ShowPointer, General, choice(&[Ask, On, Off])),
     SettingDescriptor::global(SettingId::Density, Appearance, choice(&[Compact, Comfortable, Spacious])),
     SettingDescriptor::global(SettingId::Theme, Appearance, choice(&[System, Light, Dark])),
     SettingDescriptor::global(SettingId::Accent, Appearance, choice(&[Violet, Blue, Teal, Rose, Amber])),

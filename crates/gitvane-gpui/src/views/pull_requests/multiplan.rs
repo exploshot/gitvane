@@ -3,13 +3,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{AnyElement, AsyncApp, Context, KeyDownEvent, WeakEntity, Window};
+use gpui::{AnyElement, AsyncApp, Context, Empty, IntoElement, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 use workspace_runtime::space_programmes::SharedProgramme;
 
 use super::{
     MultiplanReviewRequested, OfflineStateChanged, PullRequestPanel, RepositoryActionRequested,
+    forward,
 };
 use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
@@ -17,11 +18,11 @@ use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
 use crate::jobs::{track, tracked_view};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
-    QuestionAction, ShownAnalysis, available_stacks, ensure_build_started,
-    ensure_pull_request_created,
+    AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover, Point2,
+    PresenceChange, PullRequestCardState, QuestionAction, ShownAnalysis, available_stacks,
+    ensure_build_started, ensure_pull_request_created,
 };
-use crate::organisms::{CanvasAction, pan_zoom_action, revision_scrubber};
+use crate::organisms::{CanvasAction, pan_zoom_action, presence_overlay, revision_scrubber};
 use crate::pull_requests::{
     OfflineSet, PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
 };
@@ -48,6 +49,7 @@ impl PullRequestPanel {
             MultiplanAction::CancelDelete => self.multiplan.set_deleting(false),
             MultiplanAction::ConfirmDelete => return self.delete_multiplan(cx),
             MultiplanAction::ApplyGoal => return self.change_multiplan_goal(cx),
+            MultiplanAction::ShowPointer(show) => return self.answer_pointer(show, cx),
             MultiplanAction::ApplyWindow => return self.change_multiplan_window(cx),
             MultiplanAction::Lens(lens) => self.multiplan.set_lens(lens),
             MultiplanAction::ClearFocus => {
@@ -70,7 +72,10 @@ impl PullRequestPanel {
             MultiplanAction::EditTitle(text) => self.multiplan.set_title(text),
             MultiplanAction::StackCancel => self.multiplan.close_stack_pick(),
             MultiplanAction::ToggleGoal => self.multiplan.toggle_goal_editor(),
-            MultiplanAction::EditGoal(text) => self.multiplan.set_goal(text),
+            MultiplanAction::EditGoal(text) => {
+                self.multiplan.set_goal(text);
+                self.share_typing(None, cx);
+            }
             MultiplanAction::Popover(kind) => self.multiplan.toggle_popover(kind),
             MultiplanAction::DismissPopover => self.multiplan.set_popover(None),
             MultiplanAction::EditWindow(field, text) => {
@@ -1080,17 +1085,114 @@ impl PullRequestPanel {
                 let Some(panel) = this.upgrade() else {
                     break;
                 };
-                let (runtime, programme) = panel.update(cx, |panel, _| {
-                    (
-                        Arc::clone(&panel.runtime),
-                        panel.multiplan.held_programme().map(str::to_owned),
-                    )
+                let tick = panel.update(cx, |panel, cx| {
+                    panel.share_presence(cx);
+                    let tab = &panel.multiplan;
+                    let programme = tab.held_programme().map(str::to_owned);
+                    let shown = tab.current().filter(|_| tab.selected).map(str::to_owned);
+                    panel.runtime.team_documents().tick(programme, shown)
                 });
-                let tick = runtime.presence_tick(programme).await;
+                let tick = tick.await;
                 panel.update(cx, |panel, cx| panel.apply_presence(tick, cx));
             }
         })
         .detach();
+    }
+
+    pub(super) fn drive_members(cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                let Some(panel) = this.upgrade() else {
+                    break;
+                };
+                let waiting = panel.update(cx, |panel, _| {
+                    let occupied = panel.multiplan.presence.occupied();
+                    panel.runtime.team_documents().present_members(occupied)
+                });
+                drop(panel);
+                let members = waiting.await;
+                let Some(panel) = this.upgrade() else {
+                    break;
+                };
+                let listening = panel.update(cx, |panel, cx| match members {
+                    Ok(members) => {
+                        match panel.multiplan.presence.set_members(members) {
+                            PresenceChange::Unchanged => {}
+                            PresenceChange::Moved => {
+                                panel.presence_scope.update(cx, |_, cx| cx.notify())
+                            }
+                            PresenceChange::Listed => cx.notify(),
+                        }
+                        true
+                    }
+                    Err(error) => {
+                        panel.report_error(copy::MULTIPLAN_PRESENCE_FAILED, &error, cx);
+                        false
+                    }
+                });
+                if !listening {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn presence_scope(
+        &mut self,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let covered =
+            matches!(self.state, PullRequestCardState::Loading | PullRequestCardState::Hidden);
+        let Some(marks) = self.multiplan.presence_marks().filter(|_| !covered) else {
+            return Some(Empty.into_any_element());
+        };
+        let overlay = presence_overlay(
+            &marks,
+            self.multiplan.canvas.viewport(),
+            &self.graph_bounds,
+            self.programme_scroll.bounds(),
+            &forward(cx.entity(), Self::multiplan_point),
+        );
+        Some(overlay.into_any_element())
+    }
+
+    fn answer_pointer(&mut self, show: bool, cx: &mut Context<Self>) {
+        let saving = self.runtime.team_documents().answer_pointer(show);
+        self.spawn_tracked(copy::JOB_SAVING_SETTING, saving, cx, |panel, saved, cx| match saved {
+            Ok(()) => {
+                if panel.multiplan.presence.set_unanswered(false) {
+                    cx.notify();
+                }
+            }
+            Err(error) => panel.report_error(copy::SETTINGS_WRITE_FAILED, &error, cx),
+        });
+    }
+
+    pub(super) fn multiplan_point(&mut self, at: Option<Point2>, cx: &mut Context<Self>) {
+        self.multiplan.point_at(at);
+        self.share_presence(cx);
+    }
+
+    fn share_presence(&mut self, cx: &mut Context<Self>) {
+        let shown = self.runtime.team_documents().show(self.multiplan.own_presence());
+        self.report_unshared(shown, cx);
+    }
+
+    pub(super) fn share_typing(&mut self, plan: Option<&str>, cx: &mut Context<Self>) {
+        let typed = self.runtime.team_documents().typed(plan);
+        self.report_unshared(typed, cx);
+    }
+
+    fn report_unshared(&mut self, shared: Result<()>, cx: &mut Context<Self>) {
+        if let Err(error) = shared {
+            let key = MessageKey::bare(PROGRAMME_SERVE_GROUP, MessageKind::PresenceFailed);
+            self.messages.update(cx, |messages, cx| {
+                let detail = Some(error.to_string());
+                messages.push_keyed(key, copy::MULTIPLAN_PRESENCE_FAILED, detail, cx)
+            });
+        }
     }
 
     pub(super) fn drive_sync(cx: &mut Context<Self>) {
@@ -1181,12 +1283,15 @@ impl PullRequestPanel {
     }
 
     fn apply_presence(&mut self, tick: Result<PresenceTick>, cx: &mut Context<Self>) {
-        let (names, serve_failure, peer_failures) = match tick {
-            Ok(tick) => (tick.names, tick.serve_failure, tick.peer_failures),
-            Err(error) => (Vec::new(), Some(error.into()), Vec::new()),
+        let tick = match tick {
+            Ok(tick) => tick,
+            Err(error) => {
+                PresenceTick { serve_failure: Some(error.into()), ..PresenceTick::default() }
+            }
         };
-        if self.multiplan.present() != names {
-            self.multiplan.set_present(names);
+        let PresenceTick { names, pointer_unanswered, serve_failure, peer_failures } = tick;
+        let named = self.multiplan.presence.set_peers(names);
+        if self.multiplan.presence.set_unanswered(pointer_unanswered) || named {
             cx.notify();
         }
         self.messages.update(cx, |messages, cx| {

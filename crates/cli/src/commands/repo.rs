@@ -460,6 +460,7 @@ enum SettingsKey {
     WorktreeBranchPrefix,
     WorktreePruneStaleOnOpen,
     FeedbackLastEmail,
+    ShowPointer,
     SigningFormat,
     SigningKey,
     SigningCommits,
@@ -514,6 +515,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.worktrees.branchPrefix", SettingsKey::WorktreeBranchPrefix),
     ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
     ("app.feedback.lastEmail", SettingsKey::FeedbackLastEmail),
+    ("app.presence.showPointer", SettingsKey::ShowPointer),
     ("signing.format", SettingsKey::SigningFormat),
     ("signing.key", SettingsKey::SigningKey),
     ("signing.commitSign", SettingsKey::SigningCommits),
@@ -657,6 +659,7 @@ impl SettingsKey {
                 setting_value(&settings.app.worktrees.prune_stale_on_open)
             }
             Self::FeedbackLastEmail => setting_value(&settings.app.feedback.last_email),
+            Self::ShowPointer => setting_value(&settings.app.presence.show_pointer),
             Self::SigningFormat => setting_value(&settings.signing.global.format),
             Self::SigningKey => setting_value(&settings.signing.global.key),
             Self::SigningCommits => setting_value(&settings.signing.global.commit_sign),
@@ -937,6 +940,10 @@ impl SettingsKey {
                     return Err(invalid());
                 }
                 settings.app.feedback.last_email = value.to_owned()
+            }
+            Self::ShowPointer => {
+                settings.app.presence.show_pointer =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
             }
             Self::SigningFormat
             | Self::SigningKey

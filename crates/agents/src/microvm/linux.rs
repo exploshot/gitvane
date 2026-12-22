@@ -2,20 +2,25 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::{AsFd, AsRawFd},
         unix::{
             fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream,
-            process::CommandExt,
+            process::{CommandExt, ExitStatusExt},
         },
     },
     path::{Component, Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{Mode, OFlags, RenameFlags, open, openat, renameat_with};
+use rustix::io::Errno;
+use rustix::process::{
+    Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, pidfd_open, pidfd_send_signal, waitid,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::microvm::ResidueKind;
@@ -47,6 +52,7 @@ const VIRTIO_SOCKET: &str = "virtiofs.sock";
 const VIRTIO_PID_LOCK_SUFFIX: &str = ".pid";
 const VSOCK_SOCKET: &str = "vsock.sock";
 const API_SOCKET: &str = "api.sock";
+const CONSOLE_EVENT_CAPACITY: usize = 1;
 const SNAPSHOT_ROOT: &str = "snapshots";
 const SNAPSHOT_DATA: &str = "snapshot";
 const SNAPSHOT_SCRATCH: &str = "scratch.raw";
@@ -83,6 +89,7 @@ const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_STOP_GRACE: Duration = Duration::from_secs(60);
 const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+const EXIT_STATUS_SHIFT: u32 = 8;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 const VSOCK_REPLY_BYTES: usize = 64;
@@ -92,7 +99,6 @@ const API_FAILURE_READ_TIMEOUT: Duration = Duration::from_millis(500);
 pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
 pub const SESSION_DIRECTORY_ID_BYTES: usize = 24;
 const MIN_SIGNALABLE_PID: i32 = 2;
-const PIDFD_FLAGS: libc::c_uint = 0;
 const RNG_SOURCE: &str = "src=/dev/urandom";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
@@ -479,6 +485,15 @@ pub trait LinuxHost: Send + Sync {
     }
 }
 
+pub fn check_pidfd_support() -> Result<()> {
+    let denied = || refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation);
+    let fd = pidfd_open(rustix::process::getpid(), PidfdFlags::empty()).map_err(|_| denied())?;
+    match waitid(WaitId::PidFd(fd.as_fd()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG) {
+        Err(Errno::CHILD) => Ok(()),
+        _ => Err(denied()),
+    }
+}
+
 pub struct RealLinuxHost;
 
 impl LinuxHost for RealLinuxHost {
@@ -585,6 +600,7 @@ impl LinuxBackend {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
         }
         require_parent_profile(&host.current_apparmor_label()?)?;
+        check_pidfd_support()?;
         host.check_kvm()?;
         host.check_user_namespace()?;
         let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
@@ -621,6 +637,7 @@ impl LinuxBackend {
             console_tail: Arc::new(ConsoleTail::new(session_id.clone())),
             restore_failure: None,
             output_readers: Mutex::new(Vec::new()),
+            console_events: console_events(),
             paths: SocketPaths::new(&directory),
             directory,
             state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
@@ -649,6 +666,7 @@ impl LinuxBackend {
                     console_tail,
                     restore_failure: None,
                     output_readers: Mutex::new(Vec::new()),
+                    console_events: console_events(),
                     paths: SocketPaths::new(&directory),
                     directory,
                     state: Mutex::new(Children {
@@ -840,6 +858,7 @@ fn prepare_snapshot(
         console_tail: Arc::new(ConsoleTail::new(plan.session_id().clone())),
         restore_failure: None,
         output_readers: Mutex::new(Vec::new()),
+        console_events: console_events(),
         paths: SocketPaths::new(template_dir.path()),
         directory: template_dir.path().to_path_buf(),
         state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
@@ -1312,9 +1331,15 @@ struct LinuxDriver {
     console_tail: Arc<ConsoleTail>,
     restore_failure: Option<RestoreFailureReason>,
     output_readers: Mutex<Vec<std::thread::JoinHandle<Result<()>>>>,
+    console_events: (mpsc::SyncSender<()>, Mutex<mpsc::Receiver<()>>),
     directory: PathBuf,
     paths: SocketPaths,
     state: Mutex<Children>,
+}
+
+fn console_events() -> (mpsc::SyncSender<()>, Mutex<mpsc::Receiver<()>>) {
+    let (sender, receiver) = mpsc::sync_channel(CONSOLE_EVENT_CAPACITY);
+    (sender, Mutex::new(receiver))
 }
 
 impl LinuxDriver {
@@ -1346,7 +1371,7 @@ impl LinuxDriver {
         let mut state = self.lock()?;
         if let Some(vm) = state.vm.as_mut()
             && let Some(status) =
-                vm.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
+                try_wait_child(vm).map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
         {
             return Ok(RestoreFailureReason::LinuxVmExited { exit: map_exit(status) });
         }
@@ -1360,16 +1385,30 @@ impl LinuxDriver {
 
     fn await_template_ready(&self) -> Result<()> {
         let deadline = Instant::now() + BOOT_TIMEOUT;
-        loop {
-            let tail = self.console_tail.snapshot()?;
-            if tail.windows(TEMPLATE_READY_MARKER.len()).any(|part| part == TEMPLATE_READY_MARKER) {
-                return Ok(());
-            }
-            if Instant::now() >= deadline || !self.probe_liveness()? {
-                return Err(failed(MicroVmStage::Boot, &self.session_id));
-            }
-            std::thread::sleep(POLL_INTERVAL);
-        }
+        let events = self
+            .console_events
+            .1
+            .lock()
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        super::backend::wait_until(
+            &events,
+            deadline,
+            POLL_INTERVAL,
+            || {
+                let tail = self.console_tail.snapshot()?;
+                if tail
+                    .windows(TEMPLATE_READY_MARKER.len())
+                    .any(|part| part == TEMPLATE_READY_MARKER)
+                {
+                    return Ok(Some(()));
+                }
+                if Instant::now() >= deadline || !self.probe_liveness()? {
+                    return Err(failed(MicroVmStage::Boot, &self.session_id));
+                }
+                Ok(None)
+            },
+            || failed(MicroVmStage::Boot, &self.session_id),
+        )
     }
 
     fn stage_restore(&self, plan: &DevicePlan, snapshot: &Path) -> Result<PathBuf> {
@@ -1586,16 +1625,23 @@ impl LinuxDriver {
     fn spawn_console_reader<R: std::io::Read + Send + 'static>(&self, mut output: R) -> Result<()> {
         let tail = Arc::clone(&self.console_tail);
         let session_id = self.session_id.clone();
+        let wake = self.console_events.0.clone();
         let reader = std::thread::spawn(move || -> Result<()> {
             let mut buffer = [0_u8; HASH_BUFFER_BYTES];
             loop {
                 let count = output
                     .read(&mut buffer)
                     .map_err(|_| failed(MicroVmStage::Stream, &session_id))?;
+                tail.record(&buffer[..count])?;
+                match wake.try_send(()) {
+                    Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
+                    Err(mpsc::TrySendError::Disconnected(())) => {
+                        return Err(failed(MicroVmStage::Stream, &session_id));
+                    }
+                }
                 if count == 0 {
                     return Ok(());
                 }
-                tail.record(&buffer[..count])?;
             }
         });
         self.output_readers
@@ -1622,7 +1668,9 @@ impl LinuxDriver {
             let child = if vm { &mut state.vm } else { &mut state.virtiofsd };
             let child =
                 child.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
-            if child.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?.is_some()
+            if try_wait_child(child)
+                .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
+                .is_some()
             {
                 return Err(failed(MicroVmStage::Boot, &self.session_id));
             }
@@ -1663,7 +1711,7 @@ impl LinuxDriver {
         if state.exit.is_none()
             && let Some(vm) = &mut state.vm
         {
-            match vm.try_wait() {
+            match try_wait_child(vm) {
                 Ok(Some(status)) => state.exit = Some(map_exit(status)),
                 Ok(None) => {}
                 Err(_) => residue.push(TeardownResidue {
@@ -1682,24 +1730,15 @@ impl LinuxDriver {
         } else {
             Instant::now()
         };
-        while Instant::now() < deadline {
-            if let Some(vm) = &mut state.vm {
-                match vm.try_wait() {
-                    Ok(Some(status)) => {
-                        state.exit = Some(map_exit(status));
-                        break;
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        residue.push(TeardownResidue {
-                            kind: ResidueKind::VmProcess,
-                            identifier: vm.id().to_string(),
-                        });
-                        break;
-                    }
-                }
+        if let Some(vm) = &mut state.vm {
+            match wait_child(vm, deadline) {
+                Ok(Some(status)) => state.exit = Some(map_exit(status)),
+                Ok(None) => {}
+                Err(_) => residue.push(TeardownResidue {
+                    kind: ResidueKind::VmProcess,
+                    identifier: vm.id().to_string(),
+                }),
             }
-            std::thread::sleep(POLL_INTERVAL);
         }
         let Children { vm, virtiofsd, exit, .. } = &mut *state;
         reap(vm, ResidueKind::VmProcess, exit, &mut residue);
@@ -1827,23 +1866,25 @@ impl BackendDriver for LinuxDriver {
 
     fn wait(&self) -> GuestExitFuture<'_> {
         Box::pin(async move {
+            let failure = || failed(MicroVmStage::Boot, &self.session_id);
             loop {
-                {
+                let descriptor = {
                     let mut state = self.lock()?;
                     if let Some(exit) = state.exit.clone() {
                         return Ok(exit);
                     }
-                    if let Some(vm) = &mut state.vm
-                        && let Some(status) = vm
-                            .try_wait()
-                            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
-                    {
+                    let vm = state.vm.as_mut().ok_or_else(failure)?;
+                    let descriptor = pidfd_open(Pid::from_child(vm), PidfdFlags::empty());
+                    if let Some(status) = try_wait_child(vm).map_err(|_| failure())? {
                         let exit = map_exit(status);
                         state.exit = Some(exit.clone());
                         return Ok(exit);
                     }
-                }
-                tokio::time::sleep(POLL_INTERVAL).await;
+                    descriptor.map_err(|_| failure())?
+                };
+                let descriptor =
+                    tokio::io::unix::AsyncFd::new(descriptor).map_err(|_| failure())?;
+                let _ready = descriptor.readable().await.map_err(|_| failure())?;
             }
         })
     }
@@ -1854,7 +1895,7 @@ impl BackendDriver for LinuxDriver {
             return Ok(false);
         }
         let vm = state.vm.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
-        match vm.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))? {
+        match try_wait_child(vm).map_err(|_| failed(MicroVmStage::Boot, &self.session_id))? {
             Some(status) => {
                 state.exit = Some(map_exit(status));
                 Ok(false)
@@ -1910,12 +1951,10 @@ impl Drop for LinuxDriver {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
-        for mut child in [state.vm.take(), state.virtiofsd.take()].into_iter().flatten() {
-            let pid = child.id() as i32;
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        let Children { vm, virtiofsd, exit, .. } = state;
+        let mut residue = Vec::new();
+        reap(vm, ResidueKind::VmProcess, exit, &mut residue);
+        reap(virtiofsd, ResidueKind::VirtioFsProcess, &mut None, &mut residue);
     }
 }
 
@@ -2142,6 +2181,61 @@ fn write_proc(path: &[u8], bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+fn wait_readable(descriptor: &impl std::os::fd::AsFd, deadline: Instant) -> io::Result<bool> {
+    loop {
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        let timeout = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let mut descriptors = [PollFd::new(descriptor, PollFlags::IN)];
+        match poll(&mut descriptors, Some(&timeout)) {
+            Ok(0) => return Ok(false),
+            Ok(_) if descriptors[0].revents().intersects(PollFlags::ERR | PollFlags::NVAL) => {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(_) => return Ok(true),
+            Err(Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn try_wait_child(child: &Child) -> io::Result<Option<ExitStatus>> {
+    waitid(
+        WaitId::Pid(Pid::from_child(child)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    )?
+    .map(|status| {
+        if unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) } != 0
+            && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+        {
+            return Err(io::Error::last_os_error());
+        }
+        status
+            .exit_status()
+            .map(|code| code << EXIT_STATUS_SHIFT)
+            .or_else(|| status.terminating_signal())
+            .map(ExitStatus::from_raw)
+            .ok_or_else(|| io::ErrorKind::InvalidData.into())
+    })
+    .transpose()
+}
+
+fn wait_child(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitStatus>> {
+    let descriptor = pidfd_open(Pid::from_child(child), PidfdFlags::empty());
+    if let Some(status) = try_wait_child(child)? {
+        return Ok(Some(status));
+    }
+    wait_readable(&descriptor?, deadline)?;
+    try_wait_child(child)
+}
+
+#[cfg(feature = "test-support")]
+pub fn wait_child_for_test(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitStatus>> {
+    wait_child(child, deadline)
+}
+
 fn reap(
     child: &mut Option<Child>,
     kind: ResidueKind,
@@ -2150,32 +2244,37 @@ fn reap(
 ) {
     if let Some(process) = child.as_mut() {
         let pid = process.id() as i32;
-        if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0
-            && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+        match process
+            .kill()
+            .and_then(|()| wait_child(process, Instant::now() + FORCED_STOP_TIMEOUT))
+            .and_then(|status| status.map(|_| process.wait()).transpose())
         {
-            residue.push(TeardownResidue { kind, identifier: pid.to_string() });
-        }
-        let _ = process.kill();
-        let deadline = Instant::now() + FORCED_STOP_TIMEOUT;
-        let reaped = loop {
-            match process.try_wait() {
-                Ok(Some(status)) => {
-                    if exit.is_none() {
-                        *exit = Some(map_exit(status));
-                    }
-                    break true;
-                }
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL_INTERVAL),
-                Ok(None) | Err(_) => {
-                    residue.push(TeardownResidue { kind, identifier: pid.to_string() });
-                    break false;
-                }
+            Ok(Some(status)) => {
+                exit.get_or_insert_with(|| map_exit(status));
+                *child = None;
             }
-        };
-        if reaped {
-            *child = None;
+            Ok(None) | Err(_) => {
+                residue.push(TeardownResidue { kind, identifier: pid.to_string() });
+            }
         }
     }
+}
+
+#[cfg(feature = "test-support")]
+pub fn reap_child_for_test(child: Child) -> bool {
+    let mut child = Some(child);
+    let mut residue = Vec::new();
+    reap(&mut child, ResidueKind::VmProcess, &mut None, &mut residue);
+    child.is_none() && residue.is_empty()
+}
+
+#[cfg(feature = "test-support")]
+pub fn recover_process_for_test(
+    pid: u32,
+    session: &MicroVmSessionId,
+    deadline: Instant,
+) -> Result<()> {
+    recover_process_until(&process_proof(pid, session)?, session, deadline)
 }
 
 fn process_proof(pid: u32, session: &MicroVmSessionId) -> Result<ProcessProof> {
@@ -2236,55 +2335,45 @@ pub fn linux_process_exited_for_test(identity: &str, session: &MicroVmSessionId)
 }
 
 fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<()> {
-    let pid = i32::try_from(proof.pid).map_err(|_| failed(MicroVmStage::Reconcile, session))?;
+    recover_process_until(proof, session, Instant::now() + FORCED_STOP_TIMEOUT)
+}
+
+fn recover_process_until(
+    proof: &ProcessProof,
+    session: &MicroVmSessionId,
+    deadline: Instant,
+) -> Result<()> {
+    let failure = || failed(MicroVmStage::Reconcile, session);
+    let pid = i32::try_from(proof.pid).map_err(|_| failure())?;
     if pid < MIN_SIGNALABLE_PID || proof.start_ticks == 0 {
-        return Err(failed(MicroVmStage::Reconcile, session));
+        return Err(failure());
     }
     if process_proof_exited(proof, session)? {
         return Ok(());
     }
     if proof.executable.is_none() {
-        return Err(failed(MicroVmStage::Reconcile, session));
+        return Err(failure());
     }
-    let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, PIDFD_FLAGS) };
-    if descriptor < 0 {
-        if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-            && read_start_ticks(proof.pid, session)?.is_none()
-        {
+    let fd = match pidfd_open(Pid::from_raw(pid).ok_or_else(failure)?, PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(Errno::SRCH) if read_start_ticks(proof.pid, session)?.is_none() => {
             return Ok(());
         }
-        return Err(failed(MicroVmStage::Reconcile, session));
-    }
-    let fd = unsafe { File::from_raw_fd(descriptor as i32) };
+        Err(_) => return Err(failure()),
+    };
     if process_proof_exited(proof, session)? {
         return Ok(());
     }
-    let signaled = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            fd.as_raw_fd(),
-            libc::SIGKILL,
-            std::ptr::null::<libc::siginfo_t>(),
-            PIDFD_FLAGS,
-        )
-    };
-    if signaled != 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
-        return Err(failed(MicroVmStage::Reconcile, session));
+    match pidfd_send_signal(&fd, Signal::KILL) {
+        Ok(()) | Err(Errno::SRCH) => {}
+        Err(_) => return Err(failure()),
     }
-    let mut status = 0;
-    let deadline = Instant::now() + FORCED_STOP_TIMEOUT;
-    loop {
-        let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-        if waited == pid || read_start_ticks(proof.pid, session)? != Some(proof.start_ticks) {
-            return Ok(());
-        }
-        if waited < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ECHILD) {
-            return Err(failed(MicroVmStage::Reconcile, session));
-        }
-        if Instant::now() >= deadline {
-            return Err(failed(MicroVmStage::Reconcile, session));
-        }
-        std::thread::sleep(POLL_INTERVAL);
+    if !wait_readable(&fd, deadline).map_err(|_| failure())? {
+        return Err(failure());
+    }
+    match waitid(WaitId::PidFd(fd.as_fd()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG) {
+        Ok(Some(_)) | Err(Errno::CHILD) => Ok(()),
+        Ok(None) | Err(_) => Err(failure()),
     }
 }
 

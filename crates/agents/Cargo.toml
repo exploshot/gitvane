@@ -17,7 +17,7 @@ git-engine = { workspace = true }
 getrandom = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
-rustix = { workspace = true, features = ["fs", "pipe", "process", "time"] }
+rustix = { workspace = true, features = ["event", "fs", "pipe", "process", "time"] }
 libc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -26,7 +26,7 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["process", "sync", "rt", "time", "io-util"] }
+tokio = { workspace = true, features = ["net", "process", "sync", "rt", "time", "io-util"] }
 url = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

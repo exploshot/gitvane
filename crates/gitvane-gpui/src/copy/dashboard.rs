@@ -48,7 +48,8 @@ pub const ACTIVITY_PROGRAMMES_FAILED: &str = "Programmes could not be loaded.";
 pub const ACTIVITY_RUNS_FAILED: &str = "Agent runs are unavailable.";
 pub const ACTIVITY_PROGRAMMES_UNLOADED: &str = "Open the Programme tab to load programmes.";
 pub const ACTIVITY_PROGRAMMES_EMPTY: &str = "No programmes yet.";
-pub const ACTIVITY_RUNS_UNLOADED: &str = "Loading agent runs\u{2026}";
+pub const ACTIVITY_RUNS_LOADING: &str = "Loading agent runs\u{2026}";
+pub const ACTIVITY_RUNS_UNLOADED: &str = "Open a repository to see its agent runs.";
 pub const ACTIVITY_RUNS_EMPTY: &str = "No agent runs.";
 pub const ACTIVITY_ACTIVE: &str = "Active";
 

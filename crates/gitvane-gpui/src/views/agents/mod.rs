@@ -171,10 +171,14 @@ impl AgentsView {
     }
 
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
-        if !self.runs.loaded() {
-            SourceState::Idle
-        } else {
+        if self.runs.loaded() {
             SourceState::Ready(self.runs.rows(epoch_seconds(SystemTime::now())))
+        } else if self.repository.is_none() {
+            SourceState::Idle
+        } else if self.reload.in_flight() {
+            SourceState::Loading
+        } else {
+            SourceState::Failed
         }
     }
 

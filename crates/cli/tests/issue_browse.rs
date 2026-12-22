@@ -1,3 +1,7 @@
+#[path = "../../providers/tests/fixtures/repository_issues_page.rs"]
+mod repository_issues_page;
+use repository_issues_page::{repository_issue_node, repository_issues_page};
+
 use crate::common;
 
 use std::io::{Read, Write};
@@ -181,21 +185,10 @@ fn provider_test_response(path: &str, origin: &str) -> serde_json::Value {
         } else {
             (7, "OPEN", "Open issue")
         };
-        serde_json::json!({"data": {
-            "repository": {"databaseId": 42, "hasIssuesEnabled": true, "issues": {
-                "nodes": [{
-                    "number": number, "state": state, "title": title, "body": "",
-                    "url": format!("{origin}/team/repo/issues/{number}"),
-                    "updatedAt": "2026-10-07T09:30:00Z",
-                    "author": {"__typename": "User", "login": "author"},
-                    "assignedActors": {"nodes": [], "pageInfo": {"hasNextPage": false}},
-                    "labels": {"nodes": [], "pageInfo": {"hasNextPage": false}},
-                    "comments": {"totalCount": 0}
-                }],
-                "pageInfo": {"hasNextPage": false, "endCursor": null}
-            }},
-            "rateLimit": {"cost": 1}
-        }})
+        repository_issues_page(
+            &[repository_issue_node(&format!("{origin}/team/repo"), number, state, title)],
+            None,
+        )
     } else {
         panic!("unexpected provider path: {path}")
     }

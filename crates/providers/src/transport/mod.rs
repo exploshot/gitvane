@@ -4,6 +4,7 @@ pub mod conditional;
 pub mod diagnostics;
 pub mod headers;
 pub mod jitter;
+mod list_pages;
 mod mutation;
 pub mod origin;
 pub mod pagination;
@@ -55,7 +56,7 @@ use backoff::{
 use bounded::BoundedFifoMap;
 use conditional::{
     CachedValidator, ConditionalFetch, ConditionalOutcome, ProbeFingerprint, RequestKey,
-    ValidatorCache, ValidatorCapture, quoted_fingerprint,
+    ValidatorCache, ValidatorCapture, quoted_fingerprint, reading_value,
 };
 use diagnostics::{
     BodyExpectation, ConnectionFailure, CredentialSource, ErrorSignature, WriteDelivery,
@@ -66,9 +67,10 @@ use diagnostics::{
 use headers::{
     HeaderReading, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
     RATE_LIMIT_RESET_HEADERS, RATE_LIMIT_RESOURCE_HEADER, RETRY_AFTER_HEADER,
-    poll_interval as read_poll_interval, read_first_numeric_header,
+    poll_interval as read_poll_interval, read_etag, read_first_numeric_header,
 };
 use jitter::{Jitter, SystemJitter};
+use list_pages::{ListPageCache, is_full_page};
 use pagination::{
     DEFAULT_PAGE_SIZE, MAX_PROVIDER_PAGE_NUMBER, Page, PageCursor, RateLimit, next_page,
 };
@@ -946,6 +948,7 @@ pub struct ApiClient {
     caller: SpendCaller,
     github_requests: Arc<Semaphore>,
     file_pages: Mutex<BoundedFifoMap<CachedFilePage>>,
+    list_pages: ListPageCache,
 }
 
 #[derive(Clone)]
@@ -989,6 +992,7 @@ impl ApiClient {
             caller,
             github_requests,
             file_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
+            list_pages: ListPageCache::new()?,
         })
     }
 
@@ -1062,20 +1066,56 @@ impl ApiClient {
         if validator.is_some() && cursor != PageCursor::First {
             return Err(invalid(VALIDATOR_ON_CONTINUED_PAGE));
         }
+        let first = cursor == PageCursor::First;
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if validator.is_none() && self.is_github_file_route(segments) {
             let page = self.github_file_page(&endpoint, &url, visited_pages).await?;
             return Ok(ConditionalFetch::Fresh { value: page, validator: None, server_at: None });
         }
+        let key = RequestKey::for_url(&url)?;
+        if let Some(validator) = validator
+            && let Some(set) = self.list_pages.complete(&key, validator)?
+            && let Some(unchanged) = self.unchanged_list(&set.pages).await?
+        {
+            return Ok(unchanged);
+        }
         let fetched = self.supplied_exchange(&url, validator).await?.try_map(|response| {
             self.page_from_response(&endpoint, &url, &response, None, visited_pages)
         })?;
         Ok(match fetched {
-            ConditionalFetch::Fresh { value, server_at, .. } if value.next.is_some() => {
-                ConditionalFetch::Fresh { value, validator: None, server_at }
+            ConditionalFetch::Fresh { value, validator, server_at } => {
+                let items = value.items.len();
+                let validator = if first {
+                    match (validator, &value.next) {
+                        (Some(etag), Some(next)) => {
+                            let now = self.clock.unix_seconds()?;
+                            Some(self.list_pages.begin(&key, &url, etag, next, now)?)
+                        }
+                        (validator, None) => validator.filter(|_| !is_full_page(items)),
+                        (None, Some(_)) => None,
+                    }
+                } else {
+                    self.list_pages.extend(&url, validator.clone(), value.next.as_ref(), items)?;
+                    validator.filter(|_| value.next.is_none())
+                };
+                ConditionalFetch::Fresh { value, validator, server_at }
             }
-            other => other,
+            not_modified => not_modified,
         })
+    }
+
+    async fn unchanged_list(
+        &self,
+        pages: &[(Url, String)],
+    ) -> Result<Option<ConditionalFetch<Page<Value>>>> {
+        let mut latest = None;
+        for (url, etag) in pages {
+            match self.supplied_exchange(url, Some(etag)).await? {
+                ConditionalFetch::NotModified { server_at } => latest = server_at,
+                ConditionalFetch::Fresh { .. } => return Ok(None),
+            }
+        }
+        Ok(Some(ConditionalFetch::NotModified { server_at: latest }))
     }
 
     async fn supplied_exchange(
@@ -1477,7 +1517,14 @@ impl ApiClient {
             return self.github_file_page(&endpoint, &url, visited_pages).await;
         }
         let response = self.request(Method::GET, url.clone(), None).await?;
-        self.page_from_response(&endpoint, &url, &response, None, visited_pages)
+        let page = self.page_from_response(&endpoint, &url, &response, None, visited_pages)?;
+        self.list_pages.extend(
+            &url,
+            reading_value(read_etag(&response.headers)),
+            page.next.as_ref(),
+            page.items.len(),
+        )?;
+        Ok(page)
     }
 
     fn is_github_file_route(&self, segments: &[&str]) -> bool {

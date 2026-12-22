@@ -1,3 +1,7 @@
+#[path = "fixtures/repository_issues_page.rs"]
+mod repository_issues_page;
+use repository_issues_page::{repository_issue_node, repository_issues_page};
+
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -50,6 +54,7 @@ use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::PrReviewDecision;
 use shared_types::provider::{ProviderIssueState, ProviderOAuthGrant};
 
+const GITHUB_WEB_REPOSITORY: &str = "https://github.com/group/project";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECRET: &str = "fixture-token-never-live";
@@ -509,8 +514,8 @@ async fn gitlab_issue_and_merge_request_numbers_use_distinct_endpoints() {
 #[tokio::test]
 async fn issue_lists_request_closed_state_from_both_providers() {
     let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
-    let github_transport = ScriptedTransport::new(vec![response(github_issue_connection(
-        &[github_issue_node(973, "CLOSED")],
+    let github_transport = ScriptedTransport::new(vec![response(repository_issues_page(
+        &[repository_issue_node(GITHUB_WEB_REPOSITORY, 973, "CLOSED", "Issue")],
         None,
     ))]);
     let github =
@@ -567,20 +572,6 @@ async fn github_single_issue_rejects_a_response_for_a_different_number() {
     transport.assert_exhausted(2);
 }
 
-fn github_issue_node(number: u64, state: &str) -> Value {
-    json!({"number": number, "title": "Issue", "state": state,
-        "url": format!("https://github.com/group/project/issues/{number}"),
-        "updatedAt": CREATED, "body": "", "author": {"__typename": "User", "login": "author"},
-        "assignedActors": {"nodes": [], "pageInfo": {"hasNextPage": false}},
-        "labels": {"nodes": [], "pageInfo": {"hasNextPage": false}},
-        "comments": {"totalCount": 0}})
-}
-fn github_issue_connection(nodes: &[Value], end_cursor: Option<&str>) -> Value {
-    json!({"data": {"repository": {"databaseId": 42, "hasIssuesEnabled": true,
-        "issues": {"nodes": nodes,
-        "pageInfo": {"hasNextPage": end_cursor.is_some(), "endCursor": end_cursor}}},
-        "rateLimit": {"cost": 1}}})
-}
 fn github_issue_variables(transport: &ScriptedTransport, index: usize) -> Value {
     let requests = transport.requests.lock().unwrap();
     let body = requests[index].body().unwrap().as_bytes().unwrap();
@@ -591,8 +582,14 @@ fn github_issue_variables(transport: &ScriptedTransport, index: usize) -> Value 
 async fn github_cloud_issue_pages_follow_the_end_cursor_and_reject_foreign_cursors() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![
-        response(github_issue_connection(&[github_issue_node(1, "OPEN")], Some("page-two"))),
-        response(github_issue_connection(&[github_issue_node(2, "OPEN")], None)),
+        response(repository_issues_page(
+            &[repository_issue_node(GITHUB_WEB_REPOSITORY, 1, "OPEN", "Issue")],
+            Some("page-two"),
+        )),
+        response(repository_issues_page(
+            &[repository_issue_node(GITHUB_WEB_REPOSITORY, 2, "OPEN", "Issue")],
+            None,
+        )),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
 
@@ -634,8 +631,8 @@ async fn github_issue_cursor_is_accepted_and_changed_filters_are_rejected() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let endpoint = "https://api.github.com/graphql?repository=42&state=open";
     let real_shape = format!("{endpoint}&after=Y3Vyc29yOnYyOpLPAAABoeC0mxjPAAAAAX36HDI%3D");
-    let accepted = ScriptedTransport::new(vec![response(github_issue_connection(
-        &[github_issue_node(1, "OPEN")],
+    let accepted = ScriptedTransport::new(vec![response(repository_issues_page(
+        &[repository_issue_node(GITHUB_WEB_REPOSITORY, 1, "OPEN", "Issue")],
         None,
     ))]);
     let adapter = GithubAdapter::new(client(scope.clone(), accepted.clone())).unwrap();
@@ -650,7 +647,7 @@ async fn github_issue_cursor_is_accepted_and_changed_filters_are_rejected() {
     accepted.assert_exhausted(1);
 
     let legacy = "https://api.github.com/repositories/42/issues?per_page=100&state=open&page=2";
-    let restarted = ScriptedTransport::new(vec![response(github_issue_connection(&[], None))]);
+    let restarted = ScriptedTransport::new(vec![response(repository_issues_page(&[], None))]);
     GithubAdapter::new(client(scope.clone(), restarted.clone()))
         .unwrap()
         .list_issues(
@@ -691,8 +688,8 @@ async fn github_issue_cursor_is_accepted_and_changed_filters_are_rejected() {
 #[tokio::test]
 async fn github_issue_list_of_a_pull_request_heavy_repository_needs_exactly_one_request() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
-    let transport = ScriptedTransport::new(vec![response(github_issue_connection(
-        &[github_issue_node(973, "OPEN")],
+    let transport = ScriptedTransport::new(vec![response(repository_issues_page(
+        &[repository_issue_node(GITHUB_WEB_REPOSITORY, 973, "OPEN", "Issue")],
         None,
     ))]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -712,7 +709,7 @@ async fn github_issue_list_of_a_pull_request_heavy_repository_needs_exactly_one_
 #[tokio::test]
 async fn github_issue_list_refusals_stay_typed() {
     let graphql_error = |kind: &str| response(json!({"data": null, "errors": [{"type": kind}]}));
-    let mut disabled = github_issue_connection(&[], None);
+    let mut disabled = repository_issues_page(&[], None);
     disabled["data"]["repository"]["hasIssuesEnabled"] = json!(false);
     let cases = [
         (response_with(StatusCode::FORBIDDEN, &[]), Some(403)),

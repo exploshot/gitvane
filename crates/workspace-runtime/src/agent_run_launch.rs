@@ -3,11 +3,9 @@ use agents::{
     MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
-#[cfg(feature = "test-support")]
-use serde::Deserialize;
+
 use shared_errors::{
-    AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage,
-    Result,
+    AgentRunError, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::AgentCli;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,8 +16,6 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-#[cfg(feature = "test-support")]
-const CONFIG_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const PATH_ENVIRONMENT: &str = "PATH";
 const LOGIN_SHELL_ENVIRONMENT: &str = "SHELL";
 const HOME_ENVIRONMENT: &str = "HOME";
@@ -33,8 +29,6 @@ const HOME_CLI_DIRECTORIES: [&str; 5] =
     [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const GUEST_PROGRAM_CODEX: &str = "codex";
 const GUEST_PROGRAM_CLAUDE: &str = "claude";
-const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
-const INVALID_HOST_CONFIGURATION: &str = "agent run launch configuration is invalid";
 pub const LOCAL_TASK_PROFILE: &str = "local-task";
 const WORKER_TTL: Duration = Duration::from_secs(3600);
 const WORKER_HEARTBEAT: Duration = Duration::from_secs(1);
@@ -42,8 +36,6 @@ const WORKER_RUNTIME: Duration = Duration::from_secs(3600);
 const WORKER_STOP_WINDOW: Duration = Duration::from_secs(5);
 const WORKER_OUTPUT_UPDATES: usize = MAX_WORKER_OUTPUT_UPDATES;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
-const THIRD_PARTY_TASK_PREFIXES: &[&str] =
-    &["provider", "pr", "review", "github", "gitlab", "thirdparty"];
 static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
 #[derive(Clone, Default)]
@@ -51,28 +43,12 @@ pub struct RunLaunchConfig {
     profiles: BTreeMap<String, Arc<WorkerProcessProfile>>,
     guest_profiles: BTreeMap<String, GuestLaunchProfile>,
     installed_guest_profiles: Option<[GuestLaunchProfile; 2]>,
-    local_task_refs: BTreeSet<String>,
     invalid: bool,
-}
-
-#[cfg(feature = "test-support")]
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HostProfile {
-    program: PathBuf,
-    arguments: Vec<String>,
-    environment_allowlist: Vec<String>,
-    #[serde(default)]
-    guest_program: Option<String>,
-    #[serde(default)]
-    guest_arguments: Vec<String>,
-    #[serde(default)]
-    guest_environment_names: Vec<String>,
 }
 
 impl RunLaunchConfig {
     pub fn from_store_and_host_environment(store: &store::SqlStore) -> Result<Self> {
-        let mut config = Self::from_host_environment();
+        let mut config = Self::default();
         match store::load_local_task_launch_override(store) {
             Ok(Some(profile)) => {
                 if config.apply_persisted_override(profile).is_err() {
@@ -110,63 +86,6 @@ impl RunLaunchConfig {
             return Err(invalid_profile());
         }
         Ok(())
-    }
-
-    pub fn from_host_environment() -> Self {
-        match Self::parse_host_environment() {
-            Ok(config) => config,
-            Err(_) => {
-                eprintln!("{INVALID_HOST_CONFIGURATION}");
-                Self {
-                    profiles: BTreeMap::new(),
-                    guest_profiles: BTreeMap::new(),
-                    installed_guest_profiles: None,
-                    local_task_refs: BTreeSet::new(),
-                    invalid: true,
-                }
-            }
-        }
-    }
-
-    fn parse_host_environment() -> Result<Self> {
-        let mut config = Self::default();
-        if let Some(raw) = std::env::var_os(LOCAL_TASK_REFS_ENVIRONMENT) {
-            let raw = raw.into_string().map_err(|_| invalid_profile())?;
-            let refs: BTreeSet<String> =
-                serde_json::from_str(&raw).map_err(|_| invalid_profile())?;
-            for task_ref in refs {
-                config.register_local_task_ref(task_ref)?;
-            }
-        }
-        #[cfg(feature = "test-support")]
-        if let Some(raw) = std::env::var_os(CONFIG_ENVIRONMENT) {
-            let raw = raw.into_string().map_err(|_| invalid_profile())?;
-            let entries: BTreeMap<String, HostProfile> =
-                serde_json::from_str(&raw).map_err(|_| invalid_profile())?;
-            for (name, profile) in entries {
-                let environment = environment_from_allowlist(profile.environment_allowlist)?;
-                let guest_arguments = profile.guest_arguments;
-                let guest_environment_names = profile.guest_environment_names;
-                let guest_program = profile.guest_program;
-                config.insert_profile(
-                    name.clone(),
-                    profile.program,
-                    profile.arguments.into_iter().map(OsString::from).collect(),
-                    environment,
-                )?;
-                if let Some(guest_program) = guest_program {
-                    config.insert_guest(
-                        name,
-                        guest_program,
-                        guest_arguments,
-                        guest_environment_names,
-                    )?;
-                } else if !guest_arguments.is_empty() || !guest_environment_names.is_empty() {
-                    return Err(invalid_profile());
-                }
-            }
-        }
-        Ok(config)
     }
 
     pub fn resolve_configured_local_task(&self) -> Result<WorkerProcessLaunch> {
@@ -212,28 +131,6 @@ impl RunLaunchConfig {
                 environment_names: Vec::new(),
             }));
         self
-    }
-
-    pub fn register_local_task_ref(&mut self, task_ref: String) -> Result<()> {
-        let prefix = task_ref.split('-').next().ok_or_else(invalid_profile)?;
-        if task_ref.is_empty()
-            || !task_ref.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            || THIRD_PARTY_TASK_PREFIXES
-                .iter()
-                .any(|reserved| prefix.eq_ignore_ascii_case(reserved))
-            || !self.local_task_refs.insert(task_ref)
-        {
-            return Err(Error::AgentRun {
-                reason: AgentRunError::InvalidRequestField {
-                    field: AgentRunRequestField::LocalTaskRef,
-                },
-            });
-        }
-        Ok(())
-    }
-
-    pub fn proves_local_task_ref(&self, task_ref: &str) -> bool {
-        !self.invalid && self.local_task_refs.contains(task_ref)
     }
 
     pub fn insert(
@@ -341,7 +238,7 @@ pub fn set_local_task_launch_override(
     store: &store::SqlStore,
     profile: Option<store::LocalTaskLaunchOverride>,
 ) -> Result<RunLaunchConfig> {
-    let mut config = RunLaunchConfig::from_host_environment();
+    let mut config = RunLaunchConfig::default();
     match profile {
         Some(profile) => {
             config.apply_persisted_override(profile.clone()).map_err(|error| match error {

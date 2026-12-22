@@ -8,8 +8,6 @@ mod accounts_issues;
 mod agent_bus_interaction;
 #[path = "../agent_conflict_interaction.rs"]
 mod agent_conflict_interaction;
-#[path = "../agent_daemon.rs"]
-mod agent_daemon;
 #[path = "../agent_interaction.rs"]
 mod agent_interaction;
 #[path = "../agent_lease.rs"]

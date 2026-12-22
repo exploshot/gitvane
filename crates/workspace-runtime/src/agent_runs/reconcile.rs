@@ -352,8 +352,7 @@ impl RunServices {
                     if scope == ReconcileScope::All {
                         self.release_orphaned_terminal_outputs().await?;
                         self.reconciled.store(true, Ordering::Release);
-                        #[cfg(feature = "test-support")]
-                        self.state_notify.notify_waiters();
+
                         if queued
                             || waiting
                             || report.blocked > 0
@@ -699,8 +698,6 @@ impl RunServices {
                 Err(error) => return Err(error),
             };
             self.retain_active_worktree(failed).await?;
-            #[cfg(feature = "test-support")]
-            self.state_notify.notify_waiters();
         }
         Ok(())
     }

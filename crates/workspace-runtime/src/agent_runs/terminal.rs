@@ -34,8 +34,7 @@ impl RunServices {
             None => transition_record_async(self.store.as_ref(), current, transition).await?,
         };
         self.settlement_notify.notify_waiters();
-        #[cfg(feature = "test-support")]
-        self.state_notify.notify_waiters();
+
         Ok(run)
     }
 
@@ -277,13 +276,7 @@ impl RunServices {
             }
             self.store.get_agent_run(current.run.run_id).await?
         };
-        #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.before_inbox_stop
-            && let Some(gate) = gate.lock().await.take()
-        {
-            gate.reached.notify_one();
-            gate.release.notified().await;
-        }
+
         entry.output_slot.pending_inbox_failure_stop.store(true, Ordering::Release);
         let stop = entry
             .lifecycle
@@ -451,8 +444,7 @@ impl RunServices {
                 self.terminal_recovery.lock().await.remove(&run_id);
                 self.terminal_recovery_errors.lock().await.remove(&run_id);
                 self.settlement_notify.notify_waiters();
-                #[cfg(feature = "test-support")]
-                self.state_notify.notify_waiters();
+
                 self.queue_notify.notify_one();
                 continue;
             }

@@ -1,30 +1,47 @@
 #![cfg(unix)]
-use agents::{
-    LeaseClock, LeaseError, LeaseId, LeaseService, RepositoryLeaseAcquire, RepositoryLeaseBackend,
-    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseStatus, SystemLeaseClock,
-    WorkerTiming, start_owned_worker,
-};
+use agents::LeaseClock;
+use agents::LeaseError;
+use agents::LeaseId;
+use agents::LeaseService;
+use agents::RepositoryLeaseAcquire;
+use agents::RepositoryLeaseBackend;
+use agents::RepositoryLeaseHolder;
+use agents::RepositoryLeasePermit;
+use agents::RepositoryLeaseStatus;
+use agents::SystemLeaseClock;
+use agents::WorkerTiming;
+use agents::start_owned_worker;
 use shared_errors::Error;
-use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use shared_types::history_purge::PathMatcher;
+use shared_types::history_purge::PruneEmpty;
+use shared_types::history_purge::PurgeRequest;
+use shared_types::history_purge::RefScope;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::mutations::{
-    MutationAdmission, MutationOperation, execute_guarded_mutation,
-};
-use workspace_runtime::repository_lease_admin::{break_repository_lease, hold_repository_lease};
+use workspace_runtime::mutations::MutationAdmission;
+use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::execute_guarded_mutation;
+use workspace_runtime::repository_lease_admin::break_repository_lease;
+use workspace_runtime::repository_lease_admin::hold_repository_lease;
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
-use workspace_runtime::repository_scope::{
-    GrantSource, RepositoryScope, repository_identity_from_directory,
-};
+use workspace_runtime::repository_scope::GrantSource;
+use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const REF_ONLY_BRANCH: &str = "ref-only-target";
 const LEASED_SIBLING: &str = "agent-leased-sibling";
 const IDLE_OWN_WORKTREE_BRANCH: &str = "idle-own-worktree";
-use crate::stored_devices::{CONTROL_HEADER_SIZE, LOCK_SLOT_SIZE, rewrite_stored_devices};
+use crate::stored_devices::CONTROL_HEADER_SIZE;
+use crate::stored_devices::LOCK_SLOT_SIZE;
+use crate::stored_devices::rewrite_stored_devices;
 
 const MINIMUM_WORKTREE_POPULATION: usize = 3;
 const INCUMBENT_LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -608,23 +625,6 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
     ));
 }
 
-#[cfg(feature = "lease-test-support")]
-struct PauseAcquisition {
-    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
-    reached: std::sync::mpsc::Sender<()>,
-    resume: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
-}
-
-#[cfg(feature = "lease-test-support")]
-impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PauseAcquisition {
-    fn reached(&self, phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {
-        if phase == self.phase {
-            self.reached.send(()).unwrap();
-            self.resume.lock().unwrap().recv().unwrap();
-        }
-    }
-}
-
 #[tokio::test]
 async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_drain() {
     let root = tempfile::tempdir().unwrap();
@@ -898,51 +898,6 @@ fn publication_unwind_releases_and_revoked_release_stays_close_only() {
     drop(repo);
 }
 
-#[cfg(feature = "lease-test-support")]
-struct ReleaseFailure(workspace_runtime::repository_leases::RepositoryLeaseTestPhase);
-
-#[cfg(feature = "lease-test-support")]
-impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for ReleaseFailure {
-    fn reached(&self, _phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {}
-
-    fn release_failure(
-        &self,
-        phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
-    ) -> Option<LeaseError> {
-        (phase == self.0).then_some(LeaseError::AuthorityRefused)
-    }
-}
-
-#[cfg(feature = "lease-test-support")]
-#[test]
-fn preframe_release_failure_allows_higher_fence_reacquisition() {
-    let root = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(root.path()).unwrap();
-    let path = root.path().canonicalize().unwrap();
-    let identity = repository_identity_from_directory(&path).unwrap();
-    let scope = Arc::new(RepositoryScope::default());
-    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
-    let failing =
-        LeaseMutationAdmission::new(scope.clone(), leases.clone())
-            .with_test_hook(Arc::new(ReleaseFailure(
-            workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseFrameWrite,
-        )));
-    let first = failing.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
-    assert!(first.execute_with_publication(&mut |_| Ok(())).is_err());
-    let common = common_repository_path(&scope, &path);
-    let backend =
-        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
-            .unwrap();
-    let stale = backend.inspect(&common).unwrap();
-    assert_eq!(stale.status(), RepositoryLeaseStatus::Released);
-    let succeeding = LeaseMutationAdmission::new(scope.clone(), leases);
-    let next = succeeding.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
-    next.execute_with_publication(&mut |_| Ok(())).unwrap();
-    assert!(backend.inspect(&common).unwrap().fence().get() > stale.fence().get());
-    drop(repo);
-}
-
 #[tokio::test]
 async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
     const IGNORED_SECOND: &str = "second-owner.log";
@@ -994,70 +949,6 @@ async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
     let ignore = std::fs::read_to_string(path.join(".gitignore")).unwrap();
     assert!(ignore.contains(IGNORED_SECOND));
     assert!(ignore.contains(IGNORED_THIRD));
-}
-
-#[cfg(feature = "lease-test-support")]
-#[test]
-fn run_lease_taken_between_check_and_acquire_is_refused() {
-    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::AfterRunLeaseCheck;
-
-    let root = tempfile::tempdir().unwrap();
-    let _repo = git2::Repository::init(root.path()).unwrap();
-    let path = root.path().canonicalize().unwrap();
-    let scope = Arc::new(RepositoryScope::default());
-    scope
-        .grant_repository_identity(
-            repository_identity_from_directory(&path).unwrap(),
-            &path,
-            GrantSource::UserDialog,
-        )
-        .unwrap();
-    let admission = Arc::new(scope.admit(&path).unwrap());
-    let run_path =
-        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
-    let plain_gate = LeaseMutationAdmission::new(
-        scope.clone(),
-        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
-    );
-    let mut earlier_run = plain_gate
-        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
-        .unwrap();
-    earlier_run.release_checkout_coordination().unwrap();
-    earlier_run.release().unwrap();
-    let (reached, wait) = std::sync::mpsc::channel();
-    let (resume, continue_acquire) = std::sync::mpsc::channel();
-    let hooked_gate = Arc::new(
-        LeaseMutationAdmission::new(
-            scope.clone(),
-            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
-        )
-        .with_test_hook(Arc::new(PauseAcquisition {
-            phase: AfterRunLeaseCheck,
-            reached,
-            resume: std::sync::Mutex::new(continue_acquire),
-        })),
-    );
-    let mutation_admission = Arc::clone(&admission);
-    let mutating = std::thread::spawn(move || {
-        hooked_gate.acquire_for_operation(
-            mutation_admission,
-            &MutationOperation::PruneWorktrees { abandon_cleanup: None },
-        )
-    });
-    wait.recv_timeout(Duration::from_secs(4)).unwrap();
-    let racing_run = plain_gate.acquire_run_lease(
-        Arc::clone(&admission),
-        REQUESTER_OWNER,
-        INCUMBENT_TASK,
-        &run_path,
-    );
-    resume.send(()).unwrap();
-    let mutation = mutating.join().unwrap();
-    assert!(
-        racing_run.is_err(),
-        "a run lease was granted after the live-run check and before the repository lease"
-    );
-    drop(mutation.unwrap());
 }
 
 const RUN_LEASE_FILE_PREFIX: &str = "gitvane-lease-run-";

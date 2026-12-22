@@ -12,16 +12,12 @@ mod agent_history;
 mod agent_leases;
 #[path = "../agent_run_io.rs"]
 mod agent_run_io;
-#[path = "../agent_run_microvm.rs"]
-mod agent_run_microvm;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../app_data_run_directory.rs"]
 mod app_data_run_directory;
-#[path = "../author_round_trip.rs"]
-mod author_round_trip;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
 #[path = "../branch_integration_protocol.rs"]
@@ -116,8 +112,6 @@ mod linked_worktree_refresh;
 mod live_control;
 #[path = "../local_agent_review.rs"]
 mod local_agent_review;
-#[path = "../local_agent_review_timeout.rs"]
-mod local_agent_review_timeout;
 #[path = "../local_check_definitions.rs"]
 mod local_check_definitions;
 #[path = "../local_checks.rs"]

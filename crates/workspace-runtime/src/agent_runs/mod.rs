@@ -1,7 +1,6 @@
 use crate::agent_author::{
-    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, GitAuthor,
-    author_artifact, parse_author_task, prepare_author_worktree, prepare_reviewer_worktree,
-    publish_author_run,
+    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, author_artifact,
+    parse_author_task, prepare_author_worktree, prepare_reviewer_worktree, publish_author_run,
 };
 use crate::agent_bus::BusService;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
@@ -80,8 +79,7 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-#[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicUsize;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use store::{
@@ -216,12 +214,6 @@ const INBOX_LEASE_FAST_RETRIES: usize = 3;
 
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 
-#[cfg(feature = "test-support")]
-const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
-
-#[cfg(feature = "test-support")]
-const TEST_DIRECT_RUNNER_ENABLED: &str = "1";
-
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
 
 #[derive(Debug)]
@@ -247,14 +239,6 @@ impl RunStartFence for LocalRunStartFence {
         checked.map_err(map)?;
         released.map_err(map)
     }
-}
-
-#[cfg(feature = "test-support")]
-pub fn local_run_start_fence_for_test(
-    permit: Arc<RepositoryLocalLeasePermit>,
-    admission: Arc<RepositoryAdmission>,
-) -> Arc<dyn RunStartFence> {
-    Arc::new(LocalRunStartFence { permit, admission })
 }
 
 pub trait RunMcpHost: Send + Sync {
@@ -297,20 +281,6 @@ pub fn validate_active_server_definitions(
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunProvenance {
-    Local,
-    ThirdParty,
-}
-
-pub fn require_isolation(kind: RunKind, provenance: RunProvenance) -> Result<IsolationClass> {
-    Ok(match (kind, provenance) {
-        #[cfg(feature = "test-support")]
-        (RunKind::LocalTask, RunProvenance::Local) => IsolationClass::DirectProcess,
-        _ => IsolationClass::MicroVm,
-    })
-}
-
 struct LiveRun {
     handle: Arc<RunHandle>,
     runner: Arc<dyn AgentRunner>,
@@ -348,12 +318,6 @@ struct OutputSlot {
     pending_inbox_failure_stop: AtomicBool,
     stop_output: AtomicBool,
     stop_output_notify: Notify,
-}
-
-#[cfg(feature = "test-support")]
-pub struct RunGate {
-    pub reached: Notify,
-    pub release: Notify,
 }
 
 struct RunGrant {
@@ -472,8 +436,6 @@ pub struct RunServices {
     lane_profile_root: Option<PathBuf>,
     durable_account_pool: bool,
     require_account_pool: bool,
-    pool_family: Option<String>,
-    pool_wait_for_cooling: bool,
     admission: Arc<Mutex<()>>,
     reconciled: Arc<AtomicBool>,
     reconcile_lock: Arc<AsyncMutex<()>>,
@@ -506,22 +468,6 @@ pub struct RunServices {
     history_root: Option<PathBuf>,
     granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
-    #[cfg(feature = "test-support")]
-    output_before_finish: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    before_store_admission: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
-    #[cfg(feature = "test-support")]
-    before_inbox_observe: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    before_inbox_stop: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
-    #[cfg(feature = "test-support")]
-    state_notify: Arc<Notify>,
-    #[cfg(feature = "test-support")]
-    author_settlement_waits: tokio::sync::watch::Sender<Vec<AgentRunId>>,
-    #[cfg(feature = "test-support")]
-    author_transition_count: Arc<AtomicUsize>,
-    #[cfg(feature = "test-support")]
-    after_author_transition: Option<(usize, Arc<RunGate>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -575,8 +521,7 @@ async fn retire_limit_error(
         if let Some(mut lease) = entry.account_lease.take() { lease.release() } else { Ok(()) };
     drop(entry);
     services.outputs.lock().await.remove(&run_id);
-    #[cfg(feature = "test-support")]
-    services.state_notify.notify_waiters();
+
     services.queue_notify.notify_one();
     released
 }

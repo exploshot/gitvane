@@ -1275,23 +1275,6 @@ impl RepositoryScope {
     }
 
     pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
-        self.admit_after_authorization(path, || {})
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn admit_with_authorization_checkpoint(
-        &self,
-        path: &Path,
-        checkpoint: impl FnOnce(),
-    ) -> shared_errors::Result<RepositoryAdmission> {
-        self.admit_after_authorization(path, checkpoint)
-    }
-
-    fn admit_after_authorization(
-        &self,
-        path: &Path,
-        checkpoint: impl FnOnce(),
-    ) -> shared_errors::Result<RepositoryAdmission> {
         let grant = match self.authorize_repository(path) {
             Ok(grant) => grant,
             Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
@@ -1300,7 +1283,6 @@ impl RepositoryScope {
             }
             Err(error) => return Err(error),
         };
-        checkpoint();
         let canonical = path
             .canonicalize()
             .map_err(|error| classify_registered_repository_metadata_error(path, error, true))?;
@@ -1429,7 +1411,3 @@ impl RepositoryScope {
         Ok(())
     }
 }
-
-#[cfg(all(test, unix))]
-#[path = "../tests/unit/directory_pins.rs"]
-mod directory_pin_tests;

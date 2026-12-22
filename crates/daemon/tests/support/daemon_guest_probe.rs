@@ -18,12 +18,10 @@ impl RunServiceIsolationProbe for InstalledFixtureProbe {
             return Ok(None);
         }
         let limits = configured_resource_limits()?;
-        let bundle = MicroVmBundle::locate_with_trusted_manifest_for_test(
-            resources,
-            app_data,
-            limits,
-            &self.digest,
-        )?;
+        let bundle = MicroVmBundle::locate_with_limits(resources, app_data, limits)?;
+        if bundle.manifest_digest() != self.digest {
+            return Err(invalid_fixture());
+        }
         Ok(Some(bundle))
     }
 }

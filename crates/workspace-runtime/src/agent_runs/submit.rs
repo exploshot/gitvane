@@ -128,8 +128,7 @@ impl RunServices {
             self.store.release_agent_run_pending_output(run_id).await?;
             self.retain_active_worktree(failed).await?;
         }
-        #[cfg(feature = "test-support")]
-        self.state_notify.notify_waiters();
+
         Ok(())
     }
 
@@ -207,17 +206,6 @@ impl RunServices {
             });
         }
         Box::pin(self.submit(request)).await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn admit_queued_for_test(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        let _dispatch = self.dispatch_lock.lock().await;
-        self.admit_queued(request, false).await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn lose_handle_for_test(&self, run_id: AgentRunId) {
-        self.live.lock().await.remove(&run_id);
     }
 
     pub(super) async fn admit_queued(
@@ -343,15 +331,9 @@ impl RunServices {
     }
 
     pub(super) fn authorize_request(&self, request: AgentRunRequest) -> Result<AgentRunRequest> {
-        let provenance = if self.current_launch()?.proves_local_task_ref(&request.task_ref) {
-            RunProvenance::Local
-        } else {
-            RunProvenance::ThirdParty
-        };
-        let required = require_isolation(request.kind, provenance)?;
-        if request.required_isolation == IsolationClass::DirectProcess
-            && required == IsolationClass::MicroVm
-        {
+        self.current_launch()?;
+        let required = IsolationClass::MicroVm;
+        if request.required_isolation == IsolationClass::DirectProcess {
             return Err(isolation_unavailable());
         }
         let required = if self.select_runner(IsolationClass::OsSandbox).is_ok()
@@ -365,20 +347,7 @@ impl RunServices {
         } else {
             required
         };
-        #[cfg(feature = "test-support")]
-        let required = if request.required_isolation == IsolationClass::DirectProcess
-            && self.runner_configured()
-            && self.runner().supports_isolation(IsolationClass::DirectProcess)
-        {
-            IsolationClass::DirectProcess
-        } else if request.required_isolation == IsolationClass::MicroVm
-            && self.runner_configured()
-            && self.runner().supports_isolation(IsolationClass::MicroVm)
-        {
-            IsolationClass::MicroVm
-        } else {
-            required
-        };
+
         AgentRunRequest::new(
             request.run_id,
             request.repository_path,

@@ -164,8 +164,7 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         .expect("repository grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let leases = Arc::new(LeaseService::new(WORKERS, Arc::new(SystemLeaseClock)).expect("leases"));
-    let mut launch = trusted_profile();
-    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
+    let launch = trusted_profile();
     let mut services = RunServices::new_isolated(
         scope,
         store,

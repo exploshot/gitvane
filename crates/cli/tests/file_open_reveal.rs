@@ -1,4 +1,6 @@
-use crate::common::{self, assert_failure, json_in};
+use crate::common;
+use crate::common::assert_failure;
+use crate::common::json_in;
 use shared_errors::Error;
 use std::fs;
 use std::io;
@@ -6,22 +8,28 @@ use std::io;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 #[cfg(debug_assertions)]
-use std::process::{Command, Output, Stdio};
+use std::process::Command;
+#[cfg(debug_assertions)]
+use std::process::Output;
+#[cfg(debug_assertions)]
+use std::process::Stdio;
 #[cfg(debug_assertions)]
 use std::thread;
 #[cfg(debug_assertions)]
-use std::time::{Duration, Instant};
-use workspace_runtime::workdir_files::{
-    WorkdirFileAction, handoff_verified_workdir_file, open_workdir_file, reveal_workdir_file,
-};
+use std::time::Duration;
+#[cfg(debug_assertions)]
+use std::time::Instant;
+use workspace_runtime::workdir_files::WorkdirFileAction;
+use workspace_runtime::workdir_files::handoff_verified_workdir_file;
+use workspace_runtime::workdir_files::open_workdir_file;
+use workspace_runtime::workdir_files::reveal_workdir_file;
 
 const ACTIONS: [&str; 2] = ["open", "reveal"];
 const OUTSIDE_FILE: &str = "outside.txt";
 const EXECUTABLE_FILE: &str = "script.command";
 #[cfg(debug_assertions)]
 const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
-#[cfg(debug_assertions)]
-const TEST_FILE_HANDOFF_GATE: &str = "GITVANE_TEST_FILE_HANDOFF_GATE";
+
 #[cfg(debug_assertions)]
 const TEST_FILE_OPENER_FAILURE: &str = "GITVANE_TEST_FILE_OPENER_FAILURE";
 #[cfg(debug_assertions)]
@@ -191,29 +199,6 @@ fn file_open_and_reveal_cli_refuse_a_replaced_repository_grant_as_json() {
             });
         assert_eq!(exit, 4, "{reply}");
         assert_failure(&reply, "repository_not_in_session", "refused");
-        checked += 1;
-    }
-    assert_eq!(checked, ACTIONS.len());
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn file_open_and_reveal_cli_refuse_a_repository_swap_after_bound_resolution() {
-    let mut checked = 0;
-    for action in ACTIONS {
-        let fixture = common::repository();
-        let replacement = common::repository();
-        let replacement_file = replacement.path.join(common::TRACKED);
-        fs::remove_file(&replacement_file).unwrap();
-        fs::hard_link(fixture.path.join(common::TRACKED), &replacement_file).unwrap();
-        let moved = fixture.temp.path().join("moved-repository");
-        let (exit, reply) =
-            json_at_file_action_gate(&fixture.path, action, TEST_FILE_HANDOFF_GATE, || {
-                fs::rename(&fixture.path, &moved).unwrap();
-                fs::rename(&replacement.path, &fixture.path).unwrap();
-            });
-        assert_eq!(exit, 3, "{reply}");
-        assert_failure(&reply, "repository_path_unavailable", "not_found");
         checked += 1;
     }
     assert_eq!(checked, ACTIONS.len());

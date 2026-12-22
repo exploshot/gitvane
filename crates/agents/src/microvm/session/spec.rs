@@ -291,6 +291,7 @@ pub type GatewayFuture<'a> =
 pub enum GatewayEgressMethod {
     Get,
     Post,
+    Connect,
 }
 
 #[derive(Deserialize)]

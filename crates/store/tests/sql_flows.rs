@@ -7,13 +7,18 @@ use std::task::Poll;
 use std::time::Duration;
 
 use shared_errors::{Error, FlowRejection};
+use shared_types::account_registry::RunSpendingLimit;
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowLimits,
-    FlowNode, FlowNodeExecution, FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage,
-    FlowPosition,
+    FlowNode, FlowNodeExecution, FlowNodeRun, FlowNodeRunRole, FlowNodeSettings, FlowNodeState,
+    FlowNodeType, FlowPackage, FlowPosition,
 };
 use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
-use store::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, SqlStore, durable_engine_path};
+use store::{
+    FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, RunSpending, SpendingAdmission, SqlStore,
+    durable_engine_path,
+};
 
 use crate::{engine_format, sql_support::scratch};
 
@@ -219,6 +224,58 @@ async fn execution_rejects_rewritten_plan_and_node_evidence() {
         ));
     }
     assert_eq!(store.get_flow_execution(original.id.clone()).await.expect("unchanged"), original);
+}
+
+#[tokio::test]
+async fn spending_continues_after_a_restart_and_never_passes_the_flow_total() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let flow = seeded_flow(&store).await;
+    let mut started = execution(&flow, "paid-flow".to_owned(), 10, FlowExecutionState::Running);
+    started.nodes = vec![FlowNodeExecution {
+        node_id: "worker".to_owned(),
+        state: FlowNodeState::Waiting,
+        attempts: 1,
+        started_at_ms: Some(10),
+        finished_at_ms: None,
+        runs: Vec::new(),
+        review_verdicts: Vec::new(),
+        gate_results: Vec::new(),
+    }];
+    store.admit_flow_execution(started.clone(), false, |_| Ok(())).await.expect("create execution");
+    let runs = [(); 2].map(|()| AgentRunId::generate().expect("run id"));
+    started.revision = 1;
+    started.nodes[0].runs =
+        runs.map(|run| FlowNodeRun::new(run.to_hex(), FlowNodeRunRole::Author)).to_vec();
+    store.update_flow_execution(started, 0).await.expect("record runs");
+    let spending = |run: usize, session: &str| RunSpending {
+        run_id: runs[run],
+        session: session.to_owned(),
+        limit: RunSpendingLimit::Tokens(10),
+        flow_limit: Some(RunSpendingLimit::Tokens(15)),
+    };
+    let first = spending(0, "first");
+    let claim = |spending, amount| store.claim_run_spending(spending, amount, amount);
+    assert_eq!(claim(first.clone(), 60).await.expect("claim"), SpendingAdmission::Reserved(60));
+    assert_eq!(claim(first.clone(), 60).await.expect("claim"), SpendingAdmission::Busy);
+    store.settle_run_spending(first.clone(), 60, 50).await.expect("settle");
+    assert_eq!(claim(first, 60).await.expect("claim"), SpendingAdmission::Exhausted);
+    drop(store);
+
+    let store = open_store(directory.path());
+    let claim = |spending, amount| store.claim_run_spending(spending, amount, amount);
+    let reserved = claim(spending(0, "second"), 40).await.expect("claim");
+    assert_eq!(reserved, SpendingAdmission::Reserved(40));
+    let shared = claim(spending(1, "other"), 70).await.expect("claim");
+    assert_eq!(shared, SpendingAdmission::Busy);
+    let abandoned = claim(spending(0, "third"), 20).await.expect("claim");
+    assert_eq!(abandoned, SpendingAdmission::Exhausted);
+    store.restart_spending(vec![runs[0].to_hex()]).await.expect("person resumes");
+    let resumed = claim(spending(0, "third"), 50).await.expect("claim");
+    assert_eq!(resumed, SpendingAdmission::Reserved(50));
+    store.settle_run_spending(spending(0, "third"), 50, 50).await.expect("settle");
+    let total = claim(spending(1, "other"), 70).await.expect("claim");
+    assert_eq!(total, SpendingAdmission::Exhausted);
 }
 
 #[tokio::test]

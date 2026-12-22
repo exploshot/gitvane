@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 
 use shared_errors::{Error, FlowRejection};
 use shared_types::AgentCli;
+use shared_types::account_registry::AccountId;
 use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{FlowEdge, FlowNode, FlowNodeType};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeState, FlowPackage};
@@ -1255,22 +1256,28 @@ fn each_flow_agent_choice_selects_its_agent() -> Result<(), Error> {
         let model = model.map(|model| ModelField::new(model.to_owned())).transpose()?;
         Ok(FlowAgent::Chosen { cli, model })
     };
-    let [automatic, codex, claude] = FLOW_AGENT_CHOICES;
+    let [automatic, codex, claude, antigravity] = FLOW_AGENT_CHOICES;
     assert_eq!(FlowAgent::parse(automatic)?, FlowAgent::Automatic);
     assert_eq!(FlowAgent::parse(codex)?, chosen(AgentCli::Codex, None)?);
     assert_eq!(FlowAgent::parse(claude)?, chosen(AgentCli::ClaudeCode, None)?);
+    assert_eq!(FlowAgent::parse(antigravity)?, chosen(AgentCli::Antigravity, None)?);
     assert_eq!(FlowAgent::parse("gpt-5")?, chosen(AgentCli::Codex, Some("gpt-5"))?);
     assert_eq!(
         FlowAgent::parse("claude-opus-4")?,
         chosen(AgentCli::ClaudeCode, Some("claude-opus-4"))?
     );
+    let account = AccountId::try_from("00000000-0000-0000-0000-000000000001".to_owned())
+        .map_err(|reason| Error::AccountRegistry { reason })?;
+    let saved = FlowAgent::account_value(&account);
+    assert_eq!(FlowAgent::parse(&saved)?, FlowAgent::Account(account));
+    assert_flow_rejection(FlowAgent::parse("account:mine"), FlowRejection::UnknownAgent);
     Ok(())
 }
 
 #[test]
 fn a_flow_file_with_an_unknown_agent_is_refused_when_loaded() -> Result<(), Error> {
     let yaml = export_yaml(&built_in_definition())?;
-    let unknown = yaml.replace("provider: auto", "provider: antigravity");
+    let unknown = yaml.replace("provider: auto", "provider: gemini-cli");
     assert_ne!(unknown, yaml);
     assert_flow_rejection(import_yaml(&unknown), FlowRejection::UnknownAgent);
     Ok(())

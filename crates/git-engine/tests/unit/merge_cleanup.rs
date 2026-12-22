@@ -1,18 +1,27 @@
 use crate as git_engine;
-#[cfg(unix)]
-use git_engine::staged_directory_removal::remove_snapshot_directory;
 use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};
 
-#[cfg(not(unix))]
+#[cfg(unix)]
 fn remove_snapshot_directory(
     root: &std::path::Path,
     entries: &[SnapshotEntry],
-    _record_quarantine: impl FnMut(
+    record_quarantine: impl FnMut(
         &std::path::Path,
         git_engine::staged_directory_removal::StagedQuarantineIdentity,
     ) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    git_engine::staged_directory_removal::remove_snapshot_directory(root, entries)
+    use std::os::unix::fs::MetadataExt;
+    let identity = |path: &std::path::Path| {
+        std::fs::symlink_metadata(path).map(|metadata| (metadata.dev(), metadata.ino()))
+    };
+    git_engine::staged_directory_removal::remove_snapshot_directory_bound_all_recorded(
+        root,
+        entries,
+        identity(root.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?,
+        identity(root)?,
+        None,
+        record_quarantine,
+    )
 }
 
 #[cfg(unix)]
@@ -41,14 +50,6 @@ fn record_test_quarantine(
     std::fs::write(directory.join(TEST_QUARANTINE_RECORD), bytes)?;
     std::fs::File::open(directory.join(TEST_QUARANTINE_RECORD))?.sync_all()?;
     std::fs::File::open(directory)?.sync_all()
-}
-
-#[cfg(not(unix))]
-fn record_test_quarantine(
-    _path: &std::path::Path,
-    _identity: git_engine::staged_directory_removal::StagedQuarantineIdentity,
-) -> std::io::Result<()> {
-    Ok(())
 }
 
 fn record_entries(root: &std::path::Path, entries: &mut [SnapshotEntry]) {
@@ -178,6 +179,7 @@ fn merge_cleanup_replay_cleans_partial_backup_copy() {
     assert!(!fixture.pointer.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn snapshot_removal_deletes_recorded_entries_when_checkout_is_unchanged() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -197,6 +199,7 @@ fn snapshot_removal_deletes_recorded_entries_when_checkout_is_unchanged() {
     assert!(!staged.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn snapshot_removal_preserves_file_added_after_validation() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -234,6 +237,7 @@ fn snapshot_removal_refuses_same_size_replacement_after_validation() {
     assert!(staged.is_dir());
 }
 
+#[cfg(unix)]
 #[test]
 fn snapshot_removal_refuses_path_outside_checkout() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -802,8 +806,7 @@ fn linked_replay_fixture_with_quarantine(recorded: bool) -> LinkedReplayFixture 
     let quarantine = if recorded {
         Some(write_recorded_quarantine(&recovery, &fixture.record, &entries))
     } else {
-        git_engine::remove_merge_cleanup_snapshot_with(&recovery, Some(&backup), &entries)
-            .expect("remove snapshot");
+        std::fs::remove_dir_all(&recovery).expect("remove staged checkout");
         None
     };
     assert!(!fixture.checkout.exists());
@@ -1514,26 +1517,4 @@ fn merge_cleanup_replay_refuses_foreign_repository_identity_without_deletion() {
         b"tracked"
     );
     assert!(!fixture.record.exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn merge_cleanup_snapshot_removal_refuses_unrecorded_appledouble_before_deleting_entries() {
-    let fixture = detached_replay_fixture();
-    let recovery = fixture.staging.join("recovery");
-    std::fs::rename(&fixture.staged, &recovery).expect("recovery copy");
-    let metadata = recovery.join(APPLEDOUBLE_METADATA);
-    std::fs::write(&metadata, b"user data").expect("metadata-named file");
-    let mut entries = [
-        SnapshotEntry::new(".git".into(), SnapshotKind::File),
-        SnapshotEntry::new("tracked".into(), SnapshotKind::File),
-    ];
-    record_entries(&recovery, &mut entries);
-    let error = git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries)
-        .expect_err("metadata requires manual disposition");
-    assert!(error.to_string().contains(metadata.to_str().expect("metadata path")), "{error}");
-    assert!(error.to_string().contains("remove it manually"), "{error}");
-    assert!(fixture.record.is_file());
-    assert_eq!(std::fs::read(&metadata).expect("metadata retained"), b"user data");
-    assert_eq!(std::fs::read(recovery.join("tracked")).expect("checkout retained"), b"tracked");
 }

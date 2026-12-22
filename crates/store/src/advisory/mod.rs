@@ -39,6 +39,13 @@ pub struct AdvisoryStore {
     budget_bytes: u64,
 }
 
+pub struct AdvisoryReader {
+    snapshot: Snapshot,
+    path: PathBuf,
+    now_millis: i64,
+    published: bool,
+}
+
 fn open_engine(path: &Path) -> Result<Arc<Engine>> {
     open_shared(path, |path| {
         create_private_file(path)?;
@@ -183,20 +190,13 @@ impl AdvisoryStore {
         })
     }
 
-    pub fn rejected_identifiers(
-        &mut self,
-        ecosystem: Ecosystem,
-        name: &str,
-        now_millis: i64,
-    ) -> Result<Vec<String>> {
-        records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
-        let snapshot = self.engine.snapshot()?;
-        pointer::validate_pointer(&snapshot, &self.path)?;
-        let provenance = read_provenance(&snapshot, ecosystem, now_millis)?;
-        if provenance.freshness != AdvisoryFreshness::Fresh {
-            return Err(invalid(INVALID_STATE));
-        }
-        queries::rejected_identifiers(&snapshot, ecosystem, name)
+    pub fn reader(&self, now_millis: i64) -> Result<AdvisoryReader> {
+        Ok(AdvisoryReader {
+            snapshot: self.engine.snapshot()?,
+            path: self.path.clone(),
+            now_millis,
+            published: false,
+        })
     }
 
     pub fn revalidate_ecosystem(
@@ -222,23 +222,46 @@ impl AdvisoryStore {
     ) -> Result<AdvisoryProvenance> {
         read_provenance(&self.engine.snapshot()?, ecosystem, now_millis)
     }
+}
+
+impl AdvisoryReader {
+    pub fn provenance(&self, ecosystem: Ecosystem) -> Result<AdvisoryProvenance> {
+        read_provenance(&self.snapshot, ecosystem, self.now_millis)
+    }
+
+    fn admitted(&mut self, ecosystem: Ecosystem, name: &str) -> Result<AdvisoryProvenance> {
+        records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
+        if !self.published {
+            pointer::validate_pointer(&self.snapshot, &self.path)?;
+            self.published = true;
+        }
+        self.provenance(ecosystem)
+    }
+
+    pub fn rejected_identifiers(
+        &mut self,
+        ecosystem: Ecosystem,
+        name: &str,
+    ) -> Result<Vec<String>> {
+        if self.admitted(ecosystem, name)?.freshness != AdvisoryFreshness::Fresh {
+            return Err(invalid(INVALID_STATE));
+        }
+        queries::rejected_identifiers(&self.snapshot, ecosystem, name)
+    }
 
     pub fn lookup(
         &mut self,
         ecosystem: Ecosystem,
         name: &str,
-        now_millis: i64,
     ) -> Result<Vec<shared_types::AdvisoryFinding>> {
-        records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
-        let snapshot = self.engine.snapshot()?;
-        pointer::validate_pointer(&snapshot, &self.path)?;
-        let provenance = read_provenance(&snapshot, ecosystem, now_millis)?;
+        let provenance = self.admitted(ecosystem, name)?;
         match provenance.freshness {
-            AdvisoryFreshness::Fresh => queries::lookup(&snapshot, ecosystem, name),
+            AdvisoryFreshness::Fresh => queries::lookup(&self.snapshot, ecosystem, name),
             AdvisoryFreshness::Stale => {
                 let fetched = provenance.fetched_at_millis.ok_or_else(|| invalid(INVALID_STATE))?;
-                let age = now_millis.checked_sub(fetched).ok_or_else(|| invalid(INVALID_STATE))?
-                    / MILLIS_PER_HOUR;
+                let age =
+                    self.now_millis.checked_sub(fetched).ok_or_else(|| invalid(INVALID_STATE))?
+                        / MILLIS_PER_HOUR;
                 Err(Error::DependencyInsights {
                     reason: DependencyInsightsRejection::CorpusStaleBeyondHorizon {
                         age_hours: u64::try_from(age).map_err(database_error)?,

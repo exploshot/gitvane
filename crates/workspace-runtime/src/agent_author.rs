@@ -9,14 +9,16 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{
     AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, LocalReviewRefusal, Result,
 };
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState,
     WorktreeDisposition,
 };
 use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
-use store::{AgentRunRecord, SqlStore};
+use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits};
 
+use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::RunServices;
 use crate::blocking::run_blocking;
 use crate::dashboard_session::DashboardSession;
@@ -185,15 +187,26 @@ fn instructions_or_refuse(instructions: &str) -> Result<&str> {
     Ok(instructions)
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct RunBrief<'a> {
+    pub title: &'a str,
+    pub instructions: &'a str,
+    pub account: Option<&'a AccountId>,
+}
+
 fn run_request(
     services: &RunServices,
     repository: &str,
     kind: RunKind,
     task_ref: String,
     task: String,
-    title: &str,
+    brief: RunBrief<'_>,
 ) -> Result<AgentRunRequest> {
     let input = AgentRunInput::new(BoundedText::new(task)?, Vec::new())?;
+    let input = match brief.account {
+        Some(account) => input.with_account_pin(account.clone()),
+        None => input,
+    };
     let input = services.pin_run_cli(kind, input)?;
     let isolation = services.effective_isolation_for(kind, Some(&input))?;
     AgentRunRequest::new(
@@ -204,21 +217,19 @@ fn run_request(
         isolation,
         input,
     )?
-    .with_origin(Some(title.trim().to_owned()), None, None)
+    .with_origin(Some(brief.title.trim().to_owned()), None, None)
 }
 
 pub fn author_run_request(
     services: &RunServices,
     repository: &str,
     head: &str,
-    title: &str,
-    instructions: &str,
+    brief: RunBrief<'_>,
 ) -> Result<AgentRunRequest> {
-    let title = title.trim();
-    let instructions = instructions_or_refuse(instructions)?;
-    let task_ref = author_task_ref(head, title)?;
+    let instructions = instructions_or_refuse(brief.instructions)?;
+    let task_ref = author_task_ref(head, brief.title.trim())?;
     let task = format!("{instructions}\n\n{AUTHOR_COMMIT_INSTRUCTION}");
-    run_request(services, repository, RunKind::Author, task_ref, task, title)
+    run_request(services, repository, RunKind::Author, task_ref, task, brief)
 }
 
 async fn resolve_review_range(
@@ -302,14 +313,13 @@ pub async fn review_run_request(
     repository: &str,
     current_head: &str,
     target: &ReviewTarget,
-    title: &str,
-    instructions: &str,
+    brief: RunBrief<'_>,
 ) -> Result<AgentRunRequest> {
-    let instructions = instructions_or_refuse(instructions)?;
+    let instructions = instructions_or_refuse(brief.instructions)?;
     let (base, head) = resolve_review_range(session, repository, current_head, target).await?;
     let task_ref = format!("{REVIEW_TARGET_PREFIX}{base}:{head}");
     let task = format!("{instructions}\n\n{REVIEW_TARGET_INSTRUCTION} {base}..{head}");
-    run_request(services, repository, RunKind::Reviewer, task_ref, task, title)
+    run_request(services, repository, RunKind::Reviewer, task_ref, task, brief)
 }
 
 fn parse_new_author(id: Option<LocalPullRequestId>, body: &str) -> Result<AuthorTask> {
@@ -501,7 +511,7 @@ pub async fn runs_behind_pull_request(
     let mut runs = Vec::new();
     let mut unreadable = 0;
     if !stamp.pull_requests.is_empty() {
-        for record in store.agent_run_records(stamp.repository_id.clone()).await? {
+        for record in store.agent_run_records([stamp.repository_id.clone()].into()).await? {
             match record.and_then(|record| Ok((authored_pull_request(&record)?, record.run))) {
                 Ok((Some(id), run)) if stamp.pull_requests.contains(&id) => runs.push(run),
                 Ok(_) => {}
@@ -532,7 +542,39 @@ pub async fn publish_author_run(
     } else {
         author_artifact(repo_path, record)?
     };
-    publish_author_artifact(repo_path, artifact, store, environment).await
+    let delivery = author_delivery(record, &artifact)?;
+    let outcome = publish_author_artifact(repo_path, artifact, store, environment).await?;
+    if let (
+        Some(delivery),
+        AuthorPublishOutcome::Published { .. } | AuthorPublishOutcome::ProjectionPending { .. },
+    ) = (delivery, &outcome)
+    {
+        record_delivery(store, delivery).await;
+    }
+    Ok(outcome)
+}
+
+pub(crate) fn author_delivery(
+    record: &AgentRunRecord,
+    artifact: &AuthorArtifact,
+) -> Result<Option<StoredAgentRunDelivery>> {
+    let (AuthorArtifact::New { id, head_oid, .. } | AuthorArtifact::Revision { id, head_oid, .. }) =
+        artifact
+    else {
+        return Ok(None);
+    };
+    Ok(parse_author_task(&record.task_ref)?.map(|task| {
+        let (AuthorTask::New { base_oid, .. } | AuthorTask::Revision { base_oid, .. }) = task;
+        StoredAgentRunDelivery {
+            run_id: record.run.run_id.to_hex(),
+            repository_id: record.run.repository_id.clone(),
+            local_pull_request_id: id.clone(),
+            delivered_at_ms: record.run.updated_at_ms,
+            commits: Some(StoredDeliveredCommits { base_oid, head_oid: head_oid.clone() }),
+            local_merge: None,
+            pull_request: None,
+        }
+    }))
 }
 
 pub async fn publish_author_artifact(

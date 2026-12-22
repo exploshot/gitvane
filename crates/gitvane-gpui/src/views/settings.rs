@@ -43,7 +43,7 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
     ManagementConfirmation, ModelBusy, RepositoryTarget, SavedSession, SettingsDestination,
@@ -184,6 +184,7 @@ pub struct SettingsView {
     saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
     account_focus: DialogFocus,
+    model_focus: DialogFocus,
     engine: engine::EngineState,
     layers: layers::LayersState,
     models: model_providers::ModelProvidersState,
@@ -235,6 +236,7 @@ impl SettingsView {
             saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             account_focus: DialogFocus::new(cx),
+            model_focus: DialogFocus::new(cx),
             engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
             models: model_providers::ModelProvidersState::default(),
@@ -617,6 +619,10 @@ impl SettingsView {
                 }
                 Err(error) => {
                     view.models.busy.end(&command);
+                    if matches!(error, Error::ModelKeyRemovalFailed) {
+                        view.offer_removal_again(command, &error, cx);
+                        return;
+                    }
                     report_to(
                         &view.messages,
                         copy::MANAGED_MUTATION_GROUP,
@@ -625,11 +631,32 @@ impl SettingsView {
                         command.failure(&error),
                         error.to_string(),
                         cx,
-                    )
+                    );
+                    if matches!(error, Error::ModelKeyRefused { .. }) {
+                        view.reload_models(cx);
+                    }
                 }
             });
         })
         .detach();
+    }
+
+    fn offer_removal_again(
+        &mut self,
+        command: ManagedCommand,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        let summary = command.failure(error);
+        let view = cx.weak_entity();
+        let again = ToastAction::new(copy::MANAGED_RETRY, move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.run_managed(command.clone(), cx));
+            }
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_error_with_action(summary, error, Some(again), cx)
+        });
     }
 
     fn follow_companion_pairing(&mut self, cx: &mut Context<Self>) {
@@ -1793,6 +1820,7 @@ impl Render for SettingsView {
         );
         let page = self.render_page(&page, window, cx);
         let account_modal = self.account_modal(window, cx);
+        let model_modal = self.model_modal(window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
             copy::SETTINGS_CLOSE,
@@ -1822,6 +1850,7 @@ impl Render for SettingsView {
         )
         .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
         .children(account_modal)
+        .children(model_modal)
         .track_focus(&self.focus)
         .when(self.recording.is_some() || self.editing.is_some(), |view| {
             view.key_context(TAB_OWNER_CONTEXT)

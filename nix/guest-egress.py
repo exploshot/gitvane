@@ -128,6 +128,11 @@ STREAM_END = 0
 STREAM_FAILED = 2
 STREAM_UPLOAD_CREDIT = 3
 MAX_PENDING_DUPLEX_UPLOADS = 1
+ANTIGRAVITY_PROGRAM_PATH = "/run/gitvane/antigravity/antigravity"
+ANTIGRAVITY_HOSTS = frozenset((
+    "accounts.google.com", "oauth2.googleapis.com", "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-pa.googleapis.com", "aicode.googleapis.com", "www.googleapis.com",
+))
 DUPLEX_CLOSED_ERRNOS = frozenset((errno.ENOTCONN, errno.EBADF))
 HTTP_PROTOCOL = "HTTP/1.1"
 WEBSOCKET_PROTOCOL = "websocket"
@@ -148,6 +153,7 @@ REFUSAL_ROUTE_INVALID = "invalid"
 REFUSAL_ROUTE_BRIDGE = "bridge"
 REFUSAL_ROUTE_PACKAGE = "package"
 REFUSAL_ROUTE_REGISTRY = "registry"
+REFUSAL_ROUTE_TUNNEL = "tunnel"
 REFUSAL_ROUTE_CHATGPT_ROUTING = "chatgpt-routing"
 REFUSAL_ROUTE_CHATGPT_BUNDLE = "chatgpt-bundle"
 REFUSAL_ROUTE_CHATGPT_MODEL = "chatgpt-model"
@@ -693,9 +699,12 @@ def shutdown_duplex(stream):
 
 
 def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
-    if len(handshake) != STATUS_BYTES + LENGTH_BYTES + WEBSOCKET_ACCEPT_BYTES \
-            or struct.unpack(">H", handshake[:STATUS_BYTES])[0] != HTTP_SWITCHING_PROTOCOLS:
-        raise ValueError("invalid websocket handshake")
+    expected_bytes = {
+        HTTP_SWITCHING_PROTOCOLS: STATUS_BYTES + LENGTH_BYTES + WEBSOCKET_ACCEPT_BYTES,
+        HTTP_OK: STATUS_BYTES + LENGTH_BYTES,
+    }.get(struct.unpack(">H", handshake[:STATUS_BYTES])[0])
+    if len(handshake) != expected_bytes:
+        raise ValueError("invalid duplex handshake")
     write_message(client, handshake)
     bridge.credit(sequence)
     upload_credit = threading.BoundedSemaphore(MAX_PENDING_DUPLEX_UPLOADS)
@@ -783,6 +792,9 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 or REGISTRY_HOST_PATTERN.fullmatch(host) is None:
             self.send_error(HTTP_FORBIDDEN)
             return
+        if host in ANTIGRAVITY_HOSTS and os.path.exists(ANTIGRAVITY_PROGRAM_PATH):
+            self.pass_through(host)
+            return
         try:
             context = REGISTRY_CERTIFICATES.context(host)
         except (OSError, subprocess.SubprocessError) as error:
@@ -798,6 +810,29 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 RegistryHttpHandler(host, tunnel, self.client_address, self.server)
         except OSError as error:
             log_refusal(REFUSAL_ROUTE_REGISTRY, error)
+
+    def pass_through(self, host):
+        self.response_started = False
+        payload = json.dumps({
+            "account_id": "", "url": f"https://{host}/", "method": "CONNECT",
+            "body": [], "headers": [],
+        }, separators=(",", ":")).encode()
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+                channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
+                channel.connect(SOCKET_PATH)
+                write_message(channel, payload)
+                reply = read_message_while_connected(channel, self.connection)
+                if reply != struct.pack(">HI", HTTP_OK, WEBSOCKET_LENGTH):
+                    raise ValueError("tunnel refused")
+                channel.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+                self.send_response_only(HTTP_OK)
+                self.end_headers()
+                self.forward_duplex(channel)
+        except (OSError, ValueError) as error:
+            log_refusal(REFUSAL_ROUTE_TUNNEL, error)
+            if not self.response_started:
+                self.send_error(HTTP_FORBIDDEN)
 
     def handle_model(self, method):
         self.response_started = False
@@ -1011,6 +1046,9 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", accept.decode("ascii"))
         self.end_headers()
+        self.forward_duplex(channel)
+
+    def forward_duplex(self, channel):
         self.wfile.flush()
         self.response_started = True
         self.close_connection = True

@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use super::team_document_peers::fresh_team_document_peer;
 use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
-    TEAM_DOCUMENT_CONTESTS, TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES, WriteSet,
+    TEAM_DOCUMENT_CONTESTS, TEAM_PEER_ADDRESSES, TEAM_REPOSITORY_IDS, TEAM_SPACE_LINKS,
+    TEAM_TRUSTED_DEVICES, WriteSet,
 };
 use crate::error::store_failure;
 use crate::secure_fs::{create_private_directory, create_private_file};
@@ -15,6 +16,7 @@ use crate::sql::worker::SqlStore;
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const TEAM_SNAPSHOT_ID: &str = "snapshot";
 const TEAM_HEAD_ID: &str = "head";
+const RETIRED_REPOSITORY_SEPARATOR: char = '@';
 const DOCUMENT_COPY_DIRECTORY: &str = "team-document-copies";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +89,14 @@ fn trusted_device_of(key: &RecordKey) -> Result<String> {
         .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::Decode })
 }
 
+fn retired_from(key: &RecordKey, repository: &str) -> Result<bool> {
+    Ok(key.texts()?.first().is_some_and(|holder| {
+        holder
+            .strip_prefix(repository)
+            .is_some_and(|rest| rest.starts_with(RETIRED_REPOSITORY_SEPARATOR))
+    }))
+}
+
 pub fn trust_device(store: &SqlStore, repository: &str, device: &str) -> Result<()> {
     identifier(repository)?;
     identifier(device)?;
@@ -99,14 +109,18 @@ pub fn untrust_device(store: &SqlStore, repository: &str, device: &str) -> Resul
     let key = trusted_key(repository, device);
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let record = snapshot.get(&TEAM_TRUSTED_DEVICES, &key)?;
-        let removed = record.is_some();
-        if let Some(record) = record {
-            writes.delete_if(&TEAM_TRUSTED_DEVICES, &key, record.version)?;
-        }
+        let mut removed = false;
         let mut trusted_elsewhere = false;
-        for (other, _) in snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new())? {
-            trusted_elsewhere |= other != key && trusted_device_of(&other)? == device;
+        for (other, record) in snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new())? {
+            if trusted_device_of(&other)? != device {
+                continue;
+            }
+            if other == key || retired_from(&other, repository)? {
+                writes.delete_if(&TEAM_TRUSTED_DEVICES, &other, record.version)?;
+                removed = true;
+            } else {
+                trusted_elsewhere = true;
+            }
         }
         if !trusted_elsewhere {
             writes.delete_prefix(&TEAM_PEER_ADDRESSES, &RecordKey::new().text(device))?;
@@ -260,27 +274,60 @@ pub fn rebind_team_documents(
     identifier(to)?;
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let mut moved = ReboundTeamDocuments::default();
-        for (binding, owner) in snapshot.scan_prefix(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new())? {
-            if owner.value != from {
-                continue;
-            }
-            writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, owner.version, &to.to_owned())?;
-            let contested = snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?.is_some();
-            let list = if contested { &mut moved.contested } else { &mut moved.documents };
-            list.extend(binding.texts()?);
-        }
-        for (trusted, record) in
-            snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new().text(from))?
-        {
-            writes.delete_if(&TEAM_TRUSTED_DEVICES, &trusted, record.version)?;
-            writes.put(
-                &TEAM_TRUSTED_DEVICES,
-                &trusted_key(to, &trusted_device_of(&trusted)?),
-                &(),
-            )?;
-        }
+        let moved = stage_rebind(snapshot, &mut writes, from, to)?;
         Ok((writes, moved))
+    })
+}
+
+fn stage_rebind(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    from: &str,
+    to: &str,
+) -> Result<ReboundTeamDocuments> {
+    let mut moved = ReboundTeamDocuments::default();
+    for (binding, owner) in snapshot.scan_prefix(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new())? {
+        if owner.value != from {
+            continue;
+        }
+        writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, owner.version, &to.to_owned())?;
+        let contested = snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?.is_some();
+        let list = if contested { &mut moved.contested } else { &mut moved.documents };
+        list.extend(binding.texts()?);
+    }
+    for (trusted, record) in
+        snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new().text(from))?
+    {
+        writes.delete_if(&TEAM_TRUSTED_DEVICES, &trusted, record.version)?;
+        writes.put(&TEAM_TRUSTED_DEVICES, &trusted_key(to, &trusted_device_of(&trusted)?), &())?;
+    }
+    Ok(moved)
+}
+
+pub fn recognise_team_repository(store: &SqlStore, repository: &str, id: &str) -> Result<()> {
+    identifier(repository)?;
+    identifier(id)?;
+    let key = RecordKey::new().text(repository);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let known = snapshot.get(&TEAM_REPOSITORY_IDS, &key)?;
+        let version = match known {
+            Some(known) if known.value == id => return Ok((writes, ())),
+            Some(known) => {
+                let retired = format!("{repository}{RETIRED_REPOSITORY_SEPARATOR}{}", known.value);
+                let bindings = snapshot.scan_prefix(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new())?;
+                if bindings.iter().any(|(_, owner)| owner.value == repository) {
+                    stage_rebind(snapshot, &mut writes, repository, &retired)?;
+                } else {
+                    writes.delete_prefix(&TEAM_TRUSTED_DEVICES, &key)?;
+                }
+                writes.delete(&TEAM_SPACE_LINKS, &key)?;
+                known.version
+            }
+            None => RecordVersion::ABSENT,
+        };
+        writes.put_if(&TEAM_REPOSITORY_IDS, &key, version, &id.to_owned())?;
+        Ok((writes, ()))
     })
 }
 

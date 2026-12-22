@@ -1,6 +1,7 @@
 pub mod advisory;
 #[cfg(unix)]
 mod agent_environment_cache;
+pub mod antigravity;
 pub mod guest_layer_cache;
 #[cfg(unix)]
 mod owned_remote_data;
@@ -206,8 +207,9 @@ pub use sql::team_docs::{
     append_team_change_after, claim_team_document, create_team_document, keep_team_document_copy,
     list_all_trusted_devices, list_team_changes, list_team_documents_of, list_trusted_devices,
     merge_team_snapshot, migrate_team_document, read_team_log, rebind_team_documents,
-    remember_team_peer_address, replace_team_changes, team_document_holding,
-    team_document_repository, team_peer_addresses, trust_device, untrust_device,
+    recognise_team_repository, remember_team_peer_address, replace_team_changes,
+    team_document_holding, team_document_repository, team_peer_addresses, trust_device,
+    untrust_device,
 };
 pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,
@@ -231,7 +233,6 @@ pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate_pool_history_retention,
 };
-pub use sql::{GUI_OWNER_LOCK_SUFFIX, REVIEW_SUBMISSION_LOCK_SUFFIX};
 pub use sql::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
 mod view_state;
 
@@ -308,8 +309,13 @@ pub use schema::repository_configuration_identity;
 
 pub use sql::AccountRegistryMutation;
 
+pub use agent_records::{
+    StoredAgentRunDelivery, StoredDeliveredCommits, StoredDeliveredPullRequest, StoredDeliveryMerge,
+};
 pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_QUERY_KEYS};
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
+pub use sql::AgentRunTool;
+pub use sql::agent_run_spending::{RunSpending, SpendingAdmission};
 pub use sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRecordPage};
 pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,

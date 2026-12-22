@@ -285,6 +285,7 @@ ipc_refusal!(IpcAgentToolingRefusal, AgentToolingRejection, codes {
     StreamRejected { .. } => "agent_tooling_stream_rejected",
     ServerActivationRejected => "agent_tooling_server_activation_rejected",
     ServerLaunchRejected => "agent_tooling_server_launch_rejected",
+    CallNotWaiting => "agent_tooling_call_not_waiting",
 });
 
 // see NGG-178: mirrors DependencyInsightsRejection variant-for-variant.

@@ -1569,14 +1569,14 @@ pub const WORKER_PROFILE_SELECTOR: &str = "remote-worker-profile-control";
 pub const WORKER_INPUT_SELECTOR: &str = "remote-worker-input-control";
 pub const MODEL_TILE_CLAUDE_ID: &str = "model-tile-claude-code";
 pub const MODEL_TILE_CODEX_ID: &str = "model-tile-codex";
+pub const MODEL_TILE_ANTIGRAVITY_ID: &str = "model-tile-antigravity";
 pub const MODEL_CAPACITY_ID: &str = "model-capacity";
 pub const MODEL_COOLING_CAPACITY_ID: &str = "model-cooling-capacity";
 pub const MODEL_FORM_ID: &str = "model-provider-form";
 const MODEL_FIELD_PREFIX: &str = "model-field-";
 pub const MODEL_ADD_TOGGLE_ID: &str = "model-add-toggle";
 pub const MODEL_ADD_SUBMIT_ID: &str = "model-add-submit";
-pub const MODEL_RENAME_SAVE_ID: &str = "model-rename-save";
-pub const MODEL_RENAME_CANCEL_ID: &str = "model-rename-cancel";
+pub const MODEL_CANCEL_ID: &str = "model-form-cancel";
 pub const MODEL_REMOVE_CONFIRM_ID: &str = "model-remove-confirm";
 pub const MODEL_REMOVE_CANCEL_ID: &str = "model-remove-cancel";
 pub const MODEL_REMOVE_CONFIRM_SELECTOR: &str = "model-remove-confirmation";
@@ -1586,7 +1586,6 @@ pub const MODEL_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     selector: MODEL_REMOVE_CONFIRM_SELECTOR,
 };
 pub const MODEL_LANE_ID: &str = "model-add-lane";
-pub const MODEL_TOOL_ID: &str = "model-add-tool";
 pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";
 
 prefixed_id!(model_field_id, MODEL_FIELD_PREFIX, &str);
@@ -1636,6 +1635,7 @@ pub const CONTEXT_SLUG_CREATE_ANNOTATED_TAG: &str = "create-annotated-tag";
 pub const CONTEXT_SLUG_EDIT_MESSAGE: &str = "edit-message";
 pub const CONTEXT_SLUG_DROP_COMMIT: &str = "drop-commit";
 pub const CONTEXT_SLUG_MOVE_DOWN: &str = "move-down";
+pub const CONTEXT_SLUG_MOVE_UP: &str = "move-up";
 pub const CONTEXT_SLUG_APPLY_STASH: &str = "apply-stash";
 pub const CONTEXT_SLUG_POP_STASH: &str = "pop-stash";
 pub const CONTEXT_SLUG_DROP_STASH: &str = "drop-stash";
@@ -1654,6 +1654,7 @@ pub const CONTEXT_SLUG_SHOW_REF: &str = "show-ref";
 pub const CONTEXT_SLUG_SOLO_REF: &str = "solo-ref";
 pub const CONTEXT_SLUG_UNSOLO_REF: &str = "unsolo-ref";
 pub const CONTEXT_SLUG_APPLY_PATCH: &str = "apply-patch";
+pub const CONTEXT_SLUG_PASTE_PATCH: &str = "paste-patch";
 pub const CONTEXT_SLUG_START_PULL_REQUEST: &str = "start-pull-request";
 pub const CONTEXT_SLUG_VIEW_PULL_REQUEST: &str = "view-pull-request";
 pub const CONTEXT_SLUG_VIEW_PULL_REQUEST_CHANGES: &str = "view-pull-request-changes";
@@ -2188,6 +2189,7 @@ const THREAD_CONTROL_CANCEL: &str = "cancel";
 const THREAD_CONTROL_REACT: &str = "react-";
 const THREAD_CONTROL_ADD_REACTION: &str = "add-reaction";
 const THREAD_CONTROL_CLASSIFIER: &str = "classifier-";
+const THREAD_CONTROL_SEND_TO_AGENT: &str = "send-to-agent";
 const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
 const DIFF_THREAD_FULL_PREFIX: &str = "diff-thread-full-";
 const REVIEW_PENDING_BODY_PREFIX: &str = "review-pending-body-";
@@ -2223,6 +2225,7 @@ crate::model::enum_metadata! {
         React(slot: usize) => (format!("{THREAD_CONTROL_REACT}{slot}"),),
         AddReaction => (THREAD_CONTROL_ADD_REACTION.to_owned(),),
         Classifier(slot: usize) => (format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),),
+        SendToAgent => (THREAD_CONTROL_SEND_TO_AGENT.to_owned(),),
     }
     suffix: String = 0;
 }
@@ -2395,6 +2398,14 @@ pub const PR_PREVIEW_OPEN_ID: &str = "pr-preview-open";
 pub const PR_PREVIEW_APPROVE_ID: &str = "pr-preview-approve";
 pub const PR_PREVIEW_ALLOW_HOSTS_ID: &str = "pr-preview-allow-hosts";
 pub const PR_PREVIEW_EXPORT_ID: &str = "pr-preview-export";
+pub const PR_PREVIEW_CONFIGURE_ID: &str = "pr-preview-configure";
+pub const PR_PREVIEW_FORM_SELECTOR: &str = "pr-preview-form";
+pub const PR_PREVIEW_FORM_START_ID: &str = "pr-preview-form-start";
+pub const PR_PREVIEW_FORM_INSTALL_ID: &str = "pr-preview-form-install";
+pub const PR_PREVIEW_FORM_PORT_ID: &str = "pr-preview-form-port";
+pub const PR_PREVIEW_FORM_ENVIRONMENT_ID: &str = "pr-preview-form-environment";
+pub const PR_PREVIEW_FORM_CANCEL_ID: &str = "pr-preview-form-cancel";
+pub const PR_PREVIEW_FORM_SAVE_ID: &str = "pr-preview-form-save";
 pub const PR_PREVIEW_START_ID: &str = "pr-preview-start";
 pub const PR_PREVIEW_STOP_ID: &str = "pr-preview-stop";
 pub const PR_PREVIEW_REFRESH_ID: &str = "pr-preview-refresh";
@@ -2771,6 +2782,12 @@ pub const AGENT_RUN_OPEN_WORKTREE_ID: &str = "agent-run-open-worktree";
 const AGENT_RUN_ARTIFACT_PREFIX: &str = "agent-run-artifact-";
 
 prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX, &str);
+
+const AGENT_TOOL_CALL_ALLOW_PREFIX: &str = "agent-tool-call-allow-";
+const AGENT_TOOL_CALL_DENY_PREFIX: &str = "agent-tool-call-deny-";
+
+prefixed_id!(agent_tool_call_allow_id, AGENT_TOOL_CALL_ALLOW_PREFIX, &str);
+prefixed_id!(agent_tool_call_deny_id, AGENT_TOOL_CALL_DENY_PREFIX, &str);
 pub const AGENT_RUN_CONSOLE_ID: &str = "agent-run-console";
 pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
 pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
@@ -2791,6 +2808,7 @@ pub const AGENT_TASK_INSTRUCTIONS_ID: &str = "agent-task-instructions";
 pub const AGENT_TASK_BRANCH_ID: &str = "agent-task-branch";
 pub const AGENT_TASK_BASE_ID: &str = "agent-task-base";
 pub const AGENT_TASK_BASE_BRANCH_ID: &str = "agent-task-base-branch";
+pub const AGENT_TASK_ACCOUNT_ID: &str = "agent-task-account";
 pub const AGENT_TASK_HEAD_ID: &str = "agent-task-head";
 pub const AGENT_TASK_START_ID: &str = "agent-task-start";
 pub const AGENT_TASK_BASE_CLEAR_ID: &str = "agent-task-base-clear";
@@ -2916,6 +2934,7 @@ pub const AGENT_METRICS_SUCCESS_SELECTOR: &str = "agent-metrics-success";
 pub const AGENT_METRICS_TOKENS_SELECTOR: &str = "agent-metrics-tokens";
 pub const AGENT_METRICS_COST_SELECTOR: &str = "agent-metrics-cost";
 pub const AGENT_METRICS_KIND_SELECTOR: &str = "agent-metrics-kinds";
+pub const AGENT_METRICS_AGENT_SELECTOR: &str = "agent-metrics-agents";
 pub const AGENT_METRICS_THROUGHPUT_SELECTOR: &str = "agent-metrics-throughput";
 pub const AGENT_METRICS_ISOLATION_SELECTOR: &str = "agent-metrics-isolation";
 pub const AGENT_METRICS_UNAVAILABLE_SELECTOR: &str = "agent-metrics-unavailable";

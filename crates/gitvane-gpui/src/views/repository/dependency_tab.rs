@@ -47,23 +47,20 @@ impl RepositoryView {
             reading,
             cx,
             move |view, outcome, cx| {
-                let notices = match &outcome {
-                    Ok(MatchedInventory {
-                        outcome: DependencyInventoryOutcome::Ready(read),
-                        ..
-                    }) if view.history_deps().inventory_admits(generation) => {
-                        Some(read_notices(read))
-                    }
-                    _ => None,
-                };
-                let mut rows = None;
+                let mut notices = None;
+                let mut unmatched = None;
                 view.settle_dependency_load(
                     outcome,
                     copy::DEPENDENCY_INVENTORY_FAILED,
-                    |model, outcome| {
-                        let (matched, failures) = model.apply_inventory(generation, outcome);
-                        rows = matched;
-                        failures
+                    |model, (shown, listed)| {
+                        if model.inventory_admits(generation) {
+                            if let DependencyInventoryOutcome::Ready(read) = &shown.outcome {
+                                notices = Some(read_notices(read));
+                            }
+                            model.list_inventory(shown);
+                            unmatched = Some(listed);
+                        }
+                        None
                     },
                     move |model| model.fail_inventory(generation),
                     cx,
@@ -76,14 +73,53 @@ impl RepositoryView {
                         cx,
                     );
                 }
-                view.settle_dependency_selection(cx);
-                if let Some(rows) = rows {
-                    view.load_dependency_releases(generation, rows, cx);
+                if let Some(listed) = unmatched {
+                    view.match_dependency_inventory(generation, listed, cx);
                 }
             },
         );
         self.load_dependency_compare(cx);
         self.load_dependency_policies(cx);
+    }
+
+    fn match_dependency_inventory(
+        &mut self,
+        generation: u64,
+        listed: MatchedInventory,
+        cx: &mut Context<Self>,
+    ) {
+        let matching = self.runtime.dependency_matching(listed);
+        self.spawn_loading(
+            copy::JOB_MATCHING_DEPENDENCY_ADVISORIES,
+            matching,
+            cx,
+            move |view, outcome, cx| {
+                let mut rows = None;
+                let mut unresolved = None;
+                view.settle_dependency_load(
+                    outcome,
+                    copy::DEPENDENCY_MATCHING_FAILED,
+                    |model, matched| {
+                        let (matched, failures) = model.apply_inventory(generation, matched);
+                        rows = matched;
+                        failures
+                    },
+                    |model| {
+                        let admitted = model.inventory_admits(generation);
+                        if admitted {
+                            unresolved = model.fail_matching();
+                        }
+                        admitted
+                    },
+                    cx,
+                );
+                view.report_dependency_failure(unresolved, cx);
+                if let Some(rows) = rows {
+                    view.settle_dependency_selection(cx);
+                    view.load_dependency_releases(generation, rows, cx);
+                }
+            },
+        );
     }
 
     fn load_dependency_policies(&mut self, cx: &mut Context<Self>) {
@@ -828,7 +864,7 @@ impl RepositoryView {
                         .searches
                         .get(DEPENDENCIES_REF_FILTER_ID)
                         .map(|search| search.state().clone()),
-                    config_available: model.config_available(),
+                    config_refusal: model.config_refusal(),
                 },
                 &handler,
             )

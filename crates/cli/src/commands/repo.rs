@@ -600,6 +600,8 @@ settings_keys! {
             app.agents.codex_model, default_model(value)?;
         AgentsClaudeCodeModel => "app.agents.claudeCodeModel",
             app.agents.claude_code_model, default_model(value)?;
+        AgentsAntigravityModel => "app.agents.antigravityModel",
+            app.agents.antigravity_model, default_model(value)?;
         SandboxingIsolationBackend => "app.sandboxing.isolationBackend",
             app.sandboxing.isolation_backend, string_setting(value)?;
         SandboxingNetworkPolicy => "app.sandboxing.networkPolicy",
@@ -623,6 +625,8 @@ settings_keys! {
             app.worktrees.prune_stale_on_open, parse_setting(value)?;
         FeedbackLastEmail => "app.feedback.lastEmail",
             app.feedback.last_email, reporter_email(value)?;
+        ShareWeeklyTotals => "app.presence.shareWeeklyTotals",
+            app.presence.share_weekly_totals, parse_setting(value)?;
         ShowPointer => "app.presence.showPointer",
             app.presence.show_pointer, string_setting(value)?;
         TeamRelay => "app.presence.relay",

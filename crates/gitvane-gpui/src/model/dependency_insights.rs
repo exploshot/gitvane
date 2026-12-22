@@ -1234,6 +1234,7 @@ struct InventoryData {
     facts: Vec<NodeFacts>,
     manifests: Vec<String>,
     online_scan_available: bool,
+    advisories_matched: bool,
     releases_offline: bool,
     advisories_offline: bool,
     releases_checked_millis: Option<i64>,
@@ -1288,7 +1289,7 @@ impl InventoryData {
         view.online = self.online_scan_available;
         view.advisories_status = if state.syncing || state.matching {
             Some(copy::DEPENDENCY_DATA_SYNCING.to_owned())
-        } else if self.advisories_offline {
+        } else if self.advisories_offline || !self.advisories_matched {
             Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
         } else if self.releases_offline {
             Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
@@ -1388,6 +1389,7 @@ struct TabDetail {
 struct InventoryState {
     loads: LoadGate,
     matching: bool,
+    listed: Option<MatchedInventory>,
     policy_loads: LoadGate,
     compares: LoadGate,
     details: LoadGate,
@@ -2082,8 +2084,9 @@ impl DependencyInsightsModel {
         }
         let mut lines = Vec::new();
         for (group, keys) in groups {
-            let collapsed = matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed)
-                != state.group_toggles.contains(&group);
+            let quiet = group == RiskGroup::UpToDate
+                || (group == RiskGroup::Unassessed && data.advisories_matched);
+            let collapsed = quiet != state.group_toggles.contains(&group);
             lines.push(Line::Group { group, count: keys.len(), collapsed });
             if !collapsed {
                 lines.extend(keys.into_iter().map(Line::Row));
@@ -2142,11 +2145,15 @@ impl DependencyInsightsModel {
     }
 
     pub fn advisory_npm_packages(&self) -> Option<BTreeSet<String>> {
-        self.inventory.data().map(|data| data.advisory_npm_packages.clone())
+        self.inventory
+            .data()
+            .filter(|data| data.advisories_matched)
+            .map(|data| data.advisory_npm_packages.clone())
     }
 
-    pub fn config_available(&self) -> bool {
-        self.inventory.data().is_some()
+    pub fn config_refusal(&self) -> Option<&'static str> {
+        let checked = self.inventory.data().is_some_and(|data| data.advisories_matched);
+        (!checked).then_some(copy::DEPENDENCY_CONFIG_UNCHECKED)
     }
 
     pub fn begin_policies(&mut self) -> u64 {
@@ -2178,11 +2185,27 @@ impl DependencyInsightsModel {
         state.menu = None;
         state.loaded_head = head.clone();
         state.matching = true;
+        state.listed = None;
         DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
 
     pub fn inventory_latest(&self) -> Arc<AtomicU64> {
         self.inventory.loads.latest_handle()
+    }
+
+    pub fn list_inventory(&mut self, listed: MatchedInventory) {
+        if matches!(self.inventory.load, InventoryLoad::Ready(_)) {
+            self.inventory.listed = Some(listed);
+        } else {
+            self.show_inventory(listed, false);
+        }
+    }
+
+    pub fn fail_matching(&mut self) -> Option<Vec<String>> {
+        if let Some(listed) = self.inventory.listed.take() {
+            self.show_inventory(listed, false);
+        }
+        self.finish_matching()
     }
 
     pub fn apply_inventory(
@@ -2193,7 +2216,26 @@ impl DependencyInsightsModel {
         if !self.inventory.loads.admits(generation) {
             return (None, None);
         }
-        let MatchedInventory { outcome, transitive, online } = matched;
+        self.inventory.listed = None;
+        let direct = self.show_inventory(matched, true);
+        (direct, self.finish_matching())
+    }
+
+    fn finish_matching(&mut self) -> Option<Vec<String>> {
+        self.inventory.matching = false;
+        self.reorder_compare();
+        self.inventory
+            .explore
+            .take_pending_tree()
+            .and_then(|(generation, data)| self.apply_explore(generation, data))
+    }
+
+    fn show_inventory(
+        &mut self,
+        inventory: MatchedInventory,
+        advisories_matched: bool,
+    ) -> Option<Vec<DependencyInsight>> {
+        let MatchedInventory { outcome, transitive, online } = inventory;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(mut read) => {
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
@@ -2235,6 +2277,7 @@ impl DependencyInsightsModel {
                     facts,
                     manifests,
                     online_scan_available: online,
+                    advisories_matched,
                     releases_offline: false,
                     advisories_offline,
                     releases_checked_millis: None,
@@ -2248,15 +2291,16 @@ impl DependencyInsightsModel {
                 (InventoryLoad::Unavailable(reason), None)
             }
         };
-        self.inventory.matching = false;
         self.inventory.load = load;
-        self.reorder_compare();
-        let failures = self
-            .inventory
-            .explore
-            .take_pending_tree()
-            .and_then(|(generation, data)| self.apply_explore(generation, data));
-        (direct, failures)
+        let moved = self.inventory.selected.as_ref().is_some_and(|selected| {
+            self.selected_node().is_none_or(|(node, _)| node.identity != selected.identity)
+        });
+        if moved {
+            let state = &mut self.inventory;
+            state.reopening = state.selected.take().map(|selected| selected.identity);
+            state.drop_selection();
+        }
+        direct
     }
 
     pub fn inventory_admits(&self, generation: u64) -> bool {
@@ -2347,7 +2391,7 @@ impl DependencyInsightsModel {
         let data = self.inventory.data()?;
         let node = data.nodes.get(key)?;
         let (manifest, identity) = (node.manifest.clone(), node.identity.clone());
-        let loaded = Some(data.loaded.clone());
+        let loaded = data.advisories_matched.then(|| data.loaded.clone());
         let head = data.loaded.revision.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;

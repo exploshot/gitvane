@@ -1143,7 +1143,6 @@ impl RunServices {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
         }
         self.select_runner(record.run.required_isolation)?;
-
         self.admit_record(&record)?;
         if record.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));

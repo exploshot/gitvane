@@ -36,12 +36,10 @@ mod issue_tracker;
 mod issue_tracker_https;
 #[path = "../jira.rs"]
 mod jira;
-#[path = "../model_lanes.rs"]
-mod model_lanes;
+#[path = "../model_keys.rs"]
+mod model_keys;
 #[path = "../model_provider_status.rs"]
 mod model_provider_status;
-#[path = "../model_tooling.rs"]
-mod model_tooling;
 #[path = "../oauth_sessions.rs"]
 mod oauth_sessions;
 #[path = "../oauth_sign_in.rs"]

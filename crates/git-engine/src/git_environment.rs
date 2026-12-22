@@ -120,6 +120,7 @@ pub(crate) fn config_values(config: &git2::Config, key: &str) -> Result<Vec<Stri
     }
     Ok(values)
 }
+
 pub(crate) fn optional_config<T>(
     value: Result<T, git2::Error>,
     operation: &'static str,

@@ -12,7 +12,6 @@ use shared_types::{
     CiInsights, CiInsightsUnavailableReason, MessageAvailability, MessageInsights,
     MessageUnavailableReason, PrInsightsUnavailableReason, RepositoryPrInsightsState,
 };
-use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -41,7 +40,6 @@ const ACTIVITY_ABOUT: &str =
 const SECONDS_PER_DAY: u64 = 86400;
 const DEFAULT_DAYS: i64 = 365;
 const DEFAULT_GROUPING: GroupBy = GroupBy::Week;
-const ACTIVITY_PROGRESS_POLL: Duration = Duration::from_millis(100);
 const UNAVAILABLE: &str = "Repository activity is unavailable.\n";
 
 crate::value_enum! {
@@ -49,20 +47,6 @@ crate::value_enum! {
         Day,
         Week,
         Month,
-    }
-}
-
-pub async fn wait_for_activity<F, FutureRead>(mut read: F) -> Result<RepositoryActivity, Failure>
-where
-    F: FnMut() -> FutureRead,
-    FutureRead: Future<Output = Result<RepositoryActivity, Failure>>,
-{
-    loop {
-        let activity = read().await?;
-        if !matches!(activity, RepositoryActivity::Building) {
-            return Ok(activity);
-        }
-        tokio::time::sleep(ACTIVITY_PROGRESS_POLL).await;
     }
 }
 
@@ -76,45 +60,23 @@ pub async fn activity(
     activity_for_query(query, target).await
 }
 
+async fn read_activity(
+    query: ActivityQuery,
+    target: &Target,
+) -> Result<RepositoryActivity, Failure> {
+    let started = target
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await?;
+    expect_read!(started, CommitIndexStatus(started), ACTIVITY_COMMAND);
+    let snapshot = target.wait_history(&started.snapshot).await?.snapshot;
+    let read =
+        target.indexed_read(ReadOperation::RepositoryActivity { snapshot, query }, None).await?;
+    expect_read!(read, RepositoryActivity(activity), ACTIVITY_COMMAND);
+    Ok(activity)
+}
+
 async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Output, Failure> {
-    let indexed = match target
-        .indexed_read(
-            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
-            None,
-        )
-        .await
-    {
-        Ok(indexed) => indexed,
-        Err(error) => return activity_read_failure(error),
-    };
-    expect_read!(indexed, CommitIndexStatus(mut status), ACTIVITY_COMMAND);
-    while !status.is_complete {
-        let progress = match target
-            .read(ReadOperation::CommitIndexProgress { snapshot: status.snapshot.clone() })
-            .await
-        {
-            Ok(progress) => progress,
-            Err(error) => {
-                return activity_read_failure(error);
-            }
-        };
-        expect_read!(progress, CommitIndexProgress(next), ACTIVITY_COMMAND);
-        status = next;
-        if !status.is_complete {
-            tokio::time::sleep(ACTIVITY_PROGRESS_POLL).await;
-        }
-    }
-    let activity = match wait_for_activity(|| {
-        let snapshot = status.snapshot.clone();
-        let query = query.clone();
-        async move {
-            let read = target.read(ReadOperation::RepositoryActivity { snapshot, query }).await?;
-            expect_read!(read, RepositoryActivity(activity), ACTIVITY_COMMAND);
-            Ok(activity)
-        }
-    })
-    .await
-    {
+    let activity = match read_activity(query, target).await {
         Ok(activity) => activity,
         Err(error) => return activity_read_failure(error),
     };
@@ -436,7 +398,6 @@ const UNSUPPORTED_INSIGHTS_COMMAND: &str = "unsupported insights command";
 
 const COMMAND: &str = "insights.messages";
 const INDEX_WAIT: Duration = Duration::from_secs(3);
-const INDEX_POLL: Duration = Duration::from_millis(50);
 const UNAVAILABLE_TEXT: &str = "Commit-message guidance unavailable.\n";
 const INDEXING_TEXT: &str = "Indexing: commit-message guidance unavailable.\n";
 const NO_HISTORY_TEXT: &str = "No history: commit-message guidance unavailable.\n";
@@ -608,24 +569,30 @@ fn render(report: MessageInsights) -> Result<Output, Failure> {
 }
 
 pub async fn read(target: &Target, message: Option<String>) -> Result<MessageInsights, Failure> {
+    match settled_messages(target, message).await {
+        Err(error) if unavailable_read(&error) => Ok(unavailable_message_insights(&error)),
+        settled => settled,
+    }
+}
+
+async fn settled_messages(
+    target: &Target,
+    message: Option<String>,
+) -> Result<MessageInsights, Failure> {
     let deadline = Instant::now() + INDEX_WAIT;
+    let mut changes = target.index_changes()?;
     loop {
         let result =
-            match target.read(ReadOperation::MessageInsights { message: message.clone() }).await {
-                Ok(result) => result,
-                Err(error) if unavailable_read(&error) => {
-                    return Ok(unavailable_message_insights(&error));
-                }
-                Err(error) => return Err(error),
-            };
+            target.read(ReadOperation::MessageInsights { message: message.clone() }).await?;
         expect_read!(result, MessageInsights(report), COMMAND);
+        let left = deadline.saturating_duration_since(Instant::now());
         if report.history_complete
             || report.sampled_commits >= SAMPLE_LIMIT as usize
-            || Instant::now() >= deadline
+            || left.is_zero()
         {
             return Ok(report);
         }
-        tokio::time::sleep(INDEX_POLL).await;
+        changes.changed_within(left).await?;
     }
 }
 

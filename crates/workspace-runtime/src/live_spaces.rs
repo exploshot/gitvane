@@ -18,6 +18,7 @@ use crate::space_log::SpaceLog;
 use crate::space_programmes::programme_digest;
 use crate::space_replica::SpaceReplica;
 use crate::space_sync::{PublishOutcome, make_room, publish, pull};
+use crate::space_weekly_totals::totals_digest;
 use crate::team_identity::local_device;
 
 pub const SPACE_COLLECT_DELAY: Duration = Duration::from_secs(2);
@@ -344,10 +345,15 @@ impl<'a> SpaceSchedule<'a> {
         let store = Arc::clone(&self.live.store);
         let mut observed = run_blocking(OPERATION, move || observe(&store)).await?;
         for Observed { space, contents, .. } in &mut observed {
-            let programmes =
-                programme_digest(&self.live.store, SpaceId::from_bytes(*space)).await?;
-            *contents =
-                Sha256::new().chain_update(*contents).chain_update(programmes).finalize().into();
+            let space = SpaceId::from_bytes(*space);
+            let programmes = programme_digest(&self.live.store, space).await?;
+            let totals = totals_digest(&self.live.store, space).await?;
+            *contents = Sha256::new()
+                .chain_update(*contents)
+                .chain_update(programmes)
+                .chain_update(totals)
+                .finalize()
+                .into();
         }
         let everything = std::mem::take(&mut self.everything);
         let now = Instant::now();

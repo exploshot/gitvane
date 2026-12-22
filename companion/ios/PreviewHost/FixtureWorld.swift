@@ -1,0 +1,159 @@
+import Foundation
+
+struct FixtureWorld: Sendable {
+    static let usedSecret = String(repeating: "e", count: 64)
+    static let node = String(repeating: "3f9a02bc71d45e68", count: 4)
+    static let link =
+        "gitvane://pair?v=1&node=\(node)&secret=\(String(repeating: "c", count: 64))"
+        + "&name=GitVane+studio&addr=192.168.1.20%3A49152"
+
+    var repositories: [CompanionRepository] = []
+    var runs: [String: [CompanionRun]] = [:]
+    var approvals: [CompanionApproval] = []
+    var toolCalls: [CompanionToolCall] = []
+    var reviews: [String: [CompanionReview]] = [:]
+    var actions: [CompanionActionRecord] = []
+
+    static let quiet = FixtureWorld(repositories: [CompanionRepository(id: "a", name: "gitvane")])
+
+    static let busy = FixtureWorld(
+        repositories: [
+            CompanionRepository(id: "a", name: "gitvane"),
+            CompanionRepository(id: "b", name: "weather-station"),
+            CompanionRepository(id: "c", name: "field-notes"),
+        ],
+        runs: [
+            "a": [
+                run("a1", "Port the commit graph to indexed lanes", .author, .running, minutes: 1),
+                run("a2", "Review the storage engine change", .reviewer, .idle, minutes: 6),
+                run("a3", "Resolve conflicts in crates/store/src/engine/mod.rs", .conflict, .failed, minutes: 48),
+                run("a4", "Update the changelog", .localTask, .completed, minutes: 300),
+            ],
+            "b": [run("b1", nil, .userLayerBuild, .queued, minutes: 2)],
+        ],
+        approvals: [
+            CompanionApproval(
+                execution: "e1", revision: 5, state: .waitingReview, repository: "a",
+                flow: "Implement, review, deliver", title: "Show who reviewed a stack in the graph",
+                targetBranch: "main", updatedAtMs: ago(3)),
+            CompanionApproval(
+                execution: "e2", revision: 2, state: .waitingDelivery, repository: "b",
+                flow: "Nightly dependency update", title: "Bump axum to 0.9",
+                targetBranch: "release/2027.1", updatedAtMs: ago(40)),
+        ],
+        toolCalls: [
+            CompanionToolCall(
+                callId: "t1", repository: "a", runId: "a1", runTitle: "Port the commit graph to indexed lanes",
+                fence: 1, sequence: 12, tool: "commit_proposal", argumentSha256: String(repeating: "5a", count: 32),
+                arguments: #"{"message":"refactor(git-engine): one lane table","files":["#
+                    + #"{"path":"crates/git-engine/src/lanes.rs","content":"pub struct Lanes {\n    rows: Vec<Lane>,\n}"}]}"#,
+                hiddenCharacters: 214, askedAtMs: ago(2), deadlineMs: ago(-8))
+        ],
+        reviews: [
+            "a": [
+                review(412, "Stream commit graph pages without copying", "lukas", .open, .reviewRequired, minutes: 25),
+                review(409, "Keep worktree locks across restarts", "mira", .open, .changesRequested, minutes: 190),
+                review(398, "Remove the last webview", "marc", .merged, .approved, minutes: 2_900),
+            ],
+            "b": [review(57, "Team documents: history of a page", "mira", .open, .approved, minutes: 600)],
+        ],
+        actions: [
+            CompanionActionRecord(
+                sequence: 3, capability: .decideApprovals, approve: true,
+                target: "9f2c71d0", atMs: ago(65), outcome: .done),
+            CompanionActionRecord(
+                sequence: 2, capability: .submitReviews, approve: true,
+                target: "gitvane #398 5be1c09a7f", atMs: ago(2_950),
+                outcome: .failed(code: "companion_capability_missing")),
+        ])
+
+    static func ago(_ minutes: Double) -> Int64 {
+        Int64((Date.now.timeIntervalSince1970 - minutes * 60) * 1_000)
+    }
+
+    private static func run(
+        _ id: String, _ title: String?, _ kind: RunKind, _ state: RunState, minutes: Double
+    ) -> CompanionRun {
+        CompanionRun(
+            id: id, title: title, kind: kind, state: state, revision: 4,
+            createdAtMs: ago(minutes + 20), updatedAtMs: ago(minutes))
+    }
+
+    private static func review(
+        _ number: UInt64, _ title: String, _ author: String, _ state: ReviewState,
+        _ decision: ReviewDecision, minutes: Double
+    ) -> CompanionReview {
+        CompanionReview(
+            number: number, title: title, author: author, state: state, decision: decision,
+            updatedAtSeconds: ago(minutes) / 1_000)
+    }
+
+    func status(_ repository: String) -> CompanionStatus {
+        switch repository {
+        case "a":
+            CompanionStatus(
+                branch: "feat/graph-lanes", head: "21a3fc239b0d4be1", ahead: 3, behind: 1, changed: 4,
+                conflicted: 1, staged: 1, unstaged: 2,
+                files: [
+                    CompanionFile(path: "crates/store/src/engine/mod.rs", conflicted: true, staged: false, unstaged: false),
+                    CompanionFile(path: "crates/git-engine/src/graph_layout.rs", conflicted: false, staged: true, unstaged: true),
+                    CompanionFile(path: "crates/git-engine/tests/lanes.rs", conflicted: false, staged: false, unstaged: true),
+                ])
+        case "b":
+            CompanionStatus(
+                branch: "main", head: "5be1c09a7f00", ahead: 0, behind: 0, changed: 0,
+                conflicted: 0, staged: 0, unstaged: 0, files: [])
+        default:
+            CompanionStatus(
+                branch: nil, head: "77aa01", ahead: nil, behind: nil, changed: 2,
+                conflicted: 0, staged: 0, unstaged: 2, files: [])
+        }
+    }
+
+    func worktrees(_ repository: String) -> [CompanionWorktree] {
+        [
+            CompanionWorktree(name: "gitvane", branch: "feat/graph-lanes", locked: false, current: true),
+            CompanionWorktree(name: "review-412", branch: "review/412", locked: true, current: false),
+        ]
+    }
+
+    func summary(_ review: CompanionReview) -> CompanionReviewSummary {
+        CompanionReviewSummary(
+            review: review, head: "8c41f0be2277", fileCount: 41,
+            files: [
+                CompanionReviewFile(path: "crates/git-engine/src/graph_pages.rs", kind: .modified, additions: 182, deletions: 64),
+                CompanionReviewFile(path: "crates/git-engine/src/commit_graph.rs", kind: .modified, additions: 12, deletions: 90),
+                CompanionReviewFile(path: "crates/git-engine/tests/pages.rs", kind: .added, additions: 77, deletions: 0),
+            ],
+            commentCount: 2,
+            comments: [
+                CompanionReviewComment(
+                    author: "mira", body: "Does this keep the page alive while the reader still scrolls?",
+                    path: "crates/git-engine/src/graph_pages.rs", line: 88, thread: "t1",
+                    resolved: true, createdAt: "2026-12-22T09:12:00Z"),
+                CompanionReviewComment(
+                    author: "lukas", body: "Benchmarks are in the ticket. The first page is 4 ms faster.",
+                    path: nil, line: nil, thread: nil, resolved: nil, createdAt: "2026-12-22T10:02:00Z"),
+            ])
+    }
+
+    func events(_ id: String) -> [RunEvent] {
+        guard let run = runs.values.joined().first(where: { $0.id == id }) else { return [] }
+        let steps: [RunStepKind] = [.admission, .worktreeCreate, .runnerStart, .execution]
+        let output = """
+            I read graph_layout.rs and incremental_graph_layout.rs.
+            Both keep their own lane table. I will move the shared part into lanes.rs.
+
+            Editing <repository>/crates/git-engine/src/lanes.rs
+            Editing <repository>/crates/git-engine/src/graph_layout.rs
+            The lane of a merge parent was looked up twice per row. Now once.
+            Next: the test for octopus merges.
+            """
+        return steps.enumerated().map { index, kind in
+            .step(
+                CompanionRunStep(
+                    sequence: UInt64(index), kind: kind, state: index == steps.count - 1 ? .started : .succeeded,
+                    startedAtMs: run.createdAtMs, finishedAtMs: nil))
+        } + [.run(run), .liveOutput(text: output)]
+    }
+}

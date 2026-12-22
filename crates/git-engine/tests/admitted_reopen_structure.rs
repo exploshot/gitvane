@@ -19,7 +19,7 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 12] = [
     ("local_pull_request_merge.rs", 2),
     ("agent_snapshot.rs", 3),
     ("submodule_removal.rs", 4),
-    ("merge_cleanup.rs", 2),
+    ("merge_cleanup.rs", 1),
 ];
 
 #[derive(Default)]

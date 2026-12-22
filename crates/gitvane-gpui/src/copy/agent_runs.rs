@@ -30,6 +30,22 @@ pub fn agent_runs_cost_usd(micros: u64) -> String {
     format!("${dollars}.{cents:02}")
 }
 
+pub fn agent_tool_call_title(tool: &str) -> String {
+    format!("The agent waits to use {tool}")
+}
+
+pub fn agent_tool_call_notice(run: &str, tool: &str) -> String {
+    format!("{run} waits to use {tool}. Allow or deny the call in the run.")
+}
+
+pub fn agent_tool_call_hidden(characters: usize) -> String {
+    format!("Not everything is shown. Hidden or cut characters: {characters}.")
+}
+
+pub fn agent_tool_call_deadline(left: &str) -> String {
+    format!("Counts for this call only. Denied without an answer in {left}.")
+}
+
 pub fn agent_runs_short_title(kind: &str, short_id: &str) -> String {
     format!("{kind} {short_id}")
 }
@@ -83,6 +99,7 @@ pub const AGENT_RUN_KIND_AUTHOR: &str = "Author";
 pub const AGENT_RUN_KIND_REVIEWER: &str = "Reviewer";
 pub const AGENT_RUN_KIND_CONFLICT: &str = "Conflict";
 pub const AGENT_RUN_KIND_USER_LAYER_BUILD: &str = "Layer build";
+pub const AGENT_RUN_KIND_ACCOUNT_SIGN_IN: &str = "Account sign-in";
 
 pub const AGENT_RUN_STEP_ADMISSION: &str = "Admission";
 pub const AGENT_RUN_STEP_WORKTREE_CREATE: &str = "Create worktree";
@@ -208,6 +225,8 @@ pub const AGENT_RUN_FAILURE_INVALID_REQUEST: &str = "Invalid request";
 pub const AGENT_RUN_FAILURE_VALIDATION: &str = "Validation failed";
 pub const AGENT_RUN_FAILURE_OUTPUT_UNREAD: &str = "Output was never read";
 pub const AGENT_RUN_FAILURE_OUTPUT_INVALID: &str = "Output rejected";
+pub const AGENT_RUN_FAILURE_BUILT_IN_TOOL: &str =
+    "Antigravity used one of its own tools, which GitVane does not allow";
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_CONFIGURATION: &str = "Environment configuration invalid";
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_SETUP: &str = "Environment setup failed";
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_LAYER: &str = "Environment layer unavailable";
@@ -307,3 +326,11 @@ pub const AGENT_RUN_EGRESS_CREDENTIAL_UNAVAILABLE: &str = "Credential unavailabl
 pub const AGENT_RUN_EGRESS_TRANSPORT_FAILED: &str = "Transport failed";
 
 pub const AGENT_RUN_ATTENTION_GROUP: &str = "agent-run-attention";
+pub const AGENT_TOOL_CALLS_GROUP: &str = "agent-tool-calls";
+pub const AGENT_TOOL_CALLS_LOAD_GROUP: &str = "agent-tool-calls-load";
+pub const AGENT_TOOL_CALLS_LOAD_FAILED: &str = "Waiting tool calls could not be loaded";
+pub const AGENT_TOOL_CALL_ANSWER_GROUP: &str = "agent-tool-call-answer";
+pub const AGENT_TOOL_CALL_ANSWER_FAILED: &str = "The tool call was not answered";
+pub const AGENT_TOOL_CALL_ALLOW: &str = "Allow once";
+pub const AGENT_TOOL_CALL_DENY: &str = "Deny";
+pub const JOB_ANSWERING_TOOL_CALL: &str = "Answering tool call";

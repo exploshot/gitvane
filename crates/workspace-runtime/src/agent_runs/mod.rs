@@ -5,7 +5,9 @@ use crate::agent_author::{
 use crate::agent_bus::BusService;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
-use crate::agent_run_accounts::{model_family, tool_for_cli, tool_for_cli_id};
+use crate::agent_run_accounts::{
+    cli_for_tool, model_family, run_paid_by_key, tool_for_cli, tool_for_cli_id,
+};
 use crate::agent_run_credential::InjectedCredentials;
 use crate::agent_run_launch::RunLaunchConfig;
 use crate::dispatch_backoff::DispatchBackoff;
@@ -15,15 +17,15 @@ use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use crate::stack_mutation::execute_guarded_stack_mutation;
+use crate::waiting_tool_calls::WaitingToolCalls;
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::{McpHostChannel, SelectedCliProfile};
 use agents::{
-    ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentEnvironmentCommand,
-    AgentEnvironmentRun, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver,
-    CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage,
-    PublicationPermit, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    RunnerOutputStream, validate_guest_run_input,
+    AccountLeaseGuard, AgentEnvironmentCommand, AgentEnvironmentRun, AgentLaunchRequest,
+    AgentResumeRequest, AgentRunFuture, GuestMcpAdmission, LaneDispatcher, LaneLaunch,
+    PoolAdmission, PoolPackage, PublicationPermit, RunnerControlFrame, RunnerExitEvidence,
+    RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, validate_guest_run_input,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
@@ -40,12 +42,12 @@ use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
-    AgentToolingRejection, ConflictAgentRefusal, Error, InvalidRequestSite, MicroVmRefusal,
-    MicroVmStage, Result,
+    AgentStreamRejection, AgentToolingRejection, ConflictAgentRefusal, Error, InvalidRequestSite,
+    MicroVmRefusal, MicroVmStage, ModelKeyRefusal, Result,
 };
 use shared_types::AgentCli;
 
-use shared_types::account_registry::{AccountId, AccountToolKind};
+use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind};
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
@@ -257,6 +259,7 @@ pub trait RunMcpHost: Send + Sync {
         grant: RunToolGrant,
         effective: EffectiveConfiguration,
         relay_exited: Arc<RelayExitSignal>,
+        waiting: Arc<WaitingToolCalls>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 }
 
@@ -312,6 +315,7 @@ struct OutputSlot {
     transport_cause: Arc<AsyncMutex<Option<Vec<u8>>>>,
     stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
+    account_refusal: AsyncMutex<Option<ModelKeyRefusal>>,
     notify: Notify,
     consumed: AtomicBool,
     finished: AtomicBool,
@@ -451,6 +455,7 @@ pub struct RunServices {
     micro_vm_redetector: Option<Arc<MicroVmRedetector>>,
     redetect_lock: Arc<Mutex<()>>,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
+    waiting_tool_calls: Arc<WaitingToolCalls>,
     injected_credentials: InjectedCredentials,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
@@ -788,6 +793,9 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
             RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
         }
+        Error::ModelKeyRefused { reason } => {
+            RunTransition::Failed(RunFailure::ModelAccountRefused { refusal: *reason })
+        }
         Error::AgentRun { reason: AgentRunError::Persistence } => {
             RunTransition::Failed(RunFailure::Persistence)
         }
@@ -863,9 +871,9 @@ fn is_inbox_recoverable_failure(failure: &RunFailure) -> bool {
 
 fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
     match reason {
-        AgentToolingRejection::Denied | AgentToolingRejection::RetrievalWithDocumentEdge => {
-            RunFailure::ToolDenied
-        }
+        AgentToolingRejection::Denied
+        | AgentToolingRejection::RetrievalWithDocumentEdge
+        | AgentToolingRejection::CallNotWaiting => RunFailure::ToolDenied,
         AgentToolingRejection::StaleGrant => RunFailure::ToolStaleGrant,
         AgentToolingRejection::TimedOut => RunFailure::ToolTimedOut,
         AgentToolingRejection::Cancelled => RunFailure::ToolCancelled,

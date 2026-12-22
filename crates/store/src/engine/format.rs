@@ -8,6 +8,7 @@ use redb::{ConcurrencyMode, Database, DatabaseError, ReadableDatabase};
 use shared_errors::Error;
 
 use super::{
+    agent_records_migration::upgrade_agent_records,
     bus_thread_index_migration::backfill_bus_thread_index,
     committer::begin_immediate,
     dependency_inventory_migration::clear_dependency_inventory,
@@ -32,7 +33,7 @@ use crate::{
     sql::{PullRequestFilterView, StoredPullRequest, network_mount::is_local_filesystem},
 };
 
-pub const ENGINE_FORMAT: u32 = 22;
+pub const ENGINE_FORMAT: u32 = 23;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -68,6 +69,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     clear_retired_issue_caches,
     append_default_jira_progress_window,
     clear_team_trusted_devices,
+    upgrade_agent_records,
     backfill_pull_request_refresh_facts::<StoredPullRequest>,
 ];
 

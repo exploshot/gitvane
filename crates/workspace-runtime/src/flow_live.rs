@@ -28,8 +28,9 @@ use shared_types::{
 use tokio::sync::watch;
 
 use crate::agent_author::{
-    AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason,
+    AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason, author_delivery,
 };
+use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::RunServices;
 use crate::flow_execution::{
     FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED,
@@ -767,10 +768,7 @@ impl LiveFlowRunner {
             return Err(unavailable());
         }
         let input = AgentRunInput::new(BoundedText::new(prompt)?, Vec::new())?;
-        let input = match agent {
-            FlowAgent::Automatic => self.runs.pin_run_cli(kind, input)?,
-            FlowAgent::Chosen { .. } => agent.select(input),
-        };
+        let input = self.runs.input_for_agent(kind, agent, input)?;
         AgentRunRequest::new(
             AgentRunId::generate()?,
             execution.package.repository_path.clone(),
@@ -1082,6 +1080,7 @@ impl LiveFlowRunner {
                 RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
             }
         }
+        let delivery = author_delivery(&self.store.get_agent_run(run_id).await?, &artifact)?;
         let local_pull_request_id = match artifact {
             RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
                 let request = git_engine::CreateLocalPullRequestRequest {
@@ -1127,6 +1126,9 @@ impl LiveFlowRunner {
             }
             RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
         };
+        if let Some(delivery) = delivery {
+            record_delivery(self.store.as_ref(), delivery).await;
+        }
         if settlement == AuthorSettlement::Idle {
             self.cancel_author(run_id).await?;
         }

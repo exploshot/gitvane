@@ -22,7 +22,7 @@ pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView
 pub use app_shell::AppShell;
 pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};
-pub use ci_insights::spawn_ci_insights;
+pub use ci_insights::{load_when_settled, spawn_ci_insights};
 pub use conversation::spawn_conversation;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 pub use external_browser::open_external;

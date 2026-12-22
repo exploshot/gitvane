@@ -45,7 +45,8 @@ impl RunServices {
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();
-        let subscription_cli = matches!(&lane_launch, Some(LaneLaunch::Subscription(_)));
+        let subscription_cli = lane_launch.is_some();
+        let model_host = lane_launch.as_ref().and_then(LaneLaunch::model_host).map(str::to_owned);
 
         let record = self.store.get_agent_run(run_id).await?;
         let account_package = self.account_package(&record)?;
@@ -258,6 +259,7 @@ impl RunServices {
                 };
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
+                    let waiting = Arc::clone(&self.waiting_tool_calls);
                     let mcp_handle = Arc::clone(&handle);
                     let mcp_host_exit = Arc::clone(&mcp_host_exit);
                     tokio::spawn(async move {
@@ -289,6 +291,7 @@ impl RunServices {
                                     mcp_grant,
                                     effective,
                                     Arc::clone(&mcp_host_exit.relay_closed),
+                                    waiting,
                                 )
                                 .await;
                             if let Err(error) = &result {
@@ -368,6 +371,7 @@ impl RunServices {
                     transport_cause,
                     stderr_tail,
                     limit_signals: AsyncMutex::new(None),
+                    account_refusal: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
                     finished: AtomicBool::new(false),
@@ -401,11 +405,15 @@ impl RunServices {
                                 stop: Some((&slot.stop_output, &slot.stop_output_notify)),
                                 await_on_interruption: true,
                                 pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
+                                handle: Some(&output_handle),
                             },
                             OutputCapture {
                                 stderr_tail: Some(slot.stderr_tail.as_ref()),
                                 diagnostic_signal: Some(&diagnostic_signal),
                                 live_log: live_log.as_deref(),
+                                account_refusal: model_host
+                                    .as_deref()
+                                    .map(|host| (host, &slot.account_refusal)),
                             },
                         )
                         .await
@@ -427,6 +435,13 @@ impl RunServices {
                     let terminal_limit = matches!(&result, Ok((_, _, Some(_), _)));
                     let (output, raw_cli_output) = match result {
                         Ok((output, observed, terminal, raw_cli_output)) => {
+                            if model_host.is_some()
+                                && let Some(bytes) = raw_cli_output.as_deref()
+                                && let Some(refusal) =
+                                    agents::account_refusal_from_cli_output(bytes)
+                            {
+                                *slot.account_refusal.lock().await = Some(refusal);
+                            }
                             *slot.limit_signals.lock().await = Some((observed, terminal));
                             if let Ok(output) = &output
                                 && output.terminal() == RunTerminal::Failed
@@ -1175,7 +1190,7 @@ impl RunServices {
             return Ok(None);
         }
         let role = match run_kind {
-            RunKind::LocalTask | RunKind::UserLayerBuild => {
+            RunKind::LocalTask | RunKind::UserLayerBuild | RunKind::AccountSignIn => {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
             }
             RunKind::Author => AgentRole::Author,

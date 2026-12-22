@@ -3,6 +3,8 @@
 use git2::{Repository, Signature};
 
 const RESERVATION_LOCK_FILE: &str = "gitvane-checkout.lock";
+const RESERVATION_OBSERVATION: std::time::Duration = std::time::Duration::from_millis(200);
+const OPERATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn reservation_fixture() -> (tempfile::TempDir, Repository) {
     let directory = tempfile::tempdir().expect("fixture directory");
@@ -48,12 +50,10 @@ fn branch_worktree_add_waits_for_checkout_reservation() {
         .map(|_| ());
         sender.send(result).expect("send add result");
     });
-    assert!(matches!(
-        receiver.recv_timeout(std::time::Duration::from_millis(200)),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-    ));
+    let waited = receiver.recv_timeout(RESERVATION_OBSERVATION);
     drop(lock);
-    receiver.recv().expect("add result").expect("worktree add");
+    assert!(matches!(waited, Err(std::sync::mpsc::RecvTimeoutError::Timeout)), "{waited:?}");
+    receiver.recv_timeout(OPERATION_WAIT).expect("add result").expect("worktree add");
     operation.join().expect("add thread");
     assert_eq!(repository.worktrees().expect("registered worktrees").len(), 1);
 }

@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use tokio::task::JoinHandle;
 
 const BLOCKING_TASK_FAILED: &str = "blocking task did not complete";
 
@@ -7,7 +8,11 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T> + Send + 'static,
 {
-    tokio::task::spawn_blocking(task).await.map_err(|error| Error::Repo {
+    joined(operation, tokio::task::spawn_blocking(task)).await
+}
+
+pub(crate) async fn joined<T>(operation: &'static str, task: JoinHandle<Result<T>>) -> Result<T> {
+    task.await.map_err(|error| Error::Repo {
         operation,
         path: None,
         detail: format!("{BLOCKING_TASK_FAILED}: {error}"),

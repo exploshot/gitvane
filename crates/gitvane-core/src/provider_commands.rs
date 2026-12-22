@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use providers::contract::{capability::CapabilityOutcome, dto as domain, identity};
+use providers::provider_issues::IssueReport;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     origin::InstanceOrigin,
@@ -85,6 +86,14 @@ pub trait ProviderCommandConnection: Send + Sync {
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, ProviderIssue>;
+    fn issue_reporting<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        _report: &'a IssueReport,
+    ) -> ProviderFuture<'a, ProviderIssue> {
+        self.issue(repository, number)
+    }
     fn reference_issue<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -733,10 +742,11 @@ pub async fn get_provider_issue_impl(
     source: &impl ProviderCommandSource,
     repository: ProviderRepository,
     number: u64,
+    report: &IssueReport,
 ) -> Result<ProviderIssue, Error> {
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
-    connection.issue(&identity, number).await
+    connection.issue_reporting(&identity, number, report).await
 }
 
 pub async fn transition_provider_issue_impl(
@@ -998,6 +1008,10 @@ impl ReferenceUrls {
         if self.kind != ProviderKind::GitLab {
             return Err(invalid(MERGE_REQUEST_REFERENCE_UNSUPPORTED));
         }
+        self.change_request(number)
+    }
+
+    pub fn change_request(&self, number: u64) -> Result<String, Error> {
         self.resolve(self.kind.change_request_path(), number)
     }
 

@@ -308,7 +308,7 @@ impl SpaceService {
 
     pub async fn repository_link(&self, path: String) -> Result<RepositoryLink> {
         self.stored(move |store| {
-            let repository = trust_scope_at(&path)?;
+            let repository = trust_scope_at(store, &path)?;
             if let Some(link) = store::get_space_link(store, &repository)? {
                 let shared = store::list_programme_links(store)?;
                 return Ok(RepositoryLink::Linked {
@@ -326,7 +326,7 @@ impl SpaceService {
 
     pub async fn share_programmes(&self, path: String, shared: bool) -> Result<()> {
         self.stored(move |store| {
-            store::share_repository_programmes(store, &trust_scope_at(&path)?, shared)
+            store::share_repository_programmes(store, &trust_scope_at(store, &path)?, shared)
         })
         .await
     }
@@ -337,8 +337,10 @@ impl SpaceService {
     }
 
     pub async fn unlink(&self, path: String) -> Result<bool> {
-        self.stored(move |store| store::unlink_space_repository(store, &trust_scope_at(&path)?))
-            .await
+        self.stored(move |store| {
+            store::unlink_space_repository(store, &trust_scope_at(store, &path)?)
+        })
+        .await
     }
 
     pub async fn allow_git_publishing(&self, path: String) -> Result<()> {

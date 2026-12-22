@@ -537,6 +537,11 @@ impl MicroVmSession {
             .map_err(|_| failed(MicroVmStage::Stream, id))?
     }
 
+    pub async fn launch_guest_task(&self, task: &GuestTask) -> Result<()> {
+        let request = task_protocol::encode_request(task)?;
+        self.launch_guest_request(request, GuestStdinMode::Interactive, None).await
+    }
+
     fn revalidate_guest_traffic(&self) -> Result<()> {
         if self.inner.stopping.load(Ordering::Acquire)
             || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
@@ -983,6 +988,7 @@ impl MicroVmSession {
                             Some(
                                 recorded @ (GuestExit::HostRejected { .. }
                                 | GuestExit::SubscriptionRefreshFailed
+                                | GuestExit::ModelKeyRefused { .. }
                                 | GuestExit::Refused { .. }),
                             ) => recorded.clone(),
                             _ if residue => GuestExit::Failed { stage: MicroVmStage::Stream },

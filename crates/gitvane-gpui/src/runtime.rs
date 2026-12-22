@@ -29,8 +29,8 @@ use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
     LoadedRows, MatchedInventory, ReleaseFetch, ReleaseLookup, compare_inventories,
-    configured_settings, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
-    require_online, working_tree_summary,
+    configured_settings, diff_summary, fetch_release_rows, inventory_detail, listed_inventory,
+    matched_inventory, require_online, working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, PolicyChange, PolicyOutcome, read as read_policies};
 use gitvane_core::flow_start;
@@ -94,10 +94,11 @@ use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
-use shared_errors::{Error, JobCancellationCause, Result};
+use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
 use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
 use shared_types::WorktreeStateRead;
+use shared_types::agent_bus::BusReviewBridge;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
@@ -107,8 +108,8 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{
-    PreviewAdapterSnapshot, PreviewApproval, PreviewExportOutcome, PreviewIdentity,
-    PreviewProposal, PreviewSessionOutcome,
+    PreviewAdapterSnapshot, PreviewApproval, PreviewConfigurationEdit, PreviewExportOutcome,
+    PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
@@ -374,6 +375,10 @@ fn review_analysis_page_absent() -> Error {
         table: REVIEW_ANALYSIS_TABLE,
         detail: REVIEW_ANALYSIS_PAGE_ABSENT.to_owned(),
     }
+}
+
+fn agent_bus_unavailable() -> Error {
+    Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::InitializationFailed }
 }
 
 async fn complete_review_analysis(
@@ -1095,7 +1100,7 @@ pub struct SavedGraphView {
 
 #[derive(Clone)]
 pub struct RepositoryRuntime {
-    handle: Handle,
+    pub(crate) handle: Handle,
     pub(crate) session: Arc<DashboardSession>,
     remote: Option<Arc<RemoteRuntime>>,
     issues: Option<Arc<IssueIntake>>,
@@ -1238,6 +1243,19 @@ impl RepositoryRuntime {
 
     pub fn agent_run_services(&self) -> Result<Arc<RunServices>> {
         resolve_run_services(&self.run_services, &self.session)
+    }
+
+    pub fn bridge_review_comment(
+        &self,
+        review_ref: String,
+        comment_id: String,
+        body: String,
+    ) -> RuntimeFuture<BusReviewBridge> {
+        let bus = self.run_services.bus.clone();
+        run_on(&self.handle, async move {
+            let bus = bus.ok_or_else(agent_bus_unavailable)?;
+            bus.bridge_review_comment(review_ref, comment_id, body).await
+        })
     }
 
     pub fn start_run_host(&self, data_dir: PathBuf) -> RuntimeFuture<Option<HostHandle>> {
@@ -1680,10 +1698,16 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
+        pages: mpsc::UnboundedSender<ProviderIssue>,
     ) -> RuntimeFuture<ProviderIssue> {
         self.on_providers(move |providers| async move {
-            get_provider_issue_impl(providers?.environment.provider().as_ref(), repository, number)
-                .await
+            get_provider_issue_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+                &move |issue| pages.send(issue).map_err(|_| comment_pages_closed()),
+            )
+            .await
         })
     }
 
@@ -2317,7 +2341,7 @@ impl RepositoryRuntime {
         self
     }
 
-    fn preview_host(&self) -> Result<Arc<PreviewHost>> {
+    pub(crate) fn preview_host(&self) -> Result<Arc<PreviewHost>> {
         self.preview
             .clone()
             .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })
@@ -2372,6 +2396,23 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<PreviewReview> {
         self.preview_operation(move |service, dashboard| {
             preview_host::approve(service, dashboard, path, identity, digest, approval)
+        })
+    }
+
+    pub fn preview_configuration_has_comments(&self, path: PathBuf) -> RuntimeFuture<bool> {
+        self.preview_operation(move |service, _| {
+            preview_host::configuration_has_comments(service, path)
+        })
+    }
+
+    pub fn preview_edit(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        edit: PreviewConfigurationEdit,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(move |service, dashboard| {
+            preview_host::edit(service, dashboard, path, identity, edit)
         })
     }
 
@@ -4111,12 +4152,21 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         head: String,
-    ) -> RuntimeFuture<MatchedInventory> {
+    ) -> RuntimeFuture<(MatchedInventory, MatchedInventory)> {
         let source = self.dependency_source();
         self.on_session(move |session| async move {
             let source = source?;
             let read = |operation| session.load(path.clone(), operation);
-            matched_inventory(&read, &source.store, &source.directory, head).await
+            let listed = listed_inventory(&read, &source.store, head).await?;
+            Ok((listed.clone(), listed))
+        })
+    }
+
+    pub fn dependency_matching(&self, listed: MatchedInventory) -> RuntimeFuture<MatchedInventory> {
+        let source = self.dependency_source();
+        run_on(&self.handle, async move {
+            let source = source?;
+            matched_inventory(&source.store, &source.directory, listed).await
         })
     }
 

@@ -11,8 +11,8 @@ use dependency_insights::revision::{
 };
 use dependency_insights::usage::{UsageIndex, UsageMatcher};
 use git_engine::{
-    FirstParentWindow, RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation,
-    TreeScan,
+    FirstParentWindow, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
+    RevisionTreeListingTruncation, TreeScan,
 };
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::MAX_USAGES;
@@ -26,6 +26,7 @@ use shared_types::{
 };
 use store::engine::Engine;
 
+use crate::multiplan_imports::stable_id;
 use crate::reads::{ReadOperation, ReadResult};
 
 type Documents = BTreeMap<String, Vec<u8>>;
@@ -731,15 +732,15 @@ fn inventory_of(
     let ecosystems = &DEPENDENCY_ECOSYSTEMS;
     let source = RevisionBlobSource::open(path)?;
     let reader = source.revision(oid)?;
-    let identity = reader.tree_identity();
+    let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(|name| (*name).to_owned());
+    let listing = reader.list_blob_paths_by_name(&names.collect())?;
+    let identity = documents_identity(&reader, &listing)?;
     if let Some(engine) = cache
         && let Some(cached) =
             store::get_dependency_inventory(engine, repository_id, &identity, oid, ecosystems)?
     {
         return Ok(cached);
     }
-    let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(|name| (*name).to_owned());
-    let listing = reader.list_blob_paths_by_name(&names.collect())?;
     let (documents, read_truncated) = read_documents(&reader, listing.paths)?;
     let incomplete = if listing.truncation != RevisionTreeListingTruncation::Complete {
         Some(DependencyReadLimit::TreeListing)
@@ -756,6 +757,18 @@ fn inventory_of(
         store::put_dependency_inventory(engine, repository_id, &identity, ecosystems, &read)?;
     }
     Ok(read)
+}
+
+fn documents_identity(
+    reader: &RevisionBlobReader<'_>,
+    listing: &RevisionTreeListing,
+) -> Result<String> {
+    let mut parts = vec![format!("{:?}", listing.truncation)];
+    for path in &listing.paths {
+        parts.push(path.clone());
+        parts.extend(reader.blob_oid(path)?);
+    }
+    Ok(stable_id(&parts.iter().map(String::as_str).collect::<Vec<_>>()))
 }
 
 fn read_documents(

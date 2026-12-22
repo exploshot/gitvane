@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use clap::{Subcommand, ValueEnum};
 use gitvane_core::companion::{
-    CompanionHost, PairingStage, PhoneRegistration, allow_companion, pairing_code, revoke_companion,
+    CompanionHost, DeviceRoutesSource, PairingStage, PhoneRegistration, allow_companion,
+    pairing_code, revoke_companion,
 };
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -44,7 +45,7 @@ const SERVING: &str = "serving paired phones as ";
 const PAIR_NEEDS_TERMINAL: &str = "pairing asks for a confirmation and needs a terminal";
 const PAIR_PROMPT: &str = "Pair this phone? Confirm only if it shows the same fingerprint [y/N] ";
 const GIVEN_NAME: &str = "name given by the phone: ";
-const PAIR_CONFIRM: &str = "y";
+pub(crate) const PAIR_CONFIRM: &str = "y";
 const PAIR_CONFIRMED: &str = "phone paired";
 const PAIR_DECLINED: &str = "phone rejected";
 const PAIR_ENDED: &str = "the pairing code expired or the phone left";
@@ -61,6 +62,7 @@ pub enum Capability {
     SteerRuns,
     Reviews,
     ToolOutput,
+    ToolCalls,
 }
 
 impl From<Capability> for CompanionCapability {
@@ -71,6 +73,7 @@ impl From<Capability> for CompanionCapability {
             Capability::SteerRuns => Self::SteerRuns,
             Capability::Reviews => Self::SubmitReviews,
             Capability::ToolOutput => Self::ReadToolOutput,
+            Capability::ToolCalls => Self::DecideToolCalls,
         }
     }
 }
@@ -171,6 +174,7 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::SteerRuns => "steer-runs",
         CompanionCapability::SubmitReviews => "reviews",
         CompanionCapability::ReadToolOutput => "tool-output",
+        CompanionCapability::DecideToolCalls => "tool-calls",
     }
 }
 
@@ -223,7 +227,7 @@ fn endpoint_lines(endpoint: &EndpointStatus) -> String {
         .collect()
 }
 
-async fn read_answer() -> Result<String, Error> {
+pub(crate) async fn read_answer() -> Result<String, Error> {
     let (answered, answer) = oneshot::channel();
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -284,12 +288,22 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
     let session =
         DashboardSession::open_admitted(Arc::clone(&store), local.scope(), local.mutation_gate())?;
     let runs = Arc::new(move || services.clone());
-    let host = Arc::new(CompanionHost::new(Arc::new(session), runs, providers));
-    let account = Arc::new(GitVaneAccountRelay::from_environment(crate::BUILD_ACCOUNT_RELAY_URL)?);
     let key = local_device(&local_key_vault())?;
     let (endpoint, _) =
         bind_team_endpoint(&key, || Ok(Vec::new()), None, store, crate::BUILD_ACCOUNT_RELAY_URL)
             .await?;
+    let endpoint = Arc::new(endpoint);
+    let own = key.device_id();
+    let routes_endpoint = Arc::clone(&endpoint);
+    let routes: DeviceRoutesSource = Arc::new(move || {
+        let endpoint = Arc::clone(&routes_endpoint);
+        Box::pin(async move {
+            let (relay, addresses) = endpoint.companion_routes().await;
+            Ok((own, relay, addresses))
+        })
+    });
+    let host = Arc::new(CompanionHost::new(Arc::new(session), runs, providers, routes));
+    let account = Arc::new(GitVaneAccountRelay::from_environment(crate::BUILD_ACCOUNT_RELAY_URL)?);
     let served = async {
         if pair {
             let (relay, addresses) = endpoint.companion_routes().await;

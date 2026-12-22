@@ -34,6 +34,7 @@ use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{
     OAuthMetadataSink, OAuthRefreshLock, OAuthSession, OAuthSessionParts,
 };
+use providers::provider_issues::IssueReport;
 use providers::review_capture::ReviewCaptureOutcome;
 use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
 use providers::token_scope::TokenWriteAccess;
@@ -60,6 +61,7 @@ use shared_types::provider::{
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::{DiffSide, ViewerTeamsOutcome};
+use workspace_runtime::agent_deliveries::{UNSETTLED_DELIVERIES, settle_linked_deliveries};
 
 use crate::provider_commands::{
     CommentPageReport, mapped_repository, profile_scope, repository_identity,
@@ -210,11 +212,12 @@ impl Adapter {
         &self,
         repository: &identity::RepositoryIdentity,
         number: u64,
+        report: &IssueReport,
     ) -> Result<ProviderIssue, Error> {
         match self {
-            Self::GitHub(adapter) => adapter.issue(repository, number).await,
-            Self::GitLab(adapter) => adapter.issue(repository, number).await,
-            Self::Forgejo(adapter) => adapter.rest().issue(repository, number).await,
+            Self::GitHub(adapter) => adapter.issue(repository, number, report).await,
+            Self::GitLab(adapter) => adapter.issue(repository, number, report).await,
+            Self::Forgejo(adapter) => adapter.rest().issue(repository, number, report).await,
         }
     }
 
@@ -2781,8 +2784,20 @@ pub async fn sync_pull_requests_for_adapter_with_progress(
         refresh_facts,
     );
     let source = &source;
-    sync_pull_requests_with_progress(store, &scope, source, source, clock, progress, refresh_facts)
-        .await
+    let summary = sync_pull_requests_with_progress(
+        store,
+        &scope,
+        source,
+        source,
+        clock,
+        progress,
+        refresh_facts,
+    )
+    .await?;
+    if let Err(error) = settle_linked_deliveries(store, scope.provider_repository_id).await {
+        tracing::warn!(%error, "{UNSETTLED_DELIVERIES}");
+    }
+    Ok(summary)
 }
 
 fn require_single_page(cursor: &PageCursor) -> Result<(), Error> {

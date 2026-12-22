@@ -41,6 +41,7 @@ const EXCLUDE_FILE: &str = "info/exclude";
 const IGNORED_PATTERN: &[u8] = b"*.secret\n";
 const IGNORED_FILE: &str = "token.secret";
 const IGNORED_BYTES: &[u8] = b"ignored";
+const VANISHED_QUARANTINE: &str = "gitvane-staged-prune-0123456789abcdef0123456789abcdef";
 const SNAPSHOT_DIRECTORY: &str = "gitvane-merge-cleanup-Ab12Cd";
 const ADMIN_COPY: &str = "admin";
 const ADMIN_DIRECTORY: &str = "worktrees";
@@ -239,6 +240,73 @@ fn branch_hygiene_cleanup_protects_corrupt_pointer_checkout_and_removes_unrelate
     hygiene_cleanup_skips_affected_first_candidate(true, false);
 }
 
+struct VanishedQuarantine {
+    staging: PathBuf,
+    recovery: PathBuf,
+    journal: PathBuf,
+}
+
+fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
+    use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};
+    use std::os::unix::fs::MetadataExt;
+
+    let checkout = fixture.temp.path().join(VANISHED_CHECKOUT);
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::write(checkout.join(common::TRACKED), b"tracked").unwrap();
+    std::fs::write(checkout.join(FINDER_METADATA), RECORDED_FINDER_BYTES).unwrap();
+    let staged = git_engine::stage_merge_cleanup_worktree_with(
+        &fixture.repo,
+        checkout.to_str().unwrap(),
+        VANISHED_BRANCH,
+        &format!("refs/heads/{VANISHED_BRANCH}"),
+    )
+    .unwrap();
+    let staging = staged.parent().unwrap().to_path_buf();
+    let recovery = staging.join(RECOVERY_DIRECTORY);
+    std::fs::rename(&staged, &recovery).unwrap();
+    let mut entries = vec![
+        SnapshotEntry::new(common::TRACKED.into(), SnapshotKind::File),
+        SnapshotEntry::new(FINDER_METADATA.into(), SnapshotKind::File),
+    ];
+    for entry in &mut entries {
+        entry.record(&recovery).unwrap();
+    }
+    let journal = git_engine::merge_cleanup_journal_path(&staging).unwrap();
+    let staged = std::fs::metadata(&recovery).unwrap();
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
+    record["snapshot"] = serde_json::to_value(&entries).unwrap();
+    record["quarantine"] = serde_json::json!({
+        "path": staging.join(VANISHED_QUARANTINE),
+        "staged": (staged.dev(), staged.ino()),
+        "quarantine": (staged.dev(), u64::MAX),
+    });
+    std::fs::write(&journal, serde_json::to_vec(&record).unwrap()).unwrap();
+    std::fs::write(recovery.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
+    std::fs::write(staging.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
+    assert!(journal.is_file());
+    VanishedQuarantine { staging, recovery, journal }
+}
+
+#[test]
+fn worktree_prune_completes_recovery_of_an_already_removed_quarantine() {
+    let fixture = common::repository();
+    let stale = vanished_quarantine(&fixture);
+    let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(COMPLETED_LABEL), "{text}");
+    assert!(!text.contains(RECOVERY_COMMAND_LABEL), "{text}");
+    assert!(!text.contains(ATTENTION_LABEL), "{text}");
+    assert!(!stale.journal.exists());
+    assert!(!stale.recovery.exists());
+    assert!(!stale.staging.exists());
+    let second = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(second.status.success(), "{second:?}");
+    let second_text = String::from_utf8(second.stdout).unwrap();
+    assert!(!second_text.contains(COMPLETED_LABEL), "{second_text}");
+    assert!(!second_text.contains(ATTENTION_LABEL), "{second_text}");
+}
+
 fn git_in(directory: &Path, arguments: &[&str]) {
     let output = Command::new("git")
         .args(ALLOW_FILE_PROTOCOL)
@@ -321,6 +389,14 @@ fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_worktree_holds_a_deta
         let nested = submodule.ancestors().nth(2).unwrap().join(NESTED_WORKTREE);
         git_in(submodule, &["worktree", "add", "--detach", nested.to_str().unwrap()]);
         git_in(&nested, &["commit", "--allow-empty", "-m", "unpushed"]);
+    });
+}
+
+#[test]
+fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_origin_no_longer_exists() {
+    assert_cleanup_keeps_submodule_work(|submodule| {
+        let missing = submodule.join(NESTED_WORKTREE);
+        git_in(submodule, &["remote", "set-url", "origin", missing.to_str().unwrap()]);
     });
 }
 
@@ -414,70 +490,6 @@ fn worktree_prune_keeps_and_reports_a_leftover_snapshot_without_a_matching_admin
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains(ATTENTION_LABEL), "{text}");
     assert!(snapshot.join(ADMIN_COPY).join(DIVERGED_FILE).is_file());
-}
-
-struct VanishedQuarantine {
-    staging: PathBuf,
-    recovery: PathBuf,
-    journal: PathBuf,
-}
-
-fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
-    use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};
-    use std::os::unix::fs::MetadataExt;
-
-    let checkout = fixture.temp.path().join(VANISHED_CHECKOUT);
-    std::fs::create_dir(&checkout).unwrap();
-    std::fs::write(checkout.join(common::TRACKED), b"tracked").unwrap();
-    std::fs::write(checkout.join(FINDER_METADATA), RECORDED_FINDER_BYTES).unwrap();
-    let staged = git_engine::stage_merge_cleanup_worktree_with(
-        &fixture.repo,
-        checkout.to_str().unwrap(),
-        VANISHED_BRANCH,
-        &format!("refs/heads/{VANISHED_BRANCH}"),
-    )
-    .unwrap();
-    let staging = staged.parent().unwrap().to_path_buf();
-    let recovery = staging.join(RECOVERY_DIRECTORY);
-    std::fs::rename(&staged, &recovery).unwrap();
-    let mut entries = vec![
-        SnapshotEntry::new(common::TRACKED.into(), SnapshotKind::File),
-        SnapshotEntry::new(FINDER_METADATA.into(), SnapshotKind::File),
-    ];
-    for entry in &mut entries {
-        entry.record(&recovery).unwrap();
-    }
-    let journal = git_engine::merge_cleanup_journal_path(&staging).unwrap();
-    let quarantine = staging.join("gitvane-staged-prune-0123456789abcdef0123456789abcdef");
-    std::fs::create_dir(&quarantine).unwrap();
-    let staged_identity = std::fs::symlink_metadata(&recovery).unwrap();
-    let quarantine_identity = std::fs::symlink_metadata(&quarantine).unwrap();
-    let mut record: Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
-    record["snapshot"] = serde_json::to_value(&entries).unwrap();
-    record["quarantine"] = serde_json::json!({
-        "path": quarantine,
-        "staged": [staged_identity.dev(), staged_identity.ino()],
-        "quarantine": [quarantine_identity.dev(), quarantine_identity.ino()],
-    });
-    std::fs::write(&journal, serde_json::to_vec(&record).unwrap()).unwrap();
-    std::fs::remove_dir(&quarantine).unwrap();
-    std::fs::write(recovery.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
-    std::fs::write(staging.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
-    assert!(journal.is_file());
-    VanishedQuarantine { staging, recovery, journal }
-}
-
-#[test]
-fn worktree_prune_completes_recovery_of_an_already_removed_quarantine() {
-    let fixture = common::repository();
-    let stale = vanished_quarantine(&fixture);
-    let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
-    assert!(output.status.success(), "{output:?}");
-    assert!(!stale.journal.exists());
-    assert!(!stale.recovery.exists());
-    assert!(!stale.staging.exists());
-    let second = run(&fixture, &fixture.path, &["worktree", "prune"]);
-    assert!(second.status.success(), "{second:?}");
 }
 
 #[test]

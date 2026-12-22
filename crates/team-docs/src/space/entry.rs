@@ -48,6 +48,7 @@ fn kind_tag(kind: TeamDocumentKind) -> Result<u8> {
         TeamDocumentKind::ReviewState => Ok(2),
         TeamDocumentKind::Multiplan => Ok(3),
         TeamDocumentKind::PullRequestThreads => Ok(4),
+        TeamDocumentKind::WeeklyTotals => Ok(5),
         TeamDocumentKind::ReadMarks => Err(refuse(RelaySpaceError::PersonalDocument)),
     }
 }
@@ -85,6 +86,10 @@ impl DocumentIdentity {
         Self::new(root, TeamDocumentKind::Multiplan, &scope)
     }
 
+    pub fn weekly_totals(space: SpaceId, root: &str) -> Result<Self> {
+        Self::new(root, TeamDocumentKind::WeeklyTotals, &space.to_hex())
+    }
+
     pub fn next_generation(&self, space: SpaceId) -> Option<Self> {
         let (id, generation) = self.programme_in(space)?;
         let next = generation.checked_add(1)?;
@@ -107,7 +112,11 @@ impl DocumentIdentity {
     }
 
     pub fn belongs_to(&self, space: SpaceId) -> bool {
-        self.kind != TeamDocumentKind::Multiplan || self.programme_in(space).is_some()
+        match self.kind {
+            TeamDocumentKind::Multiplan => self.programme_in(space).is_some(),
+            TeamDocumentKind::WeeklyTotals => self.scope == space.to_hex(),
+            _ => true,
+        }
     }
 
     pub fn root(&self) -> &str {

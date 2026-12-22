@@ -8,10 +8,10 @@ use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
     GuestLiveness, MAX_PREVIEW_ADAPTER_INSTANCES, MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
     PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewAdapterStatus, PreviewApproval,
-    PreviewCapabilities, PreviewCommand, PreviewConfigurationOutcome, PreviewIdentity,
-    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession,
-    PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest,
+    PreviewCapabilities, PreviewCommand, PreviewConfigurationEdit, PreviewConfigurationOutcome,
+    PreviewIdentity, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
+    PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use std::path::{Path, PathBuf};
@@ -1207,6 +1207,83 @@ async fn explicit_preview_stop_stops_guest_before_snapshot_removal() {
     assert_eq!(stopped.snapshot_residue, Some(false));
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
     assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn stopping_every_preview_ends_the_running_guest_once() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, _) = running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    fixture.service.stop_all().await.expect("stop all");
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.session(fixture.identity.clone()).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    fixture.service.stop_all().await.expect("nothing left to stop");
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+}
+
+#[tokio::test]
+async fn an_edit_changes_only_its_layer_of_the_checked_out_file_and_needs_approval() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let path = fixture.request.repository_path.as_str();
+    let file = Path::new(path).join(".gitvane/preview.yaml");
+    let layer = |scope: &str| {
+        format!(
+            "  - scope:\n{scope}    proposal:\n      schema_version: 1\n      project_root: .\n      image: {}\n      toolchain: node\n      install:\n        executable: npm\n        args: [ci]\n      start:\n        executable: npm\n        args: [start]\n      readiness:\n        port: 5173\n        route: /health\n      capabilities:\n        browser: true\n        screenshots: true\n        interaction: true\n      requirements:\n        - name: SEED\n          seed_data: true\n",
+            proposal().image
+        )
+    };
+    std::fs::create_dir_all(file.parent().expect("directory")).expect("directory");
+    let branch = "      kind: branch_pattern\n      pattern: release/*\n";
+    let text = format!(
+        "# our ports\nschema_version: 1\nlayers:\n{}{}",
+        layer("      kind: repository\n"),
+        layer(branch)
+    );
+    std::fs::write(&file, &text).expect("configuration");
+    assert_eq!(fixture.service.configuration_has_comments(path).await.expect("read"), Ok(true));
+    let edit = PreviewConfigurationEdit {
+        start: Some(PreviewCommand::parse_line(r#"npm run "dev server" -- --host"#).expect("line")),
+        port: Some(4000),
+        environment: Some(vec!["SEED".to_owned(), "API_URL".to_owned()]),
+        ..PreviewConfigurationEdit::default()
+    };
+    let refused = PreviewConfigurationEdit {
+        environment: Some(vec!["not a name".to_owned()]),
+        ..edit.clone()
+    };
+    let identity = fixture.identity.clone();
+    let outcome = fixture.service.edit_configuration(path, identity.clone(), refused).await;
+    assert_eq!(
+        outcome.expect("refused edit"),
+        PreviewConfigurationOutcome::Rejected(PreviewRejection::InvalidRequirement)
+    );
+    assert_eq!(std::fs::read_to_string(&file).expect("unchanged file"), text);
+
+    let outcome = fixture.service.edit_configuration(path, identity.clone(), edit).await;
+    let PreviewConfigurationOutcome::Draft(draft) = outcome.expect("edit") else {
+        panic!("the edit was refused");
+    };
+    assert_eq!(draft.layers.len(), 2);
+    assert_eq!(draft.layers[1].proposal.readiness.port, 5173);
+    let settings = fixture.service.settings(identity).expect("settings").expect("proposal");
+    assert_eq!(settings.proposal, draft.proposal);
+    assert_eq!(settings.pending_approval(), Some(PreviewApproval::Configuration));
+    assert_eq!(settings.proposal.start.args, ["run", "dev server", "--", "--host"]);
+    assert_eq!(settings.proposal.start.line(), r#"npm run "dev server" -- --host"#);
+    assert_eq!(settings.proposal.install.line(), "npm ci");
+    assert_eq!(settings.proposal.readiness.port, 4000);
+    let names: Vec<_> = settings
+        .proposal
+        .requirements
+        .iter()
+        .map(|requirement| (requirement.name.as_str(), requirement.seed_data))
+        .collect();
+    assert_eq!(names, [("SEED", true), ("API_URL", false)]);
+    assert!(std::fs::read_to_string(&file).expect("saved file").contains("release/*"));
+    assert_eq!(fixture.service.configuration_has_comments(path).await.expect("read"), Ok(false));
 }
 
 #[tokio::test]

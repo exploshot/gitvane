@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -19,6 +19,7 @@ use crate::engine::{
     AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, Record,
     RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::sql::agent_run_spending::stage_restart;
 use crate::sql::bus::{pending_run_inbox_wake, record_run_inbox_wake, stage_run, sync_agent_run};
 use crate::sql::worker::{PayloadBytes, SqlStore, payload_bytes_of};
 
@@ -784,6 +785,7 @@ pub(crate) fn stage_transition(
             Some(_) => return Err(output_unread(&hex)),
             None => {}
         }
+        stage_restart(snapshot, writes, &hex)?;
     }
     let sequence = last_step_sequence(snapshot, &hex)?.checked_add(1).ok_or_else(persistence)?;
     if step.sequence != sequence {
@@ -931,7 +933,10 @@ fn list_queued_in_admission_order(snapshot: &Snapshot) -> Result<Vec<AgentRunRec
     let mut queued = Vec::new();
     for run in all_runs(snapshot)? {
         if run_state_of(&run)? != RunState::Queued
-            || decode::<RunKind>(run.kind.clone())? == RunKind::UserLayerBuild
+            || matches!(
+                decode::<RunKind>(run.kind.clone())?,
+                RunKind::UserLayerBuild | RunKind::AccountSignIn
+            )
         {
             continue;
         }
@@ -1259,13 +1264,13 @@ impl SqlStore {
 
     pub async fn agent_run_records(
         &self,
-        repository_id: String,
+        repository_ids: BTreeSet<String>,
     ) -> Result<Vec<Result<AgentRunRecord>>> {
         self.read_runs(move |snapshot| {
-            validate_repository_id(&repository_id)?;
+            repository_ids.iter().try_for_each(|id| validate_repository_id(id))?;
             Ok(all_runs(snapshot)?
                 .into_iter()
-                .filter(|run| run.repository_id == repository_id)
+                .filter(|run| repository_ids.contains(&run.repository_id))
                 .map(run_record)
                 .collect())
         })

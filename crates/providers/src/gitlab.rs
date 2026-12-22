@@ -27,6 +27,9 @@ use crate::github::{
 };
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 
+use crate::provider_issues::{
+    IssueReport, RowsReport, comments_of, gitlab_comment, report_comments,
+};
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
     ApiClient,
@@ -662,9 +665,10 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         number: u64,
+        report: &IssueReport,
     ) -> Result<ProviderIssue> {
         let issue = self.reference_issue(repository, number).await?;
-        self.issue_with_details(repository, issue).await
+        self.issue_with_details(repository, issue, report).await
     }
 
     pub async fn reference_issue(
@@ -729,18 +733,18 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         mut issue: ProviderIssue,
+        report: &IssueReport,
     ) -> Result<ProviderIssue> {
         let mut path = self.repository_path(repository)?;
         path.extend(["issues".into(), positive_number(issue.number)?]);
-        let notes = self.issue_detail_rows(&path, "notes").await?;
-        let links = self.issue_detail_rows(&path, "links").await?;
-        let pulls = self.issue_detail_rows(&path, "related_merge_requests").await?;
+        let arrived = |rows: &[Value]| report_comments(&issue, rows, gitlab_comment, report);
+        let (notes, links, pulls) = tokio::try_join!(
+            self.issue_detail_rows(&path, "notes", &arrived),
+            self.issue_detail_rows(&path, "links", &|_| Ok(())),
+            self.issue_detail_rows(&path, "related_merge_requests", &|_| Ok(())),
+        )?;
         let complete = notes.complete && links.complete && pulls.complete;
-        let comments = notes
-            .items
-            .iter()
-            .filter_map(|note| crate::provider_issues::gitlab_comment(note).transpose())
-            .collect::<Result<Vec<_>>>()?;
+        let comments = comments_of(&notes.items, gitlab_comment)?;
         let relations = |rows: &[Value], is_pull| {
             rows.iter()
                 .map(|row| {
@@ -764,10 +768,11 @@ impl GitlabAdapter {
         &self,
         issue_path: &[String],
         segment: &str,
+        report: &RowsReport<'_>,
     ) -> Result<crate::provider_issues::IssueRows> {
         let mut path = borrow_path(issue_path);
         path.push(segment);
-        crate::provider_issues::issue_rows(&self.client, &path).await
+        crate::provider_issues::issue_rows_reporting(&self.client, &path, report).await
     }
 
     pub async fn change_request(

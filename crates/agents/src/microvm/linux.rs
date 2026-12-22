@@ -506,9 +506,9 @@ impl LinuxBackend {
             .as_str()
             .get(..SESSION_DIRECTORY_ID_BYTES)
             .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidSessionId))?;
-        let snapshot = if plan.restored_setup() {
+        let snapshot = if let Some(reason) = plan.snapshot_bar() {
             restore_scratch_source(plan)?;
-            SnapshotDecision::Fallback(SnapshotFallbackReason::RestoredSetup)
+            SnapshotDecision::Fallback(reason)
         } else if cfg!(target_arch = "aarch64") {
             SnapshotDecision::Fallback(SnapshotFallbackReason::Unsupported)
         } else {
@@ -1381,6 +1381,7 @@ impl LinuxDriver {
         vm.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut inherited = vec![&vm_executable, kernel, base, scratch];
         inherited.extend(plan.layer_files().iter());
+        inherited.extend(plan.account_file());
         inherited.extend(super::inherited_lock::runtime_child_lock());
         prepare_child(&mut vm, &inherited, false, None, Some(APPARMOR_CLOUD));
         let child = vm
@@ -1835,6 +1836,14 @@ fn build_vm_args(
                 vm.arg("--disk").arg(format!(
                     "path={PROC_FD_PATH_PREFIX}{},{RAW_DISK_OPTIONS},readonly=on",
                     file.as_raw_fd()
+                ));
+            }
+            Device::AccountDisk { .. } => {
+                let file =
+                    plan.account_file().ok_or_else(|| failed(MicroVmStage::Preflight, session))?;
+                vm.arg("--disk").arg(format!(
+                    "path={PROC_FD_PATH_PREFIX}{},{RAW_DISK_OPTIONS},{SCRATCH_DISK_IO_OPTIONS}",
+                    file.as_raw_fd(),
                 ));
             }
             Device::Share { guest_tag, .. } => {

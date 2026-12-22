@@ -56,17 +56,15 @@ impl IsolationBackend {
     }
 
     pub(crate) fn runner_for(&self, isolation: IsolationClass) -> Option<Arc<dyn AgentRunner>> {
-        if self.runner_configured && self.runner.supports_isolation(isolation) {
-            return Some(Arc::clone(&self.runner));
-        }
-        None
+        self.supports(isolation).then(|| Arc::clone(&self.runner))
     }
 
     pub(crate) fn lifecycle_for(&self, isolation: IsolationClass) -> Option<Arc<RunLifecycle>> {
-        if self.runner_configured && self.runner.supports_isolation(isolation) {
-            return Some(Arc::clone(&self.lifecycle));
-        }
-        None
+        self.supports(isolation).then(|| Arc::clone(&self.lifecycle))
+    }
+
+    fn supports(&self, isolation: IsolationClass) -> bool {
+        self.runner_configured && self.runner.supports_isolation(isolation)
     }
 }
 

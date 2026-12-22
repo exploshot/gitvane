@@ -7,7 +7,7 @@ from tools.ci.guest_image_registry import dev_registry
 
 
 ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
-ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain', 'nix-builder')
+ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain', 'nix-builder', 'antigravity')
 OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
 MAX_MANIFEST_BYTES = 1024 * 1024

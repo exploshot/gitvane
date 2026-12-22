@@ -2,9 +2,11 @@ use gitvane_gpui::model::{CardView, IssuePill, PillCardBody, ProviderReference};
 use shared_types::provider::{
     ProviderIssue, ProviderKind, ProviderReferenceOutcome, ProviderRequestState,
 };
+
 const UNSAFE_URL: &str = "javascript:alert(1)";
 const SAFE_URL: &str = "https://example.test/acme/widgets/issues/7";
 const KEY: &str = "#7";
+
 fn issue(url: &str) -> ProviderReferenceOutcome {
     ProviderReferenceOutcome::Issue {
         issue: ProviderIssue {

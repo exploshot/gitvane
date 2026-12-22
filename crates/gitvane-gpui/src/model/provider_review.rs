@@ -159,6 +159,10 @@ impl ReviewThreadComment {
             && self.permitted(|permissions| permissions.minimize)
     }
 
+    pub fn can_bridge(&self) -> bool {
+        self.node_id.is_some() && self.minimized.is_none()
+    }
+
     pub fn is_minimized(&self) -> bool {
         self.minimized.is_some()
     }
@@ -172,6 +176,7 @@ impl ReviewThreadComment {
             || self.can_delete()
             || self.can_dismiss()
             || self.can_minimize()
+            || self.can_bridge()
             || self.is_minimized()
     }
 
@@ -701,6 +706,24 @@ impl ProviderReviewModel {
             expected_lines: range.original.to_vec(),
             replacement: range.suggested.to_vec(),
         })
+    }
+
+    pub fn agent_bridge_fields(&self, at: CommentRef) -> Result<(String, String, String)> {
+        let comment = self
+            .thread_at(at.thread)?
+            .comments
+            .get(at.comment)
+            .ok_or_else(thread_write_unavailable)?;
+        let comment_id = comment.node_id.clone().ok_or_else(thread_write_unavailable)?;
+        let review_ref = self
+            .target
+            .reference_urls
+            .as_ref()
+            .ok_or_else(|| Error::Validation {
+                reason: copy::REVIEW_REPOSITORY_UNRESOLVED.to_owned(),
+            })?
+            .change_request(self.target.number)?;
+        Ok((review_ref, comment_id, comment.body.to_string()))
     }
 
     pub fn reply_target(&self, thread: usize) -> Result<ThreadComposeKind> {

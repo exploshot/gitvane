@@ -204,12 +204,17 @@ pub async fn selected_cli_profile_for_account(
                 && matches!(&profile.credential, AccountCredentialReference::SubscriptionProfile)
         })
         .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
+    let profile_root = model_provider_profile_root(app_data_dir);
+    let directory = profile_root.join(profile.directory_name());
     let cli = match profile.tool {
         AccountToolKind::Codex => CODEX_CLI,
         AccountToolKind::ClaudeCode => CLAUDE_CLI,
+        AccountToolKind::Antigravity => {
+            return crate::antigravity::run_disks(app_data_dir, &directory)
+                .await
+                .map(SelectedCliProfile::with_account_disk);
+        }
     };
-    let profile_root = model_provider_profile_root(app_data_dir);
-    let directory = profile_root.join(profile.directory_name());
     let bytes = providers::subscription_auth::prepare_guest_subscription_credential(
         profile.tool,
         &profile_root,
@@ -501,37 +506,22 @@ pub fn initialize_run_services(
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let RunServiceIntegrations { mcp_host, bus } = integrations;
     let profile_root = model_provider_profile_root(app_data_dir);
-    let (registry, pool, dispatcher) = initialize_model_pool(&store, &profile_root)?;
+    initialize_model_pool(&store)?;
     let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
-    let mut services = if registry.accounts().is_empty() {
-        RunServices::new_isolated_no_accounts(
-            scope,
-            Arc::clone(&store),
-            scheduler.clone(),
-            leases,
-            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
-            launch,
-        )?
-    } else {
-        RunServices::new_isolated(
-            scope,
-            Arc::clone(&store),
-            scheduler.clone(),
-            leases,
-            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
-            launch,
-        )?
-    }
+    let mut services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler.clone(),
+        leases,
+        shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
+        launch,
+    )?
+    .with_durable_account_lanes(profile_root.clone())
     .with_mcp_host(mcp_host)
     .with_history_root(app_data_dir.to_path_buf())
     .with_live_launch_config();
     if let Some(bus) = bus {
         services = services.with_bus(bus);
-    }
-    if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
-        services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
-    } else {
-        services = services.with_durable_account_lanes(profile_root.clone());
     }
 
     let injected_credentials = services.injected_credentials();

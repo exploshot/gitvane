@@ -16,20 +16,21 @@ use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 #[cfg(unix)]
 use crate::repository::open_repository_path;
 use crate::repository::{git_err, open_repository};
-use crate::reset::REMOTE_REFS_GLOB;
-use crate::staged_directory_removal::{FINDER_FILE, SnapshotEntry, SnapshotKind};
+use crate::staged_directory_removal::{FINDER_FILE, SnapshotEntry, SnapshotKind, VerifiedCheckout};
 #[cfg(unix)]
 use crate::staged_directory_removal::{
     MAX_STAGED_TREE_DEPTH, QuarantineReconciliation, SNAPSHOT_ROOT_QUARANTINE_NAME,
-    SnapshotRemovalPhase, StagedQuarantineIdentity, reconcile_recorded_snapshot_quarantine,
+    StagedQuarantineIdentity, reconcile_recorded_snapshot_quarantine,
     record_staged_checkout_snapshot, remove_recorded_snapshot_directory,
-    remove_snapshot_directory_recorded_with, remove_staged_directory_until_done,
-    remove_staged_directory_without_checkout,
+    remove_staged_directory_until_done, remove_staged_directory_without_checkout,
 };
-#[cfg(not(unix))]
-use crate::staged_directory_removal::{record_snapshot_directory, remove_snapshot_directory};
 use crate::status::worktree_ignored_path_count;
-use crate::worktrees::{get_worktree_state, list_worktrees};
+use crate::submodule_removal::submodule_history_block;
+#[cfg(unix)]
+use crate::worktrees::{RemovalIdentity, move_to_removal_staging, removal_identity};
+use crate::worktrees::{
+    StagedWorktreeRemoval, finish_staged_worktree_removal, get_worktree_state, list_worktrees,
+};
 
 const OPERATION: &str = "merge_cleanup";
 const RECORD: &str = "gitvane-merge-cleanup.json";
@@ -995,46 +996,6 @@ fn submodule_output(
     Ok(output.stdout)
 }
 
-struct SubmoduleHistory {
-    head: Option<Oid>,
-    unpushed: bool,
-}
-
-fn submodule_history(git_dir: &Path) -> Result<SubmoduleHistory, Error> {
-    let history_error = |error| git_err(OPERATION, error);
-    let target = |repository: &Repository, name: &str| match repository.refname_to_id(name) {
-        Ok(oid) => Ok(Some(oid)),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(history_error(error)),
-    };
-    let repository = Repository::open_bare(git_dir).map_err(history_error)?;
-    let head = target(&repository, HEAD_REFERENCE)?;
-    let mut walk = repository.revwalk().map_err(history_error)?;
-    if let Some(head) = head {
-        walk.push(head).map_err(history_error)?;
-    }
-    for reference in repository.references().map_err(history_error)? {
-        let reference = reference.map_err(history_error)?;
-        if reference.is_tag() || reference.is_remote() {
-            continue;
-        }
-        if let Some(tip) = target(&repository, reference.name().map_err(history_error)?)? {
-            walk.push(tip).map_err(history_error)?;
-        }
-    }
-    for name in repository.worktrees().map_err(history_error)?.iter() {
-        let name = name.map_err(history_error)?;
-        let admin = repository.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
-        let linked = Repository::open_bare(admin).map_err(history_error)?;
-        if let Some(tip) = target(&linked, HEAD_REFERENCE)? {
-            walk.push(tip).map_err(history_error)?;
-        }
-    }
-    walk.hide_glob(REMOTE_REFS_GLOB).map_err(history_error)?;
-    let unpushed = walk.next().transpose().map_err(history_error)?.is_some();
-    Ok(SubmoduleHistory { head, unpushed })
-}
-
 fn check_submodule_work(
     linked: &Repository,
     original_path: &str,
@@ -1044,6 +1005,11 @@ fn check_submodule_work(
     let checkout = linked
         .workdir()
         .ok_or_else(|| Error::Validation { reason: CHECKOUT_REQUIRED.to_owned() })?;
+    let open =
+        |git_dir: &Path| Repository::open_bare(git_dir).map_err(|error| git_err(OPERATION, error));
+    let unsaved = |module: &Repository| {
+        submodule_history_block(module, linked.path(), checkout).map(|block| block.is_some())
+    };
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
     for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE) {
         let relative = std::str::from_utf8(&entry.path).map_err(cleanup_git_error)?;
@@ -1052,14 +1018,19 @@ fn check_submodule_work(
         let Some(git_dir) = submodule_git_dir(&work_tree, &original)? else {
             let admin = linked.path().join(MODULES_DIRECTORY).join(relative);
             let present = std::fs::exists(&admin).map_err(cleanup_git_error)?;
-            if present && submodule_history(&admin)?.unpushed {
+            if present && unsaved(&open(&admin)?)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
             }
             continue;
         };
         let status = submodule_output(&git_dir, &work_tree, environment, status_arguments)?;
-        let history = submodule_history(&git_dir)?;
-        if !status.is_empty() || history.head != Some(entry.id) || history.unpushed {
+        let module = open(&git_dir)?;
+        let head = match module.refname_to_id(HEAD_REFERENCE) {
+            Ok(head) => Some(head),
+            Err(error) if error.code() == ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        if !status.is_empty() || head != Some(entry.id) || unsaved(&module)? {
             return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
         }
     }
@@ -1260,7 +1231,7 @@ fn verify_snapshot_checkout(
     entries: &[SnapshotEntry],
     branch_name: &str,
     allow_ignored: bool,
-) -> Result<(), Error> {
+) -> Result<VerifiedCheckout, Error> {
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
     let tracked_directories =
         if allow_ignored { tracked_directory_paths(&index)? } else { Default::default() };
@@ -1356,7 +1327,10 @@ fn verify_snapshot_checkout(
     if actual.len() != expected.len() {
         return Err(refused(branch_name, SNAPSHOT_CHANGED));
     }
-    Ok(())
+    let verified = expected.into_values().cloned().collect();
+    let discardable =
+        cache.take().into_iter().filter_map(|(path, ignored)| ignored.then_some(path)).collect();
+    Ok(VerifiedCheckout::new(verified, discardable))
 }
 
 #[cfg(unix)]
@@ -1528,75 +1502,6 @@ pub fn move_merge_cleanup_recovery_with(staged: &Path, backup: &Path) -> io::Res
     let recovery = staging.join(RECOVERY_CHECKOUT);
     rename_cleanup_checkout(staged, &recovery)?;
     Ok(recovery)
-}
-
-#[cfg(unix)]
-pub fn remove_merge_cleanup_snapshot_with(
-    recovery: &Path,
-    backup: Option<&Path>,
-    entries: &[SnapshotEntry],
-) -> io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-
-    let directory = recovery.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let backup = backup
-        .map(|path| -> io::Result<MergeCleanupBackupRecord> {
-            let staging = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-            let metadata = std::fs::symlink_metadata(path)
-                .map_err(|error| cleanup_step(path, CleanupCheck::Metadata, error))?;
-            let staging_metadata = std::fs::symlink_metadata(staging)
-                .map_err(|error| cleanup_step(staging, CleanupCheck::Metadata, error))?;
-            validate_cleanup(metadata.is_dir(), path, CleanupCheck::Directory)?;
-            validate_cleanup(staging_metadata.is_dir(), staging, CleanupCheck::Directory)?;
-            Ok(MergeCleanupBackupRecord {
-                path: path.to_path_buf(),
-                identity: Some((metadata.dev(), metadata.ino())),
-                directory_identity: Some((staging_metadata.dev(), staging_metadata.ino())),
-                snapshot: None,
-            })
-        })
-        .transpose()?;
-    let journal_path = merge_cleanup_journal_path(directory)?;
-    let mut record = read_merge_cleanup_journal(&journal_path)?;
-    validate_cleanup(record.staging == directory, &journal_path, CleanupCheck::Staging)?;
-    validate_cleanup(
-        record.backup.as_ref().map(|value| &value.path) == backup.as_ref().map(|value| &value.path),
-        &journal_path,
-        CleanupCheck::BackupPath,
-    )?;
-    validate_cleanup(record.quarantine.is_none(), &journal_path, CleanupCheck::QuarantineAbsent)?;
-    record.snapshot = Some(entries.to_vec());
-    write_merge_cleanup_journal(directory, &record, true)?;
-    remove_snapshot_directory_recorded_with(
-        recovery,
-        entries,
-        |path, identity: StagedQuarantineIdentity| {
-            let mut record = read_merge_cleanup_journal(&merge_cleanup_journal_path(directory)?)?;
-            validate_cleanup(record.staging == directory, &journal_path, CleanupCheck::Staging)?;
-            validate_cleanup(
-                record.backup.as_ref().map(|value| &value.path)
-                    == backup.as_ref().map(|value| &value.path),
-                &journal_path,
-                CleanupCheck::BackupPath,
-            )?;
-            record.quarantine = Some(MergeCleanupQuarantine {
-                path: path.to_path_buf(),
-                staged: identity.staged,
-                quarantine: identity.quarantine,
-            });
-            write_merge_cleanup_journal(directory, &record, true)
-        },
-        |phase, _| {
-            if matches!(phase, SnapshotRemovalPhase::Recorded) {
-                validate_cleanup_metadata(&ForeignEntrySearch {
-                    roots: &[recovery],
-                    snapshot: entries,
-                    quarantine: None,
-                })?;
-            }
-            Ok(())
-        },
-    )
 }
 
 #[cfg(unix)]
@@ -2275,6 +2180,13 @@ impl PendingMergeCleanupScope {
     fn names_only(&self) -> bool {
         !self.validated && !self.named
     }
+
+    fn is_leftover_snapshot(&self) -> bool {
+        self.named
+            && self.checkout.is_none()
+            && self.branch_ref.is_none()
+            && self.claimed_branch_ref.is_none()
+    }
 }
 
 #[cfg(unix)]
@@ -2303,7 +2215,9 @@ impl MergeCleanupRecovery {
     ) -> Result<bool, Error> {
         let mut matched = false;
         for (scope, _) in &self.pending {
-            if scope.checkout.as_deref().is_some_and(|path| path != checkout) {
+            if scope.checkout.as_deref().is_some_and(|path| path != checkout)
+                || scope.is_leftover_snapshot()
+            {
                 continue;
             }
             if !scope.validated || scope.checkout.is_none() {
@@ -3223,6 +3137,8 @@ fn restore_recovery_checkout(
 struct PruneRecovery {
     registration: git2::Worktree,
     admin: PathBuf,
+    #[cfg(unix)]
+    admin_identity: RemovalIdentity,
     snapshot: tempfile::TempDir,
 }
 
@@ -3325,7 +3241,13 @@ fn prepare_prune_recovery(
         .tempdir_in(repo.commondir())
         .map_err(cleanup_git_error)?;
     link_checkout(&admin, &snapshot.path().join(ADMIN_SNAPSHOT))?;
-    Ok(PruneRecovery { registration, admin, snapshot })
+    Ok(PruneRecovery {
+        registration,
+        #[cfg(unix)]
+        admin_identity: removal_identity(&admin, OPERATION)?,
+        admin,
+        snapshot,
+    })
 }
 
 fn restore_pruned_admin(recovery: &PruneRecovery) -> Result<(), Error> {
@@ -3466,19 +3388,143 @@ pub fn clear_merge_cleanup_record(repo_path: &str) -> Result<(), Error> {
     }
 }
 
-pub fn cleanup_merged_branch(
-    repo_path: &str,
-    candidate: &MergeCleanupCandidate,
-    environment: GitEnvironmentPolicy,
-) -> Result<MergeCleanup, Error> {
-    cleanup_branch(repo_path, candidate, &BranchCleanupCondition::Head, environment)
-}
-
 pub fn cleanup_branch(
     repo_path: &str,
     candidate: &MergeCleanupCandidate,
     condition: &BranchCleanupCondition,
     environment: GitEnvironmentPolicy,
+) -> Result<MergeCleanup, Error> {
+    let mut staged = None;
+    let cleaned = cleanup_branch_inner(repo_path, candidate, condition, environment, &mut staged);
+    finish_staged_worktree_removal(cleaned, staged)
+}
+
+pub fn stage_branch_cleanup(
+    repo_path: &str,
+    candidate: &MergeCleanupCandidate,
+    condition: &BranchCleanupCondition,
+    environment: GitEnvironmentPolicy,
+    staged: &mut Option<StagedWorktreeRemoval>,
+) -> Result<MergeCleanup, Error> {
+    cleanup_branch_inner(repo_path, candidate, condition, environment, staged)
+}
+
+pub struct BranchCleanupPreflight {
+    #[cfg(unix)]
+    repo: Repository,
+    worktrees: Vec<shared_types::Worktree>,
+    recovery: MergeCleanupRecovery,
+}
+
+impl BranchCleanupPreflight {
+    pub fn prepare(repo_path: &str) -> Result<Self, Error> {
+        #[cfg(unix)]
+        let repo = open_repository(repo_path)?;
+        let worktrees = list_worktrees(repo_path)?;
+        #[cfg(unix)]
+        let mut recovery = collect_merge_cleanup_recovery(&repo, false)?;
+        #[cfg(unix)]
+        recovery.pending.retain(|(scope, _)| !scope.validated);
+        #[cfg(not(unix))]
+        let recovery = MergeCleanupRecovery::default();
+        Ok(Self {
+            #[cfg(unix)]
+            repo,
+            worktrees,
+            recovery,
+        })
+    }
+
+    pub fn into_cleanup_recovery(self) -> Vec<shared_types::MergeCleanupRecoveryOutcome> {
+        self.recovery.outcomes
+    }
+
+    pub fn check(&self, branch_name: &str, include_ignored: bool) -> Result<Option<String>, Error> {
+        let bound = self
+            .worktrees
+            .iter()
+            .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
+        #[cfg(unix)]
+        self.recovery.check_target(
+            &self.repo,
+            bound.map(|worktree| Path::new(&worktree.path)),
+            Some(branch_name),
+        )?;
+        let Some(worktree) = bound else {
+            return Ok(None);
+        };
+        if worktree.prunable || worktree.unavailable_reason.is_some() {
+            return Ok(Some(worktree.path.clone()));
+        }
+        let linked = open_repository(&worktree.path)?;
+        for submodules in [SubmoduleStatus::Include, SubmoduleStatus::Ignore] {
+            check_cleanup_worktree(
+                &linked,
+                &worktree.path,
+                GitEnvironmentPolicy::HonourCaller,
+                include_ignored,
+                submodules,
+            )?;
+        }
+        Ok(Some(worktree.path.clone()))
+    }
+}
+
+struct DetachedCheckout {
+    linked: Repository,
+    recovery: PathBuf,
+    backup: PathBuf,
+    stage_dir: PathBuf,
+}
+
+impl DetachedCheckout {
+    fn restore(&self, _repo: &Repository, path: &str, branch_ref: &str) -> Result<(), Error> {
+        restore_recovery_checkout(&self.linked, path, &self.recovery, branch_ref)?;
+        remove_backup_checkout(&self.backup, &self.stage_dir)?;
+        #[cfg(unix)]
+        finish_merge_cleanup_stage(_repo, &self.stage_dir).map_err(cleanup_git_error)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn hand_over(
+        &self,
+        repo: &Repository,
+        path: &str,
+        pruned: &PruneRecovery,
+        mut verified: VerifiedCheckout,
+    ) -> Result<StagedWorktreeRemoval, Error> {
+        let holder =
+            self.backup.parent().and_then(Path::file_name).ok_or_else(cleanup_operation_active)?;
+        verified.discard(holder);
+        let removal = move_to_removal_staging(
+            repo,
+            Path::new(path),
+            &self.recovery,
+            &pruned.admin,
+            pruned.admin_identity.clone(),
+            Some(&verified),
+        )?;
+        std::fs::rename(&self.backup, removal.checkout().join(holder))
+            .map_err(cleanup_git_error)?;
+        remove_backup_checkout(&self.backup, &self.stage_dir)?;
+        finish_merge_cleanup_stage(repo, &self.stage_dir).map_err(cleanup_git_error)?;
+        Ok(removal)
+    }
+
+    #[cfg(not(unix))]
+    fn discard_stage(&self) -> Result<(), Error> {
+        std::fs::remove_dir_all(&self.stage_dir).map_err(cleanup_git_error)?;
+        remove_backup_checkout(&self.backup, &self.stage_dir)
+    }
+}
+
+fn cleanup_branch_inner(
+    repo_path: &str,
+    candidate: &MergeCleanupCandidate,
+    condition: &BranchCleanupCondition,
+    environment: GitEnvironmentPolicy,
+    removal: &mut Option<StagedWorktreeRemoval>,
 ) -> Result<MergeCleanup, Error> {
     let mut repo = crate::caller_config::open(repo_path, environment)?;
     let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
@@ -3742,7 +3788,7 @@ pub fn cleanup_branch(
             }
             return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
         }
-        let removal = (|| -> Result<(), Error> {
+        let verified = (|| -> Result<VerifiedCheckout, Error> {
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
             if worktree_status_has_changes(
                 &linked,
@@ -3768,137 +3814,27 @@ pub fn cleanup_branch(
                 &entries,
                 &candidate.branch_name,
                 allow_ignored,
-            )?;
-            Ok(())
+            )
         })();
-        if let Err(error) = removal {
-            restore_recovery_checkout(&linked, path, &recovery, &branch_ref).map_err(
-                |restore_error| {
+        let stage_dir = recovery
+            .parent()
+            .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?
+            .to_path_buf();
+        let detached = DetachedCheckout { linked, recovery, backup, stage_dir };
+        let verified = match verified {
+            Ok(verified) => verified,
+            Err(error) => {
+                detached.restore(&repo, path, &branch_ref).map_err(|failure| {
                     partial_failure(
                         path,
                         &candidate.branch_name,
-                        format!("{error}; checkout restoration failed: {restore_error}"),
+                        format!("{error}; checkout restoration failed: {failure}"),
                     )
-                },
-            )?;
-            remove_backup_checkout(
-                &backup,
-                recovery
-                    .parent()
-                    .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?,
-            )
-            .map_err(|cleanup_error| {
-                partial_failure(
-                    path,
-                    &candidate.branch_name,
-                    format!("{error}; backup cleanup failed: {cleanup_error}"),
-                )
-            })?;
-            #[cfg(unix)]
-            finish_merge_cleanup_stage(
-                &repo,
-                recovery
-                    .parent()
-                    .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?,
-            )
-            .map_err(|cleanup_error| {
-                partial_failure(
-                    path,
-                    &candidate.branch_name,
-                    format!("{error}; staging cleanup failed: {cleanup_error}"),
-                )
-            })?;
-            return Err(error);
-        }
-        let removal = (|| -> Result<(), Error> {
-            let deletion_entries = if allow_ignored {
-                #[cfg(unix)]
-                let current = {
-                    use std::os::unix::fs::MetadataExt;
-
-                    let directory = recovery
-                        .parent()
-                        .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?;
-                    let directory_metadata =
-                        std::fs::symlink_metadata(directory).map_err(cleanup_git_error)?;
-                    let recovery_metadata =
-                        std::fs::symlink_metadata(&recovery).map_err(cleanup_git_error)?;
-                    record_staged_checkout_snapshot(
-                        directory,
-                        RECOVERY_CHECKOUT,
-                        (directory_metadata.dev(), directory_metadata.ino()),
-                        (recovery_metadata.dev(), recovery_metadata.ino()),
-                    )
-                    .map_err(cleanup_git_error)?
-                };
-                #[cfg(not(unix))]
-                let current = record_snapshot_directory(&recovery).map_err(cleanup_git_error)?;
-                verify_snapshot_checkout(
-                    &linked,
-                    &recovery,
-                    &backup,
-                    &entries,
-                    &candidate.branch_name,
-                    allow_ignored,
-                )?;
-                current
-            } else {
-                entries.clone()
-            };
-            #[cfg(unix)]
-            let removed =
-                remove_merge_cleanup_snapshot_with(&recovery, Some(&backup), &deletion_entries);
-            #[cfg(not(unix))]
-            let removed = remove_snapshot_directory(&recovery, &deletion_entries);
-            removed.map_err(|error| {
-                if matches!(
-                    error.get_ref().and_then(|source| source.downcast_ref::<Error>()),
-                    Some(
-                        Error::MergeCleanupValidation { check: CleanupCheck::ForeignEntry, .. }
-                            | Error::MergeCleanupQuarantinedEntry { .. }
-                    )
-                ) {
-                    cleanup_git_error(error)
-                } else if error.kind() == io::ErrorKind::InvalidData {
-                    refused(&candidate.branch_name, SNAPSHOT_CHANGED)
-                } else {
-                    Error::Git { operation: OPERATION, detail: error.to_string() }
-                }
-            })?;
-            #[cfg(not(unix))]
-            {
-                let directory = recovery.parent().ok_or_else(cleanup_operation_active)?;
-                std::fs::remove_dir(directory).map_err(cleanup_git_error)?;
+                })?;
+                return Err(error);
             }
-            Ok(())
-        })();
-        if let Err(error) = removal {
-            restore_recovery_checkout(&linked, path, &backup, &branch_ref).map_err(
-                |restore_error| {
-                    partial_failure(
-                        path,
-                        &candidate.branch_name,
-                        format!("{error}; checkout restoration failed: {restore_error}"),
-                    )
-                },
-            )?;
-            return Err(partial_failure(
-                path,
-                &candidate.branch_name,
-                format!(
-                    "{error}; checkout restored; partial recovery may remain at {}",
-                    recovery.display()
-                ),
-            ));
-        }
-        Some((
-            linked,
-            backup,
-            recovery
-                .parent()
-                .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?
-                .to_path_buf(),
-        ))
+        };
+        Some((detached, verified))
     } else {
         None
     };
@@ -3909,26 +3845,14 @@ pub fn cleanup_branch(
                 error => error,
             });
     if let Err(error) = deletion {
-        if let (Some((path, false)), Some((linked, backup, stage_dir))) = (&bound, &staged) {
-            restore_recovery_checkout(linked, path, backup, &branch_ref).map_err(
-                |restore_error| {
-                    partial_failure(
-                        path,
-                        &candidate.branch_name,
-                        format!("{error}; checkout restoration failed: {restore_error}"),
-                    )
-                },
-            )?;
-            #[cfg(unix)]
-            finish_merge_cleanup_stage(&repo, stage_dir).map_err(|cleanup_error| {
+        if let (Some((path, _)), Some((detached, _))) = (&bound, &staged) {
+            detached.restore(&repo, path, &branch_ref).map_err(|failure| {
                 partial_failure(
                     path,
                     &candidate.branch_name,
-                    format!("{error}; staging cleanup failed: {cleanup_error}"),
+                    format!("{error}; checkout restoration failed: {failure}"),
                 )
             })?;
-            #[cfg(not(unix))]
-            let _ = stage_dir;
         }
         return Err(error);
     }
@@ -3968,22 +3892,10 @@ pub fn cleanup_branch(
             if let Err(restore_error) = recreate_branch(&repo, environment, &branch_ref, tip) {
                 restoration_errors.push(format!("branch restoration failed: {restore_error}"));
             }
-            if let Some((linked, backup, stage_dir)) = &staged {
-                match restore_recovery_checkout(linked, path, backup, &branch_ref) {
-                    Ok(()) => {
-                        #[cfg(unix)]
-                        if let Err(cleanup_error) = finish_merge_cleanup_stage(&repo, stage_dir) {
-                            restoration_errors
-                                .push(format!("staging cleanup failed: {cleanup_error}"));
-                        }
-                        #[cfg(not(unix))]
-                        let _ = stage_dir;
-                    }
-                    Err(restore_error) => restoration_errors.push(format!(
-                        "checkout restoration failed: {restore_error}; backup at {}",
-                        backup.display()
-                    )),
-                }
+            if let Some((detached, _)) = &staged
+                && let Err(failure) = detached.restore(&repo, path, &branch_ref)
+            {
+                restoration_errors.push(format!("checkout restoration failed: {failure}"));
             }
             if !restoration_errors.is_empty() {
                 let snapshot = prune_recovery
@@ -4003,20 +3915,19 @@ pub fn cleanup_branch(
             }
             return Err(error);
         }
-        if let Some((_, backup, stage_dir)) = &staged {
-            remove_backup_checkout(backup, stage_dir).map_err(|error| {
-                partial_failure(
-                    path,
-                    &candidate.branch_name,
-                    format!("{error}; backup retained at {}", backup.display()),
-                )
-            })?;
+        if let Some((detached, verified)) = staged {
             #[cfg(unix)]
-            finish_merge_cleanup_stage(&repo, stage_dir).map_err(|error| {
+            let released = detached.hand_over(&repo, path, recovery, verified).map(|files| {
+                *removal = Some(files);
+            });
+            #[cfg(not(unix))]
+            let released = {
+                let _ = verified;
+                detached.discard_stage()
+            };
+            released.map_err(|error| {
                 partial_failure(path, &candidate.branch_name, error.to_string())
             })?;
-            #[cfg(not(unix))]
-            let _ = stage_dir;
         }
     }
     Ok(MergeCleanup {
@@ -4028,67 +3939,6 @@ pub fn cleanup_branch(
         worktree_removed: bound.map(|(path, _)| path),
         skipped_reason: None,
     })
-}
-
-pub struct BranchCleanupPreflight {
-    #[cfg(unix)]
-    repo: Repository,
-    worktrees: Vec<shared_types::Worktree>,
-    recovery: MergeCleanupRecovery,
-}
-
-impl BranchCleanupPreflight {
-    pub fn prepare(repo_path: &str) -> Result<Self, Error> {
-        #[cfg(unix)]
-        let repo = open_repository(repo_path)?;
-        let worktrees = list_worktrees(repo_path)?;
-        #[cfg(unix)]
-        let mut recovery = collect_merge_cleanup_recovery(&repo, false)?;
-        #[cfg(unix)]
-        recovery.pending.retain(|(scope, _)| !scope.validated);
-        #[cfg(not(unix))]
-        let recovery = MergeCleanupRecovery::default();
-        Ok(Self {
-            #[cfg(unix)]
-            repo,
-            worktrees,
-            recovery,
-        })
-    }
-
-    pub fn into_cleanup_recovery(self) -> Vec<shared_types::MergeCleanupRecoveryOutcome> {
-        self.recovery.outcomes
-    }
-
-    pub fn check(&self, branch_name: &str, include_ignored: bool) -> Result<Option<String>, Error> {
-        let bound = self
-            .worktrees
-            .iter()
-            .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
-        #[cfg(unix)]
-        self.recovery.check_target(
-            &self.repo,
-            bound.map(|worktree| Path::new(&worktree.path)),
-            Some(branch_name),
-        )?;
-        let Some(worktree) = bound else {
-            return Ok(None);
-        };
-        if worktree.prunable || worktree.unavailable_reason.is_some() {
-            return Ok(Some(worktree.path.clone()));
-        }
-        let linked = open_repository(&worktree.path)?;
-        for submodules in [SubmoduleStatus::Include, SubmoduleStatus::Ignore] {
-            check_cleanup_worktree(
-                &linked,
-                &worktree.path,
-                GitEnvironmentPolicy::HonourCaller,
-                include_ignored,
-                submodules,
-            )?;
-        }
-        Ok(Some(worktree.path.clone()))
-    }
 }
 
 pub fn abandon_merge_cleanup(

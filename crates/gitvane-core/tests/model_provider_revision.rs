@@ -26,6 +26,7 @@ fn reconcile_pool(
 }
 
 const ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000097";
+const SIGNED_IN_MARKER: &str = "antigravity-signed-in";
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const ACCOUNT_CAP: usize = 1;
 const INCREASED_CAP: usize = 2;
@@ -41,6 +42,8 @@ fn endpoint_profile(endpoint: &str) -> AccountProfile {
         credential: AccountCredentialReference::Endpoint { url: endpoint.to_owned() },
         enabled: true,
         concurrency_cap: ACCOUNT_CAP,
+        automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     }
@@ -93,6 +96,42 @@ async fn prepared_probe_keeps_account_and_endpoint_from_one_revision_after_remov
     assert_eq!(probed.accounts.len(), 1);
     assert_eq!(probed.accounts[0].id, ACCOUNT_ID);
     assert!(matches!(probed.accounts[0].availability, ModelProviderAvailability::Unreachable));
+}
+
+#[test]
+fn an_antigravity_account_stays_when_its_disk_cannot_be_deleted() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));
+    let profiles = directory.path().join("profiles");
+    let profile = AccountProfile {
+        tool: AccountToolKind::Antigravity,
+        credential: AccountCredentialReference::SubscriptionProfile,
+        ..endpoint_profile(LOOPBACK_ENDPOINT)
+    };
+    let account = profile.id.clone();
+    let blocker = profiles.join(profile.directory_name()).join(SIGNED_IN_MARKER);
+    std::fs::create_dir_all(&blocker).expect("undeletable marker");
+    let remove = |revision| {
+        mutate(
+            Arc::clone(&store),
+            &profiles,
+            revision,
+            AccountRegistryMutation::Remove(account.clone()),
+        )
+    };
+    let current = || store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            current().1,
+            AccountRegistryMutation::Add(profile.clone()),
+        )
+        .expect("add account");
+    assert!(remove(current().1).is_err());
+    let (kept, revision) = current();
+    assert_eq!(kept.accounts(), std::slice::from_ref(&profile));
+    std::fs::remove_dir(&blocker).expect("remove blocker");
+    remove(revision).expect("second try");
+    assert!(current().0.accounts().is_empty());
 }
 
 #[test]

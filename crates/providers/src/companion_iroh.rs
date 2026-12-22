@@ -2,20 +2,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use iroh::Endpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use shared_errors::{CompanionRejection, Error, Result, TransportCause};
-use shared_types::companion::{CompanionReply, CompanionRequest};
+pub use shared_types::companion::{
+    COMPANION_ALPN, MAX_COMPANION_REPLY_BYTES, MAX_COMPANION_REQUEST_BYTES,
+};
+use shared_types::companion::{
+    COMPANION_CLOSE_BUSY, COMPANION_CLOSE_INTERNAL, COMPANION_CLOSE_REFUSED,
+    COMPANION_FRAME_LENGTH_BYTES, CompanionReply, CompanionRequest, companion_frame,
+    companion_frame_length,
+};
 use team_docs::DeviceId;
-use tokio::sync::{Mutex, Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 
 use crate::team_document_iroh::HANDSHAKE_TIMEOUT;
 
-pub const COMPANION_ALPN: &[u8] = b"gitvane/rpc/0";
-pub const MAX_COMPANION_REQUEST_BYTES: usize = 4 * 1024;
-pub const MAX_COMPANION_REPLY_BYTES: usize = 512 * 1024;
-const FRAME_LENGTH_BYTES: usize = size_of::<u32>();
 const MAX_COMPANION_SESSIONS: usize = 8;
 const MAX_PAIRING_SESSIONS: usize = 2;
 const MAX_REQUESTS_PER_SESSION: u32 = 16;
@@ -24,10 +26,9 @@ const REPLY_QUEUE: usize = 16;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const ADMISSION_INTERVAL: Duration = Duration::from_secs(1);
 const REFUSAL_LINGER: Duration = Duration::from_secs(2);
-const CLOSE_REFUSED: u32 = 1;
-const CLOSE_BUSY: u32 = 2;
 const CLOSE_REASON_REFUSED: &[u8] = b"not paired";
 const CLOSE_REASON_BUSY: &[u8] = b"too many sessions";
+const CLOSE_REASON_INTERNAL: &[u8] = b"internal error";
 const REPLY_TOO_LARGE: &str = "companion reply exceeds its size limit";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +40,6 @@ pub enum CompanionAdmission {
 
 pub trait CompanionService: Send + Sync + 'static {
     fn admission(&self, device: &DeviceId) -> Result<CompanionAdmission>;
-
-    fn idle(&self) -> Result<bool>;
 
     fn answer(
         &self,
@@ -54,36 +53,15 @@ pub(crate) struct CompanionGate {
     service: Arc<dyn CompanionService>,
     sessions: Semaphore,
     pairings: Semaphore,
-    listening: Mutex<()>,
-    resting: Vec<Vec<u8>>,
 }
 
 impl CompanionGate {
-    pub(crate) fn new(service: Arc<dyn CompanionService>, resting: Vec<Vec<u8>>) -> Self {
+    pub(crate) fn new(service: Arc<dyn CompanionService>) -> Self {
         Self {
             service,
             sessions: Semaphore::new(MAX_COMPANION_SESSIONS),
             pairings: Semaphore::new(MAX_PAIRING_SESSIONS),
-            listening: Mutex::new(()),
-            resting,
         }
-    }
-
-    pub(crate) async fn listen(&self, endpoint: &Endpoint) {
-        let _listening = self.listening.lock().await;
-        let mut alpns = self.resting.clone();
-        if !alpns.iter().any(|alpn| alpn == COMPANION_ALPN) {
-            alpns.push(COMPANION_ALPN.to_vec());
-        }
-        endpoint.set_alpns(alpns);
-    }
-
-    pub(crate) async fn rest(&self, endpoint: &Endpoint) -> Result<()> {
-        let _listening = self.listening.lock().await;
-        if self.service.idle()? {
-            endpoint.set_alpns(self.resting.clone());
-        }
-        Ok(())
     }
 
     pub(crate) async fn serve(&self, connection: Connection) {
@@ -92,9 +70,13 @@ impl CompanionGate {
             tracing::warn!(
                 device = %device.fingerprint(),
                 code = error.code(),
-                "companion session refused"
+                "companion session closed"
             );
-            connection.close(VarInt::from_u32(CLOSE_REFUSED), CLOSE_REASON_REFUSED);
+            match error {
+                Error::Companion { reason: CompanionRejection::NotPaired } => connection
+                    .close(VarInt::from_u32(COMPANION_CLOSE_REFUSED), CLOSE_REASON_REFUSED),
+                _ => close_internal(&connection),
+            }
         }
     }
 
@@ -156,8 +138,12 @@ impl CompanionGate {
     }
 }
 
+pub(crate) fn close_internal(connection: &Connection) {
+    connection.close(VarInt::from_u32(COMPANION_CLOSE_INTERNAL), CLOSE_REASON_INTERNAL);
+}
+
 fn refuse_busy(connection: &Connection) -> Result<()> {
-    connection.close(VarInt::from_u32(CLOSE_BUSY), CLOSE_REASON_BUSY);
+    connection.close(VarInt::from_u32(COMPANION_CLOSE_BUSY), CLOSE_REASON_BUSY);
     Ok(())
 }
 
@@ -218,12 +204,10 @@ async fn answer(
 
 async fn read_request(recv: &mut RecvStream) -> Result<CompanionRequest> {
     let malformed = || rejected(CompanionRejection::MalformedRequest);
-    let mut length = [0; FRAME_LENGTH_BYTES];
+    let mut length = [0; COMPANION_FRAME_LENGTH_BYTES];
     recv.read_exact(&mut length).await.map_err(|_| malformed())?;
-    let length = usize::try_from(u32::from_be_bytes(length)).map_err(|_| malformed())?;
-    if length > MAX_COMPANION_REQUEST_BYTES {
-        return Err(malformed());
-    }
+    let length =
+        companion_frame_length(length, MAX_COMPANION_REQUEST_BYTES).ok_or_else(malformed)?;
     let mut body = vec![0; length];
     recv.read_exact(&mut body).await.map_err(|_| malformed())?;
     serde_json::from_slice(&body).map_err(|_| malformed())
@@ -234,15 +218,9 @@ async fn write_reply(
     device: &DeviceId,
     reply: &CompanionReply,
 ) -> Result<()> {
-    let too_large = || Error::Ipc { detail: REPLY_TOO_LARGE.to_owned() };
-    let body = serde_json::to_vec(reply).map_err(|_| too_large())?;
-    if body.len() > MAX_COMPANION_REPLY_BYTES {
-        return Err(too_large());
-    }
-    let length = u32::try_from(body.len()).map_err(|_| too_large())?;
-    let protocol = |_| transport(device, TransportCause::Protocol);
-    send.write_all(&length.to_be_bytes()).await.map_err(protocol)?;
-    send.write_all(&body).await.map_err(protocol)
+    let frame = companion_frame(reply, MAX_COMPANION_REPLY_BYTES)
+        .ok_or_else(|| Error::Ipc { detail: REPLY_TOO_LARGE.to_owned() })?;
+    send.write_all(&frame).await.map_err(|_| transport(device, TransportCause::Protocol))
 }
 
 fn rejected(reason: CompanionRejection) -> Error {

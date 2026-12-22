@@ -86,6 +86,31 @@ pub const PREVIEW_EXPORT_FAILED: &str = "Could not write .gitvane/preview.yaml";
 pub const PREVIEW_EXPORT_EXISTS: &str =
     "This repository already has a preview configuration. Edit that file instead.";
 pub const PREVIEW_EXPORT_REJECTED: &str = "The preview configuration is not valid.";
+pub const PREVIEW_CONFIGURE: &str = "Edit configuration";
+pub const PREVIEW_CONFIGURE_HELP: &str = "Saved in .gitvane/preview.yaml in this checkout. Approve the changes before you start the preview.";
+pub const PREVIEW_CONFIGURE_REMOVES_COMMENTS: &str =
+    "Saving removes the comments from .gitvane/preview.yaml.";
+pub const PREVIEW_CONFIGURE_READ_FAILED: &str = "Could not open the preview configuration";
+pub const PREVIEW_CONFIGURE_SAVE: &str = "Save";
+pub const PREVIEW_FIELD_START: &str = "Start command";
+pub const PREVIEW_FIELD_INSTALL: &str = "Install command";
+pub const PREVIEW_FIELD_PORT: &str = "Port";
+pub const PREVIEW_FIELD_ENVIRONMENT: &str = "Environment names";
+pub const PREVIEW_FIELD_START_PLACEHOLDER: &str = "npm run dev";
+pub const PREVIEW_FIELD_INSTALL_PLACEHOLDER: &str = "npm ci";
+pub const PREVIEW_FIELD_PORT_PLACEHOLDER: &str = "5173";
+pub const PREVIEW_FIELD_ENVIRONMENT_PLACEHOLDER: &str = "DATABASE_URL, API_URL";
+pub const PREVIEW_CONFIGURE_FAILED: &str = "Could not save the preview configuration";
+pub const PREVIEW_REJECTED_COMMAND: &str =
+    "A command is not valid. Enter a program and its arguments, and close every quote.";
+pub const PREVIEW_REJECTED_PORT: &str = "The port must be a number from 1 to 65535.";
+pub const PREVIEW_REJECTED_ENVIRONMENT: &str =
+    "The environment names are not valid. Use each name once, separated by commas.";
+pub const PREVIEW_REJECTED_FILE: &str =
+    ".gitvane/preview.yaml cannot be read. Correct the file in this checkout first.";
+pub const PREVIEW_REJECTED_VERSION: &str =
+    ".gitvane/preview.yaml was written for another version of GitVane.";
+pub const PREVIEW_REJECTED_SIZE: &str = ".gitvane/preview.yaml is too large.";
 pub const PREVIEW_START_FAILED: &str = "Could not start the preview";
 pub const PREVIEW_STOP_FAILED: &str = "Could not stop the preview";
 pub const PREVIEW_REFRESH_FAILED: &str = "Could not refresh the preview";
@@ -128,6 +153,8 @@ pub const JOB_OPENING_PREVIEW: &str = "Preparing pull request preview";
 pub const JOB_APPROVING_PREVIEW: &str = "Approving preview configuration";
 pub const JOB_ALLOWING_PREVIEW_HOSTS: &str = "Allowing preview hosts";
 pub const JOB_EXPORTING_PREVIEW: &str = "Writing preview configuration";
+pub const JOB_READING_PREVIEW_CONFIGURATION: &str = "Reading preview configuration";
+pub const JOB_CONFIGURING_PREVIEW: &str = "Saving preview configuration";
 pub const JOB_STARTING_PREVIEW: &str = "Starting pull request preview";
 pub const JOB_STOPPING_PREVIEW: &str = "Stopping pull request preview";
 pub const JOB_REFRESHING_PREVIEW: &str = "Refreshing pull request preview";

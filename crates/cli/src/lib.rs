@@ -24,6 +24,7 @@ pub mod data_dir;
 pub mod legacy_state;
 mod live_client;
 pub mod mcp;
+mod mcp_model_keys;
 pub mod oauth_session;
 pub mod output;
 mod quote;

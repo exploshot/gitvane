@@ -1,18 +1,18 @@
 use agents::conflict_delivery::ConflictBundleFile;
 use agents::microvm::task_protocol::GuestTaskProtocol;
 use agents::{
-    AccountLeaseGuard, AccountPool, AccountPoolClock, AgentCliDriver, AgentCliStream,
-    AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION,
-    CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention, CliRecordSequence, CodexDriver,
-    GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, ModelAccount,
-    PoolAdmission, PoolPackage, PoolSwitchOutcome, agent_messages,
-    completed_session_from_cli_output, final_agent_reply, reported_usage_from_cli_output,
-    terminal_limit_signal_from_cli_output,
+    AccountLeaseGuard, AccountPool, AccountPoolClock, AccountPreference, AgentCliDriver,
+    AgentCliStream, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, AntigravityDriver,
+    CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention,
+    CliRecordSequence, CodexDriver, GuestCommandSpec, MAX_CLI_STREAM_BYTES,
+    MAX_CLI_STREAM_EVENT_BYTES, ModelAccount, PoolAdmission, PoolPackage, PoolSwitchOutcome,
+    account_refusal_from_cli_output, agent_messages, completed_session_from_cli_output,
+    final_agent_reply, reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentRunError, AgentStreamEnding, AgentStreamRecord, AgentStreamRejection,
-    AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, Result,
+    AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -34,12 +34,14 @@ use std::time::{Duration, Instant};
 
 const CLAUDE_MODEL: &str = "claude-sonnet-5";
 const CODEX_MODEL: &str = "gpt-5.4";
+const ANTIGRAVITY_MODEL: &str = "gemini-3-pro";
 const UNAVAILABLE_MODEL: &str = "unavailable-model";
 const CLAUDE_SESSION: &str = "550e8400-e29b-41d4-a716-446655440000";
 const CODEX_SESSION: &str = "550e8400-e29b-41d4-a716-446655440001";
 const INSTRUCTIONS: &str = "Review the changes";
 const CLAUDE_FIXTURE: &str = include_str!("fixtures/claude_2_1_286.jsonl");
 const CODEX_FIXTURE: &str = include_str!("fixtures/codex_0_114_0.jsonl");
+const ANTIGRAVITY_FIXTURE: &str = include_str!("fixtures/antigravity_1_6_2.jsonl");
 const MISSING_TERMINAL_FIXTURE: &str =
     include_str!("fixtures/codex_0_114_0_missing_terminal.jsonl");
 const MALFORMED_FIXTURE: &str = include_str!("fixtures/claude_2_1_286_malformed.jsonl");
@@ -62,6 +64,8 @@ const CLAUDE_TERMINAL_RATE_LIMIT: &[u8] =
     b"{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"error_status\":429}";
 const CODEX_TERMINAL_USAGE_LIMIT: &[u8] =
     b"{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
+const ANTIGRAVITY_TERMINAL_RATE_LIMIT: &[u8] =
+    b"{\"event\":\"result\",\"result\":{\"conversation_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"status\":\"ERROR\",\"response\":\"\",\"error\":{\"code\":\"rate_limit_exceeded\"}}}";
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const STATED_RESET_MS: i64 = 20_000;
 
@@ -142,6 +146,8 @@ fn pool_fixture() -> Result<Arc<AccountPool>> {
                 credential: AccountCredentialReference::SubscriptionProfile,
                 enabled: true,
                 concurrency_cap: POOL_ACCOUNT_CAP,
+                automatic_use: false,
+                run_limit: None,
                 created_at_unix_seconds: ACCOUNT_TIMESTAMP,
                 updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
             })
@@ -156,6 +162,7 @@ fn pool_fixture() -> Result<Arc<AccountPool>> {
             tool: profile.tool,
             enabled: true,
             concurrency_cap: POOL_ACCOUNT_CAP,
+            preference: AccountPreference::Included,
             model_families: vec![POOL_MODEL_FAMILY.to_owned()],
         })
         .collect();
@@ -278,7 +285,7 @@ fn claude_fixture_maps_start_tool_limit_and_terminal() -> Result<()> {
 
 #[test]
 fn codex_fixture_maps_start_tool_and_terminal() -> Result<()> {
-    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let driver = CodexDriver::new(model(CODEX_MODEL)?);
     let events = events(&driver, CODEX_FIXTURE)?;
     assert_eq!(events.len(), 3);
     assert!(matches!(&events[0], AgentStreamEvent::Started { model_id, cli_version, session_id }
@@ -288,6 +295,80 @@ fn codex_fixture_maps_start_tool_and_terminal() -> Result<()> {
     assert!(matches!(&events[1], AgentStreamEvent::ToolUse { server, tool }
         if server.as_str() == "gitvane" && tool.as_str() == "repository_status"));
     assert_eq!(events[2], AgentStreamEvent::Completed { success: true });
+    Ok(())
+}
+
+#[tokio::test]
+async fn antigravity_records_map_to_events_and_usage_and_resume_keeps_the_conversation()
+-> Result<()> {
+    let driver = AntigravityDriver::new(model(ANTIGRAVITY_MODEL)?);
+    let recorded = events(&driver, ANTIGRAVITY_FIXTURE)?;
+    assert_eq!(recorded.len(), 3);
+    assert!(matches!(&recorded[0], AgentStreamEvent::Started { session_id, .. }
+        if session_id.as_str() == CLAUDE_SESSION));
+    assert!(matches!(&recorded[1], AgentStreamEvent::ToolUse { server, tool }
+        if server.as_str() == "gitvane" && tool.as_str() == "repository_status"));
+    assert_eq!(recorded[2], AgentStreamEvent::Completed { success: true });
+    assert_eq!(final_agent_reply(ANTIGRAVITY_FIXTURE)?, "Reviewed");
+    let usage = reported_usage_from_cli_output(
+        AccountToolKind::Antigravity,
+        ANTIGRAVITY_FIXTURE.as_bytes(),
+    )?
+    .expect("usage");
+    assert_eq!((usage.input_tokens, usage.output_tokens), (Some(120), Some(7)));
+    let session = CliSessionId::new(CLAUDE_SESSION.to_owned())?;
+    let resume = AgentResumeRequest::new(request(ANTIGRAVITY_MODEL)?);
+    let command = driver.resume_session(&session, &resume).await?;
+    assert_eq!(command.program, "/bin/agy");
+    assert_eq!(command.resume_session, Some(session));
+    assert!(!command.arguments.iter().any(|argument| argument.contains("dangerously")));
+    Ok(())
+}
+
+#[test]
+fn antigravity_built_in_tool_ends_the_run_and_a_denied_one_does_not() -> Result<()> {
+    let driver = AntigravityDriver::new(model(ANTIGRAVITY_MODEL)?);
+    let step = |name: &str, info: serde_json::Value| {
+        serde_json::json!({"event": "step_update", "step_update": {
+            "step_type": "tool", "state": "DONE", "tool_name": name, "tool_info": info,
+        }})
+        .to_string()
+    };
+    let lazy = serde_json::json!({"parameters": {"ServerName": "gitvane", "ToolName": "status"}});
+    let server = serde_json::json!({"parameters": {"ServerName": "gitvane"}});
+    let foreign = serde_json::json!({"parameters": {"ServerName": "other", "ToolName": "status"}});
+    let denied = serde_json::json!({"error": "denied by permissions"});
+    for allowed in [
+        step("mcp_gitvane_repository_status", serde_json::Value::Null),
+        step("mcp_gitvane_conflict_bundle_read_chunk", serde_json::Value::Null),
+        step("call_mcp_tool", lazy),
+        step("list_resources", server.clone()),
+        step("read_resource", server),
+    ] {
+        assert!(matches!(
+            driver.parse_record(allowed.as_bytes())?.0.as_slice(),
+            [AgentStreamEvent::ToolUse { .. }]
+        ));
+    }
+    assert!(driver.parse_record(step("run_command", denied).as_bytes())?.0.is_empty());
+    for refused in [step("run_command", serde_json::Value::Null), step("call_mcp_tool", foreign)] {
+        assert!(matches!(
+            driver.parse_record(refused.as_bytes()),
+            Err(Error::AgentTooling {
+                reason: AgentToolingRejection::StreamRejected {
+                    cause: AgentStreamRejection::BuiltInTool
+                }
+            })
+        ));
+    }
+    assert!(matches!(
+        driver.parse_record(br#"{"event":"error"}"#),
+        Err(Error::AgentTooling {
+            reason: AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::UnknownEvent { .. }
+            }
+        })
+    ));
     Ok(())
 }
 
@@ -311,7 +392,7 @@ fn malformed_fixture_is_refused() -> Result<()> {
 
 #[test]
 fn missing_terminal_fixture_is_refused() -> Result<()> {
-    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let driver = CodexDriver::new(model(CODEX_MODEL)?);
     let mut stream = AgentCliStream::new(&driver, None);
     let lines: Vec<_> = MISSING_TERMINAL_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
@@ -331,7 +412,7 @@ fn missing_terminal_fixture_is_refused() -> Result<()> {
 
 #[test]
 fn unknown_fixture_is_refused_with_only_a_byte_digest() -> Result<()> {
-    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let driver = CodexDriver::new(model(CODEX_MODEL)?);
     let lines: Vec<_> = UNKNOWN_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
     for line in lines {
@@ -354,8 +435,27 @@ fn unknown_fixture_is_refused_with_only_a_byte_digest() -> Result<()> {
 }
 
 #[test]
+fn a_failed_claude_run_names_why_the_key_was_refused() {
+    let cases = [
+        (r#"{"type":"assistant","error":"billing_error"}"#, Some(ModelKeyRefusal::NoCredit)),
+        (
+            r#"{"type":"assistant","error":"authentication_failed"}"#,
+            Some(ModelKeyRefusal::InvalidKey),
+        ),
+        (r#"{"type":"result","api_error_status":402}"#, Some(ModelKeyRefusal::NoCredit)),
+        (r#"{"type":"result","api_error_status":null}"#, None),
+        (r#"{"type":"assistant","message":"billing_error 402"}"#, None),
+    ];
+    assert_eq!(cases.len(), 5);
+    for (record, refusal) in cases {
+        let output = format!("{{\"type\":\"system\"}}\n{record}\n");
+        assert_eq!(account_refusal_from_cli_output(output.as_bytes()), refusal, "{record}");
+    }
+}
+
+#[test]
 fn failed_terminal_cannot_finish_as_success() -> Result<()> {
-    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let driver = CodexDriver::new(model(CODEX_MODEL)?);
     let mut stream = AgentCliStream::new(&driver, None);
     let lines: Vec<_> = FAILED_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
@@ -377,7 +477,7 @@ fn failed_terminal_cannot_finish_as_success() -> Result<()> {
 
 #[test]
 fn two_terminal_events_in_one_record_cannot_replace_failure_with_success() -> Result<()> {
-    let driver = DoubleTerminalDriver(CodexDriver::new(model(CODEX_MODEL)?, None));
+    let driver = DoubleTerminalDriver(CodexDriver::new(model(CODEX_MODEL)?));
     let mut stream = AgentCliStream::new(&driver, None);
     let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
@@ -494,7 +594,7 @@ async fn credential_resolution_failure_is_redacted_and_retriable() -> Result<()>
 
 #[test]
 fn resume_refuses_another_session() -> Result<()> {
-    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let driver = CodexDriver::new(model(CODEX_MODEL)?);
     let mut stream =
         AgentCliStream::new(&driver, Some(CliSessionId::new(CLAUDE_SESSION.to_owned())?));
     let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
@@ -517,7 +617,7 @@ fn resume_refuses_another_session() -> Result<()> {
 fn unavailable_model_refuses_both_launches_without_fallback() -> Result<()> {
     let launch = request(UNAVAILABLE_MODEL)?;
     let claude = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
-    let codex = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let codex = CodexDriver::new(model(CODEX_MODEL)?);
     for result in [claude.guest_launch(&launch), codex.guest_launch(&launch)] {
         assert!(matches!(
             result,
@@ -530,7 +630,7 @@ fn unavailable_model_refuses_both_launches_without_fallback() -> Result<()> {
 #[test]
 fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
     let claude = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
-    let codex = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let codex = CodexDriver::new(model(CODEX_MODEL)?);
     let claude_command = claude.guest_launch(&request(CLAUDE_MODEL)?)?;
     let codex_command = codex.guest_launch(&request(CODEX_MODEL)?)?;
     let claude_input: AgentRunInput =
@@ -545,6 +645,7 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "gitvane": {
                 "command": "/bin/gitvane-mcp-relay",
                 "args": [],
+                "timeout": 720_000,
             }
         }
     })
@@ -593,6 +694,8 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
             "-c".to_owned(),
             "mcp_servers.gitvane.args=[]".to_owned(),
+            "-c".to_owned(),
+            "mcp_servers.gitvane.tool_timeout_sec=720".to_owned(),
             "exec".to_owned(),
             "--json".to_owned(),
             "--model".to_owned(),
@@ -716,7 +819,7 @@ fn claude_stream_refuses_observed_model_mismatch() -> Result<()> {
 
 #[test]
 fn stream_byte_count_accepts_cap_and_refuses_next() -> Result<()> {
-    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let driver = CodexDriver::new(model(CODEX_MODEL)?);
     let mut stream = AgentCliStream::new(&driver, None);
     let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
@@ -743,6 +846,7 @@ fn only_terminal_error_records_classify_a_limit_failure() -> Result<()> {
         (CLAUDE_RATE_LIMIT, None),
         (CLAUDE_TERMINAL_RATE_LIMIT, Some(LimitKind::Rate)),
         (CODEX_TERMINAL_USAGE_LIMIT, Some(LimitKind::Quota)),
+        (ANTIGRAVITY_TERMINAL_RATE_LIMIT, Some(LimitKind::Rate)),
     ];
     assert!(!cases.is_empty());
     for (record, expected) in cases {
@@ -832,7 +936,7 @@ fn stream_cause<T>(result: Result<T>) -> (AgentStreamRejection, String) {
 }
 
 fn replay(fixture: &str) -> Result<Vec<AgentStreamEvent>> {
-    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let driver = CodexDriver::new(model(CODEX_MODEL)?);
     let mut stream = AgentCliStream::new(&driver, None);
     let lines: Vec<_> = fixture.lines().collect();
     assert!(!lines.is_empty());
@@ -885,7 +989,7 @@ fn codex_0_157_plan_stream_replays_to_a_completed_reply() -> Result<()> {
 
 #[test]
 fn codex_0_157_failed_stream_ends_unsuccessful_without_leaking_the_error() -> Result<()> {
-    let driver = CodexDriver::new(model(CODEX_MODEL)?, None);
+    let driver = CodexDriver::new(model(CODEX_MODEL)?);
     let mut stream = AgentCliStream::new(&driver, None);
     let lines: Vec<_> = CODEX_0_157_FAILED_FIXTURE.lines().collect();
     assert!(lines.len() > 2);

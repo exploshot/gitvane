@@ -80,6 +80,7 @@ mod remotes;
 mod repository;
 pub use init::{INIT_OPERATION, InitRepositoryOptions, RepositoryObjectFormat, init_repository};
 mod repository_insights;
+mod repository_instance;
 mod repository_unavailable;
 mod reset;
 mod revert;
@@ -254,13 +255,13 @@ pub use merge::{
 };
 pub use merge_cleanup::{
     BranchCleanupCondition, BranchCleanupPreflight, MergeCleanupCandidate, abandon_merge_cleanup,
-    cleanup_branch, cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
-    read_merge_cleanup_record, record_merge_cleanup, validate_merge_cleanup_branch,
+    cleanup_branch, clear_merge_cleanup_record, merge_cleanup_candidate, read_merge_cleanup_record,
+    record_merge_cleanup, stage_branch_cleanup, validate_merge_cleanup_branch,
 };
 #[cfg(unix)]
 pub use merge_cleanup::{
     merge_cleanup_journal_path, move_merge_cleanup_recovery_with, recovery_checkout_with,
-    remove_merge_cleanup_snapshot_with, stage_merge_cleanup_worktree_with,
+    stage_merge_cleanup_worktree_with,
 };
 pub use merge_discard::MERGE_DISCARD_WORKING_PATCH;
 pub use merge_recovery::{
@@ -276,7 +277,10 @@ pub use overlap::{
 };
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
-pub use preview_configuration_export::export_preview_configuration_file;
+pub use preview_configuration_export::{
+    export_preview_configuration_file, read_preview_configuration_file,
+    save_preview_configuration_file,
+};
 pub use preview_snapshot::{
     PREVIEW_SNAPSHOT_ROOT, PreviewSnapshot, materialize_preview_revision,
     materialize_preview_revision_with_record, recover_preview_snapshot,
@@ -303,8 +307,8 @@ pub use remotes::{
     PushOutcome, PushRefspecRequest, PushRequest, REMOTE_SHOW_CREDENTIALS_REQUIRED, RefUpdate,
     RemoteEntry, RemoteMutationOutcome, RemotePushUrl, RemoteShowOutcome, RemoteTrackingSnapshot,
     RemoteTrackingSnapshotOutcome, RemoteUrlViews, ReviewCommitFetch, TransportCheckpointPhase,
-    add_remote, capture_remote_tracking_snapshot, configured_fetch_refspecs,
-    configured_remote_credential_identity, delete_remote_branch,
+    add_remote, capture_remote_tracking_snapshot, checkout_of_git_directory,
+    configured_fetch_refspecs, configured_remote_credential_identity, delete_remote_branch,
     delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
     fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remote_url_views, list_remote_url_views_pinned, list_remotes,
@@ -325,6 +329,7 @@ pub use repository::{
 pub use repository_insights::{
     COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, coupling_commits, coupling_head,
 };
+pub use repository_instance::repository_instance_id;
 pub use repository_unavailable::{git_directory_unavailable_reason, repository_unavailable_reason};
 pub use reset::{reset_branch, reset_hard_consequence, reset_holder};
 pub use revert::{
@@ -405,13 +410,14 @@ pub use working_file::{
 };
 pub use worktrees::{
     BranchStart, MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathReason, StagedPathStatus,
-    WorktreeBranch, WorktreePlacement, WorktreePruneResult, WorktreeStatusReader,
-    add_detached_worktree, add_worktree, add_worktree_at_revision,
+    StagedWorktreeRemoval, WorktreeBranch, WorktreePlacement, WorktreePruneResult,
+    WorktreeStatusReader, add_detached_worktree, add_worktree, add_worktree_at_revision,
     add_worktree_at_revision_with_placement, add_worktree_from_start,
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,
     current_worktree_path, get_worktree_state, get_worktree_states_with_hook, list_worktrees,
     preview_worktree_removal_with_branch, prune_worktrees, remove_worktree,
     remove_worktree_registration, remove_worktree_with_branch, set_worktree_lock,
+    settle_staged_worktree_removal, stage_worktree_removal, stage_worktree_removal_with_branch,
     validate_worktree_state_paths,
 };
 
@@ -444,8 +450,8 @@ mod checkout_reservations;
 
 pub use anchor_source::{
     MAX_BLOB_TEXT_BYTES, MAX_MANIFEST_BLOB_BYTES, MAX_MANIFEST_MATCHES, MAX_MANIFEST_TREE_DEPTH,
-    MAX_MANIFEST_TREE_ENTRIES_WALKED, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
-    RevisionTreeListingTruncation, VENDORED_TREE_DIRECTORY_NAMES,
+    MAX_MANIFEST_TREE_ENTRIES_WALKED, RangeCommit, RevisionBlobReader, RevisionBlobSource,
+    RevisionTreeListing, RevisionTreeListingTruncation, VENDORED_TREE_DIRECTORY_NAMES,
 };
 
 mod review_anchor;
@@ -506,7 +512,8 @@ pub use branch_hygiene::{
 mod branch_removal;
 pub use branch_removal::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
-    delete_branch_if_tip, remove_branch_and_worktree, undo_branch_removal,
+    delete_branch_if_tip, remove_branch_and_worktree, stage_branch_and_worktree_removal,
+    undo_branch_removal,
 };
 mod stack_merge_detection;
 pub use stack_merge_detection::{

@@ -338,7 +338,51 @@ pub struct PreviewCommand {
     pub args: Vec<String>,
 }
 
+fn command_word(word: &str) -> String {
+    let escaped = word.replace('\\', "\\\\").replace('"', "\\\"");
+    let quoted = |character: char| character.is_whitespace() || character == '\'';
+    if word.is_empty() || word.contains(quoted) { format!("\"{escaped}\"") } else { escaped }
+}
+
 impl PreviewCommand {
+    pub fn parse_line(line: &str) -> Result<Self, PreviewRejection> {
+        let mut words = Vec::new();
+        let mut word: Option<String> = None;
+        let mut quote: Option<char> = None;
+        let mut characters = line.chars();
+        while let Some(character) = characters.next() {
+            match (quote, character) {
+                (Some(open), character) if open == character => quote = None,
+                (None, '"' | '\'') => {
+                    quote = Some(character);
+                    word.get_or_insert_default();
+                }
+                (None | Some('"'), '\\') => {
+                    let escaped = characters.next().ok_or(PreviewRejection::InvalidCommand)?;
+                    word.get_or_insert_default().push(escaped);
+                }
+                (None, space) if space.is_whitespace() => words.extend(word.take()),
+                (_, character) => word.get_or_insert_default().push(character),
+            }
+        }
+        if quote.is_some() {
+            return Err(PreviewRejection::InvalidCommand);
+        }
+        let mut words = words.into_iter().chain(word);
+        let executable = words.next().ok_or(PreviewRejection::InvalidCommand)?;
+        let command = Self { executable, args: words.collect() };
+        command.validate()?;
+        Ok(command)
+    }
+
+    pub fn line(&self) -> String {
+        std::iter::once(&self.executable)
+            .chain(&self.args)
+            .map(|word| command_word(word))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     pub fn validate(&self) -> Result<(), PreviewRejection> {
         if self.executable.is_empty()
             || self.executable.len() > MAX_PREVIEW_COMMAND_BYTES
@@ -420,6 +464,14 @@ pub struct PreviewProposal {
     pub egress_hosts: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreviewConfigurationEdit {
+    pub install: Option<PreviewCommand>,
+    pub start: Option<PreviewCommand>,
+    pub port: Option<u16>,
+    pub environment: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewProposalLayer {
@@ -463,6 +515,13 @@ pub fn resolve_preview_proposal(
     layers: &[PreviewProposalLayer],
     context: &ResolutionContext,
 ) -> Result<Option<PreviewProposal>, PreviewRejection> {
+    Ok(applicable_preview_layer(layers, context)?.map(|index| layers[index].proposal.clone()))
+}
+
+pub fn applicable_preview_layer(
+    layers: &[PreviewProposalLayer],
+    context: &ResolutionContext,
+) -> Result<Option<usize>, PreviewRejection> {
     if layers.len() > MAX_CONFIGURATION_LAYERS || context.validate().is_err() {
         return Err(PreviewRejection::InvalidRequirement);
     }
@@ -473,20 +532,17 @@ pub fn resolve_preview_proposal(
             return Err(PreviewRejection::InvalidRequirement);
         }
     }
-    let mut applicable: Vec<&PreviewProposalLayer> = layers
-        .iter()
-        .filter(|layer| match &layer.scope {
-            ConfigurationScope::Repository => true,
-            ConfigurationScope::BranchPattern { pattern } => context
-                .branch_name
-                .as_deref()
-                .is_some_and(|branch| branch_pattern_matches(pattern, branch)),
-            ConfigurationScope::Worktree { worktree_identity } => {
-                context.worktree_identity.as_deref() == Some(worktree_identity.as_str())
-            }
-        })
-        .collect();
-    applicable.sort_by_key(|layer| match &layer.scope {
+    let applicable = layers.iter().enumerate().filter(|(_, layer)| match &layer.scope {
+        ConfigurationScope::Repository => true,
+        ConfigurationScope::BranchPattern { pattern } => context
+            .branch_name
+            .as_deref()
+            .is_some_and(|branch| branch_pattern_matches(pattern, branch)),
+        ConfigurationScope::Worktree { worktree_identity } => {
+            context.worktree_identity.as_deref() == Some(worktree_identity.as_str())
+        }
+    });
+    let most_specific = applicable.max_by_key(|(_, layer)| match &layer.scope {
         ConfigurationScope::Repository => (SPECIFICITY_REPOSITORY, 0, String::new()),
         ConfigurationScope::BranchPattern { pattern } => (
             SPECIFICITY_BRANCH,
@@ -497,7 +553,7 @@ pub fn resolve_preview_proposal(
             (SPECIFICITY_WORKTREE, worktree_identity.len(), worktree_identity.clone())
         }
     });
-    Ok(applicable.last().map(|layer| layer.proposal.clone()))
+    Ok(most_specific.map(|(index, _)| index))
 }
 
 impl PreviewProposal {

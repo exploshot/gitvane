@@ -132,6 +132,10 @@ impl GuestLayerFetcher {
         Ok(Self { client, credentials: None })
     }
 
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
     pub fn with_credentials(mut self, credentials: Arc<dyn GuestRegistryCredentials>) -> Self {
         self.credentials = Some(credentials);
         self
@@ -364,7 +368,10 @@ struct PlannedBlob {
 fn expected_files(name: &str) -> Result<&'static [&'static str]> {
     if name == "base" {
         Ok(&BASE_FILES)
-    } else if matches!(name, "codex" | "claude-code" | "rust-toolchain" | "nix-builder") {
+    } else if matches!(
+        name,
+        "codex" | "claude-code" | "rust-toolchain" | "nix-builder" | "antigravity"
+    ) {
         Ok(&LAYER_FILES)
     } else {
         Err(invalid())

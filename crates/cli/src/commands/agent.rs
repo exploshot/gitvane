@@ -26,7 +26,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
-use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use shared_types::repository_insights::{AgentToolRunStats, RepositoryAgentRunStatsOutcome};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,6 +59,7 @@ const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte off
 const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const INJECT_ACCOUNT_REQUIRED: &str = "credential injection requires an account pin in the request";
+const INJECT_ACCOUNT_LOCAL_ONLY: &str = "an Antigravity account runs only on this computer";
 const INJECT_REMOTE_ONLY: &str = "credential injection requires --remote";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
@@ -128,6 +129,7 @@ const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
 const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
 const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
+const ACCOUNT_HELP: &str = "Run with this model account instead of the agent from the settings";
 const AUTHOR_ABOUT: &str =
     "Show the author artifact for a run, or start a Feature author run with --title and --task";
 const UNBORN_HEAD: &str = "the repository has no commits to author against";
@@ -167,7 +169,7 @@ const LIST_COMMAND: &str = "agent.run.list";
 const STATS_COMMAND: &str = "agent.stats";
 const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
 const STATS_AMOUNT_NOT_REPORTED: &str = "amount not reported";
-const STATS_TOKENS_NOT_REPORTED: &str = "not reported";
+const STATS_NOT_REPORTED: &str = "not reported";
 const STATS_USD_MICROS: u64 = 1_000_000;
 const STATS_USD_MICRO_DIGITS: usize = 6;
 const REPLAY_COMMAND: &str = "agent.run.replay";
@@ -431,6 +433,8 @@ pub enum RunCommand {
         title: Option<String>,
         #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
         task: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "title", help = ACCOUNT_HELP)]
+        account: Option<String>,
     },
     #[command(about = PUBLISH_ABOUT)]
     Publish {
@@ -732,7 +736,10 @@ async fn run_local(
     run_with_services(command, local, store, &services, json).await
 }
 
-fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
+pub(crate) fn parse_run_request(
+    request: &str,
+    model: Option<String>,
+) -> Result<AgentRunRequest, Failure> {
     let mut request: AgentRunRequest = parse_payload(request, REQUEST_INVALID)?;
     if let Some(model) = model {
         request.input = request.input.with_provider_model(ModelField::new(model)?);
@@ -755,6 +762,9 @@ async fn local_injected_credential(
         &store, &data_dir, account_id, &transport,
     )
     .await?;
+    if profile.payload().is_empty() {
+        return Err(Error::Validation { reason: INJECT_ACCOUNT_LOCAL_ONLY.to_owned() }.into());
+    }
     Ok(InjectedCredential::from_profile(&profile))
 }
 
@@ -820,7 +830,8 @@ async fn run_remote(
         RunCommand::Author { run_id: Some(run_id), .. } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
-        RunCommand::Author { run_id: None, title: Some(title), task: Some(task) } => {
+        RunCommand::Author { run_id: None, title: Some(title), task: Some(task), account } => {
+            let account = account.map(account_id_value).transpose()?;
             let head = source
                 .read(ReadOperation::Status {})
                 .await?
@@ -829,7 +840,7 @@ async fn run_remote(
                 .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
             (
                 AUTHOR_START_COMMAND,
-                AgentRunOperation::StartAuthor { head, title, instructions: task },
+                AgentRunOperation::StartAuthor { head, title, instructions: task, account },
             )
         }
         RunCommand::Author { run_id: None, .. } => return Err(command_unsupported()),
@@ -913,7 +924,9 @@ async fn run_remote(
         AgentRunResult::Author(artifact) => debug_output(AUTHOR_COMMAND, &artifact),
         AgentRunResult::Publish(outcome) => debug_output(PUBLISH_COMMAND, &outcome),
         AgentRunResult::Session(session) => session_output(&session),
-        AgentRunResult::Log(_) => Err(result_mismatch(name)),
+        AgentRunResult::Log(_)
+        | AgentRunResult::WaitingToolCalls(_)
+        | AgentRunResult::ToolCallAnswered => Err(result_mismatch(name)),
         AgentRunResult::Owners(page) => ownership_page_output(page),
         AgentRunResult::OwnerField(result) => owner_field_result_output(result),
     }
@@ -1073,6 +1086,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
                     }
                 )
             })
+            .chain(ready.by_agent.iter().map(agent_tool_line))
             .collect::<Vec<_>>()
             .join("\n"),
         RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {
@@ -1082,10 +1096,32 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
     bounded_output(STATS_COMMAND, stats, text)
 }
 
+fn agent_tool_line(row: &AgentToolRunStats) -> String {
+    let agent = row.agent.map(|agent| format!("{agent:?}"));
+    let named = |name: Option<String>| match name {
+        Some(name) => name.escape_debug().to_string(),
+        None => STATS_NOT_REPORTED.to_owned(),
+    };
+    format!(
+        "{}\t{}\t{} runs\t{} finished\t{} completed\t{} ms\t{} in a pull request\t{} merged\t{} edited after the run ({} / {} merged runs known)",
+        named(agent),
+        named(row.provider.clone()),
+        row.run_count,
+        row.finished_count,
+        row.completed_count,
+        row.total_duration_ms,
+        row.delivered_count,
+        row.merged_count,
+        row.edited_count,
+        row.edit_known_count,
+        row.merged_count,
+    )
+}
+
 fn reported_tokens(tokens: Option<u64>) -> String {
     match tokens {
         Some(tokens) => tokens.to_string(),
-        None => STATS_TOKENS_NOT_REPORTED.to_owned(),
+        None => STATS_NOT_REPORTED.to_owned(),
     }
 }
 
@@ -1343,6 +1379,13 @@ fn remote_unavailable() -> Failure {
         },
     }
     .into()
+}
+
+pub async fn subscription_snapshot(store: Arc<SqlStore>, root: &Path) -> Result<Output, Failure> {
+    let profile_root = model_providers::model_provider_profile_root(root);
+    let mut snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
+    snapshot.accounts.retain(|account| !account.paid_by_key());
+    bounded_output(SNAPSHOT_COMMAND, &snapshot, model_text(&snapshot))
 }
 
 pub async fn model_with_store(
@@ -1727,6 +1770,9 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             if let Some(reason) = relay_reason {
                 lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
             }
+        }
+        Some(shared_types::agent_runtime::RunFailure::ModelAccountRefused { refusal }) => {
+            lines.push(refusal.to_string());
         }
         Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
             lines.push(INBOX_RELAY_EXITED_LABEL.to_owned());

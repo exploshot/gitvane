@@ -29,6 +29,7 @@ const HOME_CLI_DIRECTORIES: [&str; 5] =
     [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const GUEST_PROGRAM_CODEX: &str = "codex";
 const GUEST_PROGRAM_CLAUDE: &str = "claude";
+const GUEST_PROGRAM_ANTIGRAVITY: &str = "antigravity";
 pub const LOCAL_TASK_PROFILE: &str = "local-task";
 const WORKER_TTL: Duration = Duration::from_secs(3600);
 const WORKER_HEARTBEAT: Duration = Duration::from_secs(1);
@@ -42,7 +43,7 @@ static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 pub struct RunLaunchConfig {
     profiles: BTreeMap<String, Arc<WorkerProcessProfile>>,
     guest_profiles: BTreeMap<String, GuestLaunchProfile>,
-    installed_guest_profiles: Option<[GuestLaunchProfile; 2]>,
+    installed_guest_profiles: Option<[GuestLaunchProfile; 3]>,
     invalid: bool,
 }
 
@@ -104,6 +105,7 @@ impl RunLaunchConfig {
             let profile = match cli {
                 AgentCli::Codex => &profiles[0],
                 AgentCli::ClaudeCode => &profiles[1],
+                AgentCli::Antigravity => &profiles[2],
             };
             (profile.clone(), Vec::new())
         };
@@ -115,10 +117,12 @@ impl RunLaunchConfig {
 
     pub fn with_installed_guest_image(mut self) -> Self {
         self.installed_guest_profiles =
-            Some([AgentCli::Codex, AgentCli::ClaudeCode].map(|cli| GuestLaunchProfile {
-                program: guest_program(cli).to_owned(),
-                arguments: Vec::new(),
-                environment_names: Vec::new(),
+            Some([AgentCli::Codex, AgentCli::ClaudeCode, AgentCli::Antigravity].map(|cli| {
+                GuestLaunchProfile {
+                    program: guest_program(cli).to_owned(),
+                    arguments: Vec::new(),
+                    environment_names: Vec::new(),
+                }
             }));
         self
     }
@@ -369,6 +373,7 @@ fn guest_program(cli: AgentCli) -> &'static str {
     match cli {
         AgentCli::Codex => GUEST_PROGRAM_CODEX,
         AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
+        AgentCli::Antigravity => GUEST_PROGRAM_ANTIGRAVITY,
     }
 }
 

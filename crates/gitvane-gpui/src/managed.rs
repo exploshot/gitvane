@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::antigravity;
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
@@ -9,7 +10,9 @@ use gitvane_core::issue_trackers::{
     put_binding_impl, remove_binding_admitted, remove_binding_impl,
     remove_leftover_credentials_impl, update_connection_impl,
 };
-use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
+use gitvane_core::model_providers::{
+    self, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
+};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
@@ -91,6 +94,15 @@ async fn blocking<T: Send + 'static>(
 
 fn account(id: String) -> Result<AccountId> {
     AccountId::try_from(id).map_err(|reason| Error::AccountRegistry { reason })
+}
+
+async fn change_model_accounts(
+    store: Arc<SqlStore>,
+    root: &Path,
+    revision: String,
+    mutation: AccountRegistryMutation,
+) -> Result<Option<EngineOutcome>> {
+    model_providers::mutate_with_probe(store, root, revision, mutation).await.map(|_| None)
 }
 
 fn engine_runtime(engine: Option<RepositoryRuntime>) -> Result<RepositoryRuntime> {
@@ -213,12 +225,14 @@ impl LoginBook {
         match (position, tool, status.phase) {
             (Some(position), _, ModelProviderLoginPhase::Running) => {
                 logins[position].terminal_fallback = status.terminal_fallback;
+                logins[position].sign_in_url.clone_from(&status.sign_in_url);
             }
             (None, Some(tool), ModelProviderLoginPhase::Running) => logins.push(ModelLogin {
                 account_id: id.clone(),
                 tool,
                 connecting: true,
                 terminal_fallback: status.terminal_fallback,
+                sign_in_url: status.sign_in_url.clone(),
             }),
             (Some(position), _, _) => {
                 logins.remove(position);
@@ -754,41 +768,65 @@ impl ManagedBackend {
                 ManagedCommand::SetModelEnabled { account: id, enabled, revision } => {
                     let mutation =
                         AccountRegistryMutation::SetEnabled { account: account(id)?, enabled };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::RenameModel { account: id, label, revision } => {
                     let mutation = AccountRegistryMutation::Rename { account: account(id)?, label };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::SetModelConcurrency { account: id, cap, revision } => {
                     let mutation = AccountRegistryMutation::SetConcurrency {
                         account: account(id)?,
                         concurrency_cap: cap,
                     };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::ReorderModels { order, revision } => {
                     let order = order.into_iter().map(account).collect::<Result<Vec<_>>>()?;
                     let mutation = AccountRegistryMutation::Reorder(order);
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
-                ManagedCommand::AddModel { tool, label, credential, cap } => {
-                    model_providers::add_other_connection(
-                        store, &root, tool, label, credential, cap,
+                ManagedCommand::AddModel { service, label, key, cap } => {
+                    let account = NewKeyAccount {
+                        service,
+                        label,
+                        secret: key.secret()?,
+                        concurrency_cap: cap,
+                    };
+                    let id = model_providers::add_key_account(Arc::clone(&store), &root, account)
+                        .await?;
+                    model_providers::check_account_key(store, id).await.map(|_| None)
+                }
+                ManagedCommand::ReplaceModelKey { account: id, key } => {
+                    model_providers::replace_account_key(
+                        Arc::clone(&store),
+                        id.clone(),
+                        key.secret()?,
                     )
-                    .await
-                    .map(|_| None)
+                    .await?;
+                    model_providers::check_account_key(store, id).await.map(|_| None)
+                }
+                ManagedCommand::TestModelKey(id) => {
+                    model_providers::check_account_key(store, id).await.map(|_| None)
+                }
+                ManagedCommand::SetModelAutomatic { account: id, automatic_use, revision } => {
+                    let mutation = AccountRegistryMutation::SetAutomaticUse {
+                        account: account(id)?,
+                        automatic_use,
+                    };
+                    change_model_accounts(store, &root, revision, mutation).await
+                }
+                ManagedCommand::SetModelLimit { account: id, limit, revision } => {
+                    let mutation = AccountRegistryMutation::SetRunLimit {
+                        account: account(id)?,
+                        limit: limit.amount(),
+                    };
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::BeginRenameModel { .. }
                 | ManagedCommand::BeginRemoveModel { .. }
+                | ManagedCommand::BeginReplaceModelKey(_)
+                | ManagedCommand::BeginModelLimit { .. }
                 | ManagedCommand::BeginRemoveTracker(_)
                 | ManagedCommand::BeginEditTracker(_)
                 | ManagedCommand::BeginRevokeConsent { .. }
@@ -796,15 +834,24 @@ impl ManagedBackend {
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)
+                | ManagedCommand::OpenLink(_)
+                | ManagedCommand::BeginModelCode(_)
                 | ManagedCommand::SetModelMenu(_)
                 | ManagedCommand::CopyText(_) => {
                     Err(Error::Validation { reason: copy::MANAGED_COMMAND_VIEW_ONLY.to_owned() })
                 }
+                ManagedCommand::SubmitModelCode { account, code } => {
+                    model_providers::submit_login_code(&account, &code).map(|()| None)
+                }
+                ManagedCommand::SignOutModel(id) => {
+                    antigravity::sign_out(store, &root, &account(id)?).await.map(|()| None)
+                }
+                ManagedCommand::DownloadAntigravity => {
+                    antigravity::download(store, &data_dir).await.map(|()| None)
+                }
                 ManagedCommand::RemoveModel { account: id, revision } => {
                     let mutation = AccountRegistryMutation::Remove(account(id)?);
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::ActivateLayer(name) => {
                     user_layers::activate(&data_dir, &name).await.map(|_| None)

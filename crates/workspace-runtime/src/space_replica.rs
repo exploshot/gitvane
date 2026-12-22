@@ -479,7 +479,10 @@ impl OpenSpace {
     pub(crate) fn owner(&self, identity: &DocumentIdentity) -> Result<Option<String>> {
         if !matches!(
             identity.kind(),
-            TeamDocumentKind::Threads | TeamDocumentKind::ReviewState | TeamDocumentKind::Multiplan
+            TeamDocumentKind::Threads
+                | TeamDocumentKind::ReviewState
+                | TeamDocumentKind::Multiplan
+                | TeamDocumentKind::WeeklyTotals
         ) || !identity.belongs_to(self.space)
         {
             return Ok(None);
@@ -493,6 +496,9 @@ impl OpenSpace {
                 Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere }) => {}
                 Err(error) => return Err(error),
             }
+        }
+        if identity.kind() == TeamDocumentKind::WeeklyTotals {
+            return store::team_document_repository(&self.store, &identity.name());
         }
         Ok(None)
     }

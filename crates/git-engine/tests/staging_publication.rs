@@ -24,6 +24,7 @@ fn editor_change_before_publication_preserves_newer_bytes() -> std::io::Result<(
     let prefixed = directory.path().join("prefixed.txt");
     atomic_write::publish_prefixed(&prefixed, ORIGINAL, true, PREFIX)?;
     assert_eq!(std::fs::read(prefixed)?, ORIGINAL);
+
     let entries = std::fs::read_dir(directory.path())?.collect::<Result<Vec<_>, _>>()?;
     assert_eq!(entries.len(), 2);
     assert!(
@@ -31,5 +32,23 @@ fn editor_change_before_publication_preserves_newer_bytes() -> std::io::Result<(
             .iter()
             .all(|entry| !entry.file_name().as_encoded_bytes().starts_with(PREFIX.as_bytes()))
     );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let created = directory.path().join("created.txt");
+        let permissions = std::fs::Permissions::from_mode(0o640);
+        atomic_write::publish_new_with(&created, ORIGINAL, permissions)?;
+        assert_eq!(std::fs::read(&created)?, ORIGINAL);
+        assert_eq!(std::fs::metadata(&created)?.permissions().mode() & 0o777, 0o640);
+        let collision = atomic_write::publish_new_with(
+            &created,
+            SELECTED,
+            std::fs::Permissions::from_mode(0o640),
+        );
+        assert_eq!(collision.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&created)?, ORIGINAL);
+    }
     Ok(())
 }

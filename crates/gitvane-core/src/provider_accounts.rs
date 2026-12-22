@@ -671,7 +671,7 @@ impl Session {
         number: u64,
     ) -> Result<ProviderIssue> {
         let identity = repository_identity(self.adapter.scope(), &repository)?;
-        self.adapter.issue(&identity, number).await
+        self.adapter.issue(&identity, number, &|_| Ok(())).await
     }
 
     pub async fn transition_issue(

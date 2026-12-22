@@ -54,6 +54,8 @@ pub enum AccountRegistryMutation {
     SetEnabled { account: AccountId, enabled: bool },
     SetConcurrency { account: AccountId, concurrency_cap: usize },
     Rename { account: AccountId, label: String },
+    SetAutomaticUse { account: AccountId, automatic_use: bool },
+    SetRunLimit { account: AccountId, limit: u64 },
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -213,6 +215,13 @@ fn revision(payload: &[u8]) -> String {
     format!("{:x}", Sha256::digest(payload))
 }
 
+fn registry_revision(record: Option<&Record<Vec<u8>>>) -> String {
+    match record {
+        Some(record) => revision(&record.value),
+        None => revision(&[]),
+    }
+}
+
 fn registry_record(snapshot: &Snapshot) -> Result<Option<Record<Vec<u8>>>> {
     snapshot.get(&DURABLE_ACCOUNT_REGISTRY, &singleton_key())
 }
@@ -224,6 +233,23 @@ fn select_after_removal(
     let mut remaining = selection.ordered_accounts().filter(|id| *id != removed).cloned();
     let default_account = remaining.next()?;
     Some(AccountSelection { default_account, fallbacks: remaining.collect() })
+}
+
+fn unknown_account(account: &AccountId) -> Error {
+    refusal(Rejection::UnknownAccount {
+        field: FIELD_ACCOUNTS,
+        account: account.as_str().to_owned(),
+    })
+}
+
+fn profile_mut<'a>(
+    accounts: &'a mut [AccountProfile],
+    account: &AccountId,
+) -> Result<&'a mut AccountProfile> {
+    accounts
+        .iter_mut()
+        .find(|profile| &profile.id == account)
+        .ok_or_else(|| unknown_account(account))
 }
 
 fn mutate_registry(
@@ -241,10 +267,7 @@ fn mutate_registry(
             let original = accounts.len();
             accounts.retain(|account| account.id != id);
             if accounts.len() == original {
-                return Err(refusal(Rejection::UnknownAccount {
-                    field: FIELD_ACCOUNTS,
-                    account: id.as_str().to_owned(),
-                }));
+                return Err(unknown_account(&id));
             }
             global_selections = global_selections
                 .into_iter()
@@ -272,62 +295,38 @@ fn mutate_registry(
                     return Err(refusal(Rejection::DuplicateEntry { field: FIELD_ACCOUNTS }));
                 }
                 if !accounts.iter().any(|account| &account.id == id) {
-                    return Err(refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: id.as_str().to_owned(),
-                    }));
+                    return Err(unknown_account(id));
                 }
             }
             for account in &accounts {
                 if !order.contains(&account.id) {
-                    return Err(refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: account.id.as_str().to_owned(),
-                    }));
+                    return Err(unknown_account(&account.id));
                 }
             }
             let mut reordered = Vec::with_capacity(accounts.len());
             for id in order {
-                let index =
-                    accounts.iter().position(|account| account.id == id).ok_or_else(|| {
-                        refusal(Rejection::UnknownAccount {
-                            field: FIELD_ACCOUNTS,
-                            account: id.as_str().to_owned(),
-                        })
-                    })?;
+                let index = accounts
+                    .iter()
+                    .position(|account| account.id == id)
+                    .ok_or_else(|| unknown_account(&id))?;
                 reordered.push(accounts.remove(index));
             }
             accounts = reordered;
         }
         AccountRegistryMutation::SetEnabled { account, enabled } => {
-            let profile =
-                accounts.iter_mut().find(|profile| profile.id == account).ok_or_else(|| {
-                    refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: account.as_str().to_owned(),
-                    })
-                })?;
-            profile.enabled = enabled;
+            profile_mut(&mut accounts, &account)?.enabled = enabled;
         }
         AccountRegistryMutation::SetConcurrency { account, concurrency_cap } => {
-            let profile =
-                accounts.iter_mut().find(|profile| profile.id == account).ok_or_else(|| {
-                    refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: account.as_str().to_owned(),
-                    })
-                })?;
-            profile.concurrency_cap = concurrency_cap;
+            profile_mut(&mut accounts, &account)?.concurrency_cap = concurrency_cap;
         }
         AccountRegistryMutation::Rename { account, label } => {
-            let profile =
-                accounts.iter_mut().find(|profile| profile.id == account).ok_or_else(|| {
-                    refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: account.as_str().to_owned(),
-                    })
-                })?;
-            profile.label = label;
+            profile_mut(&mut accounts, &account)?.label = label;
+        }
+        AccountRegistryMutation::SetAutomaticUse { account, automatic_use } => {
+            profile_mut(&mut accounts, &account)?.automatic_use = automatic_use;
+        }
+        AccountRegistryMutation::SetRunLimit { account, limit } => {
+            profile_mut(&mut accounts, &account)?.run_limit = Some(limit);
         }
     }
     AccountRegistry::new(accounts, global_selections, repository_overrides).map_err(refusal)
@@ -549,7 +548,10 @@ impl SqlStore {
         let ModelPoolBindingLane { lane, vendor, model, version } = binding;
         ModelField::new(model.clone())?;
         ModelField::new(version.clone())?;
-        if !matches!(vendor.as_str(), "anthropic" | "openai" | "other" | "ollama" | "lmstudio") {
+        if !matches!(
+            vendor.as_str(),
+            "anthropic" | "openai" | "google" | "other" | "ollama" | "lmstudio"
+        ) {
             return Err(persistence());
         }
         let lane = match lane {
@@ -608,6 +610,21 @@ impl SqlStore {
         })
     }
 
+    pub fn require_removable_model_account(
+        &self,
+        expected_revision: String,
+        account: AccountId,
+    ) -> Result<()> {
+        let durable = self.durable_handle();
+        self.read_blocking(move || {
+            let snapshot = durable.snapshot()?;
+            if registry_revision(registry_record(&snapshot)?.as_ref()) != expected_revision {
+                return Err(refusal(Rejection::RevisionConflict));
+            }
+            ensure_account_idle(&snapshot, &account)
+        })
+    }
+
     pub fn mutate_configured_account_registry(
         &self,
         expected_revision: String,
@@ -617,11 +634,7 @@ impl SqlStore {
         self.write_blocking(payload_bytes_of(&(&expected_revision, &mutation))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let row = registry_record(snapshot)?;
-                let current_revision = match &row {
-                    Some(record) => revision(&record.value),
-                    None => revision(&[]),
-                };
-                if current_revision != expected_revision {
+                if registry_revision(row.as_ref()) != expected_revision {
                     return Err(refusal(Rejection::RevisionConflict));
                 }
                 if let AccountRegistryMutation::Remove(account) = &mutation {

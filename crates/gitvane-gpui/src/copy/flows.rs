@@ -1,4 +1,6 @@
-use workspace_runtime::flows::{FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CLAUDE, FLOW_AGENT_CODEX};
+use workspace_runtime::flows::{
+    FLOW_AGENT_ANTIGRAVITY, FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CLAUDE, FLOW_AGENT_CODEX,
+};
 
 use super::SPACED_ARROW;
 
@@ -219,6 +221,7 @@ pub const FLOW_DECISION_STALE: &str =
     "The run changed since it was shown, so the decision was not sent";
 pub const FLOW_CREATED_NOT_OPENED: &str =
     "The new flow is in the list; it was not opened over your unsaved edits";
+pub const FLOW_SPENDING_LIMIT: &str = "Spending limit of this flow";
 pub const FLOW_ISOLATION_CHECKING: &str = "Checking agent isolation";
 pub const FLOW_ISOLATION_FAILED: &str = "Agent isolation could not be checked";
 pub const FLOW_ISOLATION_UNAVAILABLE: &str = "Agent isolation is unavailable";
@@ -238,12 +241,12 @@ pub const FLOW_INSPECTOR_ROLE: &str = "Agent role";
 pub const FLOW_INSPECTOR_ROLE_PLACEHOLDER: &str = "Describe the agent role";
 pub const FLOW_INSPECTOR_PROVIDER: &str = "Agent";
 pub const FLOW_INSPECTOR_PROVIDER_NONE: &str = "Not set";
-pub const FLOW_INSPECTOR_PROVIDER_CHANGE: &str = "Change";
 pub fn flow_agent_label(value: &str) -> &str {
     match value {
         FLOW_AGENT_AUTOMATIC => "Automatic",
         FLOW_AGENT_CODEX => "Codex",
         FLOW_AGENT_CLAUDE => "Claude Code",
+        FLOW_AGENT_ANTIGRAVITY => "Antigravity",
         model => model,
     }
 }

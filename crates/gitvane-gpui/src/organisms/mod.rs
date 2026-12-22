@@ -67,6 +67,7 @@ mod node_canvas;
 mod operations;
 mod presence_overlay;
 mod preview_comparison_panel;
+mod preview_configuration_dialog;
 mod provider_review;
 mod pull_request_browser;
 mod pull_request_centre;
@@ -192,7 +193,7 @@ pub use modal_overlay::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
     modal_footer, modal_frame, modal_frame_sized, modal_shell, scrim_modal,
 };
-pub use model_provider_form::model_provider_form;
+pub use model_provider_form::{model_provider_dialog, model_provider_form};
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
 pub use node_canvas::{
@@ -205,6 +206,7 @@ pub use operations::{
 };
 pub use presence_overlay::presence_overlay;
 pub use preview_comparison_panel::preview_comparison_panel;
+pub use preview_configuration_dialog::preview_configuration_dialog;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };

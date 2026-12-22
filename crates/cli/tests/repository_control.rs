@@ -237,6 +237,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.agents.maxConcurrentAgents" => ("2", json!(2)),
         "app.agents.codexModel" => ("gpt-test-model", json!("gpt-test-model")),
         "app.agents.claudeCodeModel" => ("claude-test-model", json!("claude-test-model")),
+        "app.agents.antigravityModel" => ("gemini-test-model", json!("gemini-test-model")),
         "app.sandboxing.isolationBackend" => ("microVm", json!("microVm")),
         "app.sandboxing.networkPolicy" => ("off", json!("off")),
         "app.sandboxing.cpuCount" => ("2", json!(2)),
@@ -251,6 +252,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.worktrees.pruneStaleOnOpen" => ("true", json!(true)),
         "app.diffScope" => ("scrolling", json!("scrolling")),
         "app.feedback.lastEmail" => ("dev@example.test", json!("dev@example.test")),
+        "app.presence.shareWeeklyTotals" => ("true", json!(true)),
         "app.presence.showPointer" => ("on", json!("on")),
         "app.presence.relay" => ("own", json!("own")),
         "app.presence.relayUrl" => {

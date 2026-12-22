@@ -1,7 +1,7 @@
 use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
-use crate::reply::{Failure, expect_read, expect_variant, result_mismatch};
+use crate::reply::{Failure, expect_read, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError, HostFailure};
 use gitvane_core::remote_consent::{ConsentEnvironment, DeploymentConsentService};
@@ -22,11 +22,13 @@ use shared_types::remote_protocol::{
     RpcResponse,
 };
 use shared_types::remote_workers::WorkerControlOperation;
+use shared_types::repository_insights::{OwnershipGaps, RepositoryActivity};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress, RepositorySettings,
 };
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
+use std::collections::HashMap;
 use std::io::{ErrorKind, IsTerminal};
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
@@ -34,6 +36,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UnixStream;
+use tokio::sync::watch;
 use workspace_runtime::{
     agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
@@ -44,6 +47,7 @@ use workspace_runtime::{
         SOCKET_CONNECT_OPERATION, SOCKET_NAME, SocketProbe, TOKEN_NAME, explicit_runtime,
         probe_socket, run_host_directory, runtime_base, runtime_candidates, socket_absent,
     },
+    file_hotspots::FileHotspots,
     flow_remote::{FlowOperation, FlowResult},
     graph_cache::GraphCacheService,
     history_index::HistoryIndexService,
@@ -119,7 +123,7 @@ const HISTORY_FILTER_UNSUPPORTED: &str =
     "remote history snapshot reads do not support --solo-ref or --hidden-ref";
 const HISTORY_SERVICE_MISSING: &str = "local history index service is unavailable";
 const HISTORY_SHUTDOWN_OPERATION: &str = "cli_history_shutdown";
-const HISTORY_PROGRESS_POLL: Duration = Duration::from_millis(25);
+const HISTORY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 const DIFF_PROGRESS_POLL: Duration = Duration::from_millis(25);
 const DIFF_QUERY_OPERATION: &str = "get_diff";
 const DIFF_PROGRESS_LABEL: &str = "Diff progress";
@@ -653,18 +657,82 @@ impl Target {
         operation: ReadOperation,
         seed_filter: Option<shared_types::GraphSeedFilter>,
     ) -> Result<ReadResult, Failure> {
-        match self {
-            Self::Local(local) => local.indexed_read(operation, seed_filter).await,
-            Self::Remote(_) => {
-                if seed_filter.is_some() {
-                    return Err(Error::Validation {
-                        reason: HISTORY_FILTER_UNSUPPORTED.to_owned(),
-                    }
-                    .into());
+        operation.validate_indexed_history()?;
+        if matches!(
+            &operation,
+            ReadOperation::CurrentFileHotspots { .. }
+                | ReadOperation::CurrentOwnershipGaps { .. }
+                | ReadOperation::RepositoryActivity { .. }
+        ) {
+            let mut changes = self.index_changes()?;
+            loop {
+                let result = self.read(operation.clone()).await?;
+                if !awaits_history(&result) {
+                    return Ok(result);
                 }
-                self.read(operation).await
+                changes.changed_within(HISTORY_RETRY_INTERVAL).await?;
             }
         }
+        let local = match self {
+            Self::Local(local) => local,
+            Self::Remote(_) if seed_filter.is_some() => {
+                return Err(
+                    Error::Validation { reason: HISTORY_FILTER_UNSUPPORTED.to_owned() }.into()
+                );
+            }
+            Self::Remote(_) => return self.read(operation).await,
+        };
+        let snapshot = match &operation {
+            ReadOperation::CommitIndexProgress { snapshot } => {
+                return local.host_index_progress(snapshot, seed_filter.as_ref()).await;
+            }
+            ReadOperation::CommitIndexStatus { .. } => {
+                expect_read!(self.read(operation).await?, CommitIndexStatus(started), READ_COMMAND);
+                return Ok(ReadResult::CommitIndexStatus(
+                    self.wait_history(&started.snapshot).await?,
+                ));
+            }
+            ReadOperation::CommitRange { snapshot, .. }
+            | ReadOperation::CommitPosition { snapshot, .. }
+            | ReadOperation::FileHotspots { snapshot, .. }
+            | ReadOperation::GraphDateMap { snapshot }
+            | ReadOperation::GraphDateSelection { snapshot, .. }
+            | ReadOperation::GraphHeatRange { snapshot, .. } => snapshot,
+            _ => return Err(result_mismatch(READ_COMMAND)),
+        };
+        let started = self
+            .read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false })
+            .await?;
+        expect_read!(started, CommitIndexStatus(started), READ_COMMAND);
+        if started.snapshot != *snapshot {
+            return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
+        }
+        self.wait_history(snapshot).await?;
+        self.read(operation).await
+    }
+
+    pub async fn wait_history(
+        &self,
+        snapshot: &str,
+    ) -> Result<shared_types::HistoryIndexStatus, Failure> {
+        let mut changes = self.index_changes()?;
+        loop {
+            let result = self
+                .read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
+                .await?;
+            expect_read!(result, CommitIndexProgress(progress), READ_COMMAND);
+            if progress.is_complete {
+                return Ok(progress);
+            }
+            changes.changed_within(HISTORY_RETRY_INTERVAL).await?;
+        }
+    }
+
+    pub fn index_changes(&self) -> Result<IndexChanges<'_>, Error> {
+        Ok(match self {
+            Self::Local(local) => IndexChanges::Local(local.history_index()?.subscribe_progress()),
+            Self::Remote(remote) => IndexChanges::Remote { remote, seen: None },
+        })
     }
 
     pub async fn agent_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
@@ -900,12 +968,7 @@ impl Target {
     pub async fn close(self) -> Result<(), shared_errors::Error> {
         match self {
             Self::Local(local) => {
-                let history = local
-                    .services
-                    .history_index
-                    .as_ref()
-                    .ok_or_else(|| Error::Ipc { detail: HISTORY_SERVICE_MISSING.to_owned() })?;
-                let history = Arc::clone(history);
+                let history = Arc::clone(local.history_index()?);
                 tokio::task::spawn_blocking(move || history.shutdown()).await.map_err(|error| {
                     Error::Repo {
                         operation: HISTORY_SHUTDOWN_OPERATION,
@@ -917,6 +980,49 @@ impl Target {
             Self::Remote(remote) => remote.close().await,
         }
     }
+}
+
+pub enum IndexChanges<'a> {
+    Local(watch::Receiver<HashMap<String, u64>>),
+    Remote { remote: &'a Remote, seen: Option<u64> },
+}
+
+impl IndexChanges<'_> {
+    pub async fn changed(&mut self) -> Result<(), Failure> {
+        match self {
+            Self::Local(changes) => {
+                changes.changed().await.map_err(|_| Error::HistoryIndexServiceStopped.into())
+            }
+            Self::Remote { remote, seen } => {
+                let operation = RepositoryOperation::IndexProgress { seen: *seen };
+                let RepositoryResult::IndexProgress { generation } =
+                    remote.request(operation).await?
+                else {
+                    return Err(result_mismatch(READ_COMMAND));
+                };
+                *seen = generation;
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn changed_within(&mut self, budget: Duration) -> Result<(), Failure> {
+        match tokio::time::timeout(budget, self.changed()).await {
+            Ok(outcome) => outcome,
+            Err(_) => Ok(()),
+        }
+    }
+}
+
+fn awaits_history(result: &ReadResult) -> bool {
+    matches!(
+        result,
+        ReadResult::FileHotspots(FileHotspots::IndexBuilding | FileHotspots::SnapshotReplaced)
+            | ReadResult::OwnershipGaps(
+                OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced
+            )
+            | ReadResult::RepositoryActivity(RepositoryActivity::Building)
+    )
 }
 
 pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnavailable> {
@@ -1356,104 +1462,43 @@ impl Local {
         }
     }
 
-    async fn indexed_read(
-        &self,
-        operation: ReadOperation,
-        seed_filter: Option<shared_types::GraphSeedFilter>,
-    ) -> Result<ReadResult, Failure> {
-        operation.validate_indexed_history()?;
-        if let ReadOperation::CommitIndexProgress { snapshot } = &operation {
-            let repository = self
-                .path
-                .to_str()
-                .ok_or_else(|| Error::RepositoryPathUnavailable { path: self.path.clone() })?;
-            let admission = self.admission()?;
-            let captured = git_engine::capture_commit_history_snapshot(
-                repository,
-                seed_filter.as_ref(),
-                || self.scope.validate_repository_admission(&admission),
-            )?;
-            if captured.identity() != snapshot {
-                return Err(
-                    Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into()
-                );
-            }
-            let data_dir = data_dir::app_data_dir()?;
-            let host = HostClient::discover(data_dir)
-                .await
-                .map_err(|_| history_progress_unavailable())?
-                .ok_or_else(history_progress_unavailable)?;
-            let result = host.read(self.path.clone(), operation.clone()).await.map_err(
-                |error| match error {
-                    HostDispatchError::Unavailable(_) => history_progress_unavailable(),
-                    HostDispatchError::Failure(failure) => host_failure(failure),
-                },
-            )?;
-            result.validate_indexed_history(&operation)?;
-            return Ok(result);
-        }
-        if matches!(&operation, ReadOperation::CommitIndexStatus { .. }) {
-            expect_read!(self.read(operation).await?, CommitIndexStatus(started), READ_COMMAND);
-            let completed = self.wait_history(&started.snapshot).await?;
-            return Ok(ReadResult::CommitIndexStatus(completed));
-        }
-        if matches!(
-            &operation,
-            ReadOperation::CurrentFileHotspots { .. } | ReadOperation::CurrentOwnershipGaps { .. }
-        ) {
-            loop {
-                let result = self.read(operation.clone()).await?;
-                if matches!(
-                    &result,
-                    ReadResult::FileHotspots(
-                        workspace_runtime::file_hotspots::FileHotspots::IndexBuilding
-                            | workspace_runtime::file_hotspots::FileHotspots::SnapshotReplaced
-                    ) | ReadResult::OwnershipGaps(
-                        shared_types::repository_insights::OwnershipGaps::IndexBuilding
-                            | shared_types::repository_insights::OwnershipGaps::SnapshotReplaced
-                    )
-                ) {
-                    tokio::time::sleep(HISTORY_PROGRESS_POLL).await;
-                    continue;
-                }
-                return Ok(result);
-            }
-        }
-        expect_variant!(
-            &operation,
-            (ReadOperation::CommitRange { snapshot, .. }
-                | ReadOperation::CommitPosition { snapshot, .. }
-                | ReadOperation::FileHotspots { snapshot, .. }
-                | ReadOperation::GraphDateMap { snapshot }
-                | ReadOperation::GraphDateSelection { snapshot, .. }
-                | ReadOperation::GraphHeatRange { snapshot, .. }),
-            READ_COMMAND
-        );
-        let started = self
-            .read(ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false })
-            .await?;
-        expect_read!(started, CommitIndexStatus(started), READ_COMMAND);
-        if started.snapshot != *snapshot {
-            return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
-        }
-        self.wait_history(snapshot).await?;
-        self.read(operation).await
+    fn history_index(&self) -> Result<&Arc<HistoryIndexService>, Error> {
+        self.services
+            .history_index
+            .as_ref()
+            .ok_or_else(|| Error::Ipc { detail: HISTORY_SERVICE_MISSING.to_owned() })
     }
 
-    async fn wait_history(
+    async fn host_index_progress(
         &self,
         snapshot: &str,
-    ) -> Result<shared_types::HistoryIndexStatus, Failure> {
-        loop {
-            let result = self
-                .read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
-                .await?;
-            expect_read!(result, CommitIndexProgress(progress), READ_COMMAND);
-            if progress.is_complete {
-                return Ok(progress);
-            }
-            tokio::time::sleep(HISTORY_PROGRESS_POLL).await;
+        seed_filter: Option<&shared_types::GraphSeedFilter>,
+    ) -> Result<ReadResult, Failure> {
+        let repository = self
+            .path
+            .to_str()
+            .ok_or_else(|| Error::RepositoryPathUnavailable { path: self.path.clone() })?;
+        let admission = self.admission()?;
+        let captured =
+            git_engine::capture_commit_history_snapshot(repository, seed_filter, || {
+                self.scope.validate_repository_admission(&admission)
+            })?;
+        if captured.identity() != snapshot {
+            return Err(Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into());
         }
+        let data_dir = data_dir::app_data_dir()?;
+        let host = HostClient::discover(data_dir)
+            .await
+            .map_err(|_| history_progress_unavailable())?
+            .ok_or_else(history_progress_unavailable)?;
+        let operation = ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() };
+        let result =
+            host.read(self.path.clone(), operation.clone()).await.map_err(|error| match error {
+                HostDispatchError::Unavailable(_) => history_progress_unavailable(),
+                HostDispatchError::Failure(failure) => host_failure(failure),
+            })?;
+        result.validate_indexed_history(&operation)?;
+        Ok(result)
     }
 
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
@@ -2218,6 +2263,8 @@ fn run_starts_agent(operation: &AgentRunOperation) -> bool {
         | AgentRunOperation::Publish { .. }
         | AgentRunOperation::Session { .. }
         | AgentRunOperation::Log { .. }
+        | AgentRunOperation::WaitingToolCalls
+        | AgentRunOperation::AnswerToolCall(_)
         | AgentRunOperation::Owners { .. }
         | AgentRunOperation::OwnerField { .. }
         | AgentRunOperation::Pause { .. }

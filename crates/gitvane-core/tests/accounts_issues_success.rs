@@ -370,7 +370,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
             .unwrap();
     assert_eq!(closed.items.len(), 1);
     assert_eq!(closed.items[0].number, 6);
-    let shown = get_provider_issue_impl(&restored, mapped.clone(), 7).await.unwrap();
+    let shown = get_provider_issue_impl(&restored, mapped.clone(), 7, &|_| Ok(())).await.unwrap();
     assert_eq!(shown.title, "Local issue");
     assert_eq!(shown.details.as_ref().unwrap().comments.as_ref().unwrap().len(), 1);
     let hover_request_start = fixture.requests.lock().unwrap().len();
@@ -390,7 +390,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
         ["/api/v3/repos/team/repo".to_owned(), "/api/v3/repos/team/repo/issues/7".to_owned(),]
     );
     assert!(matches!(
-        get_provider_issue_impl(&restored, mapped, 9).await.unwrap_err(),
+        get_provider_issue_impl(&restored, mapped, 9, &|_| Ok(())).await.unwrap_err(),
         Error::Validation { .. }
     ));
     let headless = gitvane_core::provider_accounts::Session::open_with_dependencies(

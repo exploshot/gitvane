@@ -267,6 +267,15 @@ impl ThreadFace<'_> {
                     ThreadIntent::Expand(at),
                 )
             }))
+            .children(comment.can_bridge().then(|| {
+                self.icon_control(
+                    index,
+                    ThreadControl::SendToAgent,
+                    IconName::Bot,
+                    copy::THREAD_SEND_TO_AGENT,
+                    ThreadIntent::SendToAgent(at),
+                )
+            }))
     }
 
     fn prompt(&self, index: usize, kind: CommentPromptKind) -> Option<Div> {

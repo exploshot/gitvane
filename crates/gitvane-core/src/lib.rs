@@ -2,6 +2,7 @@ pub mod account_email_logins;
 pub mod agent_run_egress;
 pub mod agent_run_setup;
 pub mod agent_tooling;
+pub mod antigravity;
 pub mod branch_integration;
 pub mod browser;
 pub mod build_identity;
@@ -94,5 +95,6 @@ pub mod stack_submission_sources;
 pub mod team_document_endpoint;
 pub mod team_thread_post_back;
 pub mod user_layers;
+pub mod waiting_tool_calls;
 
 pub use agent_mcp::rpc;

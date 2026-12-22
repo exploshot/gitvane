@@ -412,14 +412,9 @@ impl RepositorySettingsModel {
         action: RepositorySettingsAction,
     ) -> Option<RepositorySettingsOperation> {
         let settings = self.settings?;
-        match action {
-            RepositorySettingsAction::ToggleStructuralMerge => {
-                Some(RepositorySettingsOperation::SetStructuralMergeEnabled(
-                    !settings.structural_merge(),
-                ))
-            }
-            _ => None,
-        }
+        (action == RepositorySettingsAction::ToggleStructuralMerge).then(|| {
+            RepositorySettingsOperation::SetStructuralMergeEnabled(!settings.structural_merge())
+        })
     }
 
     fn grant(&self, identity: &str) -> Option<&RepositoryGrantRow> {

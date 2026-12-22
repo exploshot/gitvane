@@ -1,6 +1,5 @@
 use crate::commands::account::{AccountCommand, ProviderAccountCommand};
-use crate::commands::agent::AgentCommand;
-use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
+use crate::commands::agent::{self, AgentCommand, ModelCommand, OWNERS_COMMAND, OwnershipPage};
 use crate::commands::agent_conflict;
 use crate::commands::branch::BranchCommand;
 use crate::commands::git::{
@@ -8,6 +7,7 @@ use crate::commands::git::{
 };
 use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
+use crate::mcp_model_keys::admit_model_accounts;
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
 use crate::{Cli, Command, GlobalArgs, Target, commands};
@@ -126,6 +126,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.thread-post-back",
     "preview.config.authorize",
     "preview.config.approve",
+    "preview.config.edit",
     "preview.compare",
     "account.provider.connect",
     "account.provider.disconnect",
@@ -266,7 +267,7 @@ const PATH_KEYED_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 18] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 20] = [
     "agent.stop-host",
     "agent.launch-profile.set",
     "agent.launch-profile.clear",
@@ -282,6 +283,8 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 18] = [
     "agent.bus.release-run",
     "agent.bus.bridge",
     "agent.tool.grant-approve",
+    "agent.tool.waiting",
+    "agent.tool.answer",
     "agent.tool.server",
     "agent.tool.scope",
     "agent.conflict.discard",
@@ -1954,6 +1957,16 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
+    admit_model_accounts(&command, global).await?;
+    if matches!(
+        &command,
+        Command::Agent { command: AgentCommand::Model { command: ModelCommand::Snapshot } }
+    ) && global.remote.is_none()
+    {
+        let root = crate::data_dir::app_data_dir()?;
+        let store = Arc::new(store::open_peer_sql_store(&root)?);
+        return agent::subscription_snapshot(store, &root).await;
+    }
     if let Command::Pr { command: pr_command } = &mut command
         && pr_command.needs_mcp_account_scope()
         && global.remote.is_some()

@@ -7,7 +7,22 @@ const LEGACY_ACCOUNT_REGISTRY_SCHEMA_VERSION: u16 = 1;
 pub const ACCOUNT_REGISTRY_DIR_PREFIX: &str = "account-";
 pub const ACCOUNT_KEYCHAIN_SCHEME: &str = "keychain";
 pub const ACCOUNT_ENDPOINT_SCHEME_PREFIX: &str = "https://";
+pub const ANTHROPIC_SERVICE_URL: &str = "https://api.anthropic.com/v1";
+pub const OPENAI_SERVICE_URL: &str = "https://api.openai.com/v1";
+pub const OPENROUTER_SERVICE_URL: &str = "https://openrouter.ai/api/v1";
+pub const OPENROUTER_DEFAULT_MODEL: &str = "openai/gpt-5.1-codex-mini";
 pub const ACCOUNT_ID_BYTES: usize = 36;
+pub const MICRO_USD_PER_CENT: u64 = 10_000;
+pub const UNITS_PER_TOKEN: u64 = 10;
+const USD_UNIT: &str = "usd";
+const TOKEN_UNIT: &str = "tokens";
+const DEFAULT_RUN_LIMIT_USD_CENTS: u64 = 100;
+const DEFAULT_RUN_LIMIT_TOKENS: u64 = 300_000;
+const MAX_RUN_LIMIT_USD_CENTS: u64 = 100_000;
+const MAX_RUN_LIMIT_TOKENS: u64 = 100_000_000;
+const CENTS_PER_USD: u64 = 100;
+const CENT_DIGITS: usize = 2;
+const DECIMAL_POINT: char = '.';
 pub const MAX_ACCOUNTS: usize = 64;
 pub const MAX_FALLBACKS: usize = 16;
 pub const MAX_TOOL_SELECTIONS: usize = 8;
@@ -19,6 +34,7 @@ pub const MAX_LABEL_BYTES: usize = 128;
 pub const MIN_KEYCHAIN_HANDLE_BYTES: usize = 1;
 pub const MAX_KEYCHAIN_HANDLE_BYTES: usize = 256;
 pub const MAX_ENDPOINT_URL_BYTES: usize = 512;
+pub const MAX_ENDPOINT_MODEL_BYTES: usize = 128;
 pub const MAX_REMOTE_URL_BYTES: usize = 512;
 pub const MAX_HOST_BYTES: usize = 253;
 pub const MAX_PATH_SEGMENT_BYTES: usize = 100;
@@ -46,10 +62,15 @@ const DOT_DOT_SEGMENT: &str = "..";
 const FORBIDDEN_URL_BYTES: &[u8] = b"?#\\%";
 const ENDPOINT_FORBIDDEN_BYTES: &[u8] = b"?#\\@";
 
+const OPENAI_DOMAIN: &str = ".openai.com";
+
 const FIELD_ACCOUNT_ID: &str = "accounts.id";
 const FIELD_ACCOUNT_LABEL: &str = "accounts.label";
 const FIELD_KEYCHAIN_HANDLE: &str = "accounts.credential.handle";
 const FIELD_ENDPOINT_URL: &str = "accounts.credential.url";
+const FIELD_ENDPOINT_MODEL: &str = "accounts.credential.model";
+const FIELD_AUTOMATIC_USE: &str = "accounts.automaticUse";
+const FIELD_RUN_LIMIT: &str = "accounts.runLimit";
 const FIELD_ACCOUNTS: &str = "accounts";
 const FIELD_CONCURRENCY_CAP: &str = "accounts.concurrencyCap";
 const FIELD_GLOBAL_SELECTIONS: &str = "globalSelections";
@@ -118,6 +139,7 @@ impl std::fmt::Display for AccountId {
 pub enum AccountToolKind {
     ClaudeCode,
     Codex,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -134,6 +156,7 @@ pub enum AccountCredentialReference {
     SubscriptionProfile,
     ApiKey { handle: String },
     Endpoint { url: String },
+    OpenAiCompatible { handle: String, url: String, model: String },
 }
 
 impl AccountCredentialReference {
@@ -142,6 +165,35 @@ impl AccountCredentialReference {
             Self::SubscriptionProfile => Ok(()),
             Self::ApiKey { handle } => validate_keychain_handle(handle),
             Self::Endpoint { url } => validate_endpoint_url(url),
+            Self::OpenAiCompatible { handle, url, model } => {
+                validate_keychain_handle(handle)?;
+                validate_service_url(url)?;
+                validate_endpoint_model(model)
+            }
+        }
+    }
+
+    pub fn key_handle(&self) -> Option<&str> {
+        match self {
+            Self::ApiKey { handle } | Self::OpenAiCompatible { handle, .. } => Some(handle),
+            Self::SubscriptionProfile | Self::Endpoint { .. } => None,
+        }
+    }
+
+    pub fn endpoint_model(&self) -> Option<&str> {
+        match self {
+            Self::OpenAiCompatible { model, .. } => Some(model),
+            Self::SubscriptionProfile | Self::ApiKey { .. } | Self::Endpoint { .. } => None,
+        }
+    }
+
+    pub fn service_url(&self, tool: AccountToolKind) -> Option<&str> {
+        match (self, tool) {
+            (Self::ApiKey { .. }, AccountToolKind::ClaudeCode) => Some(ANTHROPIC_SERVICE_URL),
+            (Self::ApiKey { .. }, AccountToolKind::Codex) => Some(OPENAI_SERVICE_URL),
+            (Self::OpenAiCompatible { url, .. }, _) => Some(url),
+            (Self::ApiKey { .. }, AccountToolKind::Antigravity)
+            | (Self::SubscriptionProfile | Self::Endpoint { .. }, _) => None,
         }
     }
 }
@@ -193,6 +245,34 @@ fn validate_endpoint_url(url: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn validate_service_url(url: &str) -> Result<()> {
+    let refused = || Rejection::InvalidCredentialReference { field: FIELD_ENDPOINT_URL };
+    if url.len() > MAX_ENDPOINT_URL_BYTES {
+        return Err(Rejection::ValueTooLarge { field: FIELD_ENDPOINT_URL });
+    }
+    let address = url.strip_prefix(ACCOUNT_ENDPOINT_SCHEME_PREFIX).ok_or_else(refused)?;
+    let mut parts = address.split(REMOTE_KEY_SEPARATOR);
+    let authority = parts.next().ok_or_else(refused)?;
+    let host = normalized_host(authority).map_err(|_| refused())?;
+    let registered_name = host
+        .rsplit_once(HOST_LABEL_SEPARATOR)
+        .is_some_and(|(_, top)| top.bytes().any(|byte| byte.is_ascii_lowercase()));
+    if host != authority || !registered_name {
+        return Err(refused());
+    }
+    parts.try_for_each(validate_path_segment).map_err(|_| refused())
+}
+
+fn validate_endpoint_model(model: &str) -> Result<()> {
+    if model.len() > MAX_ENDPOINT_MODEL_BYTES {
+        return Err(Rejection::ValueTooLarge { field: FIELD_ENDPOINT_MODEL });
+    }
+    if model.is_empty() || !model.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(Rejection::InvalidCredentialReference { field: FIELD_ENDPOINT_MODEL });
+    }
+    Ok(())
+}
+
 fn validate_label(label: &str) -> Result<()> {
     if label.len() > MAX_LABEL_BYTES {
         return Err(Rejection::ValueTooLarge { field: FIELD_ACCOUNT_LABEL });
@@ -201,6 +281,97 @@ fn validate_label(label: &str) -> Result<()> {
         return Err(Rejection::InvalidLabel { field: FIELD_ACCOUNT_LABEL });
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunSpendingLimit {
+    UsdCents(u64),
+    Tokens(u64),
+}
+
+impl RunSpendingLimit {
+    fn default_for(service_url: &str) -> Self {
+        if service_url == OPENROUTER_SERVICE_URL {
+            Self::UsdCents(DEFAULT_RUN_LIMIT_USD_CENTS)
+        } else {
+            Self::Tokens(DEFAULT_RUN_LIMIT_TOKENS)
+        }
+    }
+
+    pub fn with_amount(self, amount: u64) -> Result<Self> {
+        let (limit, max) = match self {
+            Self::UsdCents(_) => (Self::UsdCents(amount), MAX_RUN_LIMIT_USD_CENTS),
+            Self::Tokens(_) => (Self::Tokens(amount), MAX_RUN_LIMIT_TOKENS),
+        };
+        if amount == 0 || amount > max {
+            return Err(self.invalid());
+        }
+        Ok(limit)
+    }
+
+    pub fn amount(self) -> u64 {
+        match self {
+            Self::UsdCents(amount) | Self::Tokens(amount) => amount,
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::UsdCents(_) => USD_UNIT,
+            Self::Tokens(_) => TOKEN_UNIT,
+        }
+    }
+
+    pub fn units(self) -> u64 {
+        match self {
+            Self::UsdCents(cents) => cents.saturating_mul(MICRO_USD_PER_CENT),
+            Self::Tokens(tokens) => tokens.saturating_mul(UNITS_PER_TOKEN),
+        }
+    }
+
+    pub fn amount_text(self) -> String {
+        match self {
+            Self::UsdCents(cents) => {
+                format!("{}{DECIMAL_POINT}{:02}", cents / CENTS_PER_USD, cents % CENTS_PER_USD)
+            }
+            Self::Tokens(tokens) => tokens.to_string(),
+        }
+    }
+
+    pub fn parse_amount(self, text: &str) -> Result<Self> {
+        let text = text.trim();
+        let (whole, fraction) = match (self, text.split_once(DECIMAL_POINT)) {
+            (Self::UsdCents(_), Some((whole, fraction))) => (whole, fraction),
+            _ => (text, ""),
+        };
+        let digits = |value: &str| value.bytes().all(|byte| byte.is_ascii_digit());
+        if !digits(whole) || !digits(fraction) || fraction.len() > CENT_DIGITS {
+            return Err(self.invalid());
+        }
+        let encoded = match self {
+            Self::UsdCents(_) => format!("{whole}{fraction:0<CENT_DIGITS$}"),
+            Self::Tokens(_) => whole.to_owned(),
+        };
+        self.with_amount(encoded.parse().map_err(|_| self.invalid())?)
+    }
+
+    fn invalid(self) -> Rejection {
+        let max = match self {
+            Self::UsdCents(_) => Self::UsdCents(MAX_RUN_LIMIT_USD_CENTS),
+            Self::Tokens(_) => Self::Tokens(MAX_RUN_LIMIT_TOKENS),
+        };
+        Rejection::InvalidRunLimit { max: max.to_string() }
+    }
+}
+
+impl std::fmt::Display for RunSpendingLimit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UsdCents(_) => write!(formatter, "${}", self.amount_text()),
+            Self::Tokens(_) => write!(formatter, "{} tokens", self.amount_text()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +383,10 @@ pub struct AccountProfile {
     pub credential: AccountCredentialReference,
     pub enabled: bool,
     pub concurrency_cap: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_use: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_limit: Option<u64>,
     pub created_at_unix_seconds: i64,
     pub updated_at_unix_seconds: i64,
 }
@@ -220,7 +395,25 @@ impl AccountProfile {
     pub fn validate(&self) -> Result<()> {
         validate_label(&self.label)?;
         self.credential.validate()?;
-        if self.concurrency_cap < DEFAULT_ACCOUNT_CONCURRENCY_CAP {
+        if matches!(self.credential, AccountCredentialReference::OpenAiCompatible { .. })
+            && self.tool != AccountToolKind::Codex
+        {
+            return Err(Rejection::ToolMismatch { field: FIELD_ENDPOINT_URL });
+        }
+        if self.automatic_use && !self.paid_by_key() {
+            return Err(Rejection::InvalidCredentialReference { field: FIELD_AUTOMATIC_USE });
+        }
+        let personal = self.tool == AccountToolKind::Antigravity;
+        if personal && self.credential != AccountCredentialReference::SubscriptionProfile {
+            return Err(Rejection::InvalidCredentialReference { field: FIELD_KEYCHAIN_HANDLE });
+        }
+        if self.run_limit.is_some() {
+            self.run_spending_limit()?
+                .ok_or(Rejection::InvalidCredentialReference { field: FIELD_RUN_LIMIT })?;
+        }
+        if self.concurrency_cap < DEFAULT_ACCOUNT_CONCURRENCY_CAP
+            || (personal && self.concurrency_cap != DEFAULT_ACCOUNT_CONCURRENCY_CAP)
+        {
             return Err(Rejection::InvalidConcurrencyCap { field: FIELD_CONCURRENCY_CAP });
         }
         if self.created_at_unix_seconds <= 0
@@ -233,6 +426,30 @@ impl AccountProfile {
 
     pub fn directory_name(&self) -> String {
         self.id.directory_name()
+    }
+
+    pub fn paid_by_key(&self) -> bool {
+        self.credential.key_handle().is_some()
+    }
+
+    pub fn needs_choice(&self) -> bool {
+        self.paid_by_key() && !self.automatic_use
+    }
+
+    pub fn run_spending_limit(&self) -> Result<Option<RunSpendingLimit>> {
+        let Some(url) = self.credential.service_url(self.tool) else { return Ok(None) };
+        let limit = RunSpendingLimit::default_for(url);
+        match self.run_limit {
+            Some(amount) => limit.with_amount(amount).map(Some),
+            None => Ok(Some(limit)),
+        }
+    }
+
+    pub fn uses_openai_key(&self) -> bool {
+        self.credential
+            .service_url(self.tool)
+            .and_then(|url| url.strip_prefix(ACCOUNT_ENDPOINT_SCHEME_PREFIX)?.split('/').next())
+            .is_some_and(|host| host.ends_with(OPENAI_DOMAIN))
     }
 }
 
@@ -492,6 +709,10 @@ struct WireAccountProfile {
     credential: AccountCredentialReference,
     enabled: bool,
     concurrency_cap: Option<usize>,
+    #[serde(default)]
+    automatic_use: bool,
+    #[serde(default)]
+    run_limit: Option<u64>,
     created_at_unix_seconds: i64,
     updated_at_unix_seconds: i64,
 }
@@ -510,6 +731,8 @@ impl WireAccountProfile {
             credential: self.credential,
             enabled: self.enabled,
             concurrency_cap,
+            automatic_use: self.automatic_use,
+            run_limit: self.run_limit,
             created_at_unix_seconds: self.created_at_unix_seconds,
             updated_at_unix_seconds: self.updated_at_unix_seconds,
         })

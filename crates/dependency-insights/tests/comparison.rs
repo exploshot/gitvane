@@ -360,7 +360,7 @@ fn rejected_package_marker_fails_only_its_dependency_with_osv_ids() {
         .expect("install");
     corpus.update_pointer(NOW).expect("publish");
     let (base, head) = match_pair(
-        &mut corpus,
+        &corpus,
         &[dependency(rejected_name, BASE_VERSION)],
         &[dependency(clean_name, HEAD_VERSION)],
         NOW,

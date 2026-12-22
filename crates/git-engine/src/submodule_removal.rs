@@ -197,6 +197,16 @@ fn surviving_module(
     Ok((!location.starts_with(&doomed)).then_some(survivor))
 }
 
+pub(crate) fn submodule_history_block(
+    repo: &Repository,
+    admin: &Path,
+    checkout: &Path,
+) -> Result<Option<NestedReason>, Error> {
+    let gitdir = repo.path().canonicalize().map_err(remove_error)?;
+    let survivor = surviving_module(admin, admin, &gitdir)?;
+    history_block(repo, survivor.as_ref(), &[admin, checkout])
+}
+
 fn history_block(
     repo: &Repository,
     survivor: Option<&Repository>,
@@ -474,10 +484,8 @@ fn absorbed_gitdir(
     if unignored_nested_repository(&repo, path, &HashSet::new())?.is_some() {
         return Err(NestedReason::NestedRepository);
     }
-    let gitdir = repo.path().canonicalize().map_err(remove_error)?;
-    let survivor = surviving_module(admin, admin, &gitdir)?;
-    if let Some(reason) = history_block(&repo, survivor.as_ref(), &[admin, checkout])? {
+    if let Some(reason) = submodule_history_block(&repo, admin, checkout)? {
         return Err(reason);
     }
-    Ok(gitdir)
+    Ok(repo.path().canonicalize().map_err(remove_error)?)
 }

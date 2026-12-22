@@ -3043,6 +3043,9 @@ impl Render for AppShell {
                 .collect(),
             false => Vec::new(),
         };
+        let covered_width_px = self
+            .shown_repository_view()
+            .map_or(0.0, |repository| repository.read(cx).right_controls_width_px());
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_filter().cloned().map(|filter| {
             let footer_entity = self.footer.clone();
@@ -3391,7 +3394,13 @@ impl Render for AppShell {
                             .child(content),
                     ),
             )
-            .child(self.messages.clone())
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
+                    .right(px(theme::TOAST_RIGHT_OFFSET_PX + covered_width_px))
+                    .child(self.messages.clone()),
+            )
             .child(self.footer.clone())
             .children(modal)
             .children(self.dashboard.read(cx).consent())

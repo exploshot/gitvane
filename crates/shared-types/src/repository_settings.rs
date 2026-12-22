@@ -2,9 +2,6 @@ use crate::settings_id::SettingId;
 use crate::settings_schema::{STRUCTURAL_MERGE_DEFAULT, SettingDescriptor};
 use serde::{Deserialize, Serialize};
 
-const SETTINGS_TEXT_FIELDS: usize = 3;
-const SETTINGS_BINARY_FIELDS: usize = 4;
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct PullRequestOverrides {
@@ -24,12 +21,10 @@ pub struct GitOverrides {
     pub fetch: FetchOverrides,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct RepositorySettings {
     pub structural_merge_enabled: Option<bool>,
-    #[serde(rename = "osSandboxAgentsEnabled", deserialize_with = "retired_isolation")]
-    pub reserved_agent_isolation: Option<bool>,
     pub pull_requests: PullRequestOverrides,
     pub git: GitOverrides,
 }
@@ -90,29 +85,5 @@ impl RepositorySettingsOperation {
             SettingId::FetchTags => Some(Self::SetFetchTags(enabled)),
             _ => None,
         }
-    }
-}
-
-fn retired_isolation<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<bool>, D::Error> {
-    let human_readable = deserializer.is_human_readable();
-    let value = Option::<bool>::deserialize(deserializer)?;
-    Ok(if human_readable { None } else { value })
-}
-
-impl Serialize for RepositorySettings {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let human_readable = serializer.is_human_readable();
-        let count = if human_readable { SETTINGS_TEXT_FIELDS } else { SETTINGS_BINARY_FIELDS };
-        let mut fields = serializer.serialize_struct("RepositorySettings", count)?;
-        fields.serialize_field("structuralMergeEnabled", &self.structural_merge_enabled)?;
-        if !human_readable {
-            fields.serialize_field("reservedAgentIsolation", &self.reserved_agent_isolation)?;
-        }
-        fields.serialize_field("pullRequests", &self.pull_requests)?;
-        fields.serialize_field("git", &self.git)?;
-        fields.end()
     }
 }

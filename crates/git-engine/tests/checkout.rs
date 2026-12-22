@@ -93,7 +93,8 @@ fn context_target_reports_merge_reachability_and_refuses_a_stale_branch_tip() {
         .set_target(initial, "fixture upstream behind topic")
         .unwrap();
     let unmerged =
-        inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC)).unwrap();
+        inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC), &|| Ok(()))
+            .unwrap();
     assert_eq!(unmerged.branch_merged, Some(false));
     let names = [TOPIC.to_owned(), "merged".to_owned()];
     assert_eq!(unmerged_branches(repo_path(&fixture), &names, &|| Ok(())).unwrap(), [TOPIC]);
@@ -102,22 +103,28 @@ fn context_target_reports_merge_reachability_and_refuses_a_stale_branch_tip() {
     assert!(unmerged.has_parent);
     assert!(!unmerged.has_older_neighbor);
     let merged =
-        inspect_context_target(repo_path(&fixture), &initial.to_string(), Some("merged")).unwrap();
+        inspect_context_target(repo_path(&fixture), &initial.to_string(), Some("merged"), &|| {
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(merged.branch_merged, Some(true));
     assert!(merged.rewrite_reachable);
     assert!(!merged.has_parent);
     assert!(
-        inspect_context_target(repo_path(&fixture), &initial.to_string(), Some(TOPIC)).is_err()
+        inspect_context_target(repo_path(&fixture), &initial.to_string(), Some(TOPIC), &|| Ok(()))
+            .is_err()
     );
     checkout(&fixture, TOPIC).unwrap();
     let current =
-        inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC)).unwrap();
+        inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC), &|| Ok(()))
+            .unwrap();
     assert_eq!(current.branch_merged, Some(true));
     assert_eq!(current.branch_checked_out, Some(true));
     assert!(current.rewrite_reachable);
     assert!(!current.interactive_rebase_range);
     let root_range =
-        inspect_context_target(repo_path(&fixture), &initial.to_string(), None).unwrap();
+        inspect_context_target(repo_path(&fixture), &initial.to_string(), None, &|| Ok(()))
+            .unwrap();
     assert!(root_range.interactive_rebase_range);
     assert!(!root_range.replay_blocked);
 }

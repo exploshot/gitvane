@@ -24,7 +24,9 @@ use super::{
 };
 use crate::copy;
 use crate::element_ids as ids;
-use crate::shortcuts::{MOVE_COMMIT_DOWN_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
+use crate::shortcuts::{
+    MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID,
+};
 use ContextCommand as C;
 
 const REMOTE_NAME_SEPARATOR: &str = "/";
@@ -40,6 +42,8 @@ const ANNOTATED_TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TA
 const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
 const COMPARE_STAGES: &[&str] = &[copy::PROMPT_COMPARE_TARGET];
 const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
+const PASTE_PATCH_STAGES: &[&str] = &[copy::PROMPT_PASTE_PATCH];
+const PATCH_TEXT_NEWLINE: &str = "\n";
 const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
 const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
 
@@ -290,6 +294,7 @@ pub enum ContextCommand {
     EditMessage,
     DropCommit,
     MoveDown,
+    MoveUp,
     CreateBranch,
     CopyName,
     CopySha,
@@ -320,6 +325,7 @@ pub enum ContextCommand {
     SoloRef,
     UnsoloRef,
     ApplyPatch,
+    PastePatch,
     StartPullRequest,
     ViewPullRequest,
     ViewPullRequestChanges,
@@ -383,6 +389,7 @@ impl ContextCommand {
             Self::EditMessage => copy::MENU_EDIT_MESSAGE,
             Self::DropCommit => copy::MENU_DROP_COMMIT,
             Self::MoveDown => copy::MENU_MOVE_DOWN,
+            Self::MoveUp => copy::MENU_MOVE_UP,
             Self::CreateBranch => copy::MENU_CREATE_BRANCH,
             Self::CopyName => copy::MENU_COPY_NAME,
             Self::CopySha => copy::MENU_COPY_SHA,
@@ -413,6 +420,7 @@ impl ContextCommand {
             Self::SoloRef => copy::MENU_SOLO_REF,
             Self::UnsoloRef => copy::MENU_UNSOLO_REF,
             Self::ApplyPatch => copy::MENU_APPLY_PATCH,
+            Self::PastePatch => copy::MENU_PASTE_PATCH,
             Self::StartPullRequest => copy::MENU_START_PULL_REQUEST,
             Self::ViewPullRequest => copy::MENU_VIEW_PULL_REQUEST,
             Self::ViewPullRequestChanges => copy::MENU_VIEW_PULL_REQUEST_CHANGES,
@@ -469,6 +477,7 @@ impl ContextCommand {
             Self::EditMessage => ids::CONTEXT_SLUG_EDIT_MESSAGE,
             Self::DropCommit => ids::CONTEXT_SLUG_DROP_COMMIT,
             Self::MoveDown => ids::CONTEXT_SLUG_MOVE_DOWN,
+            Self::MoveUp => ids::CONTEXT_SLUG_MOVE_UP,
             Self::CreateBranch => ids::CONTEXT_SLUG_CREATE_BRANCH,
             Self::CopyName => ids::CONTEXT_SLUG_COPY_NAME,
             Self::CopySha => ids::CONTEXT_SLUG_COPY_SHA,
@@ -499,6 +508,7 @@ impl ContextCommand {
             Self::SoloRef => ids::CONTEXT_SLUG_SOLO_REF,
             Self::UnsoloRef => ids::CONTEXT_SLUG_UNSOLO_REF,
             Self::ApplyPatch => ids::CONTEXT_SLUG_APPLY_PATCH,
+            Self::PastePatch => ids::CONTEXT_SLUG_PASTE_PATCH,
             Self::StartPullRequest => ids::CONTEXT_SLUG_START_PULL_REQUEST,
             Self::ViewPullRequest => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST,
             Self::ViewPullRequestChanges => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST_CHANGES,
@@ -540,6 +550,7 @@ impl ContextCommand {
             Self::StageFile => Some(STAGE_SELECTED_ID),
             Self::UnstageFile => Some(UNSTAGE_SELECTED_ID),
             Self::MoveDown => Some(MOVE_COMMIT_DOWN_ID),
+            Self::MoveUp => Some(MOVE_COMMIT_UP_ID),
             _ => None,
         }
     }
@@ -606,6 +617,7 @@ impl ContextCommand {
             Self::CreateAnnotatedTag => ANNOTATED_TAG_STAGES,
             Self::CreateWorktree => WORKTREE_STAGES,
             Self::EditMessage => EDIT_MESSAGE_STAGES,
+            Self::PastePatch => PASTE_PATCH_STAGES,
             Self::SetUpstream => UPSTREAM_STAGES,
             Self::CompareWorktree => COMPARE_STAGES,
             _ => NAME_STAGES,
@@ -624,7 +636,7 @@ impl ContextCommand {
                 Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED))
             }
             Self::CreateWorktree => Some((copy::JOB_CONTEXT_WORKTREE, copy::WORKTREE_ADD_FAILED)),
-            Self::EditMessage | Self::DropCommit | Self::MoveDown => {
+            Self::EditMessage | Self::DropCommit | Self::MoveUp | Self::MoveDown => {
                 Some((copy::JOB_CONTEXT_HISTORY_EDIT, copy::HISTORY_EDIT_FAILED))
             }
             Self::Revert => Some((copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED)),
@@ -757,7 +769,8 @@ const REF_VIEW_GROUP: Group = &[
 ];
 const TAG_GROUP: Group = &[C::CreateTag, C::CreateAnnotatedTag];
 const COPY_SHA_GROUP: Group = &[C::CopySha];
-const TIP_HISTORY_GROUP: Group = &[C::EditMessage, C::MoveDown, C::Revert, C::DropCommit];
+const TIP_HISTORY_GROUP: Group =
+    &[C::EditMessage, C::MoveUp, C::MoveDown, C::Revert, C::DropCommit];
 const RESET_MODES: &[ContextCommand] = &[C::ResetSoft, C::ResetMixed, C::ResetHard];
 const BRANCH_GROUPS: &[Group] = &[
     &[
@@ -781,6 +794,7 @@ const BRANCH_GROUPS: &[Group] = &[
         C::ViewPullRequestChanges,
         C::OpenPullRequestInBrowser,
         C::ApplyPatch,
+        C::PastePatch,
         C::Rename,
         C::RemoveWorktreeWithBranch,
         C::Delete,
@@ -799,6 +813,7 @@ const REMOTE_GROUPS: &[Group] = &[
         C::ViewPullRequestChanges,
         C::OpenPullRequestInBrowser,
         C::ApplyPatch,
+        C::PastePatch,
         C::DeleteRemote,
     ],
     COPY_SHA_GROUP,
@@ -820,9 +835,11 @@ const COMMIT_GROUPS: &[Group] = &[
         C::CherryPick,
         C::Revert,
         C::DropCommit,
+        C::MoveUp,
         C::MoveDown,
         C::RebaseFromHere,
         C::ApplyPatch,
+        C::PastePatch,
         C::CreatePatch,
     ],
     &[C::StartPullRequest],
@@ -917,9 +934,16 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
         _ if command.is_review() => {
             target.ref_context().is_some_and(|(_, context)| context.review == ReviewLookup::Absent)
         }
-        (_, C::EditMessage | C::Revert | C::DropCommit | C::MoveDown | C::ApplyPatch) => {
-            target.ref_context().is_some_and(|(_, context)| context.tip.is_none())
-        }
+        (
+            _,
+            C::EditMessage
+            | C::Revert
+            | C::DropCommit
+            | C::MoveUp
+            | C::MoveDown
+            | C::ApplyPatch
+            | C::PastePatch,
+        ) => target.ref_context().is_some_and(|(_, context)| context.tip.is_none()),
         (ContextTarget::Folder { deletion, .. }, C::DeleteFolderBranches) => {
             deletion.as_ref().is_none_or(|deletion| deletion.remote.is_some())
         }
@@ -998,6 +1022,7 @@ fn blocked(
             | C::CherryPick
             | C::Revert
             | C::DropCommit
+            | C::MoveUp
             | C::MoveDown
             | C::RebaseFromHere,
         ) => {
@@ -1012,6 +1037,10 @@ fn blocked(
                 }
                 C::Revert => needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
                 C::DropCommit => linear(parents, head, inspection),
+                C::MoveUp => linear(parents, head, inspection).or(needs(
+                    head.is_some_and(|head| head.target_sha != tip.sha),
+                    copy::MENU_REASON_NO_NEWER_NEIGHBOR,
+                )),
                 C::MoveDown => linear(parents, head, inspection).or(inspection.check(|state| {
                     needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR)
                 })),
@@ -1400,6 +1429,18 @@ fn effect_on_mainline(
                 },
             )
         }
+        (_, C::MoveUp) => {
+            let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            plan(
+                command,
+                MutationOperation::HistoryEdit {
+                    edit: HistoryEdit::Move {
+                        commit_oid: tip.sha.to_owned(),
+                        direction: CommitMoveDirection::Newer,
+                    },
+                },
+            )
+        }
         (_, C::MoveDown) => {
             let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
             plan(
@@ -1483,8 +1524,12 @@ pub fn submit(
     command: ContextCommand,
     answers: &[String],
 ) -> Result<ContextEffect, OperationRefusal> {
-    let name = answers.first().map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
-    let name = name.ok_or(OperationRefusal::EmptyName)?;
+    let given = answers.first().filter(|answer| !answer.trim().is_empty());
+    let given = given.ok_or(OperationRefusal::EmptyName)?;
+    if command == C::PastePatch {
+        return Ok(ContextEffect::Plan(apply_patch_plan(format!("{given}{PATCH_TEXT_NEWLINE}"))));
+    }
+    let name = given.trim();
     let second = answers.get(1).map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
     let operation = match (target, command) {
         (ContextTarget::Worktree { path, .. }, C::CompareWorktree) => {
@@ -1813,7 +1858,9 @@ impl ContextMenu {
     }
 
     pub fn multiline_prompt(&self) -> bool {
-        self.prompt().is_some_and(|(command, _)| command == ContextCommand::EditMessage)
+        self.prompt().is_some_and(|(command, _)| {
+            matches!(command, ContextCommand::EditMessage | ContextCommand::PastePatch)
+        })
     }
 
     pub fn prompt(&self) -> Option<(ContextCommand, Option<&str>)> {
@@ -1943,7 +1990,10 @@ impl ContextMenu {
             _ => OperationRefusal::EmptyName,
         };
         let text = prompt.text.as_deref().filter(|text| !text.trim().is_empty()).ok_or(blank)?;
-        let answer = text.trim().to_owned();
+        let answer = match command {
+            ContextCommand::PastePatch => text.to_owned(),
+            _ => text.trim().to_owned(),
+        };
         let mut answers = prompt.answers.clone();
         answers.push(answer);
         if answers.len() < command.prompt_stages().len() {

@@ -48,6 +48,7 @@ const LABEL_ESCAPES: [(&str, &str); 16] = [
     ("&gt;", ">"),
     ("&amp;", "&"),
 ];
+const MAX_LABEL_LINES: usize = 24;
 const LABEL_SEPARATOR: char = ':';
 const NOTE_TARGET_SEPARATOR: char = ',';
 const FRAME_KEYWORDS: [&str; 7] = ["loop", "alt", "opt", "par", "critical", "break", "rect"];
@@ -173,7 +174,9 @@ pub(super) fn checked_label(text: &str) -> Result<String, MermaidError> {
     let label = LABEL_ESCAPES
         .iter()
         .fold(bare.to_owned(), |label, (escape, plain)| label.replace(escape, plain));
-    if label.chars().count() > theme::DIAGRAM_MAX_LABEL_CHARS {
+    if label.chars().count() > theme::DIAGRAM_MAX_LABEL_CHARS
+        || label.lines().count() > MAX_LABEL_LINES
+    {
         return Err(MermaidError::TooLarge);
     }
     Ok(label)
@@ -232,13 +235,6 @@ fn box_title(text: &str) -> Result<String, MermaidError> {
     checked_label(title)
 }
 
-pub(super) fn within_budget(strokes: &[(Vertex, Vertex)]) -> Result<(), MermaidError> {
-    if strokes.len() > theme::SEQUENCE_MAX_STROKE_SEGMENTS {
-        return Err(MermaidError::TooLarge);
-    }
-    Ok(())
-}
-
 pub(super) fn text_width(text: &str) -> f32 {
     let widest = text.lines().map(|line| line.chars().count()).fold(0, usize::max);
     widest as f32 * theme::DIAGRAM_CHAR_WIDTH_PX
@@ -257,11 +253,18 @@ pub(super) fn box_width(text: &str) -> f32 {
     text_width(text) + theme::DIAGRAM_NODE_PAD_PX * 2.0
 }
 
-pub(super) fn dashes(from: Vertex, to: Vertex) -> Vec<(Vertex, Vertex)> {
+pub(super) fn push_dashes(
+    strokes: &mut Vec<(Vertex, Vertex)>,
+    from: Vertex,
+    to: Vertex,
+) -> Result<(), MermaidError> {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let length = dx.hypot(dy);
     if length == 0.0 {
-        return Vec::new();
+        return Ok(());
+    }
+    if !length.is_finite() {
+        return Err(MermaidError::Malformed);
     }
     let step = theme::DIAGRAM_DASH_PX + theme::DIAGRAM_DASH_GAP_PX;
     let at = |distance: f32| {
@@ -269,12 +272,14 @@ pub(super) fn dashes(from: Vertex, to: Vertex) -> Vec<(Vertex, Vertex)> {
         (from.0 + dx * along, from.1 + dy * along)
     };
     let count = (length / step).ceil() as usize;
-    (0..count)
-        .map(|index| {
-            let start = index as f32 * step;
-            (at(start), at(start + theme::DIAGRAM_DASH_PX))
-        })
-        .collect()
+    if strokes.len().saturating_add(count) > theme::SEQUENCE_MAX_STROKE_SEGMENTS {
+        return Err(MermaidError::TooLarge);
+    }
+    strokes.extend((0..count).map(|index| {
+        let start = index as f32 * step;
+        (at(start), at(start + theme::DIAGRAM_DASH_PX))
+    }));
+    Ok(())
 }
 
 impl SequenceDiagram {
@@ -602,8 +607,8 @@ impl SequenceDiagram {
         let mut labels = Vec::new();
         for index in 0..self.participants.len() {
             let end = destroyed[index].map_or(bottom - top, |at| at - mark / 2.0);
-            strokes.extend(dashes((column(index), starts[index] + top), (column(index), end)));
-            within_budget(&strokes)?;
+            let start = (column(index), starts[index] + top);
+            push_dashes(&mut strokes, start, (column(index), end))?;
         }
         let half_row = theme::SEQUENCE_ROW_PX / 2.0;
         let frame_left = column(0) - widest_box / 2.0;
@@ -673,8 +678,7 @@ impl SequenceDiagram {
                     };
                     for leg in &legs {
                         if arrow.dashed {
-                            strokes.extend(dashes(leg.0, leg.1));
-                            within_budget(&strokes)?;
+                            push_dashes(&mut strokes, leg.0, leg.1)?;
                         } else {
                             strokes.push(*leg);
                         }
@@ -735,8 +739,7 @@ impl SequenceDiagram {
                     }
                     let (left, right) = frame_span(frames.len() - 1);
                     let line = y - half_row;
-                    strokes.extend(dashes((left, line), (right, line)));
-                    within_budget(&strokes)?;
+                    push_dashes(&mut strokes, (left, line), (right, line))?;
                     labels.push((
                         (left + theme::SEQUENCE_NOTE_GAP_PX, line),
                         copy::diagram_branch_label(label),

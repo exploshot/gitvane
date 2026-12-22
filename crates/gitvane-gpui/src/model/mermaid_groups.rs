@@ -1,7 +1,7 @@
 use std::iter::successors;
 
 use crate::model::mermaid_flowchart::{
-    Axes, DiagramShape, Items, MermaidError, PlacedNode, below_limit, mean_or,
+    Axes, DiagramShape, Items, MermaidError, PlacedNode, below_limit,
 };
 use crate::model::mermaid_sequence::box_width;
 use crate::theme;
@@ -40,6 +40,22 @@ impl Groups {
 
     pub(super) fn adopt(&self, owner: Option<usize>) -> Option<usize> {
         owner.filter(|group| !self.open.contains(group)).or(self.current())
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.list.len()
+    }
+
+    pub(super) fn id(&self, group: usize) -> &str {
+        &self.list[group].id
+    }
+
+    pub(super) fn title(&self, group: usize) -> &str {
+        &self.list[group].title
+    }
+
+    pub(super) fn retitle(&mut self, group: usize, title: &str) {
+        self.list[group].title = title.replace('\n', " ");
     }
 
     pub(super) fn entries(&self) -> impl Iterator<Item = (usize, &str, &str)> {
@@ -91,7 +107,8 @@ impl Frame {
     }
 
     pub(super) fn stop(&self, points: &mut Vec<Axes>) {
-        if points.first().is_none_or(|first| self.holds(*first)) {
+        let outside = |point: Option<&Axes>| point.is_some_and(|point| !self.holds(*point));
+        if !outside(points.first()) || outside(points.last()) {
             return;
         }
         while points.len() > 2 && self.holds(points[points.len() - 2]) {
@@ -115,10 +132,50 @@ impl Frame {
     }
 }
 
+struct Members {
+    loose: Vec<usize>,
+    grouped: Vec<Vec<usize>>,
+    middle: Vec<f32>,
+}
+
+impl Members {
+    fn new(groups: &Groups, items: &Items, center: &[f32]) -> Self {
+        let mut loose = Vec::new();
+        let mut grouped = vec![Vec::new(); groups.count()];
+        let mut totals = vec![(0.0_f32, 0.0_f32); groups.count()];
+        for (item, owner) in items.owner.iter().enumerate() {
+            let Some(group) = *owner else {
+                loose.push(item);
+                continue;
+            };
+            grouped[group].push(item);
+            totals[group].0 += center[item];
+            totals[group].1 += 1.0;
+        }
+        for child in (0..totals.len()).rev() {
+            if let Some(parent) = groups.list[child].parent {
+                let (sum, count) = totals[child];
+                totals[parent].0 += sum;
+                totals[parent].1 += count;
+            }
+        }
+        let middle = totals.iter().map(|(sum, count)| sum / count.max(1.0)).collect();
+        Self { loose, grouped, middle }
+    }
+
+    fn of(&self, container: Option<usize>) -> &[usize] {
+        match container {
+            Some(group) => &self.grouped[group],
+            None => &self.loose,
+        }
+    }
+}
+
 pub(super) struct GroupLayout<'a> {
     groups: &'a Groups,
     horizontal: bool,
     spans: Vec<Span>,
+    titles: Vec<f32>,
     rooms: Vec<Axes>,
     cross: Vec<Axes>,
 }
@@ -148,7 +205,8 @@ impl<'a> GroupLayout<'a> {
             }
         }
         let cross = vec![(0.0, 0.0); spans.len()];
-        Self { groups, horizontal, spans, rooms, cross }
+        let titles = groups.list.iter().map(|group| box_width(&group.title)).collect();
+        Self { groups, horizontal, spans, titles, rooms, cross }
     }
 
     pub(super) fn level_room(&self, level: usize) -> Axes {
@@ -171,24 +229,26 @@ impl<'a> GroupLayout<'a> {
         }
         self.spans
             .iter()
-            .zip(&self.groups.list)
-            .filter_map(|(span, group)| {
+            .zip(&self.titles)
+            .filter_map(|(span, title)| {
                 let (first, last) = (*span)?;
                 let steps = (last - first) / theme::DIAGRAM_RANK_STEP + 1;
-                (first..=last).contains(&level).then(|| box_width(&group.title) / steps as f32)
+                (first..=last).contains(&level).then(|| title / steps as f32)
             })
             .fold(0.0, f32::max)
     }
 
     pub(super) fn arrange(&mut self, items: &Items, levels: usize, center: &mut [f32]) {
         let mut frontier = vec![f32::NEG_INFINITY; levels];
-        self.arrange_within(None, items, &mut frontier, center);
+        let members = Members::new(self.groups, items, center);
+        self.arrange_within(None, items, &members, &mut frontier, center);
     }
 
     fn arrange_within(
         &mut self,
         container: Option<usize>,
         items: &Items,
+        members: &Members,
         frontier: &mut [f32],
         center: &mut [f32],
     ) {
@@ -197,15 +257,11 @@ impl<'a> GroupLayout<'a> {
             Group(usize, (usize, usize)),
         }
         let groups = self.groups;
-        let mut units: Vec<(f32, Unit)> = (0..center.len())
-            .filter(|item| items.owner[*item] == container)
-            .map(|item| (center[item], Unit::Item(item)))
-            .collect();
+        let mut units: Vec<(f32, Unit)> =
+            members.of(container).iter().map(|&item| (center[item], Unit::Item(item))).collect();
         for group in groups.children(container) {
             let Some(span) = self.spans[group] else { continue };
-            let members = (0..center.len()).filter(|item| groups.holds(group, items.owner[*item]));
-            let middle = mean_or(members.map(|item| center[item]), 0.0);
-            units.push((middle, Unit::Group(group, span)));
+            units.push((members.middle[group], Unit::Group(group, span)));
         }
         units.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (wanted, unit) in units {
@@ -223,9 +279,9 @@ impl<'a> GroupLayout<'a> {
                     let start =
                         frontier[first..=last].iter().copied().fold(f32::NEG_INFINITY, f32::max);
                     frontier[first..=last].fill(start + lead);
-                    self.arrange_within(Some(group), items, frontier, center);
+                    self.arrange_within(Some(group), items, members, frontier, center);
                     let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
-                    for item in (0..center.len()).filter(|item| items.owner[*item] == Some(group)) {
+                    for &item in members.of(Some(group)) {
                         let half = items.cross[item] / 2.0;
                         low = low.min(center[item] - half);
                         high = high.max(center[item] + half + items.extra[item]);
@@ -237,7 +293,7 @@ impl<'a> GroupLayout<'a> {
                     low -= lead;
                     high += pad;
                     if !self.horizontal {
-                        high = high.max(low + box_width(&groups.list[group].title));
+                        high = high.max(low + self.titles[group]);
                     }
                     self.cross[group] = (low, high);
                     frontier[first..=last].fill(high);

@@ -1,9 +1,12 @@
+use std::collections::HashMap;
+
 use crate::theme;
 
 const STYLE_KEYWORD: &str = "style";
 const CLASS_DEFINITION_KEYWORD: &str = "classDef";
 const CLASS_USE_KEYWORD: &str = "class";
 const DEFAULT_CLASS: &str = "default";
+const MAX_CLASSES_PER_NODE: usize = 16;
 const HEX_MARK: char = '#';
 const HEX_RADIX: u32 = 16;
 const SHORT_HEX_DIGITS: usize = 3;
@@ -71,20 +74,22 @@ impl NodeStyle {
     }
 }
 
-type Rules = Vec<(String, NodeStyle)>;
+type Rules = HashMap<String, NodeStyle>;
 
-fn matching(rules: &[(String, NodeStyle)], wanted: &str) -> NodeStyle {
-    rules
-        .iter()
-        .filter(|(name, _)| name == wanted)
-        .fold(NodeStyle::default(), |style, (_, rule)| rule.over(style))
+fn add_rule(rules: &mut Rules, name: &str, rule: NodeStyle) {
+    let known = rules.entry(name.to_owned()).or_default();
+    *known = rule.over(*known);
+}
+
+fn layered(rules: &Rules, name: &str, base: NodeStyle) -> NodeStyle {
+    rules.get(name).map_or(base, |rule| rule.over(base))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct StyleSheet {
     classes: Rules,
     direct: Rules,
-    tags: Vec<(String, String)>,
+    tags: HashMap<String, Vec<String>>,
 }
 
 impl StyleSheet {
@@ -92,21 +97,26 @@ impl StyleSheet {
         let Some((names, value)) = rest.trim().split_once(char::is_whitespace) else {
             return false;
         };
-        for name in names.split(',') {
-            match keyword {
-                STYLE_KEYWORD => self.direct.push((name.to_owned(), NodeStyle::parse(value))),
-                CLASS_DEFINITION_KEYWORD => {
-                    self.classes.push((name.to_owned(), NodeStyle::parse(value)));
-                }
-                CLASS_USE_KEYWORD => self.tag(name, value.trim()),
-                _ => return false,
+        let names = names.split(',');
+        let rules = match keyword {
+            STYLE_KEYWORD => &mut self.direct,
+            CLASS_DEFINITION_KEYWORD => &mut self.classes,
+            CLASS_USE_KEYWORD => {
+                names.for_each(|name| self.tag(name, value.trim()));
+                return true;
             }
-        }
+            _ => return false,
+        };
+        let rule = NodeStyle::parse(value);
+        names.for_each(|name| add_rule(rules, name, rule));
         true
     }
 
     pub(super) fn tag(&mut self, id: &str, class: &str) {
-        self.tags.push((id.to_owned(), class.to_owned()));
+        let classes = self.tags.entry(id.to_owned()).or_default();
+        if classes.len() < MAX_CLASSES_PER_NODE {
+            classes.push(class.to_owned());
+        }
     }
 
     pub(super) fn group(&self, id: &str) -> NodeStyle {
@@ -114,15 +124,16 @@ impl StyleSheet {
     }
 
     pub(super) fn node(&self, id: &str) -> NodeStyle {
-        self.resolve(id, matching(&self.classes, DEFAULT_CLASS))
+        self.resolve(id, layered(&self.classes, DEFAULT_CLASS, NodeStyle::default()))
     }
 
     fn resolve(&self, id: &str, base: NodeStyle) -> NodeStyle {
         let tagged = self
             .tags
-            .iter()
-            .filter(|(tagged, _)| tagged == id)
-            .fold(base, |style, (_, class)| matching(&self.classes, class).over(style));
-        matching(&self.direct, id).over(tagged)
+            .get(id)
+            .into_iter()
+            .flatten()
+            .fold(base, |style, class| layered(&self.classes, class, style));
+        layered(&self.direct, id, tagged)
     }
 }

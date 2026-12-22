@@ -451,6 +451,12 @@ impl FeedbackView {
 
 impl Render for FeedbackView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for image in self.form.take_retired_thumbnails() {
+            if let Some(rendered) = Arc::clone(&image).get_render_image(window, cx) {
+                cx.drop_image(rendered, Some(&mut *window));
+            }
+            image.remove_asset(cx);
+        }
         if !self.open {
             return div().into_any_element();
         }

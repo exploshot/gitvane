@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
+use gpui::{AnyElement, App, Div, ObjectFit, ScrollHandle, SharedString, div, img, px, rgb};
 use shared_types::{FeedbackAttachment, FeedbackAttachmentKind};
 
 use crate::atoms::{
@@ -125,8 +125,13 @@ fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyE
         .enumerate()
         .map(|(index, attachment)| {
             layout::inline(layout::NORMAL)
-                .justify_between()
-                .child(muted_text(attachment_label(attachment)))
+                .children(form.thumbnail(index).map(|image| {
+                    img(image)
+                        .flex_none()
+                        .size(px(theme::FEEDBACK_THUMBNAIL_PX))
+                        .object_fit(ObjectFit::ScaleDown)
+                }))
+                .child(muted_text(attachment_label(attachment)).flex_1().min_w_0())
                 .child(text_action(
                     feedback_remove_id(index),
                     copy::FEEDBACK_REMOVE,

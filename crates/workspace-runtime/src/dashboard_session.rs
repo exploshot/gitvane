@@ -58,7 +58,6 @@ const MUTATION_LEASE_CAPACITY: usize = 16;
 const SESSION_OPERATION: &str = "dashboard_session";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const UNIX_CLOCK_UNAVAILABLE: &str = "wall clock is before the unix epoch";
-const RECENT_NOT_LISTED: &str = "repository is not in the recent list";
 const GRANT_ROLLBACK_FAILED: &str = "repository grant rollback failed";
 const RECENT_ORDER_EXHAUSTED: &str = "recent repository order is exhausted";
 
@@ -697,14 +696,7 @@ impl DashboardSession {
     pub async fn remove_recent(&self, path: &str) -> Result<RecentRepositoryEntry> {
         let removed = {
             let _recents = self.recents.lock().await;
-            let mut entries = recent_repositories::list(&self.store, self.profile).await?;
-            let position = entries
-                .iter()
-                .position(|entry| entry.path == path)
-                .ok_or_else(|| Error::Validation { reason: RECENT_NOT_LISTED.to_owned() })?;
-            let removed = entries.remove(position);
-            recent_repositories::replace(&self.store, self.profile, entries).await?;
-            removed
+            recent_repositories::remove(&self.store, self.profile, path).await?
         };
         self.service.remove_row(path);
         self.service.refresh().await;

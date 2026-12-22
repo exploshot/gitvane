@@ -1089,6 +1089,19 @@ fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_repo
     );
     assert_eq!(rows[0]["resolved"]["version"].as_str(), Some(FIXTURE_FIXED_VERSION));
     assert_eq!(rows[0]["identity"]["name"], "unicode-width");
+    let (code, why) =
+        json_command(&fixture.path, &data, &["dependency", "why", "unicode-width", "--rev", &head]);
+    assert_eq!(code, 0, "{why}");
+    let explained = why["result"]["data"].as_array().expect("explained versions");
+    assert_eq!(explained.len(), 1);
+    assert_eq!(explained[0]["identity"]["version"].as_str(), Some(FIXTURE_FIXED_VERSION));
+    let bump = ["dependency", "bump", "unicode-width", "--rev", &head, "--to", "0.4.0"];
+    let (code, planned) = json_command(&fixture.path, &data, &bump);
+    assert_eq!(code, 0, "{planned}");
+    common::assert_success(&planned, "dependency.bump", "preview");
+    let manifest =
+        std::fs::read_to_string(fixture.path.join("Cargo.toml")).expect("manifest after preview");
+    assert!(!manifest.contains("0.4"));
     let (code, compared) = json_command(
         &fixture.path,
         &data,

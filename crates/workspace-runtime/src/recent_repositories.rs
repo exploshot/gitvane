@@ -24,6 +24,7 @@ const REMOTE_PATH_IS_LOCAL: &str = "recent repository is not a remote location";
 const SESSION_AUTHORITY_SEPARATOR: char = '-';
 const PATH_SEPARATOR: char = '/';
 const BARE_REPOSITORY_SUFFIX: &str = ".git";
+const RECENT_NOT_LISTED: &str = "repository is not in the recent list";
 pub const REMOTE_SESSION_EXPIRED_NAME: &str = "Remote repository";
 pub const REMOTE_SESSION_EXPIRED_TEXT: &str =
     "The remote session ended. Reconnect to identify this repository.";
@@ -367,4 +368,19 @@ pub async fn replace(
     entries: Vec<RecentRepositoryEntry>,
 ) -> Result<()> {
     store.replace_recent_repositories(profile, entries).await
+}
+
+pub async fn remove(
+    store: &store::SqlStore,
+    profile: RecentRepositoryProfile,
+    path: &str,
+) -> Result<RecentRepositoryEntry> {
+    let mut entries = list(store, profile).await?;
+    let position = entries
+        .iter()
+        .position(|entry| entry.path == path)
+        .ok_or_else(|| Error::Validation { reason: RECENT_NOT_LISTED.to_owned() })?;
+    let removed = entries.remove(position);
+    replace(store, profile, entries).await?;
+    Ok(removed)
 }

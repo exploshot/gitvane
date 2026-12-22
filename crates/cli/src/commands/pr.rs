@@ -45,8 +45,9 @@ use crate::GlobalArgs;
 use crate::commands::pr_action::{
     self, CLOSE_NAMES, DEQUEUE_NAMES, DISABLE_AUTO_MERGE_NAMES, DRAFT_NAMES,
     ENABLE_AUTO_MERGE_NAMES, ENQUEUE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs,
-    PullRequestMergeOptionsArgs, PullRequestWriteArgs, READY_NAMES, REMOVE_REVIEWERS_NAMES,
-    REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES, RERUN_JOB_NAMES,
+    PullRequestMergeOptionsArgs, PullRequestReviewersArgs, PullRequestWriteArgs, READY_NAMES,
+    REMOVE_REVIEWERS_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES,
+    RERUN_JOB_NAMES,
 };
 use crate::commands::pr_create::{self, PullRequestCreateArgs};
 use crate::commands::transport::TokenArgs;
@@ -218,6 +219,11 @@ pub enum PrCommand {
     MergeOptions {
         #[command(flatten)]
         read: PullRequestMergeOptionsArgs,
+    },
+    #[command(about = "List the people who can review in the linked repository")]
+    Reviewers {
+        #[command(flatten)]
+        read: PullRequestReviewersArgs,
     },
     #[command(about = "Enable auto-merge after a preview and confirmation")]
     EnableAutoMerge {
@@ -1211,6 +1217,7 @@ pub async fn run(
             pr_action::run_action(local, &sql, write, action, MERGE_NAMES).await
         }
         PrCommand::MergeOptions { read } => pr_action::run_merge_options(local, &sql, read).await,
+        PrCommand::Reviewers { read } => pr_action::run_reviewers(local, &sql, read).await,
         PrCommand::EnableAutoMerge { method, write } => {
             let action = ProviderPullRequestAction::EnableAutoMerge {
                 method: method.map(ProviderMergeMethod::from),

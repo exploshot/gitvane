@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use gpui::{Image, ImageFormat};
 use providers::feedback::{
     FEEDBACK_MAX_ATTACHMENTS, FEEDBACK_MAX_DESCRIPTION_BYTES, FEEDBACK_MAX_EMAIL_BYTES,
     FEEDBACK_MAX_SUMMARY_BYTES, validate_attachments,
@@ -81,6 +84,8 @@ pub struct FeedbackForm {
     kinds: Vec<FeedbackKind>,
     kind: Option<usize>,
     attachments: Vec<FeedbackAttachment>,
+    thumbnails: Vec<Option<Arc<Image>>>,
+    retired_thumbnails: Vec<Arc<Image>>,
     log_lines: Vec<String>,
     pending: FeedbackPending,
     uncertain: bool,
@@ -97,6 +102,8 @@ impl Default for FeedbackForm {
             kinds: Vec::new(),
             kind: None,
             attachments: Vec::new(),
+            thumbnails: Vec::new(),
+            retired_thumbnails: Vec::new(),
             log_lines: Vec::new(),
             pending: FeedbackPending::Idle,
             uncertain: false,
@@ -218,6 +225,14 @@ impl FeedbackForm {
         &self.attachments
     }
 
+    pub fn thumbnail(&self, index: usize) -> Option<Arc<Image>> {
+        self.thumbnails.get(index)?.clone()
+    }
+
+    pub fn take_retired_thumbnails(&mut self) -> Vec<Arc<Image>> {
+        std::mem::take(&mut self.retired_thumbnails)
+    }
+
     pub fn log_lines(&self) -> &[String] {
         &self.log_lines
     }
@@ -240,12 +255,21 @@ impl FeedbackForm {
         if self.attachments.len() >= FEEDBACK_MAX_ATTACHMENTS {
             return Err(Error::FeedbackAttachmentLimit { reason: ATTACHMENT_COUNT_REASON });
         }
+        let format = ImageFormat::from_mime_type(&attachment.content_type);
         self.attachments.push(attachment);
-        if let Err(error) = validate_attachments(&self.attachments) {
-            self.attachments.pop();
-            return Err(error);
+        match validate_attachments(&self.attachments) {
+            Ok(mut contents) => {
+                let image = format
+                    .zip(contents.pop())
+                    .map(|(format, bytes)| Arc::new(Image::from_bytes(format, bytes)));
+                self.thumbnails.push(image);
+                Ok(())
+            }
+            Err(error) => {
+                self.attachments.pop();
+                Err(error)
+            }
         }
-        Ok(())
     }
 
     pub fn add_logs(&mut self, text: String, attachment: FeedbackAttachment) -> Result<()> {
@@ -259,19 +283,24 @@ impl FeedbackForm {
             return;
         }
         let removed = self.attachments.remove(index);
+        self.retired_thumbnails.extend(self.thumbnails.remove(index));
         if removed.kind == FeedbackAttachmentKind::Logs {
             self.log_lines.clear();
         }
     }
 
+    fn remove_kind(&mut self, kind: FeedbackAttachmentKind) {
+        if let Some(index) = self.attachments.iter().position(|attached| attached.kind == kind) {
+            self.remove_attachment(index);
+        }
+    }
+
     pub fn remove_view(&mut self) {
-        self.attachments
-            .retain(|attachment| attachment.kind != FeedbackAttachmentKind::ViewScreenshot);
+        self.remove_kind(FeedbackAttachmentKind::ViewScreenshot);
     }
 
     pub fn remove_logs(&mut self) {
-        self.attachments.retain(|attachment| attachment.kind != FeedbackAttachmentKind::Logs);
-        self.log_lines.clear();
+        self.remove_kind(FeedbackAttachmentKind::Logs);
     }
 
     pub fn pending(&self) -> FeedbackPending {
@@ -324,7 +353,13 @@ impl FeedbackForm {
         let kind = self.kind;
         let remembered_email = std::mem::take(&mut self.remembered_email);
         let anonymous = self.anonymous;
+        let retired_thumbnails = std::mem::take(&mut self.thumbnails)
+            .into_iter()
+            .flatten()
+            .chain(self.take_retired_thumbnails())
+            .collect();
         *self = Self::default();
+        self.retired_thumbnails = retired_thumbnails;
         self.kinds = kinds;
         self.kind = kind;
         self.remembered_email = remembered_email;

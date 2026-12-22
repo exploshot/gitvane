@@ -2582,6 +2582,7 @@ pub const FLOW_PALETTE_SELECTOR: &str = "flow-palette";
 pub const FLOW_DELETE_STEP_ID: &str = "flow-delete-step";
 pub const FLOW_UNDO_ID: &str = "flow-undo";
 pub const FLOW_REDO_ID: &str = "flow-redo";
+pub const FLOW_AUTO_LAYOUT_ID: &str = "flow-auto-layout";
 pub const FLOW_YAML_TOGGLE_ID: &str = "flow-yaml-toggle";
 pub const FLOW_YAML_ID: &str = "flow-yaml";
 pub const FLOW_YAML_APPLY_ID: &str = "flow-yaml-apply";

@@ -183,6 +183,28 @@ pub fn resolve_origin_identity(
     matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))
 }
 
+pub fn inventory_identities(
+    inventory: &DependencyInventory,
+    name: &str,
+    manifest: Option<&str>,
+) -> Result<Vec<DependencyIdentity>> {
+    let mut matches: Vec<DependencyIdentity> = Vec::new();
+    for node in &inventory.nodes {
+        if node.identity.name != name || manifest.is_some_and(|path| path != node.manifest) {
+            continue;
+        }
+        let identity = DependencyIdentity {
+            manifest_path: node.manifest.clone(),
+            version: Some(node.resolved_version.clone()),
+            ..node.identity.clone()
+        };
+        if !matches.contains(&identity) {
+            matches.push(identity);
+        }
+    }
+    if matches.is_empty() { Err(invalid(DEPENDENCY_NOT_FOUND)) } else { Ok(matches) }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDetail {
     pub path: String,

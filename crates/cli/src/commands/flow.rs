@@ -6,12 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Subcommand;
-use shared_errors::{Error, FlowRejection};
-use shared_types::agent_runtime::validate_agent_run_repository_path;
+use serde::Serialize;
+use shared_errors::{Error, FlowRejection, MicroVmRefusal};
+use shared_types::agent_runtime::{IsolationClass, validate_agent_run_repository_path};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowLimits, FlowNode,
     FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage, FlowPosition,
 };
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_edit;
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_library;
@@ -29,6 +31,9 @@ const FLOW_LIST: &str = "flow.list";
 const FLOW_SHOW: &str = "flow.show";
 const FLOW_VALIDATE: &str = "flow.validate";
 const FLOW_SIMULATE: &str = "flow.simulate";
+const FLOW_PREFLIGHT: &str = "flow.preflight";
+const PREFLIGHT_READY: &str = "ready";
+const PREFLIGHT_BLOCKED: &str = "blocked";
 const FLOW_IMPORT: &str = "flow.import";
 const FLOW_EXPORT: &str = "flow.export";
 const FLOW_CREATE: &str = "flow.create";
@@ -128,6 +133,11 @@ pub enum FlowCommand {
         #[arg(long = "choice", help = "Node outcome as NODE=OUTCOME")]
         choices: Vec<String>,
     },
+    #[command(about = "Check whether this repository can isolate the agents of a saved flow")]
+    Preflight {
+        #[arg(help = "Flow identifier")]
+        id: String,
+    },
     #[command(about = "Import flow YAML")]
     Import {
         #[arg(help = FLOW_YAML_PATH_HELP)]
@@ -209,6 +219,8 @@ pub enum FlowEditCommand {
         #[arg(help = "Canvas y position")]
         y: i32,
     },
+    #[command(about = "Arrange all nodes in columns from the trigger")]
+    AutoLayout,
     #[command(about = "Connect a node outcome to a node")]
     Connect {
         #[arg(help = "Source node identifier")]
@@ -409,6 +421,7 @@ fn apply_edit(definition: &mut FlowDefinition, command: FlowEditCommand) -> Resu
         FlowEditCommand::MoveNode { node, x, y } => {
             flow_edit::move_node(definition, &node, FlowPosition { x, y })
         }
+        FlowEditCommand::AutoLayout => flow_edit::auto_layout(definition),
         FlowEditCommand::Connect { from, outcome, to } => {
             flow_edit::connect(definition, FlowEdge { from, outcome, to })
         }
@@ -470,6 +483,49 @@ fn execution_output(command: &'static str, execution: &FlowExecution) -> Result<
     }
     text.push('\n');
     Output::new(command, execution, text)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreflightReport {
+    ready: bool,
+    backend: Option<IsolationClass>,
+    refusal: Option<MicroVmRefusal>,
+    sandbox_opt_in: bool,
+}
+
+async fn preflight(
+    store: Arc<store::SqlStore>,
+    definition: FlowDefinition,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
+    let target = Target::open(global).await?;
+    let result = async {
+        let local = target.local()?;
+        let runs = review_local::services(local, store, None)?;
+        let repository = PathBuf::from(target.repository_path()?);
+        let checked = run_blocking(FLOW_PREFLIGHT, move || {
+            runs.flow_isolation_preflight(&repository, &definition)
+        })
+        .await?;
+        let report = PreflightReport {
+            ready: checked.ready(),
+            backend: checked.backend,
+            refusal: checked.refusal,
+            sandbox_opt_in: checked.sandbox_opt_in,
+        };
+        let mut text = if report.ready { PREFLIGHT_READY } else { PREFLIGHT_BLOCKED }.to_owned();
+        if let Some(backend) = report.backend {
+            text.push_str(&format!("\t{backend}"));
+        }
+        if let Some(refusal) = report.refusal {
+            text.push_str(&format!("\t{refusal}"));
+        }
+        text.push('\n');
+        Output::new(FLOW_PREFLIGHT, &report, text)
+    }
+    .await;
+    Failure::settle(result, target.close().await)
 }
 
 async fn live_runner(
@@ -834,6 +890,10 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
                 })
                 .collect::<String>();
             Output::new(FLOW_SIMULATE, &simulation, text)
+        }
+        FlowCommand::Preflight { id } => {
+            let definition = sql.get_flow(id).await?.draft;
+            preflight(sql, definition, global).await
         }
         FlowCommand::Import { path } => {
             let definition: FlowDefinition =

@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+use CredentialStoreUnavailableReason::{Slow, Unrecognised};
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 
 pub const CREDENTIAL_STORE_DEADLINE: Duration = Duration::from_secs(3);
@@ -10,19 +11,18 @@ pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
 pub const INITIAL_CREDENTIAL_MUTATION_REVISION: u64 = 0;
 const MUTATION_REVISION_ADVANCES: u64 = 2;
 const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
-const MACOS_INTERACTION_NOT_ALLOWED_STATUS: &str = "-25308";
-const MACOS_USER_CANCELED_STATUS: &str = "-128";
-const SERVICE_MISSING_MARKERS: [&str; 8] = [
-    "serviceunknown",
-    "not provided by any .service",
-    "namehasnoowner",
-    "noserver",
-    "no secret service provider or dbus session found",
-    "no dbus session or secret service provider found",
-    "failed to connect to socket",
-    "unable to autolaunch",
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_SERVICE_MISSING: [&str; 5] = [
+    "org.freedesktop.DBus.Error.ServiceUnknown",
+    "org.freedesktop.DBus.Error.NameHasNoOwner",
+    "org.freedesktop.DBus.Error.NoServer",
+    "org.freedesktop.DBus.Error.FileNotFound",
+    "org.freedesktop.DBus.Error.NotSupported",
 ];
-const PROMPT_DISMISSED_MARKERS: [&str; 2] = ["prompt dismissed", "prompt was dismissed"];
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_SECRET_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+const DBUS_ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 #[cfg(feature = "test-support")]
 const TEST_STORE_MODE: &str = "GITVANE_TEST_CREDENTIAL_STORE";
 #[cfg(feature = "test-support")]
@@ -124,7 +124,7 @@ fn unavailable(reason: CredentialStoreUnavailableReason) -> Error {
 
 fn cooldown(reason: CredentialStoreUnavailableReason) -> Duration {
     match reason {
-        CredentialStoreUnavailableReason::Slow => Duration::ZERO,
+        Slow => Duration::ZERO,
         _ => CREDENTIAL_STORE_COOLDOWN,
     }
 }
@@ -134,8 +134,7 @@ fn key(service: &str, account: &str) -> String {
 }
 
 pub fn mutation_revision(service: &str, account: &str) -> Result<Option<u64>> {
-    let state =
-        gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+    let state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
     match state.get(&key(service, account)) {
         Some(gate) if gate.mutation_pending => Ok(None),
         Some(gate) => Ok(Some(gate.mutation_revision)),
@@ -145,10 +144,8 @@ pub fn mutation_revision(service: &str, account: &str) -> Result<Option<u64>> {
 
 fn finish_mutation(gate: &mut Gate, kind: AccessKind) -> Result<()> {
     if kind == AccessKind::Mutation {
-        let next = gate
-            .mutation_revision
-            .checked_add(1)
-            .ok_or_else(|| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+        let next =
+            gate.mutation_revision.checked_add(1).ok_or_else(|| unavailable(Unrecognised))?;
         gate.mutation_revision = next;
         gate.mutation_pending = false;
         gate.cached = None;
@@ -157,30 +154,40 @@ fn finish_mutation(gate: &mut Gate, kind: AccessKind) -> Result<()> {
 }
 
 fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
-    let message = error.to_string().to_ascii_lowercase();
-    if SERVICE_MISSING_MARKERS.iter().any(|marker| message.contains(marker)) {
-        CredentialStoreUnavailableReason::ServiceMissing
-    } else if message.contains("cancel")
-        || message.contains("denied")
-        || message.contains(MACOS_USER_CANCELED_STATUS)
-        || PROMPT_DISMISSED_MARKERS.iter().any(|marker| message.contains(marker))
-    {
-        CredentialStoreUnavailableReason::Denied
-    } else if message.contains("not allowed")
-        || message.contains("locked")
-        || message.contains(MACOS_INTERACTION_NOT_ALLOWED_STATUS)
-    {
-        CredentialStoreUnavailableReason::Locked
-    } else if message.contains("interaction") || message.contains("approval") {
-        CredentialStoreUnavailableReason::PromptPending
-    } else {
-        CredentialStoreUnavailableReason::Unrecognised
+    use CredentialStoreUnavailableReason::*;
+
+    match std::error::Error::source(error) {
+        #[cfg(target_os = "macos")]
+        Some(cause) => {
+            const USER_CANCELED: i32 = -128;
+            const INTERACTION_NOT_ALLOWED: i32 = -25308;
+            const INTERACTION_REQUIRED: i32 = -25315;
+            match cause.downcast_ref::<security_framework::base::Error>().map(|error| error.code())
+            {
+                Some(USER_CANCELED) => Denied,
+                Some(INTERACTION_NOT_ALLOWED) => Locked,
+                Some(INTERACTION_REQUIRED) => PromptPending,
+                _ => Unrecognised,
+            }
+        }
+        #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+        Some(cause) => match cause.downcast_ref::<dbus_secret_service::Error>() {
+            Some(dbus_secret_service::Error::Locked) => Locked,
+            Some(dbus_secret_service::Error::Prompt) => Denied,
+            Some(dbus_secret_service::Error::Dbus(error)) => match error.name() {
+                Some(name) if DBUS_SERVICE_MISSING.contains(&name) => ServiceMissing,
+                Some(DBUS_SECRET_LOCKED) => Locked,
+                Some(DBUS_ACCESS_DENIED) => Denied,
+                _ => Unrecognised,
+            },
+            _ => Unrecognised,
+        },
+        _ => Unrecognised,
     }
 }
 
 pub fn retry_all() -> Result<()> {
-    let mut state =
-        gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+    let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
     let now = Instant::now();
     for gate in state.values_mut() {
         gate.retry_at = now;
@@ -354,12 +361,10 @@ where
     let account_key = key(service, account);
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
     {
-        let mut state = gates()
-            .lock()
-            .map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+        let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
         let (workers, mutation_revision) = if let Some(gate) = state.get_mut(&account_key) {
             if gate.mutation_pending {
-                return Err(unavailable(CredentialStoreUnavailableReason::Slow));
+                return Err(unavailable(Slow));
             }
             if kind == AccessKind::Mutation {
                 gate.cached = None;
@@ -381,7 +386,7 @@ where
         let mutation_revision = if kind == AccessKind::Mutation {
             mutation_revision
                 .checked_add(MUTATION_REVISION_ADVANCES)
-                .ok_or_else(|| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+                .ok_or_else(|| unavailable(Unrecognised))?;
             mutation_revision + 1
         } else {
             mutation_revision
@@ -395,7 +400,7 @@ where
                 workers: workers + 1,
                 pending: true,
                 deadline_at: Instant::now() + deadline,
-                reason: CredentialStoreUnavailableReason::Slow,
+                reason: Slow,
                 retry_at: Instant::now(),
                 cached: None,
             },
@@ -413,8 +418,7 @@ where
         } else {
             None
         };
-        let state =
-            gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised));
+        let state = gates().lock().map_err(|_| unavailable(Unrecognised));
         match state {
             Ok(mut state) => {
                 if let Some(gate) = state.get_mut(&worker_key) {
@@ -435,9 +439,7 @@ where
         }
     });
     if worker.is_err() {
-        let mut state = gates()
-            .lock()
-            .map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+        let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
         if let Some(gate) = state.get_mut(&account_key) {
             gate.workers -= 1;
             finish_mutation(gate, kind)?;
@@ -446,13 +448,11 @@ where
                 gate.retry_at = Instant::now();
             }
         }
-        return Err(unavailable(CredentialStoreUnavailableReason::Unrecognised));
+        return Err(unavailable(Unrecognised));
     }
     let reason = match receiver.recv_timeout(deadline) {
         Ok(Ok(bytes)) => {
-            let mut state = gates()
-                .lock()
-                .map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+            let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
             if let Some(gate) =
                 state.get_mut(&account_key).filter(|gate| gate.generation == generation)
             {
@@ -466,11 +466,10 @@ where
         Ok(Err(error)) => return Err(error),
         Err(_) => {
             drop(receiver);
-            CredentialStoreUnavailableReason::Slow
+            Slow
         }
     };
-    let mut state =
-        gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
+    let mut state = gates().lock().map_err(|_| unavailable(Unrecognised))?;
     if let Some(gate) = state.get_mut(&account_key).filter(|gate| gate.generation == generation) {
         gate.reason = reason;
         gate.retry_at = Instant::now() + cooldown(reason);

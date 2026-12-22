@@ -14,12 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
     'crates/git-engine': ('git-engine', 174),
-    'crates/store': ('store', 120),
+    'crates/store': ('store', 122),
     'crates/providers': ('providers', 64),
     'crates/shared-types': ('shared-types', 70),
     'crates/workspace-runtime': ('workspace-runtime', 137),
-    'crates/cli': ('cli', 104),
-    'crates/gitvane-gpui': ('gitvane-gpui', 110),
+    'crates/cli': ('cli', 105),
+    'crates/gitvane-gpui': ('gitvane-gpui', 112),
 }
 STANDALONE_TARGETS = {'crates/store': {'owned_remote_data'}}
 MIN_CONSOLIDATED_CRATES = 7
@@ -30,7 +30,7 @@ MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 24
 AGENTS_INTEGRATION_MODULE_FILES = 19
 EXPECTED_AGENT_ROOT_FILES = 19
-EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 8
+EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 10
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
 population = importlib.util.module_from_spec(POPULATION_SPEC)
@@ -229,6 +229,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
             'worktrees::prune_replays_registration_only_removal_with_inaccessible_checkout',
             names,
         )
+        self.assertIn('transport_tls::per_remote_ca_locations_preserve_verification', names)
+        self.assertIn('transport_tls::invalid_ca_locations_are_explicit_errors', names)
         output = 'unrelated::test: test\n1 test, 0 benchmarks\n'
         with patch.dict(population.CONSOLIDATED_TESTS, {'git-engine': ('integration', 1)}):
             with self.assertRaisesRegex(ValueError, 'required tests absent'):

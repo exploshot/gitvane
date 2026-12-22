@@ -80,18 +80,13 @@ fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAc
     let selected = model.run().repository();
     let buttons = model.repositories().iter().enumerate().map(|(index, choice)| {
         let on_click = action_click(on_action, FlowAction::SelectRepository(index));
-        if selected == Some(choice.path.as_path()) {
-            button(
-                ButtonKind::Pressed,
-                (FLOW_RUN_REPOSITORY_ID, index),
-                choice.label.clone(),
-                press(on_click),
-            )
-            .into_any_element()
+        let kind = if selected == Some(choice.path.as_path()) {
+            ButtonKind::Pressed
         } else {
-            secondary_button((FLOW_RUN_REPOSITORY_ID, index), choice.label.clone(), on_click)
-                .into_any_element()
-        }
+            ButtonKind::Secondary
+        };
+        button(kind, (FLOW_RUN_REPOSITORY_ID, index), choice.label.clone(), press(on_click))
+            .into_any_element()
     });
     layout::column(layout::COMPACT)
         .child(muted_text(copy::FLOW_RUN_REPOSITORY_LABEL))

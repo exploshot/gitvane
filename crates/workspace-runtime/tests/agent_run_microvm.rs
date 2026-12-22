@@ -845,7 +845,7 @@ fn mac_bundle_accepts_apfs_external_store_with_mock_diskutil() {
         "<key>Containers</key><array><dict><key>Volumes</key><array><dict><key>DeviceIdentifier</key><string>{mounted_identifier}</string></dict></array><key>PhysicalStores</key><array><dict><key>DeviceIdentifier</key><string>{PHYSICAL_STORE}</string></dict></array></dict></array>"
     ));
     let diskutil = resource.join("diskutil");
-    fs::write(diskutil.with_extension("info"), info).expect("diskutil info plist");
+    fs::write(diskutil.with_extension("info"), &info).expect("diskutil info plist");
     fs::write(diskutil.with_extension("list"), inventory).expect("diskutil inventory plist");
     fs::write(diskutil.with_extension("apfs"), apfs).expect("diskutil APFS plist");
     fs::write(
@@ -882,6 +882,28 @@ fi
     assert_eq!(calls[0], format!("info -plist {mounted}"));
     assert_eq!(calls[1], "list -plist external physical");
     assert_eq!(calls[2], "apfs list -plist");
+    for invalid_info in [
+        plist(&format!("<key>DeviceNode</key><string>{mounted}</string>")),
+        plist("<key>Internal</key><false/>"),
+        plist("<key>Internal</key><string>false</string>"),
+        b"invalid property list".to_vec(),
+    ] {
+        fs::write(diskutil.with_extension("info"), invalid_info).expect("invalid diskutil info");
+        assert!(matches!(
+            MicroVmBundle::locate_with_diskutil_for_test(
+                &resource,
+                &app_data,
+                app_device,
+                &diskutil,
+                &trusted_fixture_digest(),
+            ),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::ScratchRootInvalid,
+            })
+        ));
+    }
+    fs::write(diskutil.with_extension("info"), info).expect("restore diskutil info");
     let unrelated = plist(&format!(
         "<key>Containers</key><array><dict><key>Volumes</key><array><dict><key>DeviceIdentifier</key><string>{UNRELATED_VOLUME}</string></dict></array><key>PhysicalStores</key><array><dict><key>DeviceIdentifier</key><string>{PHYSICAL_STORE}</string></dict></array></dict></array>"
     ));

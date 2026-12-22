@@ -88,7 +88,7 @@ sha2 = "0.10"
 ed25519-dalek = { version = "2.1", default-features = false, features = ["std", "zeroize"] }
 flate2 = "1.1"
 objc2 = "=0.6.4"
-objc2-security = { version = "=0.3.2", default-features = false, features = ["std", "SecTask", "CSCommon"] }
+objc2-security = { version = "=0.3.2", default-features = false, features = ["std", "SecTask", "CSCommon", "SecCode", "SecBase"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFString", "CFNumber", "CFError"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSFileHandle", "NSString", "NSURL"] }
 block2 = "=0.6.2"

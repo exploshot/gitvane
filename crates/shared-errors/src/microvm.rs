@@ -349,11 +349,15 @@ impl fmt::Display for MicroVmRefusal {
                 formatter.write_str("virtualization entitlement unavailable")
             }
             Self::InvalidSignature => formatter.write_str("process signature invalid"),
-            Self::SecurityQueryFailed { code } => {
-                write!(formatter, "process security query failed: {code:?}")
-            }
+            Self::SecurityQueryFailed { code } => match code {
+                Some(code) => write!(formatter, "process security query failed: code {code}"),
+                None => formatter.write_str("process security query failed: code unavailable"),
+            },
             Self::HypervisorUnavailable => formatter.write_str("hypervisor unavailable"),
-            Self::SysctlFailed { errno } => write!(formatter, "sysctl query failed: {errno:?}"),
+            Self::SysctlFailed { errno } => match errno {
+                Some(errno) => write!(formatter, "sysctl query failed: errno {errno}"),
+                None => formatter.write_str("sysctl query failed: errno unavailable"),
+            },
             Self::InvalidSysctlSize { expected, actual } => {
                 write!(formatter, "sysctl value size: expected {expected}, received {actual}")
             }

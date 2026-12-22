@@ -1192,9 +1192,13 @@ pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal
 
 fn scratch_root_invalid(error: Error) -> Error {
     match error {
-        Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. } => {
-            artifact_error(MicroVmRefusal::ScratchRootInvalid)
-        }
+        Error::MicroVmRefused {
+            reason:
+                MicroVmRefusal::UnsafeWorktree
+                | MicroVmRefusal::InvalidPropertyList
+                | MicroVmRefusal::MissingPropertyListKey,
+            ..
+        } => artifact_error(MicroVmRefusal::ScratchRootInvalid),
         other => other,
     }
 }

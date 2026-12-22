@@ -9,7 +9,6 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex, OnceLock, mpsc},
     time::{Duration, Instant},
 };
@@ -87,7 +86,7 @@ const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 const VIRTUALIZATION_ENTITLEMENT_NAME: &str = "com.apple.security.virtualization";
 pub(crate) fn check_virtualization_entitlement() -> Result<()> {
     use objc2_core_foundation::{CFBoolean, CFError, CFRetained, CFString};
-    use objc2_security::{SecCodeStatus, SecTask};
+    use objc2_security::{SecCSFlags, SecCode, SecTask, errSecSuccess};
 
     if !super::host::hypervisor_supported()? {
         return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::HypervisorUnavailable));
@@ -95,7 +94,19 @@ pub(crate) fn check_virtualization_entitlement() -> Result<()> {
     let task = unsafe { SecTask::from_self(None) }.ok_or_else(|| {
         refusal(MicroVmStage::Preflight, MicroVmRefusal::SecurityQueryFailed { code: None })
     })?;
-    let valid = unsafe { task.code_sign_status() } & SecCodeStatus::Valid.bits() != 0;
+    let mut code = std::ptr::null_mut();
+    let status = unsafe { SecCode::copy_self(SecCSFlags::empty(), (&mut code).into()) };
+    let code = std::ptr::NonNull::new(code).map(|code| unsafe { CFRetained::from_raw(code) });
+    if status != errSecSuccess {
+        return Err(refusal(
+            MicroVmStage::Preflight,
+            MicroVmRefusal::SecurityQueryFailed { code: Some(i64::from(status)) },
+        ));
+    }
+    let code = code.ok_or_else(|| {
+        refusal(MicroVmStage::Preflight, MicroVmRefusal::SecurityQueryFailed { code: None })
+    })?;
+    let valid = unsafe { code.check_validity(SecCSFlags::empty(), None) } == errSecSuccess;
     let mut error: *mut CFError = std::ptr::null_mut();
     let value = unsafe {
         task.value_for_entitlement(&CFString::from_str(VIRTUALIZATION_ENTITLEMENT_NAME), &mut error)

@@ -2099,6 +2099,27 @@ fn macos_entitlement_requires_true_value() {
         reason(validate_sysctl(42_u64, Ok(size_of::<u32>())).unwrap_err()),
         MicroVmRefusal::InvalidSysctlSize { expected: size_of::<u64>(), actual: size_of::<u32>() }
     );
+    for source in [
+        include_str!("../../src/microvm/macos.rs"),
+        include_str!("../../src/microvm/host.rs"),
+        include_str!("../../../cli/src/commands/preview.rs"),
+    ] {
+        assert!(!source.is_empty());
+        assert!(!source.contains("Command::new"));
+    }
+    let source = include_str!("../../src/microvm/macos.rs");
+    let preflight = source
+        .split_once("pub(crate) fn check_virtualization_entitlement() -> Result<()> {")
+        .expect("entitlement preflight")
+        .1
+        .split_once("\n}\n")
+        .expect("entitlement preflight boundary")
+        .0;
+    assert!(preflight.contains("super::host::validate_entitlement(valid, query)"));
+    assert!(preflight.contains("SecCode::copy_self("));
+    assert!(preflight.contains("code.check_validity("));
+    assert!(preflight.contains("task.value_for_entitlement("));
+    assert!(!preflight.contains("code_sign_status"));
     let live_guest = include_str!("../../../../tools/benchmarks/microvm/live_guest.rs");
     let preflight = live_guest.find("check_macos_virtualization_entitlement()").expect("preflight");
     let scratch = live_guest.find("ScratchLayer::create(").expect("scratch create");

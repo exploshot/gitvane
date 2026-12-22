@@ -25,7 +25,7 @@ use crate::organisms::{
 };
 use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
-use crate::views::{drive_hover_card, open_external};
+use crate::views::open_external;
 
 impl RepositoryView {
     fn select_stack(&mut self, selection: Result<String, StackRefusal>, cx: &mut Context<Self>) {
@@ -583,14 +583,7 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        drive_hover_card(
-            self,
-            |view: &mut Self| &mut view.stack_pr_card,
-            key,
-            (entered, pointer),
-            None,
-            cx,
-        );
+        self.hover_card(|view| &mut view.stack_pr_card, key, entered, pointer, None, cx);
     }
 
     fn stack_pull_request_hover(entity: &Entity<Self>) -> IssueHover {

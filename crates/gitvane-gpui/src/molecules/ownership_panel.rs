@@ -24,6 +24,9 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
         OwnershipRows::Covered => muted_text(copy::OWNERSHIP_NO_GAPS)
             .debug_selector(|| OWNERSHIP_NOTICE_SELECTOR.to_owned())
             .into_any_element(),
+        OwnershipRows::Limited(notice) => {
+            muted_text(SharedString::from(notice.clone())).into_any_element()
+        }
         OwnershipRows::Gaps(lines) => div()
             .max_h(px(theme::OWNERSHIP_LIST_MAX_HEIGHT_PX))
             .scroll_y_fit(OWNERSHIP_LIST_ID)

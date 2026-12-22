@@ -150,6 +150,7 @@ SERIAL_BUDGET_TESTS = {
         'remote_invalidation::remote_status_snapshot_disconnect_preserves_original_json_and_exits_within_ten_seconds',
         'remote_invalidation::remote_status_snapshot_refusal_preserves_original_json_and_exits_within_ten_seconds',
         'remote_invalidation::remote_status_snapshot_timeout_preserves_original_json_and_exits_within_ten_seconds',
+        'accounts_issues::oauth_start_failure_reports_a_typed_cause_without_polling',
     ),
     'gitvane-core/accounts_issues_success': (
         'jira_peer_rotation_after_timed_out_read_is_observed_without_sync',
@@ -201,6 +202,7 @@ SERIAL_BUDGET_TESTS = {
         'session::native_task_close_still_requires_peer_eof_before_deadline',
         'session::guest_mcp_exchange_times_out_and_closes_session',
         'session::stop_during_worktree_scan_confirms_teardown_and_ends_checks',
+        'preview_poll::hangup_releases_wait_and_shutdown_interrupts_idle_accept',
     ),
     'agents/worker': (
         'non_cooperative_job_keeps_quarantined_lease_until_thread_finishes',
@@ -210,6 +212,24 @@ SERIAL_BUDGET_TESTS = {
         'bus_receipts::peer_process_receipts_wake_the_subscribed_gui_recipient_within_the_bound',
         'bus_receipts::peer_process_repository_writes_never_wake_the_subscribed_gui_recipient',
         'profile_writers::child_processes_commit_every_profile_write_beside_the_daemon_without_busy',
+    ),
+    'gitvane-core/browser': (
+        'browser_returns_while_opener_is_still_running',
+    ),
+    'agents/child_io': (
+        'child_exit_wakes_while_a_grandchild_keeps_stdout_open',
+        'pipe_wait_obeys_deadline_without_a_process_event',
+        'capture_times_out_even_after_both_output_pipes_close',
+        'cancellation_interrupts_blocked_input_and_keeps_child_unreaped',
+        'capture_truncates_open_descendant_pipes_at_the_drain_deadline',
+        'capture_rejects_oversized_output_without_waiting_for_exit',
+    ),
+    'agents/agents': (
+        'child_io::tests::missing_process_descriptor_bounds_exit_probes',
+        'child_io::tests::native_exit_descriptors_close_on_exec',
+    ),
+    'workspace-runtime/workspace_runtime': (
+        'history_index::tests::admission_notifications_do_not_extend_the_deadline',
     ),
 }
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
@@ -342,10 +362,13 @@ REQUIRED_TEST_NAMES = {
         'change_token::worktree_lifecycle_invalidates_the_token_while_linked_content_edits_do_not',
         'change_token::registration_removal_preserves_accessible_checkout_with_unreadable_gitlink',
         'worktrees::prune_replays_registration_only_removal_with_inaccessible_checkout',
+        'transport_tls::per_remote_ca_locations_preserve_verification',
+        'transport_tls::invalid_ca_locations_are_explicit_errors',
     ),
 }
 ADDED_TEST_NAMES = {
     'gitvane-gpui': (
+        'scrollable::both_axis_wheel_scroll_preserves_natural_content_size',
         'commit_detail::the_hash_action_dispatches_copy_hash_with_the_full_sha',
         'commit_detail::the_parent_row_dispatches_navigate_with_the_parent_sha',
         'commit_detail::the_idle_detail_renders_the_clock_notice_without_a_missing_sha',

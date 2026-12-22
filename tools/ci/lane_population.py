@@ -157,16 +157,16 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 432),
     'shared-errors': ('shared_errors_integration', 15),
     'shared-types': ('shared_types_integration', 212),
-    'workspace-runtime': ('workspace_runtime_integration', 661),
-    'gitvane-cli': ('gitvane_cli_integration', 589),
+    'workspace-runtime': ('workspace_runtime_integration', 576),
+    'gitvane-cli': ('gitvane_cli_integration', 574),
     'gitvane-gpui': ('gitvane_gpui_integration', 329),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 251,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 240, 'git-engine': 1026, 'shared-types': 213, 'workspace-runtime': 662, 'gitvane-cli': 587, 'providers': 431}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 669}
+MACOS_CONSOLIDATED_TESTS = {'agents': 240, 'git-engine': 1026, 'shared-types': 213, 'workspace-runtime': 576, 'gitvane-cli': 572, 'providers': 431}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 577}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 7),
     ('gitvane-core', 'remote_consent', 8),
@@ -205,7 +205,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 668)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 577)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-core/team_document_replica_iroh': 'bea610bc647008e35a7957b8f11f6087e811f9f19794ab0484799e2d382a3c2a',
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
@@ -234,10 +234,10 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '040e3be9efde464735a5b2f9369556854c96474d738d50eca6b0efa1755386c4',
     'shared-errors': '5f9425d82c163ee366a7051b28ddf4b00bd4928acb0ead41fd811a5671a7fcd0',
     'shared-types': 'ab476dc8ae8a557c64bf43ce869f40488713ca267badc1a7c4bce12f49924842',
-    'gitvane-cli': '3eb103bb0fb4ec0cdc7ce6dc4c87d2a3f2d60406424417c1a83338a4430869c1',
+    'gitvane-cli': 'cba26a7c20436827b747bf969d28137394f7ecc9052e3230fd88bba8b3e09ed0',
     'gitvane-gpui': '6f33ac331c14cd80443986596494f10522c35177afdd19c5711b8c8f729b7ef8',
-    'workspace-runtime': '1f8c41ac971127f292c0835ab4264361aba917f031a57c4b8621a1937e4a5818',
-    'workspace-runtime+lease-test-support': '95de91679299e4e6f45ab0c631ad4b23cebf0e0140b797fc3448be4fd9d31b74',
+    'workspace-runtime': 'ffc08aeaf073bc2aaef879ad99f714de420b51243313d0942f88b47990761e59',
+    'workspace-runtime+lease-test-support': '8ce6bdcd556acc348c6c47aa51d113dc8a674af514b7239b6742cc4bb1b55040',
     'review-analysis/ordering': 'd1cfc3f57a5512297f6905e27183942d9511c95f99aaff4d84eace6da2b67dfe',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
@@ -251,9 +251,9 @@ MACOS_NAME_DIGESTS = {
     'git-engine': 'ecba2bd09dfe4a7f4cbbcd51de25d704cb0d32653ff9b5267f3eb9814d45fe75',
     'agents': '638b98dc6902439079cd46ea16ac2eeb3256a6d50587b008d8309b81e381d8b0',
     'shared-types': '38f815b7710846811f7ed6a94723c4b0b17332eaff0868aee5500246c932e003',
-    'gitvane-cli': 'e9729890356399e586631a9221f728239b223516608fbf884d8f9eac39c81d8a',
-    'workspace-runtime': '2cac2ebae119e0eaf441514db0f086aa10c3845cdb66160eef83522deb0b2f82',
-    'workspace-runtime+lease-test-support': '4fecf6ba585469c274a1c6829189ca82636b9f109b70390143411e764bfc5fd1',
+    'gitvane-cli': 'e3dff04e2c4b2df8bf14b7986949f3a46a2f43edfa26884c501d74fad733fc94',
+    'workspace-runtime': '27630f90dc84841bb4f3abdd23ee7cb7d4abfb7a760623f1f7418f0df7a5ed0c',
+    'workspace-runtime+lease-test-support': '9ca72048ed71a4e4f69c06a247cb0a58a8079bcb8bb6edcf81fc900135717b4e',
 }
 FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 411),

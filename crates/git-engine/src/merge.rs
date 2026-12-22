@@ -355,7 +355,10 @@ pub fn abort_merge(
     })
 }
 
-pub(crate) fn command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
+pub(crate) fn command(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<Command, Error> {
     let mut command = worktree_git_command();
     let path = repo
         .workdir()

@@ -107,6 +107,7 @@ fn statement(plan: &str, title: &str) -> ProgrammeStatement {
             steps: Vec::new(),
             size: MultiplanSize::S,
             estimated_minutes: None,
+            url: None,
         }],
         dependencies: Vec::new(),
         facts: Vec::new(),
@@ -136,12 +137,13 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
 }
 
 fn merged_titles(repository: &str, trusted: &HashSet<DeviceId>) -> Vec<Option<String>> {
+    let members = trusted.iter().map(DeviceId::to_hex).collect();
     let merged = MultiplanDocument::named(DOCUMENT, MERGE_PEER).unwrap();
     for update in read_team_document_updates(repository, DOCUMENT).unwrap().updates {
         let opened = SignedUpdate::open(&update.bytes, DOCUMENT, repository, trusted).unwrap();
         merged.merge(opened.payload()).unwrap();
     }
-    let programme = merged.programme().unwrap().unwrap();
+    let programme = merged.programme(&members).unwrap().unwrap();
     let title = |plan: &str| {
         let held = programme.plans.iter().find(|held| held.plan.id == plan);
         held.map(|held| held.plan.title.clone())

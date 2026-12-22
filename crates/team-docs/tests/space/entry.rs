@@ -1,11 +1,13 @@
+use std::collections::BTreeSet;
+
 use crate::support::*;
 use crate::vectors;
 use loro::{ExportMode, LoroDoc};
-use shared_errors::{Error, RelaySpaceError, TeamDocumentRejection};
+use shared_errors::{Error, RelaySpaceError, Result, TeamDocumentRejection};
 use team_docs::{
     Acceptance, DocumentIdentity, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES, MultiplanDocument,
     ProgrammeOutline, ProgrammeStatement, RecordId, Seat, SpaceEntry, SpaceId, SpaceKeys,
-    TeamDocument, TeamDocumentKind, Threads, UpdateForm, UpdateOrigin, open_document,
+    StateOutcome, TeamDocument, TeamDocumentKind, Threads, UpdateForm, UpdateOrigin, open_document,
 };
 
 fn sealed(keys: &SpaceKeys, author: u8) -> Vec<u8> {
@@ -205,32 +207,66 @@ fn a_reused_operation_id_names_the_author() {
     assert_eq!(reason(refused), RelaySpaceError::ReusedOperation { author });
 }
 
-#[test]
-fn a_programme_record_forged_for_another_member_is_refused_also_in_a_full_export() {
-    let identity_of = |scope: &str| {
-        DocumentIdentity::new(&"a".repeat(40), TeamDocumentKind::Multiplan, scope).unwrap()
-    };
-    let programme = identity_of("programme");
-    let statement = ProgrammeStatement {
+fn programme_of(space: SpaceId, id: &str) -> DocumentIdentity {
+    DocumentIdentity::programme(space, &"a".repeat(40), id).unwrap()
+}
+
+fn outline_only() -> ProgrammeStatement {
+    ProgrammeStatement {
         outline: ProgrammeOutline { title: "Rollout".to_owned(), goal: None },
         groups: Vec::new(),
         plans: Vec::new(),
         dependencies: Vec::new(),
         facts: Vec::new(),
+    }
+}
+
+#[test]
+fn a_programme_shows_only_members_and_stays_in_its_space() {
+    let programme = programme_of(space(), "programme");
+    let document = MultiplanDocument::named(&programme.name(), 1).unwrap();
+    for author in [OWNER, WRITER] {
+        document.state(&device(author), Some(&outline_only())).unwrap();
+    }
+    let hex_of = |seed: u8| device(seed).device_id().to_hex();
+    let authors = |members: &[u8]| {
+        let members = members.iter().copied().map(hex_of).collect();
+        document.programme(&members).unwrap().map(|programme| programme.authors)
     };
+    assert_eq!(authors(&[OWNER, WRITER]).map(|authors| authors.len()), Some(2));
+    assert_eq!(authors(&[OWNER]), Some(vec![hex_of(OWNER)]));
+    assert_eq!(authors(&[]), None);
+
+    let elsewhere = programme_of(SpaceId::from_bytes([9; 16]), "programme");
+    assert_ne!(elsewhere.name(), programme.name());
+    let updates = document.all_updates().unwrap();
+    let keys = keys_of(OWNER);
+    let form = UpdateForm::Difference;
+    let entry = SpaceEntry::seal(&keys, &identity(OWNER), &elsewhere, form, &updates).unwrap();
+    assert_eq!(reason(SpaceEntry::open(&entry, &keys)), RelaySpaceError::WrongSpace);
+}
+
+#[test]
+fn a_programme_record_forged_for_another_member_is_refused_also_in_a_full_export() {
+    let programme = programme_of(space(), "programme");
+    let statement = outline_only();
+    let members = [OWNER, WRITER].map(|seed| device(seed).device_id().to_hex());
+    let members = BTreeSet::from(members);
     let stated = |author: u8, name: &str| {
         let document = MultiplanDocument::named(name, u64::from(author)).unwrap();
-        assert!(document.state(&device(author), Some(&statement)).unwrap());
+        let stated = document.state(&device(author), Some(&statement)).unwrap();
+        assert_eq!(stated, StateOutcome::Stated);
         document.all_updates().unwrap()
     };
-    let merged = |signer: u8, form: UpdateForm, payload: &[u8]| {
+    let merged = |signer: u8, form: UpdateForm, payload: &[u8]| -> Result<Vec<String>> {
         let entry =
             SpaceEntry::seal(&keys_of(signer), &identity(signer), &programme, form, payload);
         let opened = SpaceEntry::open(&entry.unwrap(), &keys_of(OWNER)).unwrap();
         let document = MultiplanDocument::named(opened.document(), 3).unwrap();
-        document.merge(opened.payload()).map(|()| document.programme().unwrap().unwrap().authors)
+        document.merge(opened.payload())?;
+        Ok(document.programme(&members)?.unwrap().authors)
     };
-    let refused = |merged: shared_errors::Result<Vec<String>>| {
+    let refused = |merged: Result<Vec<String>>| {
         let invalid = TeamDocumentRejection::SignatureInvalid;
         assert!(matches!(merged, Err(Error::TeamDocument { reason }) if reason == invalid));
     };
@@ -250,6 +286,6 @@ fn a_programme_record_forged_for_another_member_is_refused_also_in_a_full_export
         outlines.insert(&own[0].replace(&hex_of(signer), &hex_of(victim)), true).unwrap();
         forger.commit();
         refused(merged(signer, form, &forger.export(ExportMode::all_updates()).unwrap()));
-        refused(merged(signer, form, &stated(victim, &identity_of("other").name())));
+        refused(merged(signer, form, &stated(victim, &programme_of(space(), "other").name())));
     }
 }

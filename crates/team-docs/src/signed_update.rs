@@ -7,7 +7,8 @@ use crate::attributed::{push_text, signing_header, validate_document_name};
 use crate::identity::{Attribution, DeviceId, DeviceKey, KEY_BYTES, SIGNATURE_BYTES};
 use crate::{VerifiedUpdate, rejected};
 
-const SIGNING_DOMAIN: &[u8] = b"gitvane.team-update.v1\0";
+const UPDATE_DOMAIN: &[u8] = b"gitvane.team-update.v1\0";
+pub(crate) const RECORD_DOMAIN: &[u8] = b"gitvane.programme-record.v1\0";
 const WIRE_MAGIC: &[u8; 4] = b"GVU1";
 const LENGTH_BYTES: usize = 4;
 
@@ -18,29 +19,31 @@ pub struct SignedUpdate {
     payload: Vec<u8>,
 }
 
-fn signing_bytes(device: DeviceId, document: &str, payload: &[u8]) -> Vec<u8> {
+fn signing_bytes(domain: &[u8], device: DeviceId, document: &str, payload: &[u8]) -> Vec<u8> {
     let attribution = Attribution { device, agent: None };
-    let mut out = signing_header(SIGNING_DOMAIN, document, &attribution);
+    let mut out = signing_header(domain, document, &attribution);
     out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
     out.extend_from_slice(payload);
     out
 }
 
 pub(crate) fn sign_payload(
+    domain: &[u8],
     key: &DeviceKey,
     document: &str,
     payload: &[u8],
 ) -> [u8; SIGNATURE_BYTES] {
-    key.sign(&signing_bytes(key.device_id(), document, payload))
+    key.sign(&signing_bytes(domain, key.device_id(), document, payload))
 }
 
 pub(crate) fn verify_payload(
+    domain: &[u8],
     device: DeviceId,
     document: &str,
     payload: &[u8],
     signature: &[u8],
 ) -> Result<()> {
-    device.verify(&signing_bytes(device, document, payload), signature)
+    device.verify(&signing_bytes(domain, device, document, payload), signature)
 }
 
 impl SignedUpdate {
@@ -52,7 +55,7 @@ impl SignedUpdate {
         let update = Self {
             document: document.to_owned(),
             attribution: Attribution { device: key.device_id(), agent: None },
-            signature: sign_payload(key, document, payload).to_vec(),
+            signature: sign_payload(UPDATE_DOMAIN, key, document, payload).to_vec(),
             payload: payload.to_vec(),
         };
         Ok(update.encode())
@@ -70,7 +73,7 @@ impl SignedUpdate {
         }
         validate_document_name(&update.document)?;
         let device = update.attribution.device;
-        verify_payload(device, document, &update.payload, &update.signature)?;
+        verify_payload(UPDATE_DOMAIN, device, document, &update.payload, &update.signature)?;
         if !trusted.contains(&device) {
             return Err(rejected(TeamDocumentRejection::UntrustedDevice));
         }

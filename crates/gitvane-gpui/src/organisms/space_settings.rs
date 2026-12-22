@@ -203,11 +203,16 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
     let link = SpaceStep::Link { path: path.to_owned(), spaces, moves_from: None, clones: vec![] };
     let link = step(copy::SPACE_LINK, linkable, link);
     let (title, line, controls) = match model.links.get(path)? {
-        RepositoryLink::Linked(space) => (
-            copy::space_name(*space),
-            copy::SPACE_LINKED_LINE,
-            vec![step(copy::SPACE_UNLINK, true, unlink(false))],
-        ),
+        RepositoryLink::Linked { space, programmes } => {
+            let unlink = step(copy::SPACE_UNLINK, true, unlink(false));
+            let share = SpaceAction::ShareProgrammes(*space);
+            let share = control(copy::SPACE_SHARE_PROGRAMMES, path, true, on_action, share);
+            let (line, controls) = match programmes {
+                true => (copy::SPACE_LINKED_LINE, vec![unlink]),
+                false => (copy::SPACE_LINKED_REVIEWS_LINE, vec![share, unlink]),
+            };
+            (copy::space_name(*space), line, controls)
+        }
         RepositoryLink::Unlinked => (
             copy::SPACE_LINK_GROUP.to_owned(),
             copy::SPACE_UNLINKED,

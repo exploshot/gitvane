@@ -18,7 +18,7 @@ use crate::jobs::{track, tracked_view};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     AskAction, GraphKey, MultiplanAction, MultiplanLoad, MultiplanPopover, QuestionAction,
-    available_stacks, ensure_build_started, ensure_pull_request_created,
+    ShownAnalysis, available_stacks, ensure_build_started, ensure_pull_request_created,
 };
 use crate::organisms::{CanvasAction, pan_zoom_action, revision_scrubber};
 use crate::pull_requests::{
@@ -184,7 +184,7 @@ impl PullRequestPanel {
             return self.show_shared(cx);
         }
         let generation = self.multiplan_generation;
-        let loading = self.runtime.multiplan_analysis(id.to_owned());
+        let loading = self.beside_shared(self.runtime.multiplan_analysis(id.to_owned()));
         self.spawn_multiplan(
             copy::JOB_LOADING_MULTIPLAN,
             copy::MULTIPLAN_LOAD_FAILED,
@@ -206,7 +206,24 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    fn apply_shared(&mut self, shared: Result<Vec<SharedProgramme>>, cx: &mut Context<Self>) {
+    fn beside_shared<F: Future<Output = Result<MultiplanAnalysis>>>(
+        &self,
+        loading: F,
+    ) -> impl Future<Output = Result<ShownAnalysis>> + use<F> {
+        let runtime = Arc::clone(&self.runtime);
+        let shared = self.multiplan.current_shared();
+        async move {
+            let own = loading.await?;
+            match shared {
+                Some(shared) if shared.id() == own.snapshot.multiplan.id => {
+                    runtime.beside_shared(own, shared).await
+                }
+                _ => Ok(own.into()),
+            }
+        }
+    }
+
+    fn apply_shared(&mut self, shared: Result<Vec<Arc<SharedProgramme>>>, cx: &mut Context<Self>) {
         match shared {
             Ok(shared) => {
                 self.multiplan.set_shared(shared);
@@ -216,14 +233,22 @@ impl PullRequestPanel {
     }
 
     fn show_shared(&mut self, cx: &mut Context<Self>) {
-        match self.multiplan.show_shared() {
-            Ok(true) => {}
-            Ok(false) => self.open_multiplan(cx),
-            Err(error) => {
-                self.multiplan.load = MultiplanLoad::Failed;
-                self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
-            }
-        }
+        let Some(shared) = self.multiplan.current_shared() else {
+            return self.open_multiplan(cx);
+        };
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN,
+            copy::MULTIPLAN_LOAD_FAILED,
+            self.multiplan_generation,
+            self.runtime.shared_analysis(shared),
+            cx,
+            |panel, analysis, cx| {
+                if let Err(error) = panel.multiplan.set_analysis(&analysis) {
+                    panel.multiplan.load = MultiplanLoad::Failed;
+                    panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+                }
+            },
+        );
         cx.notify();
     }
 
@@ -236,10 +261,12 @@ impl PullRequestPanel {
             loading,
             cx,
             |panel, shared, cx| {
-                let changed = panel.multiplan.set_shared(shared);
+                if !panel.multiplan.set_shared(shared) {
+                    return;
+                }
                 if panel.multiplan.is_shared() {
                     panel.show_shared(cx);
-                } else if changed {
+                } else {
                     panel.refresh_multiplan(false, cx);
                 }
             },
@@ -250,7 +277,7 @@ impl PullRequestPanel {
         let Some(id) = self.multiplan.current().map(str::to_owned) else {
             return;
         };
-        let loading = self.runtime.multiplan_analysis(id);
+        let loading = self.beside_shared(self.runtime.multiplan_analysis(id));
         let generation = self.multiplan_generation;
         self.spawn_multiplan(
             copy::JOB_LOADING_MULTIPLAN,
@@ -951,6 +978,7 @@ impl PullRequestPanel {
             return;
         }
         let generation = self.multiplan_generation;
+        let work = self.beside_shared(work);
         self.spawn_tracked(label, work, cx, move |panel, outcome, cx| {
             if panel.multiplan_generation != generation {
                 return;

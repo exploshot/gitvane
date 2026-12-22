@@ -135,11 +135,12 @@ enum LinkState {
     Active,
     Ended,
     GitPublishingAllowed,
+    ActiveWithProgrammes,
 }
 
 impl LinkRecord {
     fn is_active(&self) -> bool {
-        self.state == LinkState::Active
+        matches!(self.state, LinkState::Active | LinkState::ActiveWithProgrammes)
     }
 
     fn active(self) -> Option<StoredSpaceLink> {
@@ -578,7 +579,7 @@ pub fn link_space_repository(
                 });
             }
         }
-        let next = LinkRecord { link: link.clone(), state: LinkState::Active };
+        let next = LinkRecord { link: link.clone(), state: LinkState::ActiveWithProgrammes };
         writes.put_if(&TEAM_SPACE_LINKS, &key, version, &next)?;
         Ok((writes, ()))
     })
@@ -614,7 +615,7 @@ pub fn git_publishing_refusal(
     identifier(repository)?;
     let held = store.durable().get(&TEAM_SPACE_LINKS, &RecordKey::new().text(repository))?;
     Ok(held.and_then(|held| match held.value.state {
-        LinkState::Active => Some(RelaySpaceError::LinkedToSpace),
+        LinkState::Active | LinkState::ActiveWithProgrammes => Some(RelaySpaceError::LinkedToSpace),
         LinkState::Ended => Some(RelaySpaceError::UnlinkedFromSpace),
         LinkState::GitPublishingAllowed => None,
     }))
@@ -636,12 +637,37 @@ pub fn allow_git_publishing(store: &SqlStore, repository: &str) -> Result<()> {
     })
 }
 
+pub fn share_space_programmes(store: &SqlStore, space: &SpaceKey) -> Result<()> {
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        for (repository, held) in snapshot.scan_prefix(&TEAM_SPACE_LINKS, &RecordKey::new())? {
+            if held.value.state == LinkState::Active && held.value.link.space == *space {
+                let shared = LinkRecord { state: LinkState::ActiveWithProgrammes, ..held.value };
+                writes.put_if(&TEAM_SPACE_LINKS, &repository, held.version, &shared)?;
+            }
+        }
+        Ok((writes, ()))
+    })
+}
+
 pub fn list_space_links(store: &SqlStore) -> Result<Vec<(String, StoredSpaceLink)>> {
+    links_where(store, LinkRecord::is_active)
+}
+
+pub fn list_programme_links(store: &SqlStore) -> Result<Vec<(String, StoredSpaceLink)>> {
+    links_where(store, |held| held.state == LinkState::ActiveWithProgrammes)
+}
+
+fn links_where(
+    store: &SqlStore,
+    wanted: impl Fn(&LinkRecord) -> bool,
+) -> Result<Vec<(String, StoredSpaceLink)>> {
     store
         .durable()
         .scan(&TEAM_SPACE_LINKS)?
         .into_iter()
-        .filter_map(|(key, record)| record.value.active().map(|link| (key, link)))
+        .filter(|(_, record)| wanted(&record.value))
+        .map(|(key, record)| (key, record.value.link))
         .map(|(key, link)| Ok((key.single_text()?, link)))
         .collect()
 }

@@ -14,6 +14,7 @@ use crate::{NAME_SEPARATOR, TeamDocumentKind};
 
 const DOCUMENT_NAME_BYTES: usize = 64;
 const MAX_SCOPE_BYTES: usize = 256;
+const PROGRAMME_SEPARATOR: char = ':';
 const SHA1_HEX_BYTES: usize = 40;
 const SHA256_HEX_BYTES: usize = 64;
 
@@ -76,6 +77,21 @@ impl DocumentIdentity {
             return Err(malformed());
         }
         Ok(Self { root: root.to_owned(), kind, scope: scope.to_owned() })
+    }
+
+    pub fn programme(space: SpaceId, root: &str, id: &str) -> Result<Self> {
+        let scope = format!("{}{PROGRAMME_SEPARATOR}{id}", space.to_hex());
+        Self::new(root, TeamDocumentKind::Multiplan, &scope)
+    }
+
+    pub fn programme_in(&self, space: SpaceId) -> Option<&str> {
+        let (named, id) = self.scope.split_once(PROGRAMME_SEPARATOR)?;
+        let here = self.kind == TeamDocumentKind::Multiplan && named == space.to_hex();
+        (here && !id.is_empty()).then_some(id)
+    }
+
+    pub fn belongs_to(&self, space: SpaceId) -> bool {
+        self.kind != TeamDocumentKind::Multiplan || self.programme_in(space).is_some()
     }
 
     pub fn root(&self) -> &str {
@@ -245,6 +261,9 @@ impl SpaceEntry {
         let kind = kind_of(reader.byte()?)?;
         let scope = reader.text(MAX_SCOPE_BYTES)?;
         let identity = DocumentIdentity::new(root, kind, scope)?;
+        if !identity.belongs_to(keys.space()) {
+            return Err(refuse(RelaySpaceError::WrongSpace));
+        }
         let form = UpdateForm::from_tag(reader.byte()?)?;
         if form == UpdateForm::FullExport && !role.is_admin() {
             return Err(refuse(RelaySpaceError::NotAdmin));

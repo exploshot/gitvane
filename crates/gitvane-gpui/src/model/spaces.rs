@@ -92,6 +92,7 @@ pub enum SpaceAction {
     Reload,
     Sync(SpaceId),
     MarkSeen(SpaceId, RecordId),
+    ShareProgrammes(SpaceId),
     Edit(SpaceSecret),
     Choose(usize),
     ToggleConfirmed,

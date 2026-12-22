@@ -290,7 +290,8 @@ impl OpenSpace {
         if !matches!(
             identity.kind(),
             TeamDocumentKind::Threads | TeamDocumentKind::ReviewState | TeamDocumentKind::Multiplan
-        ) {
+        ) || !identity.belongs_to(self.space)
+        {
             return Ok(None);
         }
         for (repository, link) in store::list_space_links(&self.store)? {

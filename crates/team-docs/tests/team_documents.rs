@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use shared_errors::Result;
 use shared_types::multiplan::{
     MultiplanCiStatus, MultiplanDependencyKind, MultiplanPrStatus, MultiplanSize,
@@ -5,7 +7,7 @@ use shared_types::multiplan::{
 use team_docs::{
     DeviceKey, KeyVault, MultiplanDocument, PlanFacts, ProgrammeDependency, ProgrammeGroup,
     ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReadMarksDocument, ReviewStateDocument,
-    ReviewThreadDocument, ReviewVerdict,
+    ReviewThreadDocument, ReviewVerdict, StateOutcome,
 };
 
 const FIRST_PEER: u64 = 1;
@@ -127,6 +129,7 @@ fn programme(plans: &[(&str, i64)], edit: i64) -> ProgrammeStatement {
                 steps: Vec::new(),
                 size: MultiplanSize::S,
                 estimated_minutes: None,
+                url: None,
             })
             .collect(),
         dependencies: ids
@@ -157,19 +160,23 @@ fn concurrent_programme_edits_converge_and_read_the_same() -> Result<()> {
     let bob = device(2)?;
     let first = MultiplanDocument::named(PROGRAMME, FIRST_PEER)?;
     let second = MultiplanDocument::named(PROGRAMME, SECOND_PEER)?;
-    assert!(first.programme()?.is_none());
-    assert!(first.state(&ann, Some(&programme(&[("p1", 5), ("p2", 5)], 1)))?);
-    assert!(second.state(&bob, Some(&programme(&[("p2", 9), ("p3", 9)], 2)))?);
+    let members = BTreeSet::from([ann.device_id().to_hex(), bob.device_id().to_hex()]);
+    assert!(first.programme(&members)?.is_none());
+    let stated = first.state(&ann, Some(&programme(&[("p1", 5), ("p2", 5)], 1)))?;
+    assert_eq!(stated, StateOutcome::Stated);
+    let stated = second.state(&bob, Some(&programme(&[("p2", 9), ("p3", 9)], 2)))?;
+    assert_eq!(stated, StateOutcome::Stated);
     exchange(&first, &second)?;
-    let read = first.programme()?.expect("programme");
-    assert_eq!(Some(&read), second.programme()?.as_ref());
+    let read = first.programme(&members)?.expect("programme");
+    assert_eq!(Some(&read), second.programme(&members)?.as_ref());
     let (ann_hex, bob_hex) = (ann.device_id().to_hex(), bob.device_id().to_hex());
     let (older, newer) = if ann_hex < bob_hex { (&ann, &bob) } else { (&bob, &ann) };
     assert_eq!(read.authors, [older.device_id().to_hex(), newer.device_id().to_hex()]);
     assert_eq!(read.dependencies.len(), 2);
-    assert!(first.state(&ann, Some(&programme(&[("p1", 5), ("p2", 7)], 3)))?);
+    let stated = first.state(&ann, Some(&programme(&[("p1", 5), ("p2", 7)], 3)))?;
+    assert_eq!(stated, StateOutcome::Stated);
     exchange(&first, &second)?;
-    let read = second.programme()?.expect("programme");
+    let read = second.programme(&members)?.expect("programme");
     let drawn: Vec<_> = read
         .plans
         .iter()
@@ -182,10 +189,11 @@ fn concurrent_programme_edits_converge_and_read_the_same() -> Result<()> {
         (held.reporter.as_str(), held.facts.reported_at_ms)
     };
     assert_eq!([reported(0), reported(2)], [(ann_hex.as_str(), 5), (bob_hex.as_str(), 9)]);
-    assert!(!first.state(&ann, Some(&programme(&[("p1", 8), ("p2", 8)], 3)))?);
-    assert!(first.state(&ann, None)?);
+    let stated = first.state(&ann, Some(&programme(&[("p1", 8), ("p2", 8)], 3)))?;
+    assert_eq!(stated, StateOutcome::Unchanged);
+    assert_eq!(first.state(&ann, None)?, StateOutcome::Stated);
     exchange(&first, &second)?;
-    let left = second.programme()?.expect("programme");
+    let left = second.programme(&members)?.expect("programme");
     assert_eq!(left.authors, [bob_hex]);
     assert_eq!(left.plans.len(), 2);
     Ok(())

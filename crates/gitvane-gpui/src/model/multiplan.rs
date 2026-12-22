@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use shared_errors::{Error, Result};
@@ -727,6 +728,17 @@ impl MultiplanAnalysisView {
     }
 }
 
+pub struct ShownAnalysis {
+    pub own: MultiplanAnalysis,
+    pub merged: Option<MultiplanAnalysis>,
+}
+
+impl From<MultiplanAnalysis> for ShownAnalysis {
+    fn from(own: MultiplanAnalysis) -> Self {
+        Self { own, merged: None }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MultiplanTab {
     pub selected: bool,
@@ -736,7 +748,7 @@ pub struct MultiplanTab {
     summaries: BTreeMap<String, ProgrammeSummary>,
     pub lens: MultiplanLens,
     multiplans: Vec<Multiplan>,
-    shared: Vec<SharedProgramme>,
+    shared: Vec<Arc<SharedProgramme>>,
     current: Option<String>,
     analysis: Option<MultiplanAnalysisView>,
     pub(super) snapshot: Option<MultiplanSnapshot>,
@@ -858,25 +870,23 @@ impl MultiplanTab {
         self.current().filter(|id| !is_shared_programme(id))
     }
 
-    fn shared(&self, id: &str) -> Option<&SharedProgramme> {
+    fn shared(&self, id: &str) -> Option<&Arc<SharedProgramme>> {
         self.shared.iter().find(|shared| shared.id() == id)
     }
 
-    pub fn set_shared(&mut self, shared: Vec<SharedProgramme>) -> bool {
-        let changed = self.shared != shared;
+    pub fn current_shared(&self) -> Option<Arc<SharedProgramme>> {
+        self.current().and_then(|id| self.shared(id)).cloned()
+    }
+
+    pub fn set_shared(&mut self, shared: Vec<Arc<SharedProgramme>>) -> bool {
+        if self.shared == shared {
+            return false;
+        }
         self.shared = shared;
         let mut held = std::mem::take(&mut self.multiplans);
         held.retain(|multiplan| !is_shared_programme(&multiplan.id));
         self.multiplans = self.with_shared(held);
-        changed
-    }
-
-    pub fn show_shared(&mut self) -> Result<bool> {
-        let Some(shared) = self.current().and_then(|id| self.shared(id)) else {
-            return Ok(false);
-        };
-        let analysis = shared.analysis()?;
-        self.set_analysis(&analysis).map(|()| true)
+        true
     }
 
     pub fn shared_line(&self) -> Option<String> {
@@ -1635,13 +1645,11 @@ impl MultiplanTab {
         self.reset_panel();
     }
 
-    pub fn set_analysis(&mut self, analysis: &MultiplanAnalysis) -> Result<()> {
-        let id = &analysis.snapshot.multiplan.id;
-        let merged = match self.shared(id) {
-            Some(shared) if !is_shared_programme(id) => Some(shared.beside(&analysis.snapshot)?),
-            _ => None,
-        };
-        let shown = match &merged {
+    pub fn set_analysis(
+        &mut self,
+        ShownAnalysis { own: analysis, merged }: &ShownAnalysis,
+    ) -> Result<()> {
+        let shown = match merged {
             Some(merged) => merged,
             None => analysis,
         };

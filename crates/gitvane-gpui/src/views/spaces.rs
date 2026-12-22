@@ -214,6 +214,17 @@ impl SpacesView {
                     }
                 });
             }
+            SpaceAction::ShareProgrammes(space) => {
+                let sharing = self
+                    .backend
+                    .call(move |service| async move { service.share_programmes(space).await });
+                self.spawn_tracked(copy::JOB_SPACE_WORK, sharing, cx, move |view, outcome, cx| {
+                    match outcome {
+                        Ok(()) => view.reload_links(space, cx),
+                        Err(error) => view.report_error(copy::SPACE_WORK_FAILED, &error, cx),
+                    }
+                });
+            }
             SpaceAction::Close => {
                 if !self.dialog().is_some_and(SpaceDialog::locked) {
                     self.end_dialog();
@@ -316,15 +327,19 @@ impl SpacesView {
         if let Some(overview) = &mut self.model.overview {
             overview.spaces.retain(|row| row.space != space);
         }
-        let mut unlinked = Vec::new();
+        self.reload_links(space, cx);
+    }
+
+    fn reload_links(&mut self, space: SpaceId, cx: &mut Context<Self>) {
+        let mut linked = Vec::new();
         self.model.links.retain(|path, link| {
-            let kept = *link != RepositoryLink::Linked(space);
-            if !kept {
-                unlinked.push(path.clone());
+            let here = matches!(link, RepositoryLink::Linked { space: held, .. } if *held == space);
+            if here {
+                linked.push(path.clone());
             }
-            kept
+            !here
         });
-        for path in unlinked {
+        for path in linked {
             self.load_link(path, cx);
         }
     }
@@ -429,7 +444,7 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) -> SpaceState {
         let SpaceReport { outcome, access_refused, access_pending, dropped_cuts, notices } = report;
-        let PublishOutcome { pulled, published, held } = outcome;
+        let PublishOutcome { pulled, published, held, .. } = outcome;
         let outcome = AdminOutcome { access_refused, access_pending, dropped_cuts, held };
         if published + pulled.merged > 0 {
             let finished = self.jobs.update(cx, |jobs, cx| {
@@ -457,6 +472,11 @@ impl SpacesView {
             let lines = vec![copy::SPACE_RECOVERY_USED.to_owned()];
             let replace = (copy::SPACE_NEW_RECOVERY, SpaceAction::NewRecoveryCode(space));
             news.push((copy::space_line(space, copy::SPACE_RECOVERY_PENDING), lines, replace));
+        }
+        if notices.share_programmes {
+            let lines = vec![copy::SPACE_PROGRAMMES_QUESTION.to_owned()];
+            let share = (copy::SPACE_SHARE_PROGRAMMES, SpaceAction::ShareProgrammes(space));
+            news.push((copy::space_line(space, copy::SPACE_PROGRAMMES_HELD), lines, share));
         }
         let details = |lines: &[String]| lines.join(copy::DETAIL_SEPARATOR);
         let told = news.iter().map(|(_, lines, _)| details(lines)).collect();

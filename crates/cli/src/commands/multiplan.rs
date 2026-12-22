@@ -56,6 +56,7 @@ const MULTIPLAN_LIST: &str = "multiplan.list";
 const MULTIPLAN_CREATE: &str = "multiplan.create";
 const MULTIPLAN_ADD: &str = "multiplan.add";
 const MULTIPLAN_SHOW: &str = "multiplan.show";
+const SHARED_UNREADABLE: &str = "the programmes of your spaces could not be read";
 const MULTIPLAN_PATCH: &str = "multiplan.patch";
 const MULTIPLAN_REFRESH: &str = "multiplan.refresh";
 const MULTIPLAN_HISTORY: &str = "multiplan.history";
@@ -370,8 +371,14 @@ fn reports(shared: &SharedProgramme) -> String {
     };
     let prs = shared.snapshot.prs.iter();
     prs.filter_map(|pr| shared.plans.get(&pr.id).map(|report| (pr, report)))
-        .map(|(pr, report)| format!("{}\t{}\t{}\n", pr.key, pr.title, name(&report.author)))
+        .map(|(pr, report)| {
+            format!("{}\t{}\t{}\n", sanitize(&pr.key), sanitize(&pr.title), name(&report.author))
+        })
         .collect()
+}
+
+fn unreadable(error: &Error) -> String {
+    format!("{SHARED_UNREADABLE}: {error}")
 }
 
 pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Result<Output, Failure> {
@@ -471,25 +478,34 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 repository_id.as_ref().map(store::RecordId::as_str),
             )
             .await?;
+            let mut warning = None;
             if repository_id.is_none() {
                 let shared = shared_programmes(Arc::clone(&store), Arc::new(local_key_vault()));
-                multiplans.extend(
-                    shared
-                        .await?
-                        .into_iter()
-                        .filter(|programme| is_shared_programme(programme.id()))
-                        .map(|programme| programme.snapshot.multiplan),
-                );
+                match shared.await {
+                    Ok(shared) => multiplans.extend(
+                        shared
+                            .into_iter()
+                            .filter(|programme| is_shared_programme(programme.id()))
+                            .map(|programme| programme.snapshot.multiplan),
+                    ),
+                    Err(error) => warning = Some(unreadable(&error)),
+                }
             }
             let text = multiplans
                 .iter()
-                .map(|multiplan| format!("{}\t{}\n", multiplan.id, multiplan.title))
+                .map(|multiplan| format!("{}\t{}\n", multiplan.id, sanitize(&multiplan.title)))
                 .collect::<String>();
-            Output::new(MULTIPLAN_LIST, &multiplans, text)
+            Ok(Output::new(MULTIPLAN_LIST, &multiplans, text)?.with_warning(warning))
         }
         MultiplanCommand::Show { multiplan_id, current } => {
             let vault = Arc::new(local_key_vault());
-            let reported = find_shared_programme(Arc::clone(&store), vault, &multiplan_id).await?;
+            let found = find_shared_programme(Arc::clone(&store), vault, &multiplan_id).await;
+            let (reported, warning) = match found {
+                Err(error) if !is_shared_programme(&multiplan_id) => {
+                    (None, Some(unreadable(&error)))
+                }
+                found => (found?, None),
+            };
             let analysis = match &reported {
                 Some(shared) if is_shared_programme(shared.id()) => shared.analysis()?,
                 _ => {
@@ -505,10 +521,11 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             let text = format!(
                 "{}\t{}\n{}",
                 analysis.snapshot.multiplan.id,
-                analysis.snapshot.multiplan.title,
+                sanitize(&analysis.snapshot.multiplan.title),
                 reported.iter().map(reports).collect::<String>()
             );
-            Output::new(MULTIPLAN_SHOW, &ShownProgramme { analysis, reported }, text)
+            let shown = ShownProgramme { analysis, reported };
+            Ok(Output::new(MULTIPLAN_SHOW, &shown, text)?.with_warning(warning))
         }
         MultiplanCommand::Next { multiplan_id, limit, current } => {
             let current = scope_id(&store, &multiplan_id, current.as_deref())?;

@@ -19,8 +19,6 @@ pub const RECOVERY_CODE_SET: &str =
 pub const REPLACE_QUESTION: &str = "This device already has this space. Joining again replaces \
     the device list it trusts now. Continue only if a member told you over another channel that \
     the space needs it.\n";
-pub const LINK_CONSEQUENCE: &str = "All branch reviews and local pull request reviews of this \
-    repository will be shared with every member of the space.\n";
 const TITLE: &str = "Spaces";
 const NO_SPACES: &str = "Spaces\nThis device has no space.\n";
 const NO_ACCOUNT_SPACES: &str = "Spaces\nThe account has no space.\n";
@@ -291,7 +289,9 @@ pub fn linked_elsewhere(space: &str) -> String {
 }
 
 pub fn linked(documents: usize) -> String {
-    format!("Linked the repository; {documents} existing reviews will be shared\n")
+    format!(
+        "Linked the repository; {documents} existing reviews and its programmes will be shared\n"
+    )
 }
 
 pub fn unlinked(unlinked: bool, git_allowed: bool) -> String {
@@ -328,6 +328,13 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
     text.push_str(&dropped_cuts(dropped));
     for change in &notices.changes {
         text.push_str(&change_text(change)?);
+    }
+    if notices.share_programmes {
+        text.push_str(&format!(
+            "Programmes of a linked repository are not shared yet. To share them run gv space \
+            link {} in that repository; it lists what is shared\n",
+            space.to_hex()
+        ));
     }
     if notices.replace_recovery_code {
         let command = recovery_command(&space.to_hex());

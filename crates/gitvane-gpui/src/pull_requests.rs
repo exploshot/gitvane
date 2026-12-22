@@ -56,6 +56,7 @@ use shared_types::stack::StackListing;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::multiplan::{
     analyse_multiplan_at_revision, delete_multiplan, multiplan_history, now_ms,
@@ -81,8 +82,10 @@ use workspace_runtime::pull_request_sync_coordinator::PullRequestSyncCoordinator
 use workspace_runtime::space_programmes::{SharedProgramme, shared_programmes};
 
 use crate::copy;
+use crate::messages::escape_control;
 use crate::model::{
     OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
+    ShownAnalysis,
 };
 use crate::runtime::{
     PresenceTick, RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on,
@@ -91,6 +94,7 @@ use crate::runtime::{
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
 const POLL_RETRY_MAX_SECONDS: u64 = 60;
 const POLL_RETRY_FACTOR: u32 = 2;
+const SHARED_ANALYSIS_OPERATION: &str = "shared_programme_analysis";
 const REFRESH_CHANNEL_CLOSED: &str = "pull request refresh channel closed";
 
 pub const PROGRAMME_ANALYSIS_LIMIT: usize = 20;
@@ -99,13 +103,35 @@ pub const PROGRAMME_SUMMARY_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
 pub struct ProgrammeList {
     pub multiplans: Vec<Multiplan>,
-    pub shared: Result<Vec<SharedProgramme>>,
+    pub shared: Result<Vec<Arc<SharedProgramme>>>,
 }
 
 pub type ProgrammeSummaries = (ProgrammeList, Vec<Result<MultiplanAnalysis>>);
 
-async fn shared_in_spaces(store: &Arc<store::SqlStore>) -> Result<Vec<SharedProgramme>> {
-    shared_programmes(Arc::clone(store), Arc::new(local_key_vault())).await
+async fn shared_in_spaces(store: &Arc<store::SqlStore>) -> Result<Vec<Arc<SharedProgramme>>> {
+    let shared = shared_programmes(Arc::clone(store), Arc::new(local_key_vault())).await?;
+    Ok(shared.into_iter().map(readable).map(Arc::new).collect())
+}
+
+fn readable(mut programme: SharedProgramme) -> SharedProgramme {
+    let SharedProgramme { snapshot, authors, plans } = &mut programme;
+    let headings = [&mut snapshot.multiplan.title].into_iter().chain(&mut snapshot.multiplan.goal);
+    let groups = snapshot.groups.iter_mut().map(|group| &mut group.label);
+    let prs = snapshot.prs.iter_mut().flat_map(|pr| {
+        let steps = pr.steps.iter_mut().map(|step| &mut step.label);
+        [&mut pr.key, &mut pr.title, &mut pr.repository.owner, &mut pr.repository.name]
+            .into_iter()
+            .chain(steps)
+    });
+    let reporters = plans.values_mut().flat_map(|report| {
+        let reporter = report.facts.as_mut().map(|facts| &mut facts.reporter);
+        std::iter::once(&mut report.author).chain(reporter)
+    });
+    let labels = authors.iter_mut().chain(reporters).filter_map(|author| author.label.as_mut());
+    for line in headings.chain(groups).chain(prs).chain(labels) {
+        *line = escape_control(line);
+    }
+    programme
 }
 
 async fn programme_list(store: &Arc<store::SqlStore>) -> Result<ProgrammeList> {
@@ -368,9 +394,30 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move { programme_list(environment.store()).await })
     }
 
-    pub fn shared_programmes(&self) -> RuntimeFuture<Vec<SharedProgramme>> {
+    pub fn shared_programmes(&self) -> RuntimeFuture<Vec<Arc<SharedProgramme>>> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { shared_in_spaces(environment.store()).await })
+    }
+
+    pub fn shared_analysis(&self, shared: Arc<SharedProgramme>) -> RuntimeFuture<ShownAnalysis> {
+        run_on(
+            &self.handle,
+            run_blocking(SHARED_ANALYSIS_OPERATION, move || shared.analysis().map(Into::into)),
+        )
+    }
+
+    pub fn beside_shared(
+        &self,
+        own: MultiplanAnalysis,
+        shared: Arc<SharedProgramme>,
+    ) -> RuntimeFuture<ShownAnalysis> {
+        run_on(
+            &self.handle,
+            run_blocking(SHARED_ANALYSIS_OPERATION, move || {
+                let merged = Some(shared.beside(&own.snapshot)?);
+                Ok(ShownAnalysis { own, merged })
+            }),
+        )
     }
 
     pub fn multiplan_summaries(&self) -> RuntimeFuture<ProgrammeSummaries> {

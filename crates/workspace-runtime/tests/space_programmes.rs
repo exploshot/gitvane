@@ -89,19 +89,55 @@ async fn shared(device: &Device, seed: u8) -> Vec<SharedProgramme> {
     shared_programmes(Arc::clone(&device.store), vault(seed)).await.expect("shared")
 }
 
-#[tokio::test]
-async fn two_profiles_see_the_same_programme_after_editing_it_at_once() {
+fn bare_repository() -> (tempfile::TempDir, String) {
     let repository = tempfile::tempdir().expect("directory");
     let git = git2::Repository::init_bare(repository.path()).expect("repository");
     let git_dir = std::fs::canonicalize(git.path()).expect("canonical");
-    let git_dir = git_dir.to_str().expect("path");
+    let git_dir = git_dir.to_str().expect("path").to_owned();
+    (repository, git_dir)
+}
+
+fn rollout() -> MultiplanSnapshot {
     let scratch = tempfile::tempdir().expect("directory");
     let scratch = store::open_app_sql_store(scratch.path()).expect("store");
-    let base = create(&scratch, "Rollout".to_owned(), 1).expect("programme").snapshot;
+    create(&scratch, "Rollout".to_owned(), 1).expect("programme").snapshot
+}
+
+#[tokio::test]
+async fn a_plan_without_provider_shares_no_folder_name() {
+    let (repository, git_dir) = bare_repository();
     let team = Team::new();
     let (owner, reader) = (team.device(OWNER), team.device(READER));
-    hold(&owner, git_dir, &base, &["one", "two"]).await;
-    hold(&reader, git_dir, &base, &["two", "three"]).await;
+    hold(&owner, &git_dir, &rollout(), &["one"]).await;
+    assert_eq!(owner.publish().await, 1);
+    reader.pull().await;
+    let seen = shared(&reader, READER).await;
+    let shown = &seen[0].snapshot.prs[0].repository;
+    let name = repository.path().file_name().and_then(|name| name.to_str());
+    assert_eq!((shown.owner.as_str(), Some(shown.name.as_str())), ("", name));
+}
+
+#[tokio::test]
+async fn an_unavailable_git_directory_never_withdraws_a_shared_programme() {
+    let (repository, git_dir) = bare_repository();
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    hold(&owner, &git_dir, &rollout(), &["one"]).await;
+    assert_eq!(owner.publish().await, 1);
+    repository.close().expect("removed");
+    assert_eq!(owner.publish().await, 0);
+    reader.pull().await;
+    assert_eq!(shared(&reader, READER).await[0].snapshot.prs[0].key, "one");
+}
+
+#[tokio::test]
+async fn two_profiles_see_the_same_programme_after_editing_it_at_once() {
+    let (_repository, git_dir) = bare_repository();
+    let base = rollout();
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    hold(&owner, &git_dir, &base, &["one", "two"]).await;
+    hold(&reader, &git_dir, &base, &["two", "three"]).await;
     assert!(shared(&owner, OWNER).await.is_empty());
 
     assert_eq!(owner.publish().await, 1);

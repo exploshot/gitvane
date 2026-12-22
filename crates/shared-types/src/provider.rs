@@ -2,6 +2,8 @@ use std::fmt;
 
 const GITHUB_LABEL: &str = "github";
 const GITLAB_LABEL: &str = "gitlab";
+const GITHUB_CHANGE_REQUEST_PATH: &[&str] = &["pull"];
+const GITLAB_CHANGE_REQUEST_PATH: &[&str] = &["-", "merge_requests"];
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -17,6 +19,13 @@ impl ProviderKind {
         match self {
             Self::GitHub => GITHUB_LABEL,
             Self::GitLab => GITLAB_LABEL,
+        }
+    }
+
+    pub const fn change_request_path(self) -> &'static [&'static str] {
+        match self {
+            Self::GitHub => GITHUB_CHANGE_REQUEST_PATH,
+            Self::GitLab => GITLAB_CHANGE_REQUEST_PATH,
         }
     }
 }

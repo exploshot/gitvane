@@ -8,21 +8,26 @@ use shared_types::multiplan::{
     MultiplanSize,
 };
 use shared_types::{PrReviewDecision, PullRequestMergeability};
+use url::Url;
 
 use crate::document::{
     ContainerShape, Records, Schema, TeamDocument, TeamDocumentKind, join, parse_position,
     position_text, split,
 };
 use crate::identity::from_hex;
-use crate::signed_update::{sign_payload, verify_payload};
+use crate::signed_update::{RECORD_DOMAIN, sign_payload, verify_payload};
 use crate::{DeviceId, DeviceKey, encode_hex, rejected};
 
 const PROGRAMME_SCHEMA_VERSION: u32 = 2;
+const PLAN_URL_SCHEME: &str = "https";
 const AUTHORED_PARTS: usize = 4;
 pub const MAX_PROGRAMME_RECORDS: usize = 4096;
 pub const MAX_PROGRAMME_STEPS: usize = 128;
 pub const MAX_PROGRAMME_ID_BYTES: usize = 512;
 pub const MAX_PROGRAMME_TEXT_BYTES: usize = 4096;
+pub const MAX_PROGRAMME_PLANS: usize = 1024;
+pub const MAX_PROGRAMME_EDGES: usize = 4096;
+pub const PROGRAMME_FACTS_INTERVAL_MS: i64 = 5 * 60 * 1000;
 const MAX_PLAN_MINUTES: i64 = 365 * 24 * 60;
 
 trait Record: Serialize + DeserializeOwned {
@@ -64,6 +69,7 @@ pub struct ProgrammePlan {
     pub steps: Vec<ProgrammeStep>,
     pub size: MultiplanSize,
     pub estimated_minutes: Option<i64>,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -141,6 +147,19 @@ fn require_line(text: &str) -> Result<()> {
     require_bounded(text, MAX_PROGRAMME_TEXT_BYTES)
 }
 
+fn require_link(text: &str) -> Result<()> {
+    require_line(text)?;
+    let url = Url::parse(text).map_err(|_| rejected(TeamDocumentRejection::MalformedRecord))?;
+    let anonymous = url.username().is_empty() && url.password().is_none();
+    require(
+        url.scheme() == PLAN_URL_SCHEME
+            && url.host_str().is_some()
+            && anonymous
+            && url.as_str() == text,
+        TeamDocumentRejection::MalformedRecord,
+    )
+}
+
 fn require_natural(value: i64) -> Result<()> {
     require(value >= 0, TeamDocumentRejection::MalformedRecord)
 }
@@ -176,6 +195,7 @@ impl Record for ProgrammePlan {
         [&self.key, &self.title, &self.repository]
             .into_iter()
             .try_for_each(|text| require_line(text))?;
+        self.url.iter().try_for_each(|url| require_link(url))?;
         self.estimated_minutes.into_iter().try_for_each(|minutes| {
             require_natural(minutes)?;
             require(minutes <= MAX_PLAN_MINUTES, TeamDocumentRejection::TooLarge)
@@ -204,6 +224,13 @@ impl Record for PlanFacts {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateOutcome {
+    Unchanged,
+    FactsWait,
+    Stated,
+}
+
 struct Stated<T> {
     author: String,
     revision: u64,
@@ -214,6 +241,12 @@ struct Change {
     container: &'static str,
     removed: Vec<String>,
     added: Vec<String>,
+}
+
+impl Change {
+    fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.added.is_empty()
+    }
 }
 
 fn parse<T: Record>(key: &str) -> Result<Stated<T>> {
@@ -233,7 +266,8 @@ fn verify_signature(document: &str, container: &str, key: &str) -> Result<()> {
     let signature =
         from_hex(signature).ok_or_else(|| rejected(TeamDocumentRejection::SignatureInvalid))?;
     let device = DeviceId::from_hex(author)?;
-    verify_payload(device, document, &signed_text(container, revision, text), &signature)
+    let signed = signed_text(container, revision, text);
+    verify_payload(RECORD_DOMAIN, device, document, &signed, &signature)
 }
 
 fn verify_records<T: Record>(records: &Records) -> Result<()> {
@@ -287,7 +321,11 @@ impl Schema for Multiplan {
 pub type MultiplanDocument = TeamDocument<Multiplan>;
 
 impl MultiplanDocument {
-    pub fn state(&self, key: &DeviceKey, statement: Option<&ProgrammeStatement>) -> Result<bool> {
+    pub fn state(
+        &self,
+        key: &DeviceKey,
+        statement: Option<&ProgrammeStatement>,
+    ) -> Result<StateOutcome> {
         let author = key.device_id().to_hex();
         let (outlines, groups, plans, dependencies, facts) = match statement {
             Some(stated) => (
@@ -306,8 +344,15 @@ impl MultiplanDocument {
             self.changes(&author, dependencies)?,
             self.changes(&author, &facts)?,
         ];
-        if changes.iter().all(|change| change.removed.is_empty() && change.added.is_empty()) {
-            return Ok(false);
+        if changes.iter().all(Change::is_empty) {
+            return Ok(StateOutcome::Unchanged);
+        }
+        let [content @ .., _] = &changes;
+        if let Some(stated) = statement
+            && content.iter().all(Change::is_empty)
+            && self.reported_lately(&author, &stated.facts)?
+        {
+            return Ok(StateOutcome::FactsWait);
         }
         let revision = position_text(self.next_revision()?);
         let document = self.name()?;
@@ -315,12 +360,12 @@ impl MultiplanDocument {
             removed.iter().try_for_each(|key| self.remove(container, key))?;
             for text in added {
                 let signed = signed_text(container, &revision, text);
-                let signature = encode_hex(&sign_payload(key, document, &signed));
+                let signature = encode_hex(&sign_payload(RECORD_DOMAIN, key, document, &signed));
                 self.put(container, &join(&[&author, &revision, &signature, text]))?;
             }
         }
         self.commit();
-        Ok(true)
+        Ok(StateOutcome::Stated)
     }
 
     fn next_revision(&self) -> Result<u64> {
@@ -334,11 +379,13 @@ impl MultiplanDocument {
         newest.checked_add(1).ok_or_else(|| rejected(TeamDocumentRejection::MalformedRecord))
     }
 
-    pub fn programme(&self) -> Result<Option<Programme>> {
+    pub fn programme(&self, members: &BTreeSet<String>) -> Result<Option<Programme>> {
         let mut outlines: Vec<Stated<ProgrammeOutline>> = Vec::new();
         for stated in self.records::<ProgrammeOutline>()? {
-            outlines.retain(|held| held.author != stated.author);
-            outlines.push(stated);
+            if members.contains(&stated.author) {
+                outlines.retain(|held| held.author != stated.author);
+                outlines.push(stated);
+            }
         }
         let Some(outline) = outlines.last().map(|newest| newest.record.clone()) else {
             return Ok(None);
@@ -354,6 +401,8 @@ impl MultiplanDocument {
                 plans.insert(plan.id.clone(), (author, plan));
             }
         }
+        let plans: BTreeMap<String, (String, ProgrammePlan)> =
+            plans.into_iter().take(MAX_PROGRAMME_PLANS).collect();
         let mut facts: BTreeMap<String, ReportedFacts> = self
             .stated_by::<PlanFacts>(&authors)?
             .into_iter()
@@ -367,6 +416,8 @@ impl MultiplanDocument {
             .map(|stated| stated.record)
             .filter(|edge| plans.contains_key(&edge.from) && plans.contains_key(&edge.to))
             .collect();
+        let dependencies: Vec<ProgrammeDependency> =
+            dependencies.into_iter().take(MAX_PROGRAMME_EDGES).collect();
         let slots: BTreeMap<&str, usize> =
             plans.keys().enumerate().map(|(slot, id)| (id.as_str(), slot)).collect();
         let edges: Vec<(usize, usize)> = dependencies
@@ -395,7 +446,6 @@ impl MultiplanDocument {
         });
         let mut groups: Vec<ProgrammeGroup> = groups.into_values().collect();
         groups.sort_by(|left, right| (left.order, &left.id).cmp(&(right.order, &right.id)));
-        let dependencies = dependencies.into_iter().collect();
         Ok(Some(Programme { outline, authors, groups, plans, dependencies }))
     }
 
@@ -414,13 +464,23 @@ impl MultiplanDocument {
         Ok(records)
     }
 
+    fn own_facts(&self, author: &str) -> Result<impl Iterator<Item = PlanFacts>> {
+        let mut records = self.records::<PlanFacts>()?;
+        records.retain(|stated| stated.author == author);
+        Ok(records.into_iter().map(|stated| stated.record))
+    }
+
+    fn reported_lately(&self, author: &str, stated: &[PlanFacts]) -> Result<bool> {
+        let before = self.own_facts(author)?.map(|facts| facts.reported_at_ms).max();
+        let now = stated.iter().map(|facts| facts.reported_at_ms).max();
+        Ok(before.zip(now).is_some_and(|(before, now)| {
+            (0..PROGRAMME_FACTS_INTERVAL_MS).contains(&now.saturating_sub(before))
+        }))
+    }
+
     fn dated(&self, author: &str, stated: &[PlanFacts]) -> Result<Vec<PlanFacts>> {
-        let held: BTreeMap<String, PlanFacts> = self
-            .records::<PlanFacts>()?
-            .into_iter()
-            .filter(|stated| stated.author == author)
-            .map(|stated| (stated.record.plan.clone(), stated.record))
-            .collect();
+        let held: BTreeMap<String, PlanFacts> =
+            self.own_facts(author)?.map(|facts| (facts.plan.clone(), facts)).collect();
         Ok(stated
             .iter()
             .map(|facts| match held.get(&facts.plan) {

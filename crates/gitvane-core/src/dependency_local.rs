@@ -741,7 +741,7 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
     Ok(row)
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct MatchedInventory {
     pub outcome: DependencyInventoryOutcome,
     pub transitive: Vec<DependencyInsight>,

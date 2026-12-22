@@ -107,7 +107,7 @@ impl RepositoryView {
                     |model| {
                         let admitted = model.inventory_admits(generation);
                         if admitted {
-                            unresolved = model.finish_matching();
+                            unresolved = model.fail_matching();
                         }
                         admitted
                     },
@@ -856,7 +856,7 @@ impl RepositoryView {
                         .searches
                         .get(DEPENDENCIES_REF_FILTER_ID)
                         .map(|search| search.state().clone()),
-                    config_available: model.config_available(),
+                    config_refusal: model.config_refusal(),
                 },
                 &handler,
             )

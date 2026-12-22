@@ -222,6 +222,7 @@ pub async fn collect(
     }
     attempts.retain(|known| heads.contains(&known.head_oid) && !unread.contains(&known.head_oid));
     let mut diagnostics = Vec::new();
+    let mut clean = Vec::new();
     let reads = join_all(unread.iter().map(|head_oid| {
         let mut selected = request.clone();
         selected.head_oid = head_oid.clone();
@@ -249,7 +250,7 @@ pub async fn collect(
             && collected.diagnostics.is_empty()
             && collected.attempts.iter().all(|attempt| attempt.conclusion.is_some())
         {
-            service.note_settled_checks(&settled_key(head_oid), collected.attempts.len()).await;
+            clean.push((settled_key(head_oid), collected.attempts.len()));
         }
         attempts.append(&mut collected.attempts);
         diagnostics.append(&mut collected.diagnostics);
@@ -262,6 +263,9 @@ pub async fn collect(
         &heads,
         &attempts,
     )?;
+    for (head, checks) in clean {
+        service.note_settled_checks(&head, checks).await;
+    }
     Ok(match insights {
         CiInsights::Ready(report) => CiInsights::Ready(CiInsightsReport { diagnostics, ..report }),
         unavailable => unavailable,

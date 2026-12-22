@@ -173,6 +173,8 @@ pub const JOB_WRITING_DEPENDENCY_CONFIG: &str = "Writing project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_FAILED: &str = "Project config preview could not be built";
 pub const DEPENDENCY_CONFIG_WRITE_FAILED: &str = "Project config could not be written";
 pub const DEPENDENCY_CONFIG_OPEN: &str = "Write to project config…";
+pub const DEPENDENCY_CONFIG_UNCHECKED: &str =
+    "Available once the dependencies are checked for advisories";
 pub const DEPENDENCY_CONFIG_TITLE: &str = "Write to project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_PILL: &str = "preview - nothing is written until you confirm";
 pub const DEPENDENCY_CONFIG_REPLACES: &str = "merges into existing file";

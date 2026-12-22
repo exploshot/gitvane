@@ -406,6 +406,30 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     assert!(failures[0].contains("not-in-inventory"));
     assert!(model.explore().view(true).tree.is_empty());
 
+    assert!(model.config_refusal().is_none());
+    let mut listed = matched(DependencyInsightStatus::Unknown);
+    let DependencyInventoryOutcome::Ready(read) = &mut listed.outcome else {
+        panic!("a listed inventory is ready");
+    };
+    read.direct[0].status = DependencyInsightStatus::Unknown;
+    let mut added = child_node.clone();
+    added.identity.name = "added".to_owned();
+    read.inventory.nodes.push(added);
+    let _ = model.begin_inventory();
+    model.list_inventory(listed);
+    assert_eq!(model.inventory_view(|total| 0..total).packages, 2);
+    assert!(model.fail_matching().is_none());
+    let unchecked = model.inventory_view(|total| 0..total);
+    assert_eq!(unchecked.packages, 3);
+    assert_eq!(unchecked.advisories_status.as_deref(), Some(copy::DEPENDENCY_DATA_NOT_CHECKED));
+    let DependencyInventoryBody::Rows { lines, .. } = &unchecked.body else {
+        panic!("a failed advisory check keeps the listed packages");
+    };
+    assert_eq!(lines.len(), 3);
+    assert!(lines.iter().all(|line| matches!(line, DependencyLineView::Row(row)
+        if row.status.label == copy::DEPENDENCY_LABEL_UNKNOWN)));
+    assert_eq!(model.config_refusal(), Some(copy::DEPENDENCY_CONFIG_UNCHECKED));
+
     model.set_ref_menu(Some((RefSide::Head, vec!["another-ref".to_owned()])));
     assert_eq!(model.pick_ref(0), Some(RefSide::Head));
     let picked = model.begin_inventory();

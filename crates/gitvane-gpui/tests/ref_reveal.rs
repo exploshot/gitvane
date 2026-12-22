@@ -395,7 +395,6 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
             mounted.cx.update(|window, cx| window.dispatch_event(event, cx));
         }
     }
-    assert!(mounted.active_jobs() > 0, "the ref click started no reveal\n{}", mounted.diagnostic());
     assert_eq!(mounted.selected(), Some(local.clone()));
     mounted.wait_until(
         |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),

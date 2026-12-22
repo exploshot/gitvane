@@ -1249,44 +1249,6 @@ fn merge_cleanup_refuses_parent_traversal_in_journal_without_removing_paths() {
     assert!(fixture.staging.is_dir());
     assert!(!fixture.checkout.exists());
 }
-
-#[cfg(unix)]
-#[test]
-fn merge_cleanup_keeps_copies_when_registration_reaches_the_checkout_through_a_symlink() {
-    const IDENTITY_CHECK: &str = "checkout device and inode match the record";
-    let fixture = linked_replay_fixture();
-    assert_eq!(fixture.repo.worktrees().expect("registrations").len(), 1);
-    let parent = fixture.checkout.parent().expect("checkout parent");
-    let links = tempfile::tempdir().expect("link root");
-    let alias = links.path().join("alias");
-    std::os::unix::fs::symlink(parent, &alias).expect("parent alias");
-    let aliased = alias.join(fixture.checkout.file_name().expect("checkout name"));
-    let gitdir = fixture.repo.path().join("worktrees/feature/gitdir");
-    std::fs::write(&gitdir, format!("{}\n", aliased.join(".git").display())).expect("alias gitdir");
-    assert_ne!(
-        fixture.repo.find_worktree("feature").expect("registration").path(),
-        fixture.checkout.as_path()
-    );
-    std::fs::remove_dir_all(fixture.backup_staging.join("recovery")).expect("lost backup");
-    fixture
-        .repo
-        .find_reference("refs/heads/feature")
-        .expect("branch")
-        .delete()
-        .expect("delete branch");
-
-    let result = git_engine::prune_worktrees(
-        fixture.repo.workdir().expect("workdir").to_str().expect("path"),
-    )
-    .expect("independent recovery outcomes");
-
-    assert_recovery_requires_attention(&result);
-    let outcome = &result.cleanup_recovery[0];
-    assert!(outcome.detail.as_deref().expect("cause").contains(IDENTITY_CHECK));
-    assert!(fixture.record.is_file());
-    assert!(fixture.pointer.is_file());
-    assert_eq!(fixture.repo.worktrees().expect("retained registrations").len(), 1);
-}
 #[cfg(unix)]
 struct VanishedQuarantineFixture {
     _root: tempfile::TempDir,

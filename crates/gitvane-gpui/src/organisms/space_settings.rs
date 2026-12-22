@@ -64,7 +64,7 @@ fn device_row(
             let step = SpaceStep::Remove {
                 space: space.space,
                 removal,
-                label: entry.label.clone(),
+                label: copy::space_device(&entry.label, *device),
                 own: yours,
             };
             control(label, &entry.device_id, true, on_action, SpaceAction::Open(step))

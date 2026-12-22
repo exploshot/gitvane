@@ -1537,3 +1537,15 @@ async fn revealing_an_annotated_tag_object_id_finds_its_indexed_commit() {
     assert!(!nodes.is_empty());
     assert!(nodes.iter().any(|node| node.sha == commit));
 }
+
+#[tokio::test]
+async fn open_index_preserves_the_admission_deadline_without_an_outer_retry() {
+    let calls = AtomicUsize::new(0);
+    let read = |_: ReadOperation| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy }))
+    };
+    let result = tokio::time::timeout(POLL, open_index(&read, None)).await;
+    assert!(matches!(result, Ok(Err(Error::HistoryIndexRetry { .. }))));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}

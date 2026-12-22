@@ -1089,6 +1089,7 @@ impl WatchBaseline {
 
 pub struct SavedGraphView {
     pub pinned_ref: Option<String>,
+    pub open_summary: Option<shared_types::RepositoryOpenSummary>,
     pub seed_filter: Option<GraphSeedFilter>,
 }
 
@@ -3233,8 +3234,19 @@ impl RepositoryRuntime {
                     .await?;
             Ok(SavedGraphView {
                 pinned_ref: state.as_ref().and_then(|state| state.pinned_ref.clone()),
+                open_summary: state.as_ref().and_then(|state| state.open_summary.clone()),
                 seed_filter: state.and_then(|state| state.graph_seed_filter),
             })
+        })
+    }
+
+    pub fn set_open_summary(
+        &self,
+        path: PathBuf,
+        summary: shared_types::RepositoryOpenSummary,
+    ) -> RuntimeFuture<()> {
+        self.patch_view(path, move |worktree_path| {
+            shared_types::WorktreeViewPatch::open_summary(worktree_path, &summary)
         })
     }
 

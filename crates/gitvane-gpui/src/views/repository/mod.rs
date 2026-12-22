@@ -339,6 +339,9 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
+    open_preview: Option<shared_types::RepositoryOpenSummary>,
+    open_summary_sent: Option<shared_types::RepositoryOpenSummary>,
+    open_summary_save: Rc<RefCell<WriteQueue<shared_types::RepositoryOpenSummary>>>,
     head_follow: Option<String>,
     history_worktrees: Listing<Vec<Worktree>>,
     reload_everything: bool,
@@ -567,6 +570,9 @@ impl RepositoryView {
             reorder_loads: LoadGate::default(),
             reorder_due: false,
             open_deferred: true,
+            open_preview: None,
+            open_summary_sent: None,
+            open_summary_save: Rc::default(),
             head_follow: None,
             history_worktrees: Listing::Pending,
             reload_everything: false,
@@ -989,6 +995,27 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn save_open_summary(
+        &mut self,
+        summary: shared_types::RepositoryOpenSummary,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open_summary_sent.as_ref() == Some(&summary) {
+            return;
+        }
+        self.open_summary_sent = Some(summary.clone());
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        WriteQueue::spawn(
+            &self.open_summary_save,
+            summary,
+            copy::OPEN_SUMMARY_SAVE_FAILED,
+            self.messages.clone(),
+            move |summary| runtime.set_open_summary(path.clone(), summary),
+            cx,
+        );
+    }
+
     fn load_subtrees(&mut self, cx: &mut Context<Self>) {
         if self.coalesced(LoadKind::Subtrees) {
             return;
@@ -1230,6 +1257,11 @@ impl RepositoryView {
             Err(error) => self.report_history_failure(error.to_string(), cx),
         }
         cx.notify();
+    }
+
+    fn open_preview_summary(&self) -> Option<String> {
+        let preview = self.open_preview.as_ref()?;
+        Some(copy::open_preview_summary(preview.branch.as_deref(), preview.changed_files as usize))
     }
 
     fn load_page(&mut self, cx: &mut Context<Self>) {
@@ -3240,6 +3272,9 @@ impl RepositoryView {
         let previous_head = (target == WorkingTarget::Current)
             .then(|| self.working.head_sha().map(str::to_owned))
             .flatten();
+        let summary_for_preview = (target == WorkingTarget::Current)
+            .then(|| outcome.as_ref().ok().map(open_summary_from_status))
+            .flatten();
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
                 let failure = WorktreeFailure::classify(&error);
@@ -3266,6 +3301,9 @@ impl RepositoryView {
                     self.expect_head_move(previous_head, cx);
                     self.refresh_coupling(cx);
                     self.load_ownership_gaps(cx);
+                    if let Some(summary) = summary_for_preview {
+                        self.save_open_summary(summary, cx);
+                    }
                 }
                 self.refresh_amend_notices(cx);
             }
@@ -6389,6 +6427,13 @@ impl RepositoryView {
     }
 }
 
+fn open_summary_from_status(status: &RepositoryStatus) -> shared_types::RepositoryOpenSummary {
+    shared_types::RepositoryOpenSummary {
+        branch: (!status.detached).then(|| status.head.clone()).flatten(),
+        changed_files: status.entries.len() as u32,
+    }
+}
+
 fn finish_orphaned_history_job(
     job: &Cell<Option<u64>>,
     jobs: &Entity<BackgroundJobs>,
@@ -6411,10 +6456,6 @@ async fn open_and_follow(
     cx: &mut AsyncApp,
 ) {
     let saved = saved.await;
-    let (baseline, watching) = match watching {
-        Some((baseline, watching)) => (Some(baseline.await), Some(watching)),
-        None => (None, None),
-    };
     let Some(entity) = view.upgrade() else {
         return;
     };
@@ -6423,9 +6464,10 @@ async fn open_and_follow(
         view.loads.current()
     });
     drop(entity);
-    let Some((baseline, watching)) = baseline.zip(watching) else {
+    let Some((baseline, watching)) = watching else {
         return;
     };
+    let baseline = baseline.await;
     let mut watch = match watching.await {
         Ok(watch) => watch,
         Err(error) => {
@@ -6521,7 +6563,7 @@ impl Render for RepositoryView {
         self.views_menu_open &= compact;
         let body = match &self.state {
             RepositoryState::Ready(_) => self.ready(window, cx),
-            RepositoryState::Loading => repository_loading_body(),
+            RepositoryState::Loading => repository_loading_body(self.open_preview_summary()),
             RepositoryState::Failed(detail) => self.recovery_body(
                 Some(RecoveryNotice {
                     line: copy::REPOSITORY_LOAD_FAILED,

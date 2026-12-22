@@ -107,8 +107,8 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{
-    PreviewAdapterSnapshot, PreviewApproval, PreviewExportOutcome, PreviewIdentity,
-    PreviewProposal, PreviewSessionOutcome,
+    PreviewAdapterSnapshot, PreviewApproval, PreviewConfigurationEdit, PreviewExportOutcome,
+    PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
@@ -2294,7 +2294,7 @@ impl RepositoryRuntime {
         self
     }
 
-    fn preview_host(&self) -> Result<Arc<PreviewHost>> {
+    pub(crate) fn preview_host(&self) -> Result<Arc<PreviewHost>> {
         self.preview
             .clone()
             .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })
@@ -2349,6 +2349,23 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<PreviewReview> {
         self.preview_operation(move |service, dashboard| {
             preview_host::approve(service, dashboard, path, identity, digest, approval)
+        })
+    }
+
+    pub fn preview_configuration_has_comments(&self, path: PathBuf) -> RuntimeFuture<bool> {
+        self.preview_operation(move |service, _| {
+            preview_host::configuration_has_comments(service, path)
+        })
+    }
+
+    pub fn preview_edit(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        edit: PreviewConfigurationEdit,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(move |service, dashboard| {
+            preview_host::edit(service, dashboard, path, identity, edit)
         })
     }
 

@@ -208,11 +208,12 @@ build-cli:
 	$(GATE_PRECOMMAND) rm -rf "$$failed"; \
 	echo "CLI exported to dist/cli/$$target"
 
+CLI_FIRST_START = $(if $(filter $(CLI_HOST_TARGET),$(CLI_TARGET)),--start)
 .PHONY: install-cli
 install-cli: build-cli
-	@$(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "dist/cli/$$CLI_TARGET" "$$CLI_INSTALL_DIR" && \
+	@$(GATE_PRECOMMAND) python3 tools/ci/install_cli.py $(CLI_FIRST_START) "dist/cli/$$CLI_TARGET" "$$CLI_INSTALL_DIR" && \
 		test -L "$$CLI_INSTALL_DIR/gv" && test -L "$$CLI_INSTALL_DIR/gitvane-structural-helper" || \
-		{ echo "install-cli: failed, bundle kept; rerun: python3 tools/ci/install_cli.py dist/cli/$$CLI_TARGET $$CLI_INSTALL_DIR" >&2; exit 1; }
+		{ echo "install-cli: failed, bundle kept; rerun: python3 tools/ci/install_cli.py $(CLI_FIRST_START) dist/cli/$$CLI_TARGET $$CLI_INSTALL_DIR" >&2; exit 1; }
 
 lint:
 	$(DAGGER_RUN) fmt-check --source=.

@@ -17,12 +17,12 @@ use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
     GuestLiveness, PREVIEW_DEFAULT_MEMORY_BYTES, PreviewAdapterSnapshot, PreviewApproval,
-    PreviewComparisonIdentities, PreviewComparisonIdentityOutcome, PreviewConfigurationOutcome,
-    PreviewExportOutcome, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
-    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization,
-    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
-    preview_revision_is_current, resolve_preview_proposal,
+    PreviewComparisonIdentities, PreviewComparisonIdentityOutcome, PreviewConfigurationEdit,
+    PreviewConfigurationOutcome, PreviewExportOutcome, PreviewFailure, PreviewIdentity,
+    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -41,6 +41,8 @@ pub const PREVIEW_LOG_CAPACITY_BYTES: usize = store::PREVIEW_LOG_CAPACITY_BYTES;
 pub const PREVIEW_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const PREVIEW_MONITOR_INTERVAL: Duration = Duration::from_secs(1);
 const PREVIEW_PAIR_STOP_OPERATION: &str = "preview_pair_stop";
+const PREVIEW_STOP_ALL_OPERATION: &str = "preview_stop_all";
+const PREVIEW_STOP_INTERVAL: Duration = Duration::from_millis(50);
 const PREVIEW_COMPARISON_CONCURRENT_SESSIONS: usize = 2;
 pub const PREVIEW_COMPARISON_ON_DEMAND_SESSIONS: usize = 1;
 const PREVIEW_COMPARISON_MEMORY_FRACTION_DIVISOR: u64 = 4;
@@ -842,26 +844,9 @@ impl PreviewService {
         if identity.validate().is_err() {
             return Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Revision));
         }
-        let launcher = Arc::clone(&self.launcher);
-        let images = match crate::blocking::run_blocking(PREVIEW_REPOSITORY_JOB, move || {
-            launcher.managed_images()
-        })
-        .await
-        {
+        let images = match self.managed_images().await? {
             Ok(images) => images,
-            Err(Error::MicroVmRefused { stage, reason }) => {
-                return Ok(PreviewConfigurationOutcome::Unavailable(match reason {
-                    MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::MissingGuestImage => {
-                        PreviewUnavailable::GuestImage
-                    }
-                    MicroVmRefusal::InvalidGuestDigest => PreviewUnavailable::GuestImageInvalid,
-                    MicroVmRefusal::MissingSidecar | MicroVmRefusal::SidecarDigestMismatch => {
-                        PreviewUnavailable::Sidecars
-                    }
-                    reason => return Err(Error::MicroVmRefused { stage, reason }),
-                }));
-            }
-            Err(error) => return Err(error),
+            Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
         };
         let path = repository_path.to_owned();
         let revision = identity.revision.clone();
@@ -876,6 +861,88 @@ impl PreviewService {
             ))
         })
         .await
+    }
+
+    async fn managed_images(
+        &self,
+    ) -> Result<std::result::Result<BTreeMap<&'static str, String>, PreviewUnavailable>> {
+        let launcher = Arc::clone(&self.launcher);
+        let images = crate::blocking::run_blocking(PREVIEW_REPOSITORY_JOB, move || {
+            launcher.managed_images()
+        });
+        match images.await {
+            Ok(images) => Ok(Ok(images)),
+            Err(Error::MicroVmRefused { stage, reason }) => Ok(Err(match reason {
+                MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::MissingGuestImage => {
+                    PreviewUnavailable::GuestImage
+                }
+                MicroVmRefusal::InvalidGuestDigest => PreviewUnavailable::GuestImageInvalid,
+                MicroVmRefusal::MissingSidecar | MicroVmRefusal::SidecarDigestMismatch => {
+                    PreviewUnavailable::Sidecars
+                }
+                reason => return Err(Error::MicroVmRefused { stage, reason }),
+            })),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn configuration_has_comments(
+        &self,
+        repository_path: &str,
+    ) -> Result<std::result::Result<bool, PreviewRejection>> {
+        let path = repository_path.to_owned();
+        self.scheduled_repository(repository_path, move || {
+            Ok(crate::preview_configuration::configuration_has_comments(&path))
+        })
+        .await
+    }
+
+    pub async fn edit_configuration(
+        &self,
+        repository_path: &str,
+        identity: PreviewIdentity,
+        edit: PreviewConfigurationEdit,
+    ) -> Result<PreviewConfigurationOutcome> {
+        let context = match self.configuration_context(repository_path, &identity).await {
+            Ok(context) => context,
+            Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
+        };
+        let settings = self.settings(identity.clone())?;
+        let layers = match self.store.get_preview_layers(identity.clone())? {
+            Some(layers) => layers,
+            None => {
+                match self.configuration_source(repository_path, &identity, &context, false).await?
+                {
+                    PreviewConfigurationOutcome::Draft(draft) => draft.layers,
+                    refused => return Ok(refused),
+                }
+            }
+        };
+        let images = match self.managed_images().await? {
+            Ok(images) => images,
+            Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
+        };
+        let path = repository_path.to_owned();
+        let edited = self
+            .scheduled_repository(repository_path, move || {
+                crate::preview_configuration::edit_preview_configuration(
+                    &path,
+                    layers,
+                    edit,
+                    &|toolchain| images.get(toolchain).cloned(),
+                    &context,
+                )
+            })
+            .await?;
+        if let PreviewConfigurationOutcome::Draft(draft) = &edited {
+            self.save_proposals(
+                identity,
+                draft.layers.clone(),
+                draft.context.clone(),
+                settings.map(|settings| settings.proposal_sha256),
+            )?;
+        }
+        Ok(edited)
     }
 
     pub async fn export_configuration(
@@ -1447,9 +1514,10 @@ impl PreviewService {
     pub async fn start_pair(
         &self,
         repository_path: &str,
-        identities: [PreviewIdentity; 2],
+        identities: impl Into<Vec<PreviewIdentity>>,
         capacity: usize,
     ) -> Result<PreviewPairStart> {
+        let identities = identities.into();
         if capacity < identities.len() {
             return Ok(PreviewPairStart::Refused(PreviewUnavailable::Capacity));
         }
@@ -2193,13 +2261,41 @@ impl PreviewService {
         }
     }
 
-    pub fn cancel_start(&self, identity: PreviewIdentity) -> Result<bool> {
+    pub async fn stop_all(&self) -> Result<()> {
+        loop {
+            let service = self.clone();
+            let stopping =
+                run_blocking(PREVIEW_STOP_ALL_OPERATION, move || service.stop_every()).await?;
+            if !stopping {
+                return Ok(());
+            }
+            tokio::time::sleep(PREVIEW_STOP_INTERVAL).await;
+        }
+    }
+
+    pub fn stop_every(&self) -> Result<bool> {
+        let identities: Vec<_> =
+            self.live.lock().map_err(|_| state_error())?.keys().cloned().collect();
+        let mut stopping = false;
+        let mut failure = None;
+        for identity in identities {
+            match self.cancel_start(identity) {
+                Ok(phase) => stopping |= phase == Some(PreviewPhase::Stopping),
+                Err(error) => failure = Some(error),
+            }
+        }
+        failure.map_or(Ok(stopping), Err)
+    }
+
+    pub fn cancel_start(&self, identity: PreviewIdentity) -> Result<Option<PreviewPhase>> {
         if !self.live.lock().map_err(|_| state_error())?.contains_key(&identity) {
-            return Ok(false);
+            return Ok(None);
         }
         let session = self.store.get_preview_session(identity.clone())?.ok_or_else(state_error)?;
-        self.stop(identity, session.generation)?;
-        Ok(true)
+        Ok(match self.stop(identity, session.generation)? {
+            PreviewSessionOutcome::Session(session) => Some(session.phase),
+            PreviewSessionOutcome::Unavailable(_) | PreviewSessionOutcome::Absent => None,
+        })
     }
 
     pub fn stop(

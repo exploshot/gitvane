@@ -1194,6 +1194,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "review.analysis.start",
         "preview.compare",
         "preview.config.approve",
+        "preview.config.edit",
         "preview.config.authorize",
         "flow.approve",
         "flow.reject",

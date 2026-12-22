@@ -3,6 +3,8 @@ mod advisory_store;
 #[cfg(unix)]
 #[path = "../agent_environment_cache.rs"]
 mod agent_environment_cache;
+#[path = "../agent_run_deliveries_migration.rs"]
+mod agent_run_deliveries_migration;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]

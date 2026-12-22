@@ -4227,6 +4227,10 @@ async fn repository_agent_stats_aggregate_reported_usage_and_amount() {
     assert_eq!(local.measured_usage_count, 2);
     assert_eq!(local.cost_micros_usd, Some(125));
     assert_eq!(local.measured_cost_count, 1);
+    let [tool] = stats.by_agent.as_slice() else {
+        panic!("one agent and provider expected: {:?}", stats.by_agent);
+    };
+    assert_eq!((tool.run_count, tool.finished_count, tool.delivered_count), (2, 0, 0));
 }
 
 const IDLE_AUTHOR_FILE: &str = "idle-author.txt";

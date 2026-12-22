@@ -28,7 +28,7 @@ use shared_types::{
 use tokio::sync::watch;
 
 use crate::agent_author::{
-    AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason,
+    AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason, author_delivery,
 };
 use crate::agent_runs::RunServices;
 use crate::flow_execution::{
@@ -1082,6 +1082,7 @@ impl LiveFlowRunner {
                 RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
             }
         }
+        let delivery = author_delivery(&self.store.get_agent_run(run_id).await?, &artifact)?;
         let local_pull_request_id = match artifact {
             RuntimeAuthorArtifact::New { id, title, base_oid, head_oid } => {
                 let request = git_engine::CreateLocalPullRequestRequest {
@@ -1127,6 +1128,9 @@ impl LiveFlowRunner {
             }
             RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
         };
+        if let Some(delivery) = delivery {
+            self.store.record_agent_run_delivery(delivery).await?;
+        }
         if settlement == AuthorSettlement::Idle {
             self.cancel_author(run_id).await?;
         }

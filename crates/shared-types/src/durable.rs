@@ -577,6 +577,7 @@ pub struct PresenceSettings {
     pub relay: TeamRelay,
     #[serde(deserialize_with = "deserialize_relay_url")]
     pub relay_url: String,
+    pub share_weekly_totals: bool,
 }
 
 fn deserialize_relay_url<'de, D: serde::Deserializer<'de>>(

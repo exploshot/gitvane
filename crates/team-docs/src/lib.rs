@@ -1,4 +1,5 @@
 mod attributed;
+mod authored;
 mod document;
 mod identity;
 mod multiplan;
@@ -9,6 +10,7 @@ mod review_threads;
 mod signed_update;
 mod space;
 mod threads;
+mod weekly_totals;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
 pub use identity::{
@@ -53,6 +55,10 @@ pub use review_threads::{
 pub use threads::{
     MAX_PROVIDER_THREAD_BYTES, PostBackRequest, ProviderMirror, ProviderThread, ThreadComment,
     ThreadDocument, ThreadOrigin, ThreadRecord,
+};
+pub use weekly_totals::{
+    DeviceWeeklyTotal, WEEK_MS, WeeklyRepository, WeeklyTotal, WeeklyTotals, WeeklyTotalsDocument,
+    week_start_ms,
 };
 
 pub const MAX_PRESENCE_PAYLOAD_BYTES: usize = 4096;

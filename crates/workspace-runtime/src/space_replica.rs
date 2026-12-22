@@ -479,7 +479,10 @@ impl OpenSpace {
     pub(crate) fn owner(&self, identity: &DocumentIdentity) -> Result<Option<String>> {
         if !matches!(
             identity.kind(),
-            TeamDocumentKind::Threads | TeamDocumentKind::ReviewState | TeamDocumentKind::Multiplan
+            TeamDocumentKind::Threads
+                | TeamDocumentKind::ReviewState
+                | TeamDocumentKind::Multiplan
+                | TeamDocumentKind::WeeklyTotals
         ) || !identity.belongs_to(self.space)
         {
             return Ok(None);

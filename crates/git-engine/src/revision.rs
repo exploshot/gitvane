@@ -9,6 +9,7 @@ const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
 const IS_ANCESTOR: &str = "is_ancestor";
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 const MISSING_COMMIT_SUMMARY: &str = "commit has no summary";
+const COMMITS_BETWEEN: &str = "commits_between";
 const FIRST_PARENT_ROOT: &str = "first_parent_root";
 const SHALLOW_ROOT: &str = "shallow repository has no stable root commit";
 const FIRST_PARENT_WALK: &str = "first_parent_window";
@@ -162,16 +163,61 @@ pub fn resolve_merge_base(
     let repo = open_repository(repo_path)?;
     let base_oid = parse_oid(&repo, base_sha)?;
     let head_oid = parse_oid(&repo, head_sha)?;
-    let missing = |revision: String, error: git2::Error| match error.code() {
+    require_commits(&repo, [base_oid, head_oid], RESOLVE_MERGE_BASE)?;
+    repo.merge_base(base_oid, head_oid).map(|oid| oid.to_string()).map_err(|error| {
+        missing_revision(format!("{base_oid}...{head_oid}"), RESOLVE_MERGE_BASE, error)
+    })
+}
+
+fn missing_revision(revision: String, operation: &'static str, error: git2::Error) -> Error {
+    match error.code() {
         ErrorCode::NotFound => Error::RevisionNotFound { revision },
-        _ => git_err(RESOLVE_MERGE_BASE, error),
-    };
-    for oid in [base_oid, head_oid] {
-        repo.find_commit(oid).map_err(|error| missing(oid.to_string(), error))?;
+        _ => git_err(operation, error),
     }
-    repo.merge_base(base_oid, head_oid)
-        .map(|oid| oid.to_string())
-        .map_err(|error| missing(format!("{base_oid}...{head_oid}"), error))
+}
+
+fn require_commits(
+    repo: &Repository,
+    oids: [Oid; 2],
+    operation: &'static str,
+) -> Result<(), Error> {
+    for oid in oids {
+        repo.find_commit(oid)
+            .map_err(|error| missing_revision(oid.to_string(), operation, error))?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RangeCommit {
+    pub sha: String,
+    pub is_merge: bool,
+}
+
+pub fn commits_between(
+    repo_path: &str,
+    base_sha: &str,
+    head_sha: &str,
+    limit: usize,
+) -> Result<Option<Vec<RangeCommit>>, Error> {
+    let repo = open_repository(repo_path)?;
+    let base = parse_oid(&repo, base_sha)?;
+    let head = parse_oid(&repo, head_sha)?;
+    require_commits(&repo, [base, head], COMMITS_BETWEEN)?;
+    let failed = |error: git2::Error| git_err(COMMITS_BETWEEN, error);
+    let mut walk = repo.revwalk().map_err(failed)?;
+    walk.push(head).map_err(failed)?;
+    walk.hide(base).map_err(failed)?;
+    let mut commits = Vec::new();
+    for oid in walk {
+        if commits.len() == limit {
+            return Ok(None);
+        }
+        let oid = oid.map_err(failed)?;
+        let is_merge = repo.find_commit(oid).map_err(failed)?.parent_count() > 1;
+        commits.push(RangeCommit { sha: oid.to_string(), is_merge });
+    }
+    Ok(Some(commits))
 }
 
 pub fn is_ancestor(

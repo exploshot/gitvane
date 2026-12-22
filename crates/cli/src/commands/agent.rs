@@ -26,7 +26,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
-use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use shared_types::repository_insights::{AgentToolRunStats, RepositoryAgentRunStatsOutcome};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -168,7 +168,7 @@ const LIST_COMMAND: &str = "agent.run.list";
 const STATS_COMMAND: &str = "agent.stats";
 const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
 const STATS_AMOUNT_NOT_REPORTED: &str = "amount not reported";
-const STATS_TOKENS_NOT_REPORTED: &str = "not reported";
+const STATS_NOT_REPORTED: &str = "not reported";
 const STATS_USD_MICROS: u64 = 1_000_000;
 const STATS_USD_MICRO_DIGITS: usize = 6;
 const REPLAY_COMMAND: &str = "agent.run.replay";
@@ -1074,6 +1074,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
                     }
                 )
             })
+            .chain(ready.by_agent.iter().map(agent_tool_line))
             .collect::<Vec<_>>()
             .join("\n"),
         RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {
@@ -1083,10 +1084,32 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
     bounded_output(STATS_COMMAND, stats, text)
 }
 
+fn agent_tool_line(row: &AgentToolRunStats) -> String {
+    let agent = row.agent.map(|agent| format!("{agent:?}"));
+    let named = |name: Option<String>| match name {
+        Some(name) => name.escape_debug().to_string(),
+        None => STATS_NOT_REPORTED.to_owned(),
+    };
+    format!(
+        "{}\t{}\t{} runs\t{} finished\t{} completed\t{} ms\t{} in a pull request\t{} merged\t{} edited after the run ({} / {} merged runs known)",
+        named(agent),
+        named(row.provider.clone()),
+        row.run_count,
+        row.finished_count,
+        row.completed_count,
+        row.total_duration_ms,
+        row.delivered_count,
+        row.merged_count,
+        row.edited_count,
+        row.edit_known_count,
+        row.merged_count,
+    )
+}
+
 fn reported_tokens(tokens: Option<u64>) -> String {
     match tokens {
         Some(tokens) => tokens.to_string(),
-        None => STATS_TOKENS_NOT_REPORTED.to_owned(),
+        None => STATS_NOT_REPORTED.to_owned(),
     }
 }
 

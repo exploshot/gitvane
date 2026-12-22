@@ -1,6 +1,7 @@
 pub mod agent_egress_host_approvals;
 pub mod agent_history;
 mod agent_run_metrics;
+mod agent_run_outcomes;
 mod agent_run_usage;
 pub mod agent_runs;
 pub mod agent_tooling;
@@ -51,6 +52,7 @@ pub(crate) mod subjects;
 mod types;
 mod worker;
 
+pub use agent_run_outcomes::AgentRunTool;
 #[cfg(feature = "test-support")]
 pub use bus::fixture::{
     BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,

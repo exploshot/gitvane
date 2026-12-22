@@ -60,6 +60,7 @@ use shared_types::provider::{
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::{DiffSide, ViewerTeamsOutcome};
+use workspace_runtime::agent_deliveries::{UNSETTLED_DELIVERIES, settle_linked_deliveries};
 
 use crate::provider_commands::{
     CommentPageReport, mapped_repository, profile_scope, repository_identity,
@@ -2916,8 +2917,20 @@ pub async fn sync_pull_requests_for_adapter_with_progress(
         refresh_facts,
     );
     let source = &source;
-    sync_pull_requests_with_progress(store, &scope, source, source, clock, progress, refresh_facts)
-        .await
+    let summary = sync_pull_requests_with_progress(
+        store,
+        &scope,
+        source,
+        source,
+        clock,
+        progress,
+        refresh_facts,
+    )
+    .await?;
+    if let Err(error) = settle_linked_deliveries(store, scope.provider_repository_id).await {
+        tracing::warn!(%error, "{UNSETTLED_DELIVERIES}");
+    }
+    Ok(summary)
 }
 
 fn require_single_page(cursor: &PageCursor) -> Result<(), Error> {

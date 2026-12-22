@@ -1,5 +1,6 @@
 pub mod agent_author;
 pub mod agent_bus;
+pub mod agent_deliveries;
 pub mod agent_environment;
 pub mod agent_history;
 pub mod agent_leases;
@@ -119,6 +120,7 @@ pub mod space_presence;
 pub mod space_programmes;
 pub mod space_replica;
 pub mod space_sync;
+mod space_weekly_totals;
 pub mod stack_mutation;
 pub mod status_cache;
 pub mod status_coalescer;

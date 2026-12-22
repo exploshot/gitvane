@@ -283,6 +283,9 @@ async fn publish_command_creates_a_review_from_a_completed_author_run() {
         .expect("projection")
         .expect("published projection");
     assert_eq!(projection.record, record);
+    let stats = run_command(&fixture, RunCommand::Stats).await;
+    assert!(stats.text.contains("1 runs\t1 finished\t1 completed"), "{}", stats.text);
+    assert!(stats.text.contains("1 in a pull request\t0 merged"), "{}", stats.text);
 }
 
 fn assert_bounded(output: &gitvane_cli::Output) {

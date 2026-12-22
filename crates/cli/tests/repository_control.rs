@@ -287,6 +287,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.worktrees.pruneStaleOnOpen" => ("true", json!(true)),
         "app.diffScope" => ("scrolling", json!("scrolling")),
         "app.feedback.lastEmail" => ("dev@example.test", json!("dev@example.test")),
+        "app.presence.shareWeeklyTotals" => ("true", json!(true)),
         "app.presence.showPointer" => ("on", json!("on")),
         "app.presence.relay" => ("own", json!("own")),
         "app.presence.relayUrl" => {

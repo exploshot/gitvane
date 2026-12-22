@@ -9,8 +9,8 @@ use providers_remote::{
 };
 use serde_json::json;
 use shared_errors::{
-    AgentRunError, DaemonArtifactError, Error, InvalidRequestSite, RESOURCE_DIRECTORY_ENV,
-    RemoteConnectError, Result, RunHostUnavailableReason,
+    AgentRunError, DaemonArtifactError, Error, ErrorClass, InvalidRequestSite,
+    RESOURCE_DIRECTORY_ENV, RemoteConnectError, Result, RunHostUnavailableReason,
 };
 use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, RunState};
@@ -361,6 +361,11 @@ pub async fn owner_elsewhere(
     }
 }
 
+fn refuses_to_serve(error: &Error) -> bool {
+    error.class() == ErrorClass::NotFound
+        || error.code() == Error::RepositoryNotInSession { path: None }.code()
+}
+
 #[derive(Clone, Copy)]
 enum OwnerKind {
     Configured,
@@ -397,18 +402,24 @@ impl OwnerLink {
     ) -> Result<Option<Arc<RunHost>>> {
         loop {
             let reused = self.host.is_some();
-            self.search(common).await?;
+            match self.search(common).await {
+                Ok(()) => {}
+                Err(error @ Error::AgentRunHostOutdated { .. }) => return Err(error),
+                Err(error) => {
+                    tracing::warn!(code = error.code(), "a run host could not be reached");
+                    return Ok(None);
+                }
+            }
             let Some(host) = self.host.clone() else { return Ok(None) };
             match host.probe(probe.clone()).await {
                 Ok(Ok(_)) => return Ok(Some(host)),
-                Ok(Err(error)) => {
-                    tracing::warn!(code = error.code(), "a run host does not serve this request");
-                    return Ok(None);
-                }
+                Ok(Err(error)) if refuses_to_serve(&error) => return Ok(None),
+                Ok(Err(error)) => return Err(error),
                 Err(error) => {
                     self.host = None;
                     if !reused {
-                        return Err(error);
+                        tracing::warn!(code = error.code(), "a run host did not answer");
+                        return Ok(None);
                     }
                 }
             }
@@ -444,12 +455,17 @@ pub struct RunOwner {
 impl RunOwner {
     pub async fn serving(&self, probe: &RepositoryOperation) -> Result<Option<Arc<RunHost>>> {
         let mut links = self.links.lock().await;
+        let mut held_back = None;
         for link in links.iter_mut() {
-            if let Some(host) = link.serving(&self.common, probe).await? {
-                return Ok(Some(host));
+            match link.serving(&self.common, probe).await {
+                Ok(Some(host)) => return Ok(Some(host)),
+                Ok(None) => {}
+                Err(error) => {
+                    held_back.get_or_insert(error);
+                }
             }
         }
-        Ok(None)
+        held_back.map_or(Ok(None), Err)
     }
 
     pub async fn log(

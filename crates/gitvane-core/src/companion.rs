@@ -646,31 +646,32 @@ impl CompanionHost {
             return Err(rejected(CompanionRejection::ApprovalSettled));
         }
         let services = (self.runs)()?;
-        if services.bus().is_none() {
-            let repository = Path::new(&current.package.repository_path);
-            let common = self.session.granted_common(repository)?;
-            let probe = RepositoryOperation::Flow(FlowOperation::Get { id: execution.clone() });
-            if let Some(host) = self.owners.shared(&common).await.serving(&probe).await? {
-                let (id, expected_revision) = (execution, revision);
-                let operation = if approve {
-                    FlowOperation::Approve { id, expected_revision }
-                } else {
-                    FlowOperation::Reject { id, expected_revision }
-                };
-                return Ok(Box::pin(async move {
-                    right.require()?;
-                    host.request(RepositoryOperation::Flow(operation)).await.map(drop)
-                }));
+        let owner = match services.bus() {
+            Some(_) => None,
+            None => {
+                let repository = Path::new(&current.package.repository_path);
+                let common = self.session.granted_common(repository)?;
+                Some(self.owners.shared(&common).await)
             }
-        }
-        let runner = live_flow_runner(
-            services,
-            Arc::clone(&store),
-            installed_check_guest()?,
-            self.session.repository_scope(),
-        );
-        let service = FlowService::new(store, runner);
+        };
+        let scope = self.session.repository_scope();
         Ok(Box::pin(async move {
+            if let Some(owner) = owner {
+                let probe = RepositoryOperation::Flow(FlowOperation::Get { id: execution.clone() });
+                if let Some(host) = owner.serving(&probe).await? {
+                    let (id, expected_revision) = (execution, revision);
+                    let operation = if approve {
+                        FlowOperation::Approve { id, expected_revision }
+                    } else {
+                        FlowOperation::Reject { id, expected_revision }
+                    };
+                    right.require()?;
+                    return host.request(RepositoryOperation::Flow(operation)).await.map(drop);
+                }
+            }
+            let runner =
+                live_flow_runner(services, Arc::clone(&store), installed_check_guest()?, scope);
+            let service = FlowService::new(store, runner);
             right.require()?;
             if approve {
                 service.approve_remote(execution, revision).await.map(drop)
@@ -721,10 +722,10 @@ impl CompanionHost {
         }
         let owner = self.owners.shared(Path::new(&run.repository_id)).await;
         let probe = RepositoryOperation::AgentRun(AgentRunOperation::Show { run_id });
-        let host = owner.serving(&probe).await?.ok_or(Error::AgentRunHostUnavailable {
-            reason: RunHostUnavailableReason::InitializationFailed,
-        })?;
         Ok(Box::pin(async move {
+            let host = owner.serving(&probe).await?.ok_or(Error::AgentRunHostUnavailable {
+                reason: RunHostUnavailableReason::InitializationFailed,
+            })?;
             right.require()?;
             host.agent_run(AgentRunOperation::Steer { revision, instruction }).await.map(drop)
         }))

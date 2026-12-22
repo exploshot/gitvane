@@ -1,31 +1,41 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, MouseButton, SharedString, px, rgb};
+use gpui::{
+    AnyElement, Div, ElementId, Entity, MouseButton, ScrollHandle, SharedString, div, px, rgb,
+};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ActionHandler, IconName, ScrollRegion, StatusKind, SurfaceVariant, action_click, input_field,
-    press_if, status_dot, status_icon, surface, text_action,
+    ActionHandler, IconName, StatusKind, SurfaceVariant, action_click, flow_leading_px, flow_rows,
+    flow_window_after, input_field, press_if, scrollbar_frame, status_dot, status_icon, surface,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     FLOW_EMPTY_SELECTOR, FLOW_IMPORT_ID, FLOW_LIST_ID, FLOW_RAIL_SECTION_PREFIX,
-    FLOW_RAIL_SELECTOR, FLOW_RUNS_EMPTY_SELECTOR, FLOW_SEARCH_ID, flow_rail_run_id,
-    flow_row_selector,
+    FLOW_RAIL_SELECTOR, FLOW_RUNS_EMPTY_SELECTOR, FLOW_SEARCH_ID, SCROLL_FRAME_SUFFIX,
+    flow_rail_run_id, flow_row_selector,
 };
 use crate::model::{
-    ExecutionRow, FlowAction, FlowField, FlowLibraryModel, FlowSection, flow_version_label,
+    ExecutionRow, FlowAction, FlowField, FlowLibraryModel, FlowSection, RowHeights,
+    flow_version_label,
 };
 use crate::molecules::{RailRowView, SectionAction, empty_state, flow_rail_row, section_header};
 use crate::theme;
 use gpui_base::v_flex;
+use shared_types::flow::FlowExecution;
+
+const RUN_LIST_CHILD: usize = 2;
 
 fn run_icon(row: &ExecutionRow) -> impl IntoElement + use<> {
     status_icon(StatusKind::of_tone(row.tone), row.tone.color())
 }
 
-fn flow_rows(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Vec<AnyElement> {
+fn library_rows(
+    model: &FlowLibraryModel,
+    on_action: &ActionHandler<FlowAction>,
+) -> Vec<AnyElement> {
     let palette = theme::palette();
     model
         .visible()
@@ -49,32 +59,38 @@ fn flow_rows(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
         .collect()
 }
 
-fn run_rows(
+fn run_row(row: ExecutionRow, on_action: &ActionHandler<FlowAction>) -> AnyElement {
+    flow_rail_row(
+        RailRowView {
+            selector: flow_rail_run_id(&row.id),
+            label: SharedString::from(
+                [row.title.as_str(), row.branch.as_str()].join(copy::FLOW_RUN_SEPARATOR),
+            ),
+            meta: Some(SharedString::from(row.started.clone())),
+            detail: None,
+            selected: row.selected,
+        },
+        run_icon(&row),
+        action_click(on_action, FlowAction::ShowRun(row.id.clone())),
+    )
+    .into_any_element()
+}
+
+fn run_list(
     model: &FlowLibraryModel,
+    order: &[&FlowExecution],
     now_seconds: i64,
+    scroll: &ScrollHandle,
     on_action: &ActionHandler<FlowAction>,
-) -> Vec<AnyElement> {
-    model
-        .runs()
-        .rail_rows(now_seconds)
-        .into_iter()
-        .map(|row| {
-            flow_rail_row(
-                RailRowView {
-                    selector: flow_rail_run_id(&row.id),
-                    label: SharedString::from(
-                        [row.title.as_str(), row.branch.as_str()].join(copy::FLOW_RUN_SEPARATOR),
-                    ),
-                    meta: Some(SharedString::from(row.started.clone())),
-                    detail: None,
-                    selected: row.selected,
-                },
-                run_icon(&row),
-                action_click(on_action, FlowAction::ShowRun(row.id.clone())),
-            )
-            .into_any_element()
-        })
-        .collect()
+) -> Div {
+    let heights = RowHeights::uniform(order.len(), theme::ROW_H_PX);
+    let leading = flow_leading_px(scroll, RUN_LIST_CHILD);
+    let window = flow_window_after(scroll, &heights, leading);
+    let rows = order[window.clone()]
+        .iter()
+        .map(|execution| run_row(model.runs().row_of(execution, now_seconds), on_action))
+        .collect();
+    flow_rows(&heights, window, rows).flex_none()
 }
 
 fn section(
@@ -100,12 +116,13 @@ pub fn flow_rail(
     model: &FlowLibraryModel,
     now_seconds: i64,
     search: &Entity<InputState>,
+    scroll: &ScrollHandle,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let search_action = Rc::clone(on_action);
     let palette = theme::palette();
-    let flows = flow_rows(model, on_action);
-    let runs = run_rows(model, now_seconds, on_action);
+    let flows = library_rows(model, on_action);
+    let runs = model.runs().rail_order();
     let open = |kind: FlowSection| model.panes().section_open(kind);
     let flows_empty = model.loaded().then(|| {
         empty_state(copy::FLOWS_EMPTY_LIBRARY, None, FLOW_EMPTY_SELECTOR).px_3().into_any_element()
@@ -123,7 +140,13 @@ pub fn flow_rail(
     let flow_count = flows.len();
     let run_count = runs.len();
     let flow_body = if flows.is_empty() { flows_empty.into_iter().collect() } else { flows };
-    let run_body = if runs.is_empty() { runs_empty.into_iter().collect() } else { runs };
+    let run_body = open(FlowSection::Runs).then(|| {
+        if runs.is_empty() {
+            div().children(runs_empty)
+        } else {
+            run_list(model, &runs, now_seconds, scroll, on_action)
+        }
+    });
     surface(SurfaceVariant::Island)
         .debug_selector(|| FLOW_RAIL_SELECTOR.to_owned())
         .flex_none()
@@ -147,22 +170,28 @@ pub fn flow_rail(
                     press_if(!model.pending(), action_click(on_action, FlowAction::OpenImport)),
                 )),
         )
-        .child(
+        .child(scrollbar_frame(
+            (ElementId::from(FLOW_LIST_ID), SCROLL_FRAME_SUFFIX),
+            scroll,
             v_flex()
-                .flex_1()
-                .min_h_0()
-                .scroll_y(FLOW_LIST_ID)
+                .id(FLOW_LIST_ID)
                 .border_t_1()
                 .border_color(rgb(palette.border))
-                .child(section(
-                    FlowSection::Flows,
-                    copy::FLOWS_RAIL_TITLE,
-                    flow_count,
-                    Some(new_action),
-                    model,
-                    on_action,
-                ))
-                .children(open(FlowSection::Flows).then_some(flow_body).into_iter().flatten())
+                .child(
+                    v_flex()
+                        .flex_none()
+                        .child(section(
+                            FlowSection::Flows,
+                            copy::FLOWS_RAIL_TITLE,
+                            flow_count,
+                            Some(new_action),
+                            model,
+                            on_action,
+                        ))
+                        .children(
+                            open(FlowSection::Flows).then_some(flow_body).into_iter().flatten(),
+                        ),
+                )
                 .child(section(
                     FlowSection::Runs,
                     copy::FLOWS_RAIL_RUNS_TITLE,
@@ -171,6 +200,6 @@ pub fn flow_rail(
                     model,
                     on_action,
                 ))
-                .children(open(FlowSection::Runs).then_some(run_body).into_iter().flatten()),
-        )
+                .children(run_body),
+        ))
 }

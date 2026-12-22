@@ -213,7 +213,7 @@ pub use issue_row::{
 };
 pub use issue_text::{IssueClick, IssueHover, IssueOpen, issue_click, issue_links, issue_text};
 pub use local_pull_request_row::local_pull_request_row;
-pub use log_box::{LogLine, log_box};
+pub use log_box::{LogLine, log_box, log_list};
 pub use managed_row::{managed_row, value_row};
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,

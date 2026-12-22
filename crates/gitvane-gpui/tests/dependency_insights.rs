@@ -1,6 +1,6 @@
 use gitvane_core::dependency_local::{
-    DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow, FetchedReleases,
-    MatchedInventory, ReleaseFetch, ReleaseStatus, summarize_file,
+    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
+    FetchedReleases, MatchedInventory, ReleaseFetch, ReleaseStatus, summarize_file,
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
@@ -8,16 +8,16 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::model::{
     DependencyInsightsModel, DependencyInventoryBody, DependencyLineView, ExploreData, FacetGroup,
-    RefSide, RepositorySubview, read_notices,
+    PackageId, RefSide, RepositorySubview, read_notices,
 };
 use gpui::{Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point};
 use shared_types::{
-    AdvisoryProvenance, AppSettings, ConstraintKind, DEPENDENCY_INSIGHT_STATUSES,
-    DeclaredConstraint, DependencyIdentity, DependencyInsight, DependencyInsightStatus,
-    DependencyInventory, DependencyInventoryOutcome, DependencyInventoryRead,
-    DependencyNetworkMode, DependencyNode, DependencyNotice, DependencyRelation,
-    DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource, ReleaseAvailability,
-    ResolutionState, ResolvedVersion, SourceSpan,
+    AdvisoryCorpusStatus, AdvisoryProvenance, AppSettings, ConstraintKind,
+    DEPENDENCY_INSIGHT_STATUSES, DeclaredConstraint, DependencyComparison, DependencyIdentity,
+    DependencyInsight, DependencyInsightStatus, DependencyInventory, DependencyInventoryOutcome,
+    DependencyInventoryRead, DependencyNetworkMode, DependencyNode, DependencyNotice,
+    DependencyRelation, DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource,
+    ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
 };
 use tokio::runtime::Runtime;
 
@@ -516,6 +516,91 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         model.inventory_view(|total| 0..total).body,
         DependencyInventoryBody::Loading
     ));
+}
+
+fn node(identity: DependencyIdentity, relation: DependencyRelation) -> DependencyNode {
+    DependencyNode {
+        identity,
+        resolved_version: "1.4.2".to_owned(),
+        relation,
+        manifest: MANIFEST.to_owned(),
+        lockfile: Some("Cargo.lock".to_owned()),
+        span: None,
+        license: None,
+    }
+}
+
+#[test]
+fn two_parent_versions_give_one_reason_why_a_dependency_is_here() {
+    let parents: Vec<_> = ["1.0.0", "2.0.0"]
+        .into_iter()
+        .map(|version| DependencyIdentity { version: Some(version.to_owned()), ..root_identity() })
+        .collect();
+    let child = child_identity();
+    let mut nodes: Vec<_> =
+        parents.iter().map(|parent| node(parent.clone(), DependencyRelation::Direct)).collect();
+    let direct = parents
+        .iter()
+        .map(|parent| matched_insight(parent.clone(), "1.4.2", DependencyInsightStatus::Clear))
+        .collect();
+    nodes.push(node(child.clone(), DependencyRelation::Transitive { depth: 1, parents }));
+    let mut model = DependencyInsightsModel::default();
+    let inventory = model.begin_inventory();
+    let _ = model.apply_inventory(
+        inventory.generation,
+        MatchedInventory {
+            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+                inventory: DependencyInventory {
+                    revision_oid: HEAD.to_owned(),
+                    ecosystems: vec![Ecosystem::CratesIo],
+                    nodes,
+                    truncated: false,
+                },
+                direct,
+                incomplete: None,
+                notices: Vec::new(),
+            }),
+            transitive: vec![matched_insight(
+                child.clone(),
+                "1.4.2",
+                DependencyInsightStatus::Clear,
+            )],
+            online: false,
+        },
+    );
+    let selection = model.select_row(PackageId::of(&child)).expect("the child row");
+    let _ = model.apply_selection_detail(
+        selection.generation,
+        false,
+        DependencyDetail {
+            path: MANIFEST.to_owned(),
+            online: false,
+            insights: Vec::new(),
+            comparison: DependencyComparison {
+                base_provenance: Vec::new(),
+                head_provenance: Vec::new(),
+                introduced: Vec::new(),
+                fixed: Vec::new(),
+                unchanged: Vec::new(),
+                added: Vec::new(),
+                removed: Vec::new(),
+                incomparable: Vec::new(),
+            },
+            corpus: AdvisoryCorpusStatus {
+                provenance: AdvisoryProvenance::default(),
+                record_count: 0,
+                occupied_bytes: 0,
+                budget_bytes: 0,
+                counts_by_ecosystem: Vec::new(),
+            },
+        },
+    );
+
+    let view = model.selection_view().expect("a selected dependency");
+    let why = view.facts.expect("package facts").why;
+    let reason = copy::dependency_why_transitive("root-pkg", MANIFEST);
+
+    assert_eq!(why.iter().filter(|line| **line == reason).count(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

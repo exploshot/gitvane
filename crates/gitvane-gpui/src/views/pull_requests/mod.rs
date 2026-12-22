@@ -12,9 +12,9 @@ use gitvane_core::pull_request_deferrals::PullRequestDeferral;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollHandle, SharedString, WeakEntity, Window, div,
+    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Empty, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Render, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
@@ -50,18 +50,19 @@ use crate::model::{
 use crate::organisms::{
     BrowserGroup, CanvasHandler, ContextHost, MultiplanDetailHandlers, MultiplanHandlers,
     OutboxConflicts, PanelHandlers, PullRequestCentreHandlers, PullRequestDetail,
-    PullRequestNavHandlers, PullRequestNavView, RepositoryPullRequestsHandler, SavedHandler,
-    SavedMenuHandler, filter_popover, local_pull_requests_list, multiplan_detail, multiplan_view,
-    pull_request_centre, pull_request_detail, pull_request_detail_empty,
-    pull_request_detail_loading, pull_request_detail_pane, pull_request_loading_card,
-    pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
+    PullRequestNavHandlers, PullRequestNavView, PullRequestRows, RepositoryPullRequestsHandler,
+    SavedHandler, SavedMenuHandler, filter_popover, local_pull_requests_list, multiplan_detail,
+    multiplan_view, pull_request_centre, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_loading, pull_request_detail_pane, pull_request_list,
+    pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
+use crate::views::scoped_view::ScopedView;
 use crate::views::{
-    open_external, pull_request_command_work, spawn_ci_insights, spawn_merge_options,
-    spawn_pull_request_command, spawn_reviewer_search,
+    RepositoryView, open_external, pull_request_command_work, spawn_ci_insights,
+    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
 };
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -168,6 +169,8 @@ pub struct PullRequestPanel {
     local_selected: bool,
     local_groups: Vec<LocalPullRequestGroup>,
     graph_bounds: CanvasBounds,
+    rows_scope: Entity<ScopedView<Self>>,
+    detail_scope: Entity<ScopedView<Self>>,
     graph_focus: FocusHandle,
     multiplan_generation: u64,
     review_open_generation: u64,
@@ -231,6 +234,8 @@ impl PullRequestPanel {
             local_selected: false,
             local_groups: Vec::new(),
             graph_bounds: Rc::new(Cell::new(Rect::default())),
+            rows_scope: ScopedView::new(&cx.entity(), &messages, Self::rows_scope, cx),
+            detail_scope: ScopedView::new(&cx.entity(), &messages, Self::detail_scope, cx),
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
             review_open_generation: 0,
@@ -1101,6 +1106,106 @@ pub struct AccountsSettingsRequested;
 
 impl EventEmitter<AccountsSettingsRequested> for PullRequestPanel {}
 
+impl PullRequestPanel {
+    fn on_panel(action: fn(&mut Self, &mut Context<Self>), cx: &Context<Self>) -> ClickHandler {
+        Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, cx)))
+    }
+
+    fn on_keyed(
+        action: fn(&mut Self, &str, &mut Context<Self>),
+        id: &str,
+        cx: &Context<Self>,
+    ) -> ClickHandler {
+        let owned = id.to_owned();
+        Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, &owned, cx)))
+    }
+
+    fn rows_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let PullRequestCardState::Ready(view) = &self.state else {
+            return Some(Empty.into_any_element());
+        };
+        let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
+        let on_row = |row: &PullRequestRowView| Self::on_keyed(Self::select_row, &row.key, cx);
+        let rows = PullRequestRows {
+            offline: &self.offline,
+            now_seconds: self.now_seconds,
+            query: &self.query,
+            selected: self.selected.as_deref(),
+            scroll: &self.scroll,
+        };
+        let list = pull_request_list(view, &rows, &on_action, &on_row);
+        Some(v_flex().size_full().child(list).into_any_element())
+    }
+
+    fn detail_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let on_panel = |action: fn(&mut Self, &mut Context<Self>)| Self::on_panel(action, cx);
+        let on_tab = |apply: fn(&mut MultiplanTab)| tap_multiplan(cx.entity(), apply);
+        let on_pick = |id: &str| Self::on_keyed(Self::pick_multiplan_pr, id, cx);
+        let on_note = |question: &str| -> TextEditHandler {
+            let question = question.to_owned();
+            edit_multiplan(cx.entity(), move |tab, text| tab.set_note(&question, text))
+        };
+        let on_ask_edit = |field: AskField| -> TextEditHandler {
+            edit_multiplan(cx.entity(), move |tab, text| tab.set_ask_field(field, text))
+        };
+        let on_ask = |action: AskAction| on_value(cx.entity(), action, Self::multiplan_ask_action);
+        let on_question =
+            |action: QuestionAction| on_value(cx.entity(), action, Self::multiplan_question_action);
+        let multiplan_detail_body = self.multiplan.selected.then(|| {
+            multiplan_detail(
+                &self.multiplan,
+                MultiplanDetailHandlers {
+                    on_pick: &on_pick,
+                    on_close: on_panel(Self::close_multiplan_pr),
+                    on_repository: on_panel(Self::open_multiplan_repository),
+                    panel: PanelHandlers {
+                        on_action: &on_question,
+                        on_ask: &on_ask,
+                        on_ask_edit: &on_ask_edit,
+                        on_note: &on_note,
+                        on_confirm: on_panel(Self::toggle_multiplan_confirm),
+                        on_approve: on_panel(Self::approve_multiplan_pr),
+                        on_start: on_panel(Self::start_multiplan_pr_build),
+                        on_open_pr: on_panel(Self::open_multiplan_pull_request),
+                        on_copy_hash: on_tab(MultiplanTab::mark_hash_copied),
+                    },
+                },
+            )
+        });
+        let on_bar: RepositoryPullRequestsHandler = forward(cx.entity(), |this, action, cx| {
+            if let RepositoryPullRequestsAction::Bar(bar) = action {
+                this.bar_action(*bar, cx)
+            }
+        });
+        let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
+            forward(cx.entity(), Self::resolve_outbox);
+        let selected = self.selected_row();
+        let loading = matches!(self.state, PullRequestCardState::Loading);
+        let body = match (multiplan_detail_body, &selected) {
+            (Some(body), _) => body,
+            (None, Some(row)) => pull_request_detail(
+                &PullRequestDetail {
+                    row,
+                    ci: self.ci.as_ref(),
+                    preview: None,
+                    comparison: None,
+                    conversation: self.conversation.as_deref(),
+                    bar: self.bar.view_for(row, false),
+                    confirmation: self.bar.confirmation(row),
+                    outbox: Some(OutboxConflicts {
+                        views: self.outbox.views(),
+                        on_action: &on_outbox,
+                    }),
+                },
+                &on_bar,
+            ),
+            (None, None) if loading => pull_request_detail_loading(),
+            (None, None) => pull_request_detail_empty(),
+        };
+        Some(pull_request_detail_pane(self.detail.width(), body).into_any_element())
+    }
+}
+
 impl Render for PullRequestPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pr_search = search_state(
@@ -1122,27 +1227,10 @@ impl Render for PullRequestPanel {
         let defer_modal = self.defer_modal(cx);
         let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
         let on_menu: SavedMenuHandler = forward(cx.entity(), Self::open_saved_menu);
-        let on_panel = |action: fn(&mut Self, &mut Context<Self>)| -> ClickHandler {
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, cx)))
+        let on_panel = |action: fn(&mut Self, &mut Context<Self>)| Self::on_panel(action, cx);
+        let on_keyed = |action: fn(&mut Self, &str, &mut Context<Self>), id: &str| {
+            Self::on_keyed(action, id, cx)
         };
-        let on_keyed =
-            |action: fn(&mut Self, &str, &mut Context<Self>), id: &str| -> ClickHandler {
-                let owned = id.to_owned();
-                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, &owned, cx)))
-            };
-        let on_row = |row: &PullRequestRowView| on_keyed(Self::select_row, &row.key);
-        let on_tab = |apply: fn(&mut MultiplanTab)| tap_multiplan(cx.entity(), apply);
-        let on_pick = |id: &str| on_keyed(Self::pick_multiplan_pr, id);
-        let on_note = |question: &str| -> TextEditHandler {
-            let question = question.to_owned();
-            edit_multiplan(cx.entity(), move |tab, text| tab.set_note(&question, text))
-        };
-        let on_ask_edit = |field: AskField| -> TextEditHandler {
-            edit_multiplan(cx.entity(), move |tab, text| tab.set_ask_field(field, text))
-        };
-        let on_ask = |action: AskAction| on_value(cx.entity(), action, Self::multiplan_ask_action);
-        let on_question =
-            |action: QuestionAction| on_value(cx.entity(), action, Self::multiplan_question_action);
         let graph_area = self.graph_bounds.get();
         self.multiplan.settle_graph((graph_area.width, graph_area.height));
         let on_canvas: CanvasHandler = forward(cx.entity(), Self::multiplan_canvas_action);
@@ -1174,27 +1262,6 @@ impl Render for PullRequestPanel {
         let local_body = self.local_selected.then(|| {
             local_pull_requests_list(&self.local_groups, &on_local_row).into_any_element()
         });
-        let multiplan_detail_body = self.multiplan.selected.then(|| {
-            multiplan_detail(
-                &self.multiplan,
-                MultiplanDetailHandlers {
-                    on_pick: &on_pick,
-                    on_close: on_panel(Self::close_multiplan_pr),
-                    on_repository: on_panel(Self::open_multiplan_repository),
-                    panel: PanelHandlers {
-                        on_action: &on_question,
-                        on_ask: &on_ask,
-                        on_ask_edit: &on_ask_edit,
-                        on_note: &on_note,
-                        on_confirm: on_panel(Self::toggle_multiplan_confirm),
-                        on_approve: on_panel(Self::approve_multiplan_pr),
-                        on_start: on_panel(Self::start_multiplan_pr_build),
-                        on_open_pr: on_panel(Self::open_multiplan_pull_request),
-                        on_copy_hash: on_tab(MultiplanTab::mark_hash_copied),
-                    },
-                },
-            )
-        });
         let handlers = PullRequestCentreHandlers {
             on_action: &on_action,
             on_sync: on_panel(Self::sweep),
@@ -1209,15 +1276,14 @@ impl Render for PullRequestPanel {
                 self.inbox_filter.query.is_some(),
                 &on_action,
             ),
-            on_row: &on_row,
-            query: &self.query,
+            rows: self
+                .rows_scope
+                .clone()
+                .cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+                .into_any_element(),
             search: &pr_search,
-            selected: self.selected.as_deref(),
-            scroll: &self.scroll,
             programme_scroll: &self.programme_scroll,
             multiplan_body: multiplan.or(local_body),
-            offline: &self.offline,
-            now_seconds: self.now_seconds,
         };
         let loading = matches!(self.state, PullRequestCardState::Loading);
         let hidden = matches!(self.state, PullRequestCardState::Hidden);
@@ -1255,35 +1321,6 @@ impl Render for PullRequestPanel {
                 },
             )
         });
-        let on_bar: RepositoryPullRequestsHandler = forward(cx.entity(), |this, action, cx| {
-            if let RepositoryPullRequestsAction::Bar(bar) = action {
-                this.bar_action(*bar, cx)
-            }
-        });
-        let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
-            forward(cx.entity(), Self::resolve_outbox);
-        let selected = self.selected_row();
-        let detail_body = match (multiplan_detail_body, &selected) {
-            (Some(body), _) => body,
-            (None, Some(row)) => pull_request_detail(
-                &PullRequestDetail {
-                    row,
-                    ci: self.ci.as_ref(),
-                    preview: None,
-                    comparison: None,
-                    conversation: self.conversation.as_deref(),
-                    bar: self.bar.view_for(row, false),
-                    confirmation: self.bar.confirmation(row),
-                    outbox: Some(OutboxConflicts {
-                        views: self.outbox.views(),
-                        on_action: &on_outbox,
-                    }),
-                },
-                &on_bar,
-            ),
-            (None, None) if loading => pull_request_detail_loading(),
-            (None, None) => pull_request_detail_empty(),
-        };
         let split_handle = |id: &'static str, side: SplitSide| {
             split_pane_handle(
                 id,
@@ -1337,7 +1374,9 @@ impl Render for PullRequestPanel {
             .children(nav_gutter)
             .child(list)
             .child(split_gutter(Some(handle)))
-            .child(pull_request_detail_pane(self.detail.width(), detail_body))
+            .child(
+                self.detail_scope.clone().cached(RepositoryView::pane_style(self.detail.width())),
+            )
             .children(saved_menu)
             .children(defer_modal)
     }

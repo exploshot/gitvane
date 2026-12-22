@@ -4,14 +4,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, ScrollHandle, SharedString, Stateful, deferred, div,
-    px, rgb,
+    AnyElement, Div, ElementId, FontWeight, ListState, SharedString, Stateful, deferred, div, px,
+    rgb,
 };
 
 use crate::atoms::{
     BadgeTone, ButtonKind, CountStyle, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
-    action_click, badge, button, count_pill, highlight_card, icon, icon_badge, meta_text,
-    muted_text, order_circle, press, press_if, pressable, scrollbar_frame, section_title,
+    action_click, badge, button, count_pill, highlight_card, icon, icon_badge, measured_list,
+    meta_text, muted_text, order_circle, press, press_if, pressable, resize_list, section_title,
     side_card, surface, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
@@ -26,8 +26,8 @@ use crate::element_ids::{
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
     REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_COMPOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR,
-    SCROLL_FRAME_SUFFIX, review_check_bar_id, review_check_id, review_group_file_id,
-    review_group_id, review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
+    review_check_bar_id, review_check_id, review_group_file_id, review_group_id,
+    review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
     review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
     review_pending_save_id, review_stack_layer_id, review_thread_id,
 };
@@ -65,7 +65,7 @@ pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
     pub threads: &'a [Arc<ReviewThread>],
     pub thread_ui: &'a ThreadUi,
-    pub scroll: &'a ScrollHandle,
+    pub list: &'a ListState,
     pub threads_status: ReviewThreadsStatus,
     pub pending_review: Option<&'a ProviderPendingReview>,
     pub confirming_pending_delete: bool,
@@ -167,14 +167,17 @@ fn thread_location(
 ) -> AnyElement {
     let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
     let preview = (!open).then(|| thread.last_preview()).flatten();
+    let id = review_thread_id(index);
+    let selector = id.clone();
     pressable(
         layout::inline(layout::COMPACT)
             .child(icon(chevron, theme::palette().text_muted))
             .child(thread_header(thread).flex_1().min_w_0())
             .children(preview.map(|text| meta_text(text).min_w_0().truncate())),
-        review_thread_id(index),
+        id,
         press(action_click(on_action, ReviewAction::Thread(ThreadIntent::Toggle(index)))),
     )
+    .debug_selector(move || selector.to_string())
     .into_any_element()
 }
 
@@ -292,63 +295,72 @@ fn provider_pending_card(
         .into_any_element()
 }
 
-enum ThreadEntry<'a> {
-    Pending(&'a ProviderPendingReview),
+enum ThreadEntry {
+    Pending(Box<ProviderPendingReview>),
     Skeleton,
     Empty,
     GroupHeader(ReviewThreadState, usize),
-    Thread(usize, &'a ReviewThread),
+    Thread(usize, Arc<ReviewThread>),
     Composer,
 }
 
-fn thread_entries<'a>(props: &ReviewSide<'a>) -> Vec<ThreadEntry<'a>> {
-    let pending = props.pending_review.map(ThreadEntry::Pending);
-    let middle: Vec<ThreadEntry<'a>> = match props.threads_status {
+fn thread_entries(props: &ReviewSide<'_>) -> Vec<ThreadEntry> {
+    let pending =
+        props.pending_review.map(|pending| ThreadEntry::Pending(Box::new(pending.clone())));
+    let middle: Vec<ThreadEntry> = match props.threads_status {
         ReviewThreadsStatus::Loading => vec![ThreadEntry::Skeleton],
         ReviewThreadsStatus::Failed => Vec::new(),
         ReviewThreadsStatus::Loaded if props.threads.is_empty() => vec![ThreadEntry::Empty],
         ReviewThreadsStatus::Loaded => grouped_threads(props.threads)
             .flat_map(|group| {
                 let header = ThreadEntry::GroupHeader(group.state, group.members.len());
-                std::iter::once(header).chain(
-                    group
-                        .members
-                        .into_iter()
-                        .map(|(index, thread)| ThreadEntry::Thread(index, thread)),
-                )
+                std::iter::once(header).chain(group.members.into_iter().map(|(index, _)| {
+                    ThreadEntry::Thread(index, Arc::clone(&props.threads[index]))
+                }))
             })
             .collect(),
     };
     pending.into_iter().chain(middle).chain(std::iter::once(ThreadEntry::Composer)).collect()
 }
 
-fn entry_row(entry: &ThreadEntry, props: &ReviewSide<'_>, on_action: &ReviewHandler) -> AnyElement {
-    match entry {
-        ThreadEntry::Pending(pending) => provider_pending_card(
-            pending,
-            props.confirming_pending_delete,
-            props.pending_busy,
-            on_action,
-        ),
-        ThreadEntry::Skeleton => {
-            super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)
-                .into_any_element()
-        }
-        ThreadEntry::Empty => {
-            empty_state(copy::REVIEW_THREADS_EMPTY, None, REVIEW_THREADS_EMPTY_SELECTOR)
-                .into_any_element()
-        }
-        ThreadEntry::GroupHeader(state, count) => {
-            thread_group_header(*state, *count).into_any_element()
-        }
-        ThreadEntry::Thread(index, thread) => {
-            if props.thread_ui.is_open(thread, *index) {
-                thread_card(*index, thread, props.thread_ui, on_action).into_any_element()
-            } else {
-                thread_location(*index, thread, false, on_action)
+struct ThreadRows {
+    entries: Vec<ThreadEntry>,
+    thread_ui: ThreadUi,
+    confirming_pending_delete: bool,
+    pending_busy: bool,
+    on_action: ReviewHandler,
+}
+
+impl ThreadRows {
+    fn row(&self, index: usize) -> Option<AnyElement> {
+        let on_action = &self.on_action;
+        Some(match self.entries.get(index)? {
+            ThreadEntry::Pending(pending) => provider_pending_card(
+                pending,
+                self.confirming_pending_delete,
+                self.pending_busy,
+                on_action,
+            ),
+            ThreadEntry::Skeleton => {
+                super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)
+                    .into_any_element()
             }
-        }
-        ThreadEntry::Composer => conversation_composer(on_action),
+            ThreadEntry::Empty => {
+                empty_state(copy::REVIEW_THREADS_EMPTY, None, REVIEW_THREADS_EMPTY_SELECTOR)
+                    .into_any_element()
+            }
+            ThreadEntry::GroupHeader(state, count) => {
+                thread_group_header(*state, *count).into_any_element()
+            }
+            ThreadEntry::Thread(index, thread) => {
+                if self.thread_ui.is_open(thread, *index) {
+                    thread_card(*index, thread, &self.thread_ui, on_action).into_any_element()
+                } else {
+                    thread_location(*index, thread, false, on_action)
+                }
+            }
+            ThreadEntry::Composer => conversation_composer(on_action),
+        })
     }
 }
 
@@ -363,14 +375,24 @@ fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
 }
 
 fn threads_list(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Stateful<Div> {
-    let entries = thread_entries(props);
-    scrollbar_frame(
-        (ElementId::from(REVIEW_SIDE_BODY_ID), SCROLL_FRAME_SUFFIX),
-        props.scroll,
-        div().id(REVIEW_SIDE_BODY_ID).flex().flex_col().gap_3().p_3().children(
-            entries.iter().map(|entry| div().flex_none().child(entry_row(entry, props, on_action))),
-        ),
-    )
+    let rows = ThreadRows {
+        entries: thread_entries(props),
+        thread_ui: props.thread_ui.clone(),
+        confirming_pending_delete: props.confirming_pending_delete,
+        pending_busy: props.pending_busy,
+        on_action: on_action.clone(),
+    };
+    resize_list(props.list, rows.entries.len(), theme::REVIEW_THREAD_MIN_HEIGHT_PX);
+    let body = div().id(REVIEW_SIDE_BODY_ID);
+    measured_list(REVIEW_SIDE_BODY_ID, props.list, body, move |index, _, _| {
+        div()
+            .w_full()
+            .px_3()
+            .pb_3()
+            .when(index == 0, Styled::pt_3)
+            .children(rows.row(index).map(|row| div().flex_none().child(row)))
+            .into_any_element()
+    })
 }
 
 pub(super) fn check_badge(state: ReviewCheckState) -> Div {

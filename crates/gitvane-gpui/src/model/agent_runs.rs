@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
@@ -335,14 +336,14 @@ impl ConsoleTab {
 
 #[derive(Debug, Clone, Default)]
 pub struct LineBuffer {
-    lines: VecDeque<String>,
+    lines: VecDeque<SharedString>,
     dropped: usize,
 }
 
 impl LineBuffer {
     pub fn push_text(&mut self, text: &str) {
         for line in text.lines() {
-            self.lines.push_back(escape_control(line));
+            self.lines.push_back(escape_control(line).into());
         }
         while self.lines.len() > CONSOLE_MAX_LINES {
             self.lines.pop_front();
@@ -350,7 +351,7 @@ impl LineBuffer {
         }
     }
 
-    pub fn lines(&self) -> &VecDeque<String> {
+    pub fn lines(&self) -> &VecDeque<SharedString> {
         &self.lines
     }
 

@@ -106,7 +106,9 @@ pub use agent_environment_panel::{agent_environment_confirmation, agent_environm
 pub use agent_map::agent_map;
 pub use agent_metrics::agent_metrics;
 pub use agent_pool_panel::agent_pool_panel;
-pub use agent_run_inspector::{DetailPanel, agent_run_confirmation, agent_run_inspector};
+pub use agent_run_inspector::{
+    DetailPanel, agent_run_confirmation, agent_run_inspector, sync_console,
+};
 pub use agent_run_list::agent_run_list;
 pub use agent_setup_guide::agent_setup_guide;
 pub use agent_task_dialog::agent_task_dialog;
@@ -192,15 +194,17 @@ pub use node_canvas::{
     node_canvas, pan_zoom_action, visible_cards, wire_layer,
 };
 pub use operations::{
-    conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
-    rebase_panel, recovered_sessions,
+    ConflictScrolls, conflicts_panel, integration_dialog, integration_undo, operations_toolbar,
+    paused_rebases, rebase_panel, recovered_sessions,
 };
 pub use preview_comparison_panel::preview_comparison_panel;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
-pub use pull_request_centre::{PullRequestCentreHandlers, pull_request_centre};
+pub use pull_request_centre::{
+    PullRequestCentreHandlers, PullRequestRows, pull_request_centre, pull_request_list,
+};
 pub use pull_request_detail::{
     OutboxConflicts, PullRequestDetail, detail_frame, pull_request_detail,
     pull_request_detail_empty, pull_request_detail_pane,
@@ -237,7 +241,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
-pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, stack_modal};
+pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, review_side_pane, stack_modal};
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog, review_submit_panel};
 pub use revision_browser::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};

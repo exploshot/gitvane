@@ -346,7 +346,7 @@ impl FlowRunsModel {
         self.executions.iter().filter(|execution| self.filter.admits(execution.state)).collect()
     }
 
-    fn row_of(&self, execution: &FlowExecution, now_seconds: i64) -> ExecutionRow {
+    pub fn row_of(&self, execution: &FlowExecution, now_seconds: i64) -> ExecutionRow {
         execution_row(
             execution,
             self.selected.as_deref() == Some(execution.id.as_str()),
@@ -358,11 +358,10 @@ impl FlowRunsModel {
         self.visible().into_iter().map(|execution| self.row_of(execution, now_seconds)).collect()
     }
 
-    pub fn rail_rows(&self, now_seconds: i64) -> Vec<ExecutionRow> {
-        let mut rows: Vec<ExecutionRow> =
-            self.executions.iter().map(|execution| self.row_of(execution, now_seconds)).collect();
-        rows.sort_by_key(|row| row.tone != BadgeTone::Warning);
-        rows
+    pub fn rail_order(&self) -> Vec<&FlowExecution> {
+        let mut order: Vec<&FlowExecution> = self.executions.iter().collect();
+        order.sort_by_key(|execution| execution_tone(execution.state) != BadgeTone::Warning);
+        order
     }
 
     pub fn selected_id(&self) -> Option<&str> {

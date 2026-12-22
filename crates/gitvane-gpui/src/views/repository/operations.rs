@@ -391,7 +391,7 @@ impl RepositoryView {
             .and_then(ConflictsModel::selected)
             .map(ConflictFile::hunk_cursor);
         if let Some(cursor) = cursor {
-            self.conflict_hunk_scroll.scroll_to_item(cursor);
+            self.conflict_scrolls.hunks.scroll_to_item(cursor);
         }
     }
 
@@ -883,7 +883,7 @@ impl RepositoryView {
                 conflicts,
                 &handler,
                 self.conflict_result_field(cx),
-                &self.conflict_hunk_scroll,
+                &self.conflict_scrolls,
             ));
         }
         if let Some(draft) = &self.operations.rebase {

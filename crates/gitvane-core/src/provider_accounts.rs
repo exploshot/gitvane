@@ -23,7 +23,8 @@ use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::forge_repository::ForgeRepositoryQuery;
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderConnectRequest, ProviderIssue,
-    ProviderIssuePage, ProviderIssueState, ProviderProfile, ProviderRepository, ProviderTokenKind,
+    ProviderIssuePage, ProviderIssueState, ProviderIssueTransition, ProviderProfile,
+    ProviderRepository, ProviderTokenKind,
 };
 use shared_types::{MappedProviderRepository, RemoteEntry};
 
@@ -672,6 +673,16 @@ impl Session {
     ) -> Result<ProviderIssue> {
         let identity = repository_identity(self.adapter.scope(), &repository)?;
         self.adapter.issue(&identity, number).await
+    }
+
+    pub async fn transition_issue(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        transition: ProviderIssueTransition,
+    ) -> Result<ProviderIssue> {
+        let identity = repository_identity(self.adapter.scope(), &repository)?;
+        self.adapter.transition_issue(&identity, number, transition).await
     }
 }
 

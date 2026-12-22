@@ -1,3 +1,4 @@
+use crate::commands::diff::{self, DiffRange};
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
@@ -16,7 +17,7 @@ use shared_types::{
 };
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
+use workspace_runtime::hunk_id::{parse_hunk_id, resolve_hunk, resolve_selection};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
@@ -36,6 +37,7 @@ const DIFF_FILE: &str = "git.diff.file";
 const DIFF_WIP: &str = "git.diff.wip";
 const DIFF_MERGE_BASE: &str = "git.diff.merge-base";
 const HUNK_DISCARD: &str = "git.hunk.discard";
+const HUNK_REVERT: &str = "git.hunk.revert";
 const HISTORY_APPLY: &str = "git.history-edit.apply";
 const HISTORY_PREVIEW: &str = "git.history-edit.preview";
 const REBASE_PARSE: &str = "git.rebase.parse";
@@ -45,7 +47,7 @@ const CONFLICTS_RESOLVE: &str = "git.conflicts.resolve-plan";
 const FILE_ABOUT: &str = "Read, save, ignore, open or reveal working files";
 const PATCH_ABOUT: &str = "Apply a patch or create one from a commit";
 const DIFF_ABOUT: &str = "Inspect diff context and worktree comparisons";
-const HUNK_ABOUT: &str = "Discard a selected working tree hunk";
+const HUNK_ABOUT: &str = "Discard a working tree hunk or revert a committed one";
 const HISTORY_ABOUT: &str = "Preview or apply a history edit";
 const REBASE_ABOUT: &str = "Parse, execute or continue a rebase plan";
 const CONFLICTS_ABOUT: &str = "Resolve a plan of merge conflicts";
@@ -64,6 +66,8 @@ const DIFF_FILE_STAGED_HELP: &str = "Inspect an index change against HEAD";
 const DIFF_WIP_ABOUT: &str = "Diff a worktree against a target revision";
 const DIFF_MERGE_BASE_ABOUT: &str = "Find the merge base of two commits";
 const HUNK_DISCARD_ABOUT: &str = "Discard a digest checked hunk";
+const HUNK_REVERT_ABOUT: &str = "Undo one hunk of a committed range in the working tree";
+const HUNK_RANGE_HELP: &str = "Range whose gv diff --range --hunks listing holds the id";
 const HISTORY_APPLY_ABOUT: &str = "Apply a history edit";
 const HISTORY_PREVIEW_ABOUT: &str = "Preview a destructive operation";
 const REBASE_PARSE_ABOUT: &str = "Validate and normalize a rebase plan";
@@ -230,6 +234,15 @@ pub enum HunkCommand {
     Discard {
         #[arg(help = HUNK_ID_HELP, value_parser = parse_text)]
         id: String,
+        #[arg(long, help = CONFIRM_HELP)]
+        yes: bool,
+    },
+    #[command(about = HUNK_REVERT_ABOUT)]
+    Revert {
+        #[arg(help = HUNK_ID_HELP, value_parser = parse_text)]
+        id: String,
+        #[arg(long, value_name = "OLD..NEW", help = HUNK_RANGE_HELP, value_parser = diff::parse_range)]
+        range: DiffRange,
         #[arg(long, help = CONFIRM_HELP)]
         yes: bool,
     },
@@ -627,15 +640,45 @@ async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> 
 }
 
 async fn hunk(command: HunkCommand, target: &Target) -> Result<Output, Failure> {
-    let HunkCommand::Discard { id, yes } = command;
-    confirmed(yes)?;
-    let parsed = parse_hunk_id(&id)?;
-    let path = parsed.path.to_owned();
+    match command {
+        HunkCommand::Discard { id, yes } => {
+            confirmed(yes)?;
+            discard_hunk(&id, target).await
+        }
+        HunkCommand::Revert { id, range, yes } => {
+            confirmed(yes)?;
+            revert_hunk(&id, range, target).await
+        }
+    }
+}
+
+async fn revert_hunk(id: &str, range: DiffRange, target: &Target) -> Result<Output, Failure> {
+    let path = parse_hunk_id(id)?.path.to_owned();
+    let diff_target = diff::target_selector(target, false, None, Some(range)).await?;
+    let operation = ReadOperation::DiffFile { target: diff_target.clone(), path: path.clone() };
+    let result = target.read(operation).await?;
+    expect_read!(result, DiffFile(file), HUNK_REVERT);
+    let hunk = resolve_hunk(id, &file)?;
+    let operation = MutationOperation::RevertHunk {
+        target: diff_target,
+        path: path.clone(),
+        old_start: hunk.old_start,
+        old_lines: hunk.old_lines,
+        new_start: hunk.new_start,
+        new_lines: hunk.new_lines,
+    };
+    let result = target.mutate(operation).await?;
+    expect_mutation!(result, ApplyPatch(outcome), HUNK_REVERT);
+    Output::new(HUNK_REVERT, &outcome, format!("Reverted hunk in {}\n", views::sanitize(&path)))
+}
+
+async fn discard_hunk(id: &str, target: &Target) -> Result<Output, Failure> {
+    let path = parse_hunk_id(id)?.path.to_owned();
     let result = target
         .read(ReadOperation::DiffFile { target: DiffTarget::WorkdirToIndex, path: path.clone() })
         .await?;
     expect_read!(result, DiffFile(file), HUNK_DISCARD);
-    let selection = resolve_selection(&id, &file)?;
+    let selection = resolve_selection(id, &file)?;
     let result = target.mutate(MutationOperation::DiscardHunk { selection }).await?;
     expect_mutation!(result, DiscardHunk(()), HUNK_DISCARD);
     Output::new(HUNK_DISCARD, &(), format!("Discarded hunk in {}\n", views::sanitize(&path)))

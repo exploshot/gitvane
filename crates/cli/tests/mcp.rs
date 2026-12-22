@@ -1042,14 +1042,24 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.provider.oauth.poll",
         "account.provider.oauth.cancel",
         "account.provider.map",
+        "account.gitvane.connect",
+        "account.gitvane.disconnect",
+        "settings.set",
         "issue.provider.list",
         "issue.provider.show",
+        "issue.jira.transition",
+        "issue.jira.comment",
+        "issue.jira.link-pr",
         "issue.tracker.connect",
+        "issue.tracker.add",
+        "issue.tracker.update",
+        "issue.tracker.forget-credentials",
         "issue.tracker.disconnect",
         "issue.tracker.bind",
         "issue.tracker.unbind",
         "issue.tracker.browse",
         "issue.provider.browse",
+        "issue.provider.transition",
         "issue.comment",
         "issue.set",
         "issue.time",
@@ -1066,6 +1076,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "pr.close",
         "pr.reopen",
         "pr.ready",
+        "pr.draft",
         "pr.rerun-checks",
         "pr.rerun-job",
         "pr.request-reviewers",
@@ -1157,6 +1168,17 @@ fn initialize_and_list_match_the_clap_tree() {
         "preview.config.approve",
         "preview.config.authorize",
         "multiplan.open-pr",
+        "push",
+        "subtree.push",
+        "stack.submit",
+        "stack.submit-recover",
+        "stack.land",
+        "stack.land-recover",
+        "repo.recent.set",
+        "repo.recent.remove",
+        "repo.recent.relocate",
+        "repo.recent.pin",
+        "repo.recent.unpin",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
@@ -1174,6 +1196,17 @@ fn initialize_and_list_match_the_clap_tree() {
     for name in expected {
         assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
     }
+    let delete = actual.iter().find(|tool| tool["name"] == "branch.delete").unwrap();
+    assert!(delete["inputSchema"]["properties"]["on_remote"].is_null());
+    let refused = server.send(&json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {
+            "owner": "marc", "task": "ngg-3710",
+            "command": ["branch", "delete", "--on-remote", "origin", "topic"]
+        }}
+    }));
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
     let list_sync = actual.iter().find(|tool| tool["name"] == "pr.sync").unwrap();
     assert!(list_sync["inputSchema"]["properties"]["number"].is_null());
     for advertised in [
@@ -1587,6 +1620,7 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
         "git.diff.wip",
         "git.diff.merge-base",
         "git.hunk.discard",
+        "git.hunk.revert",
         "git.history-edit.apply",
         "git.history-edit.preview",
         "git.rebase.parse",

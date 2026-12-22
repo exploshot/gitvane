@@ -316,7 +316,7 @@ async fn classify_revision(target: &Target, revision: &str) -> Result<Option<Str
     }
 }
 
-async fn target_selector(
+pub(crate) async fn target_selector(
     target: &Target,
     staged: bool,
     commit: Option<String>,

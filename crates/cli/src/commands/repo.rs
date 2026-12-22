@@ -4,7 +4,7 @@ use crate::live_client;
 use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
 use crate::target::Target;
 use crate::views;
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::agent_tooling::ModelField;
@@ -19,6 +19,7 @@ use shared_types::{
     RepositoryUnavailableReason,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
@@ -36,6 +37,10 @@ const IDENTITY_COMMAND: &str = "repo.identity";
 const STORE_COMMAND: &str = "repo.store";
 const RECENT_LIST_COMMAND: &str = "repo.recent.list";
 const RECENT_SET_COMMAND: &str = "repo.recent.set";
+const RECENT_REMOVE_COMMAND: &str = "repo.recent.remove";
+const RECENT_PIN_COMMAND: &str = "repo.recent.pin";
+const RECENT_UNPIN_COMMAND: &str = "repo.recent.unpin";
+const RECENT_RELOCATE_COMMAND: &str = "repo.recent.relocate";
 const RECENT_ENTRIES_INVALID: &str = "invalid recent repository entries";
 const STATE_COMMAND: &str = "repo.state";
 const WATCH_COMMAND: &str = "repo.watch";
@@ -215,6 +220,49 @@ pub enum RecentCommand {
         #[arg(value_parser = crate::parse_text, help = "Recent repositories as a JSON array")]
         entries: String,
     },
+    #[command(about = "Remove one repository from the recent list")]
+    Remove {
+        #[command(flatten)]
+        entry: RecentEntryArgs,
+    },
+    #[command(about = "Point a recent repository at the directory it was moved to")]
+    Relocate {
+        #[command(flatten)]
+        entry: RecentEntryArgs,
+        #[arg(help = "Directory that holds the repository now")]
+        to: PathBuf,
+    },
+    #[command(about = "Pin a recent repository and print the pinned paths")]
+    Pin {
+        #[command(flatten)]
+        entry: RecentEntryArgs,
+    },
+    #[command(about = "Unpin a recent repository and print the pinned paths")]
+    Unpin {
+        #[command(flatten)]
+        entry: RecentEntryArgs,
+    },
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct RecentEntryArgs {
+    #[arg(long, value_enum, default_value_t = RecentProfileArg::Release, help = "Recent repository profile to change")]
+    profile: RecentProfileArg,
+    #[arg(value_parser = crate::parse_text, help = "Repository path as gv repo recent list --json prints it")]
+    path: String,
+}
+
+async fn set_pinned(
+    store: &store::SqlStore,
+    entry: RecentEntryArgs,
+    pinned: bool,
+    command: &'static str,
+) -> Result<Output, Failure> {
+    let profile = entry.profile.into();
+    store.set_pinned_repository(profile, entry.path, pinned).await?;
+    let pins = store.list_pinned_repositories(profile).await?;
+    let text = pins.iter().map(|path| format!("{}\n", views::sanitize(path))).collect::<String>();
+    Output::new(command, &pins, text)
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -1096,6 +1144,30 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 workspace_runtime::recent_repositories::replace(&store, profile.into(), entries)
                     .await?;
                 Output::new(RECENT_SET_COMMAND, &(), "Recent repositories saved\n".to_owned())
+            }
+            RecentCommand::Remove { entry } => {
+                let removed =
+                    store.remove_recent_repository(entry.profile.into(), entry.path).await?;
+                let text = format!("{}\n", views::sanitize(&removed.path));
+                Output::new(RECENT_REMOVE_COMMAND, &removed, text)
+            }
+            RecentCommand::Relocate { entry, to } => {
+                let canonical = workspace_runtime::dashboard_session::relocate_recent(
+                    &Arc::new(store),
+                    &Arc::new(RepositoryScope::default()),
+                    entry.profile.into(),
+                    &entry.path,
+                    to,
+                )
+                .await?;
+                let text = format!("{}\n", views::sanitize(&canonical.to_string_lossy()));
+                Output::new(RECENT_RELOCATE_COMMAND, &canonical, text)
+            }
+            RecentCommand::Pin { entry } => {
+                set_pinned(&store, entry, true, RECENT_PIN_COMMAND).await
+            }
+            RecentCommand::Unpin { entry } => {
+                set_pinned(&store, entry, false, RECENT_UNPIN_COMMAND).await
             }
         },
         RepoCommand::Open { path } => {

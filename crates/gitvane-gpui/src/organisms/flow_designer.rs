@@ -18,12 +18,21 @@ use crate::organisms::{
 };
 use crate::theme;
 use shared_types::flow::FlowNodeState;
+use workspace_runtime::flows::{FlowNodeProblem, node_problems};
 
 pub struct FlowDesigner<'a> {
     pub session: &'a FlowCanvasSession,
     pub bounds: &'a CanvasBounds,
     pub focus: &'a FocusHandle,
     pub on_canvas: &'a CanvasHandler,
+}
+
+fn problem_label(problem: FlowNodeProblem) -> &'static str {
+    match problem {
+        FlowNodeProblem::Settings => copy::FLOW_PROBLEM_SETTINGS,
+        FlowNodeProblem::UnwiredOutcome => copy::FLOW_PROBLEM_UNWIRED,
+        FlowNodeProblem::Unreachable => copy::FLOW_PROBLEM_UNREACHABLE,
+    }
 }
 
 fn node_decisions(
@@ -85,6 +94,13 @@ pub fn flow_designer(
             (event.node_id.as_str(), (BadgeTone::Success, copy::FLOW_SIMULATE_ON_PATH))
         }),
     );
+    if !canvas.read_only {
+        states.extend(
+            node_problems(definition)
+                .into_iter()
+                .map(|(id, problem)| (id, (BadgeTone::Warning, problem_label(problem)))),
+        );
+    }
     let mut cards = visible_cards(scene, viewport, |slot, rect| {
         let card = steps.get(slot)?;
         Some(flow_node_card(&FlowNodeCard::step(

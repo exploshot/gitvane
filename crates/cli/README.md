@@ -111,7 +111,9 @@ MCP advertises bus inbox/read/send/ack,
 tooling reads, and conflict reads. Starting `gv mcp` with
 `--authorize-conflict-operations` also advertises conflict dispatch and accept.
 Tool grant approval, approval scope changes, and server activation changes are
-CLI only.
+CLI only, as are changes to settings and to the recent repository list. So is
+every write to an outside service: push, remote branch deletion, stack submit
+and land, pull request and issue changes, and account connections.
 
 `gv log [OPTIONS] [REF]... -- <PATH>...` limits history to commits that changed
 the selected paths, following the GUI file-history behavior across renames.

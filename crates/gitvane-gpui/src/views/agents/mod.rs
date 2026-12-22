@@ -1116,6 +1116,7 @@ impl AgentsView {
             }
             FlowAction::Undo => self.edit(cx, FlowLibraryModel::undo),
             FlowAction::Redo => self.edit(cx, FlowLibraryModel::redo),
+            FlowAction::AutoLayout => self.edit(cx, FlowLibraryModel::auto_layout),
             FlowAction::CopyStep => self.model.copy_step(),
             FlowAction::PasteStep => self.edit(cx, FlowLibraryModel::paste_step),
             FlowAction::DuplicateStep => self.edit(cx, FlowLibraryModel::duplicate_step),

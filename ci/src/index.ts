@@ -112,6 +112,7 @@ const CARGO_GUEST_PINS_VOLUME = `${CARGO_CACHE_PREFIX}-guest-pins`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
+const MACOS_RELEASE_VOLUME = `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`
 const MEASURE_EXEC = ['python3', '/src/tools/ci/measure_exec.py']
 const CARGO_SNAPSHOT = [...MEASURE_EXEC, 'python3', '/src/tools/ci/cargo_test_targets.py']
 const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
@@ -217,9 +218,6 @@ const GUEST_PINS_RELEASE_OPT_LEVEL = '0'
 const GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE = 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS'
 const GUEST_PINS_RELEASE_CODEGEN_UNITS = '256'
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
-const MACOS_RELEASE_LTO = 'thin'
-const MACOS_RELEASE_CODEGEN_UNITS = '16'
-const MACOS_RELEASE_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_RELEASE_LTO', MACOS_RELEASE_LTO], ['CARGO_PROFILE_RELEASE_CODEGEN_UNITS', MACOS_RELEASE_CODEGEN_UNITS]]
 const DAEMON_MUSL_CROSS_FEATURE = 'musl-cross'
 const DAEMON_STAGED_BUNDLE = '/staged-bundle'
 const DAEMON_VERIFY_TOOL = '/opt/daemon/verify_daemon_bundle'
@@ -274,10 +272,6 @@ const MILLISECONDS_PER_SECOND = 1000
 const LANE_TIMING_DECIMAL_PLACES = 3
 const GPUI_BINARY_STEP = 'gpui-binary'
 const PACKAGE_STEP = 'package'
-
-function withMacosReleaseProfile(container: Container): Container {
-  return MACOS_RELEASE_PROFILE_OVERRIDES.reduce((overridden, [name, value]) => overridden.withEnvVariable(name, value), container)
-}
 
 function withBuildCommit(commit: string): (container: Container) => Container {
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
@@ -1658,34 +1652,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async daemonMacosBuildBody(source: Directory, macosSdk: Directory, devGuestPins?: File): Promise<Directory> {
-    const cargoJobs = await this.probedReleaseCargoJobs(source)
-    const profile = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_PROFILE
-    const output = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_OUTPUT
-    const base = dag.container().from(RUST_IMAGE)
-      .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
-      .withExec(['python3', '-m', 'venv', '/opt/zig'])
-      .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
-      .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
-      .withWorkdir(TOOLCHAIN_PATH)
-      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${DAEMON_MACOS_TARGET}'], check=True)`])
-      .withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)
-      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
-      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
-      .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
-      .withEnvVariable('SDKROOT', '/opt/macos-sdk')
-      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
-      .withEnvVariable('OPENSSL_STATIC', '1')
-      .withEnvVariable('LIBZ_SYS_STATIC', '1')
-      .withMountedDirectory('/opt/macos-sdk', macosSdk)
-      .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
-      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withExec(CARGO_CACHE_LOCK_LINKS)
-      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
-      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
-      .withWorkdir('/src')
-      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-    const builder = this.withCargoTargetCache(base, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-daemon-${profile}`)
+    const release = devGuestPins === undefined
+    const profile = release ? GPUI_PROFILE : DAEMON_DEV_PROFILE
+    const output = release ? GPUI_PROFILE : DAEMON_DEV_OUTPUT
+    const base = this.macosReleaseContainer(source, macosSdk, await this.probedReleaseCargoJobs(source))
+    const builder = this.withCargoTargetCache(base, release ? MACOS_RELEASE_VOLUME : `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-daemon-${profile}`)
       .with(withDevGuestPins(devGuestPins))
       .withExec([...MEASURE_EXEC, 'cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
@@ -1696,7 +1667,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     await timedStep(`daemon-${DAEMON_MACOS_TARGET}`, () => bundle.sync())
     return bundle
   }
-
 
   @func()
   async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, buildCommit: string = '', devGuestPins?: File, accountRelayUrl: string = ''): Promise<Directory> {
@@ -1748,7 +1718,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     if (!SOURCE_REVISION_PATTERN.test(sourceRevision)) throw new Error(SOURCE_REVISION_INVALID)
   }
 
-  private macosCrossToolchain(source: Directory, macosSdk: Directory, cargoJobs: number, target: string): Container {
+  private macosReleaseContainer(source: Directory, macosSdk: Directory, cargoJobs: number): Container {
     return dag.container().from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
@@ -1756,7 +1726,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
       .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
       .withWorkdir(TOOLCHAIN_PATH)
-      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${target}'], check=True)`])
+      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${DAEMON_MACOS_TARGET}'], check=True)`])
       .withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)
       .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
@@ -1771,6 +1741,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(CARGO_CACHE_LOCK_LINKS)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
+      .withWorkdir('/src')
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
   }
 
   @func()
@@ -1796,11 +1768,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const architecture = MACOS_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(MACOS_TARGET_UNSUPPORTED)
     const features = GPUI_FEATURES.join(',')
-    const container = this.macosCrossToolchain(source, macosSdk, cargoJobs, target)
-      .withWorkdir('/src')
-      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .with(withMacosReleaseProfile)
-    const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`)
+    const builder = this.withCargoTargetCache(this.macosReleaseContainer(source, macosSdk, cargoJobs), MACOS_RELEASE_VOLUME)
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
       .withExec([...MEASURE_EXEC, 'cargo', 'zigbuild', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--target', target, '--features', features])

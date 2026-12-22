@@ -86,6 +86,50 @@ pub enum PreviewRejection {
     ExportExists,
 }
 
+const UNSUPPORTED_VERSION_TEXT: &str = "proposal schema version is unsupported";
+const INVALID_IDENTITY_TEXT: &str = "preview identity is invalid";
+const INVALID_REVISION_TEXT: &str = "preview revision is invalid";
+const INVALID_PATH_TEXT: &str = "preview path is invalid";
+const INVALID_IMAGE_TEXT: &str = "preview image is invalid";
+const MISSING_IMAGE_TEXT: &str = "no preview image is configured";
+const INVALID_COMMAND_TEXT: &str = "preview command is invalid";
+const INVALID_PORT_TEXT: &str = "preview port is invalid";
+const INVALID_ROUTE_TEXT: &str = "preview route is invalid";
+const INVALID_REQUIREMENT_TEXT: &str = "preview requirement is invalid";
+const UNAUTHORIZED_TEXT: &str = "preview proposal is not authorized";
+const STALE_REVISION_TEXT: &str = "preview revision is stale";
+const INVALID_TRANSITION_TEXT: &str = "preview session transition is invalid";
+const INVALID_CONFIGURATION_TEXT: &str = "preview configuration is invalid";
+const CONFIGURATION_TOO_LARGE_TEXT: &str = "preview configuration is too large";
+const NO_PROJECT_DETECTED_TEXT: &str = "no project was detected at the preview path";
+const PROJECT_ROOT_UNAVAILABLE_TEXT: &str = "preview project root is unavailable";
+const EXPORT_EXISTS_TEXT: &str = "preview export already exists";
+
+impl std::fmt::Display for PreviewRejection {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::UnsupportedVersion => UNSUPPORTED_VERSION_TEXT,
+            Self::InvalidIdentity => INVALID_IDENTITY_TEXT,
+            Self::InvalidRevision => INVALID_REVISION_TEXT,
+            Self::InvalidPath => INVALID_PATH_TEXT,
+            Self::InvalidImage => INVALID_IMAGE_TEXT,
+            Self::MissingImage => MISSING_IMAGE_TEXT,
+            Self::InvalidCommand => INVALID_COMMAND_TEXT,
+            Self::InvalidPort => INVALID_PORT_TEXT,
+            Self::InvalidRoute => INVALID_ROUTE_TEXT,
+            Self::InvalidRequirement => INVALID_REQUIREMENT_TEXT,
+            Self::Unauthorized => UNAUTHORIZED_TEXT,
+            Self::StaleRevision => STALE_REVISION_TEXT,
+            Self::InvalidTransition => INVALID_TRANSITION_TEXT,
+            Self::InvalidConfiguration => INVALID_CONFIGURATION_TEXT,
+            Self::ConfigurationTooLarge => CONFIGURATION_TOO_LARGE_TEXT,
+            Self::NoProjectDetected => NO_PROJECT_DETECTED_TEXT,
+            Self::ProjectRootUnavailable => PROJECT_ROOT_UNAVAILABLE_TEXT,
+            Self::ExportExists => EXPORT_EXISTS_TEXT,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PreviewAdapterCapability {

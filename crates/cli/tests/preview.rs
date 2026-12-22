@@ -244,7 +244,8 @@ fn preview_stop_refuses_stale_linux_vm_without_process_proof() {
     );
     let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
     assert_ne!(code, 0);
-    assert_eq!(stopped["result"], json!({"kind":"unavailable","value":"workspace"}));
+    assert_eq!(stopped["result"], json!({"kind": "unavailable", "value": "workspace"}));
+    assert!(stopped["warning"].as_str().expect("cause").contains("liveness cannot be proven"));
     assert!(share.exists());
 }
 

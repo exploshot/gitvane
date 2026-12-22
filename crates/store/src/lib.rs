@@ -255,7 +255,7 @@ pub use cache_roles::{
     CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, compact_cache_store,
     open_cache_store, open_gui_cache_store, seal_cache_store,
 };
-pub use ci_insights::merge_ci_check_attempts;
+pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
 pub use commit_graph::{
     GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES, get_commit_graph, put_commit_graph,
 };

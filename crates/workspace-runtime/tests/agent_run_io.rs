@@ -2,8 +2,8 @@
 
 use agents::{AgentRunFuture, MicroVmBackendHandle, RunHandle, RunnerLiveness, RunnerOutputStream};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentStreamRejection,
-    AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result,
+    AgentRunError, AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error,
+    MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::AgentRunId;

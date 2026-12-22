@@ -1,3 +1,4 @@
+use crate::record_seed::SeedStore;
 use git_fixtures::commit_blobs;
 use git2::{Oid, Repository};
 use store::{
@@ -121,7 +122,7 @@ async fn squash_merged_runs_of_two_clones_keep_their_pull_request_and_tell_later
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(second).await.expect("second clone");
+    store.seed_repository(second).await.expect("second clone");
     for (path, run, head) in [(&git_dir, "a1", edited_run), (&second_dir, "b2", kept_run)] {
         store.record_agent_run_delivery(delivery(path, run, before, head)).await.expect("run");
     }

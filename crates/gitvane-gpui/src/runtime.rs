@@ -164,7 +164,7 @@ use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
-use workspace_runtime::code_index::CodeIndexReport;
+use workspace_runtime::code_index::{CodeIndexReport, CodeSearchReport, MAX_CODE_SEARCH_LIMIT};
 use workspace_runtime::commit_diff::{commit_diff_target, diff_path_matches};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
@@ -1225,6 +1225,14 @@ impl RepositoryRuntime {
                 .read_as(path, ReadOperation::CodeIndexBuild {}, Some(job))
                 .await?
                 .into_code_index_build()
+        })
+    }
+
+    pub fn code_search(&self, path: PathBuf, query: String) -> RuntimeFuture<CodeSearchReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = ReadOperation::CodeSearch { query, limit: MAX_CODE_SEARCH_LIMIT };
+            session.load(path, read).await?.into_code_search()
         })
     }
 

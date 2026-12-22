@@ -135,7 +135,7 @@ pub use branch_hovercard::branch_hovercard;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_rows, ci_slow_rows, ci_slow_table};
-pub use code_search_hit::code_search_hit;
+pub use code_search_hit::{code_file_header, code_line_hit, code_search_hit};
 pub use comment_body::{comment_body, plain_comment_body};
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};

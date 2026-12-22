@@ -2665,6 +2665,12 @@ impl AppShell {
                     self.select_page(ShellPage::Workspace, cx);
                 }
             }
+            PaletteAction::CodeSearch => {
+                if let Some(view) = self.repository_view() {
+                    view.update(cx, |view, cx| view.open_code_search(cx));
+                    self.select_page(ShellPage::Workspace, cx);
+                }
+            }
             PaletteAction::Agents(mode) => {
                 if let Some(agents) = self.agents.clone() {
                     agents.update(cx, |agents, cx| agents.open_mode(mode, cx));

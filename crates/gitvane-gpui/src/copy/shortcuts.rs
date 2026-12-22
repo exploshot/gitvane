@@ -40,6 +40,7 @@ pub const PALETTE_ACTION_ISSUES: &str = "Go to Issues";
 pub const PALETTE_ACTION_STACK: &str = "Go to Stacks";
 pub const PALETTE_ACTION_BRANCH: &str = "New branch";
 pub const PALETTE_ACTION_WORKTREES: &str = "Go to Worktrees";
+pub const PALETTE_ACTION_CODE_SEARCH: &str = "Search code in current files";
 pub const PALETTE_ACTION_HISTORY_PURGE: &str = "Purge history";
 pub const PALETTE_ACTION_AGENTS_PREFIX: &str = "Agents: ";
 pub const PALETTE_ACTION_LAUNCH_WORKER: &str = "Launch remote worker";

@@ -42,20 +42,20 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID,
-    COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID,
-    COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
-    COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID,
-    DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
-    HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
-    ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID,
-    MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID,
-    VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
-    hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
+    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_FILES_SCOPE_ID, CODE_SEARCH_SCOPE_ID,
+    COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
+    COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
+    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
+    DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
+    HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID,
+    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE,
+    KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID,
+    REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
+    compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -78,26 +78,26 @@ use crate::model::{
     ComposerField, ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent,
     ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
     DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
-    DivergenceKey, FileLocation, FileState, FindState, GraphColumn, GraphColumns, GraphHover,
-    GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus, HistoryPurgeModel,
-    HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor,
-    Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
-    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
-    OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
-    PageRequest, PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary,
-    RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SavedRow,
-    SectionStates, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase,
-    SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel, StashCommand, StashDropStep,
-    StashPart, StashPreview, SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
-    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
-    commit_prefix, contains_revision, current_worktree, message_notices, next_hit, reorder_block,
-    row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label, tracker_index,
-    unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    DivergenceKey, FileLocation, FileState, FindScope, FindState, GraphColumn, GraphColumns,
+    GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
+    HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
+    IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
+    LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
+    MenuHighlight, OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD,
+    PageEffect, PageRequest, PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction,
+    RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft,
+    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
+    StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase, ToolbarAction,
+    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, commit_prefix, contains_revision, current_worktree, message_notices, next_hit,
+    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label,
+    tracker_index, unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts,
+    worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Revised, Unavailable, diff_read};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
@@ -111,15 +111,15 @@ use crate::molecules::{
     switcher_dropdown, switcher_item_id, tab_track, windowed_file_selector,
 };
 use crate::organisms::{
-    AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchReveal,
-    CommandPanelState, CommitAction, CommitComposer, CommitFocus, CommitGraph, CommitGraphHandlers,
-    CommitReorder, CommitSelect, CompareRun, ComposerHandlers, ConflictScrolls, ContextHost,
-    DependencyLens, DetailIntent, DiffTools, DiffViewer, FileText, FocusAction, GraphInsightsProps,
-    HunkAction, HunkStepAction, InsightsClear, LayoutAction, LineAction, MenuHandler, ModeAction,
-    RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor, StashPage,
-    ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
-    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
-    WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
+    AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchOpen,
+    CodeSearchReveal, CommandPanelState, CommitAction, CommitComposer, CommitFocus, CommitGraph,
+    CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers,
+    ConflictScrolls, ContextHost, DependencyLens, DetailIntent, DiffTools, DiffViewer, FileText,
+    FocusAction, GraphInsightsProps, HunkAction, HunkStepAction, InsightsClear, LayoutAction,
+    LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions,
+    SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
+    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
     compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
@@ -366,6 +366,8 @@ pub struct RepositoryView {
     code_index_cancel: code_index::IndexCancel,
     branch_contains: ContainsFilter,
     branch_contains_debounce: Option<Task<()>>,
+    file_search_debounce: Option<Task<()>>,
+    file_hits_scroll: ScrollHandle,
     repo_pr_search_debounce: Option<Task<()>>,
     reported_pr_search_refusal: Option<String>,
     compare_form: CompareForm,
@@ -589,6 +591,8 @@ impl RepositoryView {
             code_index_cancel: code_index::IndexCancel::default(),
             branch_contains: ContainsFilter::default(),
             branch_contains_debounce: None,
+            file_search_debounce: None,
+            file_hits_scroll: ScrollHandle::new(),
             repo_pr_search_debounce: None,
             reported_pr_search_refusal: None,
             compare_form: CompareForm::default(),
@@ -1930,15 +1934,123 @@ impl RepositoryView {
         self.reveal_commit(&revision, cx);
     }
 
-    fn select_find_scope(&mut self, scoped: bool, cx: &mut Context<Self>) {
-        if self.code_search.is_scoped() == scoped {
+    fn select_find_scope(&mut self, scope: FindScope, cx: &mut Context<Self>) {
+        if self.code_search.scope() == scope {
             return;
         }
-        self.code_search.toggle_scope();
-        if scoped && !self.find.query().is_empty() {
-            self.run_code_search(cx);
+        self.stop_file_search(cx);
+        self.code_search.set_scope(scope);
+        if !self.find.query().is_empty() {
+            match scope {
+                FindScope::Commits => {}
+                FindScope::Files => self.run_file_search(true, cx),
+                FindScope::History => self.run_code_search(cx),
+            }
         }
         self.focus_find(cx);
+    }
+
+    pub fn open_code_search(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
+        self.select_find_scope(FindScope::Files, cx);
+        self.focus_find(cx);
+    }
+
+    fn stop_file_search(&mut self, cx: &mut Context<Self>) {
+        self.file_search_debounce = None;
+        self.cancel_flight(LoadKind::FileSearch, cx);
+    }
+
+    fn edit_file_search(&mut self, cx: &mut Context<Self>) {
+        self.stop_file_search(cx);
+        if self.code_search.edit_files(self.find.query()) {
+            self.file_search_debounce =
+                Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    cx.background_executor().timer(theme::CODE_SEARCH_DEBOUNCE).await;
+                    if let Some(view) = this.upgrade() {
+                        view.update(cx, |view, cx| view.run_file_search(true, cx));
+                    }
+                }));
+        }
+        cx.notify();
+    }
+
+    fn run_file_search(&mut self, build_index: bool, cx: &mut Context<Self>) {
+        let query = self.find.query().to_owned();
+        if query.len() > theme::CODE_SEARCH_MAX_PATTERN_BYTES {
+            push_note(&self.messages, copy::CODE_SEARCH_TOO_LONG, None, cx);
+            return;
+        }
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
+        let Some(generation) = self.code_search.begin_files(&query) else {
+            return;
+        };
+        let loading = self.runtime.code_search(self.path.clone(), query.clone());
+        self.spawn_single_flight(
+            LoadKind::FileSearch,
+            copy::JOB_FILE_SEARCH,
+            loading,
+            cx,
+            move |view, outcome, cx| match view.code_search.apply_files(generation, &query, outcome)
+            {
+                CodeSearchEffect::Failed(detail) => {
+                    push_note(&view.messages, copy::CODE_SEARCH_FILES_FAILED, Some(detail), cx);
+                }
+                CodeSearchEffect::Applied => {
+                    view.file_hits_scroll.scroll_to_item(view.code_search.selected_child());
+                    if build_index
+                        && view.code_search.incomplete()
+                        && view.code_indexing == code_index::CodeIndexing::Idle
+                    {
+                        view.refresh_code_index(cx);
+                    }
+                }
+                CodeSearchEffect::Stale => {}
+            },
+        );
+        cx.notify();
+    }
+
+    fn step_results(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.code_search.scope() == FindScope::Files {
+            self.code_search.step(forward);
+            self.file_hits_scroll.scroll_to_item(self.code_search.selected_child());
+            cx.notify();
+        } else {
+            self.step_find(forward, cx);
+        }
+    }
+
+    fn submit_file_search(&mut self, cx: &mut Context<Self>) {
+        if self.code_search.answers(self.find.query())
+            && self.code_search.selected_match().is_some()
+        {
+            self.open_file_match(self.code_search.selected(), cx);
+        } else {
+            self.stop_file_search(cx);
+            self.run_file_search(true, cx);
+        }
+    }
+
+    fn open_file_match(&mut self, position: usize, cx: &mut Context<Self>) {
+        self.code_search.select(position);
+        let Some(found) = self.code_search.selected_match().cloned() else {
+            return;
+        };
+        let head = match &self.state {
+            RepositoryState::Ready(data) => data.head_oid(&self.path),
+            _ => None,
+        };
+        let Some(head) = head else {
+            push_note(&self.messages, copy::CODE_SEARCH_FILES_FAILED, None, cx);
+            return;
+        };
+        self.open_revision_file_at_line(head, found.path, found.line as usize, cx);
+        cx.notify();
     }
 
     pub(super) fn focus_surface_search(&mut self, cx: &mut Context<Self>) {
@@ -1960,6 +2072,7 @@ impl RepositoryView {
 
     fn clear_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find.clear();
+        self.stop_file_search(cx);
         self.code_search.close();
         self.search_focus_pending = None;
         window.focus(&self.rows_focus, cx);
@@ -5723,11 +5836,21 @@ impl RepositoryView {
     fn history_columns(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let found = self.graph.find_hits(self.find.query());
-        let code_scoped = self.code_search.is_scoped();
-        let find_counter: SharedString = if self.find.query().is_empty() || code_scoped {
-            SharedString::default()
-        } else {
-            copy::find_counter(self.find_position(&found), found.len()).into()
+        let scope = self.code_search.scope();
+        let files = self.code_search.files().len();
+        let find_counter: SharedString = match scope {
+            FindScope::Commits if !self.find.query().is_empty() => {
+                copy::find_counter(self.find_position(&found), found.len()).into()
+            }
+            FindScope::Files if files > 0 => {
+                copy::find_counter(Some(self.code_search.selected()), files).into()
+            }
+            FindScope::Commits | FindScope::Files | FindScope::History => SharedString::default(),
+        };
+        let stepping = match scope {
+            FindScope::Commits => !found.is_empty(),
+            FindScope::Files => files > 0,
+            FindScope::History => false,
         };
         let on_find_key = cx.listener(|this, event: &KeyDownEvent, window, cx| {
             match find_key(&event.keystroke) {
@@ -5737,11 +5860,20 @@ impl RepositoryView {
                 }
                 Some(FindKey::Step(forward)) => {
                     cx.stop_propagation();
-                    if this.code_search.is_scoped() {
-                        this.run_code_search(cx)
-                    } else {
-                        this.step_find(forward, cx)
+                    match this.code_search.scope() {
+                        FindScope::Commits => this.step_find(forward, cx),
+                        FindScope::Files => this.submit_file_search(cx),
+                        FindScope::History => this.run_code_search(cx),
                     }
+                }
+                None if this.code_search.scope() == FindScope::Files => {
+                    let forward = match event.keystroke.key.as_str() {
+                        KEY_DOWN => true,
+                        KEY_UP => false,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    this.step_results(forward, cx)
                 }
                 None => {}
             }
@@ -5759,32 +5891,43 @@ impl RepositoryView {
                         mode_pill(
                             COMMIT_SEARCH_SCOPE_ID,
                             copy::COMMIT_SEARCH_SCOPE,
-                            !code_scoped,
+                            scope == FindScope::Commits,
                             cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.select_find_scope(false, cx)
+                                this.select_find_scope(FindScope::Commits, cx)
                             }),
                         )
                         .hint(copy::HISTORY_FIND_PLACEHOLDER),
                     )
                     .child(
                         mode_pill(
+                            CODE_SEARCH_FILES_SCOPE_ID,
+                            copy::CODE_SEARCH_FILES_SCOPE,
+                            scope == FindScope::Files,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.select_find_scope(FindScope::Files, cx)
+                            }),
+                        )
+                        .hint(copy::CODE_SEARCH_FILES_PLACEHOLDER),
+                    )
+                    .child(
+                        mode_pill(
                             CODE_SEARCH_SCOPE_ID,
                             copy::CODE_SEARCH_SCOPE,
-                            code_scoped,
+                            scope == FindScope::History,
                             cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.select_find_scope(true, cx)
+                                this.select_find_scope(FindScope::History, cx)
                             }),
                         )
                         .hint(copy::CODE_SEARCH_PLACEHOLDER),
                     ),
                 find_counter,
-                !found.is_empty() && !code_scoped,
+                stepping,
                 FindBarHandlers {
                     previous: Box::new(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.step_find(false, cx)),
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.step_results(false, cx)),
                     ),
                     next: Box::new(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.step_find(true, cx)),
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.step_results(true, cx)),
                     ),
                     close: Box::new(
                         cx.listener(|this, _: &ClickEvent, window, cx| this.clear_find(window, cx)),
@@ -5798,10 +5941,15 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.reveal_commit(sha, cx))
             })
         };
-        let code_panel = self
-            .code_search
-            .has_output()
-            .then(|| code_search_panel(&self.code_search, &code_reveal));
+        let code_open: CodeSearchOpen = {
+            let entity = entity.clone();
+            Rc::new(move |position: usize, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_file_match(position, cx))
+            })
+        };
+        let code_panel = self.code_search.has_output().then(|| {
+            code_search_panel(&self.code_search, &code_reveal, &code_open, &self.file_hits_scroll)
+        });
         let compare_run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
         let compare_panel = self.compare_form.is_open().then(|| {
             compare_form_panel(

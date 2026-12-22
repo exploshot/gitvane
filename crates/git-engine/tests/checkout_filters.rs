@@ -187,6 +187,9 @@ fn checkout_branch_changes_lfs_pointer_and_submodule_commit() {
     config.set_str("filter.lfs.clean", "cat").unwrap();
     config.set_str("filter.lfs.smudge", "cat >/dev/null; printf 'target\\n'").unwrap();
     config.set_bool("filter.lfs.required", true).unwrap();
+    let exclude = child.path().join("info/exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(exclude, b"keep\n").unwrap();
     fs::write(child_path.join("keep"), b"submodule data\n").unwrap();
     fixture.checkout().unwrap();
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"target\n");
@@ -244,7 +247,7 @@ fn checkout_branch_removes_a_tracked_symlink_next_to_a_filtered_file() {
 }
 
 #[test]
-fn rollback_restores_symlinks_and_independent_file_copies() {
+fn rollback_restores_symlinks_and_file_modes() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new("file.txt", true);
     fixture.symlink(Some("replacement"));

@@ -396,115 +396,194 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
     )
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum SettingsKey {
-    Repository(SettingId),
-    RestoreSessionOnLaunch,
-    AppearanceDensity,
-    AppearanceTheme,
-    AppearanceAccent,
-    AppearanceSyntaxScheme,
-    AppearanceSyntaxColors,
-    AppearanceFontSizePx,
-    AppearanceScalePercent,
-    AppearanceContentWidth,
-    AppearanceGraphHoverLineage,
-    DiffLayout,
-    DiffScope,
-    AfterReviewSubmit,
-    ReviewOrder,
-    DependencyNetworkMode,
-    DependencyEnabledEcosystems,
-    DependencySyncCadenceHours,
-    DependencyCorpusBudgetBytes,
-    BranchIntegrationDefaultOperation,
-    BranchIntegrationShowChoiceMenu,
-    PerformanceGraphPageSize,
-    PerformanceGraphNodeLimit,
-    PerformanceRefreshIntervalMs,
-    PerformanceReconciliationIntervalMs,
-    PerformanceOfflineQuotaBytes,
-    PerformanceShowEngineMetrics,
-    KeyboardBinding(String),
-    KeyboardResetAll,
-    AgentsReviewerCli,
-    AgentsFeatureCli,
-    AgentsConflictCli,
-    AgentsMaxConcurrentAgents,
-    AgentsCodexModel,
-    AgentsClaudeCodeModel,
-    SandboxingIsolationBackend,
-    SandboxingNetworkPolicy,
-    SandboxingCpuCount,
-    SandboxingMemoryBytes,
-    SandboxingRuntimeSeconds,
-    SandboxingOutputBytes,
-    SandboxingMicrovmScratchRoot,
-    WorktreeDefaultParentTemplate,
-    WorktreeBranchPrefix,
-    WorktreePruneStaleOnOpen,
-    FeedbackLastEmail,
-    SigningFormat,
-    SigningKey,
-    SigningCommits,
-    SigningTags,
-    SigningGpgProgram,
-    SigningSshProgram,
+macro_rules! settings_keys {
+    ($settings:ident, $value:ident;
+        fields { $($variant:ident => $name:literal, $($field:ident).+, $parsed:expr;)* }
+        signing { $($signing:ident => $signing_name:literal, $($signing_field:ident).+;)* }
+    ) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        enum SettingsKey {
+            Repository(SettingId),
+            $($variant,)*
+            KeyboardBinding(String),
+            KeyboardResetAll,
+            $($signing,)*
+        }
+
+        const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
+            $(($name, SettingsKey::$variant),)*
+            ("keyboard.repo-fetch", SettingsKey::KeyboardBinding(String::new())),
+            ("keyboard.resetAll", SettingsKey::KeyboardResetAll),
+            $(($signing_name, SettingsKey::$signing),)*
+        ];
+
+        impl SettingsKey {
+            fn value(&self, $settings: &SettingsScopes) -> Result<serde_json::Value, Error> {
+                match self {
+                    Self::Repository(_) => self.repository_value(&$settings.repository),
+                    $(Self::$variant => setting_value(&$settings.$($field).+),)*
+                    Self::KeyboardBinding(id) => match $settings.app.keyboard.bindings.get(id) {
+                        Some(value) => setting_value(value),
+                        None => Ok(serde_json::Value::Null),
+                    },
+                    Self::KeyboardResetAll => setting_value(&$settings.app.keyboard.bindings),
+                    $(Self::$signing => setting_value(&$settings.$($signing_field).+),)*
+                }
+            }
+
+            fn apply(&self, $settings: &mut SettingsScopes, $value: &str) -> Result<(), Error> {
+                match self {
+                    Self::Repository(key) => {
+                        let operation = RepositorySettingsOperation::set(
+                            *key, parse_setting($value)?,
+                        )
+                        .ok_or_else(|| Error::Validation {
+                            reason: SETTINGS_UNKNOWN_KEY.to_owned(),
+                        })?;
+                        $settings.repository.apply(operation);
+                    }
+                    $(Self::$variant => $settings.$($field).+ = $parsed,)*
+                    Self::KeyboardBinding(id) => {
+                        if $value == SETTINGS_DEFAULT_VALUE {
+                            $settings.app.keyboard.bindings.remove(id);
+                        } else {
+                            $settings.app.keyboard.bindings.insert(id.clone(), $value.to_owned());
+                        }
+                    }
+                    Self::KeyboardResetAll => {
+                        if $value != SETTINGS_RESET_ALL_VALUE {
+                            return Err(invalid_setting());
+                        }
+                        $settings.app.keyboard.bindings.clear();
+                    }
+                    $(Self::$signing => {},)*
+                }
+                Ok(())
+            }
+        }
+    };
 }
 
-const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
-    ("app.general.restoreSessionOnLaunch", SettingsKey::RestoreSessionOnLaunch),
-    ("app.appearance.density", SettingsKey::AppearanceDensity),
-    ("app.appearance.theme", SettingsKey::AppearanceTheme),
-    ("app.appearance.accent", SettingsKey::AppearanceAccent),
-    ("app.appearance.syntaxScheme", SettingsKey::AppearanceSyntaxScheme),
-    ("app.appearance.syntaxColors", SettingsKey::AppearanceSyntaxColors),
-    ("app.appearance.fontSizePx", SettingsKey::AppearanceFontSizePx),
-    ("app.appearance.scalePercent", SettingsKey::AppearanceScalePercent),
-    ("app.appearance.contentWidth", SettingsKey::AppearanceContentWidth),
-    ("app.appearance.graphHoverLineage", SettingsKey::AppearanceGraphHoverLineage),
-    ("app.diffLayout", SettingsKey::DiffLayout),
-    ("app.diffScope", SettingsKey::DiffScope),
-    ("app.afterReviewSubmit", SettingsKey::AfterReviewSubmit),
-    ("app.reviewOrder", SettingsKey::ReviewOrder),
-    ("app.dependencyInsights.networkMode", SettingsKey::DependencyNetworkMode),
-    ("app.dependencyInsights.enabledEcosystems", SettingsKey::DependencyEnabledEcosystems),
-    ("app.dependencyInsights.syncCadenceHours", SettingsKey::DependencySyncCadenceHours),
-    ("app.dependencyInsights.corpusBudgetBytes", SettingsKey::DependencyCorpusBudgetBytes),
-    ("app.branchIntegration.defaultOperation", SettingsKey::BranchIntegrationDefaultOperation),
-    ("app.branchIntegration.showChoiceMenu", SettingsKey::BranchIntegrationShowChoiceMenu),
-    ("app.performance.graphPageSize", SettingsKey::PerformanceGraphPageSize),
-    ("app.performance.graphNodeLimit", SettingsKey::PerformanceGraphNodeLimit),
-    ("app.performance.refreshIntervalMs", SettingsKey::PerformanceRefreshIntervalMs),
-    ("app.performance.reconciliationIntervalMs", SettingsKey::PerformanceReconciliationIntervalMs),
-    ("app.performance.offlineQuotaBytes", SettingsKey::PerformanceOfflineQuotaBytes),
-    ("app.performance.showEngineMetrics", SettingsKey::PerformanceShowEngineMetrics),
-    ("keyboard.repo-fetch", SettingsKey::KeyboardBinding(String::new())),
-    ("keyboard.resetAll", SettingsKey::KeyboardResetAll),
-    ("app.agents.reviewerCli", SettingsKey::AgentsReviewerCli),
-    ("app.agents.featureCli", SettingsKey::AgentsFeatureCli),
-    ("app.agents.conflictCli", SettingsKey::AgentsConflictCli),
-    ("app.agents.maxConcurrentAgents", SettingsKey::AgentsMaxConcurrentAgents),
-    ("app.agents.codexModel", SettingsKey::AgentsCodexModel),
-    ("app.agents.claudeCodeModel", SettingsKey::AgentsClaudeCodeModel),
-    ("app.sandboxing.isolationBackend", SettingsKey::SandboxingIsolationBackend),
-    ("app.sandboxing.networkPolicy", SettingsKey::SandboxingNetworkPolicy),
-    ("app.sandboxing.cpuCount", SettingsKey::SandboxingCpuCount),
-    ("app.sandboxing.memoryBytes", SettingsKey::SandboxingMemoryBytes),
-    ("app.sandboxing.runtimeSeconds", SettingsKey::SandboxingRuntimeSeconds),
-    ("app.sandboxing.outputBytes", SettingsKey::SandboxingOutputBytes),
-    ("app.sandboxing.microvmScratchRoot", SettingsKey::SandboxingMicrovmScratchRoot),
-    ("app.worktrees.defaultParentTemplate", SettingsKey::WorktreeDefaultParentTemplate),
-    ("app.worktrees.branchPrefix", SettingsKey::WorktreeBranchPrefix),
-    ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
-    ("app.feedback.lastEmail", SettingsKey::FeedbackLastEmail),
-    ("signing.format", SettingsKey::SigningFormat),
-    ("signing.key", SettingsKey::SigningKey),
-    ("signing.commitSign", SettingsKey::SigningCommits),
-    ("signing.tagSign", SettingsKey::SigningTags),
-    ("signing.gpgProgram", SettingsKey::SigningGpgProgram),
-    ("signing.sshProgram", SettingsKey::SigningSshProgram),
-];
+settings_keys! {
+    settings, value;
+    fields {
+        RestoreSessionOnLaunch => "app.general.restoreSessionOnLaunch",
+            app.general.restore_session_on_launch, parse_setting(value)?;
+        AppearanceDensity => "app.appearance.density",
+            app.appearance.density, string_setting(value)?;
+        AppearanceTheme => "app.appearance.theme",
+            app.appearance.theme, string_setting(value)?;
+        AppearanceAccent => "app.appearance.accent",
+            app.appearance.accent, string_setting(value)?;
+        AppearanceSyntaxScheme => "app.appearance.syntaxScheme",
+            app.appearance.syntax_scheme, string_setting(value)?;
+        AppearanceSyntaxColors => "app.appearance.syntaxColors",
+            app.appearance.syntax_colors, syntax_colors(value)?;
+        AppearanceFontSizePx => "app.appearance.fontSizePx",
+            app.appearance.font_size_px, parse_setting(value)?;
+        AppearanceScalePercent => "app.appearance.scalePercent",
+            app.appearance.scale_percent, default_number(value, DEFAULT_INTERFACE_SCALE_PERCENT)?;
+        AppearanceContentWidth => "app.appearance.contentWidth",
+            app.appearance.content_width, string_setting(value)?;
+        AppearanceGraphHoverLineage => "app.appearance.graphHoverLineage",
+            app.appearance.graph_hover_lineage, string_setting(value)?;
+        DiffLayout => "app.diffLayout",
+            app.diff_layout, string_setting(value)?;
+        DiffScope => "app.diffScope",
+            app.diff_scope, string_setting(value)?;
+        AfterReviewSubmit => "app.afterReviewSubmit",
+            app.after_review_submit, string_setting(value)?;
+        ReviewOrder => "app.reviewOrder",
+            app.review_order, json_setting(value)?;
+        DependencyNetworkMode => "app.dependencyInsights.networkMode",
+            app.dependency_insights.network_mode, string_setting(value)?;
+        DependencyEnabledEcosystems => "app.dependencyInsights.enabledEcosystems",
+            app.dependency_insights.enabled_ecosystems, json_setting(value)?;
+        DependencySyncCadenceHours => "app.dependencyInsights.syncCadenceHours",
+            app.dependency_insights.sync_cadence_hours, parse_setting(value)?;
+        DependencyCorpusBudgetBytes => "app.dependencyInsights.corpusBudgetBytes",
+            app.dependency_insights.corpus_budget_bytes, parse_setting(value)?;
+        BranchIntegrationDefaultOperation => "app.branchIntegration.defaultOperation",
+            app.branch_integration.default_operation, string_setting(value)?;
+        BranchIntegrationShowChoiceMenu => "app.branchIntegration.showChoiceMenu",
+            app.branch_integration.show_choice_menu, parse_setting(value)?;
+        PerformanceGraphPageSize => "app.performance.graphPageSize",
+            app.performance.graph_page_size,
+            default_number(
+                value,
+                shared_types::PerformanceSettings::default().graph_page_size,
+            )?;
+        PerformanceGraphNodeLimit => "app.performance.graphNodeLimit",
+            app.performance.graph_node_limit,
+            default_number(
+                value,
+                shared_types::PerformanceSettings::default().graph_node_limit,
+            )?;
+        PerformanceRefreshIntervalMs => "app.performance.refreshIntervalMs",
+            app.performance.refresh_interval_ms,
+            default_number(
+                value,
+                shared_types::PerformanceSettings::default().refresh_interval_ms,
+            )?;
+        PerformanceReconciliationIntervalMs => "app.performance.reconciliationIntervalMs",
+            app.performance.reconciliation_interval_ms,
+            default_number(
+                value,
+                shared_types::PerformanceSettings::default().reconciliation_interval_ms,
+            )?;
+        PerformanceOfflineQuotaBytes => "app.performance.offlineQuotaBytes",
+            app.performance.offline_quota_bytes,
+            default_number(
+                value,
+                shared_types::PerformanceSettings::default().offline_quota_bytes,
+            )?;
+        PerformanceShowEngineMetrics => "app.performance.showEngineMetrics",
+            app.performance.show_engine_metrics, parse_setting(value)?;
+        AgentsReviewerCli => "app.agents.reviewerCli",
+            app.agents.reviewer_cli, string_setting(value)?;
+        AgentsFeatureCli => "app.agents.featureCli",
+            app.agents.feature_cli, string_setting(value)?;
+        AgentsConflictCli => "app.agents.conflictCli",
+            app.agents.conflict_cli, string_setting(value)?;
+        AgentsMaxConcurrentAgents => "app.agents.maxConcurrentAgents",
+            app.agents.max_concurrent_agents, parse_setting(value)?;
+        AgentsCodexModel => "app.agents.codexModel",
+            app.agents.codex_model, default_model(value)?;
+        AgentsClaudeCodeModel => "app.agents.claudeCodeModel",
+            app.agents.claude_code_model, default_model(value)?;
+        SandboxingIsolationBackend => "app.sandboxing.isolationBackend",
+            app.sandboxing.isolation_backend, string_setting(value)?;
+        SandboxingNetworkPolicy => "app.sandboxing.networkPolicy",
+            app.sandboxing.network_policy, string_setting(value)?;
+        SandboxingCpuCount => "app.sandboxing.cpuCount",
+            app.sandboxing.cpu_count, parse_setting(value)?;
+        SandboxingMemoryBytes => "app.sandboxing.memoryBytes",
+            app.sandboxing.memory_bytes, parse_setting(value)?;
+        SandboxingRuntimeSeconds => "app.sandboxing.runtimeSeconds",
+            app.sandboxing.runtime_seconds, parse_setting(value)?;
+        SandboxingOutputBytes => "app.sandboxing.outputBytes",
+            app.sandboxing.output_bytes, parse_setting(value)?;
+        SandboxingMicrovmScratchRoot => "app.sandboxing.microvmScratchRoot",
+            app.sandboxing.microvm_scratch_root,
+            (value != SETTINGS_DEFAULT_VALUE).then(|| value.to_owned());
+        WorktreeDefaultParentTemplate => "app.worktrees.defaultParentTemplate",
+            app.worktrees.default_parent_template, value.to_owned();
+        WorktreeBranchPrefix => "app.worktrees.branchPrefix",
+            app.worktrees.branch_prefix, value.to_owned();
+        WorktreePruneStaleOnOpen => "app.worktrees.pruneStaleOnOpen",
+            app.worktrees.prune_stale_on_open, parse_setting(value)?;
+        FeedbackLastEmail => "app.feedback.lastEmail",
+            app.feedback.last_email, reporter_email(value)?;
+    }
+    signing {
+        SigningFormat => "signing.format", signing.global.format;
+        SigningKey => "signing.key", signing.global.key;
+        SigningCommits => "signing.commitSign", signing.global.commit_sign;
+        SigningTags => "signing.tagSign", signing.global.tag_sign;
+        SigningGpgProgram => "signing.gpgProgram", signing.global.gpg_program;
+        SigningSshProgram => "signing.sshProgram", signing.global.ssh_program;
+    }
+}
 
 fn repository_descriptors() -> impl Iterator<Item = &'static SettingDescriptor> {
     SETTING_DESCRIPTORS.iter().filter(|descriptor| descriptor.scope == SettingScope::Repository)
@@ -544,106 +623,6 @@ impl SettingsKey {
         }
     }
 
-    fn value(&self, settings: &SettingsScopes) -> Result<serde_json::Value, Error> {
-        match self {
-            Self::Repository(_) => self.repository_value(&settings.repository),
-            Self::RestoreSessionOnLaunch => {
-                setting_value(&settings.app.general.restore_session_on_launch)
-            }
-            Self::AppearanceDensity => setting_value(&settings.app.appearance.density),
-            Self::AppearanceTheme => setting_value(&settings.app.appearance.theme),
-            Self::AppearanceAccent => setting_value(&settings.app.appearance.accent),
-            Self::AppearanceSyntaxScheme => setting_value(&settings.app.appearance.syntax_scheme),
-            Self::AppearanceSyntaxColors => setting_value(&settings.app.appearance.syntax_colors),
-            Self::AppearanceFontSizePx => setting_value(&settings.app.appearance.font_size_px),
-            Self::AppearanceScalePercent => setting_value(&settings.app.appearance.scale_percent),
-            Self::AppearanceContentWidth => setting_value(&settings.app.appearance.content_width),
-            Self::AppearanceGraphHoverLineage => {
-                setting_value(&settings.app.appearance.graph_hover_lineage)
-            }
-            Self::DiffLayout => setting_value(&settings.app.diff_layout),
-            Self::DiffScope => setting_value(&settings.app.diff_scope),
-            Self::AfterReviewSubmit => setting_value(&settings.app.after_review_submit),
-            Self::ReviewOrder => setting_value(&settings.app.review_order),
-            Self::DependencyNetworkMode => {
-                setting_value(&settings.app.dependency_insights.network_mode)
-            }
-            Self::DependencyEnabledEcosystems => {
-                setting_value(&settings.app.dependency_insights.enabled_ecosystems)
-            }
-            Self::DependencySyncCadenceHours => {
-                setting_value(&settings.app.dependency_insights.sync_cadence_hours)
-            }
-            Self::DependencyCorpusBudgetBytes => {
-                setting_value(&settings.app.dependency_insights.corpus_budget_bytes)
-            }
-            Self::BranchIntegrationDefaultOperation => {
-                setting_value(&settings.app.branch_integration.default_operation)
-            }
-            Self::BranchIntegrationShowChoiceMenu => {
-                setting_value(&settings.app.branch_integration.show_choice_menu)
-            }
-            Self::PerformanceGraphPageSize => {
-                setting_value(&settings.app.performance.graph_page_size)
-            }
-            Self::PerformanceGraphNodeLimit => {
-                setting_value(&settings.app.performance.graph_node_limit)
-            }
-            Self::PerformanceRefreshIntervalMs => {
-                setting_value(&settings.app.performance.refresh_interval_ms)
-            }
-            Self::PerformanceReconciliationIntervalMs => {
-                setting_value(&settings.app.performance.reconciliation_interval_ms)
-            }
-            Self::PerformanceOfflineQuotaBytes => {
-                setting_value(&settings.app.performance.offline_quota_bytes)
-            }
-            Self::PerformanceShowEngineMetrics => {
-                setting_value(&settings.app.performance.show_engine_metrics)
-            }
-            Self::KeyboardBinding(id) => match settings.app.keyboard.bindings.get(id) {
-                Some(value) => setting_value(value),
-                None => Ok(serde_json::Value::Null),
-            },
-            Self::KeyboardResetAll => setting_value(&settings.app.keyboard.bindings),
-            Self::AgentsReviewerCli => setting_value(&settings.app.agents.reviewer_cli),
-            Self::AgentsFeatureCli => setting_value(&settings.app.agents.feature_cli),
-            Self::AgentsConflictCli => setting_value(&settings.app.agents.conflict_cli),
-            Self::AgentsMaxConcurrentAgents => {
-                setting_value(&settings.app.agents.max_concurrent_agents)
-            }
-            Self::AgentsCodexModel => setting_value(&settings.app.agents.codex_model),
-            Self::AgentsClaudeCodeModel => setting_value(&settings.app.agents.claude_code_model),
-            Self::SandboxingIsolationBackend => {
-                setting_value(&settings.app.sandboxing.isolation_backend)
-            }
-            Self::SandboxingNetworkPolicy => setting_value(&settings.app.sandboxing.network_policy),
-            Self::SandboxingCpuCount => setting_value(&settings.app.sandboxing.cpu_count),
-            Self::SandboxingMemoryBytes => setting_value(&settings.app.sandboxing.memory_bytes),
-            Self::SandboxingRuntimeSeconds => {
-                setting_value(&settings.app.sandboxing.runtime_seconds)
-            }
-            Self::SandboxingOutputBytes => setting_value(&settings.app.sandboxing.output_bytes),
-            Self::SandboxingMicrovmScratchRoot => {
-                setting_value(&settings.app.sandboxing.microvm_scratch_root)
-            }
-            Self::WorktreeDefaultParentTemplate => {
-                setting_value(&settings.app.worktrees.default_parent_template)
-            }
-            Self::WorktreeBranchPrefix => setting_value(&settings.app.worktrees.branch_prefix),
-            Self::WorktreePruneStaleOnOpen => {
-                setting_value(&settings.app.worktrees.prune_stale_on_open)
-            }
-            Self::FeedbackLastEmail => setting_value(&settings.app.feedback.last_email),
-            Self::SigningFormat => setting_value(&settings.signing.global.format),
-            Self::SigningKey => setting_value(&settings.signing.global.key),
-            Self::SigningCommits => setting_value(&settings.signing.global.commit_sign),
-            Self::SigningTags => setting_value(&settings.signing.global.tag_sign),
-            Self::SigningGpgProgram => setting_value(&settings.signing.global.gpg_program),
-            Self::SigningSshProgram => setting_value(&settings.signing.global.ssh_program),
-        }
-    }
-
     fn parse(key: &str) -> Result<Self, Error> {
         if let Some(descriptor_key) = key.strip_prefix(SETTINGS_REPOSITORY_PREFIX) {
             return repository_descriptors()
@@ -662,22 +641,15 @@ impl SettingsKey {
                 Ok(Self::KeyboardBinding(key[SETTINGS_KEYBOARD_PREFIX.len()..].to_owned()))
             }
             Some((_, variant)) => Ok(variant.clone()),
-            None if key.starts_with(SETTINGS_KEYBOARD_PREFIX) => SETTINGS_KEYS
-                .iter()
-                .find_map(|(_, variant)| match variant {
-                    Self::KeyboardBinding(_) => Some(Self::KeyboardBinding(
-                        key[SETTINGS_KEYBOARD_PREFIX.len()..].to_owned(),
-                    )),
-                    _ => None,
-                })
-                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
+            None if key.starts_with(SETTINGS_KEYBOARD_PREFIX) => {
+                Ok(Self::KeyboardBinding(key[SETTINGS_KEYBOARD_PREFIX.len()..].to_owned()))
+            }
             None => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
         }
     }
 
     fn parse_app(key: &str) -> Result<Self, Error> {
-        let parsed = Self::parse(key)?;
-        match parsed {
+        match Self::parse(key)? {
             Self::Repository(_) => {
                 Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
             }
@@ -710,221 +682,44 @@ impl SettingsKey {
             _ => crate::parse_text(value).map(|_| value),
         }
     }
+}
 
-    fn apply(&self, settings: &mut SettingsScopes, value: &str) -> Result<(), Error> {
-        let invalid = || Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() };
-        let string = || serde_json::Value::String(value.to_owned());
-        let model = || -> Result<Option<ModelField>, Error> {
-            if value == SETTINGS_DEFAULT_VALUE {
-                Ok(None)
-            } else {
-                serde_json::from_value(string()).map(Some).map_err(|_| invalid())
-            }
-        };
-        let number = |default: u32| -> Result<u32, Error> {
-            if value == SETTINGS_DEFAULT_VALUE {
-                Ok(default)
-            } else {
-                value.parse().map_err(|_| invalid())
-            }
-        };
-        let bytes = |default: u64| -> Result<u64, Error> {
-            if value == SETTINGS_DEFAULT_VALUE {
-                Ok(default)
-            } else {
-                value.parse().map_err(|_| invalid())
-            }
-        };
-        match self {
-            Self::Repository(key) => {
-                let operation = RepositorySettingsOperation::set(
-                    *key,
-                    value.parse().map_err(|_| invalid())?,
-                )
-                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
-                settings.repository.apply(operation);
-            }
-            Self::RestoreSessionOnLaunch => {
-                settings.app.general.restore_session_on_launch =
-                    value.parse().map_err(|_| invalid())?
-            }
-            Self::AppearanceDensity => {
-                settings.app.appearance.density =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::AppearanceTheme => {
-                settings.app.appearance.theme =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::AppearanceAccent => {
-                settings.app.appearance.accent =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::AppearanceSyntaxScheme => {
-                settings.app.appearance.syntax_scheme =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::AppearanceSyntaxColors => {
-                let colors = serde_json::from_str(value).map_err(|_| invalid())?;
-                shared_types::durable::check_syntax_colors(&colors).map_err(|_| invalid())?;
-                settings.app.appearance.syntax_colors = colors
-            }
-            Self::AppearanceFontSizePx => {
-                settings.app.appearance.font_size_px = value.parse().map_err(|_| invalid())?
-            }
-            Self::AppearanceScalePercent => {
-                settings.app.appearance.scale_percent = if value == SETTINGS_DEFAULT_VALUE {
-                    DEFAULT_INTERFACE_SCALE_PERCENT
-                } else {
-                    value.parse().map_err(|_| invalid())?
-                }
-            }
-            Self::AppearanceContentWidth => {
-                settings.app.appearance.content_width =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::AppearanceGraphHoverLineage => {
-                settings.app.appearance.graph_hover_lineage =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::DiffLayout => {
-                settings.app.diff_layout =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::DiffScope => {
-                settings.app.diff_scope = serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::AfterReviewSubmit => {
-                settings.app.after_review_submit =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::ReviewOrder => {
-                settings.app.review_order = serde_json::from_str(value).map_err(|_| invalid())?
-            }
-            Self::DependencyNetworkMode => {
-                settings.app.dependency_insights.network_mode =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::DependencyEnabledEcosystems => {
-                settings.app.dependency_insights.enabled_ecosystems =
-                    serde_json::from_str(value).map_err(|_| invalid())?
-            }
-            Self::DependencySyncCadenceHours => {
-                settings.app.dependency_insights.sync_cadence_hours =
-                    value.parse().map_err(|_| invalid())?
-            }
-            Self::DependencyCorpusBudgetBytes => {
-                settings.app.dependency_insights.corpus_budget_bytes =
-                    value.parse().map_err(|_| invalid())?
-            }
-            Self::BranchIntegrationDefaultOperation => {
-                settings.app.branch_integration.default_operation =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::BranchIntegrationShowChoiceMenu => {
-                settings.app.branch_integration.show_choice_menu =
-                    value.parse().map_err(|_| invalid())?
-            }
-            Self::PerformanceGraphPageSize => {
-                settings.app.performance.graph_page_size =
-                    number(shared_types::PerformanceSettings::default().graph_page_size)?
-            }
-            Self::PerformanceGraphNodeLimit => {
-                settings.app.performance.graph_node_limit =
-                    number(shared_types::PerformanceSettings::default().graph_node_limit)?
-            }
-            Self::PerformanceRefreshIntervalMs => {
-                settings.app.performance.refresh_interval_ms =
-                    number(shared_types::PerformanceSettings::default().refresh_interval_ms)?
-            }
-            Self::PerformanceReconciliationIntervalMs => {
-                settings.app.performance.reconciliation_interval_ms =
-                    number(shared_types::PerformanceSettings::default().reconciliation_interval_ms)?
-            }
-            Self::PerformanceOfflineQuotaBytes => {
-                settings.app.performance.offline_quota_bytes =
-                    bytes(shared_types::PerformanceSettings::default().offline_quota_bytes)?
-            }
-            Self::PerformanceShowEngineMetrics => {
-                settings.app.performance.show_engine_metrics =
-                    value.parse().map_err(|_| invalid())?
-            }
-            Self::KeyboardBinding(id) => {
-                if value == SETTINGS_DEFAULT_VALUE {
-                    settings.app.keyboard.bindings.remove(id);
-                } else {
-                    settings.app.keyboard.bindings.insert(id.clone(), value.to_owned());
-                }
-            }
-            Self::KeyboardResetAll => {
-                if value != SETTINGS_RESET_ALL_VALUE {
-                    return Err(invalid());
-                }
-                settings.app.keyboard.bindings.clear();
-            }
-            Self::AgentsReviewerCli => {
-                settings.app.agents.reviewer_cli =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::AgentsFeatureCli => {
-                settings.app.agents.feature_cli =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::AgentsConflictCli => {
-                settings.app.agents.conflict_cli =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::AgentsMaxConcurrentAgents => {
-                settings.app.agents.max_concurrent_agents = value.parse().map_err(|_| invalid())?
-            }
-            Self::AgentsCodexModel => settings.app.agents.codex_model = model()?,
-            Self::AgentsClaudeCodeModel => settings.app.agents.claude_code_model = model()?,
-            Self::SandboxingIsolationBackend => {
-                settings.app.sandboxing.isolation_backend =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::SandboxingNetworkPolicy => {
-                settings.app.sandboxing.network_policy =
-                    serde_json::from_value(string()).map_err(|_| invalid())?
-            }
-            Self::SandboxingCpuCount => {
-                settings.app.sandboxing.cpu_count = value.parse().map_err(|_| invalid())?
-            }
-            Self::SandboxingMemoryBytes => {
-                settings.app.sandboxing.memory_bytes = value.parse().map_err(|_| invalid())?
-            }
-            Self::SandboxingRuntimeSeconds => {
-                settings.app.sandboxing.runtime_seconds = value.parse().map_err(|_| invalid())?
-            }
-            Self::SandboxingOutputBytes => {
-                settings.app.sandboxing.output_bytes = value.parse().map_err(|_| invalid())?
-            }
-            Self::SandboxingMicrovmScratchRoot => {
-                settings.app.sandboxing.microvm_scratch_root =
-                    (value != SETTINGS_DEFAULT_VALUE).then(|| value.to_owned())
-            }
-            Self::WorktreeDefaultParentTemplate => {
-                settings.app.worktrees.default_parent_template = value.to_owned()
-            }
-            Self::WorktreeBranchPrefix => settings.app.worktrees.branch_prefix = value.to_owned(),
-            Self::WorktreePruneStaleOnOpen => {
-                settings.app.worktrees.prune_stale_on_open = value.parse().map_err(|_| invalid())?
-            }
-            Self::FeedbackLastEmail => {
-                if !value.is_empty() && !providers::feedback::valid_reporter_email(value) {
-                    return Err(invalid());
-                }
-                settings.app.feedback.last_email = value.to_owned()
-            }
-            Self::SigningFormat
-            | Self::SigningKey
-            | Self::SigningCommits
-            | Self::SigningTags
-            | Self::SigningGpgProgram
-            | Self::SigningSshProgram => {}
-        }
-        Ok(())
+fn invalid_setting() -> Error {
+    Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() }
+}
+
+fn parse_setting<T: std::str::FromStr>(value: &str) -> Result<T, Error> {
+    value.parse().map_err(|_| invalid_setting())
+}
+
+fn json_setting<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, Error> {
+    serde_json::from_str(value).map_err(|_| invalid_setting())
+}
+
+fn string_setting<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, Error> {
+    serde_json::from_value(serde_json::Value::String(value.to_owned()))
+        .map_err(|_| invalid_setting())
+}
+
+fn default_number<T: std::str::FromStr>(value: &str, default: T) -> Result<T, Error> {
+    if value == SETTINGS_DEFAULT_VALUE { Ok(default) } else { parse_setting(value) }
+}
+
+fn default_model(value: &str) -> Result<Option<ModelField>, Error> {
+    if value == SETTINGS_DEFAULT_VALUE { Ok(None) } else { string_setting(value).map(Some) }
+}
+
+fn syntax_colors(value: &str) -> Result<std::collections::BTreeMap<String, String>, Error> {
+    let colors = json_setting(value)?;
+    shared_types::durable::check_syntax_colors(&colors).map_err(|_| invalid_setting())?;
+    Ok(colors)
+}
+
+fn reporter_email(value: &str) -> Result<String, Error> {
+    if !value.is_empty() && !providers::feedback::valid_reporter_email(value) {
+        return Err(invalid_setting());
     }
+    Ok(value.to_owned())
 }
 
 fn setting_value<T: Serialize>(value: &T) -> Result<serde_json::Value, Error> {

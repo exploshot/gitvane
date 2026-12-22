@@ -1,7 +1,7 @@
 use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentBusRejection, AgentRunError, Error};
 use shared_types::agent_bus::{
@@ -63,20 +63,11 @@ const HELD_COMMAND: &str = "agent.bus.held";
 const RELEASE_RUN_COMMAND: &str = "agent.bus.release-run";
 const PENDING_STATE_LABEL: &str = "Pending";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum BusMode {
-    Accept,
-    Hold,
-    Refuse,
-}
-
-impl From<BusMode> for MailboxMode {
-    fn from(value: BusMode) -> Self {
-        match value {
-            BusMode::Accept => Self::Accept,
-            BusMode::Hold => Self::Hold,
-            BusMode::Refuse => Self::Refuse,
-        }
+crate::value_enum! {
+    pub enum BusMode => MailboxMode {
+        Accept,
+        Hold,
+        Refuse,
     }
 }
 

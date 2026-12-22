@@ -1,8 +1,7 @@
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 use shared_errors::Result;
 use tokio::sync::watch;
@@ -12,50 +11,39 @@ use crate::engine::RecordVersion;
 use crate::sql::error::{sql_err, sql_failure};
 use crate::sql::subjects::STORE_SUBJECT;
 
-pub const BUS_CROSS_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
-const PROFILE_CHANGE_RETRY_INITIAL_BACKOFF: Duration = BUS_CROSS_PROCESS_POLL_INTERVAL;
-const PROFILE_CHANGE_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(8);
-const PROFILE_CHANGE_RETRY_GROWTH: u32 = 2;
 const PROFILE_CHANGE_THREAD_NAME: &str = "ngg-profile-changes";
 const PROFILE_CHANGE_OPERATION: &str = "sql_profile_change_watch";
 const PROFILE_CHANGE_SPAWN_OPERATION: &str = "sql_profile_change_spawn";
-const CONTROL_POISONED: &str = "profile change watcher control lock is poisoned";
+#[cfg(feature = "test-support")]
+const SOURCE_POISONED: &str = "profile change watcher test source lock is poisoned";
 const WORKER_POISONED: &str = "profile change watcher worker lock is poisoned";
 const ACTIVATION_EXHAUSTED: &str = "profile change watcher activations exhausted";
 const ACTIVATION_UNDERFLOW: &str = "profile change watcher deactivated without an activation";
 const REVISION_EXHAUSTED: &str = "profile change revision exhausted";
+const ENGINE_CLOSED: &str = "profile change engine notifications closed";
+const CONTROL_CLOSED: &str = "profile change watcher control notifications closed";
 const WORKER_PANICKED: &str = "profile change watcher thread panicked";
 #[cfg(feature = "test-support")]
 const INJECTED_FAULT: &str = "profile change watcher injected test fault";
 const INITIAL_REVISION: u64 = 0;
-const _: () = assert!(!BUS_CROSS_PROCESS_POLL_INTERVAL.is_zero());
-const _: () = assert!(!PROFILE_CHANGE_RETRY_INITIAL_BACKOFF.is_zero());
-const _: () = assert!(
-    PROFILE_CHANGE_RETRY_INITIAL_BACKOFF.as_nanos() <= PROFILE_CHANGE_RETRY_MAX_BACKOFF.as_nanos()
-);
-const _: () = assert!(PROFILE_CHANGE_RETRY_GROWTH > 1);
 
 struct Control {
     active: usize,
     stopped: bool,
 }
 
-struct Shared {
-    control: Mutex<Control>,
-    wake: Condvar,
-}
-
 #[cfg(feature = "test-support")]
 #[derive(Clone)]
 struct Probe {
     faults: Arc<AtomicU32>,
-    polls: watch::Sender<u64>,
+    attempts: watch::Sender<u64>,
+    source: Arc<Mutex<Option<watch::Receiver<RecordVersion>>>>,
 }
 
 #[derive(Clone)]
-struct Poller {
+struct Observer {
     durable: Arc<DurableEngine>,
-    shared: Arc<Shared>,
+    control: watch::Sender<Control>,
     changes: watch::Sender<u64>,
     status: watch::Sender<Result<()>>,
     #[cfg(feature = "test-support")]
@@ -63,27 +51,23 @@ struct Poller {
 }
 
 pub(crate) struct ProfileChangeWatcher {
-    poller: Poller,
+    observer: Observer,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl ProfileChangeWatcher {
     pub(crate) fn new(durable: Arc<DurableEngine>) -> Self {
-        let (changes, _) = watch::channel(INITIAL_REVISION);
-        let (status, _) = watch::channel(Ok(()));
         Self {
-            poller: Poller {
+            observer: Observer {
                 durable,
-                shared: Arc::new(Shared {
-                    control: Mutex::new(Control { active: 0, stopped: false }),
-                    wake: Condvar::new(),
-                }),
-                changes,
-                status,
+                control: watch::channel(Control { active: 0, stopped: false }).0,
+                changes: watch::channel(INITIAL_REVISION).0,
+                status: watch::channel(Ok(())).0,
                 #[cfg(feature = "test-support")]
                 probe: Probe {
                     faults: Arc::new(AtomicU32::new(0)),
-                    polls: watch::channel(INITIAL_REVISION).0,
+                    attempts: watch::channel(INITIAL_REVISION).0,
+                    source: Arc::new(Mutex::new(None)),
                 },
             },
             worker: Mutex::new(None),
@@ -91,52 +75,50 @@ impl ProfileChangeWatcher {
     }
 
     pub(crate) fn changes(&self) -> watch::Receiver<u64> {
-        self.poller.changes.subscribe()
+        self.observer.changes.subscribe()
     }
 
     pub(crate) fn status(&self) -> watch::Receiver<Result<()>> {
-        self.poller.status.subscribe()
+        self.observer.status.subscribe()
     }
 
     pub(crate) fn is_open(&self) -> Result<bool> {
-        lock(&self.poller.shared).map(|control| !control.stopped)
+        Ok(!self.observer.control.borrow().stopped)
     }
 
     pub(crate) fn activate(&self) {
-        let counted = lock(&self.poller.shared).and_then(|mut control| {
-            control.active =
-                control.active.checked_add(1).ok_or_else(|| failure(ACTIVATION_EXHAUSTED))?;
-            Ok(())
-        });
-        match counted {
-            Ok(()) => self.ensure_running(),
-            Err(error) => self.poller.report(error),
+        if self.change_active(|active| active.checked_add(1), ACTIVATION_EXHAUSTED) {
+            self.ensure_running();
         }
     }
 
     pub(crate) fn deactivate(&self) {
-        let released = lock(&self.poller.shared).and_then(|mut control| {
-            control.active =
-                control.active.checked_sub(1).ok_or_else(|| failure(ACTIVATION_UNDERFLOW))?;
-            Ok(())
-        });
-        self.poller.shared.wake.notify_all();
-        if let Err(error) = released {
-            self.poller.report(error);
-        }
+        self.change_active(|active| active.checked_sub(1), ACTIVATION_UNDERFLOW);
     }
 
     pub(crate) fn ensure_running(&self) {
+        self.observer.control.send_modify(|_| {});
         if let Err(error) = self.start_when_needed() {
-            self.poller.report(error);
+            self.observer.report(error);
         }
-        self.poller.shared.wake.notify_all();
     }
 
     pub(crate) fn stop(&self) -> Result<()> {
-        let stopped = lock(&self.poller.shared).map(|mut control| control.stopped = true);
-        self.poller.shared.wake.notify_all();
-        stopped
+        self.observer.control.send_modify(|control| control.stopped = true);
+        Ok(())
+    }
+
+    fn change_active(&self, change: impl FnOnce(usize) -> Option<usize>, detail: &str) -> bool {
+        self.observer.control.send_if_modified(|control| match change(control.active) {
+            Some(active) => {
+                control.active = active;
+                true
+            }
+            None => {
+                self.observer.report(failure(detail));
+                false
+            }
+        })
     }
 
     pub(crate) fn join(&self) -> Result<()> {
@@ -149,19 +131,28 @@ impl ProfileChangeWatcher {
     }
 
     #[cfg(feature = "test-support")]
-    pub(crate) fn fail_next_polls_for_test(&self, count: u32) {
-        self.poller.probe.faults.store(count, Ordering::Release);
+    pub(crate) fn fail_next_attempts_for_test(&self, count: u32) {
+        self.observer.probe.faults.store(count, Ordering::Release);
     }
 
     #[cfg(feature = "test-support")]
-    pub(crate) fn polls_for_test(&self) -> watch::Receiver<u64> {
-        self.poller.probe.polls.subscribe()
+    pub(crate) fn attempts_for_test(&self) -> watch::Receiver<u64> {
+        self.observer.probe.attempts.subscribe()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn override_source_for_test(
+        &self,
+        receiver: watch::Receiver<RecordVersion>,
+    ) -> Result<()> {
+        *self.observer.probe.source.lock().map_err(|_| failure(SOURCE_POISONED))? = Some(receiver);
+        Ok(())
     }
 
     fn start_when_needed(&self) -> Result<()> {
         let mut worker = self.worker.lock().map_err(|_| failure(WORKER_POISONED))?;
         {
-            let control = lock(&self.poller.shared)?;
+            let control = self.observer.control.borrow();
             if control.stopped || control.active == 0 {
                 return Ok(());
             }
@@ -176,74 +167,77 @@ impl ProfileChangeWatcher {
     }
 
     fn spawn(&self) -> Result<JoinHandle<()>> {
-        let poller = self.poller.clone();
+        let observer = self.observer.clone();
         std::thread::Builder::new()
             .name(PROFILE_CHANGE_THREAD_NAME.to_string())
-            .spawn(move || poller.run())
+            .spawn(move || observer.run())
             .map_err(sql_err(PROFILE_CHANGE_SPAWN_OPERATION, STORE_SUBJECT))
     }
 }
 
-impl Poller {
+impl Observer {
     fn run(&self) {
-        if let Err(error) = self.watch() {
+        let result = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .map_err(sql_err(PROFILE_CHANGE_SPAWN_OPERATION, STORE_SUBJECT))
+            .and_then(|runtime| runtime.block_on(self.watch()));
+        if let Err(error) = result {
             self.report(error);
         }
     }
 
-    fn watch(&self) -> Result<()> {
-        let mut observed = None;
-        let mut backoff = PROFILE_CHANGE_RETRY_INITIAL_BACKOFF;
-        let mut control = lock(&self.shared)?;
+    async fn watch(&self) -> Result<()> {
+        let mut wake = self.control.subscribe();
         loop {
-            if control.stopped {
-                return Ok(());
-            }
-            if control.active == 0 {
-                observed = None;
-                backoff = PROFILE_CHANGE_RETRY_INITIAL_BACKOFF;
-                control = self.shared.wake.wait(control).map_err(|_| failure(CONTROL_POISONED))?;
-                continue;
-            }
-            drop(control);
-            let pause = match self.poll() {
-                Ok(current) => {
-                    backoff = PROFILE_CHANGE_RETRY_INITIAL_BACKOFF;
-                    self.recover();
-                    if observed != Some(current) {
-                        observed = Some(current);
-                        bump(&self.changes)?;
-                    }
-                    BUS_CROSS_PROCESS_POLL_INTERVAL
+            let active = {
+                let control = wake.borrow_and_update();
+                if control.stopped {
+                    return Ok(());
                 }
-                Err(error) => {
-                    observed = None;
-                    self.report(error);
-                    let pause = backoff;
-                    backoff = backoff
-                        .saturating_mul(PROFILE_CHANGE_RETRY_GROWTH)
-                        .min(PROFILE_CHANGE_RETRY_MAX_BACKOFF);
-                    pause
-                }
+                control.active > 0
             };
-            self.count_poll()?;
-            control = lock(&self.shared)?;
-            if control.stopped || control.active == 0 {
-                continue;
+            if active {
+                match self.follow(&mut wake).await {
+                    Ok(()) => continue,
+                    Err(error) => {
+                        self.report(error);
+                        self.count_attempt()?;
+                    }
+                }
             }
-            control = self
-                .shared
-                .wake
-                .wait_timeout(control, pause)
-                .map_err(|_| failure(CONTROL_POISONED))?
-                .0;
+            wake.changed().await.map_err(|_| failure(CONTROL_CLOSED))?;
         }
     }
 
-    fn poll(&self) -> Result<RecordVersion> {
-        self.injected_fault()?;
+    async fn follow(&self, wake: &mut watch::Receiver<Control>) -> Result<()> {
+        let mut source = self.subscribe()?;
+        loop {
+            self.injected_fault()?;
+            source.has_changed().map_err(|_| failure(ENGINE_CLOSED))?;
+            source.mark_unchanged();
+            self.recover();
+            bump(&self.changes)?;
+            self.count_attempt()?;
+            tokio::select! {
+                biased;
+                changed = wake.changed() => {
+                    return changed.map_err(|_| failure(CONTROL_CLOSED));
+                }
+                changed = source.changed() => {
+                    changed.map_err(|_| failure(ENGINE_CLOSED))?;
+                }
+            }
+        }
+    }
+
+    fn subscribe(&self) -> Result<watch::Receiver<RecordVersion>> {
+        #[cfg(feature = "test-support")]
+        if let Some(source) = self.probe.source.lock().map_err(|_| failure(SOURCE_POISONED))?.take()
+        {
+            return Ok(source);
+        }
         self.durable
-            .with_engine(|engine| Ok(*engine.subscribe().borrow()))
+            .with_engine(|engine| Ok(engine.subscribe()))
             .map_err(|error| failure(&error.to_string()))
     }
 
@@ -266,12 +260,12 @@ impl Poller {
     }
 
     #[cfg(feature = "test-support")]
-    fn count_poll(&self) -> Result<()> {
-        bump(&self.probe.polls)
+    fn count_attempt(&self) -> Result<()> {
+        bump(&self.probe.attempts)
     }
 
     #[cfg(not(feature = "test-support"))]
-    fn count_poll(&self) -> Result<()> {
+    fn count_attempt(&self) -> Result<()> {
         Ok(())
     }
 
@@ -302,10 +296,6 @@ fn bump(changes: &watch::Sender<u64>) -> Result<()> {
     } else {
         Err(failure(REVISION_EXHAUSTED))
     }
-}
-
-fn lock(shared: &Shared) -> Result<MutexGuard<'_, Control>> {
-    shared.control.lock().map_err(|_| failure(CONTROL_POISONED))
 }
 
 fn failure(detail: &str) -> shared_errors::Error {

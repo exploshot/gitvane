@@ -14,7 +14,9 @@ use gitvane_core::dependency_local::{
     summarize_file,
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
-use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
+use gitvane_core::dependency_policy::{
+    UpdateKind, UpdateStatus, compare_versions, is_wanted_update, severity_band,
+};
 use shared_errors::{Error, Result};
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
@@ -987,14 +989,17 @@ pub(super) struct NodeFacts {
     severity: Option<SeverityBand>,
     release: Option<ReleaseFacts>,
     findings: Vec<AdvisoryCardView>,
+    declared: Option<String>,
     pub(super) search: String,
 }
 
 fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts) -> ExploreView {
     let mut view = state.explore.view(matches!(node.relation, DependencyRelation::Direct));
-    view.fix.wanted_offered = facts
-        .wanted()
-        .is_some_and(|wanted| wanted != node.resolved_version && Some(wanted) != facts.latest());
+    view.fix.wanted_offered =
+        facts.declared.as_deref().zip(facts.wanted()).is_some_and(|(declared, wanted)| {
+            Some(wanted) != facts.latest()
+                && is_wanted_update(declared, &node.resolved_version, wanted)
+        });
     view
 }
 
@@ -1582,6 +1587,7 @@ fn node_facts(
         severity: insight.and_then(top_severity),
         release: None,
         findings,
+        declared: insight.map(|insight| insight.declared.raw.clone()),
         search: node.identity.name.to_lowercase(),
     }
 }

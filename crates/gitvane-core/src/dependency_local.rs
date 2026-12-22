@@ -209,7 +209,11 @@ pub fn locked_identities(
     version: Option<&str>,
 ) -> Result<Vec<DependencyIdentity>> {
     let selector = IdentitySelector { name, manifest, version };
-    let mut matches = selector.locked(nodes);
+    let mut matches: Vec<DependencyIdentity> = nodes
+        .into_iter()
+        .filter(|node| selector.selects(&node.identity, Some(node.resolved_version.as_str())))
+        .map(|node| DependencyIdentity { version: Some(node.resolved_version), ..node.identity })
+        .collect();
     if matches.is_empty() {
         matches = selector.direct(direct);
     }
@@ -222,7 +226,8 @@ pub fn locked_identities(
     if identities.is_empty() {
         return Err(invalid(DEPENDENCY_NOT_FOUND));
     }
-    if identities.len() > MAX_EXPLAINED_VERSIONS {
+    let versions: BTreeSet<_> = identities.iter().map(|identity| &identity.version).collect();
+    if versions.len() > MAX_EXPLAINED_VERSIONS {
         return Err(invalid(DEPENDENCY_AMBIGUOUS));
     }
     Ok(identities)

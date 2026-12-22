@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gitvane_core::companion::{PairingStage, pairing_code};
-use providers::team_document_iroh::EndpointStatus;
+use providers::team_document_iroh::{EndpointStatus, RelayMissing};
 use shared_errors::Result;
 use shared_types::companion::{
     CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
@@ -117,7 +117,12 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>) -> ManagedRow {
     };
     let addresses = endpoint.addresses.iter().map(ToString::to_string).collect::<Vec<_>>();
     let relays = match endpoint.relays.as_slice() {
-        [] => copy::COMPANION_NO_RELAY.to_owned(),
+        [] => match endpoint.relay_missing {
+            Some(RelayMissing::NotOffered) => copy::COMPANION_RELAY_NOT_OFFERED,
+            Some(RelayMissing::Unreachable) => copy::COMPANION_RELAY_UNREACHABLE,
+            None => copy::COMPANION_NO_RELAY,
+        }
+        .to_owned(),
         relays => relays
             .iter()
             .map(|(url, connected)| copy::companion_relay(url, *connected))

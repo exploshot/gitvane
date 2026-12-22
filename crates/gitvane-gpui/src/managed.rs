@@ -53,7 +53,8 @@ use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 use crate::space_backend::SpaceBackend;
 
-const BUILD_ACCOUNT_RELAY_URL: Option<&str> = option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
+pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
+    option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
 
 pub type AgentStatusLoader =
@@ -389,7 +390,16 @@ impl ManagedBackend {
 
     pub fn gitvane_disconnect(&self) -> RuntimeFuture<()> {
         let service = self.gitvane_service();
-        run_on(&self.handle, async move { service?.disconnect().await })
+        let companion = self.companion.clone();
+        run_on(&self.handle, async move {
+            service?.disconnect().await?;
+            if let Some(companion) = companion
+                && let Err(error) = companion.reconnect().await
+            {
+                tracing::warn!(code = error.code(), "companion listener failed");
+            }
+            Ok(())
+        })
     }
 
     fn registry(&self) -> Result<Arc<SignInRegistry>> {

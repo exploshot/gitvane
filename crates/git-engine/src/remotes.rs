@@ -1665,7 +1665,10 @@ fn resolve_push_source(
     {
         return Err(Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() });
     }
-    if allow_non_branch_source && source.starts_with(LOCAL_BRANCH_REF_PREFIX) {
+    if allow_non_branch_source
+        && source.starts_with(LOCAL_BRANCH_REF_PREFIX)
+        && git2::Reference::is_valid_name(source)
+    {
         match repo.find_reference(source) {
             Ok(reference) => {
                 let oid = reference.target().ok_or_else(|| Error::Validation {

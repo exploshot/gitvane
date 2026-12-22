@@ -39,7 +39,17 @@ let
   worktreeMountRetryDelay = "0.1";
   claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
+  # see NGG-4350: Google's terms forbid shipping agy, the host supplies it
+  antigravity = pkgs.writeScriptBin "agy" ''
+    #!${busybox}/bin/sh
+    export AGY_CLI_DISABLE_AUTO_UPDATE=true
+    exec /run/gitvane/antigravity/antigravity "$@"
+  '';
+  glibcLoader =
+    if system == "x86_64-linux" then { directory = "lib64"; name = "ld-linux-x86-64.so.2"; }
+    else { directory = "lib"; name = "ld-linux-aarch64.so.1"; };
   commandPackages = {
+    antigravity = antigravity;
     busybox = busybox;
     cc = cc;
     claude-code = claudeCode;
@@ -279,6 +289,7 @@ let
     { name = "claude-code"; package = claudeCode; device = "/dev/vdd"; }
     { name = "rust-toolchain"; package = rustToolchain; extraPackages = [ cc ]; device = "/dev/vde"; }
     { name = "nix-builder"; package = nix; extraPackages = [ squashfsTools guestLayerBuild pkgs.path ]; device = "/dev/vdf"; }
+    { name = "antigravity"; package = antigravity; version = "1.6.2"; device = "/dev/vdh"; }
   ];
   baseManifest = pkgs.writeText "guest-base-manifest.json" (builtins.toJSON {
     arch = system;
@@ -482,6 +493,7 @@ pkgs.stdenvNoCC.mkDerivation {
       cp -a --no-preserve=ownership "$storePath" root/nix/store/
     done
     test ! -e root${codex}
+    test ! -e root${antigravity}
     test ! -e root${claudeCode}
     test ! -e root${rustToolchain}
     test ! -e root${cc}
@@ -519,6 +531,10 @@ INITTAB
     done
     test -x root${busybox}/sbin/init
     ln -s /init root/sbin/init
+    mkdir -p root/${glibcLoader.directory}
+    test -x ${pkgs.glibc}/lib/${glibcLoader.name}
+    grep -Fqx ${pkgs.glibc} ${baseClosure}/store-paths
+    ln -s ${pkgs.glibc}/lib/${glibcLoader.name} root/${glibcLoader.directory}/${glibcLoader.name}
     ln -s ${busybox}/bin/chown root/bin/chown
     ${lib.concatMapStringsSep "\n    " (command:
       if command.layer == "base" then
@@ -592,7 +608,7 @@ PY
     cmp root/etc/inittab extracted-inittab
     mkdir -p smoke-root
     cp -a root/. smoke-root/
-    mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain smoke-root/run/gitvane/layers/nix-builder
+    mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain smoke-root/run/gitvane/layers/nix-builder smoke-root/run/gitvane/layers/antigravity
     for layer in layers/*/root/nix/store/*; do
       if [ -e "$layer" ] && [ ! -e "smoke-root/nix/store/''${layer##*/}" ]; then
         cp -a "$layer" smoke-root/nix/store/

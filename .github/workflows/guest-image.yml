@@ -230,7 +230,7 @@ jobs:
           references=()
           : > "$pins"
           for arch in x86_64-linux aarch64-linux; do
-            for artifact in base codex claude-code rust-toolchain nix-builder; do
+            for artifact in base codex claude-code rust-toolchain nix-builder antigravity; do
               if [ "$artifact" = base ]; then
                 image="dist/guest-images/$arch/base"
                 disk="rootfs.squashfs"

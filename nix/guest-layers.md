@@ -11,6 +11,9 @@ Each optional artifact contains `layer.squashfs`, `manifest.json`, and `size-rep
 | `/dev/vde` | `rust-toolchain` | `/run/gitvane/layers/rust-toolchain` |
 | `/dev/vdf` | `nix-builder` | `/run/gitvane/layers/nix-builder` |
 | `/dev/vdg` | user layer | `/run/gitvane/layers/user` |
+| `/dev/vdh` | `antigravity` | `/run/gitvane/layers/antigravity` |
+
+The `antigravity` layer holds only the `/bin/agy` launcher, because Google's terms do not allow redistributing the Antigravity CLI. The launcher runs `/run/gitvane/antigravity/antigravity`, which the host has to supply from Google's own download with a pinned hash (NGG-4350); nothing supplies it yet. The base image links the glibc loader at its standard path so the unmodified binary can start.
 
 The attachment contract requires the host to verify each digest and map each disk read-only. A trailing device may be absent. To keep later layers on their assigned devices, the host attaches the verified base SquashFS read-only in each missing earlier slot. Init mounts each present disk as SquashFS and exposes its `/nix/store` entries through the scratch-backed store overlay. Base command links point into the layer mount points; layer links point to package paths inside the mounted store. The base image contains no optional package store paths. A command supplied by an absent layer receives the task service's `UNA1` reply, which the host maps to `GuestLayerUnavailable`.
 

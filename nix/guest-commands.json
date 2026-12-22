@@ -1,6 +1,7 @@
 [
   {"path":"/bin/cat","package":"busybox","target":"bin/cat","layer":"base"},
   {"path":"/bin/cp","package":"busybox","target":"bin/cp","layer":"base"},
+  {"path":"/bin/agy","package":"antigravity","target":"bin/agy","layer":"antigravity"},
   {"path":"/bin/claude","package":"claude-code","target":"bin/claude","layer":"claude-code"},
   {"path":"/bin/codex","package":"codex","target":"bin/codex","layer":"codex"},
   {"path":"/bin/git","package":"git","target":"bin/git","layer":"base"},

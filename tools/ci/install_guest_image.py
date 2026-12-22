@@ -27,7 +27,7 @@ BASE_TYPES = guest_image_media.BASE_TYPES
 LAYER_TYPES = guest_image_media.LAYER_TYPES
 CORE_ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain')
 BUILDER_ARTIFACT = 'nix-builder'
-ARTIFACTS = (*CORE_ARTIFACTS, BUILDER_ARTIFACT)
+ARTIFACTS = (*CORE_ARTIFACTS, BUILDER_ARTIFACT, 'antigravity')
 ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
 CERTIFICATE_IDENTITY = (r'^https://github\.com/exploshot/next-git-gui/'
                         r'\.github/workflows/guest-image\.yml@refs/heads/main$')

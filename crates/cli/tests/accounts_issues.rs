@@ -171,10 +171,10 @@ async fn serve_code_fixture(
             let request: SessionRequest = serde_json::from_slice(&body).unwrap();
             let result = match request {
                 SessionRequest::Begin { kind, scope_profile } => {
-                    registry.begin(kind, scope_profile).await.map(Some)
-                }
-                SessionRequest::WaitReady { attempt_id } => {
-                    registry.wait_until_ready(&attempt_id).await.map(Some)
+                    match registry.begin(kind, scope_profile).await {
+                        Ok(status) => registry.wait_until_ready(&status.attempt_id).await.map(Some),
+                        Err(error) => Err(error),
+                    }
                 }
                 SessionRequest::Poll { attempt_id } => registry.status(&attempt_id).await.map(Some),
                 SessionRequest::Cancel { attempt_id } => {
@@ -187,12 +187,7 @@ async fn serve_code_fixture(
                     registry.deliver_callback(&url).await.map(|()| None)
                 }
             };
-            let response = match result {
-                Ok(status) => SessionResponse { status, error: None },
-                Err(error) => {
-                    SessionResponse { status: None, error: Some(SessionError::from(error)) }
-                }
-            };
+            let response = SessionResponse(result.map_err(SessionError::from));
             stream.write_all(&serde_json::to_vec(&response).unwrap()).await.unwrap();
         });
     }
@@ -663,12 +658,138 @@ fn oauth_start_failure_reports_a_typed_cause_without_polling() {
 fn oauth_session_errors_reject_service_supplied_text() {
     let hostile = br#"{"kind":"other","detail":"fixture-access-token\u001b[2J"}"#;
     assert!(serde_json::from_slice::<SessionError>(hostile).is_err());
+    for (provider, detail) in [
+        (
+            ProviderKind::GitHub,
+            providers::oauth::attempt::failure_message(
+                shared_types::provider::ProviderSignInErrorCode::AttemptLimit,
+            ),
+        ),
+        (
+            ProviderKind::GitLab,
+            providers::oauth::attempt::failure_message(
+                shared_types::provider::ProviderSignInErrorCode::AttemptLimit,
+            ),
+        ),
+    ] {
+        let response = SessionResponse(Err(SessionError::from(shared_errors::Error::Provider {
+            provider: provider.label().to_owned(),
+            detail: detail.to_owned(),
+        })));
+        let wire = serde_json::to_vec(&response).unwrap();
+        assert!(!String::from_utf8_lossy(&wire).contains(detail));
+        let decoded: SessionResponse = serde_json::from_slice(&wire).unwrap();
+        assert!(matches!(decoded.completed(), Err(shared_errors::Error::Provider {
+            provider: actual_provider, detail: actual_detail,
+        }) if actual_provider == provider.label() && actual_detail == detail));
+    }
+    let reason = providers::oauth::attempt::UNKNOWN_ATTEMPT;
+    let response = SessionResponse(Err(SessionError::from(shared_errors::Error::Validation {
+        reason: reason.to_owned(),
+    })));
+    let wire = serde_json::to_vec(&response).unwrap();
+    assert!(!String::from_utf8_lossy(&wire).contains(reason));
+    let decoded: SessionResponse = serde_json::from_slice(&wire).unwrap();
+    assert!(matches!(decoded.completed(), Err(shared_errors::Error::Validation {
+        reason: actual,
+    }) if actual == reason));
+}
+
+#[tokio::test]
+async fn oauth_startup_eof_reports_exit_and_timeout_preserves_a_running_service() {
+    let mut exited = tokio::process::Command::new("sh")
+        .args(["-c", "exit 7"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let error = gitvane_cli::oauth_session::await_startup(&mut exited).await.unwrap_err();
+    assert!(matches!(
+        error,
+        shared_errors::Error::OAuthSessionStart {
+            reason: shared_errors::OAuthSessionStartFailure::Exited
+        }
+    ));
+    let mut running = tokio::process::Command::new("sh")
+        .args(["-c", "exec sleep 60 >/dev/null"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = running.stdout.take().unwrap();
+    assert!(stdout.read_u8().await.is_err());
+    running.stdout = Some(stdout);
+    tokio::time::pause();
+    let result = tokio::time::timeout(
+        gitvane_core::oauth::SESSION_TIMEOUT * 2,
+        gitvane_cli::oauth_session::await_startup(&mut running),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(result, Err(shared_errors::Error::OAuthSessionUnavailable)));
+    assert!(running.try_wait().unwrap().is_none());
+    running.kill().await.unwrap();
+    running.wait().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn oauth_slow_provider_returns_opening_and_retains_its_network_failure() {
+    struct SlowTransport;
+    impl HttpTransport for SlowTransport {
+        fn send(&self, _request: Request) -> ResponseFuture<'_> {
+            Box::pin(async {
+                tokio::time::sleep(gitvane_core::oauth::SESSION_TIMEOUT * 2).await;
+                Err(TransportFault::with_error(
+                    providers::transport::diagnostics::ConnectionFailure::Timeout,
+                    shared_errors::Error::Transport {
+                        host: "github.com".to_owned(),
+                        username: None,
+                        cause: shared_errors::TransportCause::TimedOut,
+                    },
+                ))
+            })
+        }
+    }
+    let registry = gitvane_core::oauth::sign_in_registry_with_transport(
+        Arc::new(SlowTransport),
+        Arc::new(UnusedBrowser),
+        Arc::new(UnusedSink),
+    );
+    let first = registry
+        .begin(ProviderKind::GitHub, shared_types::provider::ProviderScopeProfile::Full)
+        .await
+        .unwrap();
+    let opening = tokio::time::timeout(
+        gitvane_core::oauth::SESSION_TIMEOUT,
+        registry.wait_until_ready(&first.attempt_id),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(opening.state, shared_types::provider::ProviderSignInState::Opening);
+    assert_eq!(opening.attempt_id, first.attempt_id);
+    let second = registry
+        .begin(ProviderKind::GitHub, shared_types::provider::ProviderScopeProfile::Full)
+        .await
+        .unwrap();
+    assert_ne!(second.attempt_id, first.attempt_id);
+    tokio::time::timeout(
+        gitvane_core::oauth::SESSION_TIMEOUT * 2,
+        registry.wait_until_settled(&first.attempt_id),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let failure = registry.status(&first.attempt_id).await.unwrap().failure.unwrap();
+    assert_eq!(failure.code, shared_types::provider::ProviderSignInErrorCode::Network);
+    assert_eq!(failure.message, providers::oauth::attempt::failure_message(failure.code));
+    registry.cancel(&second.attempt_id).await.unwrap();
 }
 
 #[tokio::test]
 async fn oauth_unresponsive_session_has_an_overall_deadline() {
     let temp = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
-    let listener = tokio::net::UnixListener::bind(temp.path().join("oauth-session.sock")).unwrap();
+    let listener =
+        tokio::net::UnixListener::bind(temp.path().join(gitvane_core::oauth::SESSION_SOCKET_NAME))
+            .unwrap();
     let directory = temp.path().to_path_buf();
     let caller = tokio::spawn(async move {
         gitvane_core::oauth::exchange_session(
@@ -680,13 +801,21 @@ async fn oauth_unresponsive_session_has_an_overall_deadline() {
     let (_stream, _) = listener.accept().await.unwrap();
     tokio::time::pause();
     tokio::time::advance(gitvane_core::oauth::SESSION_TIMEOUT).await;
-    assert!(matches!(caller.await.unwrap(), Err(shared_errors::Error::OAuthSessionUnavailable)));
+    assert!(matches!(
+        tokio::time::timeout(gitvane_core::oauth::SESSION_TIMEOUT * 2, caller)
+            .await
+            .expect("session deadline hung")
+            .unwrap(),
+        Err(shared_errors::Error::OAuthSessionUnavailable)
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn oauth_begin_waits_for_ready_without_polling() {
     let temp = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
-    let listener = tokio::net::UnixListener::bind(temp.path().join("oauth-session.sock")).unwrap();
+    let listener =
+        tokio::net::UnixListener::bind(temp.path().join(gitvane_core::oauth::SESSION_SOCKET_NAME))
+            .unwrap();
     let service = tokio::spawn(async move {
         let mut status = shared_types::provider::ProviderSignInStatus {
             attempt_id: "fixture-attempt".to_owned(),
@@ -699,19 +828,14 @@ async fn oauth_begin_waits_for_ready_without_polling() {
             account: None,
             failure: None,
         };
-        for expected in ["begin", "waitReady"] {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            stream.read_to_end(&mut request).await.unwrap();
-            let request: serde_json::Value = serde_json::from_slice(&request).unwrap();
-            assert_eq!(request["operation"], expected);
-            if expected == "waitReady" {
-                assert_eq!(request["attempt_id"], status.attempt_id);
-                status.state = shared_types::provider::ProviderSignInState::Waiting;
-            }
-            let reply = SessionResponse { status: Some(status.clone()), error: None };
-            stream.write_all(&serde_json::to_vec(&reply).unwrap()).await.unwrap();
-        }
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        stream.read_to_end(&mut request).await.unwrap();
+        let request: serde_json::Value = serde_json::from_slice(&request).unwrap();
+        assert_eq!(request["operation"], "begin");
+        status.state = shared_types::provider::ProviderSignInState::Waiting;
+        let reply = SessionResponse(Ok(Some(status)));
+        stream.write_all(&serde_json::to_vec(&reply).unwrap()).await.unwrap();
     });
     let directory = temp.path().to_path_buf();
     let output = tokio::task::spawn_blocking(move || {
@@ -765,7 +889,7 @@ fn oauth_callback_refuses_an_invalid_origin_before_contacting_a_session() {
 #[test]
 fn oauth_service_startup_holds_the_lock_before_replacing_a_stale_socket() {
     let temp = tempfile::tempdir().unwrap();
-    let socket = temp.path().join("oauth-session.sock");
+    let socket = temp.path().join(gitvane_core::oauth::SESSION_SOCKET_NAME);
     drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
     let stale = std::fs::metadata(&socket).unwrap().ino();
     let lock = std::fs::OpenOptions::new()
@@ -953,7 +1077,9 @@ fn oauth_gitlab_browser_callback_reaches_the_session_registry() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn oauth_gitlab_authorized_callback_exchanges_code_and_connects() {
     let temp = tempfile::tempdir().unwrap();
-    let listener = tokio::net::UnixListener::bind(temp.path().join("oauth-session.sock")).unwrap();
+    let listener =
+        tokio::net::UnixListener::bind(temp.path().join(gitvane_core::oauth::SESSION_SOCKET_NAME))
+            .unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let urls = Arc::new(Mutex::new(Vec::new()));
     let registry = gitvane_core::oauth::sign_in_registry_with_transport(

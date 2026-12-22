@@ -13,6 +13,8 @@ pub enum OAuthSessionStartFailure {
     Database,
     #[error("transport")]
     Transport,
+    #[error("exited before signalling readiness")]
+    Exited,
     #[error("initialization")]
     Initialization,
 }

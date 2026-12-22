@@ -14,11 +14,14 @@ const ERROR_PREFIX: &str = "Error: ";
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let mut startup = match gitvane_cli::oauth_session::startup_channel() {
-        Ok(channel) => channel,
-        Err(error) => return report_internal(&error),
-    };
+    let mut startup = None;
     let result = execute(&mut startup).await;
+    if result.is_err() && startup.is_none() {
+        startup = match gitvane_cli::oauth_session::startup_channel() {
+            Ok(channel) => channel,
+            Err(error) => return report_internal(&error),
+        };
+    }
     if let Err(error) = gitvane_cli::oauth_session::signal_startup(
         &mut startup,
         result.as_ref().map(|_| ()).map_err(Clone::clone),
@@ -58,12 +61,10 @@ async fn execute(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error>
     gitvane_cli::release_lease::launch_current(&executable)?;
     let _release = gitvane_cli::release_lease::hold_release(&executable)?;
     gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?;
+    *startup = gitvane_cli::oauth_session::startup_channel()?;
     gitvane_core::feedback_log::initialize_deferred()?;
     git_engine::structural_helper::configure_helper_executable(executable)?;
-    match run(startup).await {
-        Err(Error::CliOutputClosed) => Ok(ExitCode::from(CLOSED_OUTPUT_EXIT_CODE)),
-        result => result,
-    }
+    run(startup).await
 }
 
 async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {

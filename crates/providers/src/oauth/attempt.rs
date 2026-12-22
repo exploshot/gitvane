@@ -26,22 +26,24 @@ pub const MAX_ACTIVE_ATTEMPTS: usize = 4;
 pub const MAX_RETAINED_ATTEMPTS: usize = 16;
 pub const MAX_ATTEMPT_LIFETIME_SECONDS: u64 = 60 * 15;
 pub const ATTEMPT_ID_CHARACTERS: usize = ATTEMPT_ID_BYTES * 2;
+const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const BROWSER_LAUNCH_CHECK: Duration = Duration::from_millis(100);
 
-const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
-const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
+pub const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
+pub const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
 pub const UNMATCHED_CALLBACK: &str = "provider OAuth callback did not match a pending sign-in";
-const ATTEMPT_NOT_DEVICE_CODE: &str = "provider sign-in attempt is not a device-code sign-in";
-const ATTEMPT_ALREADY_TERMINAL: &str = "provider sign-in attempt has already finished";
-const ATTEMPT_NO_VERIFICATION_URL: &str = "provider sign-in attempt has no verification page yet";
+pub const ATTEMPT_NOT_DEVICE_CODE: &str = "provider sign-in attempt is not a device-code sign-in";
+pub const ATTEMPT_ALREADY_TERMINAL: &str = "provider sign-in attempt has already finished";
+pub const ATTEMPT_NO_VERIFICATION_URL: &str =
+    "provider sign-in attempt has no verification page yet";
 
 const MESSAGE_NOT_CONFIGURED: &str =
     "this build has no public OAuth client identifier for the provider";
-const MESSAGE_BROWSER: &str = "the system browser could not be opened";
+pub const MESSAGE_BROWSER: &str = "the system browser could not be opened";
 const MESSAGE_PROVIDER: &str = "the provider refused the sign-in request";
 const MESSAGE_NETWORK: &str = "the provider could not be reached";
 const MESSAGE_CALLBACK: &str = "the sign-in callback was rejected";
-const MESSAGE_CANCELLED: &str = "the sign-in was cancelled";
+pub const MESSAGE_CANCELLED: &str = "the sign-in was cancelled";
 const MESSAGE_EXPIRED: &str = "the sign-in request expired before it was approved";
 const MESSAGE_DENIED: &str = "the sign-in request was denied";
 const MESSAGE_LIMIT: &str = "too many sign-in attempts are already running";
@@ -362,6 +364,8 @@ impl SignInRegistry {
 
     pub async fn wait_until_ready(&self, raw: &str) -> Result<ProviderSignInStatus> {
         let attempt = self.lookup(raw).await?;
+        let deadline = tokio::time::sleep(READY_TIMEOUT);
+        tokio::pin!(deadline);
         loop {
             let notified = attempt.ready.notified();
             tokio::pin!(notified);
@@ -370,7 +374,10 @@ impl SignInRegistry {
             if status.state != ProviderSignInState::Opening {
                 return Ok(status);
             }
-            notified.await;
+            tokio::select! {
+                _ = notified => {},
+                _ = &mut deadline => return attempt.snapshot(self.clock.as_ref()).await,
+            }
         }
     }
 
@@ -411,10 +418,7 @@ impl SignInRegistry {
             return Err(Error::Validation { reason: ATTEMPT_NOT_DEVICE_CODE.to_owned() });
         }
         let _poll = attempt.poll_gate.lock().await;
-        if attempt.is_cancelled() {
-            return Err(Error::Validation { reason: ATTEMPT_ALREADY_TERMINAL.to_owned() });
-        }
-        if attempt.is_finished().await {
+        if attempt.is_cancelled() || attempt.is_finished().await {
             return Err(Error::Validation { reason: ATTEMPT_ALREADY_TERMINAL.to_owned() });
         }
         let verification_url = attempt.record.lock().await.verification_url.clone();

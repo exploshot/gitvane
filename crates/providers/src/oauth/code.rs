@@ -25,7 +25,7 @@ const CODE_PARAMETER: &str = "code";
 const STATE_PARAMETER: &str = "state";
 const ERROR_PARAMETER: &str = "error";
 const ACCESS_DENIED: &str = "access_denied";
-const REJECTED_CALLBACK: &str = "provider OAuth callback was rejected";
+pub const REJECTED_CALLBACK: &str = "provider OAuth callback was rejected";
 const REJECTED_EXCHANGE: &str = "GitLab rejected the authorization code exchange";
 const REVOKED_REFRESH: &str = "GitLab refused the refresh token; reconnect the account";
 

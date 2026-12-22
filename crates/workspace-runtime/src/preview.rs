@@ -1060,10 +1060,6 @@ impl PreviewService {
         crate::preview_mapping::read_session_adapter(&self.store, &identity, generation)
     }
 
-    pub fn revoke_authorization(&self, identity: PreviewIdentity) -> Result<()> {
-        self.store.revoke_preview_authorization(identity)
-    }
-
     pub fn live_adapter_source(
         &self,
         identity: &PreviewIdentity,

@@ -15,7 +15,8 @@ use shared_types::remote_protocol::{
     REMOTE_PROTOCOL_VERSION, ServerVersionRefusal, ServerVersionRefusalKind,
 };
 use std::ffi::OsStr;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::Permissions;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,6 +32,9 @@ const DEADLINE: Duration = Duration::from_secs(60);
 const OLDER_VERSION: u16 = FINISH_SIGNAL_PROTOCOL - 1;
 const POLL: Duration = Duration::from_millis(20);
 const TASK_REF: &str = "run-host-fixture";
+const LAUNCHER_MODE: u32 = 0o755;
+const DAEMON_LAUNCHER: &str =
+    concat!("#!/bin/sh\nexec '", env!("CARGO_BIN_EXE_gitvane-daemon"), "' \"$@\"\n");
 const SHELL_SCRIPT: &str = "trap 'exit 0' TERM; while :; do /bin/sleep 1; done";
 
 fn target() -> DaemonArtifactTarget {
@@ -46,17 +50,17 @@ fn target() -> DaemonArtifactTarget {
 fn install_daemon(resources: &Path) {
     let bundle = resources.join("daemon-bundles").join(target().as_str());
     std::fs::create_dir_all(&bundle).unwrap();
-    let binary = std::fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_gitvane-daemon"), bundle.join(DAEMON_ARTIFACT_FILENAME))
-        .unwrap();
+    let launcher = bundle.join(DAEMON_ARTIFACT_FILENAME);
+    std::fs::write(&launcher, DAEMON_LAUNCHER).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(LAUNCHER_MODE)).unwrap();
     let manifest = serde_json::json!({
         "schemaVersion": DAEMON_ARTIFACT_SCHEMA_VERSION,
         "product": DAEMON_ARTIFACT_FILENAME,
         "binaryVersion": env!("CARGO_PKG_VERSION"),
         "protocolVersion": REMOTE_PROTOCOL_VERSION,
         "target": target(),
-        "byteLength": binary.len(),
-        "sha256": format!("{:x}", Sha256::digest(&binary)),
+        "byteLength": DAEMON_LAUNCHER.len(),
+        "sha256": format!("{:x}", Sha256::digest(DAEMON_LAUNCHER)),
     });
     std::fs::write(bundle.join("manifest.json"), manifest.to_string()).unwrap();
 }

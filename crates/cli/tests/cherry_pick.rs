@@ -97,7 +97,14 @@ fn cherry_pick_abort_restores_head_before_an_already_applied_prefix() {
     assert!(fixture.path.join(AFTER_PATH).exists());
     let conflicts = git_engine::get_merge_conflicts(fixture.path.to_str().unwrap()).unwrap();
     assert!(!conflicts.is_empty());
+    let applied = fixture.repo.head().unwrap().target();
     let (exit, reply) = json_in(&fixture.path, ["cherry-pick", "--abort"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_eq!(reply["code"], "validation", "{reply}");
+    assert!(reply["message"].as_str().unwrap().contains("--yes"), "{reply}");
+    assert_eq!(fixture.repo.head().unwrap().target(), applied);
+    assert!(git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
+    let (exit, reply) = json_in(&fixture.path, ["cherry-pick", "--abort", "--yes"]);
     assert_eq!(exit, 0, "{reply}");
     common::assert_success(&reply, "cherry-pick", "abortCherryPick");
     assert_eq!(reply["result"]["data"]["commitOid"], target.to_string());

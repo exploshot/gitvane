@@ -4441,25 +4441,15 @@ fn proven_recovery_identity(
 }
 
 #[cfg(target_os = "linux")]
-enum RecoveryDirectoryFormat {
-    Short,
-    Full,
-}
-
-#[cfg(target_os = "linux")]
-fn assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
-    directory_format: RecoveryDirectoryFormat,
-) {
+#[test]
+fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let mut vm = std::process::Command::new("sleep").arg("30").spawn().expect("vm child");
     let mut sidecar = std::process::Command::new("sleep").arg("30").spawn().expect("sidecar child");
     let runtime_root = fixture._root.path().join("runtime");
     fs::create_dir(&runtime_root).expect("runtime root");
-    let directory_name = match directory_format {
-        RecoveryDirectoryFormat::Short => &id.as_str()[..SESSION_DIRECTORY_ID_BYTES],
-        RecoveryDirectoryFormat::Full => id.as_str(),
-    };
+    let directory_name = &id.as_str()[..SESSION_DIRECTORY_ID_BYTES];
     let runtime = runtime_root.join(directory_name);
     fs::create_dir(&runtime).expect("runtime session");
     fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
@@ -4496,14 +4486,6 @@ fn assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
     assert!(!scratch_path.exists());
     let _ = vm.wait();
     let _ = sidecar.wait();
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
-    assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
-        RecoveryDirectoryFormat::Short,
-    );
 }
 
 #[tokio::test]

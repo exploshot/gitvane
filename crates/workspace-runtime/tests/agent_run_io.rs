@@ -100,7 +100,6 @@ fn egress_denial_host_validation_rejects_request_secrets() {
 
 struct RecordingRunner {
     direct: DirectProcessRunner,
-    inputs: Arc<Mutex<Vec<AgentRunInput>>>,
 }
 
 impl AgentRunner for RecordingRunner {
@@ -109,7 +108,6 @@ impl AgentRunner for RecordingRunner {
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
-        self.inputs.lock().expect("inputs lock").push(context.input.clone());
         self.direct.start(context)
     }
 
@@ -139,7 +137,6 @@ struct Fixture {
     leases: Arc<LeaseService>,
     launch: RunLaunchConfig,
     services: RunServices,
-    inputs: Arc<Mutex<Vec<AgentRunInput>>>,
 }
 
 async fn fixture() -> Fixture {
@@ -175,10 +172,8 @@ async fn fixture_with_argument(argument: &str) -> Fixture {
             vec![(OsString::from(PATH_VARIABLE), std::env::var_os(PATH_VARIABLE).expect("PATH"))],
         )
         .expect("launch");
-    let inputs = Arc::new(Mutex::new(Vec::new()));
     let runner = Arc::new(RecordingRunner {
         direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)),
-        inputs: Arc::clone(&inputs),
     });
     let services = RunServices::new(
         Arc::clone(&scope),
@@ -192,7 +187,7 @@ async fn fixture_with_argument(argument: &str) -> Fixture {
     .with_history_root(scratch.path().to_path_buf())
     .with_runner_for_test(runner);
     services.reconcile().await.expect("reconcile");
-    Fixture { _scratch: scratch, path, scope, store, leases, launch, services, inputs }
+    Fixture { _scratch: scratch, path, scope, store, leases, launch, services }
 }
 
 fn request(path: &Path, seed: u8, instructions: &str) -> AgentRunRequest {

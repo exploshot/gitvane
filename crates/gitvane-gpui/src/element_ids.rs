@@ -2789,6 +2789,12 @@ pub const AGENT_RUN_OPEN_WORKTREE_ID: &str = "agent-run-open-worktree";
 const AGENT_RUN_ARTIFACT_PREFIX: &str = "agent-run-artifact-";
 
 prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX, &str);
+
+const AGENT_TOOL_CALL_ALLOW_PREFIX: &str = "agent-tool-call-allow-";
+const AGENT_TOOL_CALL_DENY_PREFIX: &str = "agent-tool-call-deny-";
+
+prefixed_id!(agent_tool_call_allow_id, AGENT_TOOL_CALL_ALLOW_PREFIX, &str);
+prefixed_id!(agent_tool_call_deny_id, AGENT_TOOL_CALL_DENY_PREFIX, &str);
 pub const AGENT_RUN_CONSOLE_ID: &str = "agent-run-console";
 pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
 pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";

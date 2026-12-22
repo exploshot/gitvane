@@ -10,6 +10,7 @@ pub const QUEUE_LABEL_REVIEW: &str = "Review requested";
 pub const QUEUE_LABEL_CHECKS: &str = "Checks failing";
 pub const QUEUE_LABEL_CONFLICTS: &str = "Merge conflicts";
 pub const QUEUE_LABEL_AGENT: &str = "Agent finished";
+pub const QUEUE_LABEL_AGENT_ASKS: &str = "Agent asks";
 pub const QUEUE_LABEL_BEHIND: &str = "Behind remote";
 pub const QUEUE_LABEL_MISSING: &str = "Repository missing";
 pub const RELOCATE_REPOSITORY: &str = "Locate";
@@ -87,6 +88,13 @@ pub fn queue_plan_text(title: &str, needs_you: usize) -> String {
 
 pub fn queue_agent_text(title: &str) -> String {
     format!("{title} finished")
+}
+
+pub fn queue_agent_asks_text(title: &str, calls: usize) -> String {
+    match calls {
+        1 => format!("{title} waits to use a tool"),
+        _ => format!("{title} waits to use tools: {calls} calls"),
+    }
 }
 
 pub fn queue_meta(source: &str, age: Option<&str>) -> String {

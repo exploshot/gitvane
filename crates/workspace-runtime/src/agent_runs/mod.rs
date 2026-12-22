@@ -16,6 +16,7 @@ use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use crate::stack_mutation::execute_guarded_stack_mutation;
+use crate::waiting_tool_calls::WaitingToolCalls;
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::{McpHostChannel, SelectedCliProfile};
@@ -276,6 +277,7 @@ pub trait RunMcpHost: Send + Sync {
         grant: RunToolGrant,
         effective: EffectiveConfiguration,
         relay_exited: Arc<RelayExitSignal>,
+        waiting: Arc<WaitingToolCalls>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 }
 
@@ -493,6 +495,7 @@ pub struct RunServices {
     micro_vm_redetector: Option<Arc<MicroVmRedetector>>,
     redetect_lock: Arc<Mutex<()>>,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
+    waiting_tool_calls: Arc<WaitingToolCalls>,
     injected_credentials: InjectedCredentials,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
@@ -927,9 +930,9 @@ fn is_inbox_recoverable_failure(failure: &RunFailure) -> bool {
 
 fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
     match reason {
-        AgentToolingRejection::Denied | AgentToolingRejection::RetrievalWithDocumentEdge => {
-            RunFailure::ToolDenied
-        }
+        AgentToolingRejection::Denied
+        | AgentToolingRejection::RetrievalWithDocumentEdge
+        | AgentToolingRejection::CallNotWaiting => RunFailure::ToolDenied,
         AgentToolingRejection::StaleGrant => RunFailure::ToolStaleGrant,
         AgentToolingRejection::TimedOut => RunFailure::ToolTimedOut,
         AgentToolingRejection::Cancelled => RunFailure::ToolCancelled,

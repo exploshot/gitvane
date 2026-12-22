@@ -2,14 +2,14 @@ use gpui::prelude::*;
 use gpui::{Div, FocusHandle, div, px};
 use shared_types::AgentRunId;
 
-use crate::atoms::{ActionHandler, action_click, secondary_button};
+use crate::atoms::{ActionHandler, BadgeTone, action_click, secondary_button};
 use crate::copy;
 use crate::element_ids::{
     AGENT_MAP_EMPTY_SELECTOR, AGENT_MAP_NEW_TASK_ID, AGENT_MAP_NODE_PREFIX,
     AGENT_MAP_OPEN_FLOWS_ID, AGENT_MAP_SELECTOR, prefixed_id,
 };
 use crate::model::{
-    AgentMap, AgentMapSession, AgentRunAction, AgentsMode, MapNode, MapTarget, Rect,
+    AgentMap, AgentMapSession, AgentRunAction, AgentRunsModel, AgentsMode, MapNode, MapTarget, Rect,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{FlowNodeCard, empty_state, flow_node_card};
@@ -18,17 +18,19 @@ use crate::organisms::{
 };
 use crate::theme;
 
-fn card(slot: usize, node: &MapNode, selected: bool, rect: Rect, scale: f32) -> Div {
+fn card(slot: usize, node: &MapNode, asks: bool, selected: bool, rect: Rect, scale: f32) -> Div {
+    let state =
+        if asks { Some((BadgeTone::Warning, copy::QUEUE_LABEL_AGENT_ASKS)) } else { node.state };
     flow_node_card(&FlowNodeCard {
         selector: prefixed_id(AGENT_MAP_NODE_PREFIX, &slot.to_string()),
         kind: node.kind,
         label: &node.label,
         meta: node.meta.clone(),
-        accent: node.state.map_or(theme::palette().text_muted, |(tone, _)| tone.color()),
+        accent: state.map_or(theme::palette().text_muted, |(tone, _)| tone.color()),
         bar: node.lit,
         rect,
         selected,
-        state: node.state,
+        state,
         scale,
         label_lines: theme::MULTIPLAN_LABEL_LINES,
         compact: false,
@@ -37,6 +39,7 @@ fn card(slot: usize, node: &MapNode, selected: bool, rect: Rect, scale: f32) -> 
 
 pub fn agent_map(
     map: &AgentMap,
+    runs: &AgentRunsModel,
     session: &AgentMapSession,
     selected: Option<AgentRunId>,
     focus: &FocusHandle,
@@ -48,7 +51,9 @@ pub fn agent_map(
         let cards = visible_cards(&map.scene, viewport, |slot, rect| {
             let node = map.nodes.get(slot)?;
             let picked = matches!(&node.target, MapTarget::Run(id) if Some(*id) == selected);
-            Some(card(slot, node, picked, rect, viewport.scale))
+            let asks =
+                matches!(&node.target, MapTarget::Run(id) if runs.calls_of(*id).next().is_some());
+            Some(card(slot, node, asks, picked, rect, viewport.scale))
         });
         framed_canvas(
             focus,

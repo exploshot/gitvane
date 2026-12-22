@@ -94,5 +94,6 @@ pub mod stack_submission_sources;
 pub mod team_document_endpoint;
 pub mod team_thread_post_back;
 pub mod user_layers;
+pub mod waiting_tool_calls;
 
 pub use agent_mcp::rpc;

@@ -130,6 +130,7 @@ pub mod team_thread_mirror;
 pub mod transport;
 pub mod unix_millis;
 pub mod user_layers;
+pub mod waiting_tool_calls;
 pub mod workdir_files;
 pub mod worker_control;
 pub mod worktree_overview;

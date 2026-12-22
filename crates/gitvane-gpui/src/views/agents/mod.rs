@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use gpui::prelude::*;
@@ -14,6 +15,7 @@ use gpui_base::v_flex;
 
 use super::settings::report_to;
 use crate::atoms::{ActionHandler, SearchInput, search_state, split_gutter, split_pane_handle};
+use gitvane_core::run_host::RunOwner;
 use workspace_runtime::flows;
 
 use crate::agent_run_backend::AgentRunBackend;
@@ -33,8 +35,8 @@ use crate::model::{
     AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionGate,
     DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
     FlowListing, FlowTab, IsolationFix, ManagedPage, Rect, ReplayOutcome, RepositoryChoice,
-    RunControl, RunDraft, RunGroup, RunRow, Selection, SourceState, SplitSide, TaskBase,
-    canvas_centre, metrics_view, publish_notice, step_target,
+    RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase, canvas_centre,
+    metrics_view, publish_notice, run_title, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -49,6 +51,7 @@ use crate::theme;
 use channels::ChannelsState;
 use reload_state::{ReloadState, RunsJob};
 use shared_types::AgentRunId;
+use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowRecord;
 
 mod channels;
@@ -73,6 +76,8 @@ pub struct AgentsView {
     task: Option<AgentTaskDraft>,
     task_focus: FocusHandle,
     published_attention: Option<String>,
+    run_owner: Option<Arc<RunOwner>>,
+    calls_in_flight: bool,
     console_list: ListState,
     flow_rail_scroll: ScrollHandle,
     flow_runs_scroll: ScrollHandle,
@@ -125,6 +130,8 @@ impl AgentsView {
             task: None,
             task_focus: cx.focus_handle(),
             published_attention: None,
+            run_owner: None,
+            calls_in_flight: false,
             console_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX)),
             flow_rail_scroll: ScrollHandle::new(),
             flow_runs_scroll: ScrollHandle::new(),
@@ -159,7 +166,7 @@ impl AgentsView {
     }
 
     pub fn running_agents(&self) -> Option<(PathBuf, usize)> {
-        let running = self.runs.group_count(RunGroup::Active);
+        let running = self.runs.running_count();
         self.repository.clone().filter(|_| running > 0).map(|path| (path, running))
     }
 
@@ -187,7 +194,12 @@ impl AgentsView {
             self.repository = active.map(Path::to_path_buf);
             self.task = None;
             self.dismiss_run_load_failures(cx);
+            self.messages.update(cx, |messages, cx| {
+                messages.dismiss_group(copy::AGENT_TOOL_CALLS_GROUP, cx);
+            });
             self.epoch += 1;
+            self.run_owner = None;
+            self.calls_in_flight = false;
             self.poll_in_flight = false;
             self.rerun_pending = false;
             self.flow_started = false;
@@ -253,6 +265,7 @@ impl AgentsView {
         if self.store_changed || !self.runs.loaded() {
             self.refresh_changed_runs(cx);
         }
+        self.refresh_waiting_calls(cx);
         if self.shown && self.runs.active_count() > 0 {
             cx.notify();
         }
@@ -434,6 +447,87 @@ impl AgentsView {
                 messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx);
             }
         });
+    }
+
+    fn refresh_waiting_calls(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.repository_key() else {
+            return;
+        };
+        let asked = self.runs.running_count() > 0 || !self.runs.waiting_calls().is_empty();
+        if self.calls_in_flight || !asked {
+            return;
+        }
+        self.calls_in_flight = true;
+        let work = self.runs_backend.waiting_tool_calls(PathBuf::from(key), self.run_owner.clone());
+        self.runs_job(
+            RunsJob::new(
+                None,
+                copy::AGENT_TOOL_CALLS_LOAD_FAILED,
+                copy::AGENT_TOOL_CALLS_LOAD_GROUP,
+            )
+            .failing(|view| view.calls_in_flight = false),
+            work,
+            |view, (owner, waiting), cx| {
+                view.calls_in_flight = false;
+                view.run_owner = Some(owner);
+                view.show_waiting_calls(waiting.into_iter().map(|held| held.call).collect(), cx);
+            },
+            cx,
+        );
+    }
+
+    fn show_waiting_calls(&mut self, calls: Vec<WaitingToolCall>, cx: &mut Context<Self>) {
+        let known = self.runs.waiting_calls().to_vec();
+        if !self.runs.apply_waiting_calls(calls) {
+            return;
+        }
+        let runs = &self.runs;
+        let waiting = runs.waiting_calls();
+        self.messages.update(cx, |messages, cx| {
+            let codes = waiting.iter().map(|call| call.call_id.as_str()).collect::<Vec<_>>();
+            messages.dismiss_group_except(copy::AGENT_TOOL_CALLS_GROUP, &codes, cx);
+            for call in waiting.iter().filter(|call| !known.contains(call)) {
+                let Some(run) = runs.run(call.run_id) else {
+                    continue;
+                };
+                let text = copy::agent_tool_call_notice(&run_title(run), call.tool.wire_name());
+                let key = MessageKey {
+                    group: copy::AGENT_TOOL_CALLS_GROUP.to_owned(),
+                    kind: MessageKind::AgentRunFailed,
+                    code: Some(call.call_id.clone()),
+                };
+                messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    fn answer_tool_call(&mut self, call_id: &str, approve: bool, cx: &mut Context<Self>) {
+        let (Some(key), Some(call)) = (self.repository_key(), self.runs.take_waiting_call(call_id))
+        else {
+            return;
+        };
+        let waiting = self.runs.waiting_calls().iter().map(|call| call.call_id.as_str());
+        let codes = waiting.collect::<Vec<_>>();
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group_except(copy::AGENT_TOOL_CALLS_GROUP, &codes, cx);
+        });
+        let work = self.runs_backend.answer_tool_call(
+            PathBuf::from(key),
+            self.run_owner.clone(),
+            call,
+            approve,
+        );
+        self.runs_job(
+            RunsJob::new(
+                Some(copy::JOB_ANSWERING_TOOL_CALL),
+                copy::AGENT_TOOL_CALL_ANSWER_FAILED,
+                copy::AGENT_TOOL_CALL_ANSWER_GROUP,
+            ),
+            work,
+            |_, (), _| {},
+            cx,
+        );
     }
 
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
@@ -712,6 +806,9 @@ impl AgentsView {
                 }
             }
             AgentRunAction::DismissConfirm => self.runs.cancel_confirm(),
+            AgentRunAction::AnswerToolCall { call_id, approve } => {
+                self.answer_tool_call(&call_id, approve, cx);
+            }
             AgentRunAction::SetTab(tab) => {
                 self.runs.set_tab(tab);
                 self.load_output_if_wanted(cx);

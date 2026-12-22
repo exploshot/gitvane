@@ -1143,6 +1143,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.bus.release-run",
         "agent.bus.bridge",
         "agent.tool.grant-approve",
+        "agent.tool.waiting",
+        "agent.tool.answer",
         "agent.tool.server",
         "agent.tool.scope",
         "agent.conflict.discard",
@@ -1251,6 +1253,7 @@ fn initialize_and_list_match_the_clap_tree() {
     for (id, command) in [
         (3, json!(["branch", "delete", "--on-remote", "origin", "topic"])),
         (4, json!(["flow", "run", "approve", "execution", "--revision", "1"])),
+        (5, json!(["agent", "tool", "answer", "0123456789abcdef", "approve"])),
     ] {
         let refused = server.send(&json!({
             "jsonrpc": "2.0", "id": id, "method": "tools/call",

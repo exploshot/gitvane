@@ -37,6 +37,8 @@ pub enum AgentToolingRejection {
     ServerActivationRejected,
     #[error("agent tool server launch was rejected")]
     ServerLaunchRejected,
+    #[error("the tool call no longer waits for an answer, or it is not the call that was shown")]
+    CallNotWaiting,
 }
 
 #[derive(

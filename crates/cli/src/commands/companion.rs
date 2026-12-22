@@ -44,7 +44,7 @@ const SERVING: &str = "serving paired phones as ";
 const PAIR_NEEDS_TERMINAL: &str = "pairing asks for a confirmation and needs a terminal";
 const PAIR_PROMPT: &str = "Pair this phone? Confirm only if it shows the same fingerprint [y/N] ";
 const GIVEN_NAME: &str = "name given by the phone: ";
-const PAIR_CONFIRM: &str = "y";
+pub(crate) const PAIR_CONFIRM: &str = "y";
 const PAIR_CONFIRMED: &str = "phone paired";
 const PAIR_DECLINED: &str = "phone rejected";
 const PAIR_ENDED: &str = "the pairing code expired or the phone left";
@@ -61,6 +61,7 @@ pub enum Capability {
     SteerRuns,
     Reviews,
     ToolOutput,
+    ToolCalls,
 }
 
 impl From<Capability> for CompanionCapability {
@@ -71,6 +72,7 @@ impl From<Capability> for CompanionCapability {
             Capability::SteerRuns => Self::SteerRuns,
             Capability::Reviews => Self::SubmitReviews,
             Capability::ToolOutput => Self::ReadToolOutput,
+            Capability::ToolCalls => Self::DecideToolCalls,
         }
     }
 }
@@ -171,6 +173,7 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::SteerRuns => "steer-runs",
         CompanionCapability::SubmitReviews => "reviews",
         CompanionCapability::ReadToolOutput => "tool-output",
+        CompanionCapability::DecideToolCalls => "tool-calls",
     }
 }
 
@@ -223,7 +226,7 @@ fn endpoint_lines(endpoint: &EndpointStatus) -> String {
         .collect()
 }
 
-async fn read_answer() -> Result<String, Error> {
+pub(crate) async fn read_answer() -> Result<String, Error> {
     let (answered, answer) = oneshot::channel();
     std::thread::spawn(move || {
         let mut line = String::new();

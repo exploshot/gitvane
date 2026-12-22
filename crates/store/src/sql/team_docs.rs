@@ -189,9 +189,8 @@ pub fn merge_team_snapshot(
     identifier(document)?;
     let snapshot_key = RecordKey::new().text(document).text(TEAM_SNAPSHOT_ID);
     store.durable().commit_optimistic(|snapshot| {
-        let expected = snapshot
-            .get(&TEAM_CHANGE_LOG, &snapshot_key)?
-            .map_or(RecordVersion::ABSENT, |record| record.version);
+        let previous = snapshot.get(&TEAM_CHANGE_LOG, &snapshot_key)?;
+        let expected = previous.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
         let merged = merge(&changes_in(snapshot, document)?)?;
         let mut writes = WriteSet::new();
         writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;

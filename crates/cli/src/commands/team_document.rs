@@ -1,18 +1,17 @@
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
-use git_engine::Converged;
-use gitvane_core::team_document_endpoint::{bind_team_endpoint, skipped_entry_text};
-use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
+use gitvane_core::team_document_endpoint::{
+    PeerDocumentReplica, bind_team_endpoint, skipped_entry_text,
+};
+use providers::team_document_iroh::TeamDocumentEndpoint;
 use serde::Serialize;
-use shared_errors::{Error, TeamDocumentRejection};
+use shared_errors::Error;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use team_docs::DeviceId;
 use workspace_runtime::presence::PresenceHost;
-use workspace_runtime::team_document_sync::{
-    PeerDocumentReplica, TeamDocumentSyncRequest, peer_ref_name,
-};
+use workspace_runtime::team_document_sync::{TeamDocumentSyncRequest, peer_ref_name};
 
 const CREATE_ABOUT: &str = "Create a signed team document bound to this repository";
 const SYNC_ABOUT: &str = "Publish, push, fetch and merge a team document";
@@ -97,7 +96,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let (announcement, text) = announce(&endpoint);
             eprintln!("{text}");
             let ended = tokio::select! {
-                served = endpoint.serve(Arc::new(replica), presence) => served,
+                served = endpoint.serve(replica, presence) => served,
                 interrupt = tokio::signal::ctrl_c() => {
                     interrupt.map_err(|error| Error::Ipc { detail: error.to_string() })
                 }
@@ -109,8 +108,9 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
         TeamDocumentCommand::SyncPeer { document, peer, address } => {
             let (replica, _, endpoint) = bind(target).await?;
             let synced = async {
-                let routes = peer_routes(&replica.0, peer.as_deref(), &address)?;
-                Ok::<_, Error>(endpoint.sync_peers(&replica, &document, &routes).await)
+                let peer = peer.as_deref().map(DeviceId::from_hex).transpose()?;
+                let routes = replica.0.sync_routes(peer, &address, endpoint.has_relay())?;
+                Ok::<_, Error>(endpoint.sync_peers(replica.as_ref(), &document, &routes).await)
             }
             .await;
             endpoint.close().await;
@@ -156,57 +156,14 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
     }
 }
 
-fn peer_routes(
-    replica: &PeerDocumentReplica,
-    peer: Option<&str>,
-    addresses: &[SocketAddr],
-) -> Result<Vec<(DeviceId, Vec<SocketAddr>)>, Error> {
-    let Some(peer) = peer else {
-        let routes = replica.peer_routes()?;
-        if routes.is_empty() {
-            return Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer });
-        }
-        return Ok(routes);
-    };
-    let id = DeviceId::from_hex(peer)?;
-    let (device, mut known) = replica
-        .peer_routes()?
-        .into_iter()
-        .find(|(device, _)| *device == id)
-        .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer })?;
-    for address in addresses {
-        replica.remember_peer_address(&id, *address)?;
-        if !known.contains(address) {
-            known.push(*address);
-        }
-    }
-    Ok(vec![(device, known)])
-}
-
-struct IrohReplica(Arc<PeerDocumentReplica>);
-
-impl TeamDocumentReplica for IrohReplica {
-    async fn converge(
-        &self,
-        document: String,
-        remote: Option<Vec<u8>>,
-    ) -> Result<Converged, Error> {
-        self.0.converge(document, remote).await
-    }
-
-    async fn trusted_devices(&self) -> Result<Vec<String>, Error> {
-        self.0.trusted_devices()
-    }
-}
-
 async fn bind(
     target: &Target,
-) -> Result<(IrohReplica, Arc<PresenceHost>, TeamDocumentEndpoint), Failure> {
-    let replica = Arc::new(target.local()?.peer_document_replica()?);
+) -> Result<(Arc<PeerDocumentReplica>, Arc<PresenceHost>, TeamDocumentEndpoint), Failure> {
+    let replica = Arc::new(PeerDocumentReplica(target.local()?.peer_document_replica()?));
     let trusted = Arc::clone(&replica);
     let (endpoint, presence) =
-        bind_team_endpoint(replica.key(), move || trusted.trusted_devices()).await?;
-    Ok((IrohReplica(replica), presence, endpoint))
+        bind_team_endpoint(replica.0.key(), move || trusted.0.trusted_devices()).await?;
+    Ok((replica, presence, endpoint))
 }
 
 fn skipped_warning(

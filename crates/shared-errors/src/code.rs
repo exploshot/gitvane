@@ -386,6 +386,8 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::Mutation } => "team_document_mutation", Internal,
     Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier } => "team_document_invalid_identifier", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::OutdatedUpdate } => "team_document_outdated_update", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::NoTrustedPeer } => "team_document_no_trusted_peer", Unavailable,
+    Error::TeamDocument { reason: TeamDocumentRejection::PeerAddressUnavailable } => "team_document_peer_address_unavailable", Unavailable,
     Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer } => "team_document_untrusted_peer", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::MalformedPeerRequest } => "team_document_malformed_peer_request", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::MalformedEdge } => "team_document_malformed_edge", InvalidInput,

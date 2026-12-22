@@ -420,6 +420,7 @@ pub const CONSEQUENCE_CHANGED_PATHS: &str = "Paths this operation will change";
 pub const CONSEQUENCE_REMOVED_WORKTREES: &str = "Worktrees removed";
 pub const CONSEQUENCE_TRUNCATED: &str =
     "The engine capped this list. More is affected than is shown here.";
+pub const CONSEQUENCE_UNKNOWN: &str = "The impact of this operation is unknown.";
 pub const CONSEQUENCE_BLOCKERS_HEADING: &str = "This operation cannot proceed:";
 pub const BLOCKER_WORKTREE_IS_CURRENT: &str = "This is the current worktree and cannot be removed.";
 pub const BLOCKER_WORKTREE_LOCKED: &str = "The worktree is locked. Unlock it before removing it.";

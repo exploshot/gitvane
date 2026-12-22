@@ -1,12 +1,13 @@
 use shared_types::{
     BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutRequest,
-    CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, HistoryEdit,
-    PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest, StashEntry,
-    TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
+    CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, DestructiveOperation,
+    HistoryEdit, PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest,
+    StashEntry, TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::agent_task_draft::TaskBase;
+use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::management::{
     ManagementAction, ManagementConfirmation, ManagementPlan, ManagementTab, apply_stash_plan,
     drop_stash_plan, pop_stash_plan,
@@ -1549,6 +1550,7 @@ struct Prompt {
 struct Open {
     target: ContextTarget,
     confirm: Option<Confirmation>,
+    preview: Option<Preview>,
     choosing_mainline: bool,
     choosing_reset: bool,
     prompt: Option<Prompt>,
@@ -1559,6 +1561,22 @@ struct Open {
 struct Confirmation {
     command: ContextCommand,
     mainline: u32,
+}
+
+#[derive(Debug, Clone)]
+struct Preview {
+    head: Option<HeadTip>,
+    read: ConsequenceRead,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HeadTip {
+    name: String,
+    oid: String,
+}
+
+fn head_tip(head: Option<&BranchRef>) -> Option<HeadTip> {
+    head.map(|branch| HeadTip { name: branch.name.clone(), oid: branch.target_sha.clone() })
 }
 
 #[derive(Debug, Default)]
@@ -1652,6 +1670,7 @@ impl ContextMenu {
         self.open = Some(Open {
             target,
             confirm: None,
+            preview: None,
             choosing_mainline: false,
             choosing_reset: false,
             prompt: None,
@@ -1706,6 +1725,47 @@ impl ContextMenu {
             confirm: copy::CONFIRM_ACTION,
             subject,
         })
+    }
+
+    pub fn preview_request(
+        &mut self,
+        head: Option<&BranchRef>,
+    ) -> Option<(u64, DestructiveOperation)> {
+        let open = self.open.as_mut()?;
+        let confirm = open.confirm?;
+        let operation = match confirm.command {
+            C::ResetHard => DestructiveOperation::ResetHard {
+                branch_name: head?.name.clone(),
+                target_oid: tip_oid(&open.target)?.to_owned(),
+            },
+            C::DropCommit => {
+                DestructiveOperation::DropCommit { commit_oid: tip(&open.target)?.sha.to_owned() }
+            }
+            C::Revert => DestructiveOperation::RevertCommit {
+                commit_oid: tip(&open.target)?.sha.to_owned(),
+                mainline_parent_index: confirm.mainline,
+            },
+            _ => return None,
+        };
+        open.preview = Some(Preview { head: head_tip(head), read: ConsequenceRead::Pending });
+        Some((self.generation, operation))
+    }
+
+    pub fn set_consequence(&mut self, generation: u64, read: ConsequenceRead) {
+        let current = self.generation;
+        let open = self.open.as_mut().filter(|_| generation == current);
+        if let Some(preview) = open.and_then(|open| open.preview.as_mut()) {
+            preview.read = read;
+        }
+    }
+
+    pub fn consequence_view(&self) -> ConsequenceView {
+        let preview = self.open.as_ref().and_then(|open| open.preview.as_ref());
+        match preview.map(|preview| &preview.read) {
+            Some(read @ ConsequenceRead::Ready(_)) => ConsequenceView::of(read),
+            Some(ConsequenceRead::Failed) => ConsequenceView::unknown(),
+            Some(ConsequenceRead::Pending) | None => ConsequenceView::none(),
+        }
     }
 
     pub fn picker(&self) -> Option<Picker<'_>> {
@@ -1829,6 +1889,10 @@ impl ContextMenu {
         let Some(confirm) = open.confirm else {
             return Ok(None);
         };
+        if open.preview.as_ref().is_some_and(|preview| preview.head != head_tip(head)) {
+            self.close();
+            return Err(OperationRefusal::TargetChanged);
+        }
         let outcome = effect_on_mainline(&open.target, confirm.command, head, confirm.mainline)?;
         self.close();
         Ok(Some(outcome))

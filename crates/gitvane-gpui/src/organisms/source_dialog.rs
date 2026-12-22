@@ -164,6 +164,9 @@ fn path_browser(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     ]
     .into_iter()
     .chain(browser)
+    .chain(
+        form.has_listing().then(|| meta_text(copy::REMOTE_HIDDEN_ENTRIES_HINT).into_any_element()),
+    )
     .collect()
 }
 

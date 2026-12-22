@@ -81,6 +81,8 @@ struct FakeSession {
     shutdowns: Arc<AtomicUsize>,
     failing_shutdown: bool,
     closed_peer_report: Option<&'static str>,
+    index: usize,
+    ended_below: Arc<AtomicUsize>,
 }
 
 fn session_endpoint(index: usize) -> String {
@@ -190,7 +192,7 @@ impl RemoteSession for FakeSession {
     }
 
     fn ended(&self) -> bool {
-        matches!(self.probe, Probe::PeerClosed)
+        self.index < self.ended_below.load(Ordering::SeqCst)
     }
 
     fn closed_peer_report(&self) -> SessionFuture<'_, Option<String>> {
@@ -240,6 +242,7 @@ struct FakeConnector {
     connects: AtomicUsize,
     probes: Arc<AtomicUsize>,
     shutdowns: Arc<AtomicUsize>,
+    ended_below: Arc<AtomicUsize>,
     intents: Mutex<Vec<RemoteConnectIntent>>,
 }
 
@@ -263,6 +266,7 @@ impl FakeConnector {
             connects: AtomicUsize::new(0),
             probes: Arc::new(AtomicUsize::new(0)),
             shutdowns: Arc::new(AtomicUsize::new(0)),
+            ended_below: Arc::new(AtomicUsize::new(0)),
             intents: Mutex::new(Vec::new()),
         }
     }
@@ -332,6 +336,8 @@ impl RemoteSessionConnector for FakeConnector {
                 shutdowns: Arc::clone(&self.shutdowns),
                 failing_shutdown: self.failing_shutdown,
                 closed_peer_report: self.closed_peer_report,
+                index: attempt,
+                ended_below: Arc::clone(&self.ended_below),
             }) as Arc<dyn RemoteSession>)
         })
     }
@@ -573,6 +579,19 @@ async fn local_and_expired_session_paths_fail_without_connecting() {
         Error::RemoteSessionUnavailable.code()
     );
     assert_eq!(connector.connects(), 0);
+}
+
+#[tokio::test]
+async fn connecting_again_replaces_an_ended_session() {
+    let connector = FakeConnector::open(Probe::ChangeToken);
+    let (reopener, _reopen) = reopen_over(&connector);
+    assert_eq!(reopener.connect(RECENT.to_owned()).await.unwrap(), session_endpoint(0));
+    connector.ended_below.store(1, Ordering::SeqCst);
+    assert!(reopener.sessions().unwrap().live_endpoints.is_empty());
+    assert_eq!(reopener.connect(RECENT.to_owned()).await.unwrap(), session_endpoint(1));
+    assert_eq!(connector.connects(), 2);
+    assert_eq!(connector.shutdowns(), 1);
+    assert_eq!(reopener.sessions().unwrap().live_endpoints, endpoints(&[1]));
 }
 
 #[tokio::test]

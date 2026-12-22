@@ -92,6 +92,9 @@ fn unsynced_label(summary: &RepositorySummary) -> Option<String> {
     match (summary.tracking, summary.ahead) {
         (Tracking::NoUpstream, _) => Some(copy::NO_UPSTREAM.to_owned()),
         (Tracking::Upstream, Some(ahead)) if ahead > 0 => Some(copy::ahead(ahead)),
+        (Tracking::Upstream, Some(_)) if summary.behind == Some(0) => {
+            Some(copy::SYNCHRONIZED.to_owned())
+        }
         (Tracking::Upstream | Tracking::Unknown | Tracking::Detached, _) => None,
     }
 }

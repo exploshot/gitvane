@@ -523,6 +523,19 @@ fn reset_modes_target_the_checked_out_branch_and_hard_needs_confirmation() {
 }
 
 #[test]
+fn a_previewed_hard_reset_refuses_once_the_head_has_moved() {
+    let data = data();
+    let head = data.head_branch();
+    let moved = branch("main", true, FEATURE_OID);
+    let mut menu = ContextMenu::default();
+    menu.open(commit(SINGLE_PARENT));
+    assert!(menu.activate(ContextCommand::ResetHard, head).expect("first").is_none());
+    assert!(menu.preview_request(head).is_some());
+    assert!(matches!(menu.confirm(Some(&moved)), Err(OperationRefusal::TargetChanged)));
+    assert!(!menu.is_open());
+}
+
+#[test]
 fn stash_menu_pops_the_selected_entry() {
     let data = data();
     let target = data.context_target("stash:0", |_| RefView::default()).expect("stash target");

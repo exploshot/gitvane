@@ -929,7 +929,12 @@ impl SessionRemoteReopener {
     pub fn sessions(&self) -> Result<RemoteSessions> {
         let state = self.state()?;
         Ok(RemoteSessions {
-            live_endpoints: state.sessions.values().map(|live| live.endpoint.clone()).collect(),
+            live_endpoints: state
+                .sessions
+                .values()
+                .filter(|live| !live.session.ended())
+                .map(|live| live.endpoint.clone())
+                .collect(),
             unreachable_locations: state
                 .unreachable
                 .iter()
@@ -1015,7 +1020,8 @@ impl SessionRemoteReopener {
         if state.sessions.len() >= MAX_REMOTE_SESSIONS && !state.sessions.contains_key(location) {
             return Err(capacity_reached());
         }
-        Ok(state.sessions.get(location).map(|live| live.endpoint.clone()))
+        let live = state.sessions.get(location).filter(|live| !live.session.ended());
+        Ok(live.map(|live| live.endpoint.clone()))
     }
 
     fn admit(
@@ -1078,6 +1084,9 @@ impl SessionRemoteReopener {
         }
         let host_lock = self.host_lock(&location)?;
         let _host = host_lock.lock().await;
+        if let Some(ended) = self.host_session(&location)?.filter(|host| host.ended()) {
+            self.discard_session(&ended, &location).await?;
+        }
         if let Some(endpoint) = self.reusable_endpoint(&location)? {
             return Ok(endpoint);
         }

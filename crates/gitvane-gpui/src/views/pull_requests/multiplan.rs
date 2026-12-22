@@ -658,7 +658,8 @@ impl PullRequestPanel {
                 }
                 match outcome {
                     Ok(target) => {
-                        panel.mark_multiplan_read_of(&opened, cx);
+                        let request = panel.multiplan.read_request_of(&opened);
+                        panel.send_multiplan_read(request, cx);
                         cx.emit(MultiplanReviewRequested(target));
                     }
                     Err(error) => panel.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
@@ -678,11 +679,6 @@ impl PullRequestPanel {
 
     fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {
         let request = self.multiplan.read_request();
-        self.send_multiplan_read(request, cx);
-    }
-
-    fn mark_multiplan_read_of(&mut self, id: &str, cx: &mut Context<Self>) {
-        let request = self.multiplan.read_request_of(id);
         self.send_multiplan_read(request, cx);
     }
 

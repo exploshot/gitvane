@@ -992,7 +992,7 @@ impl RepositoryView {
                 match escape_step(has_query, has_selection) {
                     EscapeStep::ClearQuery => self.set_pull_request_query(String::new(), cx),
                     EscapeStep::ClearSelection => self.repository_pull_requests.clear_selection(),
-                    EscapeStep::Leave => self.show_history(cx),
+                    EscapeStep::Leave => self.show_subview(RepositorySubview::History, cx),
                 }
             }
             PullRequestKey::Open => {

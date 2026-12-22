@@ -16,7 +16,7 @@ use crate::jobs::{
 };
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
 use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
-use crate::organisms::{CommandHandler, RemoteHandler};
+use crate::organisms::RemoteHandler;
 use crate::runtime::RepositoryRuntime;
 
 const PULL_SCHEDULER_JOB: &str = "repository-pull";
@@ -325,10 +325,6 @@ impl RepositoryView {
         Rc::new(move |name: String, cx: &mut App| {
             entity.update(cx, |view, cx| view.choose_remote(&name, cx))
         })
-    }
-
-    pub(super) fn command_handler(&self, cx: &mut Context<Self>) -> CommandHandler {
-        Self::bind(&cx.entity(), Self::command_action)
     }
 }
 

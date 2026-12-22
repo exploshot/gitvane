@@ -141,30 +141,26 @@ impl RepositoryView {
             generation,
             ReleaseSource::Cache,
         );
-        self.spawn_tracked(
+        self.spawn_inventory_tracked(
             copy::JOB_LOADING_CACHED_DEPENDENCY_RELEASES,
+            generation,
             reading,
             cx,
-            move |view, outcome, cx| {
-                if !view.history_deps_mut().inventory_admits(generation) {
-                    return;
+            move |view, outcome, cx| match outcome {
+                Ok(ReleaseFetch::Fetched(fetched)) => {
+                    let policy_failure = fetched.policy_failure.clone();
+                    let scan = ReleaseScan::begin(*fetched);
+                    view.apply_dependency_releases(generation, scan.snapshot(), cx);
+                    if let Some(error) = policy_failure {
+                        view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
+                    }
+                    view.fetch_dependency_release_batch(generation, scan, cx);
                 }
-                match outcome {
-                    Ok(ReleaseFetch::Fetched(fetched)) => {
-                        let policy_failure = fetched.policy_failure.clone();
-                        let scan = ReleaseScan::begin(*fetched);
-                        view.apply_dependency_releases(generation, scan.snapshot(), cx);
-                        if let Some(error) = policy_failure {
-                            view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
-                        }
-                        view.fetch_dependency_release_batch(generation, scan, cx);
-                    }
-                    Ok(ReleaseFetch::Offline) => {
-                        view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
-                    }
+                Ok(ReleaseFetch::Offline) => {
+                    view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
                 }
             },
         );
@@ -191,40 +187,52 @@ impl RepositoryView {
             generation,
             ReleaseSource::Registry,
         );
-        self.spawn_tracked(
+        self.spawn_inventory_tracked(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES,
+            generation,
             fetching,
             cx,
-            move |view, outcome, cx| {
-                if !view.history_deps_mut().inventory_admits(generation) {
-                    return;
+            move |view, outcome, cx| match outcome {
+                Ok(ReleaseFetch::Offline) => {
+                    view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
                 }
-                match outcome {
-                    Ok(ReleaseFetch::Offline) => {
-                        view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
-                    }
-                    Ok(ReleaseFetch::Fetched(fetched)) => {
-                        if let Some(error) = fetched.incident() {
-                            let summary = copy::dependency_releases_failed(
-                                position,
-                                fetched.failures(),
-                                fetched.no_stable_release,
-                            );
-                            view.report_operation_error(summary, &error, cx);
-                        }
-                        if let Some(error) = scan.absorb(*fetched) {
-                            view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
-                        }
-                        view.apply_dependency_releases(generation, scan.snapshot(), cx);
-                        view.fetch_dependency_release_batch(generation, scan, cx);
-                    }
-                    Err(error) => {
-                        let summary = copy::dependency_release_batch_failed(position);
+                Ok(ReleaseFetch::Fetched(fetched)) => {
+                    if let Some(error) = fetched.incident() {
+                        let summary = copy::dependency_releases_failed(
+                            position,
+                            fetched.failures(),
+                            fetched.no_stable_release,
+                        );
                         view.report_operation_error(summary, &error, cx);
                     }
+                    if let Some(error) = scan.absorb(*fetched) {
+                        view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
+                    }
+                    view.apply_dependency_releases(generation, scan.snapshot(), cx);
+                    view.fetch_dependency_release_batch(generation, scan, cx);
+                }
+                Err(error) => {
+                    let summary = copy::dependency_release_batch_failed(position);
+                    view.report_operation_error(summary, &error, cx);
                 }
             },
         );
+    }
+
+    fn spawn_inventory_tracked<T: 'static>(
+        &self,
+        label: impl Into<Option<&'static str>>,
+        generation: u64,
+        work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        self.spawn_tracked(label, work, cx, move |view, outcome, cx| {
+            if !view.history_deps_mut().inventory_admits(generation) {
+                return;
+            }
+            apply(view, outcome, cx);
+        });
     }
 
     fn load_dependency_compare(&mut self, cx: &mut Context<Self>) {

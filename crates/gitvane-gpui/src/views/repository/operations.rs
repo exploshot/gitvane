@@ -289,13 +289,15 @@ impl RepositoryView {
                 }
                 match outcome {
                     Ok(preflight) => view.history_reorder.apply(preflight),
-                    Err(error) => {
-                        view.history_reorder.refuse(ReorderReason::Unavailable);
-                        view.report_operation_error(copy::HISTORY_REORDER_CHECK_FAILED, &error, cx);
-                    }
+                    Err(error) => view.refuse_history_reorder_check(&error, cx),
                 }
             },
         );
+    }
+
+    fn refuse_history_reorder_check(&mut self, error: &Error, cx: &mut Context<Self>) {
+        self.history_reorder.refuse(ReorderReason::Unavailable);
+        self.report_operation_error(copy::HISTORY_REORDER_CHECK_FAILED, error, cx);
     }
 
     pub(super) fn reorder_commits(&mut self, source: &str, target: &str, cx: &mut Context<Self>) {
@@ -337,10 +339,7 @@ impl RepositoryView {
                             ReorderOutcome::Refused(reason) => view.warn(reason.line(), None, cx),
                         }
                     }
-                    Err(error) => {
-                        view.history_reorder.refuse(ReorderReason::Unavailable);
-                        view.report_operation_error(copy::HISTORY_REORDER_CHECK_FAILED, &error, cx);
-                    }
+                    Err(error) => view.refuse_history_reorder_check(&error, cx),
                 }
             },
         );

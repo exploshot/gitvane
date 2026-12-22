@@ -97,7 +97,7 @@ impl RepositoryView {
     }
 
     pub(super) fn insights_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let handler = self.insights_handler(cx);
+        let handler: InsightsHandler = Self::bind(&cx.entity(), Self::insights_action);
         let fields = (self.search_field(INSIGHTS_FROM_ID), self.search_field(INSIGHTS_THROUGH_ID));
         let body = self.insights.body(epoch_day(SystemTime::now()));
         let dependency_model = self.dependencies_in(DiffSlot::History);
@@ -125,9 +125,5 @@ impl RepositoryView {
             self.load_insights(cx);
         }
         cx.notify();
-    }
-
-    fn insights_handler(&self, cx: &mut Context<Self>) -> InsightsHandler {
-        Self::bind(&cx.entity(), Self::insights_action)
     }
 }

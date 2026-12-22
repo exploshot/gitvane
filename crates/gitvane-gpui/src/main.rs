@@ -197,9 +197,14 @@ fn main() {
         // see NGG-2056
         let fallback_remote = Arc::clone(&remote);
         let fallback_gate = Rc::clone(&gate);
+        let account_watch = managed_backend.clone();
         cx.on_app_quit(move |_| {
+            let stop_watch = account_watch.gitvane_stop_watch();
             let shutdown = (!fallback_gate.drained()).then(|| fallback_remote.shutdown());
             async move {
+                if let Err(error) = stop_watch.await {
+                    tracing::warn!(%error);
+                }
                 if let Some(shutdown) = shutdown
                     && let Err(error) = shutdown.await
                 {

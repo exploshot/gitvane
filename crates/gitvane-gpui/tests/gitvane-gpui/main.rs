@@ -2,6 +2,8 @@
 mod account_change_pull_requests;
 #[path = "../account_change_sync.rs"]
 mod account_change_sync;
+#[path = "../account_watch.rs"]
+mod account_watch;
 #[path = "../appearance_palette.rs"]
 mod appearance_palette;
 #[path = "../blame_picture.rs"]

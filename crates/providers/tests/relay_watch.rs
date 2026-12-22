@@ -139,6 +139,18 @@ async fn unknown_event_does_not_end_session_and_lagged_is_delivered() {
 }
 
 #[tokio::test]
+async fn watch_lagged_is_delivered_without_ending_the_session() {
+    let (mut watch, server) = fixture(vec![
+        text(r#"{"ev":"error","code":"watch_lagged"}"#),
+        text(r#"{"ev":"watching"}"#),
+    ])
+    .await;
+    assert_eq!(watch.next_event().await.unwrap(), Some(RelayWatchEvent::Lagged));
+    assert_eq!(watch.next_event().await.unwrap(), Some(RelayWatchEvent::Watching));
+    server.abort();
+}
+
+#[tokio::test]
 async fn unsupported_and_unauthorized_are_distinct() {
     for (code, expected) in [
         ("unauthorized", RelayWatchError::Unauthorized),

@@ -1,3 +1,5 @@
+mod account_watch;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -249,6 +251,7 @@ pub struct AppShell {
     focus_agents: bool,
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
+    account_watch: Option<gpui::Task<()>>,
     palette: CommandPalette,
     palette_scroll: ScrollHandle,
     palette_input: Option<SearchInput>,
@@ -340,6 +343,7 @@ impl AppShell {
             focus_agents: false,
             store: None,
             backend: None,
+            account_watch: None,
             palette: CommandPalette::default(),
             palette_scroll: ScrollHandle::new(),
             palette_input: None,
@@ -614,6 +618,7 @@ impl AppShell {
         let applied_store = Arc::clone(&store);
         self.feedback.update(cx, |feedback, cx| feedback.attach_store(Arc::clone(&store), cx));
         let store_handle = Arc::clone(&store);
+        self.watch_account_hints(&backend, cx);
         let shared_backend = backend.clone();
         let flow_backend = backend.flow_backend();
         let agent_run_backend = backend.agent_run_backend();

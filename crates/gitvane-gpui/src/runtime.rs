@@ -1,3 +1,4 @@
+pub mod account_watch;
 pub mod dashboard_startup;
 pub mod index_ready;
 

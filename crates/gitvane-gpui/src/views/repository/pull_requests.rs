@@ -739,10 +739,36 @@ impl RepositoryView {
         self.repository_pull_requests.reviewer_pool(row)
     }
 
+    pub(crate) fn watch_repository(&self) -> Option<&ProviderRepository> {
+        self.repository_pull_requests.repository()
+    }
+
+    pub(crate) fn sync_pull_requests_from_hint(
+        &mut self,
+        repository: &ProviderRepository,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self
+            .repository_pull_requests
+            .is_linked_to_remote(&repository.connection_id, &repository.remote_id)
+        {
+            return true;
+        }
+        if self.repository_pull_requests.hint_sync_pending() {
+            return false;
+        }
+        self.start_quiet_pull_request_sync(cx);
+        true
+    }
+
     pub(crate) fn sync_pull_requests_quietly(&mut self, cx: &mut Context<Self>) {
         if self.subview != RepositorySubview::PullRequests {
             return;
         }
+        self.start_quiet_pull_request_sync(cx);
+    }
+
+    fn start_quiet_pull_request_sync(&mut self, cx: &mut Context<Self>) {
         if let Some(repository) = self.repository_pull_requests.begin_periodic_sync() {
             self.sync_repository_pull_requests(
                 repository,

@@ -80,7 +80,7 @@ impl WireEvent {
                 let error: WireError = serde_json::from_str(text)
                     .map_err(|_| failure(RelayWatchError::MalformedMessage))?;
                 match error.code.as_str() {
-                    "lagged" => Ok(Some(RelayWatchEvent::Lagged)),
+                    "lagged" | "watch_lagged" => Ok(Some(RelayWatchEvent::Lagged)),
                     "sync_messages_exceeded" => Err(failure(RelayWatchError::MessagesExceeded)),
                     "pool_exhausted" => Err(failure(RelayWatchError::PoolExhausted)),
                     "internal" => Err(failure(RelayWatchError::Internal)),

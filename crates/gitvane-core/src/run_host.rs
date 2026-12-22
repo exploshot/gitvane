@@ -335,8 +335,9 @@ async fn connect_retiring(common: &Path) -> Result<Option<RunHost>> {
     let contacted = connect(common).await;
     if let Err(Error::AgentRunHostOutdated { server_version, .. }) = &contacted
         && *server_version >= FINISH_SIGNAL_PROTOCOL
+        && let Err(error) = signal_host(&run_host_directory(common), FINISH_SIGNAL).await
     {
-        signal_host(&run_host_directory(common), FINISH_SIGNAL).await?;
+        tracing::warn!(code = error.code(), "an outdated run host could not be told to finish");
     }
     contacted
 }

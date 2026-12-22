@@ -28,11 +28,9 @@ fn read_or_create(common: &Path, path: &Path) -> io::Result<Option<String>> {
     let mut nonce = [0_u8; REPOSITORY_ID_BYTES];
     getrandom::fill(&mut nonce).map_err(|error| io::Error::other(error.to_string()))?;
     let id = format!("{:032x}", u128::from_be_bytes(nonce));
-    match crate::atomic_write::publish(path, id.as_bytes(), true) {
-        Ok(()) => {
-            fs::set_permissions(path, fs::metadata(common.join(HEAD_FILE))?.permissions())?;
-            Ok(Some(id))
-        }
+    let permissions = fs::metadata(common.join(HEAD_FILE))?.permissions();
+    match crate::atomic_write::publish_new_with(path, id.as_bytes(), permissions) {
+        Ok(()) => Ok(Some(id)),
         Err(error) => match error.kind() {
             ErrorKind::AlreadyExists => read(path),
             ErrorKind::PermissionDenied

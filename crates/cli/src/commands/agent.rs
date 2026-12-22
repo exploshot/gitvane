@@ -634,6 +634,9 @@ async fn run_local(
             | RunCommand::Show { .. }
             | RunCommand::Detail { .. }
             | RunCommand::Attach { .. }
+            | RunCommand::Output { .. }
+            | RunCommand::Replay { .. }
+            | RunCommand::Artifact { .. }
             | RunCommand::Stats
     );
     let discovered = match Remote::discover_for_repository(local.path(), wait).await {

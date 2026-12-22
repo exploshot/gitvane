@@ -186,6 +186,7 @@ pub struct PerformanceSettings {
     pub refresh_interval_ms: u32,
     pub reconciliation_interval_ms: u32,
     pub offline_quota_bytes: u64,
+    pub show_engine_metrics: bool,
 }
 
 impl Default for PerformanceSettings {
@@ -196,6 +197,7 @@ impl Default for PerformanceSettings {
             refresh_interval_ms: DEFAULT_REFRESH_INTERVAL_MS,
             reconciliation_interval_ms: DEFAULT_RECONCILIATION_INTERVAL_MS,
             offline_quota_bytes: DEFAULT_OFFLINE_QUOTA_BYTES,
+            show_engine_metrics: false,
         }
     }
 }

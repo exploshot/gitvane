@@ -805,33 +805,15 @@ fn git_log_command(
     filter: &LogFilter,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Command, Error> {
-    validate_log_filter(filter)?;
-    let input = git_revision_input(positive_refs, hidden_refs)?;
-    let mut command = Command::new("git");
-    crate::git_environment::select_repository_location_with_optional_worktree(
-        &mut command,
+    git_log_family_command(
         repo,
+        &["log", "--no-color"],
+        options,
+        positive_refs,
+        hidden_refs,
+        filter,
         environment,
-    )?;
-    command.args(crate::status::FSMONITOR_DISABLED_ARGS);
-    command.arg("log").arg("--no-color").args(options);
-    if let Some(author) = &filter.author {
-        command.arg(format!("--author={author}"));
-    }
-    if let Some(since) = &filter.since {
-        command.arg(format!("--since={since}"));
-    }
-    if let Some(until) = &filter.until {
-        command.arg(format!("--until={until}"));
-    }
-    command.arg(REV_LIST_STDIN_OPTION).stdin(Stdio::from(input));
-    if !filter.paths.is_empty() {
-        command.arg("--");
-        for path in &filter.paths {
-            command.arg(format!(":(literal){path}"));
-        }
-    }
-    Ok(command)
+    )
 }
 
 fn validate_log_filter(filter: &LogFilter) -> Result<(), Error> {
@@ -860,6 +842,26 @@ fn git_rev_list_command(
     filter: &LogFilter,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Command, Error> {
+    git_log_family_command(
+        repo,
+        &[REV_LIST_COMMAND],
+        options,
+        positive_refs,
+        hidden_refs,
+        filter,
+        environment,
+    )
+}
+
+fn git_log_family_command(
+    repo: &Repository,
+    subcommand: &[&str],
+    options: &[String],
+    positive_refs: &[String],
+    hidden_refs: &[String],
+    filter: &LogFilter,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Command, Error> {
     validate_log_filter(filter)?;
     let input = git_revision_input(positive_refs, hidden_refs)?;
     let mut command = Command::new("git");
@@ -869,7 +871,7 @@ fn git_rev_list_command(
         environment,
     )?;
     command.args(crate::status::FSMONITOR_DISABLED_ARGS);
-    command.arg(REV_LIST_COMMAND).args(options);
+    command.args(subcommand).args(options);
     if let Some(author) = &filter.author {
         command.arg(format!("--author={author}"));
     }

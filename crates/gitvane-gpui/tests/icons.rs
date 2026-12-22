@@ -148,3 +148,44 @@ fn the_diff_toolbar_glyphs_are_loadable_and_distinct() {
     let unloadable: Vec<IconName> = glyphs.into_iter().filter(|name| !loads(*name)).collect();
     assert!(unloadable.is_empty(), "{unloadable:?}");
 }
+
+struct KeyboardIcon {
+    calls: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl gpui::Render for KeyboardIcon {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let calls = self.calls.clone();
+        gitvane_gpui::atoms::icon_button(
+            "keyboard-icon",
+            IconName::Check,
+            "Confirm",
+            gitvane_gpui::atoms::IconButtonKind::Chrome,
+            gitvane_gpui::atoms::press(move |_, _, _| calls.set(calls.get() + 1)),
+        )
+    }
+}
+
+#[test]
+fn icon_buttons_activate_once_per_enter_or_space_press() {
+    let mut cx = gpui::TestAppContext::single();
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let observed = calls.clone();
+    let (_, window) = cx.add_window_view(move |_, _| KeyboardIcon { calls });
+    crate::support::redraw(window);
+    crate::click_support::click(window, "keyboard-icon".to_owned());
+    assert_eq!(observed.get(), 1);
+    crate::support::redraw(window);
+    for (key, count) in [("enter", 2), ("space", 3)] {
+        window.simulate_keystrokes(key);
+        assert_eq!(observed.get(), count - 1);
+        window.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).expect("keystroke"),
+        });
+        assert_eq!(observed.get(), count);
+    }
+}

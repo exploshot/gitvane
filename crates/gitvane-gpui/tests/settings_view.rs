@@ -1072,6 +1072,32 @@ fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut
 
 #[gpui::test]
 
+fn a_settings_reload_preserves_an_independent_pending_scale_preview(cx: &mut TestAppContext) {
+    let (view, _, _directory, window_cx) = attached_settings(cx);
+    let applied = applied_counter(&view, window_cx);
+    font_edit_session(&view, window_cx);
+    let stored = theme::palette().rem_size_px;
+    click_support::click(
+        window_cx,
+        setting_control_id(SCALE_PERCENT_KEY, SETTING_CONTROL_TEXT).to_string(),
+    );
+    support::redraw(window_cx);
+    window_cx.simulate_keystrokes(CLEAR_FIELD);
+    window_cx.simulate_keystrokes("1 1 0");
+    let previewed = theme::palette().rem_size_px;
+    assert_eq!(previewed, stored * 1.1);
+    view.update(window_cx, |view, cx| {
+        view.apply_event(SettingsEvent::Changed(SettingScope::Global), cx)
+    });
+    support::redraw(window_cx);
+    assert_eq!(applied.get(), 1);
+    assert_eq!(theme::palette().rem_size_px, previewed);
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    assert_eq!(theme::palette().rem_size_px, stored);
+}
+
+#[gpui::test]
+
 fn an_out_of_range_draft_drops_the_preview_and_is_reported_on_commit(cx: &mut TestAppContext) {
     let (view, messages, _directory, window_cx) = attached_settings(cx);
     applied_counter(&view, window_cx);

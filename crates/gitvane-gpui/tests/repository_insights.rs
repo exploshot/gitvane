@@ -69,6 +69,22 @@ fn open_with(activity: RepositoryActivity) -> InsightsModel {
     model
 }
 
+#[test]
+fn unchanged_bodies_share_dense_bars_and_picking_preserves_prior_bodies() {
+    let mut model = open_with(ready(true, true));
+    let first = expect_ready(&model);
+    let second = expect_ready(&model);
+    assert!(first.volume.len() > 1);
+    assert_eq!(first.volume.as_ptr(), second.volume.as_ptr());
+    let start = first.volume[0].start_day;
+    model.pick(InsightsPick::Period(start));
+    let selected = expect_ready(&model);
+    assert!(selected.volume[0].selected);
+    assert!(!first.volume[0].selected);
+    model.clear_pick();
+    assert!(!expect_ready(&model).volume[0].selected);
+}
+
 fn expect_ready(model: &InsightsModel) -> Box<gitvane_gpui::model::InsightsReady> {
     match model.body(TODAY) {
         InsightsBody::Ready(ready) => ready,
@@ -123,6 +139,19 @@ fn all_preset_switches_to_month_and_spans_history() {
     assert_eq!(query.through_day, TODAY);
     assert_eq!(query.through_day - query.from_day, MAX_RANGE_DAYS - 1);
     assert!(query.selection.is_none());
+    model.open();
+    let first = period_start(PRIOR_WEEK_DAY, ActivityGrouping::Month);
+    let mut activity = ready(true, true);
+    if let RepositoryActivity::Ready { volume, .. } = &mut activity {
+        *volume =
+            vec![ActivityVolume { start_day: first, commits: 9, additions: 85, deletions: 17 }];
+    }
+    let generation = model.begin_load(TODAY);
+    assert!(model.apply(generation, activity));
+    let body = expect_ready(&model);
+    assert!(!body.volume.is_empty());
+    assert_eq!(body.volume[0].start_day, first);
+    assert_eq!(body.volume[0].commits, 9);
 }
 
 #[test]

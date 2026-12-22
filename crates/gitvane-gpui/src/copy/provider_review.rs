@@ -21,7 +21,7 @@ pub fn review_folder_progress(reviewed: usize, total: usize) -> String {
 }
 
 pub fn review_tree_progress(loaded: usize, total: Option<u64>) -> String {
-    match total {
+    match total.filter(|total| *total >= loaded as u64) {
         Some(total) => format!("{loaded} of {total}"),
         None => loaded.to_string(),
     }

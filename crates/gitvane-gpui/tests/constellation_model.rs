@@ -208,3 +208,74 @@ fn zoom_over_a_card_focuses_it_at_near_detail() {
     assert_eq!(session.level(), DetailLevel::Near);
     assert_eq!(session.selected(), Some(unit));
 }
+
+#[test]
+fn resized_cards_keep_their_own_sizes_after_reordered_streaming_reload() {
+    let mut session = ConstellationSession::default();
+    let page = chain_page();
+    session.begin_load();
+    session.receive(std::slice::from_ref(&page));
+    session.set_drawable(CHAIN.iter().map(|path| (*path).to_owned()).collect());
+    session.settle((LAYOUT_WIDTH, 1080.0));
+    session.zoom_step(1, (0.0, 0.0));
+    session.zoom_step(1, (0.0, 0.0));
+    assert_eq!(session.level(), DetailLevel::Near);
+    let scene = session.scene().expect("scene");
+    assert_eq!(scene.ids.len(), CHAIN.len());
+    let nodes = session.constellation().expect("constellation").nodes();
+    let unit = nodes.iter().position(|node| node.path == CHAIN[0]).expect("first file");
+    let node = &nodes[unit];
+    let id = node.id.clone();
+    let file_id = node.file_id.clone();
+    let slot = scene.ids.iter().position(|id| *id == unit).expect("first file card");
+    let at = scene.nodes[slot].center();
+    session.begin_resize(unit, gitvane_gpui::model::CardEdge::Right, at);
+    session.drag_to((at.0 + 100.0, at.1));
+    session.end_drag();
+    let scene = session.scene().expect("resized scene");
+    let expected = scene.nodes[scene.ids.iter().position(|id| *id == unit).expect("card")].width;
+    let mut reordered = page.clone();
+    for file in &mut reordered.files {
+        file.ranking.order_rank = u32::MAX - file.ranking.order_rank;
+    }
+    let later_index =
+        reordered.files.iter().position(|file| file.id == file_id).expect("same file");
+    let later = reordered.files.remove(later_index);
+    session.begin_load();
+    session.receive(&[reordered.clone()]);
+    session.begin_load();
+    session.receive(&[reordered.clone()]);
+    reordered.ordinal += 1;
+    reordered.files = vec![later];
+    session.receive(&[reordered]);
+    session.settle((LAYOUT_WIDTH, 1080.0));
+    session.zoom_step(1, (0.0, 0.0));
+    session.zoom_step(1, (0.0, 0.0));
+    let nodes = session.constellation().expect("reloaded").nodes();
+    assert_eq!(nodes.len(), CHAIN.len());
+    let reloaded =
+        nodes.iter().position(|node| node.id == id && node.file_id == file_id).expect("same card");
+    assert_ne!(reloaded, unit);
+    let scene = session.scene().expect("reloaded scene");
+    let slot = scene.ids.iter().position(|id| *id == reloaded).expect("visible card");
+    assert_eq!(scene.nodes[slot].width, expected);
+}
+
+#[test]
+fn constellation_zoom_readout_tracks_zoom_steps_and_fit() {
+    let mut session = ConstellationSession::default();
+    session.begin_load();
+    session.receive(&[chain_page()]);
+    session.set_drawable(CHAIN.iter().map(|path| (*path).to_owned()).collect());
+    session.settle((LAYOUT_WIDTH, 1080.0));
+    session.zoom_step(-1, (0.0, 0.0));
+    session.zoom_step(-1, (0.0, 0.0));
+    assert_eq!(session.level(), DetailLevel::Far);
+    assert_eq!(session.zoom_percent(), 40);
+    session.zoom_step(1, (0.0, 0.0));
+    assert_eq!(session.zoom_percent(), 100);
+    session.zoom_step(1, (0.0, 0.0));
+    assert_eq!(session.zoom_percent(), 200);
+    session.fit();
+    assert_eq!(session.zoom_percent(), (session.level().zoom() * 100.0).round() as u8);
+}

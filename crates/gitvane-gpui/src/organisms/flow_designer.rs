@@ -64,7 +64,7 @@ pub fn flow_designer(
         )
     }));
     let body = canvas_layers(
-        viewport,
+        (viewport, viewport.zoom_percent()),
         scene,
         Some(EdgeLabels { obstacles: &port_rects, strict: true }),
         cards,

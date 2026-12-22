@@ -172,3 +172,12 @@ fn gitlab_issue_references_skip_the_pull_request_cache() {
         assert_eq!(denotes_pull_request(kind, merge_request), expected);
     }
 }
+
+#[test]
+fn review_tree_progress_hides_a_total_below_the_loaded_population() {
+    use gitvane_gpui::copy::review_tree_progress;
+    assert_eq!(review_tree_progress(4, Some(3)), "4");
+    assert_eq!(review_tree_progress(4, Some(4)), "4 of 4");
+    assert_eq!(review_tree_progress(4, Some(5)), "4 of 5");
+    assert_eq!(review_tree_progress(4, None), "4");
+}

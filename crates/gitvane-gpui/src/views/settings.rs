@@ -157,7 +157,7 @@ pub struct SettingsView {
     model: SettingsModel,
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
-    previewing: bool,
+    previewing: Option<theme::AppearanceDraft>,
     hover_owner: Option<&'static str>,
     danger_confirming: bool,
     recording: Option<&'static str>,
@@ -206,7 +206,7 @@ impl SettingsView {
             model: SettingsModel::new(state, target),
             focus: cx.focus_handle(),
             editing: None,
-            previewing: false,
+            previewing: None,
             hover_owner: None,
             danger_confirming: false,
             recording: None,
@@ -753,7 +753,7 @@ impl SettingsView {
                     messages.dismiss_group(copy::invalid_group(scope), cx)
                 });
                 self.reload(cx);
-                cx.emit(SettingsApplied);
+                self.settings_applied(cx);
             }
             SettingsEvent::Invalid { path, line, reason } => {
                 let detail = copy::settings_invalid_detail(path.display(), line, &reason);
@@ -914,7 +914,7 @@ impl SettingsView {
                         error.to_string(),
                         cx,
                     );
-                    cx.emit(SettingsApplied);
+                    view.settings_applied(cx);
                 }
             });
         })
@@ -1032,6 +1032,18 @@ impl SettingsView {
         self.preview_draft(pending, cx);
     }
 
+    fn settings_applied(&self, cx: &mut Context<Self>) {
+        cx.emit(SettingsApplied);
+        let view = cx.entity();
+        cx.defer(move |cx| {
+            view.update(cx, |view, cx| {
+                if let Some(draft) = view.previewing {
+                    theme::preview(draft, cx);
+                }
+            });
+        });
+    }
+
     fn hover_preview(
         &mut self,
         key: &'static str,
@@ -1060,7 +1072,7 @@ impl SettingsView {
         match draft {
             Ok(Some(draft)) => {
                 theme::preview(draft, cx);
-                self.previewing = true;
+                self.previewing = Some(draft);
             }
             Ok(None) => self.revert_preview(cx),
             Err(reason) => {
@@ -1080,7 +1092,7 @@ impl SettingsView {
 
     fn revert_preview(&mut self, cx: &mut Context<Self>) {
         self.hover_owner = None;
-        if std::mem::take(&mut self.previewing) {
+        if self.previewing.take().is_some() {
             theme::revert_preview(cx);
         }
     }
@@ -1164,7 +1176,7 @@ impl SettingsView {
             SettingDisplay::Number { value, bounds } => match copy::parse_number(bounds, &text) {
                 Ok(parsed) if parsed == value => self.revert_preview(cx),
                 Ok(parsed) => {
-                    self.previewing = false;
+                    self.previewing = None;
                     self.apply_edit(
                         SettingEdit {
                             key,
@@ -1188,7 +1200,7 @@ impl SettingsView {
                 match options.iter().copied().find(|option| option.value() == text) {
                     Some(choice) if choice == current => self.revert_preview(cx),
                     Some(choice) => {
-                        self.previewing = false;
+                        self.previewing = None;
                         self.apply_edit(
                             SettingEdit {
                                 key,

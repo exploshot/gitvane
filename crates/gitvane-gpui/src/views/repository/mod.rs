@@ -457,6 +457,7 @@ pub struct RepositoryView {
     sidebar_layout_pending: Option<Vec<SidebarEdit>>,
     sidebar_layout_save: Rc<RefCell<WriteQueue<SidebarLayout>>>,
     filter_save: Rc<RefCell<WriteQueue<Option<shared_types::GraphSeedFilter>>>>,
+    diff_focus: FocusHandle,
     diff_close_focus: FocusHandle,
     diff_pane: DiffPane,
     drag: Option<SplitDrag>,
@@ -675,6 +676,7 @@ impl RepositoryView {
             sidebar_layout_pending: Some(Vec::new()),
             sidebar_layout_save: Rc::default(),
             filter_save: Rc::default(),
+            diff_focus: cx.focus_handle(),
             diff_close_focus: cx.focus_handle().tab_stop(true),
             diff_pane: DiffPane::default(),
             drag: None,
@@ -5230,7 +5232,7 @@ impl RepositoryView {
             }))
             .children(dependency_card)
             .children(blame_card);
-        match self.source.path() {
+        let surface = match self.source.path() {
             Some(path) if history && self.source.phase() != SourcePhase::Closed => {
                 let on_save = Self::view_action(&entity, Self::save_source);
                 let on_cancel = Self::view_action(&entity, Self::cancel_source);
@@ -5271,7 +5273,8 @@ impl RepositoryView {
                     )
                 }
             }
-        }
+        };
+        surface.track_focus(&self.diff_focus)
     }
 
     fn diff_pane_empty(&self) -> bool {

@@ -18,7 +18,8 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{
-    AppContext, Bounds, Entity, FocusHandle, Pixels, TestAppContext, VisualTestContext, px,
+    AppContext, Bounds, Entity, FocusHandle, Modifiers, MouseButton, Pixels, TestAppContext,
+    VisualTestContext, px,
 };
 use shared_types::{RepositoryPaneLayout, WorktreeViewPatch};
 use store::SqlStore;
@@ -296,7 +297,7 @@ fn a_saved_layout_never_overrides_a_pane_the_user_already_acted_on() {
 }
 
 #[test]
-fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
+fn closing_the_focused_diff_pane_returns_focus_to_the_selected_file() {
     let root = fixture();
     let repository = root.path().join("repository");
     let data = root.path().join("state");
@@ -306,11 +307,15 @@ fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &database, &repository);
     settle_pane(&mut mounted, &sha);
+    mounted.click(detail_file_selector(0));
     let before = mounted.focused();
-    assert!(before.is_some(), "selecting a commit left nothing focused");
-    mounted.cx.update(|window, cx| window.blur(cx));
+    assert!(before.is_some(), "selecting a file left nothing focused");
+    let close = mounted.bounds(DIFF_CLOSE_ID).expect("close control").center();
+    mounted.cx.simulate_mouse_down(close, MouseButton::Left, Modifiers::none());
+    assert!(mounted.focused().is_some(), "close control is not focused");
     assert_ne!(mounted.focused(), before);
-    mounted.click(DIFF_CLOSE_ID.to_owned());
+    mounted.cx.simulate_mouse_up(close, MouseButton::Left, Modifiers::none());
+    mounted.redraw();
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert_eq!(mounted.focused(), before);
 }
@@ -338,4 +343,54 @@ fn deleted_file_view_is_unavailable_without_a_load_failure() {
     mounted.messages.read_with(&*mounted.cx, |messages, _| {
         assert_eq!(messages.entries().len(), messages_before);
     });
+}
+#[test]
+fn closing_the_diff_pane_preserves_focus_outside_the_pane() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = git(&repository, &["rev-parse", "HEAD"]);
+    let database = open_store(&data);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
+    settle_pane(&mut mounted, &sha);
+    mounted.click(detail_file_selector(0));
+    let outside = mounted.focused().expect("selected file focus");
+    let close = mounted.bounds(DIFF_CLOSE_ID).expect("close control").center();
+    mounted.cx.simulate_mouse_down(close, MouseButton::Left, Modifiers::none());
+    assert_ne!(mounted.focused(), Some(outside.clone()));
+    mounted.cx.update(|window, cx| window.focus(&outside, cx));
+    mounted.cx.simulate_mouse_up(close, MouseButton::Left, Modifiers::none());
+    mounted.redraw();
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    assert_eq!(mounted.focused(), Some(outside));
+}
+#[test]
+fn closing_a_stash_diff_keeps_focus_in_the_rendered_repository() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    std::fs::write(repository.join(TRACKED_FILE), "changed\n").expect("modified file");
+    git(&repository, &["stash", "push", "--quiet", "-m", "preview"]);
+    let database = open_store(&root.path().join("state"));
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
+    let view = mounted
+        .shell
+        .read_with(&*mounted.cx, |shell, _| shell.repository_view().cloned().expect("repository"));
+    view.update(mounted.cx, |view, cx| view.select("stash:0", cx));
+    mounted.wait_until("stash diff never rendered", |mounted| {
+        mounted.present(gitvane_gpui::element_ids::STASH_PAGE_SELECTOR)
+            && mounted.present(DIFF_CLOSE_ID)
+    });
+    assert!(!mounted.present(gitvane_gpui::element_ids::INSPECTOR_SELECTOR));
+    mounted.click(DIFF_CLOSE_ID.to_owned());
+    let contexts = mounted.cx.update(|window, _| window.context_stack());
+    assert!(!contexts.is_empty());
+    assert!(
+        contexts
+            .iter()
+            .any(|context| { context.contains(gitvane_gpui::shortcuts::REPOSITORY_CONTEXT) })
+    );
 }

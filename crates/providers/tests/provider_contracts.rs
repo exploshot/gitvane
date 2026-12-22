@@ -4439,3 +4439,27 @@ async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credent
         assert!(!request.headers().contains_key("authorization"));
     }
 }
+
+#[test]
+fn job_log_searches_only_displayed_body() {
+    use providers::contract::dto::JobLog;
+    let raw = "2026-12-22T10:00:00Z ##[warning] \x1b[38:2::255:0:0mvisible\x1b[0m\n##[endgroup]";
+    let log = JobLog::build("job".into(), raw.as_bytes().to_vec(), Some("visible")).unwrap();
+    assert_eq!(log.lines.len(), 2);
+    assert_eq!(log.search_hits.len(), 1);
+    assert_eq!(log.search_hits[0].column, 1);
+    for query in ["2026", "warning", "endgroup"] {
+        let hidden = JobLog::build("job".into(), raw.as_bytes().to_vec(), Some(query)).unwrap();
+        assert_eq!(hidden.lines.len(), 2);
+        assert!(hidden.search_hits.is_empty(), "{query}");
+    }
+}
+
+#[test]
+fn job_log_preserves_colon_rgb() {
+    let raw = "\x1b[38:2::255:0:0mvisible\x1b[0m";
+    let log = JobLog::build("job".into(), raw.as_bytes().to_vec(), None).unwrap();
+    assert_eq!(log.lines.len(), 1);
+    assert_eq!(log.lines[0].text, raw);
+    assert!(!log.ansi_stripped);
+}

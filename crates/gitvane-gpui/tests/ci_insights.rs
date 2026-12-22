@@ -100,3 +100,56 @@ fn ci_body_borrows_a_report_that_remains_available_to_the_job() {
     assert!(!source.checks.is_empty());
     assert_eq!(ready(source).checks.len(), source.checks.len());
 }
+
+#[test]
+fn oversized_log_sgr_does_not_apply_a_valid_prefix() {
+    use gitvane_gpui::model::ParsedCheckLog;
+    use shared_types::provider::ProviderJobLogLine;
+    let sequence = format!("\x1b[{}mplain", ["1"; 33].join(";"));
+    let parsed = ParsedCheckLog::parse(&[ProviderJobLogLine { number: 1, text: sequence }]);
+    assert_eq!(parsed.lines().len(), 1);
+    let spans = &parsed.lines()[0].spans;
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].text.as_ref(), "plain");
+    assert!(!spans[0].bold);
+    assert_eq!(spans[0].tone, None);
+}
+
+#[test]
+fn oversized_log_sgr_preserves_the_preceding_style() {
+    use gitvane_gpui::model::{CheckLogTone, ParsedCheckLog};
+    use shared_types::provider::ProviderJobLogLine;
+    let sequence = format!("\x1b[1;31mbefore\x1b[{}mafter", ["0"; 33].join(";"));
+    let parsed = ParsedCheckLog::parse(&[ProviderJobLogLine { number: 1, text: sequence }]);
+    assert_eq!(parsed.lines().len(), 1);
+    let spans = &parsed.lines()[0].spans;
+    assert_eq!(spans.len(), 2);
+    assert_eq!(spans[1].text.as_ref(), "after");
+    assert!(spans[1].bold);
+    assert_eq!(spans[1].tone, Some(CheckLogTone::Red));
+}
+
+#[test]
+fn check_log_find_counter_marks_truncated_results_and_clears_the_mark() {
+    use gitvane_gpui::model::CheckLog;
+    use shared_types::provider::{ProviderJobLog, ProviderJobLogLine, ProviderJobLogSearchHit};
+    let mut log = CheckLog::new("job".into(), false);
+    log.apply(
+        Some("hit".into()),
+        ProviderJobLog {
+            check_id: "job".into(),
+            lines: vec![ProviderJobLogLine { number: 1, text: "hit".into() }],
+            truncated: false,
+            byte_length: 3,
+            ansi_stripped: false,
+            search_hits: vec![ProviderJobLogSearchHit { line: 1, column: 1 }],
+            search_hits_truncated: true,
+        },
+    );
+    assert_eq!(log.hit_count(), 1);
+    assert_eq!(log.find_counter(), "1+ results");
+    log.step(true);
+    assert_eq!(log.find_counter(), "1 of 1+");
+    log.clear_find();
+    assert_eq!(log.find_counter(), "0 results");
+}

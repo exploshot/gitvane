@@ -127,15 +127,23 @@ pub struct RunHost {
 }
 
 impl RunHost {
+    pub async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult> {
+        settle_response(self.client.request(self.grant.clone(), operation).await?)
+    }
+
     pub async fn agent_run(&self, operation: AgentRunOperation) -> Result<AgentRunResult> {
-        let response = self
-            .client
-            .request(self.grant.clone(), RepositoryOperation::AgentRun(operation))
-            .await?;
-        match settle_response(response)? {
+        match self.request(RepositoryOperation::AgentRun(operation)).await? {
             RepositoryResult::AgentRun(result) => Ok(result),
             _ => Err(mismatch()),
         }
+    }
+
+    async fn probe(&self, operation: RepositoryOperation) -> Result<Result<RepositoryResult>> {
+        let asked = self.client.request(self.grant.clone(), operation);
+        let response = tokio::time::timeout(OWNER_LOG_TIMEOUT, asked)
+            .await
+            .map_err(|_| Error::RemoteSessionUnavailable)??;
+        Ok(settle_response(response))
     }
 
     pub async fn control(&self, common: &Path, operation: AgentRunOperation) -> Result<AgentRun> {
@@ -361,7 +369,7 @@ enum OwnerKind {
 
 struct OwnerLink {
     kind: OwnerKind,
-    host: Option<RunHost>,
+    host: Option<Arc<RunHost>>,
     search_at: Instant,
 }
 
@@ -370,18 +378,51 @@ impl OwnerLink {
         Self { kind, host: None, search_at: Instant::now() }
     }
 
+    async fn search(&mut self, common: &Path) -> Result<()> {
+        if self.host.is_none() {
+            let found = match self.kind {
+                OwnerKind::Configured => configured_host(common).await?,
+                OwnerKind::Separate => connect(common).await?,
+            };
+            self.host = found.map(Arc::new);
+            self.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+        }
+        Ok(())
+    }
+
+    async fn serving(
+        &mut self,
+        common: &Path,
+        probe: &RepositoryOperation,
+    ) -> Result<Option<Arc<RunHost>>> {
+        loop {
+            let reused = self.host.is_some();
+            self.search(common).await?;
+            let Some(host) = self.host.clone() else { return Ok(None) };
+            match host.probe(probe.clone()).await {
+                Ok(Ok(_)) => return Ok(Some(host)),
+                Ok(Err(error)) => {
+                    tracing::warn!(code = error.code(), "a run host does not serve this request");
+                    return Ok(None);
+                }
+                Err(error) => {
+                    self.host = None;
+                    if !reused {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+
     async fn log(
         &mut self,
         common: &Path,
         run_id: AgentRunId,
         after: Option<AgentRunLogCursor>,
     ) -> Result<Option<AgentRunLog>> {
-        if self.host.is_none() && Instant::now() >= self.search_at {
-            self.host = match self.kind {
-                OwnerKind::Configured => configured_host(common).await?,
-                OwnerKind::Separate => connect(common).await?,
-            };
-            self.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+        if Instant::now() >= self.search_at {
+            self.search(common).await?;
         }
         let Some(host) = &self.host else { return Ok(None) };
         let asked = host.agent_run(AgentRunOperation::Log { run_id, after });
@@ -401,6 +442,16 @@ pub struct RunOwner {
 }
 
 impl RunOwner {
+    pub async fn serving(&self, probe: &RepositoryOperation) -> Result<Option<Arc<RunHost>>> {
+        let mut links = self.links.lock().await;
+        for link in links.iter_mut() {
+            if let Some(host) = link.serving(&self.common, probe).await? {
+                return Ok(Some(host));
+            }
+        }
+        Ok(None)
+    }
+
     pub async fn log(
         &self,
         run_id: AgentRunId,

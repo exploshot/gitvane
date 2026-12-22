@@ -220,9 +220,19 @@ async fn a_phone_watches_and_cancels(data: &Path, linked: &Path, run: &AgentRun)
         seen = tokio::time::timeout(DEADLINE, seen_by_all) => seen.unwrap(),
     }
 
-    let (replies, _queued) = mpsc::channel(REPLIES);
-    let action = CompanionAction::CancelRun { run_id, revision };
-    host.answer(phone, CompanionRequest::Act { sequence: 1, action }, replies).await.unwrap();
+    let act = async |sequence, action| {
+        let (replies, _queued) = mpsc::channel(REPLIES);
+        host.answer(phone, CompanionRequest::Act { sequence, action }, replies).await
+    };
+    let text = "Stop waiting".to_owned();
+    let step = CompanionAction::TriggerAgentStep { run_id, revision, text };
+    let refused = act(1, step.clone()).await.unwrap_err();
+    assert_eq!(refused.code(), "companion_capability_missing");
+    allow_companion(&store, &device.id, CompanionCapability::SteerRuns, true).unwrap();
+    let answered = act(2, step).await.unwrap_err();
+    assert_eq!(answered.code(), "companion_run_not_listening");
+
+    act(3, CompanionAction::CancelRun { run_id, revision }).await.unwrap();
 }
 
 async fn crash(runtime: &Path) -> i32 {

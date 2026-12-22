@@ -537,18 +537,6 @@ impl RunHandle {
         })
     }
 
-    pub fn take_micro_vm_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
-        match self.runner.as_ref() {
-            RunHandleKind::MicroVmSession(backend) => backend.take_events(),
-            RunHandleKind::DirectProcess(_, _) => {
-                Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: IsolationClass::MicroVm.to_string(),
-                    micro_vm_refusal: None,
-                }))
-            }
-        }
-    }
-
     pub fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         match self.runner.as_ref() {
             RunHandleKind::MicroVmSession(backend) => backend.console_tail(),

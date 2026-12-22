@@ -259,18 +259,6 @@ impl GuestMcpConfig {
     pub fn servers(&self) -> &[GuestMcpServer] {
         &self.servers
     }
-
-    pub fn permits_tool(&self, server_id: &str, tool: GitVaneTool) -> bool {
-        self.servers
-            .iter()
-            .any(|server| server.id == server_id && server.approved_tools.contains(&tool))
-    }
-
-    pub fn permits_http_destination(&self, server_id: &str, destination: &str) -> bool {
-        self.servers.iter().any(|server| {
-            server.id == server_id && server.destination.as_deref() == Some(destination)
-        })
-    }
 }
 
 pub fn prepare_guest_servers(

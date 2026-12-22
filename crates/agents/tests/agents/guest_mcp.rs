@@ -425,8 +425,24 @@ fn fixed_guest_id_is_allowed_and_other_commands_are_refused() {
     .expect("fixed guest launch");
     assert_eq!(config.servers().len(), EXPECTED_LAUNCHES);
     assert_eq!(fixture.vm.launch_count(), EXPECTED_LAUNCHES);
-    assert!(config.permits_tool(SERVER_ID, GitVaneTool::RepositoryStatus));
-    assert!(!config.permits_tool(SERVER_ID, GitVaneTool::CommitDiff));
+    assert!(
+        config
+            .servers()
+            .iter()
+            .find(|server| server.id() == SERVER_ID)
+            .expect("server")
+            .approved_tools()
+            .contains(&GitVaneTool::RepositoryStatus)
+    );
+    assert!(
+        !config
+            .servers()
+            .iter()
+            .find(|server| server.id() == SERVER_ID)
+            .expect("server")
+            .approved_tools()
+            .contains(&GitVaneTool::CommitDiff)
+    );
 }
 
 #[test]
@@ -436,15 +452,13 @@ fn unauthorized_http_destination_is_refused_by_fake_vm() {
     definition.executable = HTTP_URL.to_owned();
     let fixture = Fixture::with_effective(&effective(definition.clone(), TOOL_NAME));
     let activation = fixture.activation(&definition);
-    let config = prepare_guest_servers(
+    prepare_guest_servers(
         &fixture.run,
         &effective(definition, TOOL_NAME),
         &[activation],
         &fixture.grant,
     )
     .expect("admitted HTTP server");
-    assert!(config.permits_http_destination(SERVER_ID, HTTP_URL));
-    assert!(!config.permits_http_destination(SERVER_ID, OTHER_HTTP_URL));
     assert!(fixture.vm.request_http(SERVER_ID, HTTP_URL).is_ok());
     assert!(fixture.vm.request_http(SERVER_ID, OTHER_HTTP_URL).is_err());
 }

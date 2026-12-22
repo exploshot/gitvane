@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use iroh::endpoint::Connection;
@@ -76,8 +75,7 @@ struct Driver {
 pub struct CompanionClient {
     link: Arc<Link>,
     driver: Mutex<Option<Driver>>,
-    acting: Mutex<()>,
-    last_sequence: AtomicU64,
+    last_sequence: Mutex<u64>,
 }
 
 impl CompanionClient {
@@ -91,8 +89,7 @@ impl CompanionClient {
         let client = Self {
             link: Arc::new(link),
             driver: Mutex::default(),
-            acting: Mutex::default(),
-            last_sequence: AtomicU64::new(last_sequence),
+            last_sequence: Mutex::new(last_sequence),
         };
         client.resume().await?;
         Ok(client)
@@ -245,29 +242,16 @@ impl CompanionClient {
         Ok(RunWatch { answers })
     }
 
-    pub fn reserve_sequence(&self) -> Result<u64> {
-        let unavailable = || Error::Validation { reason: SEQUENCE_UNAVAILABLE.to_owned() };
-        let since_epoch =
-            SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| unavailable())?;
-        let now = u64::try_from(since_epoch.as_millis()).map_err(|_| unavailable())?;
-        let mut last = self.last_sequence.load(Ordering::SeqCst);
-        loop {
-            let next = last.checked_add(1).ok_or_else(unavailable)?.max(now);
-            match self.last_sequence.compare_exchange(
-                last,
-                next,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            ) {
-                Ok(_) => return Ok(next),
-                Err(held) => last = held,
-            }
-        }
-    }
-
-    pub async fn act(&self, sequence: u64, action: CompanionAction) -> Result<()> {
+    pub async fn act(
+        &self,
+        action: CompanionAction,
+        keep_sequence: impl FnOnce(u64) -> Result<()>,
+    ) -> Result<()> {
+        let mut last = self.last_sequence.lock().await;
+        let sequence = next_sequence(*last)?;
         let frame = encode(&CompanionRequest::Act { sequence, action })?;
-        let _acting = self.acting.lock().await;
+        keep_sequence(sequence)?;
+        *last = sequence;
         let connection = self.connection().await?;
         let (send, answers) = Answers::open(&connection, &self.link.route.fingerprint).await?;
         let exchange = async {
@@ -280,6 +264,13 @@ impl CompanionClient {
             Ok(_) | Err(_) => Err(rejected(CompanionRejection::ActionUnconfirmed)),
         }
     }
+}
+
+fn next_sequence(last: u64) -> Result<u64> {
+    let unavailable = || Error::Validation { reason: SEQUENCE_UNAVAILABLE.to_owned() };
+    let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| unavailable())?;
+    let now = u64::try_from(since_epoch.as_millis()).map_err(|_| unavailable())?;
+    Ok(last.checked_add(1).ok_or_else(unavailable)?.max(now))
 }
 
 impl Link {

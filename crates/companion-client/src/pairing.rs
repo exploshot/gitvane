@@ -2,7 +2,10 @@ use std::collections::BTreeSet;
 
 use iroh::{Endpoint, SecretKey};
 use shared_errors::{CompanionRejection, Error, Result, TransportCause};
-use shared_types::companion::{CompanionCapability, CompanionReply, CompanionRequest, PairingLink};
+use shared_types::companion::{
+    CompanionCapability, CompanionReply, CompanionRequest, MAX_COMPANION_TEXT_CHARACTERS,
+    PairingLink,
+};
 use team_docs::DeviceKey;
 use zeroize::Zeroize;
 
@@ -26,6 +29,9 @@ pub async fn pair(
     link: PairingLink,
     phone_name: String,
 ) -> Result<PendingPairing> {
+    if phone_name.chars().count() > MAX_COMPANION_TEXT_CHARACTERS {
+        return Err(rejected(CompanionRejection::MalformedRequest));
+    }
     let PairingLink { node, secret, host, relay, addresses } = link;
     let mut request = CompanionRequest::Pair { secret, name: phone_name };
     let encoded = encode(&request);

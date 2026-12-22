@@ -190,15 +190,21 @@ async fn a_confirmed_phone_reads_and_acts_until_it_is_revoked() {
 
     let run_id = AgentRunId::generate().unwrap();
     let cancel = CompanionAction::CancelRun { run_id, revision: 1 };
-    let sequence = client.reserve_sequence().unwrap();
-    let denied = client.act(sequence, cancel.clone()).await;
-    refused(denied, CompanionRejection::CapabilityMissing);
-    refused(client.act(sequence, cancel).await, CompanionRejection::ActionReplayed);
-    assert!(client.reserve_sequence().unwrap() > sequence);
+    let mut kept = Vec::new();
+    for _ in 0..2 {
+        let denied = client.act(cancel.clone(), |sequence| {
+            kept.push(sequence);
+            Ok(())
+        });
+        refused(denied.await, CompanionRejection::CapabilityMissing);
+    }
+    assert!(kept[0] < kept[1]);
     let actions = client.actions().await.unwrap();
-    assert_eq!(actions.len(), 1);
-    assert_eq!(actions[0].sequence, sequence);
-    assert!(matches!(actions[0].outcome, CompanionOutcome::Failed { .. }));
+    let mut logged: Vec<_> = actions.iter().map(|record| record.sequence).collect();
+    logged.sort_unstable();
+    assert_eq!(logged, kept);
+    let failed = |outcome: &CompanionOutcome| matches!(outcome, CompanionOutcome::Failed { .. });
+    assert!(actions.iter().all(|record| failed(&record.outcome)));
 
     revoke_companion(store, &phone.id).unwrap();
     reach(&client, ConnectionState::NotPaired).await;

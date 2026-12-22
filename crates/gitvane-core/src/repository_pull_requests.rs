@@ -602,6 +602,7 @@ pub async fn repository_ci_insights(
 }
 
 const GITHUB_PULL_SEGMENT: &str = "pull";
+const FORGEJO_PULL_SEGMENT: &str = "pulls";
 const GITLAB_MERGE_REQUEST_SEGMENT: &str = "-/merge_requests";
 
 pub fn cached_pull_request_outcome(
@@ -612,6 +613,7 @@ pub fn cached_pull_request_outcome(
     let segment = match kind {
         ProviderKind::GitHub => GITHUB_PULL_SEGMENT,
         ProviderKind::GitLab => GITLAB_MERGE_REQUEST_SEGMENT,
+        ProviderKind::Forgejo => FORGEJO_PULL_SEGMENT,
     };
     let number = u64::try_from(record.number).ok()?;
     let review_decision = record.shared_review_decision();
@@ -648,7 +650,7 @@ pub fn cached_pull_request_outcome(
 }
 
 pub fn denotes_pull_request(kind: ProviderKind, merge_request: bool) -> bool {
-    kind == ProviderKind::GitHub || merge_request
+    kind != ProviderKind::GitLab || merge_request
 }
 
 pub async fn cached_pull_request_reference(

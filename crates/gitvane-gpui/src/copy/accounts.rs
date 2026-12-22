@@ -4,7 +4,7 @@ use shared_types::provider::{ProviderCompatibilityVerdict, ProviderSignInState};
 
 pub const ACCOUNT_DETAIL_SEPARATOR: &str = " - ";
 pub const ACCOUNTS_EMPTY: &str =
-    "Connect a GitHub or GitLab account to load repository issues and pull requests.";
+    "Connect a GitHub, GitLab or Forgejo account to load repository issues and pull requests.";
 pub const ACCOUNT_MENU: &str = "Account menu";
 pub const ACCOUNT_MANAGE: &str = "Manage accounts";
 pub const ACCOUNT_ADD: &str = "Add account";
@@ -54,6 +54,7 @@ pub const ACCOUNT_CONNECTED_TITLE: &str = "Connected accounts";
 pub const ACCOUNT_PROVIDER: &str = "Provider";
 pub const ACCOUNT_GITHUB: &str = "GitHub";
 pub const ACCOUNT_GITLAB: &str = "GitLab";
+pub const ACCOUNT_FORGEJO: &str = "Forgejo";
 pub const ACCOUNT_YOUTRACK: &str = "YouTrack";
 pub const ACCOUNT_JIRA: &str = "Jira Cloud";
 pub const ACCOUNT_BASE_URL: &str = "Site URL";
@@ -69,6 +70,9 @@ pub const ACCOUNT_TOKEN: &str = "API token";
 pub const ACCOUNT_TOKEN_KIND: &str = "Token type";
 pub const ACCOUNT_TOKEN_HELP: &str = "Use a token with repository read access and permission \
     to submit reviews. Tokens are saved in the OS keychain.";
+pub const ACCOUNT_FORGEJO_TOKEN_HELP: &str = "Use an access token with the scopes read:user, \
+    write:repository and write:issue. The API URL is the web URL followed by /api/v1. \
+    Tokens are saved in the OS keychain.";
 pub const ACCOUNT_TRACKER_TOKEN_HELP: &str = "Tokens are saved in the OS keychain.";
 pub const ACCOUNT_TRACKERS_TITLE: &str = "Issue trackers";
 pub const ACCOUNT_CONNECT_TRACKER: &str = "Connect issue tracker";

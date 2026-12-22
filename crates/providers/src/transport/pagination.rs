@@ -5,8 +5,9 @@ use shared_errors::{Error, Result};
 
 use crate::transport::{
     headers::{
-        RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
-        first_numeric_header,
+        HeaderReading, MALFORMED_NUMERIC_HEADER, RATE_LIMIT_LIMIT_HEADERS,
+        RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS, first_numeric_header,
+        read_numeric_header,
     },
     origin::InstanceOrigin,
 };
@@ -16,6 +17,10 @@ pub const NEXT_RELATION: &str = "next";
 pub const MAX_LINK_HEADER_BYTES: usize = 8_192;
 pub const MAX_LINK_ENTRIES: usize = 16;
 pub const DEFAULT_PAGE_SIZE: u32 = 100;
+pub const FORGEJO_PAGE_SIZE: u32 = 50;
+pub const PAGE_PARAMETER: &str = "page";
+pub const FORGEJO_PAGE_SIZE_PARAMETER: &str = "limit";
+const TOTAL_COUNT_HEADER: &str = "x-total-count";
 pub const MAX_PROVIDER_PAGE_NUMBER: u32 = 10_000;
 
 const ENTRY_SEPARATOR: char = ',';
@@ -85,6 +90,41 @@ impl RateLimit {
     pub fn exhausted(&self) -> bool {
         self.remaining == Some(0)
     }
+}
+
+pub(crate) fn next_counted_page(
+    headers: &HeaderMap,
+    url: &Url,
+    current_page: u32,
+    items: usize,
+) -> Result<Option<Url>> {
+    if headers.contains_key(LINK_HEADER) || items == 0 {
+        return Ok(None);
+    }
+    let total = match read_numeric_header(headers, TOTAL_COUNT_HEADER) {
+        HeaderReading::Absent => return Ok(None),
+        HeaderReading::Value(total) => total,
+        HeaderReading::Malformed => {
+            return Err(Error::Validation { reason: MALFORMED_NUMERIC_HEADER.to_owned() });
+        }
+    };
+    let page_size = u64::from(FORGEJO_PAGE_SIZE);
+    let items = items as u64;
+    let page_is_the_total = items >= page_size && total == items;
+    if u64::from(current_page) * page_size >= total && !page_is_the_total {
+        return Ok(None);
+    }
+    let filters: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(key, _)| key != PAGE_PARAMETER)
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    let mut next = url.clone();
+    next.query_pairs_mut()
+        .clear()
+        .extend_pairs(filters)
+        .append_pair(PAGE_PARAMETER, &(current_page + 1).to_string());
+    Ok(Some(next))
 }
 
 fn malformed() -> Error {

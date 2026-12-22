@@ -72,7 +72,8 @@ use headers::{
 use jitter::{Jitter, SystemJitter};
 use list_pages::{ListPageCache, is_full_page};
 use pagination::{
-    DEFAULT_PAGE_SIZE, MAX_PROVIDER_PAGE_NUMBER, Page, PageCursor, RateLimit, next_page,
+    DEFAULT_PAGE_SIZE, FORGEJO_PAGE_SIZE, FORGEJO_PAGE_SIZE_PARAMETER, MAX_PROVIDER_PAGE_NUMBER,
+    PAGE_PARAMETER, Page, PageCursor, RateLimit, next_counted_page, next_page,
 };
 use rate_limit::{
     GITHUB_CODE_SEARCH_RESOURCE, GITHUB_CORE_RESOURCE, GITHUB_GRAPHQL_RESOURCE,
@@ -1296,7 +1297,7 @@ impl ApiClient {
         let login = crate::wire::text(
             &value,
             match self.scope().instance().kind() {
-                ProviderKind::GitHub => "login",
+                ProviderKind::GitHub | ProviderKind::Forgejo => "login",
                 ProviderKind::GitLab => "username",
             },
         )?;
@@ -1511,6 +1512,14 @@ impl ApiClient {
         Ok(CapabilityOutcome::Available(response.body))
     }
 
+    pub(crate) async fn text(&self, segments: &[&str]) -> Result<Vec<u8>> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response =
+            self.request_expecting(Method::GET, url.clone(), None, BodyExpectation::Opaque).await?;
+        self.check_status(&url, &response)?;
+        Ok(response.body)
+    }
+
     pub async fn page(
         &self,
         segments: &[&str],
@@ -1633,6 +1642,15 @@ impl ApiClient {
         )?))
     }
 
+    pub(crate) fn page_query(&self) -> Vec<(&'static str, String)> {
+        match self.scope().instance().kind() {
+            ProviderKind::GitHub | ProviderKind::GitLab => crate::github::page_query(),
+            ProviderKind::Forgejo => {
+                vec![(FORGEJO_PAGE_SIZE_PARAMETER, FORGEJO_PAGE_SIZE.to_string())]
+            }
+        }
+    }
+
     fn page_url(
         &self,
         segments: &[&str],
@@ -1671,8 +1689,8 @@ impl ApiClient {
         self.check_status(url, response)?;
         let current_page = page_number(url)?;
         visited_pages.insert(current_page);
-        let next = next_page(&response.headers, self.credential.origin())?;
-        if let Some(next) = &next {
+        let linked = next_page(&response.headers, self.credential.origin())?;
+        if let Some(next) = &linked {
             validate_page_url(endpoint, next, alternate_path)?;
             let next_page = page_number(next)?;
             if next_page <= current_page || visited_pages.contains(&next_page) {
@@ -1690,7 +1708,16 @@ impl ApiClient {
             ProviderKind::GitHub if value.is_object() && value.get("jobs").is_some() => {
                 crate::wire::list(&value, "jobs")?.clone()
             }
+            ProviderKind::Forgejo if value.is_object() && value.get("data").is_some() => {
+                crate::wire::list(&value, "data")?.clone()
+            }
             _ => crate::wire::root_list(&value, "items")?.clone(),
+        };
+        let next = match (linked, self.scope().instance().kind()) {
+            (None, ProviderKind::Forgejo) => {
+                next_counted_page(&response.headers, url, current_page, items.len())?
+            }
+            (linked, _) => linked,
         };
         Ok(Page {
             items,
@@ -1756,7 +1783,9 @@ impl ApiClient {
         }
         self.check_write_status(&url, &response, self.call(None))
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
-        if response.status == StatusCode::NO_CONTENT && response.body.is_empty() {
+        let may_be_empty = response.status == StatusCode::NO_CONTENT
+            || self.scope().instance().kind() == ProviderKind::Forgejo;
+        if may_be_empty && response.body.is_empty() {
             return Ok(confirmed_outcome(Value::Null, attempted.post_commit_fault));
         }
         match self.decode_response(&response, &url, &operation) {
@@ -2351,7 +2380,7 @@ impl ApiClient {
                 headers.insert(ACCEPT, HeaderValue::from_static(GITHUB_ACCEPT));
                 headers.insert("x-github-api-version", HeaderValue::from_static(GITHUB_VERSION));
             }
-            ProviderKind::GitLab => {
+            ProviderKind::GitLab | ProviderKind::Forgejo => {
                 headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
             }
         }
@@ -2521,13 +2550,14 @@ fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&st
     if candidate.path() != endpoint.path() && Some(candidate.path()) != alternate_path {
         return Err(invalid("pagination cursor changed the provider endpoint"));
     }
-    let mut fixed: Vec<_> = endpoint.query_pairs().collect();
+    let mut fixed: Vec<_> =
+        endpoint.query_pairs().filter(|(key, _)| key != PAGE_PARAMETER).collect();
     fixed.sort();
     let mut actual = Vec::new();
     page_number(candidate)?;
     provider_cursor_token(candidate)?;
     for (key, value) in candidate.query_pairs() {
-        if key != "page" && key != PROVIDER_CURSOR_PARAMETER {
+        if key != PAGE_PARAMETER && key != PROVIDER_CURSOR_PARAMETER {
             actual.push((key, value));
         }
     }
@@ -2554,7 +2584,7 @@ fn provider_cursor_token(url: &Url) -> Result<()> {
 fn page_number(url: &Url) -> Result<u32> {
     let mut page = None;
     for (key, value) in url.query_pairs() {
-        if key == "page" {
+        if key == PAGE_PARAMETER {
             if page.is_some() {
                 return Err(invalid("pagination cursor has an invalid page"));
             }

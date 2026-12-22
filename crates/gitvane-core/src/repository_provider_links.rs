@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use providers::contract::identity;
 use serde::Serialize;
 use shared_errors::{Error, PullRequestStartRejection};
+use shared_types::forge_repository::CODEBERG_HOST;
 use shared_types::provider::ProviderKind;
 use shared_types::provider::ProviderRepository;
 use shared_types::{
@@ -1015,6 +1016,7 @@ pub async fn resolve_ownership_provider_kind(
         let mut remote_kind = match identity.host.as_str() {
             GITHUB_CLOUD_HOST => Some(ProviderKind::GitHub),
             GITLAB_CLOUD_HOST => Some(ProviderKind::GitLab),
+            CODEBERG_HOST => Some(ProviderKind::Forgejo),
             _ => None,
         };
         let host = store::ProviderHost::parse(&identity.host)?;

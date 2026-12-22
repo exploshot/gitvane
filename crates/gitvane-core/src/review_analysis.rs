@@ -349,6 +349,7 @@ fn review_provider_kind(kind: store::StoredProviderKind) -> shared_types::provid
     match kind {
         store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
         store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+        store::StoredProviderKind::Forgejo => shared_types::provider::ProviderKind::Forgejo,
     }
 }
 

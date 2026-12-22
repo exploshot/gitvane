@@ -60,6 +60,7 @@ pub(crate) fn repository_hint(provider: &str, repo: i64) -> Option<RepositoryHin
     let kind = match provider {
         "github" => ProviderKind::GitHub,
         "gitlab" => ProviderKind::GitLab,
+        "forgejo" => ProviderKind::Forgejo,
         _ => return None,
     };
     Some(RepositoryHint { kind, remote_id: repo.to_string() })

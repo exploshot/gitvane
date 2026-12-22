@@ -22,8 +22,8 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::github::{
-    INTERNAL_VISIBILITY, PAGE_PARAMETER, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path,
-    map_page, map_write, page_query, positive_number, settle_retarget,
+    INTERNAL_VISIBILITY, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path, map_page, map_write,
+    page_query, positive_number, settle_retarget,
 };
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 
@@ -31,7 +31,7 @@ use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
     ApiClient,
     conditional::ConditionalFetch,
-    pagination::{Page, PageCursor},
+    pagination::{PAGE_PARAMETER, Page, PageCursor},
 };
 use crate::wire;
 

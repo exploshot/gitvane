@@ -59,10 +59,7 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
             "provider profile account identity is invalid",
         ));
     }
-    let kind = match account.kind {
-        ProviderKind::GitHub => "github",
-        ProviderKind::GitLab => "gitlab",
-    };
+    let kind = account.kind.label();
     if account.connection_id != format!("{kind}|{api}|{}", account.account_id) {
         return Err(store_failure(
             VALIDATION_OPERATION,
@@ -79,6 +76,13 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
     }
     if let Some(record) = &profile.oauth {
         validate_grant_record(record)?;
+        let mismatch = || {
+            store_failure(
+                VALIDATION_OPERATION,
+                PROFILE_SUBJECT,
+                "provider OAuth profile does not match its cloud origin, authentication or grant",
+            )
+        };
         let (expected_api, expected_web, grant) = match account.kind {
             ProviderKind::GitHub => (
                 "https://api.github.com:443",
@@ -90,6 +94,7 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
                 "https://gitlab.com:443",
                 ProviderOAuthGrant::AuthorizationCodePkce,
             ),
+            ProviderKind::Forgejo => return Err(mismatch()),
         };
         if profile.token_kind != ProviderTokenKind::OAuth
             || account.deployment != ProviderDeployment::Cloud
@@ -98,11 +103,7 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
                 != canonical_origin(expected_web, false)?
             || record.grant != grant
         {
-            return Err(store_failure(
-                VALIDATION_OPERATION,
-                PROFILE_SUBJECT,
-                "provider OAuth profile does not match its cloud origin, authentication or grant",
-            ));
+            return Err(mismatch());
         }
     }
     Ok(())

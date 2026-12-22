@@ -13,6 +13,7 @@ use crate::element_ids::{ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID};
 pub enum IntegrationKind {
     GitHub,
     GitLab,
+    Forgejo,
     YouTrack,
     Jira,
 }
@@ -28,6 +29,7 @@ impl IntegrationKind {
         match kind {
             ProviderKind::GitHub => Self::GitHub,
             ProviderKind::GitLab => Self::GitLab,
+            ProviderKind::Forgejo => Self::Forgejo,
         }
     }
 
@@ -35,6 +37,7 @@ impl IntegrationKind {
         match self {
             Self::GitHub => IntegrationTarget::Provider(ProviderKind::GitHub),
             Self::GitLab => IntegrationTarget::Provider(ProviderKind::GitLab),
+            Self::Forgejo => IntegrationTarget::Provider(ProviderKind::Forgejo),
             Self::YouTrack => IntegrationTarget::Tracker(TrackerSource::YouTrack),
             Self::Jira => IntegrationTarget::Tracker(TrackerSource::Jira),
         }
@@ -44,6 +47,7 @@ impl IntegrationKind {
         match self {
             Self::GitHub => copy::ACCOUNT_GITHUB,
             Self::GitLab => copy::ACCOUNT_GITLAB,
+            Self::Forgejo => copy::ACCOUNT_FORGEJO,
             Self::YouTrack => copy::ACCOUNT_YOUTRACK,
             Self::Jira => copy::ACCOUNT_JIRA,
         }
@@ -53,11 +57,12 @@ impl IntegrationKind {
         matches!(self.target(), IntegrationTarget::Tracker(_))
     }
 
-    pub const ALL: [Self; 4] = [Self::GitHub, Self::GitLab, Self::YouTrack, Self::Jira];
+    pub const ALL: [Self; 5] =
+        [Self::GitHub, Self::GitLab, Self::Forgejo, Self::YouTrack, Self::Jira];
 
     pub fn fields(self) -> &'static [AccountField] {
         match self {
-            Self::GitHub | Self::GitLab => &AccountField::PROVIDER,
+            Self::GitHub | Self::GitLab | Self::Forgejo => &AccountField::PROVIDER,
             Self::YouTrack => &AccountField::YOUTRACK,
             Self::Jira => &AccountField::JIRA,
         }
@@ -69,10 +74,11 @@ pub const DEPLOYMENTS: [ProviderDeployment; 2] =
 pub const TOKEN_KINDS: [ProviderTokenKind; 2] =
     [ProviderTokenKind::PersonalAccess, ProviderTokenKind::OAuth];
 
-pub const fn sign_in_descriptor(kind: ProviderKind) -> (&'static str, &'static str) {
+pub const fn sign_in_descriptor(kind: ProviderKind) -> Option<(&'static str, &'static str)> {
     match kind {
-        ProviderKind::GitHub => (copy::ACCOUNT_SIGN_IN_GITHUB, ACCOUNT_SIGN_IN_GITHUB_ID),
-        ProviderKind::GitLab => (copy::ACCOUNT_SIGN_IN_GITLAB, ACCOUNT_SIGN_IN_GITLAB_ID),
+        ProviderKind::GitHub => Some((copy::ACCOUNT_SIGN_IN_GITHUB, ACCOUNT_SIGN_IN_GITHUB_ID)),
+        ProviderKind::GitLab => Some((copy::ACCOUNT_SIGN_IN_GITLAB, ACCOUNT_SIGN_IN_GITLAB_ID)),
+        ProviderKind::Forgejo => None,
     }
 }
 

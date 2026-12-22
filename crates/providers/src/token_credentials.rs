@@ -180,9 +180,8 @@ impl StoredProviderCredentialSource {
         match (self.profile.account.kind, self.profile.token_kind) {
             (ProviderKind::GitHub, _) => GITHUB_TOKEN_USERNAME,
             (ProviderKind::GitLab, ProviderTokenKind::OAuth) => TOKEN_USERNAME,
-            (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => {
-                &self.profile.account.login
-            }
+            (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess)
+            | (ProviderKind::Forgejo, _) => &self.profile.account.login,
         }
     }
 }

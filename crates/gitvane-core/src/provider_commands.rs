@@ -244,6 +244,7 @@ const ISSUE_PATH: &str = "issues";
 const MERGE_REQUEST_REFERENCE_UNSUPPORTED: &str =
     "Merge request references need a GitLab repository";
 const GITHUB_PULL_REQUEST_PATH: &str = "pull";
+const FORGEJO_PULL_REQUEST_PATH: &str = "pulls";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
 const GITLAB_PROJECT_ID_INVALID: &str = "GitLab project id must be numeric";
@@ -744,7 +745,7 @@ pub async fn get_provider_reference_impl(
                 }
                 return Ok(ProviderReferenceOutcome::Issue { issue });
             }
-            None if connection.scope().instance().kind() == identity::ProviderKind::GitHub => {}
+            None if connection.scope().instance().kind() != identity::ProviderKind::GitLab => {}
             None => return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED)),
         }
     }
@@ -804,7 +805,9 @@ async fn reference_checks(
     statuses: bool,
 ) -> Result<ProviderCheckPage, Error> {
     let selection = match (connection.scope().instance().kind(), statuses) {
-        (identity::ProviderKind::GitHub, true) => ReferenceCheckSelection::LatestByContext,
+        (identity::ProviderKind::GitHub | identity::ProviderKind::Forgejo, true) => {
+            ReferenceCheckSelection::LatestByContext
+        }
         (identity::ProviderKind::GitLab, false) => ReferenceCheckSelection::CurrentPipeline,
         _ => ReferenceCheckSelection::All,
     };
@@ -985,11 +988,18 @@ fn change_request_origin_url(
         return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
     }
     let mut segments = repository_segments(locator);
-    if kind == ProviderKind::GitLab {
-        segments.extend([GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH]);
-    } else {
-        locator.require_flat()?;
-        segments.push(GITHUB_PULL_REQUEST_PATH);
+    match kind {
+        ProviderKind::GitLab => {
+            segments.extend([GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH]);
+        }
+        ProviderKind::GitHub => {
+            locator.require_flat()?;
+            segments.push(GITHUB_PULL_REQUEST_PATH);
+        }
+        ProviderKind::Forgejo => {
+            locator.require_flat()?;
+            segments.push(FORGEJO_PULL_REQUEST_PATH);
+        }
     }
     let number = number.to_string();
     segments.push(&number);
@@ -1152,7 +1162,7 @@ fn ensure_review_request_number(request: &domain::ChangeRequest, number: u64) ->
     if request.number == number { Ok(()) } else { Err(invalid(REVIEW_DETAIL_NUMBER_INVALID)) }
 }
 
-fn empty_check_page() -> ProviderCheckPage {
+pub(crate) fn empty_check_page() -> ProviderCheckPage {
     ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
 }
 
@@ -1205,7 +1215,7 @@ async fn review_status(
         Vec::new()
     } else {
         match connection.scope().instance().kind() {
-            identity::ProviderKind::GitHub => vec![
+            identity::ProviderKind::GitHub | identity::ProviderKind::Forgejo => vec![
                 ProviderReviewAction::Comment,
                 ProviderReviewAction::Approve,
                 ProviderReviewAction::RequestChanges,

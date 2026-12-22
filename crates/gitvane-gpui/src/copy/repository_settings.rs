@@ -35,6 +35,7 @@ pub const REPO_SETTINGS_RULES_UNAVAILABLE: &str = "This view does not yet provid
 pub const REPO_SETTINGS_PROVIDER_UNKNOWN: &str = "Provider not available";
 pub const REPO_SETTINGS_PROVIDER_GITHUB: &str = "GitHub";
 pub const REPO_SETTINGS_PROVIDER_GITLAB: &str = "GitLab";
+pub const REPO_SETTINGS_PROVIDER_FORGEJO: &str = "Forgejo";
 pub const REPO_SETTINGS_NOT_CONNECTED: &str = "Not connected";
 pub const REPO_SETTINGS_CONNECTED_AS: &str = "Connected as";
 pub const REPO_SETTINGS_LOGIN_SEPARATOR: &str = ", ";

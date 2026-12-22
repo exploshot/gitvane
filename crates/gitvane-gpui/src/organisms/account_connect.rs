@@ -114,16 +114,16 @@ fn sign_in_panel(
             .iter()
             .all(|(_, availability)| *availability == SignInAvailability::NotConfigured)
             .then(|| muted_text(copy::ACCOUNT_SIGN_IN_NOT_CONFIGURED));
-        let buttons = choices.into_iter().map(|(kind, availability)| {
-            let (label, id) = sign_in_descriptor(kind);
-            text_action(
+        let buttons = choices.into_iter().filter_map(|(kind, availability)| {
+            let (label, id) = sign_in_descriptor(kind)?;
+            Some(text_action(
                 id,
                 label,
                 press_if(
                     availability.startable(),
                     action_click(on_action, AccountAction::SignIn(kind)),
                 ),
-            )
+            ))
         });
         return panel
             .child(cycle_row(
@@ -227,7 +227,11 @@ fn connection_form(
         (false, true) => copy::ACCOUNT_CONNECT_TRACKER_SUBMIT,
         (false, false) => copy::ACCOUNT_CONNECT,
     };
-    let help = if tracker { copy::ACCOUNT_TRACKER_TOKEN_HELP } else { copy::ACCOUNT_TOKEN_HELP };
+    let help = match form.integration() {
+        IntegrationKind::YouTrack | IntegrationKind::Jira => copy::ACCOUNT_TRACKER_TOKEN_HELP,
+        IntegrationKind::GitHub | IntegrationKind::GitLab => copy::ACCOUNT_TOKEN_HELP,
+        IntegrationKind::Forgejo => copy::ACCOUNT_FORGEJO_TOKEN_HELP,
+    };
     div()
         .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())
         .flex()

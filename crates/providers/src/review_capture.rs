@@ -23,7 +23,7 @@ pub const CHANGE_REQUEST_HEAD_REF_SUFFIX: &str = "/head";
 
 pub fn change_request_head_ref(kind: ProviderKind, number: u64) -> String {
     let prefix = match kind {
-        ProviderKind::GitHub => GITHUB_CHANGE_REQUEST_HEAD_REF_PREFIX,
+        ProviderKind::GitHub | ProviderKind::Forgejo => GITHUB_CHANGE_REQUEST_HEAD_REF_PREFIX,
         ProviderKind::GitLab => GITLAB_CHANGE_REQUEST_HEAD_REF_PREFIX,
     };
     format!("{prefix}{number}{CHANGE_REQUEST_HEAD_REF_SUFFIX}")
@@ -50,6 +50,7 @@ pub struct ReviewCaptureTuple {
 pub enum ReviewComparisonBaseSource {
     GithubPinnedCompare,
     GitlabDiffRefs,
+    ForgejoMergeBase,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -410,6 +411,9 @@ async fn github_comparison_candidate(
     repository: &RepositoryIdentity,
     start: CaptureStart,
 ) -> Result<CaptureStart> {
+    if start.identity.provider_kind == ProviderKind::Forgejo {
+        return Ok(start);
+    }
     let (owner, name) = repository.locator().require_flat()?;
     let comparison = format!("{}...{}", start.tuple.target_tip, start.tuple.head_oid);
     let path = ["repos", owner, name, "compare", comparison.as_str()];
@@ -452,9 +456,15 @@ async fn github_start_without_compare(
         })?,
         head_oid: change.head_oid,
     };
+    let provider_kind = adapter.scope().instance().kind();
+    let merge_base = if provider_kind == ProviderKind::Forgejo {
+        wire::optional_raw(&value, "merge_base")?.filter(|oid| !oid.is_empty())
+    } else {
+        None
+    };
     Ok(CaptureStart {
         identity: ReviewCaptureIdentity {
-            provider_kind: ProviderKind::GitHub,
+            provider_kind,
             account_scope: adapter.scope().clone(),
             target_repository_id: repository.remote_id().clone(),
             change_request_id: change.id,
@@ -462,7 +472,14 @@ async fn github_start_without_compare(
         },
         tuple,
         expected_inventory: ExpectedInventory::Exact(expected_file_count),
-        comparison_candidate: None,
+        comparison_candidate: merge_base
+            .map(|oid| {
+                Ok::<_, Error>(ReviewComparisonCandidate {
+                    oid: wire::commit_oid(oid, "merge_base")?,
+                    source: ReviewComparisonBaseSource::ForgejoMergeBase,
+                })
+            })
+            .transpose()?,
         selected_version: None,
     })
 }
@@ -660,11 +677,15 @@ async fn collect_github_files(
 ) -> Result<CollectedFiles> {
     let mut path = repository_path.to_vec();
     path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
+    let client = adapter.client();
+    let diff = crate::forgejo::pull_diff(client, repository_path, number).await?;
     let pages = stream::try_unfold(Some(PageCursor::First), |cursor| {
         let path = &path;
+        let diff = &diff;
         async move {
             let Some(cursor) = cursor else { return Ok::<_, Error>(None) };
-            let page = adapter.client().page(&borrow_path(path), &page_query(), cursor).await?;
+            let mut page = client.page(&borrow_path(path), &client.page_query(), cursor).await?;
+            crate::forgejo::attach_patches(&mut page.items, diff);
             let next = page.cursor();
             Ok(Some((page, next)))
         }

@@ -8,6 +8,8 @@ pub mod credential_store;
 pub mod device_key_vault;
 pub mod egress;
 pub mod feedback;
+pub mod forgejo;
+mod forgejo_sync;
 pub mod git_config_credentials;
 pub mod github;
 pub mod github_account_emails;

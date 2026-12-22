@@ -2,6 +2,7 @@ use std::fmt;
 
 const GITHUB_LABEL: &str = "github";
 const GITLAB_LABEL: &str = "gitlab";
+const FORGEJO_LABEL: &str = "forgejo";
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -10,6 +11,7 @@ const GITLAB_LABEL: &str = "gitlab";
 pub enum ProviderKind {
     GitHub,
     GitLab,
+    Forgejo,
 }
 
 impl ProviderKind {
@@ -17,6 +19,7 @@ impl ProviderKind {
         match self {
             Self::GitHub => GITHUB_LABEL,
             Self::GitLab => GITLAB_LABEL,
+            Self::Forgejo => FORGEJO_LABEL,
         }
     }
 }
@@ -266,7 +269,7 @@ const GITHUB_TRANSITIONS: [ProviderIssueTransition; 3] = [
     ProviderIssueTransition::Close,
     ProviderIssueTransition::CloseNotPlanned,
 ];
-const GITLAB_TRANSITIONS: [ProviderIssueTransition; 2] =
+const OPEN_CLOSE_TRANSITIONS: [ProviderIssueTransition; 2] =
     [ProviderIssueTransition::Reopen, ProviderIssueTransition::Close];
 
 impl ProviderIssueTransition {
@@ -281,7 +284,7 @@ impl ProviderIssueTransition {
     pub fn offered(kind: ProviderKind) -> &'static [Self] {
         match kind {
             ProviderKind::GitHub => &GITHUB_TRANSITIONS,
-            ProviderKind::GitLab => &GITLAB_TRANSITIONS,
+            ProviderKind::GitLab | ProviderKind::Forgejo => &OPEN_CLOSE_TRANSITIONS,
         }
     }
 

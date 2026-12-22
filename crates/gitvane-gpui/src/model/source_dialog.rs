@@ -347,6 +347,7 @@ impl SourceForm {
             Ok(target) => match target.kind {
                 ForgeKind::GitHub => copy::clone_hint(copy::CLONE_FORGE_GITHUB, transport),
                 ForgeKind::GitLab => copy::clone_hint(copy::CLONE_FORGE_GITLAB, transport),
+                ForgeKind::Forgejo => copy::clone_hint(copy::CLONE_FORGE_FORGEJO, transport),
                 ForgeKind::Unknown => transport.to_owned(),
             },
             Err(_) => copy::clone_hint_forge_unrecognised(transport),

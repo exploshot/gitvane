@@ -273,6 +273,7 @@ mod reconcile_tests {
         });
         let (api, web) = match kind {
             ProviderKind::GitLab => ("https://gitlab.com/api/v4", "https://gitlab.com"),
+            ProviderKind::Forgejo => ("https://codeberg.org/api/v1", "https://codeberg.org"),
             ProviderKind::GitHub => ("https://api.github.com", "https://github.com"),
         };
         let instance = ProviderInstance::new(

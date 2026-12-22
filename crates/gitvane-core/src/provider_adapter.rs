@@ -9,10 +9,11 @@ use providers::contract::{
     capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
     credential_owner::CredentialOwner,
     dto as domain, identity,
-    inbox::{PullRequestInboxCursor, PullRequestInboxPage},
+    inbox::{InboxSignal, PullRequestInboxCursor, PullRequestInboxPage},
     sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage, SyncPageBudget},
     time::{Clock, SystemClock, Timestamp},
 };
+use providers::forgejo::ForgejoAdapter;
 use providers::github::{GithubAdapter, GithubCheckRunPage};
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::github_conversation::{
@@ -153,6 +154,7 @@ pub struct ProviderCheckPages {
 pub enum Adapter {
     GitHub(Box<GithubAdapter>),
     GitLab(Box<GitlabAdapter>),
+    Forgejo(Box<ForgejoAdapter>),
 }
 
 impl Adapter {
@@ -162,7 +164,9 @@ impl Adapter {
     ) -> Result<EmailLoginsOutcome, Error> {
         match self {
             Self::GitHub(adapter) => Ok(adapter.email_logins(repository).await),
-            Self::GitLab(_) => Err(invalid("GitHub email logins are unavailable")),
+            Self::GitLab(_) | Self::Forgejo(_) => {
+                Err(invalid("GitHub email logins are unavailable"))
+            }
         }
     }
 
@@ -173,7 +177,7 @@ impl Adapter {
     ) -> Result<String, Error> {
         match self {
             Self::GitHub(adapter) => adapter.branch_tip(repository, branch_name).await,
-            Self::GitLab(_) => Err(invalid("GitHub branch read is unavailable")),
+            Self::GitLab(_) | Self::Forgejo(_) => Err(invalid("GitHub branch read is unavailable")),
         }
     }
 
@@ -188,7 +192,9 @@ impl Adapter {
             Self::GitHub(adapter) => {
                 adapter.close_change_request(repository, number, expected_head, expected_base).await
             }
-            Self::GitLab(_) => Err(invalid("GitHub change request close is unavailable")),
+            Self::GitLab(_) | Self::Forgejo(_) => {
+                Err(invalid("GitHub change request close is unavailable"))
+            }
         }
     }
 
@@ -199,6 +205,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.forge_repositories(query).await,
             Self::GitLab(adapter) => adapter.forge_repositories(query).await,
+            Self::Forgejo(adapter) => adapter.forge_repositories(query).await,
         }
     }
 
@@ -211,6 +218,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.list_issues(repository, cursor, state).await,
             Self::GitLab(adapter) => adapter.list_issues(repository, cursor, state).await,
+            Self::Forgejo(adapter) => adapter.list_issues(repository, cursor, state).await,
         }
     }
 
@@ -222,6 +230,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.issue(repository, number).await,
             Self::GitLab(adapter) => adapter.issue(repository, number).await,
+            Self::Forgejo(adapter) => adapter.rest().issue(repository, number).await,
         }
     }
 
@@ -234,6 +243,9 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.transition_issue(repository, number, transition).await,
             Self::GitLab(adapter) => adapter.transition_issue(repository, number, transition).await,
+            Self::Forgejo(adapter) => {
+                adapter.rest().transition_issue(repository, number, transition).await
+            }
         }
     }
 
@@ -245,6 +257,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.reference_issue(repository, number).await,
             Self::GitLab(adapter) => adapter.reference_issue(repository, number).await.map(Some),
+            Self::Forgejo(adapter) => adapter.rest().reference_issue(repository, number).await,
         }
     }
 
@@ -252,6 +265,9 @@ impl Adapter {
         Ok(match kind {
             identity::ProviderKind::GitHub => Self::GitHub(Box::new(GithubAdapter::new(client)?)),
             identity::ProviderKind::GitLab => Self::GitLab(Box::new(GitlabAdapter::new(client)?)),
+            identity::ProviderKind::Forgejo => {
+                Self::Forgejo(Box::new(ForgejoAdapter::new(client)?))
+            }
         })
     }
 
@@ -262,6 +278,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.repository(locator).await,
             Self::GitLab(adapter) => adapter.repository_within_token_scope(locator).await,
+            Self::Forgejo(adapter) => adapter.rest().repository(locator).await,
         }
     }
 
@@ -276,7 +293,7 @@ impl Adapter {
 
     pub async fn token_write_access(&self) -> Result<TokenWriteAccess, Error> {
         match self {
-            Self::GitHub(_) => Ok(TokenWriteAccess::Granted),
+            Self::GitHub(_) | Self::Forgejo(_) => Ok(TokenWriteAccess::Granted),
             Self::GitLab(adapter) => adapter.token_write_access().await,
         }
     }
@@ -285,6 +302,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.verify_connection().await,
             Self::GitLab(adapter) => adapter.verify_connection().await,
+            Self::Forgejo(adapter) => adapter.verify_connection().await,
         }
     }
 
@@ -299,6 +317,10 @@ impl Adapter {
                 let compatibility = Some(assessed.report());
                 Ok(VerifiedConnection { version: assessed.version, compatibility })
             }
+            Self::Forgejo(adapter) => Ok(VerifiedConnection {
+                version: adapter.verify_connection().await?,
+                compatibility: None,
+            }),
         }
     }
 
@@ -307,7 +329,9 @@ impl Adapter {
         remote_id: &identity::RemoteRepositoryId,
     ) -> Result<domain::RepositorySummary, Error> {
         match self {
-            Self::GitHub(_) => Err(invalid("GitHub repositories are looked up by path")),
+            Self::GitHub(_) | Self::Forgejo(_) => {
+                Err(invalid("this provider's repositories are looked up by path"))
+            }
             Self::GitLab(adapter) => {
                 adapter.repository_by_remote_id_within_token_scope(remote_id).await
             }
@@ -329,6 +353,9 @@ impl Adapter {
                 adapter
                     .retarget_target_branch(repository, number, expected_head, target_branch)
                     .await
+            }
+            Self::Forgejo(adapter) => {
+                adapter.rest().retarget_base(repository, number, expected_head, target_branch).await
             }
         }
     }
@@ -367,6 +394,18 @@ impl Adapter {
                     )
                     .await
             }
+            Self::Forgejo(adapter) => {
+                adapter
+                    .create_change_request(
+                        repository,
+                        source_branch,
+                        target_branch,
+                        title,
+                        body,
+                        draft,
+                    )
+                    .await
+            }
         }
     }
 
@@ -376,7 +415,9 @@ impl Adapter {
     ) -> Result<CapabilityOutcome<Vec<domain::ProviderStack>>, Error> {
         match self {
             Self::GitHub(adapter) => adapter.list_all_stacks(repository).await,
-            Self::GitLab(_) => Ok(CapabilityOutcome::unavailable(Capability::NativeStacks)),
+            Self::GitLab(_) | Self::Forgejo(_) => {
+                Ok(CapabilityOutcome::unavailable(Capability::NativeStacks))
+            }
         }
     }
 
@@ -387,7 +428,7 @@ impl Adapter {
     ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
         match self {
             Self::GitHub(adapter) => adapter.create_stack(repository, numbers).await,
-            Self::GitLab(_) => Err(gitlab_unsupported()),
+            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
         }
     }
 
@@ -399,7 +440,7 @@ impl Adapter {
     ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
         match self {
             Self::GitHub(adapter) => adapter.add_to_stack(repository, stack_number, number).await,
-            Self::GitLab(_) => Err(gitlab_unsupported()),
+            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
         }
     }
 
@@ -411,7 +452,7 @@ impl Adapter {
     ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
         match self {
             Self::GitHub(adapter) => adapter.unstack(repository, stack_number, number).await,
-            Self::GitLab(_) => Err(gitlab_unsupported()),
+            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
         }
     }
 
@@ -419,6 +460,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.scope(),
             Self::GitLab(adapter) => adapter.scope(),
+            Self::Forgejo(adapter) => adapter.rest().scope(),
         }
     }
 
@@ -426,6 +468,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.capabilities(),
             Self::GitLab(adapter) => adapter.capabilities(),
+            Self::Forgejo(adapter) => adapter.capabilities(),
         }
     }
 
@@ -440,6 +483,7 @@ impl Adapter {
                 adapter.sync_pull_requests_budgeted(repository, cursor, budget).await
             }
             Self::GitLab(adapter) => adapter.sync_pull_requests(repository, cursor).await,
+            Self::Forgejo(adapter) => adapter.sync_pull_requests(repository, cursor).await,
         }
     }
 
@@ -449,7 +493,7 @@ impl Adapter {
     ) -> Result<(), Error> {
         match self {
             Self::GitHub(adapter) => adapter.forget_cached_pages(repository).await,
-            Self::GitLab(_) => Ok(()),
+            Self::GitLab(_) | Self::Forgejo(_) => Ok(()),
         }
     }
 
@@ -461,6 +505,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
             Self::GitLab(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
+            Self::Forgejo(_) => Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestList)),
         }
     }
 
@@ -489,6 +534,12 @@ impl Adapter {
                     .capture_review_inventory_with_local(repository, number, local_inventory)
                     .await
             }
+            Self::Forgejo(adapter) => {
+                adapter
+                    .rest()
+                    .capture_review_inventory_with_local(repository, number, local_inventory)
+                    .await
+            }
         }
     }
 
@@ -496,6 +547,9 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.viewer_teams().await,
             Self::GitLab(adapter) => adapter.viewer_teams().await,
+            Self::Forgejo(_) => Ok(ViewerTeamsOutcome::Unavailable(
+                shared_types::PrTeamMembershipUnavailableReason::UnsupportedProvider,
+            )),
         }
     }
 
@@ -503,13 +557,16 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.poll_inbox_signal().await,
             Self::GitLab(adapter) => adapter.poll_inbox_signal().await,
+            Self::Forgejo(_) => {
+                Ok(InboxSignalPoll { signal: InboxSignal::Unsupported, pending: Vec::new() })
+            }
         }
     }
 
     pub async fn forget_cached_inbox_pages(&self) {
         match self {
             Self::GitHub(adapter) => adapter.forget_cached_inbox_pages().await,
-            Self::GitLab(_) => {}
+            Self::GitLab(_) | Self::Forgejo(_) => {}
         }
     }
 
@@ -517,6 +574,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.commit_inbox_signal(pending),
             Self::GitLab(adapter) => adapter.commit_inbox_signal(pending),
+            Self::Forgejo(_) => Ok(()),
         }
     }
 
@@ -524,6 +582,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.save_credential(credentials),
             Self::GitLab(adapter) => adapter.save_credential(credentials),
+            Self::Forgejo(adapter) => adapter.rest().save_credential(credentials),
         }
     }
 
@@ -534,6 +593,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.repository(locator).await,
             Self::GitLab(adapter) => adapter.repository(locator).await,
+            Self::Forgejo(adapter) => adapter.rest().repository(locator).await,
         }
     }
 
@@ -545,6 +605,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.list_change_requests(repository, cursor).await,
             Self::GitLab(adapter) => adapter.list_change_requests(repository, cursor).await,
+            Self::Forgejo(adapter) => adapter.rest().list_change_requests(repository, cursor).await,
         }
     }
 
@@ -556,6 +617,9 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.list_all_change_requests(repository, cursor).await,
             Self::GitLab(adapter) => adapter.list_all_change_requests(repository, cursor).await,
+            Self::Forgejo(adapter) => {
+                adapter.rest().list_all_change_requests(repository, cursor).await
+            }
         }
     }
 
@@ -567,6 +631,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.change_request(repository, number).await,
             Self::GitLab(adapter) => adapter.change_request(repository, number).await,
+            Self::Forgejo(adapter) => adapter.rest().change_request(repository, number).await,
         }
     }
 
@@ -582,6 +647,9 @@ impl Adapter {
             }
             Self::GitLab(adapter) => {
                 adapter.change_request_if_changed(repository, number, validator).await
+            }
+            Self::Forgejo(adapter) => {
+                adapter.rest().change_request_if_changed(repository, number, validator).await
             }
         }
     }
@@ -610,6 +678,7 @@ impl Adapter {
                     shared_types::provider::ProviderPullRequestTimeline { commit_count, events },
                 ))
             }
+            Self::Forgejo(_) => Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync)),
         }
     }
 
@@ -624,6 +693,7 @@ impl Adapter {
                 let state = adapter.approvals(repository, number).await?.into_available()?;
                 Ok(gitlab_approval_decision(&state))
             }
+            Self::Forgejo(adapter) => adapter.review_decision(repository, number).await,
         }
     }
 
@@ -636,6 +706,9 @@ impl Adapter {
         let page = match self {
             Self::GitHub(adapter) => adapter.changed_files(repository, number, cursor).await?,
             Self::GitLab(adapter) => adapter.changed_files(repository, number, cursor).await?,
+            Self::Forgejo(adapter) => {
+                adapter.rest().changed_files(repository, number, cursor).await?
+            }
         };
         Ok(ProviderFilePage {
             items: page.items.into_iter().map(file_dto).collect(),
@@ -653,6 +726,10 @@ impl Adapter {
             Self::GitHub(adapter) => github_comment_page(adapter, repository, number, cursor).await,
             Self::GitLab(adapter) => {
                 gitlab_comment_page(adapter.discussions(repository, number, cursor).await?)
+            }
+            Self::Forgejo(adapter) => {
+                require_single_page(&cursor)?;
+                github_page(adapter.conversation(repository, number).await?)
             }
         }
     }
@@ -674,6 +751,11 @@ impl Adapter {
                 .discussions_since(repository, number, cursor, since.as_ref(), validator)
                 .await?
                 .try_map(gitlab_comment_page),
+            Self::Forgejo(_) => Ok(ConditionalFetch::Fresh {
+                value: self.comments(repository, number, cursor).await?,
+                validator: None,
+                server_at: Some(SystemClock.unix_seconds()?),
+            }),
         }
     }
 
@@ -726,7 +808,7 @@ impl Adapter {
                     server_at: runs_at.into_iter().chain(statuses_at).max(),
                 })
             }
-            Self::GitLab(_) => {
+            Self::GitLab(_) | Self::Forgejo(_) => {
                 let runs = self.checks(repository, request, PageCursor::First, false).await?;
                 let statuses = self.checks(repository, request, PageCursor::First, true).await?;
                 Ok(ConditionalFetch::Fresh {
@@ -746,6 +828,13 @@ impl Adapter {
         statuses: bool,
     ) -> Result<ProviderCheckPage, Error> {
         let (page, errors) = match self {
+            Self::Forgejo(_) if !statuses => {
+                return Ok(crate::provider_commands::empty_check_page());
+            }
+            Self::Forgejo(adapter) => (
+                adapter.rest().commit_statuses(repository, &request.head_oid, cursor).await?,
+                Vec::new(),
+            ),
             Self::GitHub(adapter) => {
                 let source = source_repository(self.scope(), repository, request)?;
                 if statuses {
@@ -790,6 +879,9 @@ impl Adapter {
             Self::GitLab(adapter) => {
                 adapter.change_request_commit_oids(repository, number, cursor).await
             }
+            Self::Forgejo(adapter) => {
+                adapter.rest().change_request_commit_oids(repository, number, cursor).await
+            }
         }
     }
 
@@ -805,7 +897,7 @@ impl Adapter {
                     Ok(CapabilityOutcome::Unavailable { capability, detail })
                 }
             },
-            Self::GitHub(_) => Err(invalid(GITHUB_APPROVALS_UNSUPPORTED)),
+            Self::GitHub(_) | Self::Forgejo(_) => Err(invalid(GITHUB_APPROVALS_UNSUPPORTED)),
         }
     }
 
@@ -817,6 +909,9 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.review_repository_credentials(identity, login).await,
             Self::GitLab(adapter) => adapter.review_repository_credentials(identity, login).await,
+            Self::Forgejo(adapter) => {
+                adapter.rest().review_repository_credentials(identity, login).await
+            }
         }
     }
 
@@ -829,6 +924,7 @@ impl Adapter {
         let outcome = match self {
             Self::GitHub(adapter) => adapter.job_log(repository, check_id, search_query).await?,
             Self::GitLab(adapter) => adapter.job_log(repository, check_id, search_query).await?,
+            Self::Forgejo(_) => return Err(Error::ProviderJobLogUnavailable),
         };
         match outcome {
             CapabilityOutcome::Available(log) => Ok(log),
@@ -837,9 +933,9 @@ impl Adapter {
     }
 }
 
-fn gitlab_unsupported() -> Error {
+fn unsupported(kind: identity::ProviderKind) -> Error {
     Error::Provider {
-        provider: identity::ProviderKind::GitLab.label().to_string(),
+        provider: kind.label().to_string(),
         detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
     }
     .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
@@ -1172,6 +1268,7 @@ pub fn review_permitted(kind: identity::ProviderKind, granted: Option<&[String]>
     let required = match kind {
         identity::ProviderKind::GitHub => GITHUB_REVIEW_SCOPE,
         identity::ProviderKind::GitLab => GITLAB_REVIEW_SCOPE,
+        identity::ProviderKind::Forgejo => return true,
     };
     match granted {
         None => true,
@@ -1338,6 +1435,19 @@ pub async fn submit_review(
             )
             .await
         }
+        Adapter::Forgejo(adapter) => {
+            let draft = domain::ReviewDraft {
+                body,
+                verdict,
+                commit_oid: Some(expected_head.clone()),
+                comments,
+            };
+            Ok(receipt(
+                adapter.submit_review(&repository, number, &expected_head, draft).await?,
+                CONFIRMED_REVIEW_DETAIL,
+                |review| review.id,
+            ))
+        }
     }
 }
 
@@ -1358,6 +1468,9 @@ pub async fn pull_request_action(
             adapter.pull_request_action(&repository, number, expected_head, action).await?
         }
         Adapter::GitLab(adapter) => {
+            adapter.pull_request_action(&repository, number, expected_head, action).await?
+        }
+        Adapter::Forgejo(adapter) => {
             adapter.pull_request_action(&repository, number, expected_head, action).await?
         }
     };
@@ -1478,8 +1591,10 @@ pub async fn write_review_comment(
         return Err(invalid(READ_ONLY_OAUTH));
     }
     adapter.capabilities().require(write.capability())?;
-    let Adapter::GitHub(github) = adapter else {
-        return Err(gitlab_unsupported());
+    let github = match adapter {
+        Adapter::GitHub(github) => github,
+        Adapter::Forgejo(forgejo) => return write_forgejo_comment(adapter, forgejo, write).await,
+        Adapter::GitLab(_) => return Err(unsupported(identity::ProviderKind::GitLab)),
     };
     match &write {
         ProviderCommentWrite::Edit(ProviderEditCommentRequest { kind, .. })
@@ -1499,10 +1614,7 @@ pub async fn write_review_comment(
     }
     let repository = repository_identity(adapter.scope(), write.repository())?;
     if let ProviderCommentWrite::Reply(request) = &write {
-        let current = adapter.request(&repository, request.number).await?;
-        if current.head_oid != request.expected_head {
-            return Err(Error::ReviewHeadChanged { reason: REVIEW_HEAD_CHANGED.to_owned() });
-        }
+        require_reply_head(adapter, &repository, request).await?;
     }
     if let Some(target) = write.target() {
         let conversation = github.conversation(&repository, write.number()).await?;
@@ -1606,6 +1718,43 @@ pub async fn write_review_comment(
         ProviderCommentWrite::IssueComment(request) => {
             github.create_issue_comment(&repository, request.number, &request.body).await?
         }
+    };
+    Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id))
+}
+
+async fn require_reply_head(
+    adapter: &Adapter,
+    repository: &identity::RepositoryIdentity,
+    request: &ProviderReplyRequest,
+) -> Result<(), Error> {
+    if adapter.request(repository, request.number).await?.head_oid == request.expected_head {
+        Ok(())
+    } else {
+        Err(Error::ReviewHeadChanged { reason: REVIEW_HEAD_CHANGED.to_owned() })
+    }
+}
+
+async fn write_forgejo_comment(
+    adapter: &Adapter,
+    forgejo: &ForgejoAdapter,
+    write: ProviderCommentWrite,
+) -> Result<ProviderReviewReceipt, Error> {
+    let repository = repository_identity(adapter.scope(), write.repository())?;
+    let outcome = match write {
+        ProviderCommentWrite::Reply(request) => {
+            require_reply_head(adapter, &repository, &request).await?;
+            let conversation = forgejo.conversation(&repository, request.number).await?;
+            if !conversation_contains(&conversation, &request.thread_id, TargetScope::Thread) {
+                return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
+            }
+            forgejo
+                .reply_to_thread(&repository, request.number, &request.thread_id, &request.body)
+                .await?
+        }
+        ProviderCommentWrite::IssueComment(request) => {
+            forgejo.create_issue_comment(&repository, request.number, &request.body).await?
+        }
+        _ => return Err(unsupported(identity::ProviderKind::Forgejo)),
     };
     Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id))
 }
@@ -1746,7 +1895,7 @@ pub enum ReviewPresence {
 impl ReviewSubmission {
     pub fn expected_notes(&self, kind: identity::ProviderKind) -> usize {
         let observable = |text: &str| match kind {
-            identity::ProviderKind::GitHub => !text.is_empty(),
+            identity::ProviderKind::GitHub | identity::ProviderKind::Forgejo => !text.is_empty(),
             identity::ProviderKind::GitLab => !normalized_note_body(text).is_empty(),
         };
         let inline = self.comments.iter().filter(|comment| observable(&comment.body)).count();
@@ -1773,7 +1922,7 @@ fn is_quick_action_line(line: &str) -> bool {
 
 pub async fn server_clock_seconds(adapter: &Adapter) -> Result<Option<i64>, Error> {
     match adapter {
-        Adapter::GitHub(_) => Ok(None),
+        Adapter::GitHub(_) | Adapter::Forgejo(_) => Ok(None),
         Adapter::GitLab(adapter) => Ok(adapter.authenticated_user().await?.server_unix_seconds),
     }
 }
@@ -1790,7 +1939,7 @@ pub async fn reconcile_review(
     }
     let repository = repository_identity(adapter.scope(), repository)?;
     match adapter {
-        Adapter::GitHub(_) => Ok(ReviewPresence::Undetermined {
+        Adapter::GitHub(_) | Adapter::Forgejo(_) => Ok(ReviewPresence::Undetermined {
             expected: submission.expected_notes(identity::ProviderKind::GitHub),
         }),
         Adapter::GitLab(adapter) => {
@@ -2119,6 +2268,7 @@ pub fn stored_provider_kind(kind: identity::ProviderKind) -> store::StoredProvid
     match kind {
         identity::ProviderKind::GitHub => store::StoredProviderKind::GitHub,
         identity::ProviderKind::GitLab => store::StoredProviderKind::GitLab,
+        identity::ProviderKind::Forgejo => store::StoredProviderKind::Forgejo,
     }
 }
 
@@ -2252,10 +2402,12 @@ impl<'a> AdapterPageSource<'a> {
 
 impl PullRequestPageSource for AdapterPageSource<'_> {
     fn incremental_passes(&self) -> Option<IncrementalSyncPasses> {
-        matches!(self.adapter, Adapter::GitHub(_)).then_some(IncrementalSyncPasses {
-            open_start: providers::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX,
-            history_prefix: providers::contract::sync::HISTORY_PASS_CHECKPOINT_PREFIX,
-        })
+        matches!(self.adapter, Adapter::GitHub(_) | Adapter::Forgejo(_)).then_some(
+            IncrementalSyncPasses {
+                open_start: providers::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX,
+                history_prefix: providers::contract::sync::HISTORY_PASS_CHECKPOINT_PREFIX,
+            },
+        )
     }
 
     fn begin_attempt(&self) -> Result<(), Error> {
@@ -2653,15 +2805,21 @@ pub async fn sync_pull_requests_for_adapter_with_progress(
         .await
 }
 
+fn require_single_page(cursor: &PageCursor) -> Result<(), Error> {
+    if *cursor == PageCursor::First {
+        Ok(())
+    } else {
+        Err(Error::Validation { reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned() })
+    }
+}
+
 async fn github_comment_page(
     adapter: &GithubAdapter,
     repository: &identity::RepositoryIdentity,
     number: u64,
     cursor: PageCursor,
 ) -> Result<ProviderCommentPage, Error> {
-    if cursor != PageCursor::First {
-        return Err(Error::Validation { reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned() });
-    }
+    require_single_page(&cursor)?;
     github_page(adapter.conversation(repository, number).await?)
 }
 
@@ -2681,9 +2839,7 @@ async fn github_comment_delta(
     cursor: PageCursor,
     since: Option<&Timestamp>,
 ) -> Result<ConditionalFetch<ProviderCommentPage>, Error> {
-    if cursor != PageCursor::First {
-        return Err(Error::Validation { reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned() });
-    }
+    require_single_page(&cursor)?;
     match adapter.conversation_since(repository, number, since).await? {
         GithubConversationChange::Unchanged { server_at } => {
             Ok(ConditionalFetch::NotModified { server_at: Some(server_at) })

@@ -219,6 +219,8 @@ fn a_sequence_given_up_with_a_reset_is_forgotten_without_losing_picks_or_staged_
     assert_eq!(open_sequence(&fixture), Some(OpenSequence::AbortDiscards));
     let repo = Repository::open(path(&fixture)).unwrap();
     stage(&repo, FILE_LOCAL, OURS);
+    let skipped = skip_cherry_pick(path(&fixture), ENVIRONMENT);
+    assert!(matches!(skipped, Err(Error::Validation { .. })));
     std::fs::remove_file(repo.path().join("sequencer/head")).unwrap();
     assert_eq!(open_sequence(&fixture), Some(OpenSequence::StartMissing));
 

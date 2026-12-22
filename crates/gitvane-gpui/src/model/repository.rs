@@ -445,11 +445,7 @@ impl RepositoryData {
         let sequence = self.open_sequence;
         match action {
             OperationAction::Forget => sequence.is_some(),
-            OperationAction::Skip => {
-                let stuck =
-                    matches!(sequence, Some(OpenSequence::HeadMoved | OpenSequence::StartMissing));
-                self.rebasing || (self.cherry_picking && !stuck)
-            }
+            OperationAction::Skip => self.rebasing || (self.cherry_picking && sequence.is_none()),
             OperationAction::Abort => sequence != Some(OpenSequence::StartMissing),
             _ => true,
         }

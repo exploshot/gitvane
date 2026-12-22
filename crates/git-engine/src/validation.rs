@@ -112,6 +112,11 @@ pub(crate) enum PendingSequence {
 }
 
 pub(crate) fn repository_operation_in_progress(repo: &Repository) -> Result<bool, Error> {
+    refuse_open_sequence(repo)?;
+    Ok(repo.state() != RepositoryState::Clean)
+}
+
+pub(crate) fn refuse_open_sequence(repo: &Repository) -> Result<(), Error> {
     if pending_sequence(repo)?.is_some() {
         let path = repo.path().display();
         return Err(Error::Validation {
@@ -121,7 +126,7 @@ pub(crate) fn repository_operation_in_progress(repo: &Repository) -> Result<bool
             ),
         });
     }
-    Ok(repo.state() != RepositoryState::Clean)
+    Ok(())
 }
 
 pub(crate) fn pending_sequence(repo: &Repository) -> Result<Option<PendingSequence>, Error> {

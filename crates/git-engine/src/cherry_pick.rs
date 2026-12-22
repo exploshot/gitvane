@@ -9,7 +9,8 @@ use crate::{
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     validation::{
-        PendingSequence, pending_sequence, repository_operation_in_progress, sequence_head_moved,
+        PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
+        sequence_head_moved,
     },
 };
 
@@ -94,6 +95,7 @@ pub fn skip_cherry_pick(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CherryPickOutcome, Error> {
+    refuse_open_sequence(&open_repository(repo_path)?)?;
     resume_control(repo_path, GIT_SKIP, environment)
 }
 

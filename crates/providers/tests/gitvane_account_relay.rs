@@ -16,7 +16,7 @@ impl KeyVault for Identity {
     }
 }
 
-fn identity() -> DeviceKey {
+pub(crate) fn identity() -> DeviceKey {
     DeviceKey::load_existing(&Identity).unwrap().unwrap()
 }
 
@@ -55,12 +55,12 @@ const MAX_REQUEST_BYTES: usize = 16_384;
 const DEVICE_TOKEN: &str = "fixture-device-token-never-live";
 const DEVICE_ID: &str = "00112233-4455-6677-8899-aabbccddeeff";
 
-struct Scripted {
+pub(crate) struct Scripted {
     status_line: &'static str,
     body: String,
 }
 
-fn scripted(status_line: &'static str, body: &str) -> Scripted {
+pub(crate) fn scripted(status_line: &'static str, body: &str) -> Scripted {
     Scripted { status_line, body: body.to_owned() }
 }
 
@@ -85,7 +85,10 @@ fn read_request(stream: &mut std::net::TcpStream) -> String {
     format!("{headers}{}", String::from_utf8(body).expect("body"))
 }
 
-fn serve(listener: TcpListener, script: Vec<Scripted>) -> thread::JoinHandle<Vec<String>> {
+pub(crate) fn serve(
+    listener: TcpListener,
+    script: Vec<Scripted>,
+) -> thread::JoinHandle<Vec<String>> {
     thread::spawn(move || {
         let mut requests = Vec::new();
         for reply in script {
@@ -103,7 +106,7 @@ fn serve(listener: TcpListener, script: Vec<Scripted>) -> thread::JoinHandle<Vec
     })
 }
 
-fn client(origin: &str) -> RelayClient {
+pub(crate) fn client(origin: &str) -> RelayClient {
     let transport = ReqwestTransport::oauth_loopback_fixture().expect("transport");
     RelayClient::new(Arc::new(transport), RelayOrigin::parse(origin).expect("origin"))
 }

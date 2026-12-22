@@ -1250,9 +1250,13 @@ impl IssuesModel {
         self.requested.take()
     }
 
-    pub fn reference_index(&mut self, key: &str) -> Option<usize> {
+    pub fn reference_index(&mut self, key: &str, connection: Option<&str>) -> Option<usize> {
         let named = |issue: &TrackerIssuePreview| {
-            issue.issue_id.trim_start_matches('#').eq_ignore_ascii_case(key.trim_start_matches('#'))
+            connection.is_none_or(|id| issue.connection_id == id)
+                && issue
+                    .issue_id
+                    .trim_start_matches('#')
+                    .eq_ignore_ascii_case(key.trim_start_matches('#'))
         };
         let mut shown = self.visible().iter().position(|issue| named(issue));
         if shown.is_none() && self.origins().any(|(issue, _)| named(issue)) {

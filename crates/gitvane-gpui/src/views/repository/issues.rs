@@ -509,14 +509,24 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn open_issue_in_list(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(super) fn open_issue_in_list(
+        &mut self,
+        key: &str,
+        connection: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         self.dismiss_issue_cards();
         self.show_subview(RepositorySubview::Issues, cx);
         self.issues.request(key);
         self.issues.deselect();
-        match self.issues.reference_index(key) {
-            Some(index) => self.issues_action(IssuesAction::OpenIssue(index), cx),
-            None => self.read_issue_reference(key.to_owned(), cx),
+        match self.issues.reference_index(key, connection) {
+            Some(index) => {
+                if self.triage.open {
+                    self.triage.close();
+                }
+                self.issues_action(IssuesAction::OpenIssue(index), cx)
+            }
+            None => self.read_issue_reference(key.to_owned(), connection.map(str::to_owned), cx),
         }
     }
 
@@ -526,14 +536,20 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let key = issue.issue_id.clone();
+        let connection = issue.connection_id.clone();
         if self.issues.include_reference(issue) {
-            self.open_issue_in_list(&key, cx);
+            self.open_issue_in_list(&key, Some(&connection), cx);
         } else {
             self.warn(copy::ISSUE_PILL_NOT_FOUND, None, cx);
         }
     }
 
-    fn read_issue_reference(&mut self, key: String, cx: &mut Context<Self>) {
+    fn read_issue_reference(
+        &mut self,
+        key: String,
+        connection: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let reference =
@@ -565,11 +581,17 @@ impl RepositoryView {
                 match outcome {
                     Ok((Some((repository, issue)), _)) => {
                         view.issues.include_provider_reference(repository, &issue);
-                        view.open_issue_in_list(&format!("#{}", issue.number), cx);
+                        view.open_issue_in_list(&format!("#{}", issue.number), None, cx);
                     }
                     Ok((_, Some(outcomes))) => {
                         let found = outcomes.into_iter().find_map(|outcome| match outcome {
-                            TrackerIssueOutcome::Found { issue } => Some(*issue),
+                            TrackerIssueOutcome::Found { issue }
+                                if connection
+                                    .as_ref()
+                                    .is_none_or(|id| *id == issue.connection_id) =>
+                            {
+                                Some(*issue)
+                            }
                             _ => None,
                         });
                         match found {

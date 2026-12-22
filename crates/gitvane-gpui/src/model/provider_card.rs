@@ -229,12 +229,6 @@ impl CardView {
             ProviderKind::GitHub => copy::ISSUES_SOURCE_GITHUB,
             ProviderKind::GitLab => copy::ISSUES_SOURCE_GITLAB,
         };
-        let linked = issue
-            .details
-            .iter()
-            .filter_map(|details| details.linked_issues.as_ref())
-            .flatten()
-            .map(|link| copy::provider_card_link(&link.id, &link.title));
         Self {
             target: CardTarget::Issue,
             heading: copy::provider_card_link(key, &issue.title),
@@ -246,7 +240,6 @@ impl CardView {
             sections: [
                 (copy::ISSUE_FIELD_ASSIGNEES, plain(issue.assignees.clone())),
                 (copy::ISSUE_LABELS, chips(issue.labels.clone())),
-                (copy::ISSUE_LINKED_ISSUES, plain(linked)),
             ]
             .into(),
         }

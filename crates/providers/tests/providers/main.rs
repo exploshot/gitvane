@@ -90,6 +90,10 @@ mod providers_viewer_teams;
 mod pull_request_start;
 #[path = "../rate_limit_reset.rs"]
 mod rate_limit_reset;
+#[path = "../relay_session.rs"]
+mod relay_session;
+#[path = "../relay_spaces.rs"]
+mod relay_spaces;
 #[path = "../relay_watch.rs"]
 mod relay_watch;
 #[path = "../release_backoff.rs"]

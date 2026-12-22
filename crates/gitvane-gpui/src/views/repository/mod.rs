@@ -5379,6 +5379,10 @@ impl RepositoryView {
         self.graph_scroll.offset().y
     }
 
+    pub fn repository_loads_started(&self) -> u64 {
+        self.loads.current()
+    }
+
     pub fn selection_checks_started(&self) -> u64 {
         self.selection_checks.started()
     }

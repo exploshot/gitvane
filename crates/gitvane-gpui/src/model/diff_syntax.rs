@@ -274,7 +274,7 @@ impl SourceSyntax {
 }
 
 #[derive(Debug, Clone)]
-struct TextCache<T>(OnceLock<(String, Vec<T>)>);
+struct TextCache<T>(OnceLock<Arc<(String, Vec<T>)>>);
 
 impl<T> Default for TextCache<T> {
     fn default() -> Self {
@@ -292,7 +292,7 @@ impl<T> Eq for TextCache<T> {}
 
 impl<T: Clone> TextCache<T> {
     fn of(&self, text: &str, compute: impl Fn() -> Vec<T>) -> Cow<'_, [T]> {
-        let (cached, values) = self.0.get_or_init(|| (text.to_owned(), compute()));
+        let (cached, values) = &**self.0.get_or_init(|| Arc::new((text.to_owned(), compute())));
         if cached == text { Cow::Borrowed(values) } else { Cow::Owned(compute()) }
     }
 }

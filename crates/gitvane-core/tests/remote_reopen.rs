@@ -14,7 +14,7 @@ use gitvane_core::remote_reopen::{
     CloneProgressReceiver, MAX_REMOTE_SESSIONS, RemoteSession, RemoteSessionConnector,
     RequestFuture, SessionFuture, SessionRemoteReopener, consent_target_for_recent,
 };
-use gitvane_core::remote_routing::is_outcome_unknown;
+use gitvane_core::remote_routing::{is_outcome_unknown, mutation_request, read_request};
 use gitvane_core::remote_workers::{RemoteWorkerOrigin, RemoteWorkerSubscription, SendOutput};
 use providers_remote::{
     Cancellation, DaemonDeploymentConsent, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
@@ -30,12 +30,17 @@ use shared_types::remote_protocol::{
     RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcResponse,
     RpcSuccess, RpcTypedFailure,
 };
+use shared_types::{CommitRequest, DiffTarget, Signature};
 use store::DurableGrantee;
 use workspace_runtime::dashboard::RetryPolicy;
 use workspace_runtime::dashboard_reopen::{
     ConsentRequirement, RemoteReopen, RemoteReopener, ReopenOutcome,
 };
-use workspace_runtime::reads::ReadResult;
+use workspace_runtime::jobs::JobLane;
+
+use workspace_runtime::mutations::MutationOperation;
+
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::recent_repositories::{
     RemoteRecentLocation, RemoteRecentTarget, remote_recent_target,
 };
@@ -974,4 +979,41 @@ async fn same_host_attachment_reuses_the_session_and_shuts_it_down_once() {
     ));
     reopener.shutdown_all().await.unwrap();
     assert_eq!(connector.shutdowns(), 1);
+}
+
+#[test]
+
+fn remote_working_tree_stage_commit_and_diff_stats_are_sent_to_the_daemon() {
+    let author = Signature {
+        name: "Ann".to_owned(),
+        email: "ann@example.test".to_owned(),
+        timestamp: 0,
+        offset_minutes: 0,
+    };
+    let request = CommitRequest {
+        message: "change".to_owned(),
+        author,
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    let mutations = [
+        MutationOperation::StageFile { path: "a.txt".to_owned() },
+        MutationOperation::UnstageFile { path: "a.txt".to_owned() },
+        MutationOperation::CreateCommit { request },
+    ];
+    for operation in &mutations {
+        let sent = mutation_request(operation).unwrap();
+        assert!(matches!(sent, RepositoryOperation::Mutation(_)));
+    }
+    let stats = ReadOperation::DiffStats {
+        target: DiffTarget::WorkdirToIndex,
+        paths: Vec::new(),
+        tracked_only: false,
+    };
+    let sent = read_request(&stats, JobLane::Interactive).unwrap();
+    assert!(matches!(
+        sent,
+        RepositoryOperation::ReadInLane { operation: ReadOperation::DiffStats { .. }, .. }
+    ));
 }

@@ -16,7 +16,7 @@ use gitvane_gpui::organisms::{
     DependencySidebar, GraphInsightsProps, dependency_sidebar, graph_insights,
 };
 use gpui::prelude::*;
-use gpui::{Context, Entity, Render, TestAppContext, Window, div};
+use gpui::{App, Context, Entity, Render, TestAppContext, Window, div};
 use gpui_component::input::InputState;
 use shared_types::repository_insights::{
     GRAPH_HEAT_RANGE_LIMIT, GraphHeatMetric, GraphHeatPoint, GraphHeatRange,
@@ -155,11 +155,11 @@ impl Render for HeatHost {
         let chosen = self.chosen.clone();
         div().size_full().children(graph_insights(&GraphInsightsProps {
             state: &self.state,
-            on_toggle: &Rc::new(|_| {}),
-            on_pick: &Rc::new(|_, _| {}),
-            on_clear: &Rc::new(|_| {}),
+            on_toggle: &(Rc::new(|_: &mut App| {}) as _),
+            on_pick: &(Rc::new(|_, _: &mut App| {}) as _),
+            on_clear: &(Rc::new(|_: &mut App| {}) as _),
             heat: &self.heat,
-            on_metric: &Rc::new(move |metric, _| chosen.set(metric)),
+            on_metric: &(Rc::new(move |metric, _: &mut App| chosen.set(metric)) as _),
         }))
     }
 }

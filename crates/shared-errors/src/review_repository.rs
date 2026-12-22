@@ -28,7 +28,9 @@ pub enum ReviewRepositoryRejection {
     InvalidRemoteId,
     #[error("repository locator is invalid")]
     InvalidLocator,
-    #[error("repository origin does not match the connected account")]
+    #[error(
+        "repository origin does not match the connected account: connect the account for the origin host, or point origin at that account's repository"
+    )]
     OriginMismatch,
     #[error("repository transport is not permitted")]
     UnsafeTransport,

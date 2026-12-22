@@ -459,6 +459,7 @@ pub enum AgentRunAction {
     SetMode(AgentsMode),
     Select(AgentRunId),
     ToggleGroup(RunGroup),
+    ToggleOwnership,
     Control(AgentRunId, RunControl),
     ConfirmControl,
     DismissConfirm,
@@ -560,6 +561,7 @@ pub struct AgentRunsModel {
     last_sequence: u64,
     reload_cursor: Option<u64>,
     folded: HashSet<RunGroup>,
+    ownership_open: bool,
     console: ConsoleState,
     confirm: Option<(AgentRunId, RunControl)>,
     leases: Vec<AgentWorktreeLease>,
@@ -585,6 +587,7 @@ impl Default for AgentRunsModel {
             last_sequence: 0,
             reload_cursor: None,
             folded: HashSet::from([RunGroup::Finished]),
+            ownership_open: false,
             console: ConsoleState::default(),
             confirm: None,
             leases: Vec::new(),
@@ -789,7 +792,7 @@ impl AgentRunsModel {
         denied.chain(allowed).chain(overflow).collect()
     }
 
-    fn selected_detail(&self) -> Option<&AgentRunDetail> {
+    pub(super) fn selected_detail(&self) -> Option<&AgentRunDetail> {
         self.detail.as_ref().filter(|detail| self.selected == Some(detail.run.run_id))
     }
 
@@ -809,6 +812,14 @@ impl AgentRunsModel {
         self.folded.contains(&group)
     }
 
+    pub fn ownership_open(&self) -> bool {
+        self.ownership_open
+    }
+
+    pub fn toggle_ownership(&mut self) {
+        self.ownership_open = !self.ownership_open;
+    }
+
     pub fn selection(&self) -> Selection {
         match self.selected {
             None => Selection::Nothing,
@@ -821,7 +832,7 @@ impl AgentRunsModel {
         self.selected.and_then(|run_id| self.run(run_id))
     }
 
-    fn run(&self, run_id: AgentRunId) -> Option<&AgentRun> {
+    pub fn run(&self, run_id: AgentRunId) -> Option<&AgentRun> {
         self.runs.iter().find(|run| run.run_id == run_id)
     }
 

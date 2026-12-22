@@ -657,6 +657,15 @@ impl GitlabAdapter {
             )
         })
     }
+    pub async fn issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ProviderIssue> {
+        let issue = self.reference_issue(repository, number).await?;
+        self.issue_with_details(repository, issue).await
+    }
+
     pub async fn reference_issue(
         &self,
         repository: &RepositoryIdentity,
@@ -673,7 +682,7 @@ impl GitlabAdapter {
         if issue.number != number {
             return Err(wire::rejected("issue number"));
         }
-        self.issue_with_details(repository, issue).await
+        Ok(issue)
     }
 
     pub async fn transition_issue(

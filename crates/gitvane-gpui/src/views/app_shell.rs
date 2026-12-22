@@ -250,6 +250,7 @@ pub struct AppShell {
     focus_settings: bool,
     agents: Option<Entity<AgentsView>>,
     focus_agents: bool,
+    tab_agents: Option<(PathBuf, usize)>,
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     account_watch: Option<gpui::Task<()>>,
@@ -342,6 +343,7 @@ impl AppShell {
             focus_settings: false,
             agents: None,
             focus_agents: false,
+            tab_agents: None,
             store: None,
             backend: None,
             account_watch: None,
@@ -667,6 +669,11 @@ impl AppShell {
             let active = agents.read(cx).active_run_ids();
             if let Some(settings) = this.settings.clone() {
                 settings.update(cx, |settings, cx| settings.agent_runs_changed(active, cx));
+            }
+            let running = agents.read(cx).running_agents();
+            if this.tab_agents != running {
+                this.tab_agents = running;
+                cx.notify();
             }
             let runs = agents.read(cx).run_rows();
             this.dashboard.update(cx, |dashboard, cx| dashboard.set_agent_runs(runs, cx));
@@ -2889,6 +2896,10 @@ impl Render for AppShell {
                 offset_px: match &self.tab_drag {
                     Some(drag) => drag.displacement_for(&index),
                     None => 0.0,
+                },
+                agents: match &self.tab_agents {
+                    Some((path, running)) if open.path() == Some(path.as_path()) => *running,
+                    _ => 0,
                 },
             })
             .collect();

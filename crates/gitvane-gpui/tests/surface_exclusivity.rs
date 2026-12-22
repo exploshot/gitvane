@@ -12,7 +12,7 @@ use gitvane_gpui::element_ids::{
     commit_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
-use gitvane_gpui::model::{RepositorySubview, RepositorySurface, SettingsDestination, ShellPage};
+use gitvane_gpui::model::{RepositorySubview, RepositorySurface, SettingsDestination};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{
@@ -521,6 +521,8 @@ fn a_ticket_card_closes_on_scroll_and_on_a_page_change() {
     mounted.scroll_to_the_end(DIFF_LIST_SELECTOR);
     assert!(view.read_with(&*mounted.cx, |view, _| view.ticket_card_key().is_none()));
     hover(&mut mounted);
-    mounted.shell.update(mounted.cx, |shell, cx| shell.qa_open_page(ShellPage::Agents, cx));
+    mounted
+        .shell
+        .update(mounted.cx, |shell, cx| shell.open_settings(SettingsDestination::Repository, cx));
     assert!(view.read_with(&*mounted.cx, |view, _| view.ticket_card_key().is_none()));
 }

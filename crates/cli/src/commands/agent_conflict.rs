@@ -416,13 +416,13 @@ pub async fn wait_for_run_settlement(
 async fn available_lane(
     services: &RunServices,
 ) -> Result<Option<shared_types::ConflictAgentLane>, Failure> {
-    if services.conflict_model_family()?.is_none() {
+    let Some(family) = services.conflict_model_family()? else {
         return Ok(None);
-    }
+    };
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     let profile_root = model_providers::model_provider_profile_root(&root);
-    Ok(conflict_agent::available_lane(store, services, &profile_root).await?)
+    Ok(conflict_agent::lane_for_family(store, &profile_root, &family).await?)
 }
 
 pub struct ConflictHost {

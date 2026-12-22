@@ -171,8 +171,16 @@ pub async fn available_lane(
     let Some(family) = services.conflict_model_family()? else {
         return Ok(None);
     };
+    lane_for_family(store, profile_root, &family).await
+}
+
+pub async fn lane_for_family(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+    model_family: &str,
+) -> Result<Option<ConflictAgentLane>> {
     let snapshot = snapshot_with_probe(store, profile_root).await?;
-    Ok(eligible_conflict_lane(&snapshot, &family))
+    Ok(eligible_conflict_lane(&snapshot, model_family))
 }
 
 pub fn require_lane(lane: Option<ConflictAgentLane>) -> Result<ConflictAgentLane> {

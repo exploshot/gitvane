@@ -18,10 +18,12 @@ pub const MAX_LINK_HEADER_BYTES: usize = 8_192;
 pub const MAX_LINK_ENTRIES: usize = 16;
 pub const DEFAULT_PAGE_SIZE: u32 = 100;
 pub const FORGEJO_PAGE_SIZE: u32 = 50;
-pub const PAGE_PARAMETER: &str = "page";
 pub const FORGEJO_PAGE_SIZE_PARAMETER: &str = "limit";
 const TOTAL_COUNT_HEADER: &str = "x-total-count";
+const PAGE_LENGTH_AS_TOTAL_PATH: &str = "/timeline";
 pub const MAX_PROVIDER_PAGE_NUMBER: u32 = 10_000;
+pub(crate) const FIRST_PROVIDER_PAGE_NUMBER: u32 = 1;
+pub(crate) const PAGE_PARAMETER: &str = "page";
 
 const ENTRY_SEPARATOR: char = ',';
 const PARAMETER_SEPARATOR: char = ';';
@@ -92,39 +94,30 @@ impl RateLimit {
     }
 }
 
-pub(crate) fn next_counted_page(
+// see NGG-4244: reviews and timelines carry no Link header.
+pub(crate) fn continues_by_count(
     headers: &HeaderMap,
-    url: &Url,
+    path: &str,
     current_page: u32,
     items: usize,
-) -> Result<Option<Url>> {
+) -> Result<bool> {
     if headers.contains_key(LINK_HEADER) || items == 0 {
-        return Ok(None);
+        return Ok(false);
     }
-    let total = match read_numeric_header(headers, TOTAL_COUNT_HEADER) {
-        HeaderReading::Absent => return Ok(None),
-        HeaderReading::Value(total) => total,
+    Ok(total_count(headers)?.is_some_and(|total| {
+        path.ends_with(PAGE_LENGTH_AS_TOTAL_PATH)
+            || u64::from(current_page).saturating_mul(items as u64) < total
+    }))
+}
+
+pub(crate) fn total_count(headers: &HeaderMap) -> Result<Option<u64>> {
+    match read_numeric_header(headers, TOTAL_COUNT_HEADER) {
+        HeaderReading::Absent => Ok(None),
         HeaderReading::Malformed => {
-            return Err(Error::Validation { reason: MALFORMED_NUMERIC_HEADER.to_owned() });
+            Err(Error::Validation { reason: MALFORMED_NUMERIC_HEADER.to_owned() })
         }
-    };
-    let page_size = u64::from(FORGEJO_PAGE_SIZE);
-    let items = items as u64;
-    let page_is_the_total = items >= page_size && total == items;
-    if u64::from(current_page) * page_size >= total && !page_is_the_total {
-        return Ok(None);
+        HeaderReading::Value(total) => Ok(Some(total)),
     }
-    let filters: Vec<(String, String)> = url
-        .query_pairs()
-        .filter(|(key, _)| key != PAGE_PARAMETER)
-        .map(|(key, value)| (key.into_owned(), value.into_owned()))
-        .collect();
-    let mut next = url.clone();
-    next.query_pairs_mut()
-        .clear()
-        .extend_pairs(filters)
-        .append_pair(PAGE_PARAMETER, &(current_page + 1).to_string());
-    Ok(Some(next))
 }
 
 fn malformed() -> Error {

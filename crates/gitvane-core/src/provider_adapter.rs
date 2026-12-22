@@ -10,10 +10,14 @@ use providers::contract::{
     credential_owner::CredentialOwner,
     dto as domain, identity,
     inbox::{InboxSignal, PullRequestInboxCursor, PullRequestInboxPage},
-    sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage, SyncPageBudget},
+    sync::{
+        MAX_SYNC_CURSOR_HISTORY, PullRequestReviewDecision, PullRequestSyncCursor,
+        PullRequestSyncItem, PullRequestSyncPage, PullRequestSyncState, SyncPageBudget,
+    },
     time::{Clock, SystemClock, Timestamp},
 };
 use providers::forgejo::ForgejoAdapter;
+use providers::forgejo_reviews::PENDING_REVIEW_HEAD_MISMATCH;
 use providers::github::{GithubAdapter, GithubCheckRunPage};
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::github_conversation::{
@@ -75,8 +79,6 @@ const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submis
 const GITHUB_PENDING_REVIEW_UNIDENTIFIED: &str = "GitHub pending review has no node id";
 const GITHUB_PENDING_REVIEW_UNPINNED: &str = "GitHub pending review has no commit";
 const GITHUB_REVIEW_SUMMARY_UNIDENTIFIED: &str = "GitHub review has no node id";
-const PENDING_REVIEW_HEAD_MISMATCH: &str =
-    "The pending review was started on another head. Delete it and start a new review.";
 const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
 const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";
@@ -177,7 +179,7 @@ impl Adapter {
     ) -> Result<String, Error> {
         match self {
             Self::GitHub(adapter) => adapter.branch_tip(repository, branch_name).await,
-            Self::GitLab(_) | Self::Forgejo(_) => Err(invalid("GitHub branch read is unavailable")),
+            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
         }
     }
 
@@ -192,9 +194,7 @@ impl Adapter {
             Self::GitHub(adapter) => {
                 adapter.close_change_request(repository, number, expected_head, expected_base).await
             }
-            Self::GitLab(_) | Self::Forgejo(_) => {
-                Err(invalid("GitHub change request close is unavailable"))
-            }
+            Self::GitLab(_) | Self::Forgejo(_) => Err(unsupported(self.scope().instance().kind())),
         }
     }
 
@@ -505,7 +505,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
             Self::GitLab(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
-            Self::Forgejo(_) => Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestList)),
+            Self::Forgejo(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
         }
     }
 
@@ -693,7 +693,18 @@ impl Adapter {
                 let state = adapter.approvals(repository, number).await?.into_available()?;
                 Ok(gitlab_approval_decision(&state))
             }
-            Self::Forgejo(adapter) => adapter.review_decision(repository, number).await,
+            Self::Forgejo(adapter) => {
+                let decision = adapter.review_decision(repository, number).await?;
+                Ok(decision.map(|decision| match decision {
+                    PullRequestReviewDecision::Approved => shared_types::PrReviewDecision::Approved,
+                    PullRequestReviewDecision::ChangesRequested => {
+                        shared_types::PrReviewDecision::ChangesRequested
+                    }
+                    PullRequestReviewDecision::ReviewRequired => {
+                        shared_types::PrReviewDecision::ReviewRequired
+                    }
+                }))
+            }
         }
     }
 
@@ -706,9 +717,7 @@ impl Adapter {
         let page = match self {
             Self::GitHub(adapter) => adapter.changed_files(repository, number, cursor).await?,
             Self::GitLab(adapter) => adapter.changed_files(repository, number, cursor).await?,
-            Self::Forgejo(adapter) => {
-                adapter.rest().changed_files(repository, number, cursor).await?
-            }
+            Self::Forgejo(adapter) => adapter.changed_files(repository, number, cursor).await?,
         };
         Ok(ProviderFilePage {
             items: page.items.into_iter().map(file_dto).collect(),
@@ -731,6 +740,18 @@ impl Adapter {
                 require_single_page(&cursor)?;
                 github_page(adapter.conversation(repository, number).await?)
             }
+        }
+    }
+
+    async fn conversation(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<GithubConversation, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.conversation(repository, number).await,
+            Self::Forgejo(adapter) => adapter.conversation(repository, number).await,
+            Self::GitLab(_) => Err(unsupported(identity::ProviderKind::GitLab)),
         }
     }
 
@@ -897,7 +918,8 @@ impl Adapter {
                     Ok(CapabilityOutcome::Unavailable { capability, detail })
                 }
             },
-            Self::GitHub(_) | Self::Forgejo(_) => Err(invalid(GITHUB_APPROVALS_UNSUPPORTED)),
+            Self::GitHub(_) => Err(invalid(GITHUB_APPROVALS_UNSUPPORTED)),
+            Self::Forgejo(_) => Err(unsupported(identity::ProviderKind::Forgejo)),
         }
     }
 
@@ -1591,11 +1613,9 @@ pub async fn write_review_comment(
         return Err(invalid(READ_ONLY_OAUTH));
     }
     adapter.capabilities().require(write.capability())?;
-    let github = match adapter {
-        Adapter::GitHub(github) => github,
-        Adapter::Forgejo(forgejo) => return write_forgejo_comment(adapter, forgejo, write).await,
-        Adapter::GitLab(_) => return Err(unsupported(identity::ProviderKind::GitLab)),
-    };
+    if matches!(adapter, Adapter::GitLab(_)) {
+        return Err(unsupported(identity::ProviderKind::GitLab));
+    }
     match &write {
         ProviderCommentWrite::Edit(ProviderEditCommentRequest { kind, .. })
         | ProviderCommentWrite::Delete(ProviderDeleteCommentRequest { kind, .. })
@@ -1616,8 +1636,9 @@ pub async fn write_review_comment(
     if let ProviderCommentWrite::Reply(request) = &write {
         require_reply_head(adapter, &repository, request).await?;
     }
+    let mut review_id = None;
     if let Some(target) = write.target() {
-        let conversation = github.conversation(&repository, write.number()).await?;
+        let conversation = adapter.conversation(&repository, write.number()).await?;
         if !conversation_contains(&conversation, target, write.target_scope()) {
             return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
         }
@@ -1630,7 +1651,20 @@ pub async fn write_review_comment(
                 return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
             }
         }
+        review_id = conversation
+            .threads
+            .into_iter()
+            .flat_map(|thread| thread.comments)
+            .find(|comment| comment.detail.node_id.as_deref() == Some(target))
+            .and_then(|comment| comment.detail.review_id);
     }
+    let github = match adapter {
+        Adapter::GitHub(github) => github,
+        Adapter::Forgejo(forgejo) => {
+            return write_forgejo_comment(forgejo, &repository, write, review_id).await;
+        }
+        Adapter::GitLab(_) => return Err(unsupported(identity::ProviderKind::GitLab)),
+    };
     let outcome = match write {
         ProviderCommentWrite::Reply(request) => {
             github.reply_to_review_thread(&request.thread_id, &request.body, None).await?
@@ -1735,26 +1769,78 @@ async fn require_reply_head(
 }
 
 async fn write_forgejo_comment(
-    adapter: &Adapter,
     forgejo: &ForgejoAdapter,
+    repository: &identity::RepositoryIdentity,
     write: ProviderCommentWrite,
+    review_id: Option<String>,
 ) -> Result<ProviderReviewReceipt, Error> {
-    let repository = repository_identity(adapter.scope(), write.repository())?;
+    let number = write.number();
     let outcome = match write {
         ProviderCommentWrite::Reply(request) => {
-            require_reply_head(adapter, &repository, &request).await?;
-            let conversation = forgejo.conversation(&repository, request.number).await?;
-            if !conversation_contains(&conversation, &request.thread_id, TargetScope::Thread) {
-                return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
-            }
-            forgejo
-                .reply_to_thread(&repository, request.number, &request.thread_id, &request.body)
-                .await?
+            forgejo.reply_to_thread(repository, number, &request.thread_id, &request.body).await?
         }
         ProviderCommentWrite::IssueComment(request) => {
-            forgejo.create_issue_comment(&repository, request.number, &request.body).await?
+            forgejo.create_issue_comment(repository, number, &request.body).await?
         }
-        _ => return Err(unsupported(identity::ProviderKind::Forgejo)),
+        ProviderCommentWrite::NewThread(request) => {
+            let draft = ReviewThreadDraft {
+                path: &request.path,
+                anchor: &request.anchor,
+                body: &request.body,
+            };
+            forgejo.create_review_thread(repository, number, &request.expected_head, draft).await?
+        }
+        ProviderCommentWrite::Edit(request)
+            if request.kind == ProviderCommentKind::ReviewSummary =>
+        {
+            forgejo
+                .edit_pending_review(repository, number, &request.comment_id, &request.body)
+                .await?
+        }
+        ProviderCommentWrite::Edit(request) => {
+            forgejo.edit_comment(repository, &request.comment_id, &request.body).await?
+        }
+        ProviderCommentWrite::Delete(request)
+            if request.kind == ProviderCommentKind::ReviewSummary =>
+        {
+            forgejo.delete_pending_review(repository, number, &request.comment_id).await?
+        }
+        ProviderCommentWrite::Delete(request) => {
+            let review_id = review_id.ok_or_else(|| invalid(COMMENT_NOT_IN_PULL_REQUEST))?;
+            forgejo
+                .delete_review_comment(repository, number, &review_id, &request.comment_id)
+                .await?
+        }
+        ProviderCommentWrite::StartPending(request) => {
+            forgejo
+                .start_pending_review(
+                    repository,
+                    number,
+                    &request.expected_head,
+                    request.body.as_deref(),
+                )
+                .await?
+        }
+        ProviderCommentWrite::SubmitPending(request) => {
+            forgejo
+                .submit_pending_review(
+                    repository,
+                    number,
+                    &request.expected_head,
+                    &request.review_id,
+                    review_verdict(request.action),
+                    request.body.as_deref(),
+                )
+                .await?
+        }
+        ProviderCommentWrite::DismissReview(request) => {
+            forgejo.dismiss_review(repository, number, &request.review_id, &request.message).await?
+        }
+        ProviderCommentWrite::Resolve(_)
+        | ProviderCommentWrite::React(_)
+        | ProviderCommentWrite::Minimize(_) => {
+            return Err(unsupported(identity::ProviderKind::Forgejo));
+        }
     };
     Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id))
 }
@@ -2398,6 +2484,48 @@ impl<'a> AdapterPageSource<'a> {
             .find_pull_request_by_provider_repository_and_number(self.repository_id.clone(), number)
             .await
     }
+
+    fn defer_page_error(&self, error: Error) -> Result<(), Error> {
+        let mut page_error = self
+            .page_error
+            .lock()
+            .map_err(|_| Error::Validation { reason: PAGE_ERROR_LOCK_FAILED.to_owned() })?;
+        *page_error = Some(error);
+        Ok(())
+    }
+
+    // see NGG-4244: a review moves the pull request's update time.
+    async fn fill_review_decisions(
+        &self,
+        adapter: &ForgejoAdapter,
+        items: &mut [PullRequestSyncItem],
+    ) -> Result<(), Error> {
+        let mut outdated = Vec::new();
+        for item in items.iter_mut() {
+            let cached = self.cached_pull_request(item.number).await?;
+            let current = cached.as_ref().is_some_and(|record| {
+                record.provider_updated_at == Some(item.updated_at.epoch_seconds())
+                    && record.head_oid.as_str() == item.head_oid
+            });
+            item.review_decision = cached
+                .and_then(|record| record.review_decision)
+                .map(pull_request_sync::provider_review_decision);
+            if item.state == PullRequestSyncState::Open && (self.full_refresh || !current) {
+                outdated.push(u64::from(item.number));
+            }
+        }
+        for (number, decision) in adapter.review_decisions(&self.identity, outdated).await? {
+            match decision {
+                Ok(decision) => {
+                    for item in items.iter_mut().filter(|item| u64::from(item.number) == number) {
+                        item.review_decision = decision;
+                    }
+                }
+                Err(error) => self.defer_page_error(error)?,
+            }
+        }
+        Ok(())
+    }
 }
 
 impl PullRequestPageSource for AdapterPageSource<'_> {
@@ -2464,7 +2592,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                 let now = self.clock.unix_seconds()?;
                 let mut deferred_error = None;
                 for item in &mut page.items {
-                    if item.state != providers::contract::sync::PullRequestSyncState::Open {
+                    if item.state != PullRequestSyncState::Open {
                         continue;
                     }
                     let cached = self.cached_pull_request(item.number).await?;
@@ -2592,11 +2720,11 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                     }
                 }
                 if let Some(error) = deferred_error {
-                    let mut page_error = self.page_error.lock().map_err(|_| Error::Validation {
-                        reason: PAGE_ERROR_LOCK_FAILED.to_owned(),
-                    })?;
-                    *page_error = Some(error);
+                    self.defer_page_error(error)?;
                 }
+            }
+            if let Adapter::Forgejo(adapter) = self.adapter {
+                self.fill_review_decisions(adapter, &mut page.items).await?;
             }
             if matches!(self.adapter, Adapter::GitHub(_)) {
                 let now = self.clock.unix_seconds()?;

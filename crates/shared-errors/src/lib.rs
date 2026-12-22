@@ -320,6 +320,8 @@ pub enum Error {
     OAuthCallbackUnmatched,
     #[error("validation rejected input: {PAGE_REPEATED_REASON}")]
     ProviderPageRepeated,
+    #[error("validation rejected input: {reason}")]
+    ProviderResponseOversized { reason: String },
     #[error("provider '{provider}' request failed: {PROVIDER_RECONNECT_REASON}")]
     ProviderReconnectRequired { provider: String },
     #[error("provider '{provider}' returned HTTP 404: the requested native stack does not exist")]

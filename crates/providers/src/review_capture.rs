@@ -9,6 +9,7 @@ use crate::contract::{
     dto::ChangedFile,
     identity::{AccountScope, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
 };
+use crate::forgejo::FILE_TOO_LARGE_FIELD;
 use crate::github::{GithubAdapter, borrow_path, page_query, positive_number};
 use crate::gitlab::GitlabAdapter;
 use crate::transport::pagination::PageCursor;
@@ -447,7 +448,18 @@ async fn github_start_without_compare(
     if change.number != number {
         return Err(Error::Validation { reason: "github pull request number changed".to_owned() });
     }
-    let expected_file_count = checked_expected_count(wire::count(&value, "changed_files")?)?;
+    let provider_kind = adapter.scope().instance().kind();
+    let mut file_count = wire::count(&value, "changed_files")?;
+    // see NGG-4244: Forgejo leaves the count at 0 without a head repository.
+    if provider_kind == ProviderKind::Forgejo && file_count == 0 {
+        path.push("files".into());
+        file_count = adapter
+            .client()
+            .listed_total(&borrow_path(&path))
+            .await?
+            .ok_or_else(|| wire::rejected("changed_files"))?;
+    }
+    let expected_file_count = checked_expected_count(file_count)?;
     let tuple = ReviewCaptureTuple {
         target_repository_id: repository.remote_id().clone(),
         target_ref: change.target.ref_name,
@@ -456,7 +468,6 @@ async fn github_start_without_compare(
         })?,
         head_oid: change.head_oid,
     };
-    let provider_kind = adapter.scope().instance().kind();
     let merge_base = if provider_kind == ProviderKind::Forgejo {
         wire::optional_raw(&value, "merge_base")?.filter(|oid| !oid.is_empty())
     } else {
@@ -685,7 +696,7 @@ async fn collect_github_files(
         async move {
             let Some(cursor) = cursor else { return Ok::<_, Error>(None) };
             let mut page = client.page(&borrow_path(path), &client.page_query(), cursor).await?;
-            crate::forgejo::attach_patches(&mut page.items, diff);
+            diff.attach(&mut page.items);
             let next = page.cursor();
             Ok(Some((page, next)))
         }
@@ -945,7 +956,8 @@ fn refused_collection(
 
 fn parse_github_file(value: &Value) -> Result<(ChangedFile, ReviewPatchCoverage)> {
     let file = github::parse_changed_file(value)?;
-    let coverage = coverage_for_file(&file, false, false);
+    let too_large = wire::optional_flag(value, FILE_TOO_LARGE_FIELD)? == Some(true);
+    let coverage = coverage_for_file(&file, false, too_large);
     Ok((file, coverage))
 }
 
@@ -954,7 +966,7 @@ fn parse_gitlab_file(value: &Value) -> Result<(ChangedFile, ReviewPatchCoverage)
     let coverage = coverage_for_file(
         &file,
         wire::optional_flag(value, "collapsed")? == Some(true),
-        wire::optional_flag(value, "too_large")? == Some(true),
+        wire::optional_flag(value, FILE_TOO_LARGE_FIELD)? == Some(true),
     );
     Ok((file, coverage))
 }

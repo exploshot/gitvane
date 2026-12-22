@@ -200,6 +200,7 @@ define_error_codes! {
     Error::ProviderAccountNotConnected => "provider_account_not_connected", InvalidInput,
     Error::OAuthCallbackUnmatched => "oauth_callback_unmatched", InvalidInput,
     Error::ProviderPageRepeated => "provider_page_repeated", InvalidInput,
+    Error::ProviderResponseOversized { .. } => "provider_response_oversized", InvalidInput,
     Error::ProviderReconnectRequired { .. } => "provider_reconnect_required", Transport,
     Error::ProviderNativeStackMissing { .. } => "provider_native_stack_missing", NotFound,
     Error::DiffRangeMalformed => "diff_range_malformed", InvalidInput,

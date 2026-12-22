@@ -448,7 +448,7 @@ fn checkout_command(row: &PullRequestRowView) -> Result<PullRequestCommand> {
     Ok(PullRequestCommand::Checkout(PullRequestCheckoutTarget {
         connection_id: row.connection_id.clone(),
         number: row.number,
-        head_branch: Some(head.branch.clone()),
+        head_branch: head.branch.clone(),
         expected_head: head.oid.clone(),
     }))
 }

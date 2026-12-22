@@ -278,7 +278,7 @@ pub async fn run_checkout(
     let detail =
         require_current_head(&service, &repository, args.number, &args.expected_head).await?;
     let head_branch =
-        if detail.request.from_fork { None } else { Some(detail.request.source_branch.clone()) };
+        if detail.request.from_fork { None } else { detail.request.source_branch.clone() };
     let plan = plan_pull_request_checkout(PullRequestCheckoutInput {
         provider: linked.profile.account.kind,
         remote_name: args.remote_name,

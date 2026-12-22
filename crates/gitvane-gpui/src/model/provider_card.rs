@@ -195,7 +195,7 @@ impl CardView {
                             (
                                 copy::PROVIDER_CARD_BRANCHES,
                                 plain([copy::repo_pr_branches(
-                                    &request.source_branch,
+                                    request.source_branch.as_deref(),
                                     &request.target_branch,
                                 )]),
                             ),

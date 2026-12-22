@@ -601,20 +601,15 @@ pub async fn repository_ci_insights(
     }
 }
 
-const GITHUB_PULL_SEGMENT: &str = "pull";
-const FORGEJO_PULL_SEGMENT: &str = "pulls";
-const GITLAB_MERGE_REQUEST_SEGMENT: &str = "-/merge_requests";
+const GITLAB_PATH_PREFIX: &str = "-/";
 
 pub fn cached_pull_request_outcome(
     kind: ProviderKind,
     repository_web_url: &str,
     record: store::PullRequestRecord,
 ) -> Option<ProviderReferenceOutcome> {
-    let segment = match kind {
-        ProviderKind::GitHub => GITHUB_PULL_SEGMENT,
-        ProviderKind::GitLab => GITLAB_MERGE_REQUEST_SEGMENT,
-        ProviderKind::Forgejo => FORGEJO_PULL_SEGMENT,
-    };
+    let prefix = if kind == ProviderKind::GitLab { GITLAB_PATH_PREFIX } else { "" };
+    let segment = kind.pull_request_segment();
     let number = u64::try_from(record.number).ok()?;
     let review_decision = record.shared_review_decision();
     let request = ProviderChangeRequest {
@@ -630,14 +625,14 @@ pub fn cached_pull_request_outcome(
         },
         draft: record.display.draft == Some(true),
         author: record.author?,
-        source_branch: record.facts.head_ref_name.or(record.display.head_branch)?,
+        source_branch: Some(record.facts.head_ref_name.or(record.display.head_branch)?),
         target_branch: record.facts.base_ref_name.or(record.display.base_branch)?,
         head_oid: record.head_oid.as_str().to_owned(),
         base_oid: record.base_oid.map(|oid| oid.as_str().to_owned()),
         changed_files: record.facts.changes_count.and_then(|count| u64::try_from(count).ok()),
         commit_count: None,
         from_fork: false,
-        web_url: format!("{}/{segment}/{number}", repository_web_url.trim_end_matches('/')),
+        web_url: format!("{}/{prefix}{segment}/{number}", repository_web_url.trim_end_matches('/')),
         updated_at: record.provider_updated_at?.to_string(),
     };
     Some(ProviderReferenceOutcome::PullRequest {

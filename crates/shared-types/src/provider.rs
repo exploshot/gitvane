@@ -3,6 +3,9 @@ use std::fmt;
 const GITHUB_LABEL: &str = "github";
 const GITLAB_LABEL: &str = "gitlab";
 const FORGEJO_LABEL: &str = "forgejo";
+const GITHUB_PULL_REQUEST_SEGMENT: &str = "pull";
+const GITLAB_MERGE_REQUEST_SEGMENT: &str = "merge_requests";
+const FORGEJO_PULL_REQUEST_SEGMENT: &str = "pulls";
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -20,6 +23,14 @@ impl ProviderKind {
             Self::GitHub => GITHUB_LABEL,
             Self::GitLab => GITLAB_LABEL,
             Self::Forgejo => FORGEJO_LABEL,
+        }
+    }
+
+    pub fn pull_request_segment(self) -> &'static str {
+        match self {
+            Self::GitHub => GITHUB_PULL_REQUEST_SEGMENT,
+            Self::GitLab => GITLAB_MERGE_REQUEST_SEGMENT,
+            Self::Forgejo => FORGEJO_PULL_REQUEST_SEGMENT,
         }
     }
 }
@@ -319,7 +330,7 @@ pub struct ProviderChangeRequest {
     pub state: ProviderRequestState,
     pub draft: bool,
     pub author: String,
-    pub source_branch: String,
+    pub source_branch: Option<String>,
     pub target_branch: String,
     pub head_oid: String,
     pub base_oid: Option<String>,

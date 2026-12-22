@@ -399,7 +399,7 @@ pub enum PullRequestBarAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestHead {
-    pub branch: String,
+    pub branch: Option<String>,
     pub oid: String,
 }
 
@@ -789,7 +789,7 @@ pub(super) fn row_detail(
         .head_branch
         .as_ref()
         .zip(display.base_branch.as_ref())
-        .map(|(head, base)| copy::repo_pr_branches(head, base));
+        .map(|(head, base)| copy::repo_pr_branches(Some(head), base));
     let labels = display.labels.as_ref().map(|labels| {
         labels
             .iter()
@@ -922,7 +922,7 @@ pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullReque
         .display
         .head_branch
         .clone()
-        .map(|branch| PullRequestHead { branch, oid: pull_request.head_oid.clone() })
+        .map(|branch| PullRequestHead { branch: Some(branch), oid: pull_request.head_oid.clone() })
 }
 
 fn inbox_signals(

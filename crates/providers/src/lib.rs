@@ -9,6 +9,8 @@ pub mod device_key_vault;
 pub mod egress;
 pub mod feedback;
 pub mod forgejo;
+mod forgejo_inbox;
+pub mod forgejo_reviews;
 mod forgejo_sync;
 pub mod git_config_credentials;
 pub mod github;

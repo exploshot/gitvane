@@ -132,7 +132,7 @@ fn open_review_sidebar_row_matches_the_listed_row() {
 #[test]
 fn adding_a_label_runs_set_labels_with_the_full_set() {
     let mut row = listed_row();
-    row.head = Some(PullRequestHead { branch: "feature".to_owned(), oid: HEAD.to_owned() });
+    row.head = Some(PullRequestHead { branch: Some("feature".to_owned()), oid: HEAD.to_owned() });
     row.detail.labels = Some(vec![LabelView { name: "bug".to_owned(), color: None }]);
     let mut bar = PullRequestBarState::default();
     bar.apply(PullRequestBarAction::EditLabelDraft(" ui ".to_owned()), &row, true);
@@ -149,7 +149,7 @@ fn adding_a_label_runs_set_labels_with_the_full_set() {
 #[test]
 fn removing_a_reviewer_runs_the_remove_reviewers_action() {
     let mut row = listed_row();
-    row.head = Some(PullRequestHead { branch: "feature".to_owned(), oid: HEAD.to_owned() });
+    row.head = Some(PullRequestHead { branch: Some("feature".to_owned()), oid: HEAD.to_owned() });
     let mut bar = PullRequestBarState::default();
     let effect = bar.apply(PullRequestBarAction::RemoveReviewer(ASSIGNEE.to_owned()), &row, true);
     let PullRequestBarEffect::Run(PullRequestCommand::Action(request)) = effect else {

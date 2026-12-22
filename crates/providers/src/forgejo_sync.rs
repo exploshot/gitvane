@@ -6,7 +6,7 @@ use shared_types::{PullRequestDisplay, PullRequestMergeability};
 use crate::contract::{
     capability::CapabilityOutcome,
     dto::ChangeRequestState,
-    identity::{ProviderInstance, RepositoryIdentity},
+    identity::{ProviderInstance, RemoteRepositoryId, RepositoryIdentity},
     sync::{
         FullDatabaseId, HISTORY_PASS_CHECKPOINT_PREFIX, MAX_PULL_REQUESTS_PER_PAGE, ParseFailure,
         PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
@@ -16,16 +16,15 @@ use crate::contract::{
     },
     time::Timestamp,
 };
-use crate::forgejo::ForgejoAdapter;
+use crate::forgejo::{ForgejoAdapter, PULLS_SEGMENT};
 use crate::github::{borrow_path, login_or_ghost, parse_change_request};
 use crate::gitlab_sync::{
     MAX_SYNC_DESCRIPTION_BYTES, REPOSITORY_IDENTITY_CHANGED, parse_actor_display, parse_labels,
     parse_reviewers,
 };
-use crate::transport::pagination::{MAX_PROVIDER_PAGE_NUMBER, PAGE_PARAMETER, PageCursor};
+use crate::transport::pagination::{FIRST_PROVIDER_PAGE_NUMBER, MAX_PROVIDER_PAGE_NUMBER};
 use crate::wire;
 
-const FIRST_PAGE: u32 = 1;
 const LOGIN_FIELD: &str = "login";
 const INVALID_CHECKPOINT: &str = "pull request sync checkpoint is invalid";
 
@@ -38,28 +37,26 @@ impl ForgejoAdapter {
         let scope = self.rest().scope();
         cursor.verify(scope, repository.remote_id())?;
         let (pass, checkpoint) = PullRequestSyncPass::from_checkpoint(cursor.end_cursor());
-        let number = checkpoint.map_or(Ok(FIRST_PAGE), checkpoint_page)?;
+        let number = checkpoint.map_or(Ok(FIRST_PROVIDER_PAGE_NUMBER), checkpoint_page)?;
         let state = match pass {
             PullRequestSyncPass::Open => "open",
             PullRequestSyncPass::History => "closed",
             PullRequestSyncPass::Full => "all",
         };
         let mut path = self.rest().repository_path(repository).await?;
-        path.push("pulls".to_owned());
+        path.push(PULLS_SEGMENT.to_owned());
         let mut query = self.client().page_query();
-        query.extend([
-            ("state", state.to_owned()),
-            ("sort", "recentupdate".to_owned()),
-            (PAGE_PARAMETER, number.to_string()),
-        ]);
-        let page = self.client().page(&borrow_path(&path), &query, PageCursor::First).await?;
+        query.extend([("state", state.to_owned()), ("sort", "recentupdate".to_owned())]);
+        let page = self.client().numbered_page(&borrow_path(&path), &query, number).await?;
         if page.items.len() > MAX_PULL_REQUESTS_PER_PAGE {
             return Err(wire::rejected("pulls"));
         }
         let (items, skipped) = split_parsed(
             page.items
                 .iter()
-                .map(|value| resolve_parsed(parse_record(value, scope.instance(), repository)))
+                .map(|value| {
+                    resolve_parsed(parse_record(value, scope.instance(), repository.remote_id()))
+                })
                 .collect::<Result<Vec<_>>>()?,
         );
         let next = if page.next.is_some() {
@@ -86,17 +83,17 @@ impl ForgejoAdapter {
 fn checkpoint_page(raw: &str) -> Result<u32> {
     raw.parse::<u32>()
         .ok()
-        .filter(|page| (FIRST_PAGE..=MAX_PROVIDER_PAGE_NUMBER).contains(page))
+        .filter(|page| (FIRST_PROVIDER_PAGE_NUMBER..=MAX_PROVIDER_PAGE_NUMBER).contains(page))
         .ok_or_else(|| Error::Validation { reason: INVALID_CHECKPOINT.to_owned() })
 }
 
-fn parse_record(
+pub(crate) fn parse_record(
     value: &Value,
     instance: &ProviderInstance,
-    repository: &RepositoryIdentity,
+    repository_id: &RemoteRepositoryId,
 ) -> std::result::Result<PullRequestSyncItem, ParseFailure> {
     let target = wire::object(wire::object(value, "base")?, "repo")?;
-    if wire::count(target, "id")?.to_string() != repository.remote_id().as_str() {
+    if wire::count(target, "id")?.to_string() != repository_id.as_str() {
         return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() }.into());
     }
     let number = skippable(
@@ -105,11 +102,8 @@ fn parse_record(
         SkipReason::Number,
     )?;
     let known = Some(number);
-    let request = skippable(
-        parse_change_request(value, instance, repository.remote_id()),
-        known,
-        SkipReason::Text,
-    )?;
+    let request =
+        skippable(parse_change_request(value, instance, repository_id), known, SkipReason::Text)?;
     let title = bounded_title(&request.title)
         .map_err(|reason| ParseFailure::Skip(SkippedPullRequest { number: known, reason }))?;
     let full_database_id = skippable(
@@ -134,11 +128,11 @@ fn parse_record(
     let created_at = Some(request.created_at.epoch_seconds());
     let closed_at = Timestamp::optional_from_field(value, "closed_at")?
         .map(|timestamp| timestamp.epoch_seconds());
-    let head_branch = if request.source.repository_id.as_ref() == Some(repository.remote_id()) {
-        Some(request.source.ref_name)
-    } else {
-        None
-    };
+    let head_branch = request
+        .source
+        .branch_name()
+        .filter(|_| request.source.repository_id.as_ref() == Some(repository_id))
+        .map(str::to_owned);
     let base_branch = Some(request.target.ref_name);
     let facts = PullRequestSyncFacts {
         created_at,
@@ -186,10 +180,6 @@ fn parse_record(
             draft: Some(request.draft),
             head_branch,
             base_branch,
-            ci_rollup: None,
-            ci_success_count: None,
-            ci_failure_count: None,
-            ci_pending_count: None,
             reviewers: reviewer_display,
             assignees,
             comment_count: signed_count(value, "comments")?,
@@ -199,12 +189,10 @@ fn parse_record(
             labels: label_display,
             description: Some(request.body)
                 .filter(|description| description.len() <= MAX_SYNC_DESCRIPTION_BYTES),
-            stack_position: None,
-            stack_size: None,
-            stack_name: None,
             created_at,
             closed_at,
             mergeability: PullRequestMergeability::from_conflict(has_conflict),
+            ..PullRequestDisplay::default()
         },
         facts,
     })

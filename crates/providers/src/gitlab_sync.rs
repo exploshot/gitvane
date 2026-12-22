@@ -27,7 +27,7 @@ use crate::github::{borrow_path, page_query};
 use crate::gitlab::{
     GITLAB_QUERY_STATE_ALL, GitlabAdapter, count_hunk_lines, gitlab_merge_requests_query,
 };
-use crate::transport::pagination::PageCursor;
+use crate::transport::pagination::{PAGE_PARAMETER, PageCursor};
 use crate::wire;
 
 pub const MAX_GITLAB_PAGE: u32 = crate::transport::pagination::MAX_PROVIDER_PAGE_NUMBER;
@@ -554,7 +554,7 @@ fn parse_gitlab_cursor_url(instance: &ProviderInstance, raw: &str) -> Result<Url
 
 pub(crate) fn extract_page_number(url: &Url) -> Result<u32> {
     for (key, val) in url.query_pairs() {
-        if key == "page" {
+        if key == PAGE_PARAMETER {
             let parsed = val
                 .parse::<u32>()
                 .map_err(|_| Error::Validation { reason: INVALID_PAGE_NUMBER.to_owned() })?;

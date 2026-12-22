@@ -72,8 +72,9 @@ use headers::{
 use jitter::{Jitter, SystemJitter};
 use list_pages::{ListPageCache, is_full_page};
 use pagination::{
-    DEFAULT_PAGE_SIZE, FORGEJO_PAGE_SIZE, FORGEJO_PAGE_SIZE_PARAMETER, MAX_PROVIDER_PAGE_NUMBER,
-    PAGE_PARAMETER, Page, PageCursor, RateLimit, next_counted_page, next_page,
+    DEFAULT_PAGE_SIZE, FIRST_PROVIDER_PAGE_NUMBER, FORGEJO_PAGE_SIZE, FORGEJO_PAGE_SIZE_PARAMETER,
+    MAX_PROVIDER_PAGE_NUMBER, PAGE_PARAMETER, Page, PageCursor, RateLimit, continues_by_count,
+    next_page, total_count,
 };
 use rate_limit::{
     GITHUB_CODE_SEARCH_RESOURCE, GITHUB_CORE_RESOURCE, GITHUB_GRAPHQL_RESOURCE,
@@ -257,6 +258,9 @@ const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
 const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
 const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
+const GITHUB_LIST_FIELDS: [&str; 3] = ["check_runs", "jobs", "items"];
+const FORGEJO_LIST_FIELDS: [&str; 1] = ["data"];
+const SINGLE_ROW_PAGE: &str = "1";
 const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
@@ -1520,6 +1524,14 @@ impl ApiClient {
         Ok(response.body)
     }
 
+    pub(crate) async fn listed_total(&self, segments: &[&str]) -> Result<Option<u64>> {
+        let query = [(FORGEJO_PAGE_SIZE_PARAMETER, SINGLE_ROW_PAGE.to_owned())];
+        let url = self.credential.origin().resolve(segments, &query)?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        self.check_status(&url, &response)?;
+        total_count(&response.headers)
+    }
+
     pub async fn page(
         &self,
         segments: &[&str],
@@ -1546,6 +1558,21 @@ impl ApiClient {
             }
         }
         Ok(page)
+    }
+
+    pub(crate) async fn numbered_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        page: u32,
+    ) -> Result<Page<Value>> {
+        let endpoint = self.credential.origin().resolve(segments, query)?;
+        let cursor = if page == FIRST_PROVIDER_PAGE_NUMBER {
+            PageCursor::First
+        } else {
+            PageCursor::Next(numbered_page_url(&endpoint, page))
+        };
+        self.page(segments, query, cursor).await
     }
 
     fn is_github_file_route(&self, segments: &[&str]) -> bool {
@@ -1689,9 +1716,10 @@ impl ApiClient {
         self.check_status(url, response)?;
         let current_page = page_number(url)?;
         visited_pages.insert(current_page);
-        let linked = next_page(&response.headers, self.credential.origin())?;
+        let linked = next_page(&response.headers, self.credential.origin())?
+            .map(|link| self.following_url(endpoint, link, alternate_path))
+            .transpose()?;
         if let Some(next) = &linked {
-            validate_page_url(endpoint, next, alternate_path)?;
             let next_page = page_number(next)?;
             if next_page <= current_page || visited_pages.contains(&next_page) {
                 return Err(Error::ProviderPageRepeated);
@@ -1701,30 +1729,47 @@ impl ApiClient {
             }
         }
         let value = self.decode_response(response, url, Method::GET.as_str())?;
-        let items = match self.scope().instance().kind() {
-            ProviderKind::GitHub if value.is_object() && value.get("check_runs").is_some() => {
-                crate::wire::list(&value, "check_runs")?.clone()
-            }
-            ProviderKind::GitHub if value.is_object() && value.get("jobs").is_some() => {
-                crate::wire::list(&value, "jobs")?.clone()
-            }
-            ProviderKind::Forgejo if value.is_object() && value.get("data").is_some() => {
-                crate::wire::list(&value, "data")?.clone()
-            }
-            _ => crate::wire::root_list(&value, "items")?.clone(),
+        let kind = self.scope().instance().kind();
+        let fields: &[&str] = match kind {
+            ProviderKind::GitHub => &GITHUB_LIST_FIELDS,
+            ProviderKind::Forgejo => &FORGEJO_LIST_FIELDS,
+            ProviderKind::GitLab => &[],
         };
-        let next = match (linked, self.scope().instance().kind()) {
-            (None, ProviderKind::Forgejo) => {
-                next_counted_page(&response.headers, url, current_page, items.len())?
-            }
-            (linked, _) => linked,
+        let listed = fields.iter().find(|field| value.get(**field).is_some());
+        let mut items = match listed {
+            Some(field) => crate::wire::list(&value, field)?.clone(),
+            None => crate::wire::root_list(&value, "items")?.clone(),
         };
+        let counted = linked.is_none()
+            && kind == ProviderKind::Forgejo
+            && continues_by_count(&response.headers, url.path(), current_page, items.len())?;
+        let next =
+            if counted { Some(numbered_page_url(endpoint, current_page + 1)) } else { linked };
+        if kind == ProviderKind::Forgejo {
+            items.retain(|item| !item.is_null());
+        }
         Ok(Page {
             items,
             next,
             rate_limit: RateLimit::from_headers(&response.headers)?,
             visited_pages,
         })
+    }
+
+    // see NGG-4333: GitLab links echo every default and rewrite typed filters.
+    fn following_url(
+        &self,
+        endpoint: &Url,
+        link: Url,
+        alternate_path: Option<&str>,
+    ) -> Result<Url> {
+        let echoes_defaults = self.scope().instance().kind() == ProviderKind::GitLab;
+        if echoes_defaults && !keeps_page_filters(endpoint, &link) {
+            validate_page_path(endpoint, &link, alternate_path)?;
+            return Ok(numbered_page_url(endpoint, page_number(&link)?));
+        }
+        validate_page_url(endpoint, &link, alternate_path)?;
+        Ok(link)
     }
 
     pub async fn post(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
@@ -2546,23 +2591,35 @@ fn unauthenticated_get(url: &Url) -> Request {
 pub(crate) const PROVIDER_CURSOR_PARAMETER: &str = "after";
 pub(crate) const MAX_PROVIDER_CURSOR_TOKEN_BYTES: usize = 512;
 
-fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
+fn numbered_page_url(endpoint: &Url, page: u32) -> Url {
+    let mut url = endpoint.clone();
+    url.query_pairs_mut().append_pair(PAGE_PARAMETER, &page.to_string());
+    url
+}
+
+fn validate_page_path(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
     if candidate.path() != endpoint.path() && Some(candidate.path()) != alternate_path {
         return Err(invalid("pagination cursor changed the provider endpoint"));
     }
-    let mut fixed: Vec<_> =
-        endpoint.query_pairs().filter(|(key, _)| key != PAGE_PARAMETER).collect();
+    Ok(())
+}
+
+fn keeps_page_filters(endpoint: &Url, candidate: &Url) -> bool {
+    let mut fixed: Vec<_> = endpoint.query_pairs().collect();
     fixed.sort();
-    let mut actual = Vec::new();
+    let mut actual: Vec<_> = candidate
+        .query_pairs()
+        .filter(|(key, _)| key != PAGE_PARAMETER && key != PROVIDER_CURSOR_PARAMETER)
+        .collect();
+    actual.sort();
+    actual == fixed
+}
+
+fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
+    validate_page_path(endpoint, candidate, alternate_path)?;
     page_number(candidate)?;
     provider_cursor_token(candidate)?;
-    for (key, value) in candidate.query_pairs() {
-        if key != PAGE_PARAMETER && key != PROVIDER_CURSOR_PARAMETER {
-            actual.push((key, value));
-        }
-    }
-    actual.sort();
-    if actual != fixed {
+    if !keeps_page_filters(endpoint, candidate) {
         return Err(invalid("pagination cursor changed the provider query filters"));
     }
     Ok(())
@@ -2599,7 +2656,7 @@ fn page_number(url: &Url) -> Result<u32> {
     }
     match page {
         Some(page) => Ok(page),
-        None => Ok(1),
+        None => Ok(FIRST_PROVIDER_PAGE_NUMBER),
     }
 }
 
@@ -2699,7 +2756,8 @@ fn oversized_detail(bytes_read: u64) -> String {
 }
 
 fn oversized_response(bytes_read: u64) -> TransportFault {
-    TransportFault::with_error(ConnectionFailure::Protocol, invalid(&oversized_detail(bytes_read)))
+    let error = Error::ProviderResponseOversized { reason: oversized_detail(bytes_read) };
+    TransportFault::with_error(ConnectionFailure::Protocol, error)
 }
 
 fn decode_body(response: &HttpResponse, context: &str) -> Result<Value> {

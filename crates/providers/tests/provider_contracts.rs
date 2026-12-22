@@ -16,6 +16,7 @@ use providers::contract::{
     capability::{CapabilityOutcome, ServerVersion},
     dto::*,
     identity::*,
+    sync::PullRequestReviewDecision,
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
 use providers::transport::backoff::{MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS, RetryStop};
@@ -1918,7 +1919,7 @@ async fn forgejo_repository_search_pages_by_total_count_without_a_link_header() 
         reply.headers.insert("x-total-count", HeaderValue::from_str(total).unwrap());
         Ok(reply)
     };
-    let transport = ScriptedTransport::new(vec![reply("51"), reply("51")]);
+    let transport = ScriptedTransport::new(vec![reply("2"), reply("2")]);
     let adapter = ForgejoAdapter::new(client(scope, transport.clone())).unwrap();
     let mut more = Vec::new();
     for page in [1, 2] {
@@ -1932,8 +1933,35 @@ async fn forgejo_repository_search_pages_by_total_count_without_a_link_header() 
     let requests = transport.requests.lock().unwrap();
     assert_eq!(
         requests[1].url().as_str(),
-        "https://forgejo.test:8443/forge/api/v1/repos/search?limit=50&page=2&q=project&uid=5"
+        "https://forgejo.test:8443/forge/api/v1/repos/search?limit=50&q=project&uid=5&page=2"
     );
+}
+
+#[tokio::test]
+async fn forgejo_reads_the_last_review_when_the_server_serves_fewer_rows_than_asked() {
+    const SERVED: usize = 30;
+    const TOTAL: usize = 45;
+    let scope = account_scope(ProviderKind::Forgejo, Deployment::SelfHosted, "5");
+    let rows: Vec<Value> = (1..=TOTAL)
+        .map(|id| {
+            let state = if id == TOTAL { "REQUEST_CHANGES" } else { "APPROVED" };
+            json!({"id":id,"user":{"id":id,"login":format!("reviewer-{id}")},"body":"",
+                "state":state,"official":true,"commit_id":HEAD,"submitted_at":CREATED})
+        })
+        .collect();
+    let mut replies = vec![response(github_repository(scope.instance()))];
+    for page in [&rows[..SERVED], &rows[SERVED..], &[]] {
+        let mut reply = response(json!(page)).unwrap();
+        reply.headers.insert("x-total-count", HeaderValue::from(TOTAL));
+        replies.push(Ok(reply));
+    }
+    let transport = ScriptedTransport::new(replies);
+    let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+
+    let decision = adapter.review_decision(&identity(&scope), 7).await.unwrap();
+
+    assert_eq!(decision, Some(PullRequestReviewDecision::ChangesRequested));
+    transport.assert_exhausted(4);
 }
 
 #[tokio::test]
@@ -1969,7 +1997,7 @@ fn forgejo_reads_a_deleted_head_branch_and_a_relative_status_link() {
     let change =
         github::parse_change_request(&pull, &instance, &RemoteRepositoryId::from_number(42))
             .unwrap();
-    assert_eq!(change.source.ref_name, "topic");
+    assert_eq!(change.source.branch_name(), None);
 
     let mut links = Vec::new();
     for target in ["/forge/group/project/actions/runs/1", "//collector.test/run"] {

@@ -33,7 +33,7 @@ use crate::transport::{
     conditional::ConditionalFetch,
     diagnostics::ConnectionFailure,
     origin::GHES_REST_SUFFIX,
-    pagination::{DEFAULT_PAGE_SIZE, PAGE_PARAMETER, Page, PageCursor},
+    pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
 };
 use crate::{transport::is_cloud_github_api, wire};
 
@@ -62,14 +62,11 @@ const GITHUB_PULL_STATE_ALL: &str = "all";
 const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
 const GITHUB_COMMENTS_SEGMENT: &str = "comments";
 const GITHUB_TIMELINE_SEGMENT: &str = "timeline";
-const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
-const FORGEJO_PULL_WEB_SEGMENT: &str = "pulls";
 const REVIEW_REQUEST_ROW: &str = "REQUEST_REVIEW";
-const PULL_REF_PREFIX: &str = "refs/pull/";
 const GITHUB_NO_FAILED_RUNS: &str = "no failed workflow run exists for the pull request head";
 const MAX_RERUN_WORKFLOW_RUNS: usize = 20;
 pub(crate) const MAX_REQUESTED_REVIEWERS: usize = 15;
-const MAX_PULL_REQUEST_LABELS: usize = 100;
+pub(crate) const MAX_PULL_REQUEST_LABELS: usize = 100;
 const MAX_GITHUB_LOGIN_BYTES: usize = 39;
 const MAX_GITHUB_LABEL_BYTES: usize = 50;
 const MERGE_STATE_CLOSED: &str = "closed";
@@ -373,11 +370,10 @@ impl GithubAdapter {
         query: &ForgeRepositoryQuery,
     ) -> Result<ForgeRepositoryListing> {
         let mut parameters = page_query();
-        parameters.push((PAGE_PARAMETER, query.page().to_string()));
         let page = match (query.search(), query.owner()) {
             (None, None) => {
                 parameters.push((SORT_PARAMETER, PUSHED_SORT.to_owned()));
-                self.client.page(&["user", "repos"], &parameters, PageCursor::First).await?
+                self.client.numbered_page(&["user", "repos"], &parameters, query.page()).await?
             }
             (search, owner) => {
                 let owner = match owner {
@@ -391,7 +387,7 @@ impl GithubAdapter {
                 parameters
                     .push((SEARCH_QUERY_PARAMETER, format!("{terms}{OWNER_QUALIFIER}{owner}")));
                 self.client
-                    .page(&["search", "repositories"], &parameters, PageCursor::First)
+                    .numbered_page(&["search", "repositories"], &parameters, query.page())
                     .await?
             }
         };
@@ -534,8 +530,12 @@ impl GithubAdapter {
                 }
                 let origin = self.scope().instance().web_origin();
                 let raw_url = wire::text(&value, "html_url")?;
-                let pull_path =
-                    [owner, name, pull_web_segment(self.scope().instance().kind()), &issue_number];
+                let pull_path = [
+                    owner,
+                    name,
+                    self.scope().instance().kind().pull_request_segment(),
+                    &issue_number,
+                ];
                 if web_url_within(&raw_url, origin, "html_url", &pull_path).is_err() {
                     checked_issue_url(
                         self.scope().instance(),
@@ -803,14 +803,12 @@ impl GithubAdapter {
         number: u64,
         cursor: PageCursor,
     ) -> Result<Page<ChangedFile>> {
-        let repository_path = self.repository_path(repository).await?;
-        let mut path = repository_path.clone();
+        let mut path = self.repository_path(repository).await?;
         path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
-        let diff = crate::forgejo::pull_diff(&self.client, &repository_path, number).await?;
-        let mut page =
-            self.client.page(&borrow_path(&path), &self.client.page_query(), cursor).await?;
-        crate::forgejo::attach_patches(&mut page.items, &diff);
-        map_page(page, parse_changed_file)
+        map_page(
+            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
+            parse_changed_file,
+        )
     }
 
     pub async fn reviews(
@@ -823,7 +821,7 @@ impl GithubAdapter {
         path.extend(["pulls".into(), positive_number(number)?, "reviews".into()]);
         let mut page =
             self.client.page(&borrow_path(&path), &self.client.page_query(), cursor).await?;
-        page.items.retain(|row| !is_review_request(row));
+        page.items.retain(|row| !carries_no_review(row));
         map_page(page, parse_review)
     }
 
@@ -1946,38 +1944,28 @@ pub fn parse_forge_repository(
     })
 }
 
-fn pull_web_segment(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::GitHub | ProviderKind::GitLab => GITHUB_PULL_WEB_SEGMENT,
-        ProviderKind::Forgejo => FORGEJO_PULL_WEB_SEGMENT,
+pub(crate) fn carries_no_review(row: &Value) -> bool {
+    matches!(row.get("state").and_then(Value::as_str), Some("" | REVIEW_REQUEST_ROW))
+}
+
+pub(crate) fn present_commit_oid(value: &Value, field: &str) -> Result<Option<String>> {
+    if value.get(field).and_then(Value::as_str) == Some("") {
+        Ok(None)
+    } else {
+        wire::optional_commit_oid(value, field)
     }
 }
 
-pub(crate) fn is_review_request(row: &Value) -> bool {
-    row.get("state").and_then(Value::as_str) == Some(REVIEW_REQUEST_ROW)
-}
-
-fn is_blank(value: &Value, field: &str) -> bool {
-    value.get(field).and_then(Value::as_str) == Some("")
-}
-
 fn branch(value: &Value) -> Result<BranchAnchor> {
-    let deleted = value
-        .get("ref")
-        .and_then(Value::as_str)
-        .is_some_and(|name| name.starts_with(PULL_REF_PREFIX));
+    let name = wire::text(value, "ref")?;
     let repository = wire::optional_object(value, "repo")?;
     Ok(BranchAnchor {
         repository_id: repository
             .map(|repo| wire::count(repo, "id").map(RemoteRepositoryId::from_number))
             .transpose()?,
         full_path: repository.map(|repo| wire::text(repo, "full_name")).transpose()?,
-        ref_name: wire::ref_name_field(value, if deleted { "label" } else { "ref" })?,
-        commit_oid: if is_blank(value, "sha") {
-            None
-        } else {
-            Some(wire::commit_oid_field(value, "sha")?)
-        },
+        ref_name: if is_pull_ref(&name) { name } else { wire::ref_name(&name, "ref")? },
+        commit_oid: present_commit_oid(value, "sha")?,
     })
 }
 
@@ -2027,7 +2015,7 @@ pub fn parse_change_request(
             &wire::text(value, "html_url")?,
             instance.web_origin(),
             "html_url",
-            &[owner, name, pull_web_segment(instance.kind()), &number_path],
+            &[owner, name, instance.kind().pull_request_segment(), &number_path],
         )?,
         created_at: Timestamp::from_field(value, "created_at")?,
         updated_at: Timestamp::from_field(value, "updated_at")?,
@@ -2153,11 +2141,7 @@ pub fn parse_review(value: &Value) -> Result<ReviewSummary> {
         author: login_or_ghost(value, "user")?,
         verdict,
         body: wire::prose(value, "body")?,
-        commit_oid: if is_blank(value, "commit_id") {
-            None
-        } else {
-            wire::optional_commit_oid(value, "commit_id")?
-        },
+        commit_oid: present_commit_oid(value, "commit_id")?,
         submitted_at: Timestamp::optional_from_field(value, "submitted_at")?,
     })
 }

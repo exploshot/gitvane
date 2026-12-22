@@ -1,5 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::future::Future;
+use std::hash::Hash;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -243,9 +244,6 @@ const REVIEW_REPOSITORY_IDENTITY_CHANGED: &str = "Provider review repository ide
 const ISSUE_PATH: &str = "issues";
 const MERGE_REQUEST_REFERENCE_UNSUPPORTED: &str =
     "Merge request references need a GitLab repository";
-const GITHUB_PULL_REQUEST_PATH: &str = "pull";
-const FORGEJO_PULL_REQUEST_PATH: &str = "pulls";
-const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
 const GITLAB_PROJECT_ID_INVALID: &str = "GitLab project id must be numeric";
 const PROVIDER_REFERENCE_NUMBER_INVALID: &str = "Provider reference number must be positive";
@@ -256,7 +254,7 @@ const PROVIDER_REQUEST_NUMBER_CHANGED: &str = "Provider pull request number chan
 const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires GitLab";
 const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the page limit";
 const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
-const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
+const PROVIDER_CHECK_ID_INVALID: &str = "Provider check id must be numeric";
 const MAX_PROVIDER_PAGES: usize = 20;
 const COMMENT_PAGE_LIMIT: &str = "Provider comments exceed the page limit";
 const COMMENT_CURSOR_REPEATED: &str = "Provider comments repeated a page";
@@ -385,7 +383,7 @@ fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
         },
         draft: value.draft,
         author: value.author,
-        source_branch: value.source.ref_name,
+        source_branch: value.source.branch_name().map(str::to_owned),
         target_branch: value.target.ref_name,
         head_oid: value.head_oid,
         base_oid: value.base_oid,
@@ -833,20 +831,16 @@ where
         (REFERENCE_FACT_CURSOR_REPEATED, REFERENCE_FACT_PAGE_LIMIT),
     )
     .await?;
-    let mut contexts = HashSet::new();
     let mut items = Vec::new();
     let mut diagnostics = Vec::new();
     for page in pages {
-        items.extend(page.items.into_iter().filter(|item| {
-            selection != ReferenceCheckSelection::LatestByContext
-                || contexts.insert(item.name.clone())
-        }));
+        items.extend(page.items);
         diagnostics.extend(page.diagnostics);
     }
-    let items = if selection == ReferenceCheckSelection::CurrentPipeline {
-        current_pipeline(items)?
-    } else {
-        items
+    let items = match selection {
+        ReferenceCheckSelection::All => items,
+        ReferenceCheckSelection::LatestByContext => latest_by_context(items)?,
+        ReferenceCheckSelection::CurrentPipeline => latest_by(items, |_| ())?,
     };
     Ok(ProviderCheckPage { items, next_cursor: None, diagnostics })
 }
@@ -879,16 +873,37 @@ where
     Err(invalid(exceeded))
 }
 
-fn current_pipeline(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
-    let mut current: Option<(u64, ProviderCheck)> = None;
+pub(crate) fn latest_by_context(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
+    latest_by(items, |item| item.name.clone())
+}
+
+fn latest_by<K: Eq + Hash>(
+    items: Vec<ProviderCheck>,
+    key: impl Fn(&ProviderCheck) -> K,
+) -> Result<Vec<ProviderCheck>, Error> {
+    let mut places = HashMap::new();
+    let mut latest: Vec<ProviderCheck> = Vec::new();
     for item in items {
-        let id = item.id.parse::<u64>().map_err(|_| invalid(PROVIDER_PIPELINE_ID_INVALID))?;
-        match &current {
-            Some((current_id, _)) if *current_id >= id => {}
-            _ => current = Some((id, item)),
+        match places.entry(key(&item)) {
+            Entry::Vacant(place) => {
+                place.insert(latest.len());
+                latest.push(item);
+            }
+            Entry::Occupied(place) => {
+                let kept = latest
+                    .get_mut(*place.get())
+                    .ok_or_else(|| invalid(PROVIDER_CHECK_ID_INVALID))?;
+                if numeric_check_id(&item)? > numeric_check_id(kept)? {
+                    *kept = item;
+                }
+            }
         }
     }
-    Ok(current.into_iter().map(|(_, item)| item).collect())
+    Ok(latest)
+}
+
+fn numeric_check_id(check: &ProviderCheck) -> Result<u64, Error> {
+    check.id.parse::<u64>().map_err(|_| invalid(PROVIDER_CHECK_ID_INVALID))
 }
 
 pub async fn provider_issue_browser_url_impl(
@@ -963,7 +978,10 @@ impl ReferenceUrls {
         if self.kind != ProviderKind::GitLab {
             return Err(invalid(MERGE_REQUEST_REFERENCE_UNSUPPORTED));
         }
-        self.resolve(&[GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH], number)
+        self.resolve(
+            &[GITLAB_BROWSER_SEPARATOR, ProviderKind::GitLab.pull_request_segment()],
+            number,
+        )
     }
 
     fn resolve(&self, tail: &[&str], number: u64) -> Result<String, Error> {
@@ -988,19 +1006,12 @@ fn change_request_origin_url(
         return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
     }
     let mut segments = repository_segments(locator);
-    match kind {
-        ProviderKind::GitLab => {
-            segments.extend([GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH]);
-        }
-        ProviderKind::GitHub => {
-            locator.require_flat()?;
-            segments.push(GITHUB_PULL_REQUEST_PATH);
-        }
-        ProviderKind::Forgejo => {
-            locator.require_flat()?;
-            segments.push(FORGEJO_PULL_REQUEST_PATH);
-        }
+    if kind == ProviderKind::GitLab {
+        segments.push(GITLAB_BROWSER_SEPARATOR);
+    } else {
+        locator.require_flat()?;
     }
+    segments.push(kind.pull_request_segment());
     let number = number.to_string();
     segments.push(&number);
     Ok(origin.resolve(&segments, &[])?.to_string())

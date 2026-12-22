@@ -36,7 +36,8 @@ fn reviewer_typeahead_ranks_past_reviewers_first_and_refuses_unknown_logins() {
     assert_eq!(rows.len(), LISTED_ROWS);
     let mut current =
         rows.iter().find(|row| row.number == CURRENT as u64).expect("current").clone();
-    current.head = Some(PullRequestHead { branch: "feature".to_owned(), oid: HEAD.to_owned() });
+    current.head =
+        Some(PullRequestHead { branch: Some("feature".to_owned()), oid: HEAD.to_owned() });
     let mut bar = PullRequestBarState::default();
 
     let effect =

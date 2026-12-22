@@ -288,6 +288,10 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.diffScope" => ("scrolling", json!("scrolling")),
         "app.feedback.lastEmail" => ("dev@example.test", json!("dev@example.test")),
         "app.presence.showPointer" => ("on", json!("on")),
+        "app.presence.relay" => ("own", json!("own")),
+        "app.presence.relayUrl" => {
+            ("https://relay.example.test", json!("https://relay.example.test"))
+        }
         "signing.format" => ("ssh", json!("ssh")),
         "signing.key" => ("test-signing-key", json!("test-signing-key")),
         "signing.commitSign" => ("true", json!(true)),

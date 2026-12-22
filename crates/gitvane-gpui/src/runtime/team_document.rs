@@ -166,6 +166,8 @@ impl TeamDocumentRuntime {
             &key,
             move || store::list_all_trusted_devices(&trusted),
             Some(Arc::clone(&self.room)),
+            Arc::clone(&self.store),
+            crate::managed::BUILD_ACCOUNT_RELAY_URL,
         )
         .await?;
         let session = Session {

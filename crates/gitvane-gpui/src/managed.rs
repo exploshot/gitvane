@@ -53,7 +53,8 @@ use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 use crate::space_backend::SpaceBackend;
 
-const BUILD_ACCOUNT_RELAY_URL: Option<&str> = option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
+pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
+    option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
 
 pub type AgentStatusLoader =

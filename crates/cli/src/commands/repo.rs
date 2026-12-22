@@ -509,6 +509,8 @@ enum SettingsKey {
     WorktreePruneStaleOnOpen,
     FeedbackLastEmail,
     ShowPointer,
+    TeamRelay,
+    TeamRelayUrl,
     SigningFormat,
     SigningKey,
     SigningCommits,
@@ -564,6 +566,8 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
     ("app.feedback.lastEmail", SettingsKey::FeedbackLastEmail),
     ("app.presence.showPointer", SettingsKey::ShowPointer),
+    ("app.presence.relay", SettingsKey::TeamRelay),
+    ("app.presence.relayUrl", SettingsKey::TeamRelayUrl),
     ("signing.format", SettingsKey::SigningFormat),
     ("signing.key", SettingsKey::SigningKey),
     ("signing.commitSign", SettingsKey::SigningCommits),
@@ -708,6 +712,8 @@ impl SettingsKey {
             }
             Self::FeedbackLastEmail => setting_value(&settings.app.feedback.last_email),
             Self::ShowPointer => setting_value(&settings.app.presence.show_pointer),
+            Self::TeamRelay => setting_value(&settings.app.presence.relay),
+            Self::TeamRelayUrl => setting_value(&settings.app.presence.relay_url),
             Self::SigningFormat => setting_value(&settings.signing.global.format),
             Self::SigningKey => setting_value(&settings.signing.global.key),
             Self::SigningCommits => setting_value(&settings.signing.global.commit_sign),
@@ -992,6 +998,14 @@ impl SettingsKey {
             Self::ShowPointer => {
                 settings.app.presence.show_pointer =
                     serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::TeamRelay => {
+                settings.app.presence.relay =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::TeamRelayUrl => {
+                settings.app.presence.relay_url =
+                    if value == SETTINGS_DEFAULT_VALUE { String::new() } else { value.to_owned() }
             }
             Self::SigningFormat
             | Self::SigningKey

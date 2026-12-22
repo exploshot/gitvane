@@ -45,23 +45,36 @@ pub fn resolve_account_relay_url(
     }
 }
 
+fn configured_origin(baked: Option<&'static str>) -> Result<Option<RelayOrigin>> {
+    let runtime = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
+        Ok(raw) => Some(raw),
+        Err(VarError::NotPresent) => None,
+        Err(VarError::NotUnicode(_)) => {
+            return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
+        }
+    };
+    resolve_account_relay_url(runtime, baked).map(|raw| RelayOrigin::parse(&raw)).transpose()
+}
+
+pub fn signed_in_relay(baked: Option<&'static str>) -> Result<Option<String>> {
+    let Some(origin) = configured_origin(baked)? else {
+        return Ok(None);
+    };
+    Ok(match OsGitVaneAccountStore::new(&origin).inspect()? {
+        StoredAccount::Present(_) => Some(origin.text()),
+        StoredAccount::Absent | StoredAccount::Malformed => None,
+    })
+}
+
 pub struct GitVaneAccountRelay {
     configured: Option<ConfiguredRelay>,
 }
 
 impl GitVaneAccountRelay {
     pub fn from_environment(baked: Option<&'static str>) -> Result<Self> {
-        let runtime = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
-            Ok(raw) => Some(raw),
-            Err(VarError::NotPresent) => None,
-            Err(VarError::NotUnicode(_)) => {
-                return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
-            }
-        };
-        let Some(raw) = resolve_account_relay_url(runtime, baked) else {
+        let Some(origin) = configured_origin(baked)? else {
             return Ok(Self { configured: None });
         };
-        let origin = RelayOrigin::parse(&raw)?;
         let transport: Arc<dyn HttpTransport> =
             Arc::new(ReqwestTransport::new(TransportConfig::default())?);
         let store = OsGitVaneAccountStore::new(&origin);

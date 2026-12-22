@@ -251,11 +251,14 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
     let services = review_local::services(local, Arc::clone(&store), None);
     let providers =
         Arc::new(ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::Cli)?);
-    let session = DashboardSession::open_admitted(store, local.scope(), local.mutation_gate())?;
+    let session =
+        DashboardSession::open_admitted(Arc::clone(&store), local.scope(), local.mutation_gate())?;
     let runs = Arc::new(move || services.clone());
     let host = Arc::new(CompanionHost::new(Arc::new(session), runs, providers));
     let key = local_device(&local_key_vault())?;
-    let (endpoint, _) = bind_team_endpoint(&key, || Ok(Vec::new()), None).await?;
+    let (endpoint, _) =
+        bind_team_endpoint(&key, || Ok(Vec::new()), None, store, crate::BUILD_ACCOUNT_RELAY_URL)
+            .await?;
     let served = async {
         if pair {
             let (relay, addresses) = endpoint.companion_routes().await;

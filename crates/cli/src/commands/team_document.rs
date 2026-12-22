@@ -258,8 +258,15 @@ async fn bind(
     let replica = if take_ownership { replica.taking_ownership() } else { replica };
     let replica = Arc::new(PeerDocumentReplica(replica));
     let trusted = Arc::clone(&replica);
-    let (endpoint, presence) =
-        bind_team_endpoint(replica.0.key(), move || trusted.0.trusted_devices(), None).await?;
+    let store = Arc::new(store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?);
+    let (endpoint, presence) = bind_team_endpoint(
+        replica.0.key(),
+        move || trusted.0.trusted_devices(),
+        None,
+        store,
+        crate::BUILD_ACCOUNT_RELAY_URL,
+    )
+    .await?;
     Ok((replica, presence, endpoint))
 }
 

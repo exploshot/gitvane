@@ -156,3 +156,25 @@ fn syntax_regression_declines() {
         PrintOutcome::Declined(PrintDeclineReason::SyntaxRegression)
     );
 }
+
+#[test]
+fn neighbouring_changes_keep_blank_lines_comments_and_line_endings() {
+    let base = concat!(
+        "use std::fmt;\nuse crate::names::{ALPHA, OMEGA};\n\n",
+        "fn first() -> u8 {\n    1\n}\n\n",
+        "fn second() -> u8 {\n    1\n}\n\n\n",
+        "// Reads one value.\n#[inline]\nfn third() -> u8 {\n    1\n}\n"
+    );
+    let ours = base.replace("ALPHA, OMEGA", "ALPHA, LEFT, OMEGA");
+    let theirs = base.replace("ALPHA, OMEGA", "ALPHA, OMEGA, RIGHT").replace('1', "2");
+    let expected = theirs.replace("ALPHA, OMEGA", "ALPHA, LEFT, OMEGA");
+    for (line_ending, last) in [("\n", "\n"), ("\r\n", "\r\n"), ("\n", "")] {
+        let [base, ours, theirs, expected] =
+            [base, ours.as_str(), theirs.as_str(), expected.as_str()]
+                .map(|text| format!("{}{last}", text.trim_end().replace('\n', line_ending)));
+        assert_eq!(
+            print(RUST_PATH, base.as_bytes(), ours.as_bytes(), theirs.as_bytes()),
+            PrintOutcome::Printed(expected.into_bytes())
+        );
+    }
+}

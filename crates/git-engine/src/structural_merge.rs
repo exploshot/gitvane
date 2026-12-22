@@ -121,9 +121,40 @@ pub struct Separator {
     pub trailing: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Places {
+    pub base: Option<usize>,
+    pub ours: Option<usize>,
+    pub theirs: Option<usize>,
+}
+
+impl Places {
+    pub fn on(self, side: BlobSide) -> Option<usize> {
+        match side {
+            BlobSide::Base => self.base,
+            BlobSide::Ours => self.ours,
+            BlobSide::Theirs => self.theirs,
+        }
+    }
+
+    fn with(mut self, side: BlobSide, node: usize) -> Self {
+        match side {
+            BlobSide::Base => self.base = Some(node),
+            BlobSide::Ours => self.ours = Some(node),
+            BlobSide::Theirs => self.theirs = Some(node),
+        }
+        self
+    }
+
+    fn matched(base: usize, ours: usize, theirs: usize) -> Self {
+        Self { base: Some(base), ours: Some(ours), theirs: Some(theirs) }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedChild {
     pub role: ChildRole,
+    pub places: Places,
     pub node: MergedNode,
 }
 
@@ -302,6 +333,10 @@ type KeyedGaps = BTreeMap<Option<ItemKey>, Vec<(ItemKey, MergedChild)>>;
 
 fn listed(kinds: &[&str], kind: &str) -> bool {
     kinds.contains(&kind)
+}
+
+pub(crate) fn is_reflowed_list(kind: &str) -> bool {
+    listed(RUST_KEYED_KINDS, kind) || listed(SCRIPT_KEYED_KINDS, kind)
 }
 
 fn grammar(language: StructuralLanguage) -> Grammar {
@@ -670,6 +705,7 @@ struct Item {
     merged: MergedNode,
     key: Option<ItemKey>,
     role: ChildRole,
+    places: Places,
 }
 
 impl Item {
@@ -677,8 +713,13 @@ impl Item {
         matches!(self.merged, MergedNode::Conflict { .. })
     }
 
+    fn share(&mut self, theirs: usize) {
+        mark_both(&mut self.merged);
+        self.places = self.places.with(BlobSide::Theirs, theirs);
+    }
+
     fn into_child(self) -> MergedChild {
-        MergedChild { role: self.role, node: self.merged }
+        MergedChild { role: self.role, places: self.places, node: self.merged }
     }
 }
 
@@ -770,15 +811,16 @@ enum Layout {
 
 struct ListTokens {
     side: BlobSide,
-    leading: Vec<usize>,
-    trailing: Vec<usize>,
+    leading: Vec<(usize, Places)>,
+    trailing: Vec<(usize, Places)>,
 }
 
 impl ListTokens {
     fn wrap(self, elements: Vec<MergedChild>) -> Vec<MergedChild> {
         let side = self.side;
-        let token = |node: usize| MergedChild {
+        let token = |(node, places): (usize, Places)| MergedChild {
             role: ChildRole::Token,
+            places,
             node: MergedNode::Source { side, node, provenance: Provenance::Unchanged },
         };
         self.leading
@@ -1038,11 +1080,12 @@ impl<'a> Context<'a> {
         if layouts.iter().any(|layout| !layout.regular) {
             return Ok(Layout::Irregular);
         }
-        let frame = layouts.first().ok_or_else(invalid_tree)?;
-        Ok(Layout::Regular(Some(Separator {
-            text: SEPARATOR_TEXT.to_owned(),
-            trailing: frame.trailing,
-        })))
+        let trailing = match layouts.as_slice() {
+            [ours, base, theirs] if ours.trailing != theirs.trailing => !base.trailing,
+            [frame, ..] => frame.trailing,
+            [] => return Err(invalid_tree().into()),
+        };
+        Ok(Layout::Regular(Some(Separator { text: SEPARATOR_TEXT.to_owned(), trailing })))
     }
 
     fn token_split(
@@ -1102,6 +1145,8 @@ impl<'a> Context<'a> {
         let (side, leading, trailing) = split.first().ok_or_else(invalid_tree)?;
         let (leading_texts, trailing_texts) =
             (self.texts(*side, leading)?, self.texts(*side, trailing)?);
+        let mut leading_places = vec![Places::default(); leading.len()];
+        let mut trailing_places = vec![Places::default(); trailing.len()];
         for (other_side, other_leading, other_trailing) in &split {
             let other_leading_texts = self.texts(*other_side, other_leading)?;
             if !self.texts_equal(state, &leading_texts, &other_leading_texts)? {
@@ -1111,8 +1156,19 @@ impl<'a> Context<'a> {
             if !self.texts_equal(state, &trailing_texts, &other_trailing_texts)? {
                 return Ok(None);
             }
+            for (places, node) in leading_places
+                .iter_mut()
+                .zip(other_leading)
+                .chain(trailing_places.iter_mut().zip(other_trailing))
+            {
+                *places = places.with(*other_side, *node);
+            }
         }
-        Ok(Some(ListTokens { side: *side, leading: leading.clone(), trailing: trailing.clone() }))
+        Ok(Some(ListTokens {
+            side: *side,
+            leading: leading.iter().copied().zip(leading_places).collect(),
+            trailing: trailing.iter().copied().zip(trailing_places).collect(),
+        }))
     }
 
     fn list_items(&self, side: BlobSide, container: usize) -> Result<Vec<usize>> {
@@ -1173,6 +1229,7 @@ impl<'a> Context<'a> {
                 gap = Some(key.clone());
                 continue;
             }
+            let mut places = Places::default().with(side, *node);
             let merged = if let Some(base_node) = base.map.get(key) {
                 if self.same(state, (BlobSide::Base, *base_node), (side, *node))? {
                     continue;
@@ -1187,6 +1244,7 @@ impl<'a> Context<'a> {
                     continue;
                 }
                 if self.same(state, (BlobSide::Ours, *node), (BlobSide::Theirs, *other_node))? {
+                    places = places.with(BlobSide::Theirs, *other_node);
                     MergedNode::Source { side, node: *node, provenance: Provenance::Both }
                 } else {
                     let spans = Spans::default()
@@ -1202,7 +1260,7 @@ impl<'a> Context<'a> {
             let role = self.role(side, *node)?;
             gaps.entry(gap.clone())
                 .or_default()
-                .push((key.clone(), MergedChild { role, node: merged }));
+                .push((key.clone(), MergedChild { role, places, node: merged }));
         }
         Ok(gaps)
     }
@@ -1218,8 +1276,11 @@ impl<'a> Context<'a> {
             return Ok(None);
         };
         let mut frame = Vec::new();
-        for child in tree.children(declaration)? {
-            if *child != argument {
+        let inner: &[usize] =
+            if tree.kind(argument)? == USE_LIST_KIND { &[] } else { tree.children(argument)? };
+        let merged_fields = [PATH_FIELD, NAME_FIELD, LIST_FIELD].map(Some);
+        for child in tree.children(declaration)?.iter().chain(inner) {
+            if *child != argument && !merged_fields.contains(&tree.node(*child)?.field.as_deref()) {
                 let text = tree.text(*child)?;
                 state.budget.spend(text.len().saturating_add(1))?;
                 frame.push(text);
@@ -1284,6 +1345,7 @@ impl<'a> Context<'a> {
                 }
                 let entry = MergedChild {
                     role: self.role(side, *child)?,
+                    places: Places::default().with(side, *child),
                     node: MergedNode::Source {
                         side,
                         node: *child,
@@ -1299,7 +1361,11 @@ impl<'a> Context<'a> {
             if !found {
                 return Err(invalid_tree().into());
             }
-            children.push(MergedChild { role: self.role(side, node)?, node: current });
+            children.push(MergedChild {
+                role: self.role(side, node)?,
+                places: Places::default().with(side, node),
+                node: current,
+            });
             children.extend(rest);
             current = MergedNode::Rebuilt { side, node: parent, children, separator: None };
             node = parent;
@@ -1314,6 +1380,7 @@ impl<'a> Context<'a> {
             merged,
             key: self.tree(side).first_entity(node)?.cloned().map(ItemKey::Entity),
             role: self.role(side, node)?,
+            places: Places::default().with(side, node),
         })
     }
 
@@ -1423,7 +1490,11 @@ impl<'a> Context<'a> {
             .with(BlobSide::Ours, Some(self.items_span(&ours)?))
             .with(BlobSide::Theirs, Some(self.items_span(&theirs)?));
         let conflict = self.record(state, scope, spans, ConflictReason::InsertionOrder)?;
-        Ok(vec![MergedChild { role: ChildRole::Element, node: MergedNode::Conflict { conflict } }])
+        Ok(vec![MergedChild {
+            role: ChildRole::Element,
+            places: Places::default(),
+            node: MergedNode::Conflict { conflict },
+        }])
     }
 
     fn merge_gaps(
@@ -1438,7 +1509,7 @@ impl<'a> Context<'a> {
             if let Some(other) = theirs.get(gap)
                 && self.identical_items(state, items, other)?
             {
-                items.iter_mut().for_each(|item| mark_both(&mut item.merged));
+                items.iter_mut().zip(other).for_each(|(item, twin)| item.share(twin.node));
                 settled.push(*gap);
             }
         }
@@ -1471,7 +1542,7 @@ impl<'a> Context<'a> {
         let theirs_keys = key_positions(theirs);
         let mut ours_dropped = BTreeSet::new();
         let mut theirs_dropped = BTreeSet::new();
-        let mut both = BTreeSet::new();
+        let mut both = BTreeMap::new();
         let mut replaced = BTreeMap::new();
         for (key, ours_positions) in &ours_keys {
             state.budget.spend(1)?;
@@ -1490,7 +1561,7 @@ impl<'a> Context<'a> {
             )?;
             theirs_dropped.extend(theirs_positions.iter().copied());
             if single && same_text && first_ours.0 == first_theirs.0 {
-                both.insert(first_ours);
+                both.insert(first_ours, theirs_item.node);
                 continue;
             }
             let reason = if single && same_text {
@@ -1514,8 +1585,8 @@ impl<'a> Context<'a> {
                 if let Some(conflict) = replaced.remove(&(*gap, index)) {
                     item.merged = conflict;
                 }
-                if both.contains(&(*gap, index)) {
-                    mark_both(&mut item.merged);
+                if let Some(twin) = both.get(&(*gap, index)) {
+                    item.share(*twin);
                 }
                 kept.push(item);
             }
@@ -1661,7 +1732,8 @@ impl Merger<'_> {
             let theirs_node = self.context.theirs_links.side_of(anchor).ok_or_else(invalid_tree)?;
             let role = self.context.role(BlobSide::Ours, ours_node)?;
             let node = self.merge(anchor, ours_node, theirs_node, depth)?;
-            children.push(MergedChild { role, node });
+            let places = Places::matched(anchor, ours_node, theirs_node);
+            children.push(MergedChild { role, places, node });
             if let Some(gap) = gaps.remove(&Some(anchor)) {
                 children.extend(gap);
             }
@@ -1750,9 +1822,10 @@ impl Merger<'_> {
         for key in order {
             let ours_node = ours_keys.node(&key)?;
             let role = self.context.role(BlobSide::Ours, ours_node)?;
-            let node =
-                self.merge(base_keys.node(&key)?, ours_node, theirs_keys.node(&key)?, depth)?;
-            children.push(MergedChild { role, node });
+            let (base_node, theirs_node) = (base_keys.node(&key)?, theirs_keys.node(&key)?);
+            let node = self.merge(base_node, ours_node, theirs_node, depth)?;
+            let places = Places::matched(base_node, ours_node, theirs_node);
+            children.push(MergedChild { role, places, node });
             drain_gap(
                 &mut self.state.budget,
                 &mut ours_gaps,

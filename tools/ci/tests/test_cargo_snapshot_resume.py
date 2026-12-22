@@ -505,6 +505,26 @@ class TrackerTests(unittest.TestCase):
         self.report(tracker, True)
         self.assertEqual(self.report(tracker, True), keys)
 
+    def test_output_of_a_build_script_that_was_not_compiled_now_is_not_vouched_for(self):
+        script = dict(self.TARGET, kind=['custom-build'], crate_types=['bin'], name='build-script-build')
+        unit = {'pkg_id': 'fx', 'target': script, 'profile': {'opt_level': '0'}, 'features': []}
+        units = [dict(unit, mode='build', dependencies=[]),
+                 dict(unit, mode='run-custom-build', dependencies=[{'index': 0, 'extern_crate_name': 'build_script_build'}])]
+        out = self.target / 'build/fx/out'
+        out.mkdir(parents=True)
+        (out.parent / 'output').write_text('cargo:rerun-if-env-changed=FX_UNSET\n')
+        for fresh, marked in ((False, 2), (True, 0)):
+            with self.subTest(fresh=fresh):
+                plan = cargo_units.Plan({'units': units}, Path('/w'),
+                                        {'fx': ('fx@0.1.0', 'digest', Path('/w/crates/fx'))}, 'context')
+                tracker = cargo_units.Tracker(self.target / f'markers-{fresh}', plan, {})
+                for message in ({'reason': 'compiler-artifact', 'target': script, 'features': [], 'fresh': fresh,
+                                 'profile': {'opt_level': '0'}, 'filenames': [str(self.produced)]},
+                                {'reason': 'build-script-executed', 'out_dir': str(out)}):
+                    tracker.observe_line(json.dumps(dict(message, package_id='fx')).encode())
+                self.assertFalse(tracker.failed)
+                self.assertEqual(len(list(tracker.directory.glob('*.json'))), marked)
+
     def test_markers_do_not_wait_for_the_disk(self):
         tracker = self.tracker()
         with mock.patch.object(os, 'fsync', side_effect=AssertionError('fsync blocks the reader of cargo output')):

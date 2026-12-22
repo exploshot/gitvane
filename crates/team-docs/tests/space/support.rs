@@ -77,7 +77,8 @@ pub fn code_of(seed: u8) -> DeviceCode {
 
 pub fn admit(keys: &SpaceKeys, seed: u8, seat: Seat) -> Vec<u8> {
     let code = code_of(seed);
-    keys.propose(&identity(OWNER), &[SpaceChange::Admit { code: &code, seat }]).unwrap()
+    let change = SpaceChange::Admit { code: &code, seat, pasted_at: keys.head() };
+    keys.propose(&identity(OWNER), &[change]).unwrap()
 }
 
 pub fn remove_writer(keys: &SpaceKeys) -> Vec<u8> {

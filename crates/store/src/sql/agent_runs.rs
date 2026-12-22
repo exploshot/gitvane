@@ -497,12 +497,19 @@ fn last_step_sequence(snapshot: &Snapshot, run_id: &str) -> Result<u64> {
     positive_u64(step_by_event(snapshot, last.value)?.sequence)
 }
 
-fn stage_step(snapshot: &Snapshot, writes: &mut WriteSet, step: &AgentRunStep) -> Result<()> {
+pub(crate) fn stage_event_clock(snapshot: &Snapshot, writes: &mut WriteSet) -> Result<i64> {
     let clock = snapshot.get(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new())?;
     let (version, last) =
         clock.map_or((RecordVersion::ABSENT, 0), |record| (record.version, record.value));
     let event = last.checked_add(1).ok_or_else(persistence)?;
-    writes.put_if(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new(), version, &event)?;
+    if !writes.stages_put(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new()) {
+        writes.put_if(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new(), version, &event)?;
+    }
+    Ok(event)
+}
+
+fn stage_step(snapshot: &Snapshot, writes: &mut WriteSet, step: &AgentRunStep) -> Result<()> {
+    let event = stage_event_clock(snapshot, writes)?;
     let event_sequence = positive_u64(event)?;
     let mut stored = stored_step(step)?;
     stored.event_sequence = event;

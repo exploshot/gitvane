@@ -9,13 +9,13 @@ use shared_types::agent_tooling::{
 use super::consequence_confirmation;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ScrollRegion, action_click, badge, button, meta_text,
-    muted_text, press_if, skeleton_block, toggle,
+    muted_text, press_if, secondary_button, skeleton_block, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_TOOLING_APPROVE_ID, AGENT_TOOLING_CONFIRMATION, AGENT_TOOLING_PANEL_SELECTOR,
-    AGENT_TOOLING_PREVIEW_ID, agent_tooling_scope_id, agent_tooling_server_id,
-    agent_tooling_tool_id,
+    AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_REFRESH_ID, agent_tooling_scope_id,
+    agent_tooling_server_id, agent_tooling_tool_id,
 };
 use crate::messages::escape_control;
 use crate::model::{APPROVAL_SCOPES, AgentChannelsModel, ChannelAction};
@@ -85,14 +85,31 @@ fn server_row(server: &McpServerStatus, on_action: &Handler) -> Div {
         digest: digest.to_owned(),
         active: !active,
     };
-    layout::inline(layout::NORMAL)
+    let executable = server
+        .definition
+        .as_ref()
+        .map(|definition| (copy::AGENT_TOOLING_EXECUTABLE, definition.executable.as_str()));
+    let effective = server
+        .definition
+        .as_ref()
+        .map(|_| (copy::AGENT_TOOLING_DEFINITION_DIGEST, server.effective_digest.as_str()));
+    let recorded = activation
+        .map(|activation| (copy::AGENT_TOOLING_RECORDED_DIGEST, activation.definition_digest()));
+    let details = executable.into_iter().chain(effective).chain(recorded).map(digest_line);
+    let head = layout::inline(layout::NORMAL)
         .child(layout::flexible().truncate().child(escape_control(&server.server_id)))
         .child(badge(state, tone))
         .child(toggle(
             agent_tooling_server_id(&server.server_id),
             active,
             press_if(server.definition.is_some() || active, action_click(on_action, action)),
-        ))
+        ));
+    v_flex().child(head).children(details)
+}
+
+fn digest_line((label, value): (&str, &str)) -> Div {
+    let separator = copy::AGENT_CHANNELS_LABEL_SEPARATOR;
+    meta_text(format!("{label}{separator}{}", escape_control(value)))
 }
 
 fn call_row(call: &ToolCallRecord) -> Div {
@@ -107,7 +124,14 @@ fn call_row(call: &ToolCallRecord) -> Div {
     };
     let detail =
         format!("{result}{}{}{unit}", copy::AGENT_CHANNELS_DETAIL_SEPARATOR, call.elapsed_ms());
-    v_flex().child(div().type_primary().truncate().child(headline)).child(meta_text(detail))
+    let arguments = digest_line((copy::AGENT_TOOLING_ARGUMENT_DIGEST, call.argument_sha256()));
+    let output =
+        call.result_sha256().map(|digest| digest_line((copy::AGENT_TOOLING_RESULT_DIGEST, digest)));
+    v_flex()
+        .child(div().type_primary().truncate().child(headline))
+        .child(meta_text(detail))
+        .child(arguments)
+        .children(output)
 }
 
 fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
@@ -128,6 +152,7 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
     let empty =
         if model.live() { copy::AGENT_TOOLING_NO_PREVIEW } else { copy::AGENT_TOOLING_NOT_LIVE };
     titled_section(copy::AGENT_TOOLING_GRANT, [], rows, empty)
+        .child(muted_text(model.grant_state()))
         .child(muted_text(copy::AGENT_TOOLING_NEXT_LAUNCH))
         .child(
             layout::row(layout::NORMAL)
@@ -184,9 +209,20 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         ))
         .child(titled_section(
             copy::AGENT_TOOLING_CALLS,
-            [],
+            [secondary_button(
+                AGENT_TOOLING_REFRESH_ID,
+                copy::REFRESH,
+                action_click(on_action, ChannelAction::Refresh),
+            )
+            .into_any_element()],
             tooling.into_iter().flat_map(|snapshot| &snapshot.calls).map(call_row),
             copy::AGENT_TOOLING_CALLS_EMPTY,
+        ))
+        .child(titled_section(
+            copy::AGENT_TOOLING_PROPOSALS,
+            [],
+            [muted_text(copy::AGENT_TOOLING_PROPOSALS_DETAIL)],
+            copy::AGENT_TOOLING_PROPOSALS_DETAIL,
         ))
         .into_any_element()
 }

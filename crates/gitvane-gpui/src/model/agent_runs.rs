@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -15,13 +16,14 @@ use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RunFailure, RunKind,
     RunState, RunStepKind, RunStepState,
 };
+use workspace_runtime::agent_author::AuthorPublishOutcome;
 use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
 
 use super::agent_task_draft::{TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::messages::escape_control;
+use crate::messages::{MessageSeverity, escape_control};
 
 pub const CONSOLE_MAX_LINES: usize = 2000;
 pub const DETAIL_TAB_OVERVIEW: &str = "overview";
@@ -97,6 +99,7 @@ pub enum RunControl {
     CheckInbox,
     Cancel,
     RunAgain,
+    Publish,
 }
 
 impl RunControl {
@@ -107,6 +110,7 @@ impl RunControl {
             Self::CheckInbox => copy::AGENT_RUN_CONTROL_CHECK_INBOX,
             Self::Cancel => copy::AGENT_RUN_CONTROL_CANCEL,
             Self::RunAgain => copy::AGENT_RUN_CONTROL_RUN_AGAIN,
+            Self::Publish => copy::AGENT_RUN_CONTROL_PUBLISH,
         }
     }
 
@@ -117,6 +121,7 @@ impl RunControl {
             Self::CheckInbox => copy::JOB_CHECKING_AGENT_RUN_INBOX,
             Self::Cancel => copy::JOB_CANCELLING_AGENT_RUN,
             Self::RunAgain => copy::JOB_STARTING_AGENT_RUN,
+            Self::Publish => copy::JOB_PUBLISHING_AGENT_RUN,
         }
     }
 
@@ -127,6 +132,7 @@ impl RunControl {
             Self::CheckInbox => "check-inbox",
             Self::Cancel => "cancel",
             Self::RunAgain => "run-again",
+            Self::Publish => "publish",
         }
     }
 
@@ -145,7 +151,10 @@ pub fn run_controls(state: RunState, kind: RunKind) -> Vec<RunControl> {
         | RunState::Preparing
         | RunState::Pausing
         | RunState::RecoveryBlocked => vec![RunControl::Cancel],
-        RunState::Completed | RunState::Failed | RunState::Cancelled if kind == RunKind::Author => {
+        RunState::Completed if kind == RunKind::Author => {
+            vec![RunControl::Publish, RunControl::RunAgain]
+        }
+        RunState::Failed | RunState::Cancelled if kind == RunKind::Author => {
             vec![RunControl::RunAgain]
         }
         RunState::Cancelling | RunState::Completed | RunState::Failed | RunState::Cancelled => {
@@ -380,6 +389,7 @@ pub struct ConsoleState {
     pub artifact_text: LineBuffer,
     pub output_loaded_for: Option<AgentRunId>,
     pub artifact: Option<ArtifactCursor>,
+    pub filter: String,
 }
 
 impl Default for ConsoleState {
@@ -391,6 +401,7 @@ impl Default for ConsoleState {
             artifact_text: LineBuffer::default(),
             output_loaded_for: None,
             artifact: None,
+            filter: String::new(),
         }
     }
 }
@@ -431,6 +442,8 @@ pub enum AgentRunAction {
     ToggleFollow,
     OpenArtifact(String),
     LoadMoreArtifact,
+    LoadMoreHistory,
+    OpenWorktree,
     NewTask,
     OpenSetup,
     EditTask(TaskField, String),
@@ -459,6 +472,24 @@ fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
 }
 
 pub type ControlRequest = (AgentRunId, u64, RunControl);
+pub type HistoryRequest = (AgentRunId, Option<u64>, Option<String>);
+
+pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, &'static str) {
+    match outcome {
+        AuthorPublishOutcome::Published { .. } => {
+            (MessageSeverity::Info, copy::AGENT_RUNS_PUBLISHED)
+        }
+        AuthorPublishOutcome::ProjectionPending { .. } => {
+            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_PENDING)
+        }
+        AuthorPublishOutcome::Unavailable { .. } => {
+            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_UNAVAILABLE)
+        }
+        AuthorPublishOutcome::Refused { .. } => {
+            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_REFUSED)
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRow {
@@ -612,7 +643,9 @@ impl AgentRunsModel {
     pub fn reset(&mut self) {
         let mode = self.mode;
         let query = std::mem::take(&mut self.query);
+        let filter = std::mem::take(&mut self.console.filter);
         *self = Self::default();
+        self.console.filter = filter;
         self.mode = mode;
         self.query = query;
     }
@@ -883,6 +916,86 @@ impl AgentRunsModel {
         self.console.tab = tab;
     }
 
+    pub fn set_log_filter(&mut self, filter: String) {
+        self.console.filter = filter;
+    }
+
+    pub fn history_loaded(&self) -> bool {
+        self.selected_detail().is_some()
+    }
+
+    pub fn history_notices(&self) -> Vec<String> {
+        let Some(detail) = self.selected_detail() else {
+            return Vec::new();
+        };
+        let steps =
+            detail.next_step_sequence.map(|_| copy::agent_runs_partial_steps(detail.steps.len()));
+        let artifacts = detail
+            .next_artifact_id
+            .as_ref()
+            .map(|_| copy::agent_runs_partial_artifacts(detail.artifacts.len()));
+        steps.into_iter().chain(artifacts).collect()
+    }
+
+    pub fn history_request(&self) -> Option<HistoryRequest> {
+        let detail = self.selected_detail()?;
+        (detail.next_step_sequence.is_some() || detail.next_artifact_id.is_some()).then(|| {
+            (
+                detail.run.run_id,
+                detail.steps.last().map(|step| step.sequence),
+                detail.artifacts.last().map(|artifact| artifact.id.clone()),
+            )
+        })
+    }
+
+    pub fn apply_history(&mut self, page: AgentRunDetail) {
+        let Some(held) = self.detail.as_mut().filter(|held| held.run.run_id == page.run.run_id)
+        else {
+            return;
+        };
+        let last_step = held.steps.last().map(|step| step.sequence);
+        held.steps.extend(page.steps.into_iter().filter(|step| Some(step.sequence) > last_step));
+        let last_artifact = held.artifacts.last().map(|artifact| artifact.id.clone());
+        held.artifacts.extend(
+            page.artifacts
+                .into_iter()
+                .filter(|artifact| Some(&artifact.id) > last_artifact.as_ref()),
+        );
+        held.next_step_sequence = page.next_step_sequence;
+        held.next_artifact_id = page.next_artifact_id;
+    }
+
+    pub fn openable_worktree(&self) -> Option<PathBuf> {
+        let detail = self.selected_detail()?;
+        (detail.worktree_availability == AgentHistoryWorktreeAvailability::Available)
+            .then(|| detail.run.worktree_path.as_ref().map(PathBuf::from))
+            .flatten()
+    }
+
+    pub fn user_layer_line(&self) -> Option<String> {
+        self.selected_detail()?.user_layer.as_ref().map(|layer| {
+            copy::agent_runs_user_layer(
+                &escape_control(&layer.name),
+                &escape_control(&layer.sha256),
+            )
+        })
+    }
+
+    fn current_step(&self) -> Option<(&'static str, String)> {
+        let detail = self.selected_detail()?;
+        let step = detail.steps.iter().rev().find(|step| step.state == RunStepState::Started)?;
+        let label = if detail.next_step_sequence.is_some() {
+            copy::AGENT_RUN_FACT_LATEST_LOADED_STEP
+        } else {
+            copy::AGENT_RUN_FACT_CURRENT_STEP
+        };
+        Some((label, step_kind_label(step.kind).to_owned()))
+    }
+
+    pub fn group_count(&self, group: RunGroup) -> usize {
+        self.runs.iter().filter(|run| RunGroup::of(run.state) == group).count()
+    }
+
     pub fn toggle_follow(&mut self) {
         self.console.follow = !self.console.follow;
     }
@@ -1083,7 +1196,18 @@ impl AgentRunsModel {
             (copy::AGENT_RUN_FACT_TOKENS, tokens_label(self.tokens_of(run.run_id))),
             (copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
         ];
-        [kind, repository].into_iter().chain(flow).chain(trailing).collect()
+        let id = (copy::AGENT_RUN_FACT_ID, run.run_id.to_hex());
+        let conflict = self
+            .selected_detail()
+            .and_then(|detail| detail.repository_conflict_run_id)
+            .map(|other| (copy::AGENT_RUN_FACT_CONFLICT, short_id(other)));
+        [id, kind, repository]
+            .into_iter()
+            .chain(flow)
+            .chain(conflict)
+            .chain(self.current_step())
+            .chain(trailing)
+            .collect()
     }
 
     pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {

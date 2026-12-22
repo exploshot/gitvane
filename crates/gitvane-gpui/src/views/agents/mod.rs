@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
     ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render,
-    ScrollHandle, Stateful, WeakEntity, Window, div, px,
+    ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px,
 };
 use gpui_base::v_flex;
 
@@ -24,14 +24,16 @@ use crate::element_ids::{
 };
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, escape_control, failure_detail,
+};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
     AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest,
     DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
     ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection,
-    SourceState, SplitSide, TaskBase, canvas_centre, metrics_view, step_target,
+    SourceState, SplitSide, TaskBase, canvas_centre, metrics_view, publish_notice, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -59,6 +61,10 @@ pub struct AgentSetupSettingsRequested(pub ManagedPage);
 
 impl EventEmitter<AgentSetupSettingsRequested> for AgentsView {}
 
+pub struct AgentWorktreeRequested(pub PathBuf);
+
+impl EventEmitter<AgentWorktreeRequested> for AgentsView {}
+
 pub struct AgentsView {
     backend: FlowBackend,
     runs_backend: AgentRunBackend,
@@ -85,6 +91,7 @@ pub struct AgentsView {
     canvas_focus: FocusHandle,
     flow_search: Option<SearchInput>,
     run_search: Option<SearchInput>,
+    log_filter: Option<SearchInput>,
     channels: ChannelsState,
     environment: AgentEnvironmentModel,
     setup: AgentSetupModel,
@@ -134,6 +141,7 @@ impl AgentsView {
             canvas_focus: cx.focus_handle(),
             flow_search: None,
             run_search: None,
+            log_filter: None,
             channels: ChannelsState::default(),
             environment: AgentEnvironmentModel::default(),
             setup: AgentSetupModel::default(),
@@ -360,7 +368,7 @@ impl AgentsView {
 
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
         self.load_flow_link(run_id, cx);
-        let work = self.runs_backend.detail(run_id);
+        let work = self.runs_backend.detail(run_id, None, None);
         let label = tracked.then_some(copy::JOB_LOADING_AGENT_RUN_DETAIL);
         self.runs_job(
             RunsJob::load(label),
@@ -370,6 +378,44 @@ impl AgentsView {
                 view.publish_attention(cx);
                 view.load_output_if_wanted(cx);
                 view.follow_console();
+            },
+            cx,
+        );
+    }
+
+    fn load_history(&mut self, cx: &mut Context<Self>) {
+        let Some((run_id, after_step, after_artifact)) = self.runs.history_request() else {
+            return;
+        };
+        let work = self.runs_backend.detail(run_id, after_step, after_artifact);
+        self.runs_job(
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_DETAIL)),
+            work,
+            |view, page, _| view.runs.apply_history(page),
+            cx,
+        );
+    }
+
+    fn publish(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        let Some(key) = self.repository_key() else {
+            return;
+        };
+        let work = self.runs_backend.publish(PathBuf::from(key), run_id);
+        self.runs_job(
+            RunsJob::new(
+                Some(copy::JOB_PUBLISHING_AGENT_RUN),
+                copy::AGENT_RUNS_PUBLISH_FAILED,
+                copy::AGENT_RUNS_PUBLISH_GROUP,
+            ),
+            work,
+            move |view, outcome, cx| {
+                let (severity, summary) = publish_notice(&outcome);
+                view.messages.update(cx, |messages, cx| {
+                    messages.push_severity(severity, summary, None, None, cx)
+                });
+                if view.selected_run_id() == Some(run_id) {
+                    view.load_detail(run_id, false, cx);
+                }
             },
             cx,
         );
@@ -476,6 +522,7 @@ impl AgentsView {
             }
             RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
             RunControl::RunAgain => return self.rerun(run_id, cx),
+            RunControl::Publish => return self.publish(run_id, cx),
         };
         self.runs_job(
             RunsJob::new(
@@ -570,6 +617,12 @@ impl AgentsView {
                 self.load_artifact_chunk(cx);
             }
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
+            AgentRunAction::LoadMoreHistory => self.load_history(cx),
+            AgentRunAction::OpenWorktree => {
+                if let Some(path) = self.runs.openable_worktree() {
+                    cx.emit(AgentWorktreeRequested(path));
+                }
+            }
             AgentRunAction::NewTask => {
                 if !self.runs.unavailable() && !self.task_pending() {
                     self.task = Some(AgentTaskDraft::default());
@@ -1148,6 +1201,13 @@ impl Render for AgentsView {
             cx,
             |view, query| view.runs.set_query(query),
         );
+        let log_filter = search_state(
+            &mut self.log_filter,
+            copy::AGENT_RUNS_LOG_FILTER_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.runs.set_log_filter(query),
+        );
         if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
             let area = self.canvas_bounds.get();
             self.canvas.settle(&record.summary.id, (area.width, area.height), definition);
@@ -1215,6 +1275,7 @@ impl Render for AgentsView {
                             &self.runs,
                             now,
                             &self.console_list,
+                            &log_filter,
                             &on_run_action,
                             panels,
                         )),
@@ -1263,6 +1324,11 @@ impl Render for AgentsView {
                 .children(flow_decision_confirmation(&self.model, &on_action))
             }
         };
-        layout.child(agent_mode_header(&self.runs, &on_run_action)).child(body)
+        let repository = self
+            .repository
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|name| SharedString::from(escape_control(&name.to_string_lossy())));
+        layout.child(agent_mode_header(&self.runs, repository, &on_run_action)).child(body)
     }
 }

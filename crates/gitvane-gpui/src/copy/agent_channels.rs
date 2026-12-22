@@ -37,6 +37,17 @@ pub const AGENT_TOOLING_ORPHANED: &str = "Orphaned";
 pub const AGENT_TOOLING_CALLS: &str = "Tool calls";
 pub const AGENT_TOOLING_CALLS_EMPTY: &str = "This run has made no tool calls.";
 pub const AGENT_TOOLING_NO_RESULT: &str = "No result";
+pub const AGENT_TOOLING_GRANT_CURRENT: &str = "Grant issued for this configuration.";
+pub const AGENT_TOOLING_GRANT_STALE: &str = "Grant is stale; refresh and approve again.";
+pub const AGENT_TOOLING_GRANT_EXPIRED: &str = "Grant expired; approve again.";
+pub const AGENT_TOOLING_GRANT_NONE: &str = "No grant issued in this session.";
+pub const AGENT_TOOLING_DEFINITION_DIGEST: &str = "Definition SHA-256";
+pub const AGENT_TOOLING_RECORDED_DIGEST: &str = "Last accepted definition SHA-256";
+pub const AGENT_TOOLING_ARGUMENT_DIGEST: &str = "Argument SHA-256";
+pub const AGENT_TOOLING_RESULT_DIGEST: &str = "Result SHA-256";
+pub const AGENT_TOOLING_PROPOSALS: &str = "Proposal previews";
+pub const AGENT_TOOLING_PROPOSALS_DETAIL: &str = "Review a proposal draft in its dedicated \
+     preview before applying it. Tool approval only grants access to draft creation.";
 
 pub const AGENT_CHANNELS_LOAD_GROUP: &str = "agent-channels-load";
 pub const AGENT_CHANNELS_ACT_GROUP: &str = "agent-channels-act";

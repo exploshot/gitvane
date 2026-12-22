@@ -13,14 +13,18 @@ use shared_types::agent_bus::{
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
-use shared_types::agent_tooling::{GitVaneTool, RunToolGrantPreview, ToolApprovalScope};
+use shared_types::agent_tooling::{
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
+};
 use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, BranchRef,
 };
 use tokio::runtime::Handle;
-use workspace_runtime::agent_author::{author_run_request, review_run_request};
+use workspace_runtime::agent_author::{
+    AuthorPublishOutcome, author_run_request, review_run_request,
+};
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService, steer_thread};
 use workspace_runtime::agent_environment::{
     AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, enabled_pool_concurrency,
@@ -151,9 +155,25 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn detail(&self, run_id: AgentRunId) -> RuntimeFuture<AgentRunDetail> {
+    pub fn detail(
+        &self,
+        run_id: AgentRunId,
+        after_step: Option<u64>,
+        after_artifact: Option<String>,
+    ) -> RuntimeFuture<AgentRunDetail> {
         self.with_services(move |services| async move {
-            services.detail(run_id, None, None, store::AGENT_RUN_PAGE_LIMIT).await
+            services.detail(run_id, after_step, after_artifact, store::AGENT_RUN_PAGE_LIMIT).await
+        })
+    }
+
+    pub fn publish(
+        &self,
+        path: PathBuf,
+        run_id: AgentRunId,
+    ) -> RuntimeFuture<AuthorPublishOutcome> {
+        self.with_engine(move |engine| async move {
+            let admission = Arc::new(engine.session.repository_scope().admit(&path)?);
+            engine.agent_run_services()?.publish_author(admission, run_id).await
         })
     }
 
@@ -281,10 +301,9 @@ impl AgentRunBackend {
         path: String,
         run_id: AgentRunId,
         tools: Vec<GitVaneTool>,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<RunToolGrant> {
         self.with_tooling(move |tooling| async move {
-            tooling.approve_run_tool_grant(&path, run_id, &tools).await?;
-            Ok(())
+            tooling.approve_run_tool_grant(&path, run_id, &tools).await
         })
     }
 

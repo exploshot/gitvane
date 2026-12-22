@@ -5,8 +5,8 @@ use shared_types::agent_bus::{
     BusPrincipalId, BusPrincipalKind, BusProvenance, MailboxMode,
 };
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrantPreview, ToolApprovalScope, ToolCallRecord, ToolDecision,
-    ToolingConfigurationStatus,
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallRecord,
+    ToolDecision, ToolingConfigurationStatus,
 };
 
 use crate::copy;
@@ -42,6 +42,7 @@ pub enum ChannelAction {
     SetActivation { server_id: String, digest: String, active: bool },
     ConfirmPending,
     DismissPending,
+    Refresh,
 }
 
 #[derive(Default)]
@@ -51,6 +52,7 @@ pub struct AgentChannelsModel {
     pub tooling: PanelGate<RunToolingSnapshot>,
     pending: Option<ChannelAction>,
     preview: Option<RunToolGrantPreview>,
+    grant: Option<RunToolGrant>,
     selected_tools: Vec<GitVaneTool>,
     draft: String,
     draft_key: String,
@@ -79,6 +81,7 @@ impl AgentChannelsModel {
         self.tooling.reset();
         self.pending = None;
         self.preview = None;
+        self.grant = None;
         self.selected_tools.clear();
         self.sending = None;
         if previous.is_some() {
@@ -95,6 +98,26 @@ impl AgentChannelsModel {
             self.selected_tools.clear();
             self.preview = Some(preview);
         }
+    }
+
+    pub fn apply_grant(&mut self, grant: RunToolGrant) {
+        if self.run == Some(grant.run_id()) {
+            self.grant = Some(grant);
+        }
+    }
+
+    pub fn grant_state(&self) -> &'static str {
+        let Some(grant) = &self.grant else {
+            return copy::AGENT_TOOLING_GRANT_NONE;
+        };
+        if chrono::Utc::now().timestamp_millis() >= grant.expires_at_ms() {
+            return copy::AGENT_TOOLING_GRANT_EXPIRED;
+        }
+        let superseded = self.preview.as_ref().is_some_and(|preview| {
+            preview.fence() != grant.fence()
+                || preview.configuration_digest() != grant.configuration_digest()
+        });
+        if superseded { copy::AGENT_TOOLING_GRANT_STALE } else { copy::AGENT_TOOLING_GRANT_CURRENT }
     }
 
     pub fn set_draft(&mut self, draft: String) {

@@ -30,7 +30,7 @@ pub enum Share {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DayRow {
+pub struct ShareRow {
     pub label: String,
     pub runs: u64,
     pub share: Share,
@@ -40,7 +40,8 @@ pub struct DayRow {
 pub struct MetricsReady {
     pub tiles: Vec<StatTile>,
     pub kinds: Vec<KindRow>,
-    pub days: Vec<DayRow>,
+    pub days: Vec<ShareRow>,
+    pub isolation: Vec<ShareRow>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,7 +121,7 @@ pub fn throughput_window_start_ms() -> Result<i64> {
         .ok_or_else(invalid_window)
 }
 
-fn days(runs: &[AgentRun], today: NaiveDate) -> Vec<DayRow> {
+fn days(runs: &[AgentRun], today: NaiveDate) -> Vec<ShareRow> {
     if runs.is_empty() {
         return Vec::new();
     }
@@ -141,17 +142,30 @@ fn days(runs: &[AgentRun], today: NaiveDate) -> Vec<DayRow> {
         }
     }
     let peak = counts.values().copied().fold(0, u64::max);
-    let dated = counts.into_iter().map(|(day, runs)| DayRow {
+    let dated = counts.into_iter().map(|(day, runs)| ShareRow {
         label: day.format(copy::AGENT_METRICS_DAY_FORMAT).to_string(),
         runs,
         share: share(runs, peak),
     });
-    let unknown = (undated > 0).then(|| DayRow {
+    let unknown = (undated > 0).then(|| ShareRow {
         label: copy::AGENT_METRICS_UNDATED.to_owned(),
         runs: undated,
         share: Share::Unmeasured,
     });
     dated.chain(unknown).collect()
+}
+
+fn isolation(runs: &[AgentRun]) -> Vec<ShareRow> {
+    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    for run in runs {
+        let class = copy::or_not_reported(run.actual_isolation, |class| class.to_string());
+        *counts.entry(class).or_insert(0) += 1;
+    }
+    let total = counts.values().sum();
+    counts
+        .into_iter()
+        .map(|(label, runs)| ShareRow { label, runs, share: share(runs, total) })
+        .collect()
 }
 
 pub fn metrics_view(model: &AgentRunsModel) -> MetricsView {
@@ -181,6 +195,7 @@ pub fn metrics_view(model: &AgentRunsModel) -> MetricsView {
                     .collect(),
                 kinds: rows.iter().map(kind_row).collect(),
                 days: days(model.runs(), Local::now().date_naive()),
+                isolation: isolation(model.runs()),
             })
         }
     }

@@ -24,6 +24,7 @@ pub const AGENT_ENV_FACT_SNAPSHOT: &str = "Snapshot";
 pub const AGENT_ENV_FACT_CACHED: &str = "Cached";
 pub const AGENT_ENV_FACT_ENTRIES: &str = "Cache entries";
 pub const AGENT_ENV_FACT_SIZE: &str = "Cache size";
+pub const AGENT_ENV_FACT_BUDGET: &str = "Cache budget";
 pub const AGENT_ENV_FACT_DIGEST: &str = "Host digest";
 pub const AGENT_ENV_HOST_SETUP: &str = "Setup";
 pub const AGENT_ENV_HOST_AGENT: &str = "Agent";

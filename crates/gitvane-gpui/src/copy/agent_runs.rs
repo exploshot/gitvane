@@ -2,8 +2,12 @@ pub const AGENT_RUNS_SEPARATOR: &str = " · ";
 pub const AGENT_RUNS_NOT_REPORTED: &str = "Not reported";
 pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
 
-pub fn agent_runs_active_count(count: usize) -> String {
-    format!("{count} active")
+pub fn agent_runs_ledger(total: usize, running: usize, attention: usize, queued: usize) -> String {
+    let separator = AGENT_RUNS_SEPARATOR;
+    format!(
+        "{total} runs{separator}{running} running{separator}{attention} need you{separator}\
+         {queued} queued"
+    )
 }
 
 pub fn or_not_reported<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
@@ -224,6 +228,43 @@ pub const AGENT_RUNS_LOAD_MORE: &str = "Load more";
 pub const AGENT_RUNS_ARTIFACT_PICK: &str = "Select an artifact to read it.";
 pub const AGENT_RUNS_FLOW_DECISION_WARNING: &str = "This decision cannot be undone.";
 pub const AGENT_RUNS_STEPS_TITLE: &str = "Steps";
+pub const AGENT_RUNS_STEPS_EMPTY: &str = "No recorded steps.";
+pub const AGENT_RUNS_LOG_FILTER_PLACEHOLDER: &str = "Filter log";
+pub const AGENT_RUNS_LOG_NO_MATCHES: &str = "No lines match the filter.";
+pub const AGENT_RUNS_OPEN_WORKTREE: &str = "Open worktree";
+pub const AGENT_RUN_FACT_ID: &str = "Run id";
+pub const AGENT_RUN_FACT_CONFLICT: &str = "Repository busy with";
+pub const AGENT_RUN_FACT_CURRENT_STEP: &str = "Current step";
+pub const AGENT_RUN_FACT_LATEST_LOADED_STEP: &str = "Latest loaded step";
+pub const AGENT_RUN_USER_LAYER_DISCLAIMER: &str =
+    "User built or modified guest images are unsupported and unverified.";
+pub const AGENT_RUN_CONTROL_PUBLISH: &str = "Open local pull request";
+pub const JOB_PUBLISHING_AGENT_RUN: &str = "Opening local pull request";
+pub const AGENT_RUNS_PUBLISH_GROUP: &str = "agent-runs-publish";
+pub const AGENT_RUNS_PUBLISH_FAILED: &str = "The local pull request could not be opened";
+pub const AGENT_RUNS_PUBLISHED: &str = "Local pull request opened or revised.";
+pub const AGENT_RUNS_PUBLISH_PENDING: &str = "The pull request was updated, but its review index \
+     could not be saved. Publish again to repair it.";
+pub const AGENT_RUNS_PUBLISH_UNAVAILABLE: &str =
+    "The committed agent result is no longer available.";
+pub const AGENT_RUNS_PUBLISH_REFUSED: &str =
+    "The committed agent result is unavailable or the pull request changed.";
+
+pub fn agent_runs_partial_steps(count: usize) -> String {
+    format!("Showing the first {count} recorded steps; more history is available.")
+}
+
+pub fn agent_runs_partial_artifacts(count: usize) -> String {
+    format!("Showing the first {count} recorded artifacts; more history is available.")
+}
+
+pub fn agent_runs_user_layer(name: &str, digest: &str) -> String {
+    format!("Attached user layer: {name}{AGENT_RUNS_SEPARATOR}{digest}")
+}
+
+pub fn agent_runs_artifact_digest(digest: &str) -> String {
+    format!("SHA-256 {digest}")
+}
 pub const AGENT_RUNS_FACTS_TITLE: &str = "Details";
 
 pub fn agent_runs_dropped_lines(count: usize) -> String {

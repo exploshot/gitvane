@@ -187,7 +187,15 @@ impl AgentsView {
             ChannelAction::ApproveGrant => {
                 let tools = self.channels.model.selected_tools().to_vec();
                 let work = self.runs_backend.tool_approve(path, run, tools);
-                self.channel_mutation(copy::JOB_APPROVING_AGENT_GRANT, work, cx);
+                self.runs_job(
+                    act_job(copy::JOB_APPROVING_AGENT_GRANT),
+                    work,
+                    |view, grant, cx| {
+                        view.channels.model.apply_grant(grant);
+                        view.channel_tab_opened(cx);
+                    },
+                    cx,
+                );
             }
             ChannelAction::SetScope(scope) => {
                 let work = self.runs_backend.tool_scope(scope);
@@ -197,6 +205,7 @@ impl AgentsView {
                 let work = self.runs_backend.tool_activation(path, server_id, digest, active);
                 self.channel_mutation(copy::JOB_SETTING_AGENT_ACTIVATION, work, cx);
             }
+            ChannelAction::Refresh => self.channel_tab_opened(cx),
             ChannelAction::ConfirmPending | ChannelAction::DismissPending => {}
         }
     }

@@ -2321,7 +2321,7 @@ impl MergeCleanupRecovery {
             let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
             let admin = repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
             if (worktree.path() == checkout || names_same_checkout(worktree.path(), checkout)?)
-                && rebase_claims_branch(&admin, branch_name)?
+                && operation_claims_branch(&admin, branch_name)?
             {
                 return Ok(false);
             }

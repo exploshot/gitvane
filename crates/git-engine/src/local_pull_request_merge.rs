@@ -476,13 +476,13 @@ fn commit_in_worktree(
         .map_err(|error| git_err("open_local_merge_worktree", error))?;
     let head = head_oid.to_string();
     let initial = match strategy {
-        LocalMergeStrategy::Merge => git_output_with_config(
+        LocalMergeStrategy::Merge => git_output(
             &worktree,
             &["merge", "--no-commit", "--no-ff", "-m", message, "--", &head],
             config,
             environment,
         )?,
-        LocalMergeStrategy::Squash => git_output_with_config(
+        LocalMergeStrategy::Squash => git_output(
             &worktree,
             &["merge", "--squash", "--no-commit", "--", &head],
             config,
@@ -516,14 +516,6 @@ fn commit_in_worktree(
 fn git_output(
     repository: &git2::Repository,
     args: &[&str],
-    environment: GitEnvironmentPolicy,
-) -> Result<Output, Error> {
-    git_output_with_config(repository, args, &[], environment)
-}
-
-fn git_output_with_config(
-    repository: &git2::Repository,
-    args: &[&str],
     config: &[(&'static str, String)],
     environment: GitEnvironmentPolicy,
 ) -> Result<Output, Error> {
@@ -554,7 +546,7 @@ fn git_success_with_config(
     config: &[(&'static str, String)],
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let output = git_output_with_config(repository, args, config, environment)?;
+    let output = git_output(repository, args, config, environment)?;
     if output.status.success() { Ok(()) } else { Err(git_output_error(&output)) }
 }
 

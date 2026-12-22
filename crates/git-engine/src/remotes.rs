@@ -362,11 +362,7 @@ mod copy;
 use copy::*;
 
 fn short(name: &str) -> &str {
-    if name.starts_with(LOCAL_BRANCH_REF_PREFIX) {
-        &name[LOCAL_BRANCH_REF_PREFIX.len()..]
-    } else {
-        name
-    }
+    if let Some(branch) = name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) { branch } else { name }
 }
 fn rows(output: &mut String, title: &str, values: &BTreeMap<String, String>) {
     if !values.is_empty() {
@@ -2152,7 +2148,7 @@ pub(crate) fn force_push_ref_under_lease(
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     {
-        let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
+        let (mut callbacks, proxy) = session.connection_options(remote, RemoteIntent::Push)?;
         callbacks.push_update_reference(|ref_name, status| {
             if let Some(status) = status {
                 record_push_status(&rejections, &session.url, ref_name, status);

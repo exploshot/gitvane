@@ -305,3 +305,30 @@ async fn refused_admission_ends_when_progress_closes() {
         Poll::Ready(Err(Error::HistoryIndexServiceStopped))
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn remote_refused_admission_retries_without_progress_until_timeout() {
+    let (_progress, receiver) = watch::channel(None);
+    let reads = Cell::new(0);
+    let started = tokio::time::Instant::now();
+    let reading = read_indexed(
+        Some(receiver),
+        Path::new(REMOTE_REPOSITORY),
+        || {
+            reads.set(reads.get() + 1);
+            ready(Err::<bool, _>(Error::HistoryIndexRetry {
+                reason: shared_errors::HistoryIndexRetry::WorkersBusy,
+            }))
+        },
+        |complete| !complete,
+        |_| panic!("refused admission has no partial result"),
+    );
+    let error = tokio::time::timeout(INDEX_WAIT_LIMIT + INDEX_RETRY_INTERVAL, reading)
+        .await
+        .expect("remote retry has its own deadline despite an idle progress receiver")
+        .unwrap_err();
+    assert!(matches!(error, Error::HistoryIndexTimeout));
+    assert!(reads.get() > 1);
+    assert!(reads.get() <= INDEX_WAIT_LIMIT.as_secs() / INDEX_RETRY_INTERVAL.as_secs() + 1);
+    assert_eq!(started.elapsed(), INDEX_WAIT_LIMIT);
+}

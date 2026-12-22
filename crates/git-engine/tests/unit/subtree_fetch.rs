@@ -522,7 +522,7 @@ fn a_local_reset_matches_a_global_token_with_an_implied_trailing_slash() {
 }
 
 #[test]
-fn wildcard_resets_respect_host_labels_path_user_port_and_order() {
+fn wildcard_resets_respect_host_labels_path_user_and_port() {
     let directory = tempfile::tempdir().unwrap();
     let repo = repository(directory.path());
     let mut config = repo.config().unwrap();
@@ -532,7 +532,6 @@ fn wildcard_resets_respect_host_labels_path_user_port_and_order() {
         super::fetch_headers(OPERATION, &repo, "https://alice@a.example.test/pub/x", true).unwrap(),
         Vec::<String>::new()
     );
-    let mut population = 0;
     for destination in [
         "https://alice@a.b.example.test/pub/x",
         "https://alice@example.test/pub/x",
@@ -544,9 +543,7 @@ fn wildcard_resets_respect_host_labels_path_user_port_and_order() {
             super::fetch_headers(OPERATION, &repo, destination, true).unwrap(),
             [SECRET_HEADER]
         );
-        population += 1;
     }
-    assert!(population > 0);
     config.set_str("http.https://alice@alpha.example.test/.extraHeader", SECRET_HEADER).unwrap();
     config.set_str("http.https://alice@*.example.test:443/pub/.extraHeader", "").unwrap();
     assert_eq!(
@@ -586,26 +583,21 @@ fn matching_user_beats_equal_path_without_user() {
 fn malformed_and_forbidden_headers_never_echo_secrets() {
     let directory = tempfile::tempdir().unwrap();
     let repo = repository(directory.path());
-    let mut population = 0;
     for header in [
         "subtree-secret",
         ": subtree-secret",
         "X: subtree-secret\r\nInjected: yes",
-        "User-Agent: subtree-secret",
-        "Host: subtree-secret",
-        "Accept: subtree-secret",
-        "Content-Type: subtree-secret",
-        "Transfer-Encoding: subtree-secret",
-        "Content-Length: subtree-secret",
         "H: subtree-secret",
-    ] {
-        repo.config().unwrap().set_str("http.extraHeader", header).unwrap();
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain(super::FORBIDDEN_FETCH_HEADERS.iter().map(|name| format!("{name}: subtree-secret")))
+    {
+        repo.config().unwrap().set_str("http.extraHeader", &header).unwrap();
         let error = fetch(&repo, "http://127.0.0.1:1/repo", true, &|| Ok(())).unwrap_err();
         assert!(matches!(&error, Error::Git { detail, .. } if detail == super::FETCH_FAILED));
         assert!(!error.to_string().contains("subtree-secret"));
-        population += 1;
     }
-    assert!(population >= super::FORBIDDEN_FETCH_HEADERS.len());
     let error = super::fetch_error(
         OPERATION,
         git2::Error::from_str(
@@ -733,5 +725,26 @@ mod dns {
         }
         assert!(DONE.load(Ordering::SeqCst));
         assert_clean(&repo);
+    }
+}
+
+#[test]
+fn equal_scope_header_resets_obey_configuration_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(directory.path());
+    for (entries, expected) in [
+        ("extraHeader = X-Order: first\nextraHeader =\n", vec![]),
+        ("extraHeader =\nextraHeader = X-Order: first\n", vec!["X-Order: first"]),
+        (
+            "extraHeader = X-Order: first\nextraHeader = X-Order: second\n",
+            vec!["X-Order: first", "X-Order: second"],
+        ),
+    ] {
+        std::fs::write(repo.path().join("config"), format!("[http \"https://h/pub/\"]\n{entries}"))
+            .unwrap();
+        assert_eq!(
+            super::fetch_headers(OPERATION, &repo, "https://h/pub/x", true).unwrap(),
+            expected
+        );
     }
 }

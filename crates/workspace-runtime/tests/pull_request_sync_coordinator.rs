@@ -617,8 +617,14 @@ async fn hint_refreshes_unchanged_open_reviews_only_in_its_repository_without_du
         0
     );
     while events.try_recv().is_ok() {}
-    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).expect("refresh"), 2);
-    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).expect("repeat"), 0);
+    assert_eq!(
+        coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).expect("refresh"),
+        2
+    );
+    assert_eq!(
+        coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).expect("repeat"),
+        0
+    );
     let mut queued = HashSet::new();
     while let Ok(event) = events.try_recv() {
         if let SyncEvent::DeltaQueued(key) = event {
@@ -626,10 +632,19 @@ async fn hint_refreshes_unchanged_open_reviews_only_in_its_repository_without_du
         }
     }
     assert_eq!(queued, HashSet::from([keys[0].clone(), keys[1].clone()]));
+    assert!(!coordinator.list_refresh_due(OPENED_AT).expect("repository refresh"));
+    assert_eq!(coordinator.refresh_open_reviews(None).expect("all repositories"), 1);
+    assert!(coordinator.list_refresh_due(OPENED_AT).expect("older list"));
+    let later = jiff::Timestamp::now().as_second() + 60;
+    assert!(!coordinator.list_refresh_due(later).expect("newer list"));
+    assert!(matches!(events.try_recv().unwrap(), SyncEvent::DeltaQueued(key) if key == keys[2]));
     for key in &keys {
         coordinator.cancel(key).expect("cancel");
     }
-    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).expect("closed"), 0);
+    assert_eq!(
+        coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).expect("closed"),
+        0
+    );
 }
 
 struct GatedEnforcer(tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<()>>);
@@ -668,7 +683,10 @@ async fn running_review_coalesces_hints_into_one_rerun_and_cancel_drops_it() {
     coordinator.prioritize(review.clone(), Default::default()).unwrap();
     let first = tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.unwrap().unwrap();
     for _ in 0..10 {
-        assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).unwrap(), 0);
+        assert_eq!(
+            coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).unwrap(),
+            0
+        );
     }
     first.send(()).unwrap();
     assert!(matches!(next_terminal(&mut events).await, SyncEvent::Synced(_)));
@@ -677,14 +695,23 @@ async fn running_review_coalesces_hints_into_one_rerun_and_cancel_drops_it() {
     second.send(()).unwrap();
     assert!(matches!(next_terminal(&mut events).await, SyncEvent::Synced(_)));
     assert!(tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.is_err());
-    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).unwrap(), 1);
+    assert_eq!(
+        coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).unwrap(),
+        1
+    );
     let third = tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.unwrap().unwrap();
     for _ in 0..10 {
-        assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).unwrap(), 0);
+        assert_eq!(
+            coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).unwrap(),
+            0
+        );
     }
     coordinator.cancel(&review).unwrap();
     tokio::task::yield_now().await;
     assert!(third.is_closed());
-    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).unwrap(), 0);
+    assert_eq!(
+        coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).unwrap(),
+        0
+    );
     assert!(tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.is_err());
 }

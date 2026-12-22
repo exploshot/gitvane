@@ -102,7 +102,6 @@ fn detects_each_supported_project_family_at_the_exact_revision() {
         }
         detected += 1;
     }
-    assert!(detected > 0);
     assert_eq!(checked, detected * 2);
 }
 
@@ -120,7 +119,6 @@ fn detects_package_managers_scripts_and_framework_ports() {
         (&[("package.json", package), ("nuxt.config.ts", "")], "npm", 3000),
         (&[("package.json", package), ("svelte.config.js", "")], "npm", 5173),
     ];
-    let mut detected = 0;
     for (files, manager, port) in cases {
         let (directory, repository) = fixture();
         let revision = commit(&repository, files);
@@ -135,9 +133,7 @@ fn detects_package_managers_scripts_and_framework_ports() {
         }
         assert_eq!(draft.proposal.start.args.last().unwrap(), "dev");
         assert_eq!(draft.proposal.readiness.port, port);
-        detected += 1;
     }
-    assert!(detected > 0);
 }
 
 #[test]
@@ -146,7 +142,6 @@ fn package_script_fallbacks_use_preview_then_start() {
         ("preview", "{\"scripts\":{\"preview\":\"vite preview\"}}"),
         ("start", "{\"scripts\":{\"start\":\"node server.js\"}}"),
     ];
-    let mut detected = 0;
     for (script, manifest) in cases {
         let (directory, repository) = fixture();
         let revision = commit(&repository, &[("package.json", manifest)]);
@@ -154,9 +149,7 @@ fn package_script_fallbacks_use_preview_then_start() {
             panic!("script fallback unavailable");
         };
         assert_eq!(draft.proposal.start.args.last().unwrap(), script);
-        detected += 1;
     }
-    assert!(detected > 0);
 }
 
 #[test]
@@ -165,7 +158,6 @@ fn detects_python_manifests_and_refuses_unshipped_rust_tools() {
         ("pyproject.toml", "[project]\nname = 'web'\ndependencies = ['Django>=5']\n", "django"),
         ("pyproject.toml", "[project]\nname = 'web'\ndependencies = ['flask']\n", "flask"),
     ];
-    let mut detected = 0;
     for (marker, contents, executable) in cases {
         let (directory, repository) = fixture();
         let revision = commit(&repository, &[(marker, contents)]);
@@ -174,16 +166,13 @@ fn detects_python_manifests_and_refuses_unshipped_rust_tools() {
         };
         assert!(!draft.proposal.start.args.is_empty());
         assert!(draft.proposal.start.args.iter().any(|argument| argument == executable));
-        detected += 1;
     }
-    assert!(detected > 0);
     let unshipped_tools: [&[(&str, &str)]; 4] = [
         &[("Trunk.toml", "[build]\n")],
         &[("Dioxus.toml", "[application]\n")],
         &[("Cargo.toml", "[dependencies]\nleptos = '0.8'\n")],
         &[("Cargo.toml", "[dependencies]\ndioxus = '0.6'\n")],
     ];
-    let mut refused = 0;
     for files in unshipped_tools {
         let (directory, repository) = fixture();
         let revision = commit(&repository, files);
@@ -191,9 +180,7 @@ fn detects_python_manifests_and_refuses_unshipped_rust_tools() {
             source(directory.path(), &revision),
             PreviewConfigurationOutcome::Rejected(PreviewRejection::NoProjectDetected)
         );
-        refused += 1;
     }
-    assert!(refused > 0);
 }
 
 #[test]
@@ -288,15 +275,12 @@ fn yaml_limits_and_special_features_are_rejected() {
         base.replace("schema_version: 1\n", "schema_version: 1\nschema_version: 1\n"),
         base.replace("toolchain: node", "toolchain: !custom node"),
     ];
-    let mut rejected = 0;
     for text in cases {
         assert!(
             parse_preview_yaml(&text, &|_| Some(IMAGE.to_owned()), &ResolutionContext::default())
                 .is_err()
         );
-        rejected += 1;
     }
-    assert!(rejected > 0);
     let over_limit = format!("{base}{}", "x".repeat(64 * 1024));
     assert!(over_limit.len() > shared_types::preview::MAX_PREVIEW_CONFIG_BYTES);
     assert_eq!(
@@ -309,7 +293,6 @@ fn yaml_limits_and_special_features_are_rejected() {
 fn alias_bomb_is_rejected_before_expansion() {
     let mut bomb = yaml(".").replace("requirements: []", "requirements: &a []");
     let base_layer = yaml(".").replace("schema_version: 1\nlayers:\n", "");
-    let mut aliases = 0;
     for index in 0..4 {
         let layer = base_layer
             .replace(
@@ -318,9 +301,7 @@ fn alias_bomb_is_rejected_before_expansion() {
             )
             .replace("requirements: []", "requirements: *a");
         bomb.push_str(&layer);
-        aliases += 1;
     }
-    assert!(aliases > 0);
     let context =
         ResolutionContext { branch_name: Some("feature/1".to_owned()), worktree_identity: None };
     assert_eq!(

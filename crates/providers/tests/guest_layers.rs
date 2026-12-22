@@ -158,7 +158,6 @@ async fn resumed_wrong_prefix_retries_once_from_zero() {
         }
         cases += 1;
     }
-    assert!(cases > 0);
     assert_eq!(cases, outcomes.len());
 }
 
@@ -208,7 +207,6 @@ async fn ignored_or_rejected_range_resets_partial() {
         }
         cases += 1;
     }
-    assert!(cases > 0);
     assert_eq!(cases, outcomes.len());
 }
 

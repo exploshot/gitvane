@@ -2074,21 +2074,21 @@ fn macos_entitlement_requires_true_value() {
         Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason } => reason,
         other => panic!("unexpected error: {other:?}"),
     };
-    assert!(validate_entitlement(true, Ok(Some(true))).is_ok());
+    assert!(validate_entitlement(Ok(()), Ok(Some(true))).is_ok());
     assert_eq!(
-        reason(validate_entitlement(false, Ok(Some(true))).unwrap_err()),
-        MicroVmRefusal::InvalidSignature
+        reason(validate_entitlement(Err(-67050), Ok(Some(true))).unwrap_err()),
+        MicroVmRefusal::InvalidSignature { code: -67050 }
     );
     assert_eq!(
-        reason(validate_entitlement(true, Ok(None)).unwrap_err()),
+        reason(validate_entitlement(Ok(()), Ok(None)).unwrap_err()),
         MicroVmRefusal::MissingEntitlement
     );
     assert_eq!(
-        reason(validate_entitlement(true, Ok(Some(false))).unwrap_err()),
+        reason(validate_entitlement(Ok(()), Ok(Some(false))).unwrap_err()),
         MicroVmRefusal::MissingEntitlement
     );
     assert_eq!(
-        reason(validate_entitlement(true, Err(7)).unwrap_err()),
+        reason(validate_entitlement(Ok(()), Err(7)).unwrap_err()),
         MicroVmRefusal::SecurityQueryFailed { code: Some(7) }
     );
     assert_eq!(validate_sysctl(42_u64, Ok(size_of::<u64>())).unwrap(), 42);

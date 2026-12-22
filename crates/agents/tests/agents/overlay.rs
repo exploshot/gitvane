@@ -995,12 +995,9 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
     let second_scratch = second.stop();
     assert_eq!(guest_base_digest(&base), base_digest);
     assert!(!second_scratch.exists());
-    let mut checked = 0;
     for path in [first_scratch, second_scratch] {
-        checked += 1;
         assert!(!path.parent().expect("layer directory").exists());
     }
-    assert!(checked > 0);
 }
 
 fn guest_base_digest(path: &Path) -> Vec<u8> {

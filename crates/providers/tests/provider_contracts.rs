@@ -1389,15 +1389,12 @@ fn text_markers_never_prove_a_request_was_not_sent() {
         ("proxy tunnel", ConnectionFailure::Proxy),
         ("dns lookup", ConnectionFailure::Dns),
     ];
-    let mut checked = 0;
     for (chain, expected_failure) in markers {
         let signature = ErrorSignature { chain: chain.to_string(), ..Default::default() };
         assert_eq!(classify_transport(&signature), expected_failure);
         assert_eq!(signature.delivery(false), WriteDelivery::Unconfirmed);
         assert_eq!(signature.delivery(true), WriteDelivery::Unconfirmed);
-        checked += 1;
     }
-    assert!(checked > 0);
     let connect = ErrorSignature { connect: true, ..Default::default() };
     assert_eq!(connect.delivery(false), WriteDelivery::NeverSent);
     assert_eq!(connect.delivery(true), WriteDelivery::Unconfirmed);
@@ -1912,7 +1909,6 @@ async fn a_never_sent_write_is_a_definite_error_not_uncertain() {
 #[tokio::test]
 async fn answered_write_errors_carry_post_send_phase() {
     let statuses = [StatusCode::BAD_REQUEST, StatusCode::REQUEST_TIMEOUT];
-    let mut checked = 0;
     for status in statuses {
         let transport = ScriptedTransport::new(vec![response_with(status, &[])]);
         let client =
@@ -1922,9 +1918,7 @@ async fn answered_write_errors_carry_post_send_phase() {
             .await;
         assert!(matches!(outcome, Err(Error::Dispatch { phase: DispatchPhase::PostSend, .. })));
         transport.assert_exhausted(1);
-        checked += 1;
     }
-    assert!(checked > 0);
 }
 
 #[tokio::test]
@@ -3875,7 +3869,6 @@ async fn gitlab_diff_pages_preserve_provider_identity_and_default_query() {
         assert_eq!(requests[1].url(), &Url::parse(&page(2)).unwrap());
         checked += 1;
     }
-    assert!(checked > 0);
     assert_eq!(checked, expected);
 }
 
@@ -3918,7 +3911,6 @@ async fn gitlab_diff_pages_reject_changed_identity_defaults_and_endpoint() {
         transport.assert_exhausted(1);
         checked += 1;
     }
-    assert!(checked > 0);
     assert_eq!(checked, expected);
 }
 
@@ -4035,7 +4027,6 @@ fn gitlab_assess_and_account_compatibility_agree_on_every_server_version() {
         assert_eq!(assessed.report(), expected);
         checked += 1;
     }
-    assert!(checked > 0);
     assert_eq!(checked, case_count);
     let undisclosed = gitlab::GitlabCompatibility::assess(ServerVersion::Undisclosed).unwrap();
     assert_eq!(undisclosed.verdict, ProviderCompatibilityVerdict::Unverified);

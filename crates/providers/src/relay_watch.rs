@@ -80,7 +80,7 @@ impl WireEvent {
                 let error: WireError = serde_json::from_str(text)
                     .map_err(|_| failure(RelayWatchError::MalformedMessage))?;
                 match error.code.as_str() {
-                    "lagged" => Ok(Some(RelayWatchEvent::Lagged)),
+                    "lagged" | "watch_lagged" => Ok(Some(RelayWatchEvent::Lagged)),
                     "sync_messages_exceeded" => Err(failure(RelayWatchError::MessagesExceeded)),
                     "pool_exhausted" => Err(failure(RelayWatchError::PoolExhausted)),
                     "internal" => Err(failure(RelayWatchError::Internal)),
@@ -313,6 +313,9 @@ fn validate_upgrade(headers: &HeaderMap, key: &str) -> Result<()> {
 
 async fn upgrade_failure(mut response: reqwest::Response) -> Result<Error> {
     let status = response.status();
+    if status == StatusCode::UNAUTHORIZED {
+        return Ok(failure(RelayWatchError::Unauthorized));
+    }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(http_failure)? {
         if chunk.len() > MAX_WATCH_ERROR_BODY_BYTES - body.len() {
@@ -321,7 +324,6 @@ async fn upgrade_failure(mut response: reqwest::Response) -> Result<Error> {
         body.extend_from_slice(&chunk);
     }
     Ok(failure(match (status, body.as_slice()) {
-        (StatusCode::UNAUTHORIZED, b"unauthorized") => RelayWatchError::Unauthorized,
         (StatusCode::TOO_MANY_REQUESTS, b"sync_sessions_exceeded") => {
             RelayWatchError::SessionsExceeded
         }

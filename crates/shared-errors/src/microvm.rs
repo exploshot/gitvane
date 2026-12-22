@@ -171,7 +171,7 @@ pub enum MicroVmRefusal {
     WrongArchitecture,
     MissingKvm,
     MissingEntitlement,
-    InvalidSignature,
+    InvalidSignature { code: i64 },
     SecurityQueryFailed { code: Option<i64> },
     HypervisorUnavailable,
     SysctlFailed { errno: Option<i32> },
@@ -355,7 +355,9 @@ impl fmt::Display for MicroVmRefusal {
             Self::MissingEntitlement => {
                 formatter.write_str("virtualization entitlement unavailable")
             }
-            Self::InvalidSignature => formatter.write_str("process signature invalid"),
+            Self::InvalidSignature { code } => {
+                write!(formatter, "process signature invalid: code {code}")
+            }
             Self::SecurityQueryFailed { code } => match code {
                 Some(code) => write!(formatter, "process security query failed: code {code}"),
                 None => formatter.write_str("process security query failed: code unavailable"),

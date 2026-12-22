@@ -1792,6 +1792,9 @@ fn detail_text(detail: &AgentRunDetail) -> String {
         Some(shared_types::agent_runtime::RunFailure::ModelAccountRefused { refusal }) => {
             lines.push(refusal.to_string());
         }
+        Some(shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed) => {
+            lines.push(AgentRunError::SubscriptionRefreshFailed.to_string());
+        }
         Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
             lines.push(INBOX_RELAY_EXITED_LABEL.to_owned());
             if let Some(reason) = reason {

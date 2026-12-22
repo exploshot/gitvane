@@ -19,14 +19,14 @@ figures do not establish the Tailscale budget.
 The dev-only harness is `tools/benchmarks/microvm/harness.rs`. The KVM-free
 contract tests run under `measurement::` in `agents_integration`.
 Run the KVM-free tests with `agents_integration measurement::`. The live
-runner executes the five ignored native session tests in the `agents_integration`
-binary. On x86_64 Linux, the orchestrator exports it with
+runner executes the ignored native tests listed in `LIVE_TESTS` from the
+`agents_integration` binary. On x86_64 Linux, the orchestrator exports it with
 `make microvm-measurement-testbin` to `dist/microvm/agents_integration`. On
 Apple Silicon, `make microvm-measurement-macos-testbin` exports
 `dist/microvm/agents_integration-macos-arm64`; sign it with
 `tools/macos-dev-codesign-runner.sh --sign-only` before running it. Set
 `MICROVM_TEST_BIN` to the appropriate binary and run it manually on that host.
-Stage the manifest, kernel, and base rootfs together in a fresh directory. Set each
+Stage the manifest, kernel, base rootfs and Codex layer together in a fresh directory. Set each
 file to mode `0444` and the staging directory to a non-writable mode such as `0555`.
 The original `dist/` files have mode `0644` and cannot be used directly: the
 scratch overlay rejects a base image with any write bit. Do not change `dist/`.
@@ -38,14 +38,19 @@ for file in manifest.json kernel rootfs.squashfs; do
   cp "$SOURCE/$file" "$STAGE/$file"
   chmod 0444 "$STAGE/$file"
 done
+cp "$SOURCE/../layers/codex/layer.squashfs" "$STAGE/codex.squashfs"
+chmod 0444 "$STAGE/codex.squashfs"
 chmod 0555 "$STAGE"
 ```
 
-The runner checks paths, file and directory modes, and all three SHA-256 values
+The runner checks paths, file and directory modes, and all four SHA-256 values
 before launching the test binary. The lifecycle sample runs `/bin/sh` from the base
 image to produce its first byte; it does not require a CLI profile or optional
-agent layer. The other probes use `/bin/python3` from the base image. An absent
-Codex layer is therefore unrelated to this acceptance run.
+agent layer. Two session tests mount the Codex layer (NGG-2029). One needs no
+account. The last entry of `LIVE_TESTS` runs `codex exec` against the real model and
+fails without `NGG_MICROVM_CODEX_AUTH_FILE` and `NGG_MICROVM_CODEX_MODEL`. It works on
+a temporary copy of the login. A token refresh rotates only that copy, so use a
+dedicated login and delete it from the host after the run.
 
 ```sh
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -56,6 +61,8 @@ export NGG_MICROVM_BENCH_KERNEL="$STAGE/kernel"
 export NGG_MICROVM_BENCH_KERNEL_SHA256="$(sha "$STAGE/kernel")"
 export NGG_MICROVM_BENCH_ROOTFS="$STAGE/rootfs.squashfs"
 export NGG_MICROVM_BENCH_ROOTFS_SHA256="$(sha "$STAGE/rootfs.squashfs")"
+export NGG_MICROVM_BENCH_CODEX_LAYER="$STAGE/codex.squashfs"
+export NGG_MICROVM_BENCH_CODEX_LAYER_SHA256="$(sha "$STAGE/codex.squashfs")"
 export MICROVM_TEST_BIN=/absolute/path/to/agents_integration
 export NGG_MICROVM_BENCH_KEEP_DIR=/absolute/path/to/console-and-fixture-output
 python3 tools/benchmarks/microvm/run_live_tests.py
@@ -71,6 +78,10 @@ python3 tools/benchmarks/microvm/run_live_tests.py
 | `NGG_MICROVM_BENCH_KERNEL_SHA256` | Lowercase SHA-256 of the staged kernel. |
 | `NGG_MICROVM_BENCH_ROOTFS` | Absolute path to the staged `0444` rootfs SquashFS. |
 | `NGG_MICROVM_BENCH_ROOTFS_SHA256` | Lowercase SHA-256 of the staged rootfs. |
+| `NGG_MICROVM_BENCH_CODEX_LAYER` | Absolute path to the staged `0444` Codex layer SquashFS. |
+| `NGG_MICROVM_BENCH_CODEX_LAYER_SHA256` | Lowercase SHA-256 of the staged Codex layer. |
+| `NGG_MICROVM_CODEX_AUTH_FILE` | Absolute path to the `auth.json` of a dedicated Codex login. |
+| `NGG_MICROVM_CODEX_MODEL` | Model identifier for the `codex exec` run. |
 | `NGG_MICROVM_BENCH_SIDECAR_DIR` | Linux only: absolute sidecar bundle directory. |
 | `NGG_MICROVM_BENCH_SIDECAR_SHA256` | Linux only: lowercase sidecar manifest digest. |
 | `NGG_MICROVM_BENCH_KEEP_DIR` | Optional absolute directory for cycle fixtures and guest console tails, including on failure. |

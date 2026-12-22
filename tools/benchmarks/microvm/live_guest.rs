@@ -159,8 +159,13 @@ impl LiveGuest {
             let plan = DevicePlan::from_spec(&spec)?;
             #[cfg(target_os = "linux")]
             {
-                let sidecars =
-                    agents::microvm::linux::LinuxSidecars::resolve(&sidecar_path, architecture())?;
+                let sidecars = agents::microvm::linux::LinuxSidecars::resolve_with_trusted_owner(
+                    &sidecar_path,
+                    architecture(),
+                    agents::microvm::linux::SidecarOwnerPolicy::trusted_fixture_owner(unsafe {
+                        libc::geteuid()
+                    }),
+                )?;
                 agents::microvm::backend::start_linux(&plan, &sidecars, runtime.path())
             }
             #[cfg(target_os = "macos")]

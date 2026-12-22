@@ -1672,20 +1672,6 @@ pub fn finalize_macos_template_capture_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn macos_virtualization_entitlement_enabled_for_test(document: &[u8]) -> bool {
-    super::macos::virtualization_entitlement_enabled(document)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn macos_signed_virtualization_entitlement_enabled_for_test(
-    verified: bool,
-    displayed: bool,
-    document: &[u8],
-) -> bool {
-    super::macos::signed_virtualization_entitlement_enabled(verified, displayed, document)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_vz_error_detail_for_test(value: &str) -> Option<String> {
     super::macos::vz_error_detail_for_test(value)
 }

@@ -659,8 +659,8 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
     const MOUNTED_DEVICE: &str = "/dev/disk9s1";
     const OTHER_DEVICE: &str = "/dev/disk3s5";
     const INVALID_DEVICE: &str = "/dev/disk9s";
-    const EXTERNAL_VALUE: &str = "false";
-    const INTERNAL_VALUE: &str = "true";
+    const EXTERNAL_VALUE: bool = false;
+    const INTERNAL_VALUE: bool = true;
     let physical_devices: Vec<String> =
         serde_json::from_str(r#"["disk9","disk9s1"]"#).expect("physical inventory");
     assert!(!physical_devices.is_empty());
@@ -721,7 +721,7 @@ fn mac_disk_image_scratch_is_refused_without_physical_backing_proof() {
     use workspace_runtime::agent_run_microvm::verify_external_scratch_device;
 
     const DISK_IMAGE_DEVICE: &str = "/dev/disk12s1";
-    const EXTERNAL_VALUE: &str = "false";
+    const EXTERNAL_VALUE: bool = false;
     const APP_DEVICE: u64 = 1;
     const SCRATCH_DEVICE: u64 = 2;
     let physical_devices: Vec<String> =
@@ -752,7 +752,7 @@ fn mac_apfs_scratch_requires_matching_external_physical_stores() {
     const APP_DEVICE: u64 = 1;
     const SCRATCH_DEVICE: u64 = 2;
     const MOUNTED_DEVICE: &str = "/dev/disk42s1";
-    const EXTERNAL_VALUE: &str = "false";
+    const EXTERNAL_VALUE: bool = false;
     let physical_devices: Vec<String> =
         serde_json::from_str(r#"["disk9","disk9s1"]"#).expect("physical inventory");
     let physical_stores: Vec<String> = serde_json::from_str(r#"["disk9s1"]"#).expect("APFS stores");
@@ -845,7 +845,7 @@ fn mac_bundle_accepts_apfs_external_store_with_mock_diskutil() {
         "<key>Containers</key><array><dict><key>Volumes</key><array><dict><key>DeviceIdentifier</key><string>{mounted_identifier}</string></dict></array><key>PhysicalStores</key><array><dict><key>DeviceIdentifier</key><string>{PHYSICAL_STORE}</string></dict></array></dict></array>"
     ));
     let diskutil = resource.join("diskutil");
-    fs::write(diskutil.with_extension("info"), info).expect("diskutil info plist");
+    fs::write(diskutil.with_extension("info"), &info).expect("diskutil info plist");
     fs::write(diskutil.with_extension("list"), inventory).expect("diskutil inventory plist");
     fs::write(diskutil.with_extension("apfs"), apfs).expect("diskutil APFS plist");
     fs::write(
@@ -882,6 +882,28 @@ fi
     assert_eq!(calls[0], format!("info -plist {mounted}"));
     assert_eq!(calls[1], "list -plist external physical");
     assert_eq!(calls[2], "apfs list -plist");
+    for invalid_info in [
+        plist(&format!("<key>DeviceNode</key><string>{mounted}</string>")),
+        plist("<key>Internal</key><false/>"),
+        plist("<key>Internal</key><string>false</string>"),
+        b"invalid property list".to_vec(),
+    ] {
+        fs::write(diskutil.with_extension("info"), invalid_info).expect("invalid diskutil info");
+        assert!(matches!(
+            MicroVmBundle::locate_with_diskutil_for_test(
+                &resource,
+                &app_data,
+                app_device,
+                &diskutil,
+                &trusted_fixture_digest(),
+            ),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::ScratchRootInvalid,
+            })
+        ));
+    }
+    fs::write(diskutil.with_extension("info"), info).expect("restore diskutil info");
     let unrelated = plist(&format!(
         "<key>Containers</key><array><dict><key>Volumes</key><array><dict><key>DeviceIdentifier</key><string>{UNRELATED_VOLUME}</string></dict></array><key>PhysicalStores</key><array><dict><key>DeviceIdentifier</key><string>{PHYSICAL_STORE}</string></dict></array></dict></array>"
     ));
@@ -1388,4 +1410,37 @@ async fn invalid_guest_image_installed_after_initialization_stays_refused() {
         .expect("typed refusal");
     assert_eq!(refusal, MicroVmRefusal::InvalidGuestDigest);
     assert!(services.select_runner(IsolationClass::MicroVm).is_err());
+}
+
+#[test]
+fn disk_plist_properties_require_present_typed_values() {
+    use workspace_runtime::agent_run_microvm::disk_property;
+    let fixture = br#"<?xml version="1.0"?><plist version="1.0"><dict>
+        <key>Internal</key><false/><key>DeviceNode</key><string>/dev/disk4</string>
+        <key>AllDisks</key><array><string>disk4</string></array>
+        <key>Containers</key><array><dict><key>ContainerReference</key><string>disk5</string></dict></array>
+    </dict></plist>"#;
+    assert!(!disk_property::<bool>(fixture, "Internal").unwrap());
+    assert_eq!(disk_property::<String>(fixture, "DeviceNode").unwrap(), "/dev/disk4");
+    assert_eq!(disk_property::<Vec<String>>(fixture, "AllDisks").unwrap(), ["disk4"]);
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Container {
+        container_reference: String,
+    }
+    let containers: Vec<Container> = disk_property(fixture, "Containers").unwrap();
+    assert_eq!(containers.len(), 1);
+    assert_eq!(containers[0].container_reference, "disk5");
+    assert!(matches!(
+        disk_property::<bool>(fixture, "Absent"),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingPropertyListKey, .. })
+    ));
+    assert!(matches!(
+        disk_property::<String>(fixture, "Internal"),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidPropertyList, .. })
+    ));
+    assert!(matches!(
+        disk_property::<bool>(b"broken", "Internal"),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidPropertyList, .. })
+    ));
 }

@@ -230,6 +230,7 @@ SERIAL_BUDGET_TESTS = {
     ),
     'workspace-runtime/workspace_runtime': (
         'history_index::tests::admission_notifications_do_not_extend_the_deadline',
+        'history_index::tests::current_hotspots_report_building_when_index_entries_are_at_capacity',
     ),
 }
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)

@@ -29,7 +29,7 @@ class FastVerifyEvidence(unittest.TestCase):
             stamp=str(Path(directory) / gate.FAST_GATE_STAMP),
             log=str(Path(directory) / gate.FAST_GATE_LOG),
             raw=str(Path(directory) / 'raw.log'),
-            command=command, fast=True, managed=False)
+            command=command, fast=True, managed=False, engine='')
 
         def fake_run(gated):
             Path(args.raw).write_text('output\n')

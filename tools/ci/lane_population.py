@@ -140,7 +140,6 @@ SERIAL_BUDGET_TESTS = {
         'ref_reveal::revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_on_the_selected_row',
     ),
     'gitvane-cli/gitvane_cli_integration': (
-        'pr_parity::browser_launcher_returns_before_a_long_running_handler_exits',
         'remote_invalidation::remote_flow_start_alias_overflow_returns_running_admission',
         'remote_invalidation::remote_flow_start_overflow_recovers_once_and_returns_running_admission',
         'remote_invalidation::remote_flow_start_returns_running_admission_without_polling',

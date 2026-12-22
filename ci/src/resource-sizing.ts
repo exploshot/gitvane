@@ -36,6 +36,10 @@ export function sizeTestWorkers(capacity: EngineCapacity): number {
   return Math.ceil(leaseBudget(capacity).cpu_count / slots)
 }
 
+export function sizePackageTestJobs(capacity: EngineCapacity): number {
+  return leaseBudget(capacity).cpu_count
+}
+
 function concurrentCargoLanes(laneNames: readonly string[], cargoLaneNames: ReadonlySet<string>): number {
   return new Set(laneNames.filter(name => cargoLaneNames.has(name))
     .map(name => name === GIT_CREDENTIAL_ATTRIBUTES_LANE ? RUST_LANE : name)).size

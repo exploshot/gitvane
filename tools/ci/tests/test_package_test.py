@@ -63,6 +63,13 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(call.call_count, 1)
         self.assertIn(package_test.cargo_snapshot.STRUCTURAL_HELPER_BINARY, call.call_args.args[0])
 
+    def test_the_helper_is_not_built_twice_when_its_package_is_built(self):
+        helper_package = package_test.cargo_snapshot.STRUCTURAL_HELPER_PACKAGE
+        code, command, call, _ = self.build([], ['store', helper_package])
+        self.assertEqual(code, 0)
+        self.assertIn(helper_package, command)
+        self.assertEqual(call.call_count, 0)
+
     def test_an_empty_package_set_is_refused(self):
         with self.assertRaises(ValueError):
             package_test.build([])

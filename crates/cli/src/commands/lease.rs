@@ -280,7 +280,11 @@ fn run_child(
                     cancelled: None,
                 },
             )
-            .map_err(child_io_error)
+            .map_err(|error| Error::Repo {
+                operation: CHILD_OPERATION,
+                path: None,
+                detail: error.to_string(),
+            })
         })?;
         Ok(ChildRecord {
             exit_code: child_exit_code(capture.status)?,

@@ -2004,7 +2004,10 @@ impl<'a> Streams<'a> {
         let started = Instant::now();
         while started.elapsed() < grace && !leader_exited(group)? {
             self.pump()?;
-            self.wait_io(grace.saturating_sub(started.elapsed()), false)?;
+            self.wait_io(
+                grace.saturating_sub(started.elapsed()).min(PROCESS_CONTROL_INTERVAL),
+                false,
+            )?;
         }
         Ok(())
     }

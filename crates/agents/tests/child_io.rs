@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use agents::{ChildCaptureOptions, ChildIoWait, capture_child};
+use agents::{ChildCaptureError, ChildCaptureOptions, ChildIoWait, capture_child};
 use std::io::{Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
@@ -26,7 +26,7 @@ fn pipe_readiness_and_eof_wake_the_wait() {
 #[test]
 fn child_exit_wakes_while_a_grandchild_keeps_stdout_open() {
     let mut child = Command::new("/bin/sh")
-        .args(["-c", "sleep 2 & printf ready"])
+        .args(["-c", "sleep 2 & printf ready; exec sleep 0.2"])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -36,15 +36,11 @@ fn child_exit_wakes_while_a_grandchild_keeps_stdout_open() {
     stdout.read_exact(&mut ready).unwrap();
     assert_eq!(&ready, b"ready");
     let started = Instant::now();
-    loop {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        wait.wait(&[stdout.as_fd()], &[], LIMIT).unwrap();
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success());
-            break;
-        }
-    }
-    assert!(started.elapsed() < Duration::from_secs(1));
+    wait.wait(&[stdout.as_fd()], &[], LIMIT).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(150));
+    assert!(elapsed < Duration::from_secs(1));
+    assert!(child.wait().unwrap().success());
 }
 
 #[test]
@@ -52,11 +48,7 @@ fn pipe_wait_obeys_deadline_without_a_process_event() {
     let (reader, _writer) = UnixStream::pair().unwrap();
     let timeout = Duration::from_millis(30);
     let started = Instant::now();
-    while started.elapsed() < timeout {
-        ChildIoWait::pipes_only()
-            .wait(&[reader.as_fd()], &[], timeout.saturating_sub(started.elapsed()))
-            .unwrap();
-    }
+    ChildIoWait::pipes_only().wait(&[reader.as_fd()], &[], timeout).unwrap();
     assert!(started.elapsed() >= timeout);
     assert!(started.elapsed() < LIMIT);
 }
@@ -81,7 +73,7 @@ fn capture_times_out_even_after_both_output_pipes_close() {
     let error = capture_child(&mut child, options).err().unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
-    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(matches!(error, ChildCaptureError::TimedOut));
     assert!(started.elapsed() < Duration::from_secs(1));
 }
 
@@ -111,7 +103,7 @@ fn cancellation_interrupts_blocked_input_and_keeps_child_unreaped() {
         };
         let started = Instant::now();
         let error = capture_child(&mut child, options).err().unwrap();
-        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+        assert!(matches!(error, ChildCaptureError::Cancelled));
         assert!(started.elapsed() < Duration::from_secs(1));
     });
     assert!(child.try_wait().unwrap().is_none());
@@ -129,7 +121,7 @@ fn capture_truncates_open_descendant_pipes_at_the_drain_deadline() {
         .unwrap();
     let options = ChildCaptureOptions {
         input: None,
-        max_output_bytes: 4,
+        max_output_bytes: 64,
         truncate: true,
         timeout: Some(LIMIT),
         drain_timeout: Duration::from_millis(30),
@@ -138,8 +130,8 @@ fn capture_truncates_open_descendant_pipes_at_the_drain_deadline() {
     let started = Instant::now();
     let capture = capture_child(&mut child, options).unwrap();
     assert!(capture.status.success());
-    assert_eq!(&capture.stdout.bytes, b"capt");
-    assert_eq!(&capture.stderr.bytes, b"diag");
+    assert_eq!(&capture.stdout.bytes, b"captured");
+    assert_eq!(&capture.stderr.bytes, b"diagnostic");
     assert!(capture.stdout.truncated && capture.stderr.truncated);
     assert!(started.elapsed() < Duration::from_secs(1));
 }
@@ -163,6 +155,6 @@ fn capture_rejects_oversized_output_without_waiting_for_exit() {
     let error = capture_child(&mut child, options).err().unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
-    assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
+    assert!(matches!(error, ChildCaptureError::OutputLimit));
     assert!(started.elapsed() < Duration::from_secs(1));
 }

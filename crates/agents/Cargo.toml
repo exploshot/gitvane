@@ -16,6 +16,7 @@ base64 = { workspace = true }
 git-engine = { workspace = true }
 getrandom = { workspace = true }
 subtle = { workspace = true }
+thiserror = { workspace = true }
 rustix = { workspace = true, features = ["fs", "pipe", "process", "time"] }
 libc = { workspace = true }
 serde = { workspace = true }

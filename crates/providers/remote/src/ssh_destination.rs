@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use agents::{ChildCaptureOptions, capture_child};
+use agents::{ChildCaptureError, ChildCaptureOptions, capture_child};
 use shared_errors::RemoteConnectError as Error;
 use shared_types::remote_connect::SSH_CONFIG_PORT;
 use shared_types::remote_consent::RemoteDeploymentTarget;
@@ -47,10 +47,15 @@ pub fn resolve_ssh_deployment_target(
     );
     let captured = match captured {
         Ok(captured) => captured,
-        Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
+        Err(ChildCaptureError::OutputLimit) => {
             return Err(capture::oversized_after_cleanup(stop(&mut child)));
         }
-        Err(_) => {
+        Err(
+            ChildCaptureError::Cancelled
+            | ChildCaptureError::TimedOut
+            | ChildCaptureError::DrainExpired
+            | ChildCaptureError::Io(_),
+        ) => {
             stop(&mut child)?;
             return Err(Error::ConsentUnreadable);
         }

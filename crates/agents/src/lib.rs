@@ -22,8 +22,8 @@ pub use worker::{
 mod child_io;
 mod host_process;
 pub use child_io::{
-    CapturedOutput, ChildCapture, ChildCaptureOptions, ChildIoWait, PROCESS_CONTROL_INTERVAL,
-    capture_child,
+    CapturedOutput, ChildCapture, ChildCaptureError, ChildCaptureOptions, ChildIoWait,
+    PROCESS_CONTROL_INTERVAL, capture_child,
 };
 pub mod os_sandbox;
 mod process;

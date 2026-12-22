@@ -1,4 +1,4 @@
-use agents::{ChildCaptureOptions, capture_child};
+use agents::{ChildCaptureError, ChildCaptureOptions, capture_child};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -428,17 +428,17 @@ fn run_helper(
         Ok(capture) => capture,
         Err(error) => {
             terminate(&mut child, isolated_group)?;
-            return Err(match error.kind() {
-                std::io::ErrorKind::Interrupted => {
+            return Err(match error {
+                ChildCaptureError::Cancelled => {
                     Error::Validation { reason: HELPER_CANCELLED.to_owned() }
                 }
-                std::io::ErrorKind::TimedOut => {
+                ChildCaptureError::TimedOut => {
                     Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() }
                 }
-                std::io::ErrorKind::FileTooLarge => {
+                ChildCaptureError::OutputLimit => {
                     Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() }
                 }
-                _ => helper_io(),
+                ChildCaptureError::DrainExpired | ChildCaptureError::Io(_) => helper_io(),
             });
         }
     };

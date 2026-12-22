@@ -114,6 +114,20 @@ fn exit_descriptor(_pid: u32) -> io::Result<Option<OwnedFd>> {
     Ok(None)
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum ChildCaptureError {
+    #[error("child capture cancelled")]
+    Cancelled,
+    #[error("child capture timed out")]
+    TimedOut,
+    #[error("child capture output limit exceeded")]
+    OutputLimit,
+    #[error("child capture drain deadline expired")]
+    DrainExpired,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
 pub struct ChildCaptureOptions<'a> {
     pub input: Option<&'a [u8]>,
     pub max_output_bytes: usize,
@@ -145,12 +159,12 @@ pub struct ChildCapture {
 pub fn capture_child(
     child: &mut Child,
     options: ChildCaptureOptions<'_>,
-) -> io::Result<ChildCapture> {
+) -> Result<ChildCapture, ChildCaptureError> {
     let mut wait = ChildIoWait::new(child)?;
     let mut stdin = child.stdin.take();
     let mut input = match options.input {
         Some(input) if stdin.is_some() => input,
-        Some(_) => return Err(io::ErrorKind::BrokenPipe.into()),
+        Some(_) => return Err(io::Error::from(io::ErrorKind::BrokenPipe).into()),
         None => &[],
     };
     if input.is_empty() {
@@ -161,24 +175,25 @@ pub fn capture_child(
         child.stderr.take().map(OwnedFd::from).map(File::from),
     ];
     for fd in stdin.iter().map(AsFd::as_fd).chain(readers.iter().flatten().map(AsFd::as_fd)) {
-        fcntl_setfl(fd, fcntl_getfl(fd)? | OFlags::NONBLOCK)?;
+        let flags = fcntl_getfl(fd).map_err(io::Error::from)?;
+        fcntl_setfl(fd, flags | OFlags::NONBLOCK).map_err(io::Error::from)?;
     }
     let mut outputs = [CapturedOutput::default(), CapturedOutput::default()];
     let started = Instant::now();
     let mut exited = None;
     loop {
         if options.cancelled.is_some_and(|cancelled| cancelled.load(Ordering::Acquire)) {
-            return Err(io::ErrorKind::Interrupted.into());
+            return Err(ChildCaptureError::Cancelled);
         }
         if options.timeout.is_some_and(|timeout| started.elapsed() >= timeout) {
-            return Err(io::ErrorKind::TimedOut.into());
+            return Err(ChildCaptureError::TimedOut);
         }
         if let Some(writer) = stdin.as_mut() {
             match writer.write(input) {
-                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
                 Ok(count) => input = &input[count..],
                 Err(error) if transient(&error) => {}
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             }
             if input.is_empty() {
                 stdin = None;
@@ -193,14 +208,14 @@ pub fn capture_child(
         }
         if let Some(exited) = exited {
             if !input.is_empty() {
-                return Err(io::ErrorKind::BrokenPipe.into());
+                return Err(io::Error::from(io::ErrorKind::BrokenPipe).into());
             }
             if readers.iter().all(Option::is_none) {
                 break;
             }
             if exited.elapsed() >= options.drain_timeout {
                 if !options.truncate {
-                    return Err(io::ErrorKind::UnexpectedEof.into());
+                    return Err(ChildCaptureError::DrainExpired);
                 }
                 for (reader, output) in readers.iter().zip(&mut outputs) {
                     output.truncated |= reader.is_some();
@@ -233,7 +248,7 @@ fn capture_available(
     reader: &mut Option<File>,
     output: &mut CapturedOutput,
     options: &ChildCaptureOptions<'_>,
-) -> io::Result<()> {
+) -> Result<(), ChildCaptureError> {
     let mut buffer = [0; CAPTURE_READ_BYTES];
     for _ in 0..CAPTURE_READS_PER_TURN {
         let Some(pipe) = reader.as_mut() else { break };
@@ -249,12 +264,12 @@ fn capture_available(
                 buffer[..count].fill(0);
                 output.truncated |= retained < count;
                 if output.truncated && !options.truncate {
-                    return Err(io::ErrorKind::FileTooLarge.into());
+                    return Err(ChildCaptureError::OutputLimit);
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.into()),
         }
     }
     Ok(())

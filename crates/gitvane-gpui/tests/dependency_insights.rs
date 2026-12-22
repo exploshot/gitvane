@@ -373,6 +373,135 @@ fn matched_insight(
 }
 
 #[test]
+fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
+    use gitvane_core::dependency_policy::UpdateStatus;
+    use gitvane_gpui::model::{FacetValue, RiskGroup, StatusFacet};
+
+    let identity = root_identity();
+    let mut model = DependencyInsightsModel::default();
+    model.toggle_group(RiskGroup::Unassessed);
+    model.toggle_group(RiskGroup::UpToDate);
+    let matched = || MatchedInventory {
+        outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            inventory: DependencyInventory {
+                revision_oid: HEAD.to_owned(),
+                ecosystems: vec![Ecosystem::CratesIo],
+                nodes: vec![DependencyNode {
+                    identity: identity.clone(),
+                    resolved_version: "2.0.0".to_owned(),
+                    relation: DependencyRelation::Direct,
+                    manifest: MANIFEST.to_owned(),
+                    lockfile: Some("Cargo.lock".to_owned()),
+                    span: None,
+                    license: None,
+                }],
+                truncated: false,
+            },
+            direct: vec![matched_insight(
+                identity.clone(),
+                "2.0.0",
+                DependencyInsightStatus::Clear,
+            )],
+            incomplete: None,
+            notices: Vec::new(),
+        }),
+        transitive: Vec::new(),
+        online: true,
+    };
+    let fetch = |rows| {
+        ReleaseFetch::Fetched(Box::new(FetchedReleases {
+            rows,
+            failed: Default::default(),
+            first_failure: None,
+            no_stable_release: 0,
+            unchecked: 0,
+            uncached: Vec::new(),
+            policy_failure: None,
+            today: 0,
+            fetched_at_millis: 0,
+        }))
+    };
+    let check = |model: &DependencyInsightsModel, risk, facet, label| {
+        let view = model.inventory_view(|total| 0..total);
+        assert_eq!(view.packages, 1);
+        let DependencyInventoryBody::Rows { lines, shown, .. } = view.body else {
+            panic!("expected a populated inventory");
+        };
+        assert_eq!(shown, 1);
+        assert_eq!(lines.len(), 2);
+        let DependencyLineView::Group(group) = &lines[0] else {
+            panic!("expected a risk group");
+        };
+        assert_eq!((group.group, group.count), (risk, 1));
+        let DependencyLineView::Row(row) = &lines[1] else {
+            panic!("expected a package row");
+        };
+        assert_eq!(row.status.text, label);
+        let statuses = view
+            .facets
+            .iter()
+            .find(|group| group.group == FacetGroup::Status)
+            .expect("status filters");
+        assert_eq!(statuses.rows.iter().map(|row| row.count).sum::<usize>(), view.packages);
+        assert_eq!(
+            statuses
+                .rows
+                .iter()
+                .find(|row| row.value == FacetValue::Status(facet))
+                .expect("status filter")
+                .count,
+            1
+        );
+    };
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, matched());
+    check(
+        &model,
+        RiskGroup::Unassessed,
+        StatusFacet::Unassessed,
+        copy::DEPENDENCY_FACET_UNASSESSED,
+    );
+    model.apply_releases(load.generation, fetch(Vec::new()));
+    model.toggle_facet(FacetValue::Status(StatusFacet::Unassessed));
+    check(
+        &model,
+        RiskGroup::Unassessed,
+        StatusFacet::Unassessed,
+        copy::DEPENDENCY_FACET_UNASSESSED,
+    );
+    let release = |status, risk| DependencyReleaseRow {
+        identity: identity.clone(),
+        resolved_version: "2.0.0".to_owned(),
+        latest: "2.1.0".to_owned(),
+        wanted: Some("2.1.0".to_owned()),
+        update: None,
+        status: ReleaseStatus::Evaluated { status, risk },
+        latest_release_day: None,
+        release_days: Default::default(),
+    };
+    model.apply_releases(
+        load.generation,
+        fetch(vec![release(UpdateStatus::UpToDate, RiskGroup::UpToDate)]),
+    );
+    assert_eq!(model.inventory_view(|total| 0..total).body, DependencyInventoryBody::NoMatches);
+    model.toggle_facet(FacetValue::Status(StatusFacet::Unassessed));
+    check(&model, RiskGroup::UpToDate, StatusFacet::UpToDate, copy::DEPENDENCY_GROUP_UP_TO_DATE);
+    let reload = model.begin_inventory();
+    let _ = model.apply_inventory(reload.generation, matched());
+    check(
+        &model,
+        RiskGroup::Unassessed,
+        StatusFacet::Unassessed,
+        copy::DEPENDENCY_FACET_UNASSESSED,
+    );
+    model.apply_releases(
+        reload.generation,
+        fetch(vec![release(UpdateStatus::Outdated { lapsed: None }, RiskGroup::MinorBehind)]),
+    );
+    check(&model, RiskGroup::MinorBehind, StatusFacet::Outdated, copy::DEPENDENCY_FILTER_OUTDATED);
+}
+
+#[test]
 fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     let root = root_identity();
     let child = child_identity();

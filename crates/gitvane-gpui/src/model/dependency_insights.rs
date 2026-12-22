@@ -1541,9 +1541,11 @@ fn node_facts(
         DependencyInsightStatus::Vulnerable => {
             (StatusFacet::Vulnerable, RiskGroup::Vulnerable, VULNERABLE_STATUS)
         }
-        DependencyInsightStatus::Clear => {
-            (StatusFacet::UpToDate, RiskGroup::UpToDate, UP_TO_DATE_STATUS)
-        }
+        DependencyInsightStatus::Clear => (
+            StatusFacet::Unassessed,
+            RiskGroup::Unassessed,
+            status_badge(copy::DEPENDENCY_FACET_UNASSESSED, BadgeTone::Neutral, IconName::Search),
+        ),
         other => (StatusFacet::Unassessed, RiskGroup::Unassessed, status_copy(Some(other))),
     };
     let findings = insight.map_or_else(Vec::new, advisory_cards);

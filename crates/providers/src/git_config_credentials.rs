@@ -1,10 +1,10 @@
+use agents::{ChildCaptureOptions, capture_child};
 use std::collections::{HashMap, VecDeque};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -32,7 +32,6 @@ const MAX_HELPER_INPUT_BYTES: usize = MAX_HELPER_OUTPUT_BYTES as usize + 1;
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const STORE_TIMEOUT: Duration = Duration::from_secs(5);
 const NONINTERACTIVE_FILL_TIMEOUT: Duration = Duration::from_secs(120);
-const HELPER_POLL: Duration = Duration::from_millis(10);
 const HELPER_OUTPUT_WAIT: Duration = Duration::from_millis(100);
 const HELPER_INVALID: &str = "git credential helper returned an invalid credential";
 const HELPER_OUTPUT_LIMIT: &str = "git credential helper output exceeded the limit";
@@ -59,15 +58,6 @@ struct FilledCredential {
     username: String,
     password: Vec<u8>,
     attributes: Vec<u8>,
-}
-
-struct HelperInput(Vec<u8>);
-
-impl Drop for HelperInput {
-    fn drop(&mut self) {
-        self.0.fill(0);
-        std::hint::black_box(&mut self.0);
-    }
 }
 
 impl Drop for FilledCredential {
@@ -423,114 +413,37 @@ fn run_helper(
             HELPER_IO.to_owned()
         },
     })?;
-    let deadline = timeout.map(|duration| Instant::now() + duration);
-    let mut stdin = child.stdin.take().ok_or_else(helper_io)?;
-    let stdout = child.stdout.take().ok_or_else(helper_io)?;
-    let (sender, receiver) = mpsc::channel();
-    let reader = std::thread::Builder::new().spawn(move || {
-        let mut output = Vec::new();
-        let result = stdout.take(MAX_HELPER_OUTPUT_BYTES + 1).read_to_end(&mut output);
-        sender.send(result.map(|_| output)).map_err(|_| helper_io())
-    });
-    let reader = match reader {
-        Ok(reader) => reader,
-        Err(_) => {
-            terminate(&mut child, isolated_group)?;
-            return Err(helper_io());
-        }
-    };
-    let (write_sender, write_receiver) = mpsc::channel();
-    let write_input = HelperInput(input.to_vec());
-    let writer = std::thread::Builder::new().spawn(move || {
-        let result = stdin.write_all(&write_input.0);
-        write_sender.send(result).map_err(|_| helper_io())
-    });
-    let writer = match writer {
-        Ok(writer) => writer,
-        Err(_) => {
-            terminate(&mut child, isolated_group)?;
-            return Err(helper_io());
-        }
-    };
-    let write_result = loop {
-        match write_receiver.try_recv() {
-            Ok(result) => break result,
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => {
-                terminate(&mut child, isolated_group)?;
-                return Err(helper_io());
-            }
-        }
-        if cancelled.load(Ordering::Acquire) {
-            terminate(&mut child, isolated_group)?;
-            return Err(Error::Validation { reason: HELPER_CANCELLED.to_owned() });
-        }
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            terminate(&mut child, isolated_group)?;
-            return Err(Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() });
-        }
-        std::thread::sleep(HELPER_POLL);
-    };
-    writer.join().map_err(|_| helper_io())??;
-    if write_result.is_err() {
-        terminate(&mut child, isolated_group)?;
-        return Err(helper_io());
-    }
-    let mut early_output = None;
-    let status = loop {
-        if early_output.is_none() {
-            match receiver.try_recv() {
-                Ok(Ok(mut output)) if output.len() > MAX_HELPER_OUTPUT_BYTES as usize => {
-                    output.fill(0);
-                    terminate(&mut child, isolated_group)?;
-                    return Err(Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() });
-                }
-                Ok(Ok(output)) => early_output = Some(output),
-                Ok(Err(_)) => {
-                    terminate(&mut child, isolated_group)?;
-                    return Err(helper_io());
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    terminate(&mut child, isolated_group)?;
-                    return Err(helper_io());
-                }
-            }
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(_) => {
-                terminate(&mut child, isolated_group)?;
-                return Err(helper_io());
-            }
-        }
-        if cancelled.load(Ordering::Acquire) {
-            terminate(&mut child, isolated_group)?;
-            return Err(Error::Validation { reason: HELPER_CANCELLED.to_owned() });
-        }
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            terminate(&mut child, isolated_group)?;
-            return Err(Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() });
-        }
-        std::thread::sleep(HELPER_POLL);
-    };
-    let mut output = match early_output {
-        Some(output) => output,
-        None => match receiver.recv_timeout(HELPER_OUTPUT_WAIT) {
-            Ok(Ok(output)) => output,
-            Ok(Err(_)) => return Err(helper_io()),
-            Err(_) => {
-                terminate(&mut child, isolated_group)?;
-                return Err(helper_io());
-            }
+    let captured = capture_child(
+        &mut child,
+        ChildCaptureOptions {
+            input: Some(input),
+            max_output_bytes: MAX_HELPER_OUTPUT_BYTES as usize,
+            truncate: false,
+            timeout,
+            drain_timeout: HELPER_OUTPUT_WAIT,
+            cancelled: Some(cancelled),
         },
+    );
+    let mut capture = match captured {
+        Ok(capture) => capture,
+        Err(error) => {
+            terminate(&mut child, isolated_group)?;
+            return Err(match error.kind() {
+                std::io::ErrorKind::Interrupted => {
+                    Error::Validation { reason: HELPER_CANCELLED.to_owned() }
+                }
+                std::io::ErrorKind::TimedOut => {
+                    Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() }
+                }
+                std::io::ErrorKind::FileTooLarge => {
+                    Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() }
+                }
+                _ => helper_io(),
+            });
+        }
     };
-    reader.join().map_err(|_| helper_io())??;
-    if output.len() > MAX_HELPER_OUTPUT_BYTES as usize {
-        output.fill(0);
-        return Err(Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() });
-    }
+    let status = capture.status;
+    let mut output = std::mem::take(&mut capture.stdout.bytes);
     if action == FILL_ACTION && status.code() == Some(GIT_MISSING_CREDENTIAL_EXIT) {
         output.fill(0);
         return Ok(None);

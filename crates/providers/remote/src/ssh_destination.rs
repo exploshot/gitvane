@@ -1,9 +1,8 @@
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use agents::{ChildCaptureOptions, capture_child};
 use shared_errors::RemoteConnectError as Error;
 use shared_types::remote_connect::SSH_CONFIG_PORT;
 use shared_types::remote_consent::RemoteDeploymentTarget;
@@ -14,11 +13,10 @@ use crate::ssh_spawn::spawn_with_retry;
 #[path = "ssh_destination_capture.rs"]
 mod capture;
 
-use capture::{CaptureState, OUTPUT_LIMIT, read_available};
+use capture::OUTPUT_LIMIT;
 
 type Result<T> = std::result::Result<T, Error>;
 const CONFIG_LIMIT: Duration = Duration::from_secs(10);
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
 // see NGG-861/NGG-455: a forked sibling holding a write fd gives ETXTBSY.
 
 pub fn resolve_ssh_deployment_target(
@@ -36,61 +34,33 @@ pub fn resolve_ssh_deployment_target(
     }
     command.arg("--").arg(target.host()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = spawn_with_retry(|| command.spawn()).map_err(|_| Error::ConsentUnreadable)?;
-    let mut stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            stop(&mut child)?;
-            return Err(Error::ConsentUnreadable);
+    let captured = capture_child(
+        &mut child,
+        ChildCaptureOptions {
+            input: None,
+            max_output_bytes: OUTPUT_LIMIT,
+            truncate: false,
+            timeout: Some(CONFIG_LIMIT),
+            drain_timeout: CONFIG_LIMIT,
+            cancelled: None,
+        },
+    );
+    let captured = match captured {
+        Ok(captured) => captured,
+        Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
+            return Err(capture::oversized_after_cleanup(stop(&mut child)));
         }
-    };
-    let flags = match fcntl_getfl(&stdout) {
-        Ok(flags) => flags,
         Err(_) => {
             stop(&mut child)?;
             return Err(Error::ConsentUnreadable);
         }
     };
-    if fcntl_setfl(&stdout, flags | OFlags::NONBLOCK).is_err() {
-        stop(&mut child)?;
-        return Err(Error::ConsentUnreadable);
-    }
-    let deadline = Instant::now() + CONFIG_LIMIT;
-    let mut bytes = Vec::with_capacity(OUTPUT_LIMIT);
-    loop {
-        if Instant::now() >= deadline {
-            stop(&mut child)?;
-            return Err(Error::ConsentUnreadable);
-        }
-        match read_available(&mut stdout, &mut bytes) {
-            Ok(CaptureState::Complete) => break,
-            Ok(CaptureState::TooLarge) => {
-                return Err(capture::oversized_after_cleanup(stop(&mut child)));
-            }
-            Ok(CaptureState::Pending) => thread::sleep(POLL_INTERVAL),
-            Err(_) => {
-                stop(&mut child)?;
-                return Err(Error::ConsentUnreadable);
-            }
-        }
-    }
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Err(_) => {
-                stop(&mut child)?;
-                return Err(Error::ConsentUnreadable);
-            }
-            Ok(None) if Instant::now() >= deadline => {
-                stop(&mut child)?;
-                return Err(Error::ConsentUnreadable);
-            }
-            Ok(None) => thread::sleep(POLL_INTERVAL),
-        }
-    };
+    let status = captured.status;
+    let bytes = &captured.stdout.bytes;
     if !status.success() {
         return Err(Error::ConsentUnreadable);
     }
-    let output = std::str::from_utf8(&bytes).map_err(|_| Error::ConsentUnreadable)?;
+    let output = std::str::from_utf8(bytes).map_err(|_| Error::ConsentUnreadable)?;
     let mut host = None;
     let mut user = None;
     let mut port = None;

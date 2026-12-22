@@ -12,10 +12,11 @@ use crate::git_environment::{
     worktree_git_command,
 };
 use crate::merge::command;
-use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_REFS_GLOB};
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 #[cfg(unix)]
 use crate::repository::open_repository_path;
 use crate::repository::{git_err, open_repository};
+use crate::reset::REMOTE_REFS_GLOB;
 use crate::staged_directory_removal::{FINDER_FILE, SnapshotEntry, SnapshotKind};
 #[cfg(unix)]
 use crate::staged_directory_removal::{

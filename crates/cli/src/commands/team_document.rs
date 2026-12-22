@@ -138,7 +138,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let Some(plan) = rebind_plan(&store, &admission, &document)? else {
                 let unchanged = ReboundTeamDocuments::default();
                 let text = format!("{REBIND_UNCHANGED}{document}");
-                return Ok(Output::new(REBIND_COMMAND, &unchanged, text)?);
+                return Output::new(REBIND_COMMAND, &unchanged, text);
             };
             if !old_checkout_is_gone {
                 return Err(unconfirmed(&plan));

@@ -15,13 +15,14 @@ use crate::{
     git_environment::{
         GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
     },
-    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_REFS_GLOB},
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
     validation::{local_branch_name_is_valid, validated_oid},
     worktrees::list_worktrees,
 };
 
+pub(crate) const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
 const RESET: &str = "reset_branch";
 const RESET_CONSEQUENCE: &str = "reset_hard_consequence";
 const INVALID_BRANCH: &str = "reset requires a local branch name";

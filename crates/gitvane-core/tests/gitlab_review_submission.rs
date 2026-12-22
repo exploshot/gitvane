@@ -628,16 +628,16 @@ mod reconcile_tests {
         let sent = fixture(ProviderKind::Forgejo, replies);
         let receipt = submit_review(&sent.adapter, true, &sent.repository, draft()).await.unwrap();
         assert!(receipt.confirmed);
-        let requests = sent.transport.requests.lock().unwrap();
-        let writes: Vec<_> =
-            requests.iter().filter(|request| request.method() != Method::GET).collect();
-        assert_eq!(writes.len(), 1);
-        let body: Value =
-            serde_json::from_slice(writes[0].body().unwrap().as_bytes().unwrap()).unwrap();
+        let body: Value = {
+            let requests = sent.transport.requests.lock().unwrap();
+            let writes: Vec<_> =
+                requests.iter().filter(|request| request.method() != Method::GET).collect();
+            assert_eq!(writes.len(), 1);
+            serde_json::from_slice(writes[0].body().unwrap().as_bytes().unwrap()).unwrap()
+        };
         assert_eq!(body["event"], "REQUEST_CHANGES");
         assert_eq!(body["body"], SUMMARY_BODY);
         assert_eq!(body["comments"].as_array().unwrap().len(), 2);
-        drop(requests);
 
         let held = fixture(ProviderKind::Forgejo, before_send(json!([review("PENDING")])));
         assert!(submit_review(&held.adapter, true, &held.repository, draft()).await.is_err());

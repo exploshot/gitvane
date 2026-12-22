@@ -36,7 +36,9 @@ use team_docs::DeviceId;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, mpsc};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request, Response,
+};
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::daemon_runtime::{
     FINISH_SIGNAL_PROTOCOL, SOCKET_NAME, TOKEN_BYTES, TOKEN_NAME, run_host_directory,
@@ -206,14 +208,20 @@ async fn a_silent_configured_daemon_does_not_hide_the_host(
     std::fs::remove_dir_all(silent).unwrap();
 }
 
+struct KeepUpgrade<'a>(&'a mut Option<Request>);
+
+impl Callback for KeepUpgrade<'_> {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        *self.0 = Some(request.clone());
+        Ok(response)
+    }
+}
+
 async fn relay_until_asked(listener: UnixListener, host: PathBuf) {
     loop {
         let (stream, _) = listener.accept().await.unwrap();
         let mut upgrade = None;
-        let keep = |request: &Request, response: Response| {
-            upgrade = Some(request.clone());
-            Ok(response)
-        };
+        let keep = KeepUpgrade(&mut upgrade);
         let Ok(mut caller) = tokio_tungstenite::accept_hdr_async(stream, keep).await else {
             continue;
         };

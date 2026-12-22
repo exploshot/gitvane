@@ -60,7 +60,7 @@ async fn one_cache_pass_plans_capped_online_batches() {
 }
 
 #[test]
-fn an_online_batch_policy_failure_is_reported_and_kept() {
+fn an_online_batch_policy_failure_is_surfaced_once_per_scan() {
     let empty = |policy_failure: Option<Error>| FetchedReleases {
         rows: Vec::new(),
         failed: BTreeMap::new(),
@@ -72,12 +72,12 @@ fn an_online_batch_policy_failure_is_reported_and_kept() {
         today: 0,
         fetched_at_millis: 0,
     };
-    let failure = Error::Validation { reason: "policy".to_owned() };
-    let batch = empty(Some(failure));
-    assert!(matches!(batch.incident(), Some(Error::Validation { .. })));
+    let batch = empty(Some(Error::Validation { reason: "policy".to_owned() }));
+    assert!(batch.incident().is_none());
 
     let mut scan = ReleaseScan::begin(empty(None));
-    scan.absorb(batch);
+    assert!(matches!(scan.absorb(batch.clone()), Some(Error::Validation { .. })));
+    assert!(scan.absorb(batch).is_none());
     let ReleaseFetch::Fetched(aggregate) = scan.snapshot() else {
         panic!("scan snapshot must be fetched");
     };

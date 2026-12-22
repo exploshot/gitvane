@@ -12,7 +12,7 @@ pub const MAX_REPOSITORY_IDENTITY_BYTES: usize = 4096;
 pub const MAX_TOOL_PAYLOAD_BYTES: usize = 65_536;
 pub const MAX_TOOL_CALL_ELAPSED_MS: u64 = 86_400_000;
 pub const TOOL_DIGEST_HEX_BYTES: usize = 64;
-pub const MAX_ROLE_TOOLS: usize = 5;
+pub const MAX_ROLE_TOOLS: usize = 6;
 pub const MAX_TOOL_PATH_BYTES: usize = 4096;
 pub const MAX_TOOL_TEXT_BYTES: usize = 4096;
 pub const MAX_TOOL_PATCH_BYTES: usize = MAX_TOOL_PAYLOAD_BYTES - MAX_TOOL_TEXT_BYTES;
@@ -245,12 +245,14 @@ fn de_elapsed<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result
 
 fn role_tools(role: AgentRole) -> &'static [GitVaneTool] {
     use GitVaneTool::{
-        CommitDiff, CommitProposal, ConflictProposal, RepositoryStatus, ReviewSuggestionDraft,
-        TeamDocumentEdge,
+        BlobRead, CodeGrep, CodeTree, CommitDiff, CommitProposal, ConflictProposal,
+        RepositoryStatus, ReviewSuggestionDraft, TeamDocumentEdge,
     };
     match role {
         AgentRole::Author => &[RepositoryStatus, CommitDiff, CommitProposal, TeamDocumentEdge],
-        AgentRole::Reviewer => &[RepositoryStatus, CommitDiff, ReviewSuggestionDraft],
+        AgentRole::Reviewer => {
+            &[RepositoryStatus, CommitDiff, ReviewSuggestionDraft, CodeGrep, CodeTree, BlobRead]
+        }
         AgentRole::Conflict => &[RepositoryStatus, CommitDiff, ConflictProposal],
     }
 }
@@ -791,6 +793,18 @@ pub enum GitVaneTool {
 }
 
 impl GitVaneTool {
+    pub const ALL: [Self; 9] = [
+        Self::RepositoryStatus,
+        Self::CommitDiff,
+        Self::ReviewSuggestionDraft,
+        Self::CommitProposal,
+        Self::ConflictProposal,
+        Self::TeamDocumentEdge,
+        Self::CodeGrep,
+        Self::CodeTree,
+        Self::BlobRead,
+    ];
+
     pub const fn wire_name(self) -> &'static str {
         match self {
             Self::RepositoryStatus => "repository_status",

@@ -968,10 +968,12 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                         result
                     }
                 } else {
+                    let arguments = match &request.arguments {
+                        Some(arguments) => json!(arguments),
+                        None => json!({}),
+                    };
                     let input: std::result::Result<ToolCallInput, _> =
-                        serde_json::from_value(json!({
-                            "name": name, "arguments": request.arguments
-                        }));
+                        serde_json::from_value(json!({"name": name, "arguments": arguments}));
                     match input {
                         Ok(input) => {
                             let output =

@@ -163,9 +163,14 @@ impl IssueIntake {
             };
             let stored = match issue_cache::load::<StoredIssueOutcome>(&self.store, &key).await {
                 Ok(stored) => stored,
-                Err(error) => {
-                    issue_cache::invalidate(&self.store, &key).await?;
-                    return Err(error);
+                Err(primary) => {
+                    return Err(match issue_cache::invalidate(&self.store, &key).await {
+                        Ok(()) => primary,
+                        Err(cleanup) => Error::PrimaryCleanup {
+                            primary: Box::new(primary),
+                            cleanup: Box::new(cleanup),
+                        },
+                    });
                 }
             };
             let now = now_millis()?;

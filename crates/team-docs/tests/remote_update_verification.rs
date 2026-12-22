@@ -2,9 +2,9 @@ use loro::{ExportMode, LoroDoc, VersionVector};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use team_docs::{
-    DeviceKey, KeyVault, MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS,
-    ReadMarksDocument, ReviewThreadDocument, SignedUpdate, ThreadAnchor, ThreadComment,
-    ThreadDocument, ThreadRecord,
+    DeviceKey, KeyVault, MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD,
+    MAX_PROVIDER_THREAD_BYTES, MAX_REVIEW_THREADS, ReadMarksDocument, ReviewThreadDocument,
+    SignedUpdate, ThreadAnchor, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord,
 };
 
 const LOCAL_PEER: u64 = 1;
@@ -238,6 +238,33 @@ fn oversize_thread_value_is_refused_and_document_unchanged() -> Result<()> {
     remote
         .get_map("local_threads")
         .insert("t1", encoded)
+        .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
+    refused_with(local.merge(&update_of(&remote)?), TeamDocumentRejection::ThreadTooLarge);
+    assert_eq!(local.snapshot()?, before);
+    Ok(())
+}
+
+#[test]
+fn oversize_provider_thread_is_refused_and_document_unchanged() -> Result<()> {
+    let local = ThreadDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let record = ThreadRecord {
+        origin: Some(ThreadOrigin { provider: "github".to_owned(), thread_id: "t1".to_owned() }),
+        path: Some("src/a.rs".to_owned()),
+        line: Some(1),
+        resolved: false,
+        comments: vec![ThreadComment {
+            external_id: None,
+            author: "ann".to_owned(),
+            body: "b".repeat(MAX_PROVIDER_THREAD_BYTES),
+        }],
+    };
+    let encoded = serde_json::to_string(&record)
+        .map_err(|_| Error::Validation { reason: "encode".to_owned() })?;
+    let remote = remote_of(&before)?;
+    remote
+        .get_map("provider_threads")
+        .insert("github:t1", encoded)
         .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
     refused_with(local.merge(&update_of(&remote)?), TeamDocumentRejection::ThreadTooLarge);
     assert_eq!(local.snapshot()?, before);

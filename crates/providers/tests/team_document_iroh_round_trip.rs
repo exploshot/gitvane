@@ -40,6 +40,7 @@ struct GitReplica {
     path: String,
     peer: u64,
     trusted: Vec<String>,
+    requesters: Mutex<Vec<DeviceId>>,
 }
 
 fn peer_ref(peer: u64) -> String {
@@ -68,9 +69,10 @@ impl TeamDocumentReplica for GitReplica {
     async fn converge(
         &self,
         document: String,
-        _requester: DeviceId,
+        requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged> {
+        self.requesters.lock().unwrap().push(requester);
         let merged = GraphDocument::new(self.peer)?;
         let reads = read_team_document_updates(&self.path, &document)?;
         for update in &reads.updates {
@@ -133,18 +135,21 @@ async fn iroh_round_trip_converges_both_repositories_and_reports_skipped_refs() 
         path: server_path.clone(),
         peer: SERVER_PEER,
         trusted: vec![client_device.to_hex()],
+        requesters: Mutex::default(),
     });
     let client_replica = GitReplica {
         path: client_path.clone(),
         peer: CLIENT_PEER,
         trusted: vec![server_device.to_hex()],
+        requesters: Mutex::default(),
     };
     let server = Arc::new(TeamDocumentEndpoint::bind(&server_key, None).await.unwrap());
     let port = server.bound_sockets().first().unwrap().port();
     let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     let serving = tokio::spawn({
         let server = Arc::clone(&server);
-        async move { server.serve(Arc::clone(&server_replica), server_replica).await }
+        let replica = Arc::clone(&server_replica);
+        async move { server.serve(Arc::clone(&replica), replica).await }
     });
     let client = TeamDocumentEndpoint::bind(&client_key, None).await.unwrap();
 
@@ -152,6 +157,7 @@ async fn iroh_round_trip_converges_both_repositories_and_reports_skipped_refs() 
         client.sync_with(&client_replica, DOCUMENT, &server_device, &[address]).await.unwrap();
 
     serving.abort();
+    assert_eq!(*server_replica.requesters.lock().unwrap(), vec![client_device]);
     assert_eq!(
         skipped,
         vec![SkippedTeamDocumentRef {
@@ -173,10 +179,18 @@ async fn a_document_request_from_an_untrusted_device_is_refused_as_untrusted_pee
     let server_key = device_key();
     let client_key = device_key();
     let server_device = server_key.device_id();
-    let server_replica =
-        Arc::new(GitReplica { path: server_path, peer: SERVER_PEER, trusted: Vec::new() });
-    let client_replica =
-        GitReplica { path: client_path, peer: CLIENT_PEER, trusted: vec![server_device.to_hex()] };
+    let server_replica = Arc::new(GitReplica {
+        path: server_path,
+        peer: SERVER_PEER,
+        trusted: Vec::new(),
+        requesters: Mutex::default(),
+    });
+    let client_replica = GitReplica {
+        path: client_path,
+        peer: CLIENT_PEER,
+        trusted: vec![server_device.to_hex()],
+        requesters: Mutex::default(),
+    };
     let server = Arc::new(TeamDocumentEndpoint::bind(&server_key, None).await.unwrap());
     let port = server.bound_sockets().first().unwrap().port();
     let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);

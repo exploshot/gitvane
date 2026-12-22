@@ -10,13 +10,13 @@ use store::{
     migrate_team_document,
 };
 use team_docs::{
-    ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument, ThreadOrigin, rejected,
+    MAX_PROVIDER_THREAD_BYTES, ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument,
+    ThreadOrigin, rejected,
 };
 
 use crate::branch_review::scoped_document_name;
 
 const LEGACY_NAME_SEPARATOR: char = '/';
-const MAX_THREAD_BYTES: usize = 1_048_576;
 const SNAPSHOT_HISTORY_DIVISOR: usize = 2;
 const MAX_SNAPSHOT_BYTES: usize = MAX_TEAM_DOCUMENT_BYTES / SNAPSHOT_HISTORY_DIVISOR;
 
@@ -77,7 +77,7 @@ fn require_bounded(threads: &[ProviderThread]) -> Result<()> {
     let mut snapshot_bytes = 0usize;
     for thread in threads {
         let thread_bytes = thread_size(thread);
-        if thread_bytes > MAX_THREAD_BYTES {
+        if thread_bytes > MAX_PROVIDER_THREAD_BYTES {
             return Err(rejected(TeamDocumentRejection::ThreadTooLarge));
         }
         snapshot_bytes = snapshot_bytes.saturating_add(thread_bytes);

@@ -677,6 +677,31 @@ async fn tool_list_exposes_only_the_five_bounded_gitvane_schemas() {
 }
 
 #[tokio::test]
+async fn optional_schema_fields_are_listed_but_not_required() {
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        ]),
+    );
+    let observed = channel.clone();
+    server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::BlobRead]))
+    .await
+    .unwrap();
+    let schema = observed.replies().await[1]["result"]["tools"][0]["inputSchema"].clone();
+    assert_eq!(schema["required"], json!(["blobOid", "path"]));
+    assert_eq!(schema["properties"]["lineRange"], json!({"type":"object"}));
+}
+
+#[tokio::test]
 async fn tool_list_filters_revoked_grants() {
     let authority =
         FakeAuthority::new(ToolDecision::Denied { source: ToolDecisionSource::RunFence });

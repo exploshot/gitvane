@@ -57,8 +57,16 @@ pub trait DaemonDeploymentConsent: Send + Sync {
         self.evaluate(request)
     }
 
-    fn connected(&self, _request: &RemoteDeploymentConsentRequest) -> Result<()> {
+    fn consume_one_connection(&self, _request: &RemoteDeploymentConsentRequest) -> Result<()> {
         Ok(())
+    }
+
+    fn authorize_again(
+        &self,
+        request: &RemoteDeploymentConsentRequest,
+    ) -> Result<DeploymentConsentToken> {
+        self.still_granted(request)?;
+        Ok(DeploymentConsentToken { request: request.clone() })
     }
 
     fn authorize(

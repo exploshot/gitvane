@@ -222,7 +222,7 @@ async fn stage_deployment_resources(
         .with_host_keys(capabilities.host_keys().to_vec())?
         .with_resource_bundle_status(ResourceBundleStatus::Available)
         .with_resources(bundle.consent_resources())?;
-    let consent = ssh.consent.authorize(&request)?;
+    let consent = ssh.consent.authorize_again(&request)?;
     let deployment_intent = intent.with_destination(
         intent.host().to_owned(),
         connected_destination.user().ok_or(RemoteConnectError::ConsentUnreadable)?.to_owned(),
@@ -514,19 +514,13 @@ pub async fn connect_headless_staged(
     let started = Instant::now();
     let staged = async {
         let deployment = connection.owned.take_deployment()?;
-        let status = stage_deployment_resources(
+        stage_deployment_resources(
             config.resolve()?,
             &intent,
             connection.connected_destination(),
             deployment,
         )
-        .await?;
-        let consent = Arc::clone(&config.consent);
-        let request = connection.consent_request().clone();
-        tokio::task::spawn_blocking(move || consent.connected(&request))
-            .await
-            .map_err(|_| RemoteConnectError::ConsentUnreadable)??;
-        Ok::<_, RemoteConnectError>(status)
+        .await
     }
     .await;
     trace_provisioning(intent.host(), started, &staged);

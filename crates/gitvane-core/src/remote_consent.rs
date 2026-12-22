@@ -412,7 +412,7 @@ impl DaemonDeploymentConsent for DeploymentConsentService {
         authorized(grant, request)
     }
 
-    fn connected(
+    fn consume_one_connection(
         &self,
         request: &RemoteDeploymentConsentRequest,
     ) -> std::result::Result<(), RemoteConnectError> {

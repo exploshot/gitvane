@@ -636,7 +636,7 @@ async fn daemon_refuses_to_control_gui_owned_run() {
 }
 
 #[tokio::test]
-async fn daemon_rejects_run_start_outside_the_authenticated_grant() {
+async fn an_agent_start_over_a_remote_socket_is_refused_without_persisting_a_run() {
     let fixture = fixture().await;
     let foreign = common::repository();
     let request = AgentRunRequest::new(
@@ -662,7 +662,7 @@ async fn daemon_rejects_run_start_outside_the_authenticated_grant() {
     ];
     let cli = Cli::try_parse_from(arguments).unwrap();
     let refusal = commands::run(cli.command, &cli.global).await.unwrap_err();
-    assert_eq!(refusal.code(), "repository_not_in_session");
+    assert_eq!(refusal.code(), "remote_connect_consent_missing");
     assert!(matches!(
         fixture.store.get_agent_run(request.run_id).await,
         Err(shared_errors::Error::AgentRun {

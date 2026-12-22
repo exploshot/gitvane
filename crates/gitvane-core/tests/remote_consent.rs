@@ -366,7 +366,7 @@ async fn a_withdrawn_consent_stops_a_connected_session_from_starting_agents() {
     let service = fixture.service(DurableGrantee::Gui, &fixture.first_artifact);
     let preview = fixture.preview(&service).await;
     service.grant(preview.clone()).unwrap();
-    service.connected(&preview).unwrap();
+    service.consume_one_connection(&preview).unwrap();
     assert!(matches!(service.evaluate(&preview), Err(RemoteConnectError::ConsentMissing)));
     assert!(service.still_granted(&preview).is_ok());
     assert!(service.revoke(&target()).unwrap());

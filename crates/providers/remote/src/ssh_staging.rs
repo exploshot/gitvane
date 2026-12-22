@@ -18,8 +18,7 @@ use shared_types::daemon_probe::DaemonProbeIdentity;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_connect::{duration_ms, valid_ssh_host};
 use shared_types::remote_consent::{
-    LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT, MAX_REMOTE_CONSENT_HOST_KEYS, RemoteDeploymentTarget,
-    valid_host_key_fingerprint,
+    LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT, RemoteDeploymentTarget, valid_host_key_fingerprint,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -692,15 +691,23 @@ fn decode_capabilities(bytes: &[u8], trust: Trust) -> Result<SshHostCapabilities
         host_keys: Vec::new(),
     })
 }
-fn reported_host_keys(diagnostic: &[u8]) -> Vec<String> {
-    String::from_utf8_lossy(diagnostic)
+fn reported_host_keys(ssh_log: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(ssh_log);
+    let mut reports = text
         .lines()
         .filter_map(|line| line.trim_end_matches('\r').strip_prefix(HOST_KEY_REPORT_PREFIX))
         .map(|report| report.trim_start_matches(HOST_KEY_REPORT_SEPARATORS))
-        .filter(|fingerprint| valid_host_key_fingerprint(fingerprint))
-        .take(MAX_REMOTE_CONSENT_HOST_KEYS)
-        .map(str::to_owned)
-        .collect()
+        .filter(|fingerprint| valid_host_key_fingerprint(fingerprint));
+    match (reports.next(), reports.next()) {
+        (Some(fingerprint), None) => vec![fingerprint.to_owned()],
+        _ => Vec::new(),
+    }
+}
+async fn read_ssh_log(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let budget = OUTPUT_LIMIT as u64 + 1;
+    tokio::fs::File::open(path).await?.take(budget).read_to_end(&mut bytes).await?;
+    Ok(bytes)
 }
 fn valid_identity(identity: &str) -> bool {
     let parts: Vec<_> = identity.split(':').collect();
@@ -773,7 +780,9 @@ async fn execute(
     } else {
         OPERATION_LIMIT
     };
-    let mut command = command(trust, script, arguments)?;
+    let ssh_log =
+        tempfile::NamedTempFile::new().map_err(|error| io(phase, "create_ssh_log", error))?;
+    let mut command = command(trust, script, arguments, ssh_log.path())?;
     let mut child = crate::ssh_spawn::spawn_with_retry_async(|| command.spawn())
         .await
         .map_err(|error| io(phase, "spawn_ssh", error))?;
@@ -867,14 +876,17 @@ async fn execute(
             status = Err(append_error(status, error));
         }
     }
+    let report =
+        read_ssh_log(ssh_log.path()).await.map_err(|error| io(phase, "read_ssh_log", error))?;
     let mut output = retained_stdout.lock().await;
     let diagnostic = retained_stderr.lock().await;
-    if output.overflow || diagnostic.overflow {
+    if output.overflow || diagnostic.overflow || report.len() > OUTPUT_LIMIT {
         status = Err(append_error(status, Error::OutputTooLarge { phase }));
     }
-    status = status
-        .map_err(|error| crate::ssh_capture::classify_connect_error(error, &diagnostic.bytes));
-    let host_keys = reported_host_keys(&diagnostic.bytes);
+    let diagnostics = [report.as_slice(), diagnostic.bytes.as_slice()].concat();
+    status =
+        status.map_err(|error| crate::ssh_capture::classify_connect_error(error, &diagnostics));
+    let host_keys = reported_host_keys(&report);
     Ok(Capture { stdout: std::mem::take(&mut output.bytes), status, host_keys })
 }
 async fn join_reader(mut task: JoinHandle<std::io::Result<()>>, phase: Phase) -> Result<()> {
@@ -957,7 +969,12 @@ fn validate_trust_paths(trust: &Trust) -> Result<()> {
     }
     Ok(())
 }
-fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
+fn command(
+    trust: &Trust,
+    body: &str,
+    arguments: &[String],
+    ssh_log: &std::path::Path,
+) -> Result<Command> {
     let script = format!("{POLICY}\n{body}");
     let mut remote = format!("sh -c {} sh", quote(&script));
     for argument in arguments {
@@ -966,7 +983,7 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     }
     let mut command = Command::new(&trust.executable);
     add_hardened_arguments(&mut command);
-    command.args(HOST_KEY_REPORT_OPTIONS);
+    command.args(HOST_KEY_REPORT_OPTIONS).arg("-E").arg(ssh_log);
     if let Some(host) = &trust.pinned_host {
         add_pinned_host(
             &mut command,

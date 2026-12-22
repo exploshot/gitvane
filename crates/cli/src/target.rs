@@ -8,7 +8,7 @@ use gitvane_core::remote_routing::settle_read;
 use gitvane_core::run_host::{self, RunHost, client_hello, read_token};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, ClientInvalidations, RemoteClient, TransportLimits};
-use shared_errors::{Error, RemoteProtocolRefusal};
+use shared_errors::{Error, RemoteConnectError, RemoteProtocolRefusal};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::parse_repository_endpoint;
 use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
@@ -18,6 +18,7 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RequestId, RpcOperation, RpcRequest,
     RpcResponse,
 };
+use shared_types::remote_workers::WorkerControlOperation;
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress, RepositorySettings,
@@ -69,6 +70,7 @@ const LEASE_CAPACITY: usize = 1;
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
+const FORWARDED_START_REFUSED: &str = "gv cannot tell which computer this --remote socket leads to, so it starts no agent over it; approve the computer with `gv remote-host consent grant` and start the agent with `gv remote worker launch`";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
@@ -163,6 +165,7 @@ pub struct Remote {
     recovery_failed: AtomicBool,
     grant: RemoteGrantId,
     repository_path: String,
+    forwarded: bool,
 }
 
 pub struct TransportResponse {
@@ -1994,7 +1997,7 @@ impl Remote {
         let (Some((grant, repository_path)), None) = (matches.next(), matches.next()) else {
             return Err(Error::RepositoryNotInSession { path: None }.into());
         };
-        Self::new(client, grant, repository_path)
+        Ok(Self { forwarded: true, ..Self::new(client, grant, repository_path)? })
     }
 
     fn new(
@@ -2011,6 +2014,7 @@ impl Remote {
             recovery_failed: AtomicBool::new(false),
             grant,
             repository_path,
+            forwarded: false,
         })
     }
 
@@ -2058,7 +2062,16 @@ impl Remote {
         }
     }
 
+    fn refuse_unconsented_start(&self, operation: &RepositoryOperation) -> Result<(), Failure> {
+        if !self.forwarded || !starts_agent(operation) {
+            return Ok(());
+        }
+        let (code, class) = RemoteConnectError::ConsentMissing.typed_code_class();
+        Err(Failure::Remote { code, class, message: FORWARDED_START_REFUSED.to_owned() })
+    }
+
     async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult, Failure> {
+        self.refuse_unconsented_start(&operation)?;
         let result =
             Self::settle_response(self.client.request(self.grant.clone(), operation).await)?;
         self.recover_after_response().await;
@@ -2070,6 +2083,7 @@ impl Remote {
         operation: RepositoryOperation,
         sender: tokio::sync::oneshot::Sender<RequestId>,
     ) -> Result<RepositoryResult, Failure> {
+        self.refuse_unconsented_start(&operation)?;
         let result = Self::settle_response(
             self.client.request_with_id(self.grant.clone(), operation, sender).await,
         )?;
@@ -2104,6 +2118,23 @@ impl Remote {
             RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
         }
     }
+}
+
+fn starts_agent(operation: &RepositoryOperation) -> bool {
+    matches!(
+        operation,
+        RepositoryOperation::AgentRun(
+            AgentRunOperation::Start(_)
+                | AgentRunOperation::StartInjected { .. }
+                | AgentRunOperation::StartAuthor { .. }
+                | AgentRunOperation::Resume { .. }
+        ) | RepositoryOperation::Flow(
+            FlowOperation::Start { .. }
+                | FlowOperation::Approve { .. }
+                | FlowOperation::Resume { .. }
+        ) | RepositoryOperation::ConflictDispatch { .. }
+            | RepositoryOperation::WorkerControl(WorkerControlOperation::Launch { .. })
+    )
 }
 
 fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {

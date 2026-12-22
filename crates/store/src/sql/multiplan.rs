@@ -1460,14 +1460,12 @@ pub fn multiplan_prs_for_repository(
     let repository_id = repository_id.to_owned();
     let durable = store.durable_handle();
     store.read_blocking(move || {
-        let entries = durable
+        let mut ids = durable
             .snapshot()?
-            .scan_prefix(&MULTIPLAN_REPOSITORY_PRS, &RecordKey::new().text(&repository_id))?;
-        if entries.len() > MAX_MULTIPLAN_ENTRIES {
+            .scan_values(&MULTIPLAN_REPOSITORY_PRS, &RecordKey::new().text(&repository_id))?;
+        if ids.len() > MAX_MULTIPLAN_ENTRIES {
             return Err(invalid());
         }
-        let mut ids: Vec<(String, String)> =
-            entries.into_iter().map(|(_, record)| record.value).collect();
         ids.sort_by(|left, right| (&left.1, &left.0).cmp(&(&right.1, &right.0)));
         Ok(ids)
     })
@@ -1628,9 +1626,8 @@ pub fn load_multiplan_pr_heads(store: &SqlStore, id: &str) -> Result<HashMap<Str
     store.read_blocking(move || {
         Ok(durable
             .snapshot()?
-            .scan_prefix(&MULTIPLAN_PR_HEADS, &multiplan_key(&id))?
+            .scan_values(&MULTIPLAN_PR_HEADS, &multiplan_key(&id))?
             .into_iter()
-            .map(|(_, record)| record.value)
             .collect())
     })
 }

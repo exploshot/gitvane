@@ -40,10 +40,6 @@ impl ProviderHost {
         }
         Ok(Self(normalized))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 // see NGG-344: url::Url::host_str yields the bracketed form for an address

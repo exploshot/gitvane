@@ -109,11 +109,7 @@ fn index_entries(
     keyspace: &crate::engine::Keyspace<(i64, String)>,
     prefix: &RecordKey,
 ) -> Result<Vec<(i64, String)>> {
-    let mut entries: Vec<(i64, String)> = snapshot
-        .scan_prefix(keyspace, prefix)?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let mut entries = snapshot.scan_values(keyspace, prefix)?;
     newest_first(&mut entries);
     Ok(entries)
 }

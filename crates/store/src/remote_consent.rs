@@ -1,5 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use shared_errors::{Error, Result};
 use shared_types::remote_consent::{
     MAX_REMOTE_CONSENT_KEY_BYTES, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest,
@@ -9,7 +7,7 @@ use crate::SqlStore;
 use crate::authorized_repository::DurableGrantee;
 use crate::durable_blob::{self, grantee_key, grantee_prefix};
 use crate::engine::{REMOTE_DEPLOYMENT_CONSENT, RecordVersion, WriteSet};
-use crate::error::{store_err, store_failure};
+use crate::error::{current_unix_seconds, store_err, store_failure};
 use crate::sql::payload_bytes_of;
 
 const SUBJECT: &str = REMOTE_DEPLOYMENT_CONSENT.name();
@@ -31,8 +29,8 @@ pub fn record_remote_deployment_consent(
     grantee: DurableGrantee,
     request: &RemoteDeploymentConsentRequest,
 ) -> Result<RemoteDeploymentConsentGrant> {
-    let grant =
-        RemoteDeploymentConsentGrant::approve(request, current_unix_seconds()?).map_err(refusal)?;
+    let grant = RemoteDeploymentConsentGrant::approve(request, current_unix_seconds(SUBJECT)?)
+        .map_err(refusal)?;
     put_remote_deployment_consent(store, grantee, &grant)?;
     Ok(grant)
 }
@@ -187,14 +185,6 @@ fn validate_key(key: &str) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-fn current_unix_seconds() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(store_err("current_unix_seconds", SUBJECT))?
-        .as_secs();
-    i64::try_from(elapsed).map_err(store_err("current_unix_seconds", SUBJECT))
 }
 
 fn refusal(error: shared_errors::RemoteConnectError) -> Error {

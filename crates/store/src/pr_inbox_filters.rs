@@ -158,12 +158,7 @@ pub fn upsert_saved_pr_inbox_filter(
 pub fn load_saved_pr_inbox_filters(store: &SqlStore) -> Result<SavedPrInboxFilterLoad> {
     let page = usize::try_from(SAVED_PR_INBOX_FILTER_LIST_LIMIT)
         .map_err(|_| Error::Validation { reason: LIST_LIMIT_UNREPRESENTABLE.to_owned() })?;
-    let mut rows: Vec<StoredSavedPrInboxFilter> = store
-        .durable()
-        .scan(&SAVED_PR_INBOX_FILTERS)?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let mut rows = store.durable().scan_values(&SAVED_PR_INBOX_FILTERS)?;
     rows.sort_by(|left, right| {
         left.sort_order.cmp(&right.sort_order).then_with(|| left.id.cmp(&right.id))
     });

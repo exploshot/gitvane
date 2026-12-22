@@ -1280,9 +1280,8 @@ fn fetch_review_analysis_header(
         return Ok(None);
     }
     let row = snapshot
-        .scan_prefix(&REVIEW_ANALYSES, &pull_request_key(&owned.pull_request_id))?
+        .scan_values(&REVIEW_ANALYSES, &pull_request_key(&owned.pull_request_id))?
         .into_iter()
-        .map(|(_, record)| record.value)
         .find(|row| {
             row.provider_account_id == owned.account_id
                 && row.provider_repository_id == owned.repository_id
@@ -1503,10 +1502,7 @@ pub(crate) fn list_configured_review_teammates(
 ) -> Result<Vec<String>> {
     let account_id = require_account(snapshot, provider_account_id)?;
     let rows = snapshot
-        .scan_prefix(&REVIEW_ANALYSIS_TEAMMATES, &RecordKey::new().text(account_id.as_str()))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect::<Vec<_>>();
+        .scan_values(&REVIEW_ANALYSIS_TEAMMATES, &RecordKey::new().text(account_id.as_str()))?;
     if rows.len() > MAX_CONFIGURED_REVIEW_TEAMMATES {
         return Err(list_limit_exceeded(
             TEAMMATES_OPERATION,

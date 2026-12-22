@@ -39,10 +39,6 @@ impl CredentialReference {
         }
         Ok(Self(raw.to_string()))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 fn invalid(reason: &'static str) -> Error {

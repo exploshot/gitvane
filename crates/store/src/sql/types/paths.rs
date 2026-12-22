@@ -54,10 +54,6 @@ impl RepoRelativePath {
         }
         Ok(Self(raw.to_string()))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl LocalDirectoryPath {
@@ -74,10 +70,6 @@ impl LocalDirectoryPath {
             }
         }
         Ok(Self(raw.to_string()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 }
 

@@ -63,11 +63,7 @@ pub(crate) fn stored_for_draft(
     snapshot: &Snapshot,
     review_draft_id: &RecordId,
 ) -> Result<Vec<StoredDraftComment>> {
-    Ok(snapshot
-        .scan_prefix(&DRAFT_COMMENTS, &draft_prefix(review_draft_id))?
-        .into_iter()
-        .map(|(_, entry)| entry.value)
-        .collect())
+    snapshot.scan_values(&DRAFT_COMMENTS, &draft_prefix(review_draft_id))
 }
 
 fn owner_of(snapshot: &Snapshot, comment_id: &RecordId) -> Result<Option<RecordId>> {

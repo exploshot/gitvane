@@ -44,11 +44,7 @@ fn host_key(host: &ProviderHost, id: &RecordId) -> RecordKey {
 }
 
 fn all_accounts(snapshot: &Snapshot) -> Result<Vec<ProviderAccountRecord>> {
-    Ok(snapshot
-        .scan_prefix(&PROVIDER_ACCOUNTS, &RecordKey::new())?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect())
+    snapshot.scan_values(&PROVIDER_ACCOUNTS, &RecordKey::new())
 }
 
 pub(crate) fn stage_upsert(

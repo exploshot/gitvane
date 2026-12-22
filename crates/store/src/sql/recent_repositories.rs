@@ -88,11 +88,7 @@ fn list(
     snapshot: &Snapshot,
     profile: RecentRepositoryProfile,
 ) -> Result<Vec<RecentRepositoryEntry>> {
-    let mut rows: Vec<StoredRecentRepository> = snapshot
-        .scan_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let mut rows = snapshot.scan_values(&RECENT_REPOSITORIES, &profile_prefix(profile))?;
     if rows.len() > RECENT_REPOSITORY_LIMIT {
         return Err(Error::Validation { reason: TOO_MANY_ENTRIES.to_string() });
     }
@@ -220,8 +216,7 @@ pub fn list_pinned_repositories(
     engine: &Engine,
     profile: RecentRepositoryProfile,
 ) -> Result<Vec<String>> {
-    let pins = engine.snapshot()?.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
-    Ok(pins.into_iter().map(|(_, pin)| pin.value).collect())
+    engine.snapshot()?.scan_values(&PINNED_REPOSITORIES, &profile_prefix(profile))
 }
 
 pub fn set_pinned_repository(

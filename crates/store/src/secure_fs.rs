@@ -1,9 +1,9 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 
-use crate::error::store_err;
+use crate::error::{store_err, store_failure};
 
 pub const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
@@ -79,10 +79,8 @@ pub(crate) fn prepare_private_file_parent(path: &Path) -> Result<PrivateFilePare
     let directory = open_owned_directory(parent)?;
     let name = path
         .file_name()
-        .ok_or_else(|| Error::Store {
-            operation: CREATE_FILE_OPERATION,
-            table: SECURE_FS_SUBJECT.to_string(),
-            detail: MISSING_FILE_NAME_DETAIL.to_string(),
+        .ok_or_else(|| {
+            store_failure(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT, MISSING_FILE_NAME_DETAIL)
         })?
         .to_os_string();
     Ok(PrivateFileParent { path: parent.to_path_buf(), directory, name })
@@ -119,11 +117,7 @@ fn ensure_directory(path: &Path) -> Result<()> {
     if path.is_dir() {
         return Ok(());
     }
-    Err(Error::Store {
-        operation: CREATE_DIRECTORY_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: NOT_A_DIRECTORY_DETAIL.to_string(),
-    })
+    Err(store_failure(CREATE_DIRECTORY_OPERATION, SECURE_FS_SUBJECT, NOT_A_DIRECTORY_DETAIL))
 }
 
 #[cfg(unix)]
@@ -166,11 +160,7 @@ fn open_private_new_at(directory: &File, name: &std::ffi::OsStr, _path: &Path) -
     if file.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?.is_file() {
         return Ok(file);
     }
-    Err(Error::Store {
-        operation: CREATE_FILE_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: IRREGULAR_FILE_DETAIL.to_string(),
-    })
+    Err(store_failure(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT, IRREGULAR_FILE_DETAIL))
 }
 
 #[cfg(unix)]
@@ -190,11 +180,7 @@ fn publish_private_staging_file(
     let destination =
         target.directory.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
     if source.dev() != destination.dev() || source.ino() != destination.ino() {
-        return Err(Error::Store {
-            operation: CREATE_FILE_OPERATION,
-            table: SECURE_FS_SUBJECT.to_string(),
-            detail: CHANGED_FILE_DETAIL.to_string(),
-        });
+        return Err(store_failure(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT, CHANGED_FILE_DETAIL));
     }
     renameat_with(
         &file.parent.directory,
@@ -216,20 +202,12 @@ pub(crate) fn open_private_directory(path: &Path) -> Result<File> {
     let restricted =
         directory.metadata().map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))?;
     if restricted.uid() != rustix::process::geteuid().as_raw() {
-        return Err(Error::Store {
-            operation: RESTRICT_OPERATION,
-            table: SECURE_FS_SUBJECT.to_string(),
-            detail: FOREIGN_DIRECTORY_DETAIL.to_string(),
-        });
+        return Err(store_failure(RESTRICT_OPERATION, SECURE_FS_SUBJECT, FOREIGN_DIRECTORY_DETAIL));
     }
     if restricted.mode() & 0o7777 == PRIVATE_DIRECTORY_MODE {
         return Ok(directory);
     }
-    Err(Error::Store {
-        operation: RESTRICT_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: PRIVATE_DIRECTORY_DETAIL.to_string(),
-    })
+    Err(store_failure(RESTRICT_OPERATION, SECURE_FS_SUBJECT, PRIVATE_DIRECTORY_DETAIL))
 }
 
 #[cfg(unix)]
@@ -251,11 +229,7 @@ fn open_owned_directory(path: &Path) -> Result<File> {
     if metadata.uid() == rustix::process::geteuid().as_raw() {
         return Ok(directory);
     }
-    Err(Error::Store {
-        operation: RESTRICT_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: FOREIGN_DIRECTORY_DETAIL.to_string(),
-    })
+    Err(store_failure(RESTRICT_OPERATION, SECURE_FS_SUBJECT, FOREIGN_DIRECTORY_DETAIL))
 }
 
 #[cfg(unix)]
@@ -272,11 +246,7 @@ fn validate_parent_identity(parent: &PrivateFileParent) -> Result<()> {
     {
         return Ok(());
     }
-    Err(Error::Store {
-        operation: CREATE_FILE_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: CHANGED_FILE_DETAIL.to_string(),
-    })
+    Err(store_failure(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT, CHANGED_FILE_DETAIL))
 }
 
 #[cfg(unix)]
@@ -305,11 +275,7 @@ fn validate_entry_identity(
     {
         return Ok(());
     }
-    Err(Error::Store {
-        operation: CREATE_FILE_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: CHANGED_FILE_DETAIL.to_string(),
-    })
+    Err(store_failure(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT, CHANGED_FILE_DETAIL))
 }
 
 #[cfg(not(unix))]
@@ -336,11 +302,7 @@ fn publish_private_staging_file(
     _file: &PrivateStagingFile,
     _target: &PrivateFileParent,
 ) -> Result<()> {
-    Err(Error::Store {
-        operation: CREATE_FILE_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: PUBLICATION_UNSUPPORTED_DETAIL.to_string(),
-    })
+    Err(store_failure(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT, PUBLICATION_UNSUPPORTED_DETAIL))
 }
 
 #[cfg(not(unix))]
@@ -358,11 +320,7 @@ fn validate_parent_identity(parent: &PrivateFileParent) -> Result<()> {
     if parent.path.is_dir() {
         return Ok(());
     }
-    Err(Error::Store {
-        operation: CREATE_FILE_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: CHANGED_FILE_DETAIL.to_string(),
-    })
+    Err(store_failure(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT, CHANGED_FILE_DETAIL))
 }
 
 #[cfg(not(unix))]
@@ -378,9 +336,5 @@ fn validate_entry_identity(
     if directory.is_dir() && expected.is_file() {
         return Ok(());
     }
-    Err(Error::Store {
-        operation: CREATE_FILE_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: CHANGED_FILE_DETAIL.to_string(),
-    })
+    Err(store_failure(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT, CHANGED_FILE_DETAIL))
 }

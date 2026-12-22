@@ -31,13 +31,17 @@ fn value_row(value: &CardValue) -> Div {
     };
     layout::inline(layout::COMPACT)
         .min_w_0()
+        .debug_selector(|| value.text.clone())
         .children(
             value.avatar.as_ref().map(|login| avatar(initials(login), theme::ISSUE_AVATAR_PX)),
         )
         .children(value.color.map(status_dot))
         .child(text)
         .children(value.tag.as_ref().map(|tag| {
-            div().flex_none().child(badge(SharedString::from(tag.clone()), BadgeTone::Neutral))
+            div().flex_none().child(
+                badge(SharedString::from(tag.clone()), BadgeTone::Neutral)
+                    .debug_selector(|| tag.clone()),
+            )
         }))
 }
 
@@ -183,9 +187,9 @@ pub fn issue_detail_content(
         (
             copy::TRIAGE_LINKS,
             (!issue.linked_issues.is_empty()).then(|| {
-                layout::column(layout::COMPACT).children(issue.linked_issues.iter().map(|link| {
-                    muted_text(format!("{}  {}  {}", link.link_type, link.issue_id, link.summary))
-                }))
+                layout::column(layout::COMPACT).children(
+                    issue.linked_issues.iter().map(|link| value_row(&CardValue::from(link))),
+                )
             }),
         ),
         (copy::ISSUE_LINKED_PULL_REQUESTS, pull_requests),

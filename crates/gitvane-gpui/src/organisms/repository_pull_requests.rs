@@ -299,8 +299,16 @@ fn linked(
 ) -> Div {
     let filter = panel.filter;
     let visible = &panel.shown;
-    v_flex().flex_1().min_h_0().gap_1().child(
-        if (view.loading || view.paging) && visible.is_empty() {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .gap_1()
+        .children(
+            view.local.as_ref().map(|rows| {
+                local_list(rows, panel.local_form, &panel.branches, on_action).flex_none()
+            }),
+        )
+        .child(if (view.loading || view.paging) && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
@@ -310,8 +318,7 @@ fn linked(
             filtered_out(filter, on_action).into_any_element()
         } else {
             repository_list(visible, panel, on_action).into_any_element()
-        },
-    )
+        })
 }
 
 fn unloaded() -> Div {

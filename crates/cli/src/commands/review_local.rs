@@ -29,7 +29,6 @@ use crate::views;
 
 const INVALID_REQUEST: &str = "local review request is invalid";
 const REPOSITORY_MISMATCH: &str = "local review request targets a different repository";
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const LOCAL_CHECK_VM_UNAVAILABLE: &str = "local check microVM unavailable";
 const HUMAN_OUTPUT_BYTES: usize = 32_768;
 const ADVANCE_COMMAND: &str = "review.local.advance";
@@ -314,7 +313,7 @@ where
             scope.validate_repository_admission(&admission)?;
             let repository_path = path
                 .to_str()
-                .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })?;
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?;
             let outcome = operation(store.as_ref(), repository_path, &request)?;
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;

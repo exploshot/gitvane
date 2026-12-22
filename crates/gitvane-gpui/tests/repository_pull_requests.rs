@@ -1188,3 +1188,69 @@ fn a_stack_layer_with_an_open_pull_request_resolves_it_and_opens_it_in_app() {
     assert_eq!(stacks.pull_request_number(0), Ok(FIRST_KEY));
     assert!(stacks.pull_request_number(1).is_err());
 }
+
+struct LinkedLocalHost {
+    model: RepositoryPullRequestsModel,
+    scroll: ScrollHandle,
+}
+
+impl Render for LinkedLocalHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use gitvane_gpui::organisms::{
+            RepositoryPullRequestsHandler, RepositoryPullRequestsView,
+            repository_pull_requests_panel,
+        };
+        let handler: RepositoryPullRequestsHandler = std::rc::Rc::new(|_, _| {});
+        repository_pull_requests_panel(
+            &RepositoryPullRequestsView {
+                body: self.model.body(),
+                syncing: false,
+                selected: None,
+                marked: self.model.marked(),
+                collapsed_stacks: self.model.collapsed_stacks(),
+                local_form: self.model.local_form(),
+                filter: self.model.filter(),
+                shown: self.model.shown_rows(),
+                density: gitvane_gpui::model::PrDensity::Comfortable,
+                scroll: &self.scroll,
+                now_seconds: NOW,
+                offline: self.model.offline(),
+                branches: Vec::new(),
+            },
+            div(),
+            &handler,
+        )
+    }
+}
+
+#[test]
+fn linked_repository_keeps_local_pull_requests() {
+    use gitvane_core::repository_pull_requests::LocalListing;
+    use gitvane_gpui::element_ids::{REPO_PR_LOCAL_SELECTOR, local_pull_request_row_id};
+    let mut listing = pull_request_support::linked_listing(vec![pull_request(NUMBER_FIRST, false)]);
+    listing.local = LocalListing::Listed(vec![git_engine::LocalPullRequest {
+        id: shared_types::LocalPullRequestId::new("local-review"),
+        title: "Local change".into(),
+        state: git_engine::LocalPullRequestState::Open,
+        base_oid: "a".repeat(40),
+        head_oid: "b".repeat(40),
+        revision: 1,
+        revision_oid: "c".repeat(40),
+        merge_oid: None,
+    }]);
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(Box::new(listing)));
+    assert_eq!(model.visible_rows().len(), 1);
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (host, window) =
+        cx.add_window_view(move |_, _| LinkedLocalHost { model, scroll: ScrollHandle::new() });
+    support::redraw(window);
+    assert!(support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).is_some());
+    assert!(support::bounds(window, local_pull_request_row_id(0).to_string()).is_some());
+    for state in [PullRequestStateFilter::Closed, PullRequestStateFilter::Open] {
+        host.update(window, |host, _| assert!(host.model.set_state_filter(state)));
+        support::redraw(window);
+        assert!(support::bounds(window, local_pull_request_row_id(0).to_string()).is_some());
+    }
+}

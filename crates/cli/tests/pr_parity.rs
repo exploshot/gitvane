@@ -1156,3 +1156,31 @@ async fn pr_start_does_not_open_for_stale_ref_or_disconnected_account() {
     assert_eq!(refused.code(), "pull_request_start");
     assert_eq!(disconnected.snapshots.load(Ordering::SeqCst), 1);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn start_rejects_non_utf8_repository_with_typed_path_error() {
+    use std::os::unix::ffi::OsStringExt;
+    let path = std::path::PathBuf::from(std::ffi::OsString::from_vec(b"/repository-\xff".to_vec()));
+    let source = StartSource { snapshots: AtomicUsize::new(0), connected: true };
+    let cli = Cli::try_parse_from([
+        "gv",
+        "pr",
+        "start",
+        "--remote-ref-name",
+        REMOTE_REF,
+        "--expected-oid",
+        START_OID,
+    ])
+    .expect("start command");
+    let gitvane_cli::commands::Command::Pr { command } = cli.command else { panic!("PR command") };
+    let result =
+        gitvane_cli::commands::pr::start_command_with_source(command, &path, &source, |_| {
+            panic!("must not open browser")
+        })
+        .await;
+    assert!(
+        matches!(result, Err(gitvane_cli::Failure::Local(Error::RepositoryPathUnavailable { path: rejected })) if rejected == path)
+    );
+    assert_eq!(source.snapshots.load(Ordering::SeqCst), 0);
+}

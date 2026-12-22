@@ -1,13 +1,20 @@
-use shared_errors::{CompanionRejection, Error, Result};
-use shared_types::companion::{CompanionCapability, CompanionDevice};
+use std::cmp::Reverse;
 
-use crate::engine::{COMPANION_DEVICES, RecordKey, WriteSet};
+use shared_errors::{CompanionRejection, Error, Result};
+use shared_types::companion::{CompanionActionRecord, CompanionCapability, CompanionDevice};
+
+use crate::engine::{COMPANION_ACTIONS, COMPANION_DEVICES, RecordKey, WriteSet};
 use crate::sql::worker::SqlStore;
 
 const MAX_COMPANION_DEVICES: usize = 16;
+const MAX_ACTIONS_PER_DEVICE: usize = 100;
 
 fn device_key(device: &str) -> RecordKey {
     RecordKey::new().text(device)
+}
+
+fn action_key(action: &CompanionActionRecord) -> RecordKey {
+    device_key(&action.device).u64(action.sequence)
 }
 
 pub fn pair_companion_device(store: &SqlStore, phone: &CompanionDevice) -> Result<CompanionDevice> {
@@ -84,4 +91,50 @@ pub fn revoke_companion_device(store: &SqlStore, device: &str) -> Result<bool> {
         }
         Ok((writes, held.is_some()))
     })
+}
+
+pub fn begin_companion_action(store: &SqlStore, action: &CompanionActionRecord) -> Result<()> {
+    let refused = |reason| Error::Companion { reason };
+    let device = device_key(&action.device);
+    store.durable().commit_optimistic(|snapshot| {
+        let held = snapshot
+            .get(&COMPANION_DEVICES, &device)?
+            .ok_or_else(|| refused(CompanionRejection::NotPaired))?;
+        let mut phone = held.value;
+        if !phone.capabilities.contains(&action.capability) {
+            return Err(refused(CompanionRejection::CapabilityMissing));
+        }
+        let logged = snapshot.scan_prefix(&COMPANION_ACTIONS, &device)?;
+        if logged.last().is_some_and(|(_, last)| last.value.sequence >= action.sequence) {
+            return Err(refused(CompanionRejection::ActionReplayed));
+        }
+        phone.last_active_ms = Some(action.at_ms);
+        let mut writes = WriteSet::new();
+        writes.put_if(&COMPANION_DEVICES, &device, held.version, &phone)?;
+        writes.put(&COMPANION_ACTIONS, &action_key(action), action)?;
+        let surplus = (logged.len() + 1).saturating_sub(MAX_ACTIONS_PER_DEVICE);
+        for (oldest, _) in logged.iter().take(surplus) {
+            writes.delete(&COMPANION_ACTIONS, oldest)?;
+        }
+        Ok((writes, ()))
+    })
+}
+
+pub fn finish_companion_action(store: &SqlStore, action: &CompanionActionRecord) -> Result<()> {
+    store.durable().commit_optimistic(|_| {
+        let mut writes = WriteSet::new();
+        writes.put(&COMPANION_ACTIONS, &action_key(action), action)?;
+        Ok((writes, ()))
+    })
+}
+
+pub fn list_companion_actions(
+    store: &SqlStore,
+    device: Option<&str>,
+) -> Result<Vec<CompanionActionRecord>> {
+    let prefix = device.map_or_else(RecordKey::new, device_key);
+    let logged = store.durable().snapshot()?.scan_prefix(&COMPANION_ACTIONS, &prefix)?;
+    let mut actions = logged.into_iter().map(|(_, held)| held.value).collect::<Vec<_>>();
+    actions.sort_by_key(|action| Reverse(action.at_ms));
+    Ok(actions)
 }

@@ -49,6 +49,7 @@ const USD_MICROS: f64 = 1_000_000.0;
 const CLAUDE_API_RETRY_MARKER: &[u8] = b"\"api_retry\"";
 const CLAUDE_TEXT_BLOCK: &str = "text";
 const CODEX_AGENT_MESSAGE: &str = "agent_message";
+const AGENT_MESSAGE_SEPARATOR: &str = "\n\n";
 const CLI_START_RECORDS: [&str; 2] = ["thread.started", "system"];
 const JSON_OBJECT_START: char = '{';
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
@@ -469,6 +470,30 @@ fn claude_reply_text(value: &Value) -> Result<Option<&str>> {
     Ok(reply)
 }
 
+fn agent_reply(value: &Value) -> Result<Option<&str>> {
+    match record_type(value)? {
+        "item.completed" => {
+            let record = AgentStreamRecord::ItemCompleted;
+            let item = codex_item(value, record)?;
+            if field(item, record, AgentStreamField::Type)? != CODEX_AGENT_MESSAGE {
+                return Ok(None);
+            }
+            field(item, record, AgentStreamField::Text).map(Some)
+        }
+        "assistant" => claude_reply_text(value),
+        _ => Ok(None),
+    }
+}
+
+pub fn agent_messages(output: &str) -> String {
+    output
+        .lines()
+        .filter_map(|line| event_value(line.as_bytes()).ok())
+        .filter_map(|value| agent_reply(&value).ok().flatten().map(str::to_owned))
+        .collect::<Vec<_>>()
+        .join(AGENT_MESSAGE_SEPARATOR)
+}
+
 pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {
     let value = event_value(bytes)?;
     let unused_model = ModelField::new(CODEX_SOURCE.to_owned())?;
@@ -588,19 +613,10 @@ pub fn final_agent_reply(output: &str) -> Result<String> {
     let mut completed = false;
     for line in lines.filter(|line| line.starts_with(JSON_OBJECT_START)) {
         let value = event_value(line.as_bytes())?;
+        if let Some(text) = agent_reply(&value)? {
+            reply = Some(text.to_owned());
+        }
         match record_type(&value)? {
-            "item.completed" => {
-                let record = AgentStreamRecord::ItemCompleted;
-                let item = codex_item(&value, record)?;
-                if field(item, record, AgentStreamField::Type)? == CODEX_AGENT_MESSAGE {
-                    reply = Some(field(item, record, AgentStreamField::Text)?.to_owned());
-                }
-            }
-            "assistant" => {
-                if let Some(text) = claude_reply_text(&value)? {
-                    reply = Some(text.to_owned());
-                }
-            }
             "turn.completed" => {
                 completed = true;
                 break;

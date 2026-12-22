@@ -15,6 +15,10 @@ pub const COMPANION_CONFIRM_HINT: &str =
 pub const COMPANION_CONFIRM: &str = "Confirm phone";
 pub const COMPANION_DECLINE: &str = "Reject";
 pub const COMPANION_FINGERPRINT: &str = "Fingerprint";
+pub const COMPANION_GIVEN_NAME: &str = "Name given by the phone";
+pub const COMPANION_ACTION_STARTED: &str = "not finished";
+pub const COMPANION_ACTION_DONE: &str = "done";
+pub const COMPANION_ACTION_FAILED: &str = "refused";
 pub const COMPANION_LAST_ACTIVE: &str = "Last active";
 pub const COMPANION_ENDPOINT_TITLE: &str = "Connection of this computer";
 pub const COMPANION_ENDPOINT_OFF: &str = "Off. It starts when you pair a phone.";
@@ -25,7 +29,7 @@ pub const COMPANION_LIST_SEPARATOR: &str = ", ";
 pub const COMPANION_PAIR_AGAIN: &str = "New code";
 pub const COMPANION_PAIRED: &str = "Paired";
 pub const COMPANION_READS: &str =
-    "Can read repositories, stored reviews, agent runs with their output, and approvals";
+    "Can read repositories, stored reviews, agent runs with the agent's answers, and approvals";
 pub const COMPANION_REVOKE_TITLE: &str = "Revoke access for";
 pub const COMPANION_REVOKE_WARNING: &str =
     "The phone is disconnected at once and has to be paired again.";
@@ -39,6 +43,14 @@ fn companion_right(capability: CompanionCapability) -> &'static str {
     match capability {
         CompanionCapability::DecideApprovals => "can approve or reject waiting flows",
         CompanionCapability::CancelRuns => "can cancel agent runs",
+        CompanionCapability::SteerRuns => "can send instructions to running agents",
+        CompanionCapability::SubmitReviews => "can approve and request changes on pull requests",
+        CompanionCapability::ApproveTools => {
+            "can approve agent tools, as widely as the approval scope in Agents says"
+        }
+        CompanionCapability::ReadToolOutput => {
+            "can read tool results of agent runs, file contents included"
+        }
     }
 }
 
@@ -55,11 +67,35 @@ pub fn companion_action(capability: CompanionCapability, allowed: bool) -> &'sta
         (CompanionCapability::DecideApprovals, true) => "Stop approvals",
         (CompanionCapability::CancelRuns, false) => "Allow cancelling runs",
         (CompanionCapability::CancelRuns, true) => "Stop cancelling runs",
+        (CompanionCapability::SteerRuns, false) => "Allow instructing agents",
+        (CompanionCapability::SteerRuns, true) => "Stop instructing agents",
+        (CompanionCapability::SubmitReviews, false) => "Allow review decisions",
+        (CompanionCapability::SubmitReviews, true) => "Stop review decisions",
+        (CompanionCapability::ApproveTools, false) => "Allow tool approvals",
+        (CompanionCapability::ApproveTools, true) => "Stop tool approvals",
+        (CompanionCapability::ReadToolOutput, false) => "Allow tool results",
+        (CompanionCapability::ReadToolOutput, true) => "Stop tool results",
+    }
+}
+
+pub fn companion_action_title(
+    capability: CompanionCapability,
+    approve: Option<bool>,
+) -> &'static str {
+    match (capability, approve) {
+        (CompanionCapability::DecideApprovals, Some(false)) => "Phone action: reject flow",
+        (CompanionCapability::DecideApprovals, _) => "Phone action: approve flow",
+        (CompanionCapability::CancelRuns, _) => "Phone action: cancel run",
+        (CompanionCapability::SteerRuns, _) => "Phone action: instruct agent",
+        (CompanionCapability::SubmitReviews, Some(false)) => "Phone action: request changes",
+        (CompanionCapability::SubmitReviews, _) => "Phone action: approve pull request",
+        (CompanionCapability::ApproveTools, _) => "Phone action: approve agent tools",
+        (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
     }
 }
 
 pub fn companion_subject(name: &str, fingerprint: &str) -> String {
-    format!("{name} ({fingerprint})")
+    format!("{fingerprint}, named {name:?}")
 }
 
 pub fn companion_relay(url: &str, connected: bool) -> String {

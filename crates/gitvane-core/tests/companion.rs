@@ -4,14 +4,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gitvane_core::companion::{CompanionHost, PairingStage, allow_companion, revoke_companion};
+use gitvane_core::provider_environment::ProviderEnvironment;
 use providers::companion_iroh::{CompanionAdmission, CompanionService};
+use providers::transport::SpendCaller;
 use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
 };
 use shared_types::companion::{
-    CompanionCapability, CompanionDevice, CompanionReply, CompanionRequest, PairingLink,
+    CompanionAction, CompanionCapability, CompanionDevice, CompanionOutcome, CompanionReply,
+    CompanionRequest, CompanionReviewDecision, PairingLink,
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{AgentRunRecord, SqlStore};
@@ -44,6 +47,7 @@ fn desktop() -> Desktop {
     let host = CompanionHost::new(
         Arc::clone(&session),
         Arc::new(|| Err(Error::Validation { reason: "no run host".to_owned() })),
+        Arc::new(ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::Cli).unwrap()),
     );
     Desktop { _directory: directory, store, session, host }
 }
@@ -74,12 +78,12 @@ fn pair(secret: &str) -> CompanionRequest {
     CompanionRequest::Pair { secret: secret.to_owned(), name: "Phone".to_owned() }
 }
 
-fn cancel() -> CompanionRequest {
-    CompanionRequest::CancelRun { run_id: AgentRunId::generate().unwrap(), revision: 1 }
+fn act(sequence: u64, action: CompanionAction) -> CompanionRequest {
+    CompanionRequest::Act { sequence, action }
 }
 
 #[tokio::test]
-async fn a_phone_reads_only_after_confirmation_and_acts_only_with_consent_until_it_is_revoked() {
+async fn a_phone_reads_only_after_confirmation_until_it_is_revoked() {
     let Desktop { _directory, store, session: _session, host } = desktop();
     let [owner, thief] = [[1; 32], [2; 32]].map(DeviceId::from_bytes);
 
@@ -96,18 +100,18 @@ async fn a_phone_reads_only_after_confirmation_and_acts_only_with_consent_until_
         refused(second, CompanionRejection::PairingRefused);
         let other = host.confirm_pairing(&thief.to_hex()).await.map(drop);
         refused(other, CompanionRejection::PairingRefused);
-        host.confirm_pairing(&phone.id).await.unwrap();
+        let seen = PairingStage::Confirm(phone.clone());
+        let (confirmed, ()) = tokio::join!(host.confirm_pairing(&phone.id), async {
+            assert_eq!(host.next_pairing(Some(&seen)).await, None);
+            assert!(!host.idle().unwrap());
+        });
+        confirmed.unwrap();
     });
     answered.unwrap();
     assert_eq!(host.admission(&thief).unwrap(), CompanionAdmission::Refused);
 
     let phone = owner.to_hex();
     ask(&host, owner, CompanionRequest::Repositories).await.unwrap();
-    refused(ask(&host, owner, cancel()).await, CompanionRejection::CapabilityMissing);
-    allow_companion(&store, &phone, CompanionCapability::CancelRuns, true).unwrap();
-    let allowed = ask(&host, owner, cancel()).await;
-    assert!(!matches!(allowed, Ok(()) | Err(Error::Companion { .. })));
-
     revoke_companion(&store, &phone).unwrap();
     assert_eq!(host.admission(&owner).unwrap(), CompanionAdmission::Refused);
     refused(ask(&host, owner, CompanionRequest::Repositories).await, CompanionRejection::NotPaired);
@@ -169,9 +173,8 @@ fn queued_run(run_id: AgentRunId, repository_id: String) -> AgentRunRecord {
     }
 }
 
-#[tokio::test]
-async fn closing_a_repository_ends_a_phone_watching_one_of_its_runs() {
-    let Desktop { _directory, store, session, host } = desktop();
+async fn phone_with_run(desktop: &Desktop) -> (tempfile::TempDir, DeviceId, AgentRunId) {
+    let Desktop { store, session, .. } = desktop;
     let repository = tempfile::tempdir().unwrap();
     git2::Repository::init(repository.path()).unwrap();
     let opened = session.open_repository(repository.path().to_path_buf()).await.unwrap();
@@ -187,7 +190,65 @@ async fn closing_a_repository_ends_a_phone_watching_one_of_its_runs() {
         last_active_ms: None,
         capabilities: BTreeSet::new(),
     };
-    store::pair_companion_device(&store, &device).unwrap();
+    store::pair_companion_device(store, &device).unwrap();
+    (repository, phone, run_id)
+}
+
+#[tokio::test]
+async fn an_action_is_refused_without_its_right_on_stale_state_and_when_sent_twice() {
+    let desktop = desktop();
+    let (_repository, phone, run_id) = phone_with_run(&desktop).await;
+    let Desktop { store, host, .. } = &desktop;
+    let device = phone.to_hex();
+    let (replies, mut queued) = mpsc::channel(REPLIES);
+    host.answer(phone, CompanionRequest::Repositories, replies).await.unwrap();
+    let Some(CompanionReply::Repositories { repositories }) = queued.recv().await else {
+        panic!("no repository list");
+    };
+    let review = CompanionReviewDecision {
+        repository: repositories[0].id.clone(),
+        number: 1,
+        head: "head".to_owned(),
+        approve: true,
+        body: String::new(),
+    };
+    let cancel = CompanionAction::CancelRun { run_id, revision: 1 };
+    let step = CompanionAction::TriggerAgentStep { run_id, revision: 1, text: "go on".to_owned() };
+    let actions = [
+        CompanionAction::Decide { execution: "flow".to_owned(), revision: 1, approve: true },
+        cancel.clone(),
+        step.clone(),
+        CompanionAction::SubmitReviewDecision(review),
+        CompanionAction::ApproveTools { run_id, gate: "gate".to_owned(), tools: Vec::new() },
+    ];
+    for action in actions {
+        let answer = ask(host, phone, act(1, action)).await;
+        refused(answer, CompanionRejection::CapabilityMissing);
+    }
+    assert!(store::list_companion_actions(store, None).unwrap().is_empty());
+
+    allow_companion(store, &device, CompanionCapability::CancelRuns, true).unwrap();
+    allow_companion(store, &device, CompanionCapability::SteerRuns, true).unwrap();
+    let stale = ask(host, phone, act(1, cancel.clone())).await;
+    refused(stale, CompanionRejection::StateChanged);
+    refused(ask(host, phone, act(2, step)).await, CompanionRejection::StateChanged);
+    let logged = store::list_companion_actions(store, Some(&device)).unwrap();
+    assert_eq!(logged.len(), 2);
+    assert!(logged.iter().all(|action| action.name == "Phone"
+        && action.outcome
+            == CompanionOutcome::Failed { code: "companion_state_changed".to_owned() }));
+
+    let replayed = ask(host, phone, act(2, cancel.clone())).await;
+    refused(replayed, CompanionRejection::ActionReplayed);
+    revoke_companion(store, &device).unwrap();
+    refused(ask(host, phone, act(3, cancel)).await, CompanionRejection::NotPaired);
+}
+
+#[tokio::test]
+async fn closing_a_repository_ends_a_phone_watching_one_of_its_runs() {
+    let desktop = desktop();
+    let (_repository, phone, run_id) = phone_with_run(&desktop).await;
+    let Desktop { session, host, .. } = &desktop;
 
     let (replies, mut queued) = mpsc::channel(REPLIES);
     let watching = host.answer(phone, CompanionRequest::WatchRun { run_id }, replies);

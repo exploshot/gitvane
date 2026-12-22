@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
 use gitvane_core::companion::{CompanionHost, PairingStage, revoke_companion};
+use gitvane_core::provider_environment::ProviderEnvironment;
 use providers::companion_iroh::CompanionService;
 use providers::team_document_iroh::TeamDocumentEndpoint;
 use shared_errors::Result;
-use shared_types::companion::CompanionDevice;
+use shared_types::companion::{CompanionActionRecord, CompanionDevice};
 use store::SqlStore;
+use tokio::sync::broadcast;
 use workspace_runtime::blocking::run_blocking;
 
 use super::{RepositoryRuntime, TeamDocumentRuntime, resolve_run_services};
@@ -24,13 +26,18 @@ impl CompanionRuntime {
     pub(crate) fn new(
         repositories: &RepositoryRuntime,
         documents: Arc<TeamDocumentRuntime>,
+        providers: Arc<ProviderEnvironment>,
     ) -> Self {
         let session = Arc::clone(&repositories.session);
         let store = session.store();
         let (runs, owner) = (Arc::clone(&repositories.run_services), Arc::clone(&session));
-        let host =
-            CompanionHost::new(session, Arc::new(move || resolve_run_services(&runs, &owner)));
+        let runs = Arc::new(move || resolve_run_services(&runs, &owner));
+        let host = CompanionHost::new(session, runs, providers);
         Self { store, documents, host: Arc::new(host) }
+    }
+
+    pub fn acted(&self) -> broadcast::Receiver<CompanionActionRecord> {
+        self.host.acted()
     }
 
     async fn accept(&self, endpoint: &TeamDocumentEndpoint) {
@@ -90,7 +97,12 @@ impl CompanionRuntime {
     }
 
     pub async fn readout(&self) -> Result<CompanionReadout> {
+        let store = Arc::clone(&self.store);
+        let actions =
+            run_blocking(COMPANION_OPERATION, move || store::list_companion_actions(&store, None))
+                .await?;
         Ok(CompanionReadout {
+            actions,
             pairing: self.host.pairing(),
             devices: self.devices().await?,
             endpoint: self.documents.opened().map(|endpoint| endpoint.status()),

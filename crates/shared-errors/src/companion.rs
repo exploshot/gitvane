@@ -18,6 +18,18 @@ pub enum CompanionRejection {
     ReviewUnknown,
     #[error("the approval is no longer waiting for a decision")]
     ApprovalSettled,
+    #[error("this changed since the phone showed it; look again and decide anew")]
+    StateChanged,
+    #[error("this action was already sent once")]
+    ActionReplayed,
+    #[error("no agent of this run takes messages now")]
+    RunNotListening,
+    #[error("the provider does not offer this decision on the review")]
+    ReviewActionUnavailable,
+    #[error("a review with unsent comments is open; send or discard it on the computer first")]
+    ReviewStarted,
+    #[error("the provider did not confirm the review; check it on the computer")]
+    ReviewUnconfirmed,
     #[error("this computer has no network address a phone can reach")]
     NoAddress,
     #[error("the pairing code could not be drawn")]

@@ -17,6 +17,7 @@ use gitvane_core::snapshot_quota;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
+use shared_types::companion::CompanionActionRecord;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
@@ -29,6 +30,7 @@ use shared_types::{
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
+use tokio::sync::broadcast;
 use workspace_runtime::gitvane_account::GitVaneAccountService;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
@@ -272,6 +274,10 @@ impl ManagedBackend {
     pub fn with_companion(mut self, companion: CompanionRuntime) -> Self {
         self.companion = Some(companion);
         self
+    }
+
+    pub fn companion_actions(&self) -> Option<broadcast::Receiver<CompanionActionRecord>> {
+        self.companion.as_ref().map(CompanionRuntime::acted)
     }
 
     pub fn resume_companion(&self) -> RuntimeFuture<()> {

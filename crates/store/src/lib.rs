@@ -207,7 +207,8 @@ pub use sql::agent_history::{
 };
 pub use sql::branch_review_roots::branch_review_root;
 pub use sql::companion::{
-    companion_device, list_companion_devices, pair_companion_device, record_companion_activity,
+    begin_companion_action, companion_device, finish_companion_action, list_companion_actions,
+    list_companion_devices, pair_companion_device, record_companion_activity,
     revoke_companion_device, set_companion_capability,
 };
 pub use sql::local_agent_reviews::{

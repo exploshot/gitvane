@@ -3,7 +3,9 @@ use std::sync::Arc;
 use gitvane_core::companion::{PairingStage, pairing_code};
 use providers::team_document_iroh::EndpointStatus;
 use shared_errors::Result;
-use shared_types::companion::{CompanionCapability, CompanionDevice};
+use shared_types::companion::{
+    CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
+};
 
 use super::managed::{action, row};
 use super::times::absolute_label;
@@ -13,11 +15,14 @@ use crate::copy;
 const PAIR_ROW_ID: &str = "companion-pair";
 const ENDPOINT_ROW_ID: &str = "companion-endpoint";
 const DEVICE_ROW_PREFIX: &str = "companion-device-";
+const ACTION_ROW_PREFIX: &str = "companion-action-";
+const SHOWN_ACTIONS: usize = 20;
 
 pub struct CompanionReadout {
     pub pairing: Option<PairingStage>,
     pub devices: Vec<CompanionDevice>,
     pub endpoint: Option<EndpointStatus>,
+    pub actions: Vec<CompanionActionRecord>,
 }
 
 fn fingerprint_line(fingerprint: &str) -> String {
@@ -64,8 +69,8 @@ fn confirm_row(phone: &CompanionDevice) -> ManagedRow {
         action(label, ManagedCommand::SettleCompanion { device: phone.id.clone(), confirmed })
     };
     let lines = [
-        phone.name.clone(),
         fingerprint_line(&phone.fingerprint),
+        copy::labelled(copy::COMPANION_GIVEN_NAME, &phone.name),
         copy::COMPANION_CONFIRM_HINT.to_owned(),
     ];
     row(
@@ -132,9 +137,32 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>) -> ManagedRow {
     )
 }
 
+pub fn companion_action_line(action: &CompanionActionRecord) -> String {
+    let outcome = match &action.outcome {
+        CompanionOutcome::Started => copy::COMPANION_ACTION_STARTED.to_owned(),
+        CompanionOutcome::Done => copy::COMPANION_ACTION_DONE.to_owned(),
+        CompanionOutcome::Failed { code } => copy::labelled(copy::COMPANION_ACTION_FAILED, code),
+    };
+    [copy::companion_subject(&action.name, &action.fingerprint), action.target.clone(), outcome]
+        .into_iter()
+        .chain(absolute_label(action.at_ms))
+        .collect::<Vec<_>>()
+        .join(copy::ENGINE_DETAIL_SEPARATOR)
+}
+
+fn action_row(action: &CompanionActionRecord) -> ManagedRow {
+    row(
+        format!("{ACTION_ROW_PREFIX}{}-{}", action.device, action.sequence),
+        copy::companion_action_title(action.capability, action.approve),
+        companion_action_line(action),
+        Vec::new(),
+    )
+}
+
 pub fn companion_rows(readout: &CompanionReadout) -> Result<Vec<ManagedRow>> {
     Ok(std::iter::once(pairing_row(readout.pairing.as_ref())?)
         .chain(readout.devices.iter().map(device_row))
         .chain([endpoint_row(readout.endpoint.as_ref())])
+        .chain(readout.actions.iter().take(SHOWN_ACTIONS).map(action_row))
         .collect())
 }

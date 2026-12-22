@@ -253,7 +253,11 @@ impl PullRequestRuntime {
     }
 
     pub fn companion(&self) -> Result<CompanionRuntime> {
-        Ok(CompanionRuntime::new(self.repositories()?, Arc::clone(&self.team_documents)))
+        Ok(CompanionRuntime::new(
+            self.repositories()?,
+            Arc::clone(&self.team_documents),
+            Arc::clone(&self.environment),
+        ))
     }
 
     pub fn viewer_teams(&self) -> RuntimeFuture<Vec<ConnectionViewerTeams>> {

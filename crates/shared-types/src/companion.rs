@@ -7,6 +7,7 @@ use shared_errors::{CompanionRejection, Error, Result};
 use url::Url;
 
 use crate::agent_runtime::{AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
+use crate::agent_tooling::{GitVaneTool, ToolApprovalScope};
 use crate::flow::FlowExecutionState;
 use crate::pr_query::PrQueryState;
 use crate::{DiffFileStatus, PrReviewDecision};
@@ -20,10 +21,21 @@ const PAIRING_VERSION: &str = "1";
 pub enum CompanionCapability {
     DecideApprovals,
     CancelRuns,
+    SteerRuns,
+    SubmitReviews,
+    ApproveTools,
+    ReadToolOutput,
 }
 
 impl CompanionCapability {
-    pub const ALL: [Self; 2] = [Self::DecideApprovals, Self::CancelRuns];
+    pub const ALL: [Self; 6] = [
+        Self::DecideApprovals,
+        Self::CancelRuns,
+        Self::SteerRuns,
+        Self::SubmitReviews,
+        Self::ApproveTools,
+        Self::ReadToolOutput,
+    ];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,8 +61,73 @@ pub enum CompanionRequest {
     ReviewSummary { repository: String, number: u64 },
     Approvals,
     WatchRun { run_id: AgentRunId },
+    ToolGate { run_id: AgentRunId },
+    Actions,
+    Act { sequence: u64, action: CompanionAction },
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CompanionAction {
     Decide { execution: String, revision: u64, approve: bool },
     CancelRun { run_id: AgentRunId, revision: u64 },
+    TriggerAgentStep { run_id: AgentRunId, revision: u64, text: String },
+    SubmitReviewDecision(CompanionReviewDecision),
+    ApproveTools { run_id: AgentRunId, gate: String, tools: Vec<GitVaneTool> },
+}
+
+impl CompanionAction {
+    pub fn capability(&self) -> CompanionCapability {
+        match self {
+            Self::Decide { .. } => CompanionCapability::DecideApprovals,
+            Self::CancelRun { .. } => CompanionCapability::CancelRuns,
+            Self::TriggerAgentStep { .. } => CompanionCapability::SteerRuns,
+            Self::SubmitReviewDecision(_) => CompanionCapability::SubmitReviews,
+            Self::ApproveTools { .. } => CompanionCapability::ApproveTools,
+        }
+    }
+
+    pub fn approves(&self) -> Option<bool> {
+        match self {
+            Self::Decide { approve, .. } => Some(*approve),
+            Self::SubmitReviewDecision(decision) => Some(decision.approve),
+            Self::CancelRun { .. } | Self::TriggerAgentStep { .. } | Self::ApproveTools { .. } => {
+                None
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionReviewDecision {
+    pub repository: String,
+    pub number: u64,
+    pub head: String,
+    pub approve: bool,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionActionRecord {
+    pub device: String,
+    pub fingerprint: String,
+    pub name: String,
+    pub sequence: u64,
+    pub capability: CompanionCapability,
+    pub approve: Option<bool>,
+    pub target: String,
+    pub at_ms: i64,
+    pub outcome: CompanionOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionOutcome {
+    Started,
+    Done,
+    Failed { code: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +142,8 @@ pub enum CompanionReply {
     Reviews { reviews: Vec<CompanionReview> },
     ReviewSummary { summary: CompanionReviewSummary },
     Approvals { approvals: Vec<CompanionApproval> },
+    ToolGate { gate: CompanionToolGate },
+    Actions { actions: Vec<CompanionActionRecord> },
     Run { run: CompanionRun },
     Step { step: CompanionRunStep },
     LiveOutput { text: String },
@@ -145,6 +224,23 @@ pub struct CompanionApproval {
     pub title: String,
     pub target_branch: String,
     pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionToolGate {
+    pub run_id: AgentRunId,
+    pub gate: String,
+    pub scope: ToolApprovalScope,
+    pub tools: Vec<CompanionTool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionTool {
+    pub tool: GitVaneTool,
+    pub permitted: bool,
+    pub approved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

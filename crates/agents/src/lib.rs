@@ -70,7 +70,7 @@ pub use cli_driver::{
     CliRecordSequence, CodexDriver, CodexLocalProvider, GuestCommandSpec, GuestStdinMode,
     MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
     MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES, PoolSwitchOutcome,
-    cli_record_retention, completed_session_from_cli_output, final_agent_reply,
+    agent_messages, cli_record_retention, completed_session_from_cli_output, final_agent_reply,
     limit_signal_from_cli_output, limited_session_from_cli_output, reported_usage_from_cli_output,
     terminal_limit_signal_from_cli_output, unknown_cli_event_sha256, validate_guest_run_input,
 };

@@ -6,10 +6,7 @@ use gitvane_core::agent_run_setup::submit_agent_run;
 use gitvane_core::model_providers::{AgentSetupGap, agent_settings_status, agent_setup_gaps};
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::AccountRegistry;
-use shared_types::agent_bus::{
-    BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, MailboxMode,
-    SendBusMessageRequest,
-};
+use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
@@ -25,7 +22,7 @@ use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{
     AuthorPublishOutcome, author_run_request, review_run_request,
 };
-use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService, steer_thread};
+use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService};
 use workspace_runtime::agent_environment::{
     AgentEnvironmentStatus, AgentHostApprovalStatus, EnvironmentTarget, enabled_pool_concurrency,
     environment_host_approval, environment_status, environment_target, prune_environment,
@@ -241,16 +238,7 @@ impl AgentRunBackend {
         idempotency_key: String,
     ) -> RuntimeFuture<()> {
         self.with_bus(move |_, bus| async move {
-            bus.send_gui(SendBusMessageRequest {
-                thread_id: steer_thread(run_id),
-                recipients,
-                kind: BusMessageKind::Note,
-                body,
-                idempotency_key,
-                parent_message_id: None,
-            })
-            .await?;
-            Ok(())
+            bus.steer_run(run_id, recipients, body, idempotency_key).await
         })
     }
 

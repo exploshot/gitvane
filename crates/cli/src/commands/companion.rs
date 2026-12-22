@@ -5,12 +5,17 @@ use clap::{Subcommand, ValueEnum};
 use gitvane_core::companion::{
     CompanionHost, PairingStage, allow_companion, pairing_code, revoke_companion,
 };
+use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::team_document_endpoint::{bind_team_endpoint, local_key_vault};
 use providers::companion_iroh::CompanionService;
 use providers::team_document_iroh::EndpointStatus;
+use providers::transport::SpendCaller;
+use serde::Serialize;
 use shared_errors::Error;
-use shared_types::companion::{CompanionCapability, CompanionDevice, PairingLink};
-use tokio::sync::oneshot;
+use shared_types::companion::{
+    CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome, PairingLink,
+};
+use tokio::sync::{broadcast, oneshot};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::team_identity::local_device;
 
@@ -25,7 +30,7 @@ const ALLOW_COMMAND: &str = "companion.allow";
 const DENY_COMMAND: &str = "companion.deny";
 const REVOKE_COMMAND: &str = "companion.revoke";
 const SERVE_COMMAND: &str = "companion.serve";
-const LIST_ABOUT: &str = "List paired phones and what each may do";
+const LIST_ABOUT: &str = "List paired phones, what each may do and what they did";
 const ALLOW_ABOUT: &str = "Allow a paired phone one kind of action";
 const DENY_ABOUT: &str = "Stop allowing a paired phone one kind of action";
 const REVOKE_ABOUT: &str = "Revoke a paired phone and disconnect it";
@@ -35,6 +40,7 @@ const PAIR_HELP: &str = "Print a pairing code for one new phone and ask before i
 const SERVING: &str = "serving paired phones as ";
 const PAIR_NEEDS_TERMINAL: &str = "pairing asks for a confirmation and needs a terminal";
 const PAIR_PROMPT: &str = "Pair this phone? Confirm only if it shows the same fingerprint [y/N] ";
+const GIVEN_NAME: &str = "name given by the phone: ";
 const PAIR_CONFIRM: &str = "y";
 const PAIR_CONFIRMED: &str = "phone paired";
 const PAIR_DECLINED: &str = "phone rejected";
@@ -45,6 +51,10 @@ const QUIET_MODULES: usize = 2;
 pub enum Capability {
     Approvals,
     CancelRuns,
+    SteerRuns,
+    Reviews,
+    Tools,
+    ToolOutput,
 }
 
 impl From<Capability> for CompanionCapability {
@@ -52,6 +62,10 @@ impl From<Capability> for CompanionCapability {
         match value {
             Capability::Approvals => Self::DecideApprovals,
             Capability::CancelRuns => Self::CancelRuns,
+            Capability::SteerRuns => Self::SteerRuns,
+            Capability::Reviews => Self::SubmitReviews,
+            Capability::Tools => Self::ApproveTools,
+            Capability::ToolOutput => Self::ReadToolOutput,
         }
     }
 }
@@ -84,12 +98,23 @@ pub enum CompanionCommand {
     },
 }
 
+#[derive(Serialize)]
+struct Phones {
+    devices: Vec<CompanionDevice>,
+    actions: Vec<CompanionActionRecord>,
+}
+
 pub async fn run(command: CompanionCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match command {
         CompanionCommand::List => {
-            let devices = store::list_companion_devices(&local_store()?)?;
-            let text = devices.iter().map(device_line).collect::<String>();
-            Output::new(LIST_COMMAND, &devices, text)
+            let store = local_store()?;
+            let phones = Phones {
+                devices: store::list_companion_devices(&store)?,
+                actions: store::list_companion_actions(&store, None)?,
+            };
+            let devices = phones.devices.iter().map(device_line);
+            let text = devices.chain(phones.actions.iter().map(action_line)).collect::<String>();
+            Output::new(LIST_COMMAND, &phones, text)
         }
         CompanionCommand::Allow { device, capability } => {
             let device = allow_companion(&local_store()?, &device, capability.into(), true)?;
@@ -118,14 +143,43 @@ fn local_store() -> Result<store::SqlStore, Failure> {
     Ok(store::open_peer_sql_store(&data_dir::app_data_dir()?)?)
 }
 
+fn capability_name(capability: CompanionCapability) -> &'static str {
+    match capability {
+        CompanionCapability::DecideApprovals => "approvals",
+        CompanionCapability::CancelRuns => "cancel-runs",
+        CompanionCapability::SteerRuns => "steer-runs",
+        CompanionCapability::SubmitReviews => "reviews",
+        CompanionCapability::ApproveTools => "tools",
+        CompanionCapability::ReadToolOutput => "tool-output",
+    }
+}
+
+fn action_line(action: &CompanionActionRecord) -> String {
+    let decision = match action.approve {
+        Some(true) => " approve",
+        Some(false) => " reject",
+        None => "",
+    };
+    let outcome = match &action.outcome {
+        CompanionOutcome::Started => "started",
+        CompanionOutcome::Done => "done",
+        CompanionOutcome::Failed { code } => code.as_str(),
+    };
+    format!(
+        "action {} {} {:?} {}{decision} {:?} {outcome}\n",
+        action.at_ms,
+        action.fingerprint,
+        action.name,
+        capability_name(action.capability),
+        action.target
+    )
+}
+
 fn device_line(device: &CompanionDevice) -> String {
     let allowed = device
         .capabilities
         .iter()
-        .map(|capability| match capability {
-            CompanionCapability::DecideApprovals => " approvals",
-            CompanionCapability::CancelRuns => " cancel-runs",
-        })
+        .map(|capability| format!(" {}", capability_name(*capability)))
         .collect::<String>();
     let active = device.last_active_ms.map_or_else(String::new, |at| format!(" active={at}"));
     format!("{} {} {} read{allowed}{active}\n", device.id, device.fingerprint, device.name)
@@ -166,7 +220,7 @@ async fn confirm_phone(host: &CompanionHost) -> Result<&'static str, Error> {
     let Some(PairingStage::Confirm(phone)) = stage else {
         return Ok(PAIR_ENDED);
     };
-    eprint!("{}\nfingerprint {}\n{PAIR_PROMPT}", phone.name, phone.fingerprint);
+    eprint!("fingerprint {}\n{GIVEN_NAME}{:?}\n{PAIR_PROMPT}", phone.fingerprint, phone.name);
     let asked = PairingStage::Confirm(phone.clone());
     let answer = tokio::select! {
         answer = read_answer() => answer?,
@@ -180,14 +234,29 @@ async fn confirm_phone(host: &CompanionHost) -> Result<&'static str, Error> {
     Ok(PAIR_DECLINED)
 }
 
+async fn print_actions(mut actions: broadcast::Receiver<CompanionActionRecord>) {
+    loop {
+        match actions.recv().await {
+            Ok(action) => eprint!("{}", action_line(&action)),
+            Err(broadcast::error::RecvError::Lagged(missed)) => {
+                tracing::warn!(missed, "companion actions were not printed");
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
 async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
     if pair {
         history::require_terminal(PAIR_NEEDS_TERMINAL)?;
     }
     let store = Arc::new(local_store()?);
     let services = review_local::services(local, Arc::clone(&store), None);
+    let providers =
+        Arc::new(ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::Cli)?);
     let session = DashboardSession::open_admitted(store, local.scope(), local.mutation_gate())?;
-    let host = Arc::new(CompanionHost::new(Arc::new(session), Arc::new(move || services.clone())));
+    let runs = Arc::new(move || services.clone());
+    let host = Arc::new(CompanionHost::new(Arc::new(session), runs, providers));
     let key = local_device(&local_key_vault())?;
     let (endpoint, _) = bind_team_endpoint(&key, || Ok(Vec::new())).await?;
     let served = async {
@@ -208,6 +277,7 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
             std::future::pending::<Result<(), Error>>().await
         };
         tokio::select! {
+            () = print_actions(host.acted()) => Ok(()),
             served = endpoint.serve_companions(service) => served,
             asked = asked => asked,
             interrupt = tokio::signal::ctrl_c() => {

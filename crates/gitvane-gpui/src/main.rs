@@ -15,7 +15,9 @@ use gitvane_gpui::copy::{
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::managed::ManagedBackend;
-use gitvane_gpui::messages::{MessageCentre, MessageSeverity, deliver_from_task};
+use gitvane_gpui::messages::{
+    MessageCentre, MessageSeverity, deliver_from_task, follow_companion_actions,
+};
 use gitvane_gpui::molecules::requested_decorations;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, QuitGate};
@@ -267,6 +269,9 @@ fn main() {
             .detach();
             let companion = managed_backend.resume_companion();
             let companion_messages = messages.clone();
+            if let Some(actions) = managed_backend.companion_actions() {
+                follow_companion_actions(messages.clone(), actions, cx);
+            }
             cx.spawn(async move |cx: &mut AsyncApp| {
                 if let Err(error) = companion.await {
                     let detail = Some(error.to_string());

@@ -287,6 +287,25 @@ impl BusService {
         Ok(message)
     }
 
+    pub async fn steer_run(
+        &self,
+        run_id: AgentRunId,
+        recipients: Vec<BusPrincipalId>,
+        body: String,
+        idempotency_key: String,
+    ) -> Result<()> {
+        self.send_gui(SendBusMessageRequest {
+            thread_id: steer_thread(run_id),
+            recipients,
+            kind: BusMessageKind::Note,
+            body,
+            idempotency_key,
+            parent_message_id: None,
+        })
+        .await
+        .map(drop)
+    }
+
     pub async fn send(
         &self,
         authenticated_sender: BusPrincipalId,
@@ -1093,7 +1112,7 @@ fn run_page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -
     Ok(page)
 }
 
-pub fn steer_thread(run_id: AgentRunId) -> BusThreadId {
+fn steer_thread(run_id: AgentRunId) -> BusThreadId {
     BusThreadId(format!("{STEER_THREAD_PREFIX}{}", run_id.to_hex()))
 }
 

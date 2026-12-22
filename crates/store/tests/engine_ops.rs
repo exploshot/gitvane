@@ -277,8 +277,10 @@ fn fallible_existence_query_stops_on_a_match_and_propagates_errors() {
     );
     assert_eq!(visited, 1);
     assert!(matches!(
-        snapshot.try_any_in_prefix(&PROBE_SYNCED, &RecordKey::new(), |_| Err(Error::Cancelled)),
-        Err(Error::Cancelled)
+        snapshot.try_any_in_prefix(&PROBE_SYNCED, &RecordKey::new(), |_| Err(
+            Error::HistoryIndexCancelled
+        )),
+        Err(Error::HistoryIndexCancelled)
     ));
     drop(snapshot);
     engine.close().unwrap();

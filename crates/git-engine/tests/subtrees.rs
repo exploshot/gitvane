@@ -2289,12 +2289,12 @@ fn local_subtree_push_refuses_upload_before_publishing() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|phase| {
             if phase == git_engine::TransportCheckpointPhase::PushBeforeUpload {
-                return Err(Error::Cancelled);
+                return Err(Error::HistoryIndexCancelled);
             }
             Ok(())
         },
     )
     .unwrap_err();
-    assert!(matches!(refused, Error::Cancelled));
+    assert!(matches!(refused, Error::HistoryIndexCancelled));
     assert!(destination.find_reference("refs/heads/split-target").is_err());
 }

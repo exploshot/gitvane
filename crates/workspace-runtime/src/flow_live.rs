@@ -15,8 +15,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
 use shared_types::flow::{
-    FlowExecution, FlowExecutionState, FlowNode, FlowNodeRun, FlowNodeRunRole, FlowNodeState,
-    FlowNodeType,
+    FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState, FlowNodeType,
 };
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{

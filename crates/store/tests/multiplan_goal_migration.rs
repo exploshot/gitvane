@@ -1,6 +1,4 @@
-#[path = "support/engine_format.rs"]
-mod engine_format;
-
+use crate::engine_format;
 use crate::multiplan::fixture;
 use crate::sql_support::scratch;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};

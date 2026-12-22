@@ -1,6 +1,4 @@
-#[path = "support/engine_format.rs"]
-mod engine_format;
-
+use crate::engine_format;
 use crate::sql_support::{open_store, scratch, seed_chain, seeded_oid};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PULL_REQUEST_REFRESH_FACTS, PULL_REQUESTS};

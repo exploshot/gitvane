@@ -1,6 +1,4 @@
-#[path = "support/engine_format.rs"]
-mod engine_format;
-
+use crate::engine_format;
 use redb::{Database, TableDefinition};
 use serde::Serialize;
 use shared_errors::Error;

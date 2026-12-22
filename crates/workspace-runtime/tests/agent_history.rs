@@ -1,6 +1,4 @@
-#[path = "../../store/tests/support/bus_seed.rs"]
-mod bus_seed;
-use bus_seed::{BusSeed, StoredAgentRun, StoredModelPoolCapacitySample};
+use crate::bus_seed::{BusSeed, StoredAgentRun, StoredModelPoolCapacitySample};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

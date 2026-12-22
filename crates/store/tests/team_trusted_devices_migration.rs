@@ -1,6 +1,4 @@
-#[path = "support/engine_format.rs"]
-mod engine_format;
-
+use crate::engine_format;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use store::engine::{DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, Engine};
 

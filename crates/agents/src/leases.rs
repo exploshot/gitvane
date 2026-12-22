@@ -412,7 +412,6 @@ impl LeaseService {
                 id,
                 fence,
                 owner: Arc::clone(&owner.owner),
-                directory: Arc::clone(&worktree.directory),
                 authority: Arc::clone(&worktree.authority),
                 cleanup_lock: Some(cleanup_lock),
                 quarantined: AtomicBool::new(false),
@@ -569,7 +568,6 @@ struct Reservation {
     id: LeaseId,
     fence: u64,
     owner: Arc<Owner>,
-    directory: Arc<File>,
     authority: Arc<dyn WorktreeAuthority>,
     cleanup_lock: Option<DirectoryLock>,
     quarantined: AtomicBool,
@@ -611,20 +609,9 @@ impl Reservation {
         })
     }
     fn validate(&self) -> LeaseResult<()> {
-        self.validate_with(|| validate_authority(&self.authority, &self.path, &self.common))
-    }
-    fn validated_directory(&self) -> LeaseResult<Arc<File>> {
-        self.validate_with(|| {
-            validate_authority(&self.authority, &self.path, &self.common)?;
-            self.authority.validate_directory(&self.directory)?;
-            Ok(Arc::clone(&self.directory))
-        })
-    }
-    fn validate_with<T>(&self, validate: impl FnOnce() -> LeaseResult<T>) -> LeaseResult<T> {
         self.ensure_active()?;
-        let result = validate()?;
-        self.ensure_active()?;
-        Ok(result)
+        validate_authority(&self.authority, &self.path, &self.common)?;
+        self.ensure_active()
     }
     fn quarantine(&self, flag: &AtomicBool) -> LeaseResult<()> {
         self.update(|lease| {
@@ -743,9 +730,6 @@ impl MutationPermit {
     }
     pub fn checkpoint(&self) -> LeaseResult<()> {
         self.reservation.validate()
-    }
-    pub(crate) fn validated_directory(&self) -> LeaseResult<Arc<File>> {
-        self.reservation.validated_directory()
     }
 }
 

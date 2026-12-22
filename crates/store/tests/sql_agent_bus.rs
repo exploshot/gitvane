@@ -1,6 +1,4 @@
-#[path = "support/bus_seed.rs"]
-mod bus_seed;
-use bus_seed::{
+use crate::bus_seed::{
     BusSeed, StoredAgentRun, StoredBusDeliveryRow, StoredBusMailboxRow, StoredBusMessage,
     StoredBusPrincipal, StoredBusThread,
 };

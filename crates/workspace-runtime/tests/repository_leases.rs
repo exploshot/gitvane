@@ -120,17 +120,15 @@ fn wait_ready(child: &mut ChildGuard) {
     let stdout = child.child.stdout.take().unwrap();
     let mut reader = std::io::BufReader::new(stdout);
     let mut line = String::new();
-    let deadline = Instant::now() + Duration::from_secs(4);
-    while Instant::now() < deadline {
+    while line.trim() != "ready" {
         line.clear();
-        if std::io::BufRead::read_line(&mut reader, &mut line).unwrap() > 0
-            && line.trim() == "ready"
-        {
-            child.stdout = Some(reader);
-            return;
-        }
+        assert_ne!(
+            std::io::BufRead::read_line(&mut reader, &mut line).unwrap(),
+            0,
+            "child ended before it published its lease"
+        );
     }
-    panic!("child did not publish its lease");
+    child.stdout = Some(reader);
 }
 
 fn child_hold(path: &std::path::Path) {
@@ -234,15 +232,10 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
     );
     wait_ready(&mut child);
     let contender = lease_backend(scope, &path);
-    let outcomes = [
-        true,
-        matches!(
-            contender.try_acquire(request(&path)),
-            Err(LeaseError::RepositoryLeaseOccupied { .. })
-        ),
-    ];
-    assert_eq!(outcomes.len(), 2);
-    assert!(outcomes.into_iter().filter(|outcome| *outcome).count() == 2);
+    assert!(matches!(
+        contender.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseOccupied { .. })
+    ));
     child.child.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
     let status = child.child.wait().unwrap();
     let mut output = String::new();

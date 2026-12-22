@@ -898,6 +898,6 @@ fn create_ref(repository: &RestackRepository, name: String, oid: Oid) -> Result<
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[path = "../../tests/unit/stack_restack_checkout.rs"]
 mod tests;

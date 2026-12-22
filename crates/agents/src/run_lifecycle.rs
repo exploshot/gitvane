@@ -1686,7 +1686,12 @@ impl RunLifecycle {
                             Some(proof)
                         }
                         Ok(_) => None,
-                        Err(_) => None,
+                        Err(error) => {
+                            if current.run.state != RunState::RecoveryBlocked {
+                                eprintln!("agent run recovery proof unavailable: {error}");
+                            }
+                            None
+                        }
                     },
                     None => None,
                 }

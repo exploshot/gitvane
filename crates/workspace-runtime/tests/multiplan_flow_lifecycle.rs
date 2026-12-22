@@ -1,6 +1,4 @@
-#[path = "../../store/tests/support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
 use shared_errors::{Error, FlowRejection, MultiplanRejection, Result};
 use shared_types::flow::{

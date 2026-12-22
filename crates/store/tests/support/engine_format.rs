@@ -1,4 +1,4 @@
-use redb::{ConcurrencyMode, Database, TableDefinition};
+use redb::{ConcurrencyMode, Database, ReadableTable, TableDefinition};
 use std::path::Path;
 use store::engine::{COMMIT_COUNTER, FORMAT_VERSION};
 

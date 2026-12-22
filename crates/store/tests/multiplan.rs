@@ -1,6 +1,4 @@
-#[path = "support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
 use crate::sql_flows::{definition, execution};
 use crate::sql_support::{provider_account, scratch};

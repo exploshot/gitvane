@@ -1,6 +1,4 @@
-#[path = "support/bus_seed.rs"]
-mod bus_seed;
-use bus_seed::{BusSeed, StoredAgentRun, StoredModelPoolBinding};
+use crate::bus_seed::{BusSeed, StoredAgentRun, StoredModelPoolBinding};
 
 use shared_types::agent_history::{AgentRetentionSweep, PoolHistoryRetentionSettings};
 use shared_types::agent_runtime::AgentRunId;

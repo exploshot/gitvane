@@ -1,7 +1,5 @@
 #![cfg(unix)]
-#[path = "support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
 use std::path::Path;
 

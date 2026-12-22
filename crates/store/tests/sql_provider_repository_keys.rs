@@ -1,6 +1,4 @@
-#[path = "support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
 use shared_types::{PrQuery, PrQueryState};
 use store::{RecordId, SqlStore};

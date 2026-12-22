@@ -85,7 +85,6 @@ fn remove_updates_the_index_and_prune_frees_only_unreferenced_objects() {
     let retained = cache.installed().expect("retained");
     assert!(!retained.is_empty());
     assert_eq!(retained.len(), 1);
-    worker.join().expect("removal worker");
     assert_eq!(cache.prune().expect("prune"), 1);
     assert!(cache.object_exists(&second_digest).expect("second object"));
     assert_eq!(cache.remove_all().expect("remove all"), 1);
@@ -165,6 +164,7 @@ fn remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object() {
             .expect("remove"),
         1
     );
+    worker.join().expect("removal worker");
     assert_eq!(cache.prune().expect("prune"), 1);
     assert!(!object.exists());
     assert!(cache.installed().expect("remaining").is_empty());

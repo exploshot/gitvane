@@ -1,6 +1,4 @@
-#[path = "support/engine_format.rs"]
-mod engine_format;
-
+use crate::engine_format;
 use redb::{Database, StorageBackend, TableDefinition};
 use shared_errors::Error;
 use std::{

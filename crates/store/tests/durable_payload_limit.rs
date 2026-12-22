@@ -1,6 +1,4 @@
-#[path = "support/raw_records.rs"]
-mod raw_records;
-use raw_records::{read_blob, write_blob};
+use crate::raw_records::{read_blob, write_blob};
 
 use shared_types::{WorkspaceSession, WorkspaceTab};
 use store::engine::{AUTHORIZED_REPOSITORIES, RecordKey, WORKSPACE_SESSION};

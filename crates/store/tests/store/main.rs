@@ -7,6 +7,8 @@ mod agent_environment_cache;
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
+#[path = "../support/bus_seed.rs"]
+mod bus_seed;
 #[path = "../cache_budget.rs"]
 mod cache_budget;
 #[path = "../cache_engine.rs"]
@@ -37,6 +39,8 @@ mod durable_payload_limit;
 mod durable_workspace;
 #[path = "../engine.rs"]
 mod engine;
+#[path = "../support/engine_format.rs"]
+mod engine_format;
 #[path = "../engine_ops.rs"]
 mod engine_ops;
 #[path = "../engine_safety.rs"]
@@ -95,6 +99,10 @@ mod pull_request_snapshot_bodies;
 mod pull_request_snapshot_delta;
 #[path = "../pull_request_snapshot_manifest_migration.rs"]
 mod pull_request_snapshot_manifest_migration;
+#[path = "../support/raw_records.rs"]
+mod raw_records;
+#[path = "../support/record_seed.rs"]
+mod record_seed;
 #[path = "../recovery_retention.rs"]
 mod recovery_retention;
 #[path = "../remote_deployment_consent.rs"]

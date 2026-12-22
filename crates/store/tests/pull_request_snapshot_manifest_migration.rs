@@ -1,6 +1,4 @@
-#[path = "support/engine_format.rs"]
-mod engine_format;
-
+use crate::engine_format;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::Serialize;
 use shared_types::provider::ProviderReviewComment;
@@ -10,8 +8,8 @@ use shared_types::pull_request_snapshot::{
 };
 use store::DURABLE_ENGINE_FILE_NAME;
 use store::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, PULL_REQUEST_SNAPSHOT_BODY_BYTES,
-    PULL_REQUEST_SNAPSHOT_COMMENTS, PULL_REQUEST_SNAPSHOT_MANIFESTS,
+    PULL_REQUEST_SNAPSHOT_BODY_BYTES, PULL_REQUEST_SNAPSHOT_COMMENTS,
+    PULL_REQUEST_SNAPSHOT_MANIFESTS,
 };
 
 use crate::sql_support::{open_store, scratch};

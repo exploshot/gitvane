@@ -1,6 +1,4 @@
-#[path = "support/raw_records.rs"]
-mod raw_records;
-use raw_records::{count_blobs, read_blob, write_blob};
+use crate::raw_records::{count_blobs, read_blob, write_blob};
 
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_consent::{

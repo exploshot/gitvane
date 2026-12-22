@@ -1,6 +1,4 @@
-#[path = "support/raw_records.rs"]
-mod raw_records;
-use raw_records::{count_blobs, write_blobs};
+use crate::raw_records::{count_blobs, write_blobs};
 
 use shared_types::{RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection};
 use store::engine::{RecordKey, TRACKER_BINDINGS};

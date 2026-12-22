@@ -28,6 +28,8 @@ mod branch_integration_protocol;
 mod branch_review_reanchor;
 #[path = "../build_window.rs"]
 mod build_window;
+#[path = "../../../store/tests/support/bus_seed.rs"]
+mod bus_seed;
 #[path = "../changelog.rs"]
 mod changelog;
 #[path = "../cherry_pick.rs"]
@@ -190,6 +192,8 @@ mod read_lane_isolation;
 mod reads;
 #[path = "../recent_repositories_remote.rs"]
 mod recent_repositories_remote;
+#[path = "../../../store/tests/support/record_seed.rs"]
+mod record_seed;
 #[path = "../remote_codec.rs"]
 mod remote_codec;
 #[path = "../remote_control_wrapper.rs"]

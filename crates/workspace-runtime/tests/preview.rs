@@ -1,9 +1,7 @@
 #[path = "../../store/tests/support/preview_seed.rs"]
 mod preview_seed;
 
-#[path = "../../store/tests/support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
 use git2::{Repository, Signature};
 use shared_errors::{Error, PreviewSourceUnavailableReason};

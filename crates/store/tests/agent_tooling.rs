@@ -1,6 +1,4 @@
-#[path = "support/raw_records.rs"]
-mod raw_records;
-use raw_records::write_blob;
+use crate::raw_records::write_blob;
 
 use crate::sql_support::scratch;
 use serde_json::{Value, json};

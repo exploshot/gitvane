@@ -1,6 +1,4 @@
-#[path = "support/engine_format.rs"]
-mod engine_format;
-
+use crate::engine_format;
 use redb::{Database, TableDefinition};
 use shared_errors::Error;
 use shared_types::RepositorySettings;
@@ -93,7 +91,7 @@ fn a_format_one_export_imports_through_the_format_migration() {
     insert_legacy_record(&source, REPOSITORY_ONE, &[0x01, 0x00]);
     let dump = directory.path().join("legacy.export");
     {
-        use redb::{ReadableDatabase, ReadableTable};
+        use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata};
         use store::engine::{EXPORT_FORMAT, EXPORT_MAGIC};
         let database = Database::open(&source).expect("raw legacy");
         let read = database.begin_read().expect("raw read");

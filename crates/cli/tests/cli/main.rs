@@ -122,6 +122,8 @@ mod merge_recovery;
 mod multiplan;
 #[path = "../network_startup.rs"]
 mod network_startup;
+#[path = "../../../store/tests/support/record_seed.rs"]
+mod record_seed;
 #[cfg(unix)]
 #[path = "../unit/review_local.rs"]
 mod review_local_binding;

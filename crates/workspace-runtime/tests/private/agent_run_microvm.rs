@@ -176,7 +176,7 @@ fn mac_bundle_refuses_system_volume_scratch_without_external_setting() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
+fn bundle_refuses_an_unsafe_scratch_root() {
     use std::os::unix::fs::PermissionsExt;
     const MAX_PATH_BYTES: usize = 4096;
     let root = tempfile::tempdir().expect("scratch parent");

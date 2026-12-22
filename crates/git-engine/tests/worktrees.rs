@@ -9,7 +9,7 @@ use shared_errors::Error;
 use shared_types::WorktreeUnavailableReason;
 use shared_types::{ConsequenceBlocker, WorktreeLockRequest, WorktreeRemoveWithBranchRequest};
 #[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::{fs::MetadataExt, process::CommandExt};
 use test_support::test_signature;
 
 #[cfg(unix)]
@@ -612,7 +612,7 @@ fn remove_staged_directory_retries_after_injected_directory_not_empty_with_concu
 #[cfg(unix)]
 #[test]
 fn prune_recorded_staging_refuses_same_name_directory_replacement() {
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::{fs::MetadataExt, process::CommandExt};
 
     let fixture = build_fixture("prune-recorded-staging-replacement");
     let staged = fixture.path.join(format!("{CHECKOUT_STAGING_PREFIX}recorded"));
@@ -680,7 +680,7 @@ fn remove_worktree_waits_for_repository_lease() {
 
 #[cfg(unix)]
 fn removal_identity(path: &Path) -> serde_json::Value {
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::{fs::MetadataExt, process::CommandExt};
 
     let metadata = std::fs::symlink_metadata(path).expect("recorded directory must exist");
     serde_json::json!({"device": metadata.dev(), "inode": metadata.ino()})

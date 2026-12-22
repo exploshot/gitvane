@@ -8,7 +8,7 @@ use rustix::process::Pid;
 use shared_errors::{Error, TransportCause};
 
 use super::TransportCheckpointPhase;
-use super::remote_urls::REPOSITORY_ENVIRONMENT;
+use super::remote_urls::{NO_SUCH_REMOTE, REPOSITORY_ENVIRONMENT};
 use super::ssh_identity::{command_timeout, prepare, repository_directory, ssh_url_options};
 use crate::GitEnvironmentPolicy;
 use crate::credentials::{
@@ -389,6 +389,7 @@ pub(super) fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error 
         HOST_KEY_VERIFICATION_FAILED,
         HOST_IDENTIFICATION_CHANGED,
         REPOSITORY_NOT_FOUND,
+        NO_SUCH_REMOTE,
     ];
     let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
         let tail = shared_errors::StderrTail::from_stderr(stderr);

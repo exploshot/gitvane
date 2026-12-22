@@ -33,7 +33,7 @@ pub(super) const REPOSITORY_ENVIRONMENT: [&str; 14] = [
     "GIT_REPLACE_REF_BASE",
     "GIT_SHALLOW_FILE",
 ];
-const NO_SUCH_REMOTE: &str = "no such remote";
+pub(super) const NO_SUCH_REMOTE: &str = "no such remote";
 const MULTIPLE_PUSH_URLS_UNSUPPORTED: &str = "SSH push has multiple configured push URLs";
 const SSH_REMOTE_URL_INVALID: &str = "SSH remote URL configuration is invalid";
 const REMOTE_URL_LINE_END: char = '\n';

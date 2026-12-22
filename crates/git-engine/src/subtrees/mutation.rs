@@ -41,6 +41,9 @@ const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
 const PUSH_DEADLINE_OPERATION: &str = "subtree push";
 const FETCH_OPERATION: &str = "subtree fetch";
 const FETCH_FAILED: &str = "anonymous subtree fetch failed";
+const FORBIDDEN_FETCH_HEADERS: [&str; 6] =
+    ["User-Agent", "Host", "Accept", "Content-Type", "Transfer-Encoding", "Content-Length"];
+const REDACTED_FETCH_VALUE: &str = "[redacted]";
 const HEADER_SUFFIX: &str = ".extraheader";
 const AMBIENT_HEADER_KEY: &str = "http.extraheader";
 const FETCH_URL_REWRITTEN_REASON: &str = "subtree fetch URL was rewritten";
@@ -990,7 +993,8 @@ fn fetch_headers(
     let fault = |_| Error::Git { operation, detail: FETCH_FAILED.to_owned() };
     let config = repo.config().map_err(fault)?;
     let mut entries = config.entries(None).map_err(fault)?;
-    let mut headers = Vec::new();
+    let mut selected = Vec::new();
+    let mut best = (0, false);
     while let Some(entry) = entries.next() {
         let entry = entry.map_err(fault)?;
         let name = entry.name().map_err(fault)?;
@@ -998,51 +1002,83 @@ fn fetch_headers(
         if !normalized.starts_with(HTTP_PREFIX) || !normalized.ends_with(HEADER_SUFFIX) {
             continue;
         }
-        let matches = if normalized == AMBIENT_HEADER_KEY {
-            configured
+        let score = if normalized == AMBIENT_HEADER_KEY {
+            configured.then_some((0, false))
         } else {
             let scope = &name[HTTP_PREFIX.len()..name.len() - HEADER_SUFFIX.len()];
-            header_scope_matches(scope, destination)
+            header_scope_match(scope, destination)
         };
-        if matches {
-            let value = entry.value().map_err(fault)?;
-            if !entry.has_value() || value.chars().any(char::is_control) {
-                return Err(Error::Git { operation, detail: FETCH_FAILED.to_owned() });
-            }
-            headers.push((entry.level() as i32, value.to_owned()));
+        let Some(score) = score else {
+            continue;
+        };
+        if score < best {
+            continue;
         }
-    }
-    headers.sort_by_key(|(level, _)| *level);
-    let mut selected = Vec::new();
-    for (_, header) in headers {
-        if header.is_empty() {
+        best = score;
+        let value = entry.value().map_err(fault)?;
+        if !entry.has_value() || !valid_fetch_header(value) {
+            return Err(Error::Git { operation, detail: FETCH_FAILED.to_owned() });
+        }
+        if value.is_empty() {
             selected.clear();
         } else {
-            selected.push(header);
+            selected.push(value.to_owned());
         }
     }
     Ok(selected)
 }
 
-fn header_scope_matches(scope: &str, destination: &str) -> bool {
+fn valid_fetch_header(value: &str) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    if value.chars().any(char::is_control) {
+        return false;
+    }
+    let Some((name, _)) = value.split_once(':') else {
+        return false;
+    };
+    !name.is_empty() && !FORBIDDEN_FETCH_HEADERS.iter().any(|header| header.starts_with(name))
+}
+
+fn header_scope_match(scope: &str, destination: &str) -> Option<(usize, bool)> {
     let (Ok(scope), Ok(destination)) = (url::Url::parse(scope), url::Url::parse(destination))
     else {
-        return false;
+        return None;
     };
     if scope.scheme() != destination.scheme()
         || scope.host_str() != destination.host_str()
         || scope.port_or_known_default() != destination.port_or_known_default()
-        || scope.username() != destination.username()
-        || scope.password() != destination.password()
+        || (!scope.username().is_empty() && scope.username() != destination.username())
+        || scope.password().is_some()
         || scope.query().is_some()
         || scope.fragment().is_some()
     {
-        return false;
+        return None;
     }
-    let Some(remainder) = destination.path().strip_prefix(scope.path()) else {
-        return false;
-    };
-    remainder.is_empty() || scope.path().ends_with('/') || remainder.starts_with('/')
+    let remainder = destination.path().strip_prefix(scope.path())?;
+    (remainder.is_empty() || scope.path().ends_with('/') || remainder.starts_with('/'))
+        .then_some((scope.path().len(), !scope.username().is_empty()))
+}
+
+fn fetch_error(operation: &'static str, error: git2::Error, headers: &[&str]) -> Error {
+    let mut error = git_err(operation, error);
+    if let Error::Git { detail, .. } | Error::GitContention { detail, .. } = &mut error {
+        for &header in headers {
+            *detail = detail.replace(header, REDACTED_FETCH_VALUE);
+            if let Some((_, value)) = header.split_once(':') {
+                let value = value.trim();
+                if !value.is_empty() {
+                    *detail = detail.replace(value, REDACTED_FETCH_VALUE);
+                    for token in value.split_whitespace() {
+                        *detail = detail.replace(token, REDACTED_FETCH_VALUE);
+                    }
+                }
+            }
+        }
+        *detail = crate::remote_guard::scrub_userinfo(detail);
+    }
+    error
 }
 
 pub(super) fn perform_fetch(
@@ -1125,7 +1161,7 @@ pub(super) fn perform_fetch(
                 }
                 Err(err) => Err(git_err(operation, err)),
             }),
-            Err(error) => Err(fault(error)),
+            Err(error) => Err(fetch_error(operation, error, &headers)),
         }
     };
     combine_with_ref_cleanup(operation, prefix, repo, &ref_name, outcome)

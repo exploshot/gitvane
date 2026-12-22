@@ -131,6 +131,7 @@ fn anonymous_authentication_refusal_never_prompts_or_echoes_server_text() {
     let repo = repository(directory.path());
     let error = fetch(&repo, &url, false, &|| Ok(())).unwrap_err();
     assert!(matches!(error, Error::Git { .. }));
+    assert!(error.to_string().contains("authentication required"));
     assert!(!error.to_string().contains("subtree-secret"));
     assert!(closed.recv_timeout(ACCEPT_BUDGET).unwrap());
     worker.join().unwrap();
@@ -171,9 +172,11 @@ fn protocol_userinfo_and_url_rewrites_are_refused_before_connecting() {
 fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
     const TRACE_CHILD: &str = "GITVANE_SUBTREE_TRACE_CHILD";
     if std::env::var_os(TRACE_CHILD).is_none() {
+        let temporary = tempfile::tempdir().unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "subtrees::mutation::fetch_tests::configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects", "--nocapture"])
             .env(TRACE_CHILD, "1")
+            .env("TMPDIR", temporary.path())
             .env("http_proxy", "http://127.0.0.1:1")
             .env("HTTP_PROXY", "http://127.0.0.1:1")
             .env("ALL_PROXY", "http://127.0.0.1:1")
@@ -182,6 +185,7 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
             .env("NO_PROXY", "")
             .output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed;"));
         return;
     }
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -238,12 +242,12 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
         matches!(target.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
     );
     assert_eq!(std::fs::read(repo.path().join("config")).unwrap(), config_before);
-    fn files(path: &std::path::Path, inspected: &mut usize) {
+    fn files(path: &std::path::Path, config: &std::path::Path, inspected: &mut usize) {
         for entry in std::fs::read_dir(path).unwrap() {
             let entry = entry.unwrap();
             if entry.file_type().unwrap().is_dir() {
-                files(&entry.path(), inspected);
-            } else if entry.file_name() != "config" {
+                files(&entry.path(), config, inspected);
+            } else if entry.path() != config {
                 *inspected += 1;
                 assert!(
                     !std::fs::read(entry.path())
@@ -255,8 +259,11 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
         }
     }
     let mut inspected = 0;
-    files(repo.path(), &mut inspected);
-    assert!(inspected > 0);
+    let temporary = std::env::var_os("TMPDIR").unwrap();
+    let temporary = std::path::Path::new(&temporary);
+    assert!(repo.path().starts_with(temporary));
+    files(temporary, &repo.path().join("config"), &mut inspected);
+    assert!(inspected >= 3);
     assert!(TRACES.load(Ordering::SeqCst) > 0);
     assert!(!LEAKED.load(Ordering::SeqCst));
     assert_clean(&repo);
@@ -475,4 +482,192 @@ fn trickled_http_headers_do_not_restart_the_total_deadline() {
     assert!(started.elapsed() < ACCEPT_BUDGET);
     assert!(worker.join().unwrap() > 1);
     assert_clean(&repo);
+}
+
+#[test]
+fn a_specific_reset_blocks_a_later_weaker_token() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(directory.path());
+    std::fs::write(repo.path().join("config"), "[http \"https://h/pub/\"]\nextraHeader =\n[http \"https://h/\"]\nextraHeader = Authorization: subtree-secret\n").unwrap();
+    assert!(super::fetch_headers(OPERATION, &repo, "https://h/pub/x", false).unwrap().is_empty());
+}
+
+#[test]
+fn a_specific_token_blocks_a_later_weaker_token() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(directory.path());
+    let mut config = repo.config().unwrap();
+    config.set_str("http.https://h/pub/.extraHeader", "Authorization: specific").unwrap();
+    config.set_str("http.https://h/.extraHeader", SECRET_HEADER).unwrap();
+    assert_eq!(
+        super::fetch_headers(OPERATION, &repo, "https://h/pub/x", false).unwrap(),
+        ["Authorization: specific"]
+    );
+}
+
+#[test]
+fn matching_user_beats_equal_path_without_user() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(directory.path());
+    let mut config = repo.config().unwrap();
+    config.set_str("http.https://alice@h/pub/.extraHeader", "X-User: alice").unwrap();
+    config.set_str("http.https://h/pub/.extraHeader", SECRET_HEADER).unwrap();
+    assert_eq!(
+        super::fetch_headers(OPERATION, &repo, "https://alice@h/pub/x", false).unwrap(),
+        ["X-User: alice"]
+    );
+}
+
+#[test]
+fn malformed_and_forbidden_headers_never_echo_secrets() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(directory.path());
+    let mut population = 0;
+    for header in [
+        "subtree-secret",
+        ": subtree-secret",
+        "X: subtree-secret\r\nInjected: yes",
+        "User-Agent: subtree-secret",
+        "Host: subtree-secret",
+        "Accept: subtree-secret",
+        "Content-Type: subtree-secret",
+        "Transfer-Encoding: subtree-secret",
+        "Content-Length: subtree-secret",
+        "H: subtree-secret",
+    ] {
+        repo.config().unwrap().set_str("http.extraHeader", header).unwrap();
+        let error = fetch(&repo, "http://127.0.0.1:1/repo", true, &|| Ok(())).unwrap_err();
+        assert!(matches!(&error, Error::Git { detail, .. } if detail == super::FETCH_FAILED));
+        assert!(!error.to_string().contains("subtree-secret"));
+        population += 1;
+    }
+    assert!(population >= super::FORBIDDEN_FETCH_HEADERS.len());
+    let error = super::fetch_error(
+        OPERATION,
+        git2::Error::from_str(
+            "certificate failure Authorization: Bearer subtree-secret; token subtree-secret; http://username:password@host/repo",
+        ),
+        &[SECRET_HEADER],
+    );
+    let message = error.to_string();
+    assert!(message.contains("certificate failure"));
+    for secret in [SECRET_HEADER, "Bearer subtree-secret", "subtree-secret", "username", "password"]
+    {
+        assert!(!message.contains(secret));
+    }
+}
+
+#[test]
+fn https_proxy_connect_omits_origin_extra_headers() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let worker = std::thread::spawn(move || {
+        let started = Instant::now();
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && started.elapsed() < ACCEPT_BUDGET =>
+                {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                other => panic!("missing CONNECT: {other:?}"),
+            }
+        };
+        socket.set_read_timeout(Some(ACCEPT_BUDGET)).unwrap();
+        let mut request = Vec::new();
+        let mut byte = [0; 1];
+        while !request.ends_with(b"\r\n\r\n") {
+            assert_eq!(socket.read(&mut byte).unwrap(), 1);
+            request.extend_from_slice(&byte);
+            assert!(request.len() < HTTP_REQUEST_LIMIT);
+        }
+        socket
+            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        String::from_utf8(request).unwrap()
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(directory.path());
+    repo.config().unwrap().set_str("http.proxy", &proxy).unwrap();
+    repo.config()
+        .unwrap()
+        .set_str("http.https://gitvane.invalid/.extraHeader", SECRET_HEADER)
+        .unwrap();
+    let error = fetch(&repo, "https://gitvane.invalid/repo", false, &|| Ok(())).unwrap_err();
+    let request = worker.join().unwrap();
+    assert!(request.starts_with("CONNECT gitvane.invalid:443 "));
+    assert!(request.lines().count() >= 2);
+    assert!(!request.contains(SECRET_HEADER));
+    assert!(!request.contains("subtree-secret"));
+    assert!(!error.to_string().contains("subtree-secret"));
+    assert_clean(&repo);
+}
+
+#[cfg(unix)]
+mod dns {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const HOST: &[u8] = b"gitvane-cancel-dns.invalid";
+    static ENTERED: AtomicBool = AtomicBool::new(false);
+    static RELEASED: AtomicBool = AtomicBool::new(false);
+    static DONE: AtomicBool = AtomicBool::new(false);
+
+    #[unsafe(export_name = "getaddrinfo")]
+    unsafe extern "C" fn controlled_getaddrinfo(
+        node: *const libc::c_char,
+        service: *const libc::c_char,
+        hints: *const libc::addrinfo,
+        result: *mut *mut libc::addrinfo,
+    ) -> libc::c_int {
+        if !node.is_null() && unsafe { std::ffi::CStr::from_ptr(node) }.to_bytes() == HOST {
+            ENTERED.store(true, Ordering::SeqCst);
+            let started = Instant::now();
+            while !RELEASED.load(Ordering::SeqCst) && started.elapsed() < ACCEPT_BUDGET * 2 {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            DONE.store(true, Ordering::SeqCst);
+            return libc::EAI_NONAME;
+        }
+        let address = unsafe { libc::dlsym(libc::RTLD_NEXT, c"getaddrinfo".as_ptr()) };
+        assert!(!address.is_null());
+        let resolve: unsafe extern "C" fn(
+            *const libc::c_char,
+            *const libc::c_char,
+            *const libc::addrinfo,
+            *mut *mut libc::addrinfo,
+        ) -> libc::c_int = unsafe { std::mem::transmute(address) };
+        unsafe { resolve(node, service, hints, result) }
+    }
+
+    #[test]
+    fn cancellation_interrupts_an_active_dns_lookup() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = repository(directory.path());
+        let started = Instant::now();
+        let error = fetch(&repo, "http://gitvane-cancel-dns.invalid/repo", false, &|| {
+            if ENTERED.load(Ordering::SeqCst) {
+                Err(Error::Validation { reason: "DNS cancelled".into() })
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+        let elapsed = started.elapsed();
+        let pending = !DONE.load(Ordering::SeqCst);
+        RELEASED.store(true, Ordering::SeqCst);
+        assert!(ENTERED.load(Ordering::SeqCst));
+        assert!(pending);
+        assert!(elapsed < ACCEPT_BUDGET);
+        assert!(matches!(error, Error::Validation { reason } if reason == "DNS cancelled"));
+        let cleanup = Instant::now();
+        while !DONE.load(Ordering::SeqCst) && cleanup.elapsed() < ACCEPT_BUDGET {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(DONE.load(Ordering::SeqCst));
+        assert_clean(&repo);
+    }
 }

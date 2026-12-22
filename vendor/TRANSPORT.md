@@ -203,3 +203,15 @@ fetch. An abandoned DNS lookup finishes on a detached thread and frees its own
 state. While a checkpoint is set, `GIT_SSL_CAINFO` and `GIT_SSL_CAPATH` are
 ignored and raw HTTP requests and responses are not traced. The socket read and
 write wait now requires EAGAIN or EWOULDBLOCK instead of any other error.
+
+NGG-4310 round b: checkpoint socket waits retry EINTR without resetting their
+timeout accounting. Cancellation stops address iteration, retains the cancellation
+diagnostic during DNS lookup. The second nonblocking setup is skipped for
+checkpoint fetches; other fetches close the socket and free addresses if it fails. Subtree extra headers follow config order,
+skipping matches worse than the best path length and then username match. Empty
+selected values reset the header list. Rust rejects malformed and libgit2-reserved
+headers before fetching, preserves transport diagnostics and removes selected
+header values, their tokens and URL userinfo from fetch error text. Tests cover
+CONNECT header isolation, a fresh child TMPDIR scan and POSIX DNS cancellation
+with a controlled getaddrinfo interposition. Builds and Rust tests are deferred
+to the orchestrator; PINS.toml hashes intentionally remain unchanged.

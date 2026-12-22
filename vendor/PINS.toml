@@ -270,7 +270,7 @@ repository = "https://github.com/rust-lang/git2-rs"
 rev = "01e6cc65017dbef34141004194b5a1b277d9a8c7"
 licence = "MIT OR Apache-2.0"
 registry_sha256 = "0124c60fca92c1c21f68e342143c8f40e8731af94856c6bfde41ef0ee2de0750"
-local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip redirect policy and negative refspec tip filtering (NGG-143, NGG-144, NGG-807); repository config context with onbranch and the matching FFI declarations; see vendor/TRANSPORT.md; loose ref deletion resolves per-worktree refs such as CHERRY_PICK_HEAD in the worktree gitdir (NGG-4257); per-connection http.sslCAInfo/http.sslCAPath trust with query-free request-path lookup and GIT_SSL_CAINFO/GIT_SSL_CAPATH precedence; errors name the selected environment variables or config keys; sslVerify remains ignored (NGG-4311); subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits (NGG-4310)"
+local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip redirect policy and negative refspec tip filtering (NGG-143, NGG-144, NGG-807); repository config context with onbranch and the matching FFI declarations; see vendor/TRANSPORT.md; loose ref deletion resolves per-worktree refs such as CHERRY_PICK_HEAD in the worktree gitdir (NGG-4257); per-connection http.sslCAInfo/http.sslCAPath trust with query-free request-path lookup and GIT_SSL_CAINFO/GIT_SSL_CAPATH precedence; errors name the selected environment variables or config keys; sslVerify remains ignored (NGG-4311); subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits (NGG-4310); socket.c retries poll on EINTR and closes cleanly on cancellation (NGG-4310)"
 
 [crate.patched_files]
 "lib.rs" = "5c6ce80beb0f8c463e91af27c7d9757ce4a953fa0b263c1d577c44daeb863693"
@@ -293,5 +293,5 @@ local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip re
 "libgit2/src/libgit2/streams/tls.h" = "ba517e3b1fd420c8de55de206b13c86f7e1a81d8b0009880e918a4b88b6da599"
 "libgit2/src/libgit2/transports/httpclient.c" = "86d878594c8c2d8494b9699011b1ef9c9910de6c715a8de89489944ba091f40b"
 "libgit2/src/libgit2/transports/httpclient.h" = "253dff781c48c8009cea999c06b88fd17245d119c2265337441871cd69a31616"
-"libgit2/src/libgit2/streams/socket.c" = "38924b43c4c3f6697f54a429bb840e383195e31138a83609becbd4294e1e50ef"
+"libgit2/src/libgit2/streams/socket.c" = "ee9266ff4bdc2c7eef9a7ab9538f7dd3ad9286abc3a862a1567c1464cb3be41f"
 "libgit2/src/libgit2/streams/socket.h" = "f63bc6a4ded4d7b111ddf224f92af21e5dce9c1a95ea7f9ed3afa79342df296f"

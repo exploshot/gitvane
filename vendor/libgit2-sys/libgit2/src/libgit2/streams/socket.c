@@ -97,6 +97,8 @@ static int checkpoint_poll(struct pollfd *fd, int timeout)
 		slice = remaining > 0 && remaining < CHECKPOINT_POLL_MILLISECONDS ?
 			remaining : CHECKPOINT_POLL_MILLISECONDS;
 		result = p_poll(fd, 1, slice);
+		if (result < 0 && errno == EINTR)
+			continue;
 		if (result != 0)
 			return result;
 		if (remaining > 0)
@@ -144,7 +146,7 @@ static void *resolver_run(void *payload)
 #endif
 
 static int checkpoint_resolve(const char *host, const char *port,
-	const struct addrinfo *hints, struct addrinfo **info)
+	const struct addrinfo *hints, struct addrinfo **info, bool *cancelled)
 {
 #if !defined(GIT_WIN32) && defined(GIT_THREADS)
 	socket_resolver *resolver;
@@ -154,8 +156,10 @@ static int checkpoint_resolve(const char *host, const char *port,
 
 	if (!network_checkpoint)
 		return p_getaddrinfo(host, port, hints, info);
-	if (socket_checkpoint() < 0)
+	if (socket_checkpoint() < 0) {
+		*cancelled = true;
 		return EAI_FAIL;
+	}
 	resolver = git__calloc(1, sizeof(socket_resolver));
 	if (!resolver)
 		return EAI_MEMORY;
@@ -196,6 +200,7 @@ static int checkpoint_resolve(const char *host, const char *port,
 			return error;
 		}
 		if (socket_checkpoint() < 0) {
+			*cancelled = true;
 			resolver->abandoned = true;
 			pthread_mutex_unlock(&resolver->mutex);
 			return EAI_FAIL;
@@ -335,7 +340,7 @@ static int connect_with_timeout(
 	if (error == 0) {
 		return GIT_TIMEOUT;
 	} else if (error != 1) {
-		return -1;
+		return error < 0 ? error : -1;
 	} else if ((fd.revents & (POLLPRI | POLLHUP | POLLERR))) {
 		return handle_sockerr(socket);
 	} else if ((fd.revents & POLLOUT) != POLLOUT) {
@@ -354,13 +359,16 @@ static int socket_connect(git_stream *stream)
 	GIT_SOCKET s = INVALID_SOCKET;
 	struct addrinfo *info = NULL, *p;
 	struct addrinfo hints;
+	bool cancelled = false;
 	int error;
 
 	memset(&hints, 0x0, sizeof(struct addrinfo));
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_family = AF_UNSPEC;
 
-	if ((error = checkpoint_resolve(st->host, st->port, &hints, &info)) != 0) {
+	if ((error = checkpoint_resolve(st->host, st->port, &hints, &info, &cancelled)) != 0) {
+		if (cancelled)
+			return GIT_EUSER;
 		git_error_set(GIT_ERROR_NET,
 			   "failed to resolve address for %s: %s",
 			   st->host, p_gai_strerror(error));
@@ -410,12 +418,14 @@ static int socket_connect(git_stream *stream)
 		close_socket(s);
 		s = INVALID_SOCKET;
 
-		if (error == GIT_TIMEOUT)
+		if (error == GIT_TIMEOUT || error == GIT_EUSER)
 			break;
 	}
 
 	/* Oops, we couldn't connect to any address */
 	if (s == INVALID_SOCKET) {
+		if (error == GIT_EUSER)
+			goto done;
 		if (error == GIT_TIMEOUT)
 			git_error_set(GIT_ERROR_NET, "failed to connect to %s: Operation timed out", st->host);
 		else
@@ -424,9 +434,11 @@ static int socket_connect(git_stream *stream)
 		goto done;
 	}
 
-	if ((st->parent.timeout || network_checkpoint) && !st->parent.connect_timeout &&
-	    (error = set_nonblocking(s)) < 0)
-		return error;
+	if (st->parent.timeout && !network_checkpoint && !st->parent.connect_timeout &&
+	    (error = set_nonblocking(s)) < 0) {
+		close_socket(s);
+		goto done;
+	}
 
 	st->s = s;
 	error = 0;

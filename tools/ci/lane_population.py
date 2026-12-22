@@ -122,9 +122,10 @@ SERIAL_BUDGET_TESTS = {
         'version_rejects_extra_arguments_and_mixed_discovery_flags',
     ),
     'git-engine/git_engine': (
-        'subtrees::fetch_process::tests::stalled_http_server_has_a_deadline_and_its_socket_is_closed',
-        'subtrees::fetch_process::tests::authentication_refusal_never_prompts',
-        'subtrees::fetch_process::tests::deadline_closes_descendant_held_stderr_and_stops_descendant_work',
+        'subtrees::mutation::fetch_tests::stalled_http_checks_total_deadline_and_closes_socket',
+        'subtrees::mutation::fetch_tests::stalled_http_observes_cancellation_without_transfer_progress',
+        'subtrees::mutation::fetch_tests::trickled_http_headers_do_not_restart_the_total_deadline',
+        'subtrees::mutation::fetch_tests::dns::cancellation_interrupts_an_active_dns_lookup',
     ),
     'git-engine/git_engine_integration': (
         'clone_process::clone_process_cancel_terminates_the_child_and_removes_the_partial_destination',
@@ -186,6 +187,9 @@ SERIAL_BUDGET_TESTS = {
         'worktree_view_state::large_ref_filter_recovers_within_a_bounded_time',
         'sql_agent_retention_sweep::one_sweep_batch_over_a_150000_binding_history_removes_at_most_one_batch',
         'sql_agent_retention_sweep::an_unrelated_store_read_completes_while_sweeps_loop',
+    ),
+    'workspace-runtime/workspace_runtime': (
+        'history_index::tests::admission_notifications_do_not_extend_the_deadline',
     ),
     'workspace-runtime/workspace_runtime_integration': (
         'interactive_reads::interactive_status_and_diff_reads_meet_budget_with_saturated_background_lane',

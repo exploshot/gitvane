@@ -32,8 +32,9 @@ use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
     AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest,
     DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
-    ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection,
-    SourceState, SplitSide, TaskBase, canvas_centre, metrics_view, publish_notice, step_target,
+    ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunGroup, RunRow,
+    Selection, SourceState, SplitSide, TaskBase, canvas_centre, metrics_view, publish_notice,
+    step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -151,6 +152,11 @@ impl AgentsView {
 
     pub fn active_run_ids(&self) -> HashSet<AgentRunId> {
         self.runs.active_ids()
+    }
+
+    pub fn running_agents(&self) -> Option<(PathBuf, usize)> {
+        let running = self.runs.group_count(RunGroup::Active);
+        self.repository.clone().filter(|_| running > 0).map(|path| (path, running))
     }
 
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
@@ -322,6 +328,9 @@ impl AgentsView {
                 view.runs.apply_leases(leases);
                 view.runs.apply_stats(stats);
                 view.publish_attention(cx);
+                if view.runs.ownership_open() {
+                    view.reload_map(cx);
+                }
                 if let Some(run_id) = view.selected_run_id() {
                     view.load_detail(run_id, false, cx);
                 }
@@ -586,6 +595,12 @@ impl AgentsView {
                 self.channel_tab_opened(cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
+            AgentRunAction::ToggleOwnership => {
+                self.runs.toggle_ownership();
+                if self.runs.ownership_open() {
+                    self.reload_map(cx);
+                }
+            }
             AgentRunAction::SetDetailTab(tab) => {
                 self.runs.set_detail_tab(tab);
                 self.channel_tab_opened(cx);
@@ -1303,6 +1318,7 @@ impl Render for AgentsView {
                             &on_run_action,
                             &run_search,
                             width,
+                            self.map.worktrees(),
                         ))
                         .child(split_gutter(Some(rail_handle)))
                         .child(agent_run_inspector(
@@ -1323,7 +1339,7 @@ impl Render for AgentsView {
                     ))
                     .children(self.environment_confirmation(cx))
             }
-            AgentsMode::Map => pane(row().child(self.map_surface(cx))),
+            AgentsMode::Map => pane(row().child(self.map_surface(now, &log_filter, cx))),
             AgentsMode::Metrics => pane(row().child(agent_metrics(&metrics_view(&self.runs)))),
             AgentsMode::Flows => {
                 let panel = flow_side_panel(&self.model, now, &on_action);

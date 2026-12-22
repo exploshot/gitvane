@@ -2,10 +2,12 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Days, Local, NaiveDate};
 use shared_errors::{AgentHistoryRejection, Error, Result};
-use shared_types::AgentRun;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
+use shared_types::{AgentRun, RunStepState};
 
-use super::agent_runs::{AgentRunsModel, run_kind_label, sum_reported, usage_totals};
+use super::agent_runs::{
+    AgentRunsModel, run_kind_label, run_state_label, run_title, sum_reported, usage_totals,
+};
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
 use super::insights::{StatTile, StatTone, group_thousands};
 use crate::copy;
@@ -37,7 +39,15 @@ pub struct ShareRow {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct RunInspection {
+    pub title: String,
+    pub facts: Vec<(&'static str, String)>,
+    pub partial: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct MetricsReady {
+    pub selected: Option<RunInspection>,
     pub tiles: Vec<StatTile>,
     pub kinds: Vec<KindRow>,
     pub days: Vec<ShareRow>,
@@ -168,6 +178,23 @@ fn isolation(runs: &[AgentRun]) -> Vec<ShareRow> {
         .collect()
 }
 
+fn inspection(model: &AgentRunsModel) -> Option<RunInspection> {
+    let detail = model.selected_detail()?;
+    let run = &detail.run;
+    let succeeded = detail.steps.iter().filter(|step| step.state == RunStepState::Succeeded);
+    let bytes: u64 = detail.artifacts.iter().map(|artifact| artifact.size_bytes).sum();
+    let span = run.updated_at_ms.saturating_sub(run.created_at_ms).max(0);
+    let facts = vec![
+        (copy::AGENT_METRICS_LIFECYCLE, run_state_label(run.state).to_owned()),
+        (copy::AGENT_RUNS_STEPS_TITLE, detail.steps.len().to_string()),
+        (copy::AGENT_METRICS_STEPS_SUCCEEDED, succeeded.count().to_string()),
+        (copy::AGENT_RUN_TAB_ARTIFACTS, detail.artifacts.len().to_string()),
+        (copy::AGENT_METRICS_ARTIFACT_BYTES, group_thousands(bytes)),
+        (copy::AGENT_METRICS_SPAN, elapsed_label(span / MILLIS_PER_SECOND)),
+    ];
+    Some(RunInspection { title: run_title(run), facts, partial: model.history_notices() })
+}
+
 pub fn metrics_view(model: &AgentRunsModel) -> MetricsView {
     if model.unavailable() {
         return MetricsView::NoRepository;
@@ -188,6 +215,7 @@ pub fn metrics_view(model: &AgentRunsModel) -> MetricsView {
                 cost_text(cost),
             ];
             MetricsView::Ready(MetricsReady {
+                selected: inspection(model),
                 tiles: TILE_LABELS
                     .into_iter()
                     .zip(values)

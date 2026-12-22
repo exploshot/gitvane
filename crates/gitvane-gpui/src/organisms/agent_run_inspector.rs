@@ -12,17 +12,18 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID,
-    AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_HISTORY_LOAD_MORE_ID,
-    AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR,
-    AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUNS_EMPTY_SELECTOR,
-    agent_run_artifact_id, agent_run_console_tab_id, agent_run_detail_tab_id, agent_run_toolbar_id,
+    AGENT_MAP_CONSOLE_ID, AGENT_MAP_OPEN_RUN_ID, AGENT_RUN_ARTIFACT_LOAD_MORE_ID,
+    AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID,
+    AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR,
+    AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_WORKTREE_ID,
+    AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id, agent_run_console_tab_id,
+    agent_run_detail_tab_id, agent_run_toolbar_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
-    AgentRunAction, AgentRunsModel, ConsoleTab, DETAIL_TAB_CONSOLE, DETAIL_TAB_OVERVIEW,
-    RunControl, line_matches, run_controls, run_started_label, run_state_label, run_state_tone,
-    run_title,
+    AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, DETAIL_TAB_CONSOLE,
+    DETAIL_TAB_OVERVIEW, RunControl, line_matches, run_controls, run_started_label,
+    run_state_label, run_state_tone, run_title,
 };
 use crate::molecules::{
     LogLine, agent_no_repository, centred_empty_state, inspector_field_row,
@@ -344,6 +345,42 @@ pub fn agent_run_inspector(
             .scroll_y(AGENT_RUN_INSPECTOR_ID)
             .p(px(theme::SPACE_16_PX))
             .child(layout::column(px(theme::SPACE_16_PX)).child(tabs).child(body)),
+    )
+}
+
+pub fn agent_map_console(
+    model: &AgentRunsModel,
+    now_seconds: i64,
+    list: &ListState,
+    filter: &Entity<InputState>,
+    on_action: &Handler,
+) -> Option<Div> {
+    let run = model.selected_run()?;
+    let header = h_flex()
+        .justify_between()
+        .gap_2()
+        .child(
+            layout::flexible().truncate().child(section_title(SharedString::from(run_title(run)))),
+        )
+        .child(secondary_button(
+            AGENT_MAP_OPEN_RUN_ID,
+            copy::AGENT_MAP_OPEN_RUN,
+            action_click(on_action, AgentRunAction::SetMode(AgentsMode::Runs)),
+        ));
+    let body = layout::column(layout::NORMAL).child(header).child(console(
+        model,
+        now_seconds,
+        list,
+        filter,
+        on_action,
+    ));
+    Some(
+        div().flex_none().p(px(theme::SPACE_16_PX)).child(
+            div()
+                .max_h(px(theme::AGENT_MAP_CONSOLE_MAX_HEIGHT_PX))
+                .scroll_y(AGENT_MAP_CONSOLE_ID)
+                .child(body),
+        ),
     )
 }
 

@@ -1770,7 +1770,11 @@ impl Render for TabHost {
                 icon: gitvane_gpui::atoms::IconName::Folder,
                 label: TAB_LABEL.into(),
                 current: true,
-                repository: self.status.clone().map(|status| TabRepository { index: 0, status }),
+                repository: self.status.clone().map(|status| TabRepository {
+                    index: 0,
+                    status,
+                    agents: 0,
+                }),
                 offset_px: 0.0,
                 width_px: f32::MAX,
             },

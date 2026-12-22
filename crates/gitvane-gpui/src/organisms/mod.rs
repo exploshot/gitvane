@@ -107,7 +107,7 @@ pub use agent_map::agent_map;
 pub use agent_metrics::agent_metrics;
 pub use agent_pool_panel::agent_pool_panel;
 pub use agent_run_inspector::{
-    DetailPanel, agent_run_confirmation, agent_run_inspector, sync_console,
+    DetailPanel, agent_map_console, agent_run_confirmation, agent_run_inspector, sync_console,
 };
 pub use agent_run_list::agent_run_list;
 pub use agent_setup_guide::agent_setup_guide;

@@ -7,13 +7,16 @@ use crate::atoms::{ScrollRegion, meta_text, muted_text, progress_bar};
 use crate::copy;
 use crate::element_ids::{
     AGENT_METRICS_COST_SELECTOR, AGENT_METRICS_ISOLATION_SELECTOR, AGENT_METRICS_KIND_SELECTOR,
-    AGENT_METRICS_RUNS_SELECTOR, AGENT_METRICS_SELECTOR, AGENT_METRICS_SUCCESS_SELECTOR,
-    AGENT_METRICS_THROUGHPUT_SELECTOR, AGENT_METRICS_TOKENS_SELECTOR,
-    AGENT_METRICS_UNAVAILABLE_SELECTOR,
+    AGENT_METRICS_RUN_SELECTOR, AGENT_METRICS_RUNS_SELECTOR, AGENT_METRICS_SELECTOR,
+    AGENT_METRICS_SUCCESS_SELECTOR, AGENT_METRICS_THROUGHPUT_SELECTOR,
+    AGENT_METRICS_TOKENS_SELECTOR, AGENT_METRICS_UNAVAILABLE_SELECTOR,
 };
-use crate::model::{KindRow, MetricsReady, MetricsView, Share, ShareRow, TILE_LABELS};
+use crate::model::{
+    KindRow, MetricsReady, MetricsView, RunInspection, Share, ShareRow, TILE_LABELS,
+};
 use crate::molecules::{
-    PanelHeader, PanelState, agent_no_repository, dashboard_panel, empty_state, stat_panel,
+    PanelHeader, PanelState, agent_no_repository, dashboard_panel, empty_state,
+    inspector_field_row, stat_panel,
 };
 use crate::theme;
 
@@ -101,11 +104,23 @@ fn tiles(view: Option<&MetricsReady>) -> Div {
     ))
 }
 
+fn run_inspection(run: &RunInspection) -> Div {
+    let rows =
+        run.facts.iter().map(|(label, value)| inspector_field_row(label, value.clone(), None));
+    let partial = run.partial.iter().cloned().map(muted_text);
+    panel_of(
+        AGENT_METRICS_RUN_SELECTOR,
+        copy::AGENT_METRICS_SELECTED_RUN,
+        Some(run.title.clone()),
+        PanelState::Ready(v_flex().gap_1().children(rows).children(partial).into_any_element()),
+    )
+}
+
 fn sections(view: Option<&MetricsReady>) -> Vec<Div> {
     let kinds = view.map_or(PanelState::Loading, |ready| kind_table(&ready.kinds));
     let days = view.map_or(PanelState::Loading, |ready| share_list(&ready.days));
     let isolation = view.map_or(PanelState::Loading, |ready| share_list(&ready.isolation));
-    vec![
+    let mut sections = vec![
         tiles(view),
         panel_of(AGENT_METRICS_KIND_SELECTOR, copy::AGENT_METRICS_KINDS, None, kinds),
         panel_of(
@@ -115,7 +130,9 @@ fn sections(view: Option<&MetricsReady>) -> Vec<Div> {
             days,
         ),
         panel_of(AGENT_METRICS_ISOLATION_SELECTOR, copy::AGENT_METRICS_ISOLATION, None, isolation),
-    ]
+    ];
+    sections.extend(view.and_then(|ready| ready.selected.as_ref()).map(run_inspection));
+    sections
 }
 
 pub fn agent_metrics(view: &MetricsView) -> Scrollable<Div> {

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, Hsla, MouseButton, MouseDownEvent, SharedString, Window, div, px, rgb,
-    transparent_black,
+    App, ClickEvent, Div, Hsla, MouseButton, MouseDownEvent, SharedString, Stateful, Window, div,
+    px, rgb, transparent_black,
 };
 
 use crate::atoms::{
@@ -9,8 +9,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    tab_close_id, tab_local_selector, tab_remote_health_selector, tab_remote_host_selector,
-    tab_restoring_selector, tab_unavailable_selector,
+    tab_agents_selector, tab_close_id, tab_local_selector, tab_remote_health_selector,
+    tab_remote_host_selector, tab_restoring_selector, tab_unavailable_selector,
 };
 use crate::model::{RemoteHealth, TabStatus};
 use crate::theme;
@@ -21,6 +21,7 @@ const GROUP: &str = "workspace-tab";
 pub struct TabRepository {
     pub index: usize,
     pub status: TabStatus,
+    pub agents: usize,
 }
 
 pub struct WorkspaceTab {
@@ -82,6 +83,17 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
         )),
         TabStatus::Unresolved | TabStatus::Review => pills,
     }
+}
+
+fn agent_badge(repository: &TabRepository) -> Stateful<Div> {
+    let selector = tab_agents_selector(repository.index);
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .mr_1()
+        .child(icon_badge(IconName::Bot, repository.agents.to_string(), BadgeTone::Accent))
+        .hint(copy::tab_agents_running(repository.agents))
 }
 
 pub fn workspace_tab(
@@ -157,29 +169,32 @@ pub fn workspace_tab(
         .when_some(props.repository, |tab, repository| {
             let close_id = tab_close_id(repository.index);
             let close_selector = close_id.to_string();
-            tab.when(show_pills, |tab| tab.child(status_pills(repository.index, repository.status)))
-                .child(
-                    pressable(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(theme::CONTROL_H_SM_PX))
-                            .mr_1()
-                            .rounded(px(theme::RADIUS_MD_PX))
-                            .opacity(if props.current {
-                                theme::REVEAL_VISIBLE_OPACITY
-                            } else {
-                                theme::REVEAL_HIDDEN_OPACITY
-                            })
-                            .child(icon(IconName::X, color)),
-                        close_id,
-                        press(on_close),
-                    )
-                    .group_hover(GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
-                    .hint(close_label)
-                    .debug_selector(move || close_selector.clone()),
+            let agents = (repository.agents > 0).then(|| agent_badge(&repository));
+            tab.when(show_pills, |tab| {
+                tab.children(agents).child(status_pills(repository.index, repository.status))
+            })
+            .child(
+                pressable(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(theme::CONTROL_H_SM_PX))
+                        .mr_1()
+                        .rounded(px(theme::RADIUS_MD_PX))
+                        .opacity(if props.current {
+                            theme::REVEAL_VISIBLE_OPACITY
+                        } else {
+                            theme::REVEAL_HIDDEN_OPACITY
+                        })
+                        .child(icon(IconName::X, color)),
+                    close_id,
+                    press(on_close),
                 )
+                .group_hover(GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
+                .hint(close_label)
+                .debug_selector(move || close_selector.clone()),
+            )
         })
 }

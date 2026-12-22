@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::rc::Rc;
@@ -28,6 +29,7 @@ pub enum MapTarget {
     Flow(String),
     Run(AgentRunId),
     Worktree,
+    Branch,
 }
 
 #[derive(Debug, Clone)]
@@ -47,15 +49,16 @@ pub struct AgentMap {
 }
 
 #[derive(Debug, Clone)]
-struct MapWorktree {
-    run_id: Option<AgentRunId>,
-    label: String,
-    path: String,
-    unavailable: bool,
+pub struct MapWorktree {
+    pub run_id: Option<AgentRunId>,
+    pub label: String,
+    pub path: String,
+    pub unavailable: bool,
 }
 
 #[derive(Debug, Clone)]
-enum Worktrees {
+pub enum Worktrees {
+    Pending,
     Available(Vec<MapWorktree>),
     Unavailable,
 }
@@ -81,7 +84,7 @@ impl Default for AgentMapSession {
             canvas: PanZoom::with_fit_max(MULTIPLAN_FIT_MAX_SCALE),
             bounds: Rc::new(Cell::new(Rect::default())),
             flows: Vec::new(),
-            worktrees: Worktrees::Available(Vec::new()),
+            worktrees: Worktrees::Pending,
             built: None,
         }
     }
@@ -162,6 +165,10 @@ impl AgentMapSession {
         };
         self.built = None;
         self.canvas.refit_unless_adjusted();
+    }
+
+    pub fn worktrees(&self) -> &Worktrees {
+        &self.worktrees
     }
 
     pub fn flow(&self, id: &str) -> Option<&FlowExecution> {
@@ -247,6 +254,7 @@ impl AgentMapSession {
         rank += 1;
         let worktree_start = nodes.len();
         let sources: Vec<usize> = match &self.worktrees {
+            Worktrees::Pending => Vec::new(),
             Worktrees::Available(rows) => {
                 nodes.extend(rows.iter().map(|owned| {
                     MapNode {
@@ -289,7 +297,33 @@ impl AgentMapSession {
             });
         }
 
+        let target_start = nodes.len();
+        let branches: BTreeSet<&str> = covering
+            .iter()
+            .map(|(execution, _)| execution.package.target_branch.as_str())
+            .collect();
+        nodes.extend(branches.iter().map(|branch| MapNode {
+            target: MapTarget::Branch,
+            kind: copy::AGENT_MAP_TARGET_KIND,
+            label: escape_control(branch),
+            meta: String::new(),
+            state: None,
+            lit: false,
+        }));
+        if nodes.len() > target_start {
+            columns.push(Column {
+                rank,
+                title: copy::AGENT_MAP_TARGET_FRAME,
+                nodes: target_start..nodes.len(),
+            });
+        }
+
         let mut ends: Vec<(usize, usize)> = (0..covering.len()).map(|at| (ROOT, 1 + at)).collect();
+        ends.extend(covering.iter().enumerate().filter_map(|(flow, (execution, _))| {
+            let branch = execution.package.target_branch.as_str();
+            let at = branches.iter().position(|known| *known == branch)?;
+            Some((1 + flow, target_start + at))
+        }));
         ends.extend((0..ordered.len()).map(|at| {
             let source = covering
                 .iter()

@@ -754,6 +754,7 @@ pub async fn run_global(
     command: PrCommand,
     global: &GlobalArgs,
     mcp: bool,
+    open: fn(&str) -> Result<(), Failure>,
 ) -> Result<Output, Failure> {
     if let PrCommand::Link { command: LinkCommand::Bind { repo_path, connection_id, remote_id } } =
         &command
@@ -823,7 +824,7 @@ pub async fn run_global(
             } else {
                 service.restore().await?;
             }
-            browse_command_with_source(browse, &service, open_browser_url).await
+            browse_command_with_source(browse, &service, open).await
         }
         PrCommand::Deferred => {
             let deferrals = list_deferrals(&sql).await?;
@@ -892,7 +893,8 @@ pub async fn run_resolve(global: &GlobalArgs) -> Result<Output, Failure> {
         Err(error) if unavailable_target_failure(&error) => return unavailable_link(),
         Err(error) => return Err(error),
     };
-    let result = run(PrCommand::Link { command: LinkCommand::Resolve }, &target).await;
+    let result =
+        run(PrCommand::Link { command: LinkCommand::Resolve }, &target, open_browser_url).await;
     match Failure::settle(result, target.close().await) {
         Ok(output) => Ok(output),
         Err(error) if unavailable_target_failure(&error) => unavailable_link(),
@@ -1124,7 +1126,11 @@ fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperati
     }
 }
 
-pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(
+    command: PrCommand,
+    target: &Target,
+    open: fn(&str) -> Result<(), Failure>,
+) -> Result<Output, Failure> {
     if matches!(&command, PrCommand::Link { command: LinkCommand::Resolve })
         && matches!(target, Target::Remote(_))
     {
@@ -1341,7 +1347,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
                 provider: &service,
                 canonical_git_dir: admission.common(),
             };
-            start_command_with_source(start, local.path(), &source, open_browser_url).await
+            start_command_with_source(start, local.path(), &source, open).await
         }
         PrCommand::Browse { .. }
         | PrCommand::Issue { .. }
@@ -1361,7 +1367,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
     }
 }
 
-fn open_browser_url(url: &str) -> Result<(), Failure> {
+pub fn open_browser_url(url: &str) -> Result<(), Failure> {
     gitvane_core::browser::open(url)
         .map_err(|_| Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into())
 }

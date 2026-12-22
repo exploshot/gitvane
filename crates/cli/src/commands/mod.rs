@@ -840,7 +840,7 @@ where
             return Box::pin(preview::run(command, global)).await;
         }
         Command::Pr { command } if command.detached() => {
-            return Box::pin(pr::run_global(command, global, mcp)).await;
+            return Box::pin(pr::run_global(command, global, mcp, pr::open_browser_url)).await;
         }
         Command::Review { command } if command.detached() => {
             return Box::pin(review::run_global(command, global)).await;
@@ -1015,7 +1015,7 @@ async fn dispatch(
             command.require_repository_scope()?;
             Box::pin(repo::run(repo::RepoCommand::Settings { command }, target)).await
         }
-        Command::Pr { command } => Box::pin(pr::run(command, target)).await,
+        Command::Pr { command } => Box::pin(pr::run(command, target, pr::open_browser_url)).await,
         Command::Preview { command: preview::PreviewCommand::Mapping } => {
             Box::pin(preview::run_mapping(target)).await
         }

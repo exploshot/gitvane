@@ -65,6 +65,10 @@ const BROWSE_ACCOUNT_ID: &str = "00000000000000000000000000000042";
 const LAUNCHER_WAIT: Duration = Duration::from_secs(5);
 const LAUNCHER_POLL: Duration = Duration::from_millis(10);
 const LAUNCHER_PROBE_ENV: &str = "GV_LAUNCHER_PROBE";
+const BROWSER_COMMAND_ARGS: &str = "GV_TEST_BROWSER_COMMAND_ARGS";
+const BROWSER_COMMAND_REPLY: &str = "GV_TEST_BROWSER_COMMAND_REPLY";
+const BROWSER_COMMAND_TEST: &str =
+    "pr_parity::gv_pr_browse_success_dispatches_to_provider_and_browser";
 const FIXTURE_TOKEN_ENV: &str = "GV_PR_FIXTURE_TOKEN";
 const FIXTURE_TOKEN: &str = "fixture-token";
 const FIXTURE_SERVER_WAIT: Duration = Duration::from_secs(10);
@@ -653,21 +657,64 @@ fn executable_browser_launcher(directory: &Path) -> std::path::PathBuf {
 }
 
 fn controlled_json_command(data_dir: &Path, args: &[&str], launcher_dir: &Path) -> (i32, Value) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(args)
-        .arg("--json")
+    let reply = launcher_dir.join("reply.json");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", BROWSER_COMMAND_TEST])
+        .env(BROWSER_COMMAND_ARGS, serde_json::to_string(args).expect("command arguments"))
+        .env(BROWSER_COMMAND_REPLY, &reply)
         .env("GITVANE_DATA_DIR", data_dir)
         .env(FIXTURE_TOKEN_ENV, FIXTURE_TOKEN)
-        .env("BROWSER", launcher_dir.join("browser"))
         .env("NO_PROXY", FIXTURE_NO_PROXY)
         .env("no_proxy", FIXTURE_NO_PROXY)
         .output()
-        .expect("gv output");
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    (
-        output.status.code().expect("gv exit code"),
-        serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
+        .expect("isolated command output");
+    assert!(output.status.success(), "{output:?}");
+    let result =
+        serde_json::from_slice(&std::fs::read(&reply).expect("command reply")).expect("JSON reply");
+    std::fs::remove_file(reply).expect("remove command reply");
+    result
+}
+
+fn injected_browser(url: &str) -> Result<(), gitvane_cli::Failure> {
+    let reply = std::env::var_os(BROWSER_COMMAND_REPLY).expect("reply path");
+    let launcher = Path::new(&reply).parent().expect("launcher directory").join("browser");
+    let mut command = std::process::Command::new(launcher);
+    command.arg(url);
+    gitvane_core::browser::launch([command]).map_err(Into::into)
+}
+
+fn browser_command_child() -> bool {
+    let Some(arguments) = std::env::var_os(BROWSER_COMMAND_ARGS) else {
+        return false;
+    };
+    let args: Vec<String> =
+        serde_json::from_str(arguments.to_str().expect("arguments")).expect("JSON arguments");
+    let cli = Cli::parse_from(std::iter::once("gv".to_owned()).chain(args));
+    let gitvane_cli::Command::Pr { command } = cli.command else {
+        panic!("expected PR command");
+    };
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let result = runtime.block_on(async {
+        if command.detached() {
+            gitvane_cli::commands::pr::run_global(command, &cli.global, false, injected_browser)
+                .await
+        } else {
+            let target = gitvane_cli::Target::open(&cli.global).await?;
+            let result = gitvane_cli::commands::pr::run(command, &target, injected_browser).await;
+            target.close().await.expect("close target");
+            result
+        }
+    });
+    let (exit, reply) = match result {
+        Ok(output) => (output.exit_code(), gitvane_cli::Reply::from_output(&output)),
+        Err(failure) => (failure.exit_code(), gitvane_cli::Reply::failure(&failure)),
+    };
+    std::fs::write(
+        std::env::var_os(BROWSER_COMMAND_REPLY).expect("reply path"),
+        serde_json::to_vec(&(exit, reply)).expect("serialized reply"),
     )
+    .expect("write reply");
+    true
 }
 
 pub(crate) fn profile() -> ProviderProfile {
@@ -908,6 +955,9 @@ fn pr_start_refuses_stale_remote_and_disconnected_account() {
 
 #[test]
 fn gv_pr_browse_success_dispatches_to_provider_and_browser() {
+    if browser_command_child() {
+        return;
+    }
     let provider = ProviderFixture::start();
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("app-data");

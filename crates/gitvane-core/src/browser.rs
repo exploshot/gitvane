@@ -13,15 +13,7 @@ pub fn open(url: &str) -> Result<()> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(Error::Validation { reason: OPEN_FAILED.to_owned() });
     }
-    let commands = match std::env::var_os("BROWSER") {
-        Some(browser) => {
-            let mut command = Command::new(browser);
-            command.arg(url);
-            vec![command]
-        }
-        None => open::commands(url),
-    };
-    launch(commands)
+    launch(open::commands(url))
 }
 
 enum LaunchFailure {

@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use gitvane_core::browser::{launch, open};
 
 const MAX_LAUNCH_TIME: Duration = Duration::from_secs(2);
-const CAPTURE_ENV: &str = "GITVANE_TEST_BROWSER_CAPTURE";
 const URL: &str = "https://example.com/a';&$(false)?q=hello%20world";
 
 fn missing() -> Command {
@@ -61,28 +60,13 @@ fn browser_rejects_non_web_urls_before_launching() {
 }
 
 #[test]
-fn browser_open_passes_literal_http_and_https_urls_to_injected_command() {
-    if let Some(capture) = std::env::var_os(CAPTURE_ENV) {
-        for url in [URL.to_owned(), URL.replacen("https:", "http:", 1)] {
-            open(&url).expect("open browser");
-            assert_eq!(std::fs::read_to_string(&capture).expect("captured URL"), url);
-        }
-        return;
-    }
-    use std::os::unix::fs::PermissionsExt;
+fn browser_launch_passes_literal_http_and_https_urls_to_injected_command() {
     let directory = tempfile::tempdir().expect("directory");
     let capture = directory.path().join("url");
-    let script = directory.path().join("browser");
-    std::fs::write(&script, "#!/bin/sh\nprintf '%s' \"$1\" > \"$GITVANE_TEST_BROWSER_CAPTURE\"\n")
-        .expect("browser script");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
-        .expect("executable browser");
-    let status = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "browser_open_passes_literal_http_and_https_urls_to_injected_command"])
-        .env("BROWSER", &script)
-        .env(CAPTURE_ENV, &capture)
-        .status()
-        .expect("isolated browser test");
-    assert!(status.success());
-    assert!(capture.is_file());
+    for url in [URL.to_owned(), URL.replacen("https:", "http:", 1)] {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "printf '%s' \"$1\" > \"$2\"", "browser", &url]).arg(&capture);
+        launch([command]).expect("injected browser command");
+        assert_eq!(std::fs::read_to_string(&capture).expect("captured URL"), url);
+    }
 }

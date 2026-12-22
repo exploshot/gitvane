@@ -317,7 +317,7 @@ EXPECTED_NAME_DIGESTS = {
     'workspace-runtime/hotspot_memo': '47f6336aaa7d6375709760bb8a878abd960ef5a41881da264988950a4e4c733d',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
     'store/owned_remote_data': 'caa994bc9961cff09e4fcbe032e48d10c709fec920edd32c98670e2901203616',
-    'gitvane-core/browser': '0af961c499cde37816b3258efd1e68f172c24a626e267b50d95af3eda2a940d7',
+    'gitvane-core/browser': 'eb17e2284ffdd54481d62fd04e7ff5ebf42dc2716fffa439459e8f607f119e4e',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
     'agents': '01b84cc7b1c7b4538a8bcf07f0183deecb085946230e7b46acbd50fa135a2167',

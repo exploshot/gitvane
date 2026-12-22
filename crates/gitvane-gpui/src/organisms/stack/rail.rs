@@ -7,7 +7,7 @@ use super::common::{ci_word, entry_rows, pull_request_trigger, stack_button, sta
 use super::{StackCards, StackHandler};
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, IconSize, ScrollRegion, action_click, caps_title,
-    count_badge, icon_button, icon_sized, meta_text, muted_text, press,
+    count_badge, focus_ring, icon_button, icon_sized, meta_text, muted_text, press,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -88,7 +88,7 @@ fn stack_row(
         .children(shown.map(|row| pull_request_trigger(row, &row_id, cards)))
         .children((rest > 0).then(|| meta_text(copy::stack_more_pull_requests(rest))))
         .children(card.ci.as_ref().map(ci_word));
-    flow_rail_row_with_footer(
+    let body = flow_rail_row_with_footer(
         RailRowView {
             selector: row_id.into(),
             label: SharedString::from(card.name.clone()),
@@ -99,8 +99,8 @@ fn stack_row(
         icon_sized(IconName::Layers, IconSize::Row, BadgeTone::Neutral.color()),
         Some(footer),
         action_click(on_action, card.action),
-    )
-    .track_focus(&row_focus)
+    );
+    focus_ring(body, &row_focus)
 }
 
 pub fn stack_rail(

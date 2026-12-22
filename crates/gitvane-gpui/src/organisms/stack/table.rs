@@ -8,8 +8,8 @@ use gpui::{Div, FontWeight, MouseButton, SharedString, div, px};
 use super::common::{ci_word, pill, pull_request_trigger, status_word};
 use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button, lane_canvas, meta_text,
-    muted_text, press, pressable, text_action,
+    BadgeTone, IconButtonKind, IconName, action_click, badge, focus_ring, icon_button, lane_canvas,
+    meta_text, muted_text, press, pressable, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -138,9 +138,8 @@ fn table_row(
     let row_id = stack_table_row_id(index);
     let row_focus = cards.row_focus(&row_id);
     let selector = row_id.clone();
-    div().debug_selector(move || selector).child(
-        pressable(body, row_id, press(action_click(on_action, row.select))).track_focus(&row_focus),
-    )
+    let pressed = pressable(body, row_id, press(action_click(on_action, row.select)));
+    div().debug_selector(move || selector).child(focus_ring(pressed, &row_focus))
 }
 
 fn trunk_row(trunk: &StackTrunkRow, index: usize) -> Div {

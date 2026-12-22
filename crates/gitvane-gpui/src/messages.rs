@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
@@ -40,7 +41,7 @@ pub fn report_syntax_failures(messages: &Entity<MessageCentre>, cx: &mut App) {
 
 struct DiagramReports {
     messages: Entity<MessageCentre>,
-    reported: HashSet<String>,
+    reported: HashSet<u64>,
 }
 
 impl Global for DiagramReports {}
@@ -54,7 +55,8 @@ pub fn report_diagram_failure(source: &str, notice: String, cx: &mut App) {
         return;
     }
     let reports = cx.global_mut::<DiagramReports>();
-    if !reports.reported.insert(source.to_owned()) {
+    let digest = BuildHasherDefault::<DefaultHasher>::default().hash_one(source);
+    if !reports.reported.insert(digest) {
         return;
     }
     let messages = reports.messages.clone();

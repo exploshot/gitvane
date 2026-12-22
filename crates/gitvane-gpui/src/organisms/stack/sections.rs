@@ -50,6 +50,7 @@ fn candidate_card(
     let row_id = stack_candidate_id(index);
     v_flex()
         .track_focus(&cards.row_focus(&row_id))
+        .focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
         .debug_selector({
             let id = row_id.clone();
             move || id

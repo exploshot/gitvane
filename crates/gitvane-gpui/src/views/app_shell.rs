@@ -548,7 +548,11 @@ impl AppShell {
                     .map(|path| path.map(|path| (index, path)))
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        for (index, path) in replacements.into_iter().flatten() {
+        let replacements: Vec<_> = replacements.into_iter().flatten().collect();
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        for (index, path) in replacements {
             self.retire_tab_messages(index, cx);
             let open = self.tabs.get_mut(index).ok_or(Error::InvalidEvent)?;
             open.body = TabBody::Repository { path, content: TabContent::Deferred };

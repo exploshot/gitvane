@@ -125,7 +125,7 @@ fn heading_row(
     row.child(icon_button(
         remote_menu_selector(heading),
         IconName::Ellipsis,
-        copy::SIDEBAR_MORE_ACTIONS,
+        copy::SIDEBAR_REMOTE_ACTIONS,
         IconButtonKind::Compact,
         press(move |event, _, cx| {
             cx.stop_propagation();

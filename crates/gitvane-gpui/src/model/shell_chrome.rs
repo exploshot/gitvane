@@ -148,11 +148,11 @@ pub fn reconnected_repository(
     if host != previous {
         return Ok(None);
     }
-    let repository = catalog
-        .repositories()
-        .iter()
-        .find(|repository| repository.label().as_str() == label)
-        .ok_or(Error::InvalidCatalog)?;
+    let Some(repository) =
+        catalog.repositories().iter().find(|repository| repository.label().as_str() == label)
+    else {
+        return if endpoint == event.endpoint() { Err(Error::InvalidCatalog) } else { Ok(None) };
+    };
     Ok((endpoint != repository.endpoint()).then(|| PathBuf::from(repository.endpoint())))
 }
 

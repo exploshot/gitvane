@@ -299,7 +299,7 @@ async fn a_programme_without_a_window_never_starts_builds() {
 }
 
 #[tokio::test]
-async fn build_window_reports_skipped_approved_content_without_restarting_it() {
+async fn build_window_does_not_restart_approved_content() {
     let fixture = Fixture::new(Some(window("UTC", "00:00", None, &ALL_DAYS))).await;
     let runner = Runner::succeeding();
     assert_eq!(fixture.tick(&runner, "2026-06-10T01:00:00Z").await, 1);
@@ -343,7 +343,6 @@ async fn build_window_reports_skipped_approved_content_without_restarting_it() {
     )
     .await
     .unwrap();
-    assert_eq!(report.skipped, vec![(MULTIPLAN.to_owned(), FIRST.to_owned())]);
     assert_eq!(fixture.attempts(FIRST).await, 1);
     assert_eq!(report.started.len(), 1);
 }

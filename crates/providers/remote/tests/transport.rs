@@ -2710,7 +2710,7 @@ async fn remote_git_exit_redacts_a_root_granted_after_session_start() -> TestRes
 #[tokio::test]
 async fn git_failure_redacts_absolute_paths_outside_registered_roots() -> TestResult {
     let state = Arc::new(State {
-        external_stderr: Some("fatal:/opt/private-hook failed; '/opt/private hooks/pre-commit' failed; /var/private-tmp/index.lock; \"/srv/secret\\303\\251/file\"; https://example.test/repo; relative/file".to_owned()),
+        external_stderr: Some("fatal:/opt/private-hook failed; '/opt/private hooks/pre-commit' failed; /var/private-tmp/index.lock; \"/srv/secret\\303\\251/file\"; https://example.test/repo; file:///opt/private-repo; relative/file".to_owned()),
         ..State::default()
     });
     let (client, task) = connect(server(state, limits())?).await?;

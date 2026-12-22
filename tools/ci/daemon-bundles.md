@@ -2,7 +2,8 @@
 
 Run `make build-daemon DAEMON_TARGET=aarch64-unknown-linux-musl` or
 `make build-daemon DAEMON_TARGET=x86_64-unknown-linux-musl` on a configured Dagger
-engine. The target is required. Builds take the shared gate lock and use separate
+engine. The source tree must be clean, because the bundle records its commit. The
+target is required. Builds take the shared gate lock and use separate
 per-host, per-target, per-profile caches. The daemon release profile uses thin LTO.
 The builder runs on the engine's native platform. For a different target it uses
 Zig to cross-compile Rust and C dependencies, including vendored OpenSSL and zlib.

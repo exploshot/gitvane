@@ -13,6 +13,7 @@ const REDACTED_HOST_PATH: &str = "<host-path>";
 const REDACTED_WORKTREE: &str = "<worktree>";
 const HOME_VARIABLE: &str = "HOME";
 const PATH_SEPARATOR: char = '/';
+const FILE_SCHEME: &str = "file://";
 
 pub(crate) struct HostPaths {
     registered: BTreeSet<String>,
@@ -124,6 +125,7 @@ fn redact_unknown_paths(text: &str) -> String {
                 before.is_whitespace()
                     || matches!(before, '\'' | '"' | '(' | '[' | '=')
                     || (before == ':' && characters.peek() != Some(&PATH_SEPARATOR))
+                    || redacted.ends_with(FILE_SCHEME)
             })
         {
             redacted.push_str(REDACTED_HOST_PATH);

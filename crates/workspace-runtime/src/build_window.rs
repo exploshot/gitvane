@@ -35,7 +35,6 @@ impl fmt::Display for DueBuildFailure {
 #[derive(Debug, Default)]
 pub struct DueBuildReport {
     pub started: Vec<FlowExecution>,
-    pub skipped: Vec<(String, String)>,
     pub failures: Vec<DueBuildFailure>,
 }
 
@@ -121,7 +120,7 @@ where
                 slots -= 1;
                 report.started.push(execution);
             }
-            Ok(None) => report.skipped.push((multiplan_id.to_owned(), build.pr_id.clone())),
+            Ok(None) => {}
             Err(error) => report.failures.push(DueBuildFailure {
                 multiplan_id: multiplan_id.to_owned(),
                 pr_id: Some(build.pr_id.clone()),
@@ -181,7 +180,6 @@ where
         match run_due_builds(Arc::clone(&store), runner_for, scope, &plan.id, now).await {
             Ok(mut outcome) => {
                 report.started.append(&mut outcome.started);
-                report.skipped.append(&mut outcome.skipped);
                 report.failures.append(&mut outcome.failures);
             }
             Err(error) => {

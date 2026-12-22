@@ -85,6 +85,27 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
     let local = target.local()?;
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let common = local.admission()?.common().to_path_buf();
+    macro_rules! change_draft {
+        ($review_draft_id:ident, $change:ident, $command:literal, $text:literal) => {{
+            let sql = Arc::clone(&sql);
+            local
+                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
+                    context.checkpoint()?;
+                    gitvane_core::stack_journal::block_on(async {
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &$review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
+                        $change(&sql, $review_draft_id, &SystemClock).await
+                    })
+                })
+                .await?;
+            Output::new($command, &true, $text.to_owned())
+        }};
+    }
     match command {
         DraftLifecycleCommand::Show { pull_request_id } => {
             let draft = load_review_draft_impl(&sql, &pull_request_id).await?;
@@ -125,69 +146,24 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 "review comment deleted\n".to_owned(),
             )
         }
-        DraftLifecycleCommand::Discard { review_draft_id } => {
-            let sql = Arc::clone(&sql);
-            local
-                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
-                    context.checkpoint()?;
-                    gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission_for_checkout_impl(
-                            &sql,
-                            &common,
-                            &review_draft_id,
-                            &SystemClock,
-                        )
-                        .await?;
-                        discard_review_draft_impl(&sql, review_draft_id, &SystemClock).await
-                    })
-                })
-                .await?;
-            Output::new("review.draft.discard", &true, "review draft discarded\n".to_owned())
-        }
-        DraftLifecycleCommand::Confirm { review_draft_id } => {
-            let sql = Arc::clone(&sql);
-            local
-                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
-                    context.checkpoint()?;
-                    gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission_for_checkout_impl(
-                            &sql,
-                            &common,
-                            &review_draft_id,
-                            &SystemClock,
-                        )
-                        .await?;
-                        confirm_review_draft_submission_impl(&sql, review_draft_id, &SystemClock)
-                            .await
-                    })
-                })
-                .await?;
-            Output::new(
-                "review.draft.confirm",
-                &true,
-                "review draft submission confirmed\n".to_owned(),
-            )
-        }
-        DraftLifecycleCommand::Reopen { review_draft_id } => {
-            let sql = Arc::clone(&sql);
-            local
-                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
-                    context.checkpoint()?;
-                    gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission_for_checkout_impl(
-                            &sql,
-                            &common,
-                            &review_draft_id,
-                            &SystemClock,
-                        )
-                        .await?;
-                        reopen_unconfirmed_review_draft_impl(&sql, review_draft_id, &SystemClock)
-                            .await
-                    })
-                })
-                .await?;
-            Output::new("review.draft.reopen", &true, "review draft reopened\n".to_owned())
-        }
+        DraftLifecycleCommand::Discard { review_draft_id } => change_draft!(
+            review_draft_id,
+            discard_review_draft_impl,
+            "review.draft.discard",
+            "review draft discarded\n"
+        ),
+        DraftLifecycleCommand::Confirm { review_draft_id } => change_draft!(
+            review_draft_id,
+            confirm_review_draft_submission_impl,
+            "review.draft.confirm",
+            "review draft submission confirmed\n"
+        ),
+        DraftLifecycleCommand::Reopen { review_draft_id } => change_draft!(
+            review_draft_id,
+            reopen_unconfirmed_review_draft_impl,
+            "review.draft.reopen",
+            "review draft reopened\n"
+        ),
         DraftLifecycleCommand::AnchorHash { payload } => {
             let mut request: AnchorContextHashRequest =
                 parse_payload(&payload, INVALID_ANCHOR_HASH)?;

@@ -3,7 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use gitvane_core::issue_trackers::{
     self, JiraIssueAction, JiraIssueRead, JiraIssueReadOutcome, TrackerPersistence, TrackerService,
     TrackerWrite, TrackerWriteOutcome,
@@ -76,20 +76,11 @@ const TRACKER_CREDENTIALS_FORGOTTEN: &str = "Issue tracker credentials removed\n
 
 crate::value_enum! { pub enum ProviderIssueStateArg => ProviderIssueState { Open, Closed, } }
 
-#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
-pub enum ProviderIssueTransitionArg {
-    Reopen,
-    Close,
-    CloseNotPlanned,
-}
-
-impl From<ProviderIssueTransitionArg> for ProviderIssueTransition {
-    fn from(value: ProviderIssueTransitionArg) -> Self {
-        match value {
-            ProviderIssueTransitionArg::Reopen => Self::Reopen,
-            ProviderIssueTransitionArg::Close => Self::Close,
-            ProviderIssueTransitionArg::CloseNotPlanned => Self::CloseNotPlanned,
-        }
+crate::value_enum! {
+    pub enum ProviderIssueTransitionArg => ProviderIssueTransition {
+        Reopen,
+        Close,
+        CloseNotPlanned,
     }
 }
 
@@ -1008,6 +999,7 @@ async fn run_sourced_tracker(
     repo_path: String,
 ) -> Result<Output, Failure> {
     let bindings = bindings(prefix_sources(target).await?);
+    let assigned = matches!(&command, TrackerCommand::Assigned { .. });
     match command {
         TrackerCommand::Bindings { refresh } => {
             let candidates = bindings(service.store(), repo_path.clone()).await?;
@@ -1112,31 +1104,24 @@ async fn run_sourced_tracker(
             })
             .await
         }
-        TrackerCommand::Assigned { connection_id, project_key, offset } => {
+        TrackerCommand::Assigned { connection_id, project_key, offset }
+        | TrackerCommand::Open { connection_id, project_key, offset } => {
+            let (command, query) = if assigned {
+                ("issue.tracker.assigned", TrackerIssueQuery::Assigned)
+            } else {
+                ("issue.tracker.open", TrackerIssueQuery::Open)
+            };
             let result = issue_trackers::list_issues_admitted(
                 service,
                 repo_path,
                 connection_id,
                 project_key,
                 offset,
-                TrackerIssueQuery::Assigned,
+                query,
                 &bindings,
             )
             .await?;
-            Output::new("issue.tracker.assigned", &result, issue_list_text(&result))
-        }
-        TrackerCommand::Open { connection_id, project_key, offset } => {
-            let result = issue_trackers::list_issues_admitted(
-                service,
-                repo_path,
-                connection_id,
-                project_key,
-                offset,
-                TrackerIssueQuery::Open,
-                &bindings,
-            )
-            .await?;
-            Output::new("issue.tracker.open", &result, issue_list_text(&result))
+            Output::new(command, &result, issue_list_text(&result))
         }
         TrackerCommand::Browse { connection_id, issue_id } => {
             tracker_browse_with(

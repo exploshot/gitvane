@@ -708,25 +708,19 @@ async fn run_local(
         agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
             .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
     let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
-    let services = if registry.accounts().is_empty() {
-        RunServices::new_isolated_no_accounts(
-            local.scope(),
-            Arc::clone(&store),
-            GitScheduler::new(Default::default())?,
-            Arc::new(leases),
-            DEFAULT_RUN_CAPACITY,
-            launch,
-        )?
+    let initialize_services = if registry.accounts().is_empty() {
+        RunServices::new_isolated_no_accounts
     } else {
-        RunServices::new_isolated(
-            local.scope(),
-            Arc::clone(&store),
-            GitScheduler::new(Default::default())?,
-            Arc::new(leases),
-            DEFAULT_RUN_CAPACITY,
-            launch,
-        )?
-    }
+        RunServices::new_isolated
+    };
+    let services = initialize_services(
+        local.scope(),
+        Arc::clone(&store),
+        GitScheduler::new(Default::default())?,
+        Arc::new(leases),
+        DEFAULT_RUN_CAPACITY,
+        launch,
+    )?
     .with_history_root(root);
     if let (Some(record), RunCommand::Cancel { revision, .. }) = (queued_cancel, &command) {
         let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
@@ -1434,9 +1428,10 @@ pub async fn model_with_store(
     local: Option<&Local>,
 ) -> Result<Output, Failure> {
     let profile_root = model_providers::model_provider_profile_root(root);
-    let (name, snapshot) = match command {
+    let (name, revision, mutation) = match command {
         ModelCommand::Snapshot => {
-            (SNAPSHOT_COMMAND, model_providers::snapshot_with_probe(store, &profile_root).await?)
+            let snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
+            return bounded_output(SNAPSHOT_COMMAND, &snapshot, model_text(&snapshot));
         }
         ModelCommand::Pool { run_id } => {
             let run_id = run_id_value(run_id)?;
@@ -1465,68 +1460,34 @@ pub async fn model_with_store(
         }
         ModelCommand::Add { profile, revision } => {
             let profile: AccountProfile = parse_payload(&profile, PROFILE_INVALID)?;
-            (
-                ADD_COMMAND,
-                model_providers::mutate_with_probe(
-                    store,
-                    &profile_root,
-                    revision,
-                    AccountRegistryMutation::Add(profile),
-                )
-                .await?,
-            )
+            (ADD_COMMAND, revision, AccountRegistryMutation::Add(profile))
         }
         ModelCommand::Remove { account_id, revision } => (
             REMOVE_COMMAND,
-            model_providers::mutate_with_probe(
-                store,
-                &profile_root,
-                revision,
-                AccountRegistryMutation::Remove(account_id_value(account_id)?),
-            )
-            .await?,
+            revision,
+            AccountRegistryMutation::Remove(account_id_value(account_id)?),
         ),
         ModelCommand::Reorder { account_ids, revision } => {
             let ids: Vec<String> = parse_payload(&account_ids, ORDER_INVALID)?;
             let ids = ids.into_iter().map(account_id_value).collect::<Result<Vec<_>, _>>()?;
-            (
-                REORDER_COMMAND,
-                model_providers::mutate_with_probe(
-                    store,
-                    &profile_root,
-                    revision,
-                    AccountRegistryMutation::Reorder(ids),
-                )
-                .await?,
-            )
+            (REORDER_COMMAND, revision, AccountRegistryMutation::Reorder(ids))
         }
         ModelCommand::Enable { account_id, enabled, revision } => (
             ENABLE_COMMAND,
-            model_providers::mutate_with_probe(
-                store,
-                &profile_root,
-                revision,
-                AccountRegistryMutation::SetEnabled {
-                    account: account_id_value(account_id)?,
-                    enabled,
-                },
-            )
-            .await?,
+            revision,
+            AccountRegistryMutation::SetEnabled { account: account_id_value(account_id)?, enabled },
         ),
         ModelCommand::Concurrency { account_id, cap, revision } => (
             CONCURRENCY_COMMAND,
-            model_providers::mutate_with_probe(
-                store,
-                &profile_root,
-                revision,
-                AccountRegistryMutation::SetConcurrency {
-                    account: account_id_value(account_id)?,
-                    concurrency_cap: cap,
-                },
-            )
-            .await?,
+            revision,
+            AccountRegistryMutation::SetConcurrency {
+                account: account_id_value(account_id)?,
+                concurrency_cap: cap,
+            },
         ),
     };
+    let snapshot =
+        model_providers::mutate_with_probe(store, &profile_root, revision, mutation).await?;
     bounded_output(name, &snapshot, model_text(&snapshot))
 }
 

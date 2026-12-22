@@ -119,49 +119,35 @@ impl From<&Error> for Failure {
     }
 }
 
+fn clap_context_error(detail: &str) -> Error {
+    Error::Repo { operation: CLAP_CONTEXT_OPERATION, path: None, detail: detail.to_owned() }
+}
+
 impl Failure {
     pub fn from_clap(error: &clap::Error) -> Result<Self, Error> {
         let reason = if error.kind() == ErrorKind::ValueValidation {
             let Some(ContextValue::String(argument)) = error.get(ContextKind::InvalidArg) else {
-                return Err(Error::Repo {
-                    operation: CLAP_CONTEXT_OPERATION,
-                    path: None,
-                    detail: "value validation has no argument name".to_owned(),
-                });
+                return Err(clap_context_error("value validation has no argument name"));
             };
-            let source = StdError::source(error).ok_or_else(|| Error::Repo {
-                operation: CLAP_CONTEXT_OPERATION,
-                path: None,
-                detail: "value validation has no parser error".to_owned(),
-            })?;
+            let source = StdError::source(error)
+                .ok_or_else(|| clap_context_error("value validation has no parser error"))?;
             let message = match source.downcast_ref::<Error>().and_then(Error::validation_reason) {
                 Some(reason) => reason.to_owned(),
                 None => source.to_string(),
             };
             format!("{argument}: {}", message.split_whitespace().collect::<Vec<_>>().join(" "))
         } else if error.kind() == ErrorKind::MissingRequiredArgument {
-            let Some(ContextValue::Strings(arguments)) = error.get(ContextKind::InvalidArg) else {
-                return Err(Error::Repo {
-                    operation: CLAP_CONTEXT_OPERATION,
-                    path: None,
-                    detail: MISSING_REQUIRED_ARGUMENT_CONTEXT.to_owned(),
-                });
+            let arguments = match error.get(ContextKind::InvalidArg) {
+                Some(ContextValue::Strings(arguments)) if !arguments.is_empty() => arguments,
+                _ => return Err(clap_context_error(MISSING_REQUIRED_ARGUMENT_CONTEXT)),
             };
-            if arguments.is_empty() {
-                return Err(Error::Repo {
-                    operation: CLAP_CONTEXT_OPERATION,
-                    path: None,
-                    detail: MISSING_REQUIRED_ARGUMENT_CONTEXT.to_owned(),
-                });
-            }
             format!("{MISSING_REQUIRED_ARGUMENTS}: {}", arguments.join(", "))
         } else {
             let rendered = error.to_string();
-            let first_line = rendered.lines().next().ok_or_else(|| Error::Repo {
-                operation: CLAP_CONTEXT_OPERATION,
-                path: None,
-                detail: "clap error has no message".to_owned(),
-            })?;
+            let first_line = rendered
+                .lines()
+                .next()
+                .ok_or_else(|| clap_context_error("clap error has no message"))?;
             first_line.trim_start_matches(CLAP_ERROR_PREFIX).to_owned()
         };
         Ok(Self::Local(Error::Validation { reason }))

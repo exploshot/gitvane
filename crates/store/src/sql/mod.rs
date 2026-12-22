@@ -119,6 +119,7 @@ pub use presets::{
     PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PresetSeedOutcome, default_presets, preset_id,
 };
+pub use profile_changes::ProfileChangeFeed;
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
     find_provider_account_team_refresh, team_organizations,

@@ -22,7 +22,7 @@ use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress, RepositorySettings,
 };
-use std::io::ErrorKind;
+use std::io::{ErrorKind, IsTerminal};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,7 +35,7 @@ use workspace_runtime::{
     daemon_runtime::{
         self, DISCOVERY_TIMEOUT, RUNTIME_INSPECTION_OPERATION, RuntimeBase, RuntimeFault,
         SOCKET_CONNECT_OPERATION, SOCKET_NAME, SocketProbe, TOKEN_NAME, explicit_runtime,
-        probe_socket, runtime_base, runtime_candidates, socket_absent,
+        probe_socket, run_host_directory, runtime_base, runtime_candidates, socket_absent,
     },
     flow_remote::{FlowOperation, FlowResult},
     graph_cache::GraphCacheService,
@@ -114,6 +114,8 @@ const HISTORY_INDEX_STATE: &str = "commit index progress";
 const UNTRUSTED_GUI_HOST: &str = "a GitVane GUI host in a directory that is not private";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
 const UNTRUSTED_DAEMON_RUNTIME: &str = "a gitvane-daemon runtime that is not private";
+const RUN_HOST_WAITING: &str =
+    "Waiting for the older agent run host to end; press Ctrl-C to stop waiting.";
 const UNREADABLE_DAEMON: &str = "a gitvane-daemon that did not answer";
 const REPOSITORY_LEASE_COMMAND: &str = "agent.lease.repository";
 const JOB_STATE: &str = "live job registry";
@@ -1771,15 +1773,15 @@ impl Remote {
         guard_lease_state: bool,
     ) -> Result<Option<Self>, Failure> {
         let explicit = explicit_runtime(runtime);
-        let candidates = match explicit.as_ref() {
-            Some(runtime) => vec![runtime.clone()],
+        let (candidates, run_hosts) = match explicit.as_ref() {
+            Some(runtime) => (vec![runtime.clone()], Vec::new()),
             None => match runtime_candidates(&runtime_base()).map_err(RuntimeFault::into_error)? {
-                RuntimeBase::Absent => Vec::new(),
+                RuntimeBase::Absent => (Vec::new(), Vec::new()),
                 RuntimeBase::NotPrivate if guard_lease_state => {
                     return Err(Error::AgentLeaseOwnerStale.into());
                 }
                 RuntimeBase::NotPrivate => return Ok(None),
-                RuntimeBase::Candidates(candidates) => candidates,
+                RuntimeBase::Candidates { daemons, run_hosts } => (daemons, run_hosts),
             },
         };
         let mut selected = None;
@@ -1889,17 +1891,51 @@ impl Remote {
                 (None, _) => {}
             }
         }
+        if selected.is_none() && !run_hosts.is_empty() {
+            selected = Self::own_run_host(repository, &run_hosts).await?;
+        }
         if selected.is_none() && stale_owner {
             return Err(Error::AgentLeaseOwnerStale.into());
         }
         Ok(selected)
     }
 
+    async fn own_run_host(
+        repository: &Path,
+        run_hosts: &[PathBuf],
+    ) -> Result<Option<Self>, Failure> {
+        let path = repository
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        let metadata = git_engine::repository_metadata(path)?;
+        if !run_hosts.contains(&run_host_directory(metadata.common())) {
+            return Ok(None);
+        }
+        run_host::connect_settled(metadata.common())
+            .await?
+            .filter(|host| Path::new(&host.repository_path) == repository)
+            .map(Self::from_run_host)
+            .transpose()
+    }
+
     pub async fn run_host(common: &Path) -> Result<Option<Self>, Failure> {
-        run_host::connect(common).await?.map(Self::from_run_host).transpose()
+        run_host::find(common).await?.map(Self::from_run_host).transpose()
     }
 
     pub async fn launch_run_host(common: &Path) -> Result<Option<Self>, Failure> {
+        if !std::io::stderr().is_terminal() {
+            return Self::ensured_run_host(common).await;
+        }
+        let host = run_host::ensure_after_outdated(common, |outdated| {
+            eprintln!(
+                "{}\n{RUN_HOST_WAITING}",
+                crate::output::terminal_safe_field(&outdated.to_string())
+            );
+        });
+        host.await?.map(Self::from_run_host).transpose()
+    }
+
+    pub async fn ensured_run_host(common: &Path) -> Result<Option<Self>, Failure> {
         run_host::ensure(common).await?.map(Self::from_run_host).transpose()
     }
 

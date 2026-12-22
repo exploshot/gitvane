@@ -103,6 +103,7 @@ mod dispatch;
 mod egress;
 mod inbox;
 mod isolation;
+mod live_log;
 mod output;
 mod queries;
 mod reconcile;
@@ -113,6 +114,7 @@ pub use artifacts::*;
 pub use egress::*;
 use inbox::*;
 pub use isolation::IsolationPreflight;
+use live_log::{LiveLog, LiveLogs, LogStream};
 pub use output::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -501,6 +503,7 @@ pub struct RunServices {
     pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, PendingRecoveryProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
+    live_logs: Arc<LiveLogs>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     dispatch_backoff: Arc<AsyncMutex<DispatchBackoff>>,
     history_root: Option<PathBuf>,

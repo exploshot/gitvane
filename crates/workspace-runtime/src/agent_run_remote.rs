@@ -8,7 +8,9 @@ use crate::agent_runs::RunServices;
 use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
-use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
+use shared_types::agent_history::{
+    AgentArtifactChunk, AgentRunDetail, AgentRunLog, AgentRunLogCursor,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest,
 };
@@ -74,6 +76,11 @@ pub enum AgentRunOperation {
         #[serde(rename = "runId")]
         run_id: AgentRunId,
     },
+    Log {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+        after: Option<AgentRunLogCursor>,
+    },
     Owners {
         cursor: Option<String>,
     },
@@ -113,6 +120,7 @@ pub enum AgentRunResult {
     Author(AuthorArtifact),
     Publish(AuthorPublishOutcome),
     Session(SessionDescription),
+    Log(Option<AgentRunLog>),
     Owners(OwnershipPage),
     OwnerField(OwnershipFieldResult),
 }
@@ -137,6 +145,7 @@ impl AgentRunResult {
                 | (Self::Author(_), AgentRunOperation::Author { .. })
                 | (Self::Publish(_), AgentRunOperation::Publish { .. })
                 | (Self::Session(_), AgentRunOperation::Session { .. })
+                | (Self::Log(_), AgentRunOperation::Log { .. })
                 | (Self::Owners(_), AgentRunOperation::Owners { .. })
                 | (Self::OwnerField(_), AgentRunOperation::OwnerField { .. })
         )
@@ -269,6 +278,10 @@ pub async fn execute(
             admitted_run(services, admission, run_id).await?;
             let session = services.get_session_description(run_id).await?;
             bounded_read(AgentRunResult::Session(session))
+        }
+        AgentRunOperation::Log { run_id, after } => {
+            admitted_run(services, admission, run_id).await?;
+            bounded_read(AgentRunResult::Log(services.live_log(run_id, after)?))
         }
         AgentRunOperation::Owners { cursor } => {
             let snapshot = services.list_worktree_ownership(repository_path(admission)?).await?;

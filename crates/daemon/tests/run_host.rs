@@ -1,7 +1,9 @@
 #![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 
+use futures_util::{SinkExt, StreamExt};
 use gitvane_core::run_host::{self, RunHost};
 use sha2::{Digest, Sha256};
+use shared_errors::Error;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
     RunState,
@@ -9,15 +11,24 @@ use shared_types::agent_runtime::{
 use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DAEMON_ARTIFACT_SCHEMA_VERSION, DaemonArtifactTarget,
 };
-use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
+use shared_types::remote_protocol::{
+    REMOTE_PROTOCOL_VERSION, ServerVersionRefusal, ServerVersionRefusalKind,
+};
 use std::ffi::OsStr;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::UnixStream;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::Notify;
+use tokio_tungstenite::tungstenite::Message;
 use workspace_runtime::agent_run_remote::AgentRunOperation;
-use workspace_runtime::daemon_runtime::{SOCKET_NAME, run_host_directory};
+use workspace_runtime::daemon_runtime::{
+    FINISH_SIGNAL_PROTOCOL, SOCKET_NAME, TOKEN_BYTES, TOKEN_NAME, run_host_directory,
+};
 
 const DEADLINE: Duration = Duration::from_secs(60);
+const OLDER_VERSION: u16 = FINISH_SIGNAL_PROTOCOL - 1;
 const POLL: Duration = Duration::from_millis(20);
 const TASK_REF: &str = "run-host-fixture";
 const SHELL_SCRIPT: &str = "trap 'exit 0' TERM; while :; do /bin/sleep 1; done";
@@ -135,18 +146,78 @@ fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_an
         wait_for(&other, run_id, RunState::Cancelled).await;
         drop(other);
 
-        let runtime = run_host_directory(&common);
-        let socket = UnixStream::connect(runtime.join(SOCKET_NAME)).await.unwrap();
-        let pid = socket.peer_cred().unwrap().pid().unwrap();
-        let pid = rustix::process::Pid::from_raw(pid).unwrap();
-        drop(socket);
-        rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
-        tokio::time::timeout(DEADLINE, async {
-            while runtime.exists() {
-                tokio::time::sleep(POLL).await;
-            }
-        })
-        .await
-        .unwrap();
+        let crashed = crash(&run_host_directory(&common)).await;
+        drop(run_host::ensure(&common).await.unwrap().unwrap());
+        let restarted = run_host::stop(&common).await.unwrap().unwrap();
+        assert_ne!(restarted, crashed);
+
+        older_host_is_replaced_after_it_ends(&common).await;
+        assert!(run_host::stop(&common).await.unwrap().is_some());
     });
+}
+
+async fn crash(runtime: &Path) -> i32 {
+    let socket = UnixStream::connect(runtime.join(SOCKET_NAME)).await.unwrap();
+    let process = socket.peer_cred().unwrap().pid().unwrap();
+    let pid = rustix::process::Pid::from_raw(process).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+    tokio::time::timeout(DEADLINE, async {
+        while UnixStream::connect(runtime.join(SOCKET_NAME)).await.is_ok() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    process
+}
+
+async fn older_host_is_replaced_after_it_ends(common: &Path) {
+    let runtime = run_host_directory(common);
+    tokio::time::timeout(DEADLINE, async {
+        while runtime.exists() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
+    std::fs::write(runtime.join(TOKEN_NAME), [7; TOKEN_BYTES]).unwrap();
+    let ended = Arc::new(Notify::new());
+    let listener = UnixListener::bind(runtime.join(SOCKET_NAME)).unwrap();
+    let older = tokio::spawn(serve_older_version(listener, Arc::clone(&ended)));
+
+    let refused = run_host::ensure(common).await.err().unwrap();
+    assert!(
+        matches!(refused, Error::AgentRunHostOutdated { server_version: OLDER_VERSION, .. }),
+        "{refused}"
+    );
+    let replaced = tokio::time::timeout(
+        DEADLINE,
+        run_host::ensure_after_outdated(common, |_| ended.notify_one()),
+    )
+    .await
+    .unwrap();
+    assert!(replaced.unwrap().is_some());
+    older.await.unwrap();
+}
+
+async fn serve_older_version(listener: UnixListener, ended: Arc<Notify>) {
+    let refuse = async {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else { continue };
+            let Some(Ok(_)) = socket.next().await else { continue };
+            let refusal = serde_json::to_string(&ServerVersionRefusal {
+                kind: ServerVersionRefusalKind::ProtocolVersionRefusal,
+                server_version: OLDER_VERSION,
+                client_version: REMOTE_PROTOCOL_VERSION,
+            })
+            .unwrap();
+            socket.send(Message::Text(refusal.into())).await.unwrap();
+        }
+    };
+    tokio::select! {
+        () = ended.notified() => {}
+        () = refuse => {}
+    }
 }

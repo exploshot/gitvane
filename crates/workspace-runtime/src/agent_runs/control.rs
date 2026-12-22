@@ -107,6 +107,15 @@ impl RunServices {
         }))
     }
 
+    pub async fn owner_lost(&self, run_id: AgentRunId) -> Result<bool> {
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_record(&record)?;
+        Ok(matches!(
+            record.run.state,
+            RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
+        ) && !self.owner_live(&record)?)
+    }
+
     pub(super) fn owner_conflict(&self, record: &AgentRunRecord) -> Result<Error> {
         if self.owner_live(record)? {
             return Ok(run_error(AgentRunError::LeaseOccupied {

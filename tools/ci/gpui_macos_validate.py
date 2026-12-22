@@ -13,6 +13,7 @@ REQUIRED_KEYS = (
     'LSMinimumSystemVersion',
     'GitVaneSourceRevision',
 )
+COMMAND_LINE_TOOLS = ('gv', 'gitvane-structural-helper')
 SEAL = 'Contents/_CodeSignature/CodeResources'
 
 
@@ -25,6 +26,10 @@ def validate(app: Path, cargo_manifest: Path) -> None:
     executable = app / 'Contents/MacOS' / info['CFBundleExecutable']
     if not executable.is_file() or executable.stat().st_size == 0:
         raise ValueError('bundle executable is missing')
+    for name in COMMAND_LINE_TOOLS:
+        tool = app / 'Contents/MacOS' / name
+        if not tool.is_file() or tool.stat().st_size == 0:
+            raise ValueError(f'bundle command line tool {name} is missing')
     icon = app / 'Contents/Resources' / info['CFBundleIconFile']
     if not icon.is_file() or icon.stat().st_size == 0:
         raise ValueError('bundle icon is missing')

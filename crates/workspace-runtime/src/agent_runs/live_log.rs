@@ -1,0 +1,152 @@
+use super::*;
+use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
+
+const LINE_BYTES: usize = 16 * 1024;
+const CHUNK_BYTES: usize = 32 * 1024;
+const RETAINED_BYTES: usize = 256 * 1024;
+const MAX_RETAINED_LOGS: usize = 32;
+const CURSOR_INVALID: &str = "agent run log cursor is past the end of the log";
+
+#[derive(Clone, Copy)]
+pub(super) enum LogStream {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Default)]
+struct PendingLine {
+    bytes: Vec<u8>,
+    oversized: bool,
+}
+
+impl PendingLine {
+    fn push(&mut self, part: &[u8]) {
+        if self.oversized || self.bytes.len() + part.len() > agents::MAX_CLI_STREAM_EVENT_BYTES {
+            self.oversized = true;
+            self.bytes.clear();
+        } else {
+            self.bytes.extend_from_slice(part);
+        }
+    }
+
+    fn take(&mut self, run_id: AgentRunId) -> Result<String> {
+        let line = std::mem::take(self);
+        let mut text = if line.oversized {
+            TOOL_TEXT_REDACTION.to_owned()
+        } else {
+            failed_output_line(run_id, &line.bytes, LINE_BYTES, false, true)?.text
+        };
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        Ok(text)
+    }
+}
+
+#[derive(Default)]
+struct LogState {
+    start: u64,
+    text: String,
+    stdout: PendingLine,
+    stderr: PendingLine,
+}
+
+impl LogState {
+    fn pending(&mut self, stream: LogStream) -> &mut PendingLine {
+        match stream {
+            LogStream::Stdout => &mut self.stdout,
+            LogStream::Stderr => &mut self.stderr,
+        }
+    }
+
+    fn settle_line(&mut self, run_id: AgentRunId, stream: LogStream) -> Result<()> {
+        let line = self.pending(stream).take(run_id)?;
+        self.text.push_str(&line);
+        let Some(excess) = self.text.len().checked_sub(RETAINED_BYTES).filter(|excess| *excess > 0)
+        else {
+            return Ok(());
+        };
+        let cut = match self.text.as_bytes()[excess..].iter().position(|byte| *byte == b'\n') {
+            Some(newline) => excess + newline + 1,
+            None => self.text.len(),
+        };
+        self.text.drain(..cut);
+        self.start += cut as u64;
+        Ok(())
+    }
+}
+
+pub(super) struct LiveLog {
+    run_id: AgentRunId,
+    attempt: RunAttempt,
+    state: Mutex<LogState>,
+}
+
+impl LiveLog {
+    pub(super) fn push(&self, stream: LogStream, bytes: &[u8]) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| persistence())?;
+        for part in bytes.split_inclusive(|byte| *byte == b'\n') {
+            state.pending(stream).push(part);
+            if part.ends_with(b"\n") {
+                state.settle_line(self.run_id, stream)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(&self) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| persistence())?;
+        state.settle_line(self.run_id, LogStream::Stdout)?;
+        state.settle_line(self.run_id, LogStream::Stderr)
+    }
+
+    fn read(&self, after: Option<AgentRunLogCursor>) -> Result<AgentRunLog> {
+        let state = self.state.lock().map_err(|_| persistence())?;
+        let requested = match after {
+            Some(cursor) if cursor.attempt == self.attempt => cursor.offset,
+            _ => 0,
+        };
+        let from = requested.max(state.start);
+        let unread = usize::try_from(from - state.start)
+            .ok()
+            .and_then(|start| state.text.get(start..))
+            .ok_or_else(|| Error::Validation { reason: CURSOR_INVALID.to_owned() })?;
+        let text = unread[..unread.floor_char_boundary(CHUNK_BYTES)].to_owned();
+        Ok(AgentRunLog {
+            next: AgentRunLogCursor { attempt: self.attempt, offset: from + text.len() as u64 },
+            skipped_bytes: from - requested,
+            text,
+        })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LiveLogs(Mutex<VecDeque<Arc<LiveLog>>>);
+
+impl LiveLogs {
+    pub(super) fn open(&self, run_id: AgentRunId, attempt: RunAttempt) -> Result<Arc<LiveLog>> {
+        let log = Arc::new(LiveLog { run_id, attempt, state: Mutex::default() });
+        let mut logs = self.0.lock().map_err(|_| persistence())?;
+        logs.retain(|known| known.run_id != run_id);
+        logs.push_back(Arc::clone(&log));
+        if logs.len() > MAX_RETAINED_LOGS {
+            logs.pop_front();
+        }
+        Ok(log)
+    }
+
+    fn find(&self, run_id: AgentRunId) -> Result<Option<Arc<LiveLog>>> {
+        let logs = self.0.lock().map_err(|_| persistence())?;
+        Ok(logs.iter().find(|log| log.run_id == run_id).cloned())
+    }
+}
+
+impl RunServices {
+    pub fn live_log(
+        &self,
+        run_id: AgentRunId,
+        after: Option<AgentRunLogCursor>,
+    ) -> Result<Option<AgentRunLog>> {
+        self.live_logs.find(run_id)?.map(|log| log.read(after)).transpose()
+    }
+}

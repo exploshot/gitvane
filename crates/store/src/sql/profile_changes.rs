@@ -2,6 +2,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use shared_errors::Result;
 use tokio::sync::watch;
@@ -10,6 +11,7 @@ use crate::durable_engine::DurableEngine;
 use crate::engine::RecordVersion;
 use crate::sql::error::{sql_err, sql_failure};
 use crate::sql::subjects::STORE_SUBJECT;
+use crate::sql::worker::SqlStore;
 
 const PROFILE_CHANGE_THREAD_NAME: &str = "ngg-profile-changes";
 const PROFILE_CHANGE_OPERATION: &str = "sql_profile_change_watch";
@@ -49,6 +51,40 @@ struct Observer {
 pub(crate) struct ProfileChangeWatcher {
     observer: Observer,
     worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+pub struct ProfileChangeFeed {
+    store: Arc<SqlStore>,
+    changes: watch::Receiver<u64>,
+    status: watch::Receiver<Result<()>>,
+}
+
+impl ProfileChangeFeed {
+    pub(crate) fn open(store: Arc<SqlStore>) -> Self {
+        let changes = store.profile_changes.changes();
+        let status = store.profile_changes.status();
+        store.profile_changes.activate();
+        Self { store, changes, status }
+    }
+
+    pub async fn changed_within(&mut self, limit: Duration) -> Result<bool> {
+        let failed = self.status.borrow().is_err();
+        if failed {
+            tokio::time::sleep(limit).await;
+            self.store.profile_changes.ensure_running();
+            return Ok(true);
+        }
+        match tokio::time::timeout(limit, self.changes.changed()).await {
+            Ok(changed) => changed.map(|()| true).map_err(|_| failure(ENGINE_CLOSED)),
+            Err(_) => Ok(false),
+        }
+    }
+}
+
+impl Drop for ProfileChangeFeed {
+    fn drop(&mut self) {
+        self.store.profile_changes.deactivate();
+    }
 }
 
 impl ProfileChangeWatcher {

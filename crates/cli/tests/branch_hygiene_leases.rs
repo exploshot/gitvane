@@ -18,6 +18,9 @@ use std::sync::{
 use std::time::Duration;
 use tokio::net::UnixListener;
 use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
+use workspace_runtime::daemon_runtime::{
+    RUN_HOST_LOCK_EXTENSION, run_host_companion, run_host_directory,
+};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::reads::ReadServices;
@@ -388,6 +391,34 @@ fn dead_daemon_owner_fails_closed_without_removing_anything() {
     assert!(!reply["message"].as_str().unwrap().contains(GUI_PROCESS_TEXT));
     assert_all_present(&landed.worktrees);
     assert_no_branches_cleaned(&landed);
+}
+
+#[test]
+fn a_crashed_run_host_blocks_no_repository_and_its_own_leftovers_are_removed() {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "crashed-host-data", PRIVATE_MODE);
+    let root = tempfile::Builder::new().prefix("gvh").tempdir_in("/tmp").unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let common = landed.fixture.repo.commondir().canonicalize().unwrap();
+    let crashed = |common: &Path| {
+        let name = run_host_directory(common).file_name().unwrap().to_str().unwrap().to_owned();
+        let runtime = directory(&base, &name, PRIVATE_MODE);
+        std::fs::write(runtime.join("token"), SECRET).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(runtime.join(DAEMON_SOCKET_NAME)).unwrap());
+        let lock = run_host_companion(&runtime, RUN_HOST_LOCK_EXTENSION).unwrap();
+        std::fs::write(&lock, "").unwrap();
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o600)).unwrap();
+        runtime
+    };
+    let own = crashed(&common);
+    let other = crashed(Path::new("/other/repository/.git"));
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &base, None));
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(removed_branches(&reply).len(), BRANCHES.len(), "{reply}");
+    assert!(!own.exists());
+    assert!(other.exists());
 }
 
 struct PairRun {

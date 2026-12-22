@@ -402,6 +402,13 @@ impl RunServices {
                     stop_output_notify: Notify::new(),
                 });
                 self.outputs.lock().await.insert(run_id, Arc::clone(&slot));
+                let live_log = match self.live_logs.open(run_id, running.run.attempt) {
+                    Ok(log) => Some(log),
+                    Err(error) => {
+                        eprintln!("agent run live log unavailable: {error}");
+                        None
+                    }
+                };
                 let output_handle = Arc::clone(&handle);
                 let terminal_slot = Arc::clone(&slot);
                 let artifact_store = Arc::clone(&self.store);
@@ -425,11 +432,17 @@ impl RunServices {
                             OutputCapture {
                                 stderr_tail: Some(slot.stderr_tail.as_ref()),
                                 diagnostic_signal: Some(&diagnostic_signal),
+                                live_log: live_log.as_deref(),
                             },
                         )
                         .await
                     }
                     .await;
+                    if let Some(log) = &live_log
+                        && let Err(error) = log.finish()
+                    {
+                        eprintln!("agent run live log incomplete: {error}");
+                    }
                     if let Ok((Ok(output), _, _, _)) = &result
                         && let Some(diagnostic) = last_turn_failed_message(output.text().as_str())
                     {

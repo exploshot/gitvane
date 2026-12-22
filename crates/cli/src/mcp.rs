@@ -201,7 +201,8 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 15] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 16] = [
+    "agent.stop-host",
     "agent.launch-profile.set",
     "agent.launch-profile.clear",
     "agent.env.status",

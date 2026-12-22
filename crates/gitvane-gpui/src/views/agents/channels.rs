@@ -77,7 +77,7 @@ impl AgentsView {
             Begin::First => Some(copy::JOB_LOADING_AGENT_BUS),
             Begin::Refresh => None,
         };
-        let work = self.runs_backend.bus_snapshot(run, self.channels.model.extra_held_pages());
+        let work = self.runs_backend.bus_snapshot(run, self.channels.model.extra_pages());
         self.runs_job(
             load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
             work,
@@ -171,8 +171,8 @@ impl AgentsView {
                 let work = self.runs_backend.release_held(run, principal, delivery);
                 self.channel_mutation(copy::JOB_RELEASING_AGENT_DELIVERY, work, cx);
             }
-            ChannelAction::LoadMoreHeld => {
-                self.channels.model.load_more_held();
+            ChannelAction::LoadMore(list) => {
+                self.channels.model.load_more(list);
                 self.channel_tab_opened(cx);
                 cx.notify();
             }

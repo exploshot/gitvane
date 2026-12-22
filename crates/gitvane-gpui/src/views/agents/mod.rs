@@ -80,6 +80,7 @@ pub struct AgentsView {
     repository: Option<PathBuf>,
     shown: bool,
     poll_in_flight: bool,
+    store_changed: bool,
     rerun_pending: bool,
     flow_started: bool,
     reload: ReloadState,
@@ -116,7 +117,7 @@ impl AgentsView {
     ) -> Self {
         let mut runs = AgentRunsModel::default();
         runs.set_repository(None);
-        Self::start_polling(cx);
+        Self::watch_store(cx);
         Self {
             backend,
             runs_backend,
@@ -131,6 +132,7 @@ impl AgentsView {
             repository: None,
             shown: false,
             poll_in_flight: false,
+            store_changed: false,
             rerun_pending: false,
             flow_started: false,
             reload: ReloadState::default(),
@@ -203,16 +205,57 @@ impl AgentsView {
         cx.notify();
     }
 
-    fn start_polling(cx: &mut Context<Self>) {
+    fn watch_store(cx: &mut Context<Self>) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Ok(mut changes) = this.update(cx, |view, _| view.runs_backend.changes()) else {
+                return;
+            };
             loop {
-                cx.background_executor().timer(theme::AGENT_RUN_POLL_INTERVAL).await;
-                if this.update(cx, |view, cx| view.poll(cx)).is_err() {
+                let Ok(wait) = this.update(cx, |view, _| {
+                    view.runs_backend.changed_within(changes, theme::AGENT_RUN_CLOCK_INTERVAL)
+                }) else {
+                    return;
+                };
+                let changed = match wait.await {
+                    Ok((held, changed)) => {
+                        changes = held;
+                        changed
+                    }
+                    Err(error) => {
+                        let reported = this.update(cx, |view, cx| {
+                            report_to(
+                                &view.messages,
+                                copy::AGENT_RUNS_WATCH_GROUP,
+                                MessageKind::AgentRunFailed,
+                                None,
+                                copy::AGENT_RUNS_WATCH_FAILED,
+                                failure_detail(&error),
+                                cx,
+                            );
+                        });
+                        drop(reported);
+                        return;
+                    }
+                };
+                if changed {
+                    cx.background_executor().timer(theme::AGENT_RUN_CHANGE_SETTLE).await;
+                }
+                if this.update(cx, |view, cx| view.store_checked(changed, cx)).is_err() {
                     return;
                 }
             }
         })
         .detach();
+    }
+
+    fn store_checked(&mut self, changed: bool, cx: &mut Context<Self>) {
+        self.store_changed |= changed;
+        if self.store_changed || !self.runs.loaded() {
+            self.refresh_changed_runs(cx);
+        }
+        if self.shown && self.runs.active_count() > 0 {
+            cx.notify();
+        }
     }
 
     fn repository_key(&self) -> Option<String> {
@@ -294,6 +337,7 @@ impl AgentsView {
                     Err(error) => {
                         if job.reload {
                             view.reload.failed(Instant::now());
+                            view.store_changed = true;
                         }
                         if let Some(failed) = job.failed {
                             failed(view);
@@ -500,7 +544,7 @@ impl AgentsView {
         }
     }
 
-    fn poll(&mut self, cx: &mut Context<Self>) {
+    fn refresh_changed_runs(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.repository_key() else {
             return;
         };
@@ -516,10 +560,15 @@ impl AgentsView {
             return;
         }
         self.poll_in_flight = true;
+        self.store_changed = false;
         let work = self.runs_backend.replay(key, self.runs.last_sequence());
         self.runs_job(
-            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_POLL_GROUP)
-                .failing(|view| view.poll_in_flight = false),
+            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_POLL_GROUP).failing(
+                |view| {
+                    view.poll_in_flight = false;
+                    view.store_changed = true;
+                },
+            ),
             work,
             |view, replay, cx| {
                 view.poll_in_flight = false;
@@ -749,6 +798,8 @@ impl AgentsView {
         self.sync_preflight(cx);
         if self.runs.mode().needs_runs() && !self.runs.loaded() {
             self.reload_runs(cx);
+        } else if self.store_changed {
+            self.refresh_changed_runs(cx);
         }
         if self.runs.mode() == AgentsMode::Map {
             self.reload_map(cx);

@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gitvane_core::agent_run_setup::submit_agent_run;
 use gitvane_core::model_providers::{
@@ -23,8 +24,9 @@ use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, BranchRef,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, BranchRef, RunState,
 };
+use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{
     AuthorPublishOutcome, author_run_request, review_run_request,
@@ -44,9 +46,9 @@ use workspace_runtime::flow_service;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::model::{
-    RunBusSnapshot, RunToolingSnapshot, TaskSubmission, throughput_window_start_ms,
+    ExtraBusPages, RunBusSnapshot, RunToolingSnapshot, TaskSubmission, throughput_window_start_ms,
 };
-use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
@@ -70,15 +72,33 @@ async fn common_directory(services: &RunServices, run_id: AgentRunId) -> Result<
 async fn settled_by_owner(
     services: &RunServices,
     run_id: AgentRunId,
+    revision: u64,
     outcome: Result<AgentRun>,
-    operation: AgentRunOperation,
+    operation: impl FnOnce(u64) -> AgentRunOperation,
 ) -> Result<AgentRun> {
-    let Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) = &outcome else {
-        return outcome;
-    };
-    match run_host::connect(&common_directory(services, run_id).await?).await? {
-        Some(host) => host.control(operation).await,
-        None => outcome,
+    match &outcome {
+        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
+            match run_host::find(&common_directory(services, run_id).await?).await? {
+                Some(host) => host.control(operation(revision)).await,
+                None => outcome,
+            }
+        }
+        Err(Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } }) => {
+            match run_host::ensure(&common_directory(services, run_id).await?).await? {
+                Some(host) => {
+                    let run = services.get(run_id).await?;
+                    if matches!(
+                        run.state,
+                        RunState::Completed | RunState::Failed | RunState::Cancelled
+                    ) {
+                        return Ok(run);
+                    }
+                    host.control(operation(run.revision)).await
+                }
+                None => outcome,
+            }
+        }
+        _ => outcome,
     }
 }
 
@@ -89,6 +109,21 @@ impl AgentRunBackend {
         engine: Option<RepositoryRuntime>,
     ) -> Self {
         Self { handle, store, engine }
+    }
+
+    pub fn changes(&self) -> ProfileChangeFeed {
+        self.store.profile_change_feed()
+    }
+
+    pub fn changed_within(
+        &self,
+        mut changes: ProfileChangeFeed,
+        limit: Duration,
+    ) -> RuntimeFuture<(ProfileChangeFeed, bool)> {
+        run_read_on(&self.handle, async move {
+            let changed = changes.changed_within(limit).await?;
+            Ok((changes, changed))
+        })
     }
 
     pub fn model_pool(&self, run_id: AgentRunId) -> RuntimeFuture<ModelPoolObservability> {
@@ -226,7 +261,7 @@ impl AgentRunBackend {
     pub fn bus_snapshot(
         &self,
         run_id: AgentRunId,
-        extra_held_pages: usize,
+        extra: ExtraBusPages,
     ) -> RuntimeFuture<Option<RunBusSnapshot>> {
         self.with_services(move |services| async move {
             let Some(bus) = services.bus().cloned() else {
@@ -235,13 +270,24 @@ impl AgentRunBackend {
             let mailboxes = services.get_run_bus_mailboxes(bus.clone(), run_id).await?;
             let principals: Vec<_> =
                 mailboxes.iter().map(|mailbox| mailbox.principal_id.clone()).collect();
-            let conversation = bus.gui_run_conversation(run_id, &principals).await?;
+            let mut conversation = Vec::new();
+            let mut more_conversation = false;
+            let mut before_seq = None;
+            for _ in 0..=extra.conversation {
+                let page = bus.gui_run_conversation(run_id, &principals, before_seq).await?;
+                before_seq = page.rows.first().map(|entry| entry.message.seq);
+                conversation.splice(0..0, page.rows);
+                more_conversation = page.has_more;
+                if !more_conversation {
+                    break;
+                }
+            }
             let mut held = Vec::new();
             let mut more_held = false;
             for mailbox in mailboxes.iter().filter(|mailbox| mailbox.mode == MailboxMode::Hold) {
                 let mut rows = Vec::new();
                 let mut after_seq = 0;
-                for loaded in 0..=extra_held_pages {
+                for loaded in 0..=extra.held {
                     let request = BusPageRequest {
                         recipient: mailbox.principal_id.clone(),
                         after_seq,
@@ -253,11 +299,11 @@ impl AgentRunBackend {
                     if !page.has_more {
                         break;
                     }
-                    more_held |= loaded == extra_held_pages;
+                    more_held |= loaded == extra.held;
                 }
                 held.push((mailbox.principal_id.clone(), rows));
             }
-            Ok(Some(RunBusSnapshot { mailboxes, conversation, held, more_held }))
+            Ok(Some(RunBusSnapshot { mailboxes, conversation, more_conversation, held, more_held }))
         })
     }
 
@@ -373,8 +419,10 @@ impl AgentRunBackend {
     pub fn pause(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
             let outcome = services.pause(run_id, revision).await;
-            let operation = AgentRunOperation::Pause { run_id, revision, expected_fence: None };
-            settled_by_owner(&services, run_id, outcome, operation).await
+            settled_by_owner(&services, run_id, revision, outcome, |revision| {
+                AgentRunOperation::Pause { run_id, revision, expected_fence: None }
+            })
+            .await
         })
     }
 
@@ -402,8 +450,10 @@ impl AgentRunBackend {
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
             let outcome = services.cancel(run_id, revision).await;
-            let operation = AgentRunOperation::Cancel { run_id, revision, expected_fence: None };
-            settled_by_owner(&services, run_id, outcome, operation).await
+            settled_by_owner(&services, run_id, revision, outcome, |revision| {
+                AgentRunOperation::Cancel { run_id, revision, expected_fence: None }
+            })
+            .await
         })
     }
 

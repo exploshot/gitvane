@@ -2,7 +2,7 @@ use super::*;
 
 impl RunServices {
     pub async fn has_running_work(&self) -> Result<bool> {
-        if !self.live.lock().await.is_empty() || !self.idle_wakes.lock().await.is_empty() {
+        if !self.live.lock().await.is_empty() {
             return Ok(true);
         }
         let mut cursor = None;

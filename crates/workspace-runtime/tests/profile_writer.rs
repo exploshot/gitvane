@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
-use workspace_runtime::daemon_runtime::SOCKET_NAME;
+use workspace_runtime::daemon_runtime::{HostLifetime, IDLE_CHECKS_BEFORE_EXIT, SOCKET_NAME};
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 
 const PRIVATE_MODE: u32 = 0o700;
@@ -53,4 +53,24 @@ async fn derivation_covers_every_case_with_distinct_outcomes() {
         observed += 1;
     }
     assert_eq!(observed, EXPECTED_CASES);
+}
+
+#[test]
+fn a_run_host_ends_when_idle_or_asked_but_never_under_a_working_run() {
+    let mut lifetime = HostLifetime::default();
+    let idle = |lifetime: &mut HostLifetime| {
+        (1..=IDLE_CHECKS_BEFORE_EXIT).filter(|_| lifetime.ends(false, false)).count()
+    };
+    assert_eq!(idle(&mut lifetime), 1);
+
+    let mut lifetime = HostLifetime::default();
+    assert!((1..IDLE_CHECKS_BEFORE_EXIT).all(|_| !lifetime.ends(false, false)));
+    assert!(!lifetime.ends(true, false));
+    assert!(!lifetime.ends(false, true));
+    assert_eq!(idle(&mut lifetime), 1);
+
+    let mut lifetime = HostLifetime::default();
+    lifetime.finish();
+    assert!(!lifetime.ends(true, true));
+    assert!(lifetime.ends(true, false));
 }

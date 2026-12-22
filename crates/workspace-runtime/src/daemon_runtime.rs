@@ -13,6 +13,8 @@ pub const CONFIG_VERSION: u16 = 1;
 pub const TOKEN_NAME: &str = "token";
 pub const TOKEN_BYTES: usize = 32;
 pub const SERVE_LOCAL_ARGUMENT: &str = "--serve-local";
+pub const FINISH_SIGNAL: libc::c_int = libc::SIGUSR1;
+pub const FINISH_SIGNAL_PROTOCOL: u16 = 61;
 pub const RUNTIME_DIRECTORY_ENV: &str = "GITVANE_DAEMON_RUNTIME_DIR";
 pub const RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
 pub const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -21,6 +23,11 @@ const RUNTIME_BASE_PREFIX: &str = "gv-";
 const RUNTIME_PARENT: &str = "/private/tmp";
 #[cfg(not(target_os = "macos"))]
 const RUNTIME_PARENT: &str = "/tmp";
+pub const RUN_HOST_LOCK_EXTENSION: &str = "lock";
+pub const IDLE_CHECKS_BEFORE_EXIT: u32 = 30;
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+const FINISH_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const HIDDEN_PREFIX: &str = ".";
 const RUN_HOST_NAME_BYTES: usize = 16;
 const MAX_DISCOVERY_CANDIDATES: usize = 64;
 const RUNTIME_OVERFLOW: &str = "too many daemon runtime directories to discover";
@@ -56,7 +63,7 @@ impl RuntimeFault {
 pub enum RuntimeBase {
     Absent,
     NotPrivate,
-    Candidates(Vec<PathBuf>),
+    Candidates { daemons: Vec<PathBuf>, run_hosts: Vec<PathBuf> },
 }
 
 pub enum SocketProbe {
@@ -80,6 +87,44 @@ pub fn run_host_directory(common: &Path) -> PathBuf {
         .take(RUN_HOST_NAME_BYTES)
         .fold(RUNTIME_BASE_PREFIX.to_owned(), |name, byte| format!("{name}{byte:02x}"));
     runtime_base().join(name)
+}
+
+pub fn run_host_companion(runtime: &Path, extension: &str) -> Result<PathBuf, RuntimeFault> {
+    let name = runtime.file_name().ok_or(RuntimeFault::Untrusted)?;
+    let mut hidden = std::ffi::OsString::from(HIDDEN_PREFIX);
+    hidden.push(name);
+    hidden.push(HIDDEN_PREFIX);
+    hidden.push(extension);
+    Ok(runtime.with_file_name(hidden))
+}
+
+fn is_run_host_directory(runtime: &Path) -> Result<bool, RuntimeFault> {
+    Ok(run_host_companion(runtime, RUN_HOST_LOCK_EXTENSION)?.exists())
+}
+
+#[derive(Default)]
+pub struct HostLifetime {
+    idle_checks: u32,
+    finishing: bool,
+}
+
+impl HostLifetime {
+    pub fn check_interval(&self) -> Duration {
+        if self.finishing { FINISH_CHECK_INTERVAL } else { IDLE_CHECK_INTERVAL }
+    }
+
+    pub fn finish(&mut self) {
+        self.finishing = true;
+    }
+
+    pub fn ends(&mut self, connected: bool, working: bool) -> bool {
+        if working || connected && !self.finishing {
+            self.idle_checks = 0;
+            return false;
+        }
+        self.idle_checks += 1;
+        self.finishing || self.idle_checks >= IDLE_CHECKS_BEFORE_EXIT
+    }
 }
 
 pub fn explicit_runtime(requested: Option<&Path>) -> Option<PathBuf> {
@@ -128,7 +173,8 @@ pub fn runtime_candidates(base: &Path) -> Result<RuntimeBase, RuntimeFault> {
     if !private_runtime_directory(base)? {
         return Ok(RuntimeBase::NotPrivate);
     }
-    let mut candidates = Vec::new();
+    let mut daemons = Vec::new();
+    let mut run_hosts = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| RuntimeFault::RuntimeIo {
             operation: RUNTIME_DISCOVERY,
@@ -136,14 +182,19 @@ pub fn runtime_candidates(base: &Path) -> Result<RuntimeBase, RuntimeFault> {
             error,
         })?;
         if entry.file_name().to_string_lossy().starts_with(RUNTIME_BASE_PREFIX) {
-            candidates.push(entry.path());
-            if candidates.len() > MAX_DISCOVERY_CANDIDATES {
+            let runtime = entry.path();
+            if is_run_host_directory(&runtime)? {
+                run_hosts.push(runtime);
+                continue;
+            }
+            daemons.push(runtime);
+            if daemons.len() > MAX_DISCOVERY_CANDIDATES {
                 return Err(RuntimeFault::Overflow);
             }
         }
     }
-    candidates.sort();
-    Ok(RuntimeBase::Candidates(candidates))
+    daemons.sort();
+    Ok(RuntimeBase::Candidates { daemons, run_hosts })
 }
 
 pub fn socket_absent(socket: &Path, error: &std::io::Error) -> Result<bool, RuntimeFault> {

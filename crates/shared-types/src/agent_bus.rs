@@ -153,6 +153,7 @@ pub struct BusConversationReceipt {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BusConversationEntry {
     pub message: BusMessage,
+    pub review_ref: Option<String>,
     pub delivery: Option<BusConversationReceipt>,
     pub receipts: Vec<BusConversationReceipt>,
 }

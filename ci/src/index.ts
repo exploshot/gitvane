@@ -35,6 +35,7 @@ const CLI_LINUX_ARCHITECTURES: Record<string, string | undefined> = { 'x86_64-un
 const CLI_LINUX_TARGET_UNSUPPORTED = 'Linux gv builds support only x86_64/aarch64 unknown-linux-gnu or unknown-linux-musl targets'
 const CLI_PACKAGE = 'gitvane-cli'
 const CLI_BINARY = 'gv'
+const CLI_MACOS_CROSS_FEATURE = `${CLI_PACKAGE}/macos-cross`
 const CLI_MUSL_CROSS_FEATURE = `${CLI_PACKAGE}/musl-cross`
 const CLI_MUSL_STATIC_LINK = '(statically linked|static-pie linked)'
 const CLI_ZIGBUILD_VERSION = '0.23.3'
@@ -80,6 +81,7 @@ const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)' }
 const MACOS_TARGET_UNSUPPORTED = 'macOS builds support only aarch64-apple-darwin'
 const STRUCTURAL_HELPER = 'gitvane-structural-helper'
+const MACOS_APP_EXECUTABLES = [GPUI_PACKAGE, CLI_BINARY, STRUCTURAL_HELPER]
 const CLI_SCHEMA_FILE = 'schema'
 const CLI_SCHEMA_SED = 's/.* schema ([0-9]+)[[:space:]]*$/\\1/p'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
@@ -1804,12 +1806,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
       .withExec([...MEASURE_EXEC, 'cargo', 'zigbuild', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--target', target, '--features', features])
-      .withExec(['sh', '-ec', `file target/${target}/${GPUI_PROFILE}/${GPUI_PACKAGE} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
+      .withExec([...MEASURE_EXEC, 'cargo', 'zigbuild', '--locked', `--${GPUI_PROFILE}`, '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', target, '--features', CLI_MACOS_CROSS_FEATURE])
+      .withExec(['sh', '-ec', MACOS_APP_EXECUTABLES.map((name) => `file target/${target}/${GPUI_PROFILE}/${name} | grep -E 'Mach-O 64-bit ${architecture} executable'`).join('\n')])
     const metadata = { sourceRevision, target, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN, macosDeploymentTarget: MACOS_DEPLOYMENT_TARGET }
     const binaryPath = `target/${target}/${GPUI_PROFILE}/${GPUI_PACKAGE}`
     const contents = `${GPUI_MACOS_OUTPUT}/${MACOS_APP_CONTENTS}`
     const assemble = [
-      `install -D -m 0755 ${binaryPath} ${contents}/MacOS/${GPUI_PACKAGE}`,
+      ...MACOS_APP_EXECUTABLES.map((name) => `install -D -m 0755 target/${target}/${GPUI_PROFILE}/${name} ${contents}/MacOS/${name}`),
       `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/icon.icns ${contents}/Resources/icon.icns`,
       `version=$(grep -m 1 '^version = ' Cargo.toml | cut -d '"' -f 2)`,
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,

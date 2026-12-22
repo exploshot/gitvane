@@ -31,15 +31,15 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio::net::UnixListener;
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::task::JoinSet;
 use workspace_runtime::agent_bus::{BusReconcileReport, BusService};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
 };
-use workspace_runtime::daemon_runtime::SERVE_LOCAL_ARGUMENT;
+use workspace_runtime::daemon_runtime::{FINISH_SIGNAL, HostLifetime, SERVE_LOCAL_ARGUMENT};
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
 use workspace_runtime::jobs::GitScheduler;
@@ -54,8 +54,6 @@ const PROBE_ARGUMENT: &str = "--probe";
 const VERSION_ARGUMENT: &str = "--version";
 const MAX_AGENT_WORKERS: usize = 4;
 const MAX_CONNECTIONS: usize = 32;
-const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(30);
-const IDLE_CHECKS_BEFORE_EXIT: u32 = 30;
 const IDLE_CHECK_FAILED: &str = "local run host could not check for running work";
 const SOCKET_MODE: u32 = 0o600;
 const APP_DATA_MODE: u32 = 0o700;
@@ -617,6 +615,8 @@ async fn serve_listener(
         .map_err(owned_runtime::lifecycle)?,
     );
     config::verify_directory(&runtime.config).map_err(owned_runtime::lifecycle)?;
+    let finish = signal(SignalKind::from_raw(FINISH_SIGNAL))
+        .map_err(|error| owned_runtime::io("signal", error))?;
     let socket = runtime.config.path.join(config::SOCKET_NAME);
     let listener =
         UnixListener::bind(&socket).map_err(|error| owned_runtime::io("bind_socket", error))?;
@@ -644,29 +644,24 @@ async fn serve_listener(
     runtime.published()?;
     output.write_all(&ready_line).map_err(|error| owned_runtime::io("ready", error))?;
     output.flush().map_err(|error| owned_runtime::io("ready", error))?;
-    let mut idle_checks = 0;
-    let mut idle_ticks = tokio::time::interval(IDLE_CHECK_INTERVAL);
-    idle_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let clients = Arc::new(());
+    let unused = until_unused(binding, mode, finish, &clients);
+    tokio::pin!(unused);
     let outcome = loop {
         tokio::select! {
             result = stop.ended() => break result,
-            _ = idle_ticks.tick(), if mode == ServeMode::Local => {
-                idle_checks = if connections.is_empty() && !working(binding).await {
-                    idle_checks + 1
-                } else {
-                    0
-                };
-                if idle_checks >= IDLE_CHECKS_BEFORE_EXIT {
-                    break Ok(());
-                }
-            },
+            () = &mut unused => break Ok(()),
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, _)) => {
-                        idle_checks = 0;
                         if connections.len() < MAX_CONNECTIONS {
                             let server = Arc::clone(&server);
-                            connections.spawn(async move { server.serve_private_stream(stream).await });
+                            let client = Arc::clone(&clients);
+                            connections.spawn(async move {
+                                let served = server.serve_private_stream(stream).await;
+                                drop(client);
+                                served
+                            });
                         }
                     },
                     Err(error) => break Err(owned_runtime::io("accept", error)),
@@ -684,6 +679,29 @@ async fn serve_listener(
     };
     drop(listener);
     outcome
+}
+async fn until_unused(
+    binding: &DaemonReadBinding,
+    mode: ServeMode,
+    mut finish: Signal,
+    clients: &Arc<()>,
+) {
+    if mode != ServeMode::Local {
+        return std::future::pending().await;
+    }
+    let mut lifetime = HostLifetime::default();
+    loop {
+        tokio::select! {
+            Some(()) = finish.recv() => lifetime.finish(),
+            () = tokio::time::sleep(lifetime.check_interval()) => {
+                let connected = Arc::strong_count(clients) > 1;
+                let busy = working(binding).await;
+                if lifetime.ends(connected, busy) {
+                    return;
+                }
+            },
+        }
+    }
 }
 async fn working(binding: &DaemonReadBinding) -> bool {
     match binding.has_running_work().await {

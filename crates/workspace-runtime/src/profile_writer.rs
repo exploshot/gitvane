@@ -41,7 +41,9 @@ fn candidate_runtimes(explicit: Option<PathBuf>) -> Result<Vec<PathBuf>, Runtime
     }
     match runtime_candidates(&runtime_base())? {
         RuntimeBase::Absent | RuntimeBase::NotPrivate => Ok(Vec::new()),
-        RuntimeBase::Candidates(candidates) => Ok(candidates),
+        RuntimeBase::Candidates { daemons, run_hosts } => {
+            Ok(daemons.into_iter().chain(run_hosts).collect())
+        }
     }
 }
 

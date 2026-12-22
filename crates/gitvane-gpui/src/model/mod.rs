@@ -176,8 +176,9 @@ pub use account_form::{
     token_kind_text,
 };
 pub use agent_channels::{
-    APPROVAL_SCOPES, AgentChannelsModel, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING,
-    MAILBOX_MODES, RunBusSnapshot, RunToolingSnapshot,
+    APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread,
+    DETAIL_TAB_BUS, DETAIL_TAB_TOOLING, ExtraBusPages, MAILBOX_MODES, RunBusSnapshot,
+    RunToolingSnapshot,
 };
 pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,

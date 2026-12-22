@@ -184,6 +184,7 @@ impl RunServices {
             pending_recovery_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
+            live_logs: Arc::new(LiveLogs::default()),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
             dispatch_backoff: Arc::new(AsyncMutex::new(DispatchBackoff::default())),
             history_root: None,

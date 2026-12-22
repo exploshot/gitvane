@@ -189,11 +189,13 @@ def build(packages):
     path = binaries_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(binaries))
-    helper = subprocess.call([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
-                              '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
-                              '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])
-    if helper:
-        return helper
+    # Cargo builds the binaries of a package with its integration tests, NGG-4143
+    if cargo_snapshot.STRUCTURAL_HELPER_PACKAGE not in packages:
+        helper = subprocess.call([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
+                                  '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,
+                                  '--bin', cargo_snapshot.STRUCTURAL_HELPER_BINARY])
+        if helper:
+            return helper
     copy_for_runs(binaries)
     return 0
 

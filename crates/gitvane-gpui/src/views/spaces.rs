@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gitvane_core::space_service::SpaceService;
+use gitvane_core::space_service::{RepositoryLink, SpaceService};
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window,
@@ -41,6 +41,7 @@ pub struct SpacesView {
     focus: DialogFocus,
     focus_pending: bool,
     told: HashMap<SpaceId, Vec<String>>,
+    reloads: u64,
 }
 
 tracked_view!(SpacesView);
@@ -79,6 +80,7 @@ impl SpacesView {
             focus: DialogFocus::new(cx),
             focus_pending: false,
             told: HashMap::new(),
+            reloads: 0,
         }
     }
 
@@ -105,8 +107,13 @@ impl SpacesView {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.model.loading = true;
+        self.reloads += 1;
+        let reload = self.reloads;
         let loading = self.backend.overview();
-        self.spawn_tracked(copy::JOB_SPACE_LOADING, loading, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SPACE_LOADING, loading, cx, move |view, outcome, cx| {
+            if view.reloads != reload {
+                return;
+            }
             view.model.loading = false;
             match outcome {
                 Ok(overview) => {
@@ -176,6 +183,11 @@ impl SpacesView {
             SpaceAction::Open(step) => {
                 if self.model.dialog.is_none() {
                     self.show(step);
+                } else {
+                    self.messages.update(cx, |messages, cx| {
+                        let line = copy::SPACE_DIALOG_OPEN;
+                        messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
+                    });
                 }
             }
             SpaceAction::NewRecoveryCode(space) => self.prepare(
@@ -273,6 +285,13 @@ impl SpacesView {
         if let Some(error) = next.failure {
             self.report_error(copy::SPACE_WORK_FAILED, &error, cx);
         }
+        if let Some((space, line, detail)) = next.code_failure {
+            let offer = (copy::SPACE_NEW_RECOVERY, SpaceAction::NewRecoveryCode(space));
+            self.report(MessageSeverity::Error, copy::space_line(space, line), detail, offer, cx);
+        }
+        if let Some(space) = next.left {
+            self.forget(space, cx);
+        }
         if let Some(path) = next.link {
             self.load_link(path, cx);
         }
@@ -288,6 +307,25 @@ impl SpacesView {
             self.show(step);
             self.held = next.held;
             self.change_dialog(|dialog| dialog.choice = choice.filter(|_| asks_again));
+        }
+    }
+
+    fn forget(&mut self, space: SpaceId, cx: &mut Context<Self>) {
+        self.model.states.remove(&space);
+        self.told.remove(&space);
+        if let Some(overview) = &mut self.model.overview {
+            overview.spaces.retain(|row| row.space != space);
+        }
+        let mut unlinked = Vec::new();
+        self.model.links.retain(|path, link| {
+            let kept = *link != RepositoryLink::Linked(space);
+            if !kept {
+                unlinked.push(path.clone());
+            }
+            kept
+        });
+        for path in unlinked {
+            self.load_link(path, cx);
         }
     }
 
@@ -325,7 +363,28 @@ impl SpacesView {
         });
     }
 
-    fn noticed(&mut self, SpaceNotice { space, event }: SpaceNotice, cx: &mut Context<Self>) {
+    fn noticed(&mut self, notice: SpaceNotice, cx: &mut Context<Self>) {
+        if self.model.spaces().iter().any(|row| row.space == notice.space) {
+            return self.accept(notice, cx);
+        }
+        let id = notice.space.to_hex();
+        let listing = self.backend.call(|service| async move { service.list().await });
+        self.spawn_tracked(None, listing, cx, move |view, outcome, cx| match outcome {
+            Ok(stored) if stored.iter().all(|space| space.space_id != id) => {}
+            Ok(_) => {
+                view.accept(notice, cx);
+                if view.model.overview.is_some() {
+                    view.reload(cx);
+                }
+            }
+            Err(error) => {
+                view.report_error(copy::SPACE_LOAD_FAILED, &error, cx);
+                view.accept(notice, cx);
+            }
+        });
+    }
+
+    fn accept(&mut self, SpaceNotice { space, event }: SpaceNotice, cx: &mut Context<Self>) {
         let state = match event {
             SpaceEvent::Synced(report) => self.synced(space, report, cx),
             SpaceEvent::Failed(error) | SpaceEvent::Stopped(error) => {

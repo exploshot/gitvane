@@ -12,9 +12,10 @@ use gpui::{
     ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent, Keystroke,
     Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput,
-    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
-    SharedString, Size, SystemWindowTab, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
+    PlatformInputHandler, PlatformWebView, PlatformWindow, Point, PromptButton, PromptLevel,
+    RequestFrameOptions, SharedString, Size, SystemWindowTab, WebViewEventSender,
+    WebViewUnavailable, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
 };
 use image::RgbaImage;
 
@@ -2400,6 +2401,15 @@ impl PlatformWindow for MacWindow {
         true
     }
 
+    fn open_web_view(
+        &self,
+        port: u16,
+        events: WebViewEventSender,
+    ) -> std::result::Result<Box<dyn PlatformWebView>, WebViewUnavailable> {
+        let native_view = self.0.lock().native_view;
+        crate::web_view::open_web_view(native_view, port, events)
+    }
+
     fn render_to_image(&self, scene: &gpui::Scene) -> Result<RgbaImage> {
         let mut this = self.0.lock();
         this.renderer.render_to_image(scene)
@@ -2623,6 +2633,11 @@ extern "C" fn handle_key_equivalent(
     _: Sel,
     native_event: *mut AnyObject,
 ) -> Bool {
+    if NonNull::new(native_event)
+        .is_some_and(|event| crate::web_view::perform_edit_shortcut(this, event))
+    {
+        return Bool::YES;
+    }
     handle_key_event(this, native_event, true)
 }
 

@@ -10,13 +10,17 @@ use shared_types::preview::{
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::guest_layers;
-use workspace_runtime::preview::{PreviewReview, PreviewService};
+use workspace_runtime::preview::{
+    PreviewPairStart, PreviewReview, PreviewService, comparison_session_capacity,
+};
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
 const PREVIEW_PROBE_OPERATION: &str = "preview_guest_probe";
 const PREVIEW_STOP_OPERATION: &str = "preview_stop";
 const PREVIEW_SESSION_OPERATION: &str = "preview_session";
+const PREVIEW_CLOSE_OPERATION: &str = "preview_close";
+const PREVIEW_PAGE_OPERATION: &str = "preview_page";
 
 pub struct PreviewHost {
     store: Arc<store::SqlStore>,
@@ -136,6 +140,27 @@ pub async fn start(
         PreviewStartOutcome::Session(session) => PreviewSessionOutcome::Session(session),
         PreviewStartOutcome::Unavailable(reason) => PreviewSessionOutcome::Unavailable(reason),
     })
+}
+
+pub async fn start_pair(
+    service: Arc<PreviewService>,
+    path: PathBuf,
+    identities: [PreviewIdentity; 2],
+) -> Result<PreviewPairStart> {
+    let capacity = comparison_session_capacity()?;
+    service.start_pair(repository_text(&path)?, identities, capacity).await
+}
+
+pub async fn close(service: Arc<PreviewService>, identity: PreviewIdentity) -> Result<()> {
+    run_blocking(PREVIEW_CLOSE_OPERATION, move || service.cancel_start(identity).map(|_| ())).await
+}
+
+pub async fn page_url(
+    service: Arc<PreviewService>,
+    identity: PreviewIdentity,
+    generation: u64,
+) -> Result<Option<String>> {
+    run_blocking(PREVIEW_PAGE_OPERATION, move || service.bootstrap_url(&identity, generation)).await
 }
 
 pub async fn stop(

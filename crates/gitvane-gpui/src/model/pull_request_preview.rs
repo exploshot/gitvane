@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use gpui::WebViewNavigation;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
     PreviewCommand, PreviewFailure, PreviewIdentity, PreviewPhase, PreviewSession,
@@ -7,7 +8,9 @@ use shared_types::preview::{
 };
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
-use workspace_runtime::preview::{PreviewReview, PreviewReviewState};
+use workspace_runtime::preview::{
+    PreviewReview, PreviewReviewState, cleanup_pending, session_active,
+};
 
 use crate::copy;
 
@@ -20,8 +23,9 @@ pub struct PreviewTarget {
     pub revision: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PreviewSide {
+    #[default]
     Head,
     Base,
 }
@@ -34,6 +38,8 @@ pub enum PreviewAction {
     Stop,
     Refresh,
     Close,
+    Show,
+    Navigate(WebViewNavigation),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -49,6 +55,7 @@ pub struct PreviewPanelView {
     pub can_approve: bool,
     pub can_start: bool,
     pub can_stop: bool,
+    pub can_clean: bool,
     pub can_refresh: bool,
     pub can_close: bool,
     pub retry: bool,
@@ -74,6 +81,13 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::Workspace => copy::PREVIEW_UNAVAILABLE_WORKSPACE,
         PreviewUnavailable::Guest => copy::PREVIEW_UNAVAILABLE_GUEST,
         PreviewUnavailable::Storage => copy::PREVIEW_UNAVAILABLE_STORAGE,
+    }
+}
+
+pub fn preview_pair_refusal(reason: PreviewUnavailable) -> &'static str {
+    match reason {
+        PreviewUnavailable::Capacity => copy::PREVIEW_PAIR_CAPACITY,
+        reason => unavailable_line(reason),
     }
 }
 
@@ -123,21 +137,25 @@ fn launchable(settings: &PreviewSettings) -> bool {
 fn startable(session: &PreviewSessionOutcome) -> bool {
     match session {
         PreviewSessionOutcome::Session(session) => {
-            matches!(session.phase, PreviewPhase::Failed | PreviewPhase::Stopped)
+            !session_active(session) && !cleanup_pending(session)
         }
         PreviewSessionOutcome::Absent | PreviewSessionOutcome::Unavailable(_) => true,
     }
 }
 
-fn stoppable(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
+fn session_of(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
     match session {
-        PreviewSessionOutcome::Session(session)
-            if !matches!(session.phase, PreviewPhase::Stopped | PreviewPhase::Failed) =>
-        {
-            Some(session)
-        }
-        _ => None,
+        PreviewSessionOutcome::Session(session) => Some(session),
+        PreviewSessionOutcome::Absent | PreviewSessionOutcome::Unavailable(_) => None,
     }
+}
+
+fn live_session(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
+    session_of(session).filter(|session| session_active(session))
+}
+
+fn stoppable(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
+    session_of(session).filter(|session| session_active(session) || cleanup_pending(session))
 }
 
 fn log_tail(session: &PreviewSession) -> Vec<String> {
@@ -176,17 +194,19 @@ pub struct PreviewModel {
     number: Option<u64>,
     body: Option<PreviewBody>,
     busy: bool,
+    starting: bool,
+    watching: bool,
     sequence: u64,
     requested: Option<u64>,
-    reveal: bool,
+    abandoned: Vec<PreviewIdentity>,
 }
 
 impl PreviewModel {
-    pub fn set_targets(&mut self, targets: HashMap<u64, PreviewTarget>) {
-        let unchanged = self.number.is_none_or(|number| {
-            targets.get(&number).is_some_and(|target| self.targets.get(&number) == Some(target))
-        });
-        if !unchanged {
+    pub fn set_targets(&mut self, mut targets: HashMap<u64, PreviewTarget>) {
+        if let Some(number) = self.number
+            && let Some(held) = self.targets.remove(&number)
+            && *targets.entry(number).or_insert_with(|| held.clone()) != held
+        {
             self.close();
         }
         self.targets = targets;
@@ -201,26 +221,36 @@ impl PreviewModel {
     }
 
     pub fn close(&mut self) {
+        if let Some(PreviewBody::Open(opened)) = self.body.take()
+            && (self.starting || live_session(&opened.session).is_some())
+        {
+            self.abandoned.push(opened.identity);
+        }
         self.number = None;
-        self.body = None;
         self.busy = false;
-        self.reveal = false;
+        self.starting = false;
+        self.watching = false;
         self.sequence += 1;
+    }
+
+    pub fn take_abandoned(&mut self) -> Vec<PreviewIdentity> {
+        std::mem::take(&mut self.abandoned)
+    }
+
+    pub fn previews(&self, number: u64) -> bool {
+        self.number == Some(number)
+    }
+
+    pub fn shows(&self, number: u64) -> bool {
+        self.previews(number) && self.opened().is_some()
     }
 
     pub fn request(&mut self, number: u64) {
         self.requested = Some(number);
     }
 
-    pub fn take_reveal(&mut self) -> bool {
-        let reveal = std::mem::take(&mut self.reveal);
-        reveal && self.opened().is_some()
-    }
-
     pub fn take_requested(&mut self) -> Option<u64> {
-        let number = self.requested.take();
-        self.reveal = number.is_some();
-        number
+        self.requested.take()
     }
 
     pub fn cancel_request(&mut self) {
@@ -232,16 +262,14 @@ impl PreviewModel {
     }
 
     pub fn begin_open(&mut self, number: u64) -> std::result::Result<PreviewTarget, &'static str> {
-        let checked = if self.busy {
-            Err(copy::PREVIEW_BUSY)
-        } else {
-            self.target(number).cloned().ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)
-        };
-        let target = checked.inspect_err(|_| self.reveal = false)?;
+        if self.busy {
+            return Err(copy::PREVIEW_BUSY);
+        }
+        let target = self.target(number).cloned().ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)?;
+        self.close();
         self.number = Some(number);
         self.body = Some(PreviewBody::Opening);
         self.busy = true;
-        self.sequence += 1;
         Ok(target)
     }
 
@@ -264,6 +292,7 @@ impl PreviewModel {
             self.close();
         }
         self.busy = false;
+        self.starting = false;
     }
 
     fn opened(&self) -> Option<&PreviewReviewState> {
@@ -287,13 +316,27 @@ impl PreviewModel {
     }
 
     pub fn begin_start(&mut self) -> Option<PreviewIdentity> {
-        let opened = self.idle_opened()?;
-        if !opened.settings.as_ref().is_some_and(launchable) || !startable(&opened.session) {
-            return None;
-        }
-        let request = opened.identity.clone();
+        let request = self.startable_identity()?.clone();
         self.busy = true;
+        self.starting = true;
         Some(request)
+    }
+
+    pub fn startable_identity(&self) -> Option<&PreviewIdentity> {
+        self.pairable_identity()
+            .filter(|_| self.opened().is_some_and(|opened| startable(&opened.session)))
+    }
+
+    pub fn pairable_identity(&self) -> Option<&PreviewIdentity> {
+        let opened = self.idle_opened()?;
+        let admitted = opened.settings.as_ref().is_some_and(launchable)
+            && (startable(&opened.session) || live_session(&opened.session).is_some());
+        admitted.then_some(&opened.identity)
+    }
+
+    pub fn begin_pair_start(&mut self) {
+        self.busy = true;
+        self.starting = true;
     }
 
     pub fn begin_stop(&mut self) -> Option<(PreviewIdentity, u64)> {
@@ -312,12 +355,62 @@ impl PreviewModel {
 
     pub fn apply_session(&mut self, sequence: u64, session: PreviewSessionOutcome) {
         if self.sequence != sequence {
+            let left = live_session(&session).map(|session| session.identity.clone());
+            self.abandoned.extend(left);
             return;
         }
         self.busy = false;
+        self.starting = false;
         if let Some(PreviewBody::Open(opened)) = self.body.as_mut() {
             opened.session = session;
         }
+    }
+
+    pub fn begin_watch(&mut self) -> Option<PreviewIdentity> {
+        if self.watching || !self.watched(self.sequence) {
+            return None;
+        }
+        let identity = self.opened()?.identity.clone();
+        self.watching = true;
+        Some(identity)
+    }
+
+    pub fn watched(&self, sequence: u64) -> bool {
+        self.sequence == sequence
+            && self
+                .opened()
+                .is_some_and(|opened| self.starting || live_session(&opened.session).is_some())
+    }
+
+    pub fn end_watch(&mut self, sequence: u64) {
+        if self.sequence == sequence {
+            self.watching = false;
+        }
+    }
+
+    pub fn apply_poll(&mut self, sequence: u64, session: PreviewSessionOutcome) -> bool {
+        let settled = !self.starting || session_of(&session).is_some();
+        match self.body.as_mut() {
+            Some(PreviewBody::Open(opened))
+                if self.sequence == sequence && settled && opened.session != session =>
+            {
+                opened.session = session;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn failed(&self) -> bool {
+        self.opened()
+            .and_then(|opened| session_of(&opened.session))
+            .is_some_and(|session| session.phase == PreviewPhase::Failed)
+    }
+
+    pub fn live_page(&self) -> Option<(PreviewIdentity, u64)> {
+        let session = session_of(&self.opened()?.session)?;
+        matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
+            .then(|| (session.identity.clone(), session.generation))
     }
 
     pub fn is_current(&self, sequence: u64) -> bool {
@@ -384,16 +477,14 @@ impl PreviewModel {
                 }
             }
         }
-        view.can_stop = !self.busy && stoppable(&opened.session).is_some();
-        match &opened.session {
-            PreviewSessionOutcome::Session(session) => {
-                view.phase = Some(phase_line(session.phase));
-                view.endpoint = session.endpoint.clone();
-                view.logs = log_tail(session);
-                view.dropped_log_bytes = session.dropped_log_bytes;
-                view.retry = session.phase == PreviewPhase::Failed;
-            }
-            PreviewSessionOutcome::Unavailable(_) | PreviewSessionOutcome::Absent => {}
+        if let Some(session) = session_of(&opened.session) {
+            view.can_stop = !self.busy && session_active(session);
+            view.can_clean = !self.busy && !session_active(session) && cleanup_pending(session);
+            view.phase = Some(phase_line(session.phase));
+            view.endpoint = session.endpoint.clone();
+            view.logs = log_tail(session);
+            view.dropped_log_bytes = session.dropped_log_bytes;
+            view.retry = session.phase == PreviewPhase::Failed;
         }
     }
 }

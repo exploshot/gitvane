@@ -127,6 +127,8 @@ mod review_blame;
 mod review_drafts_model;
 #[path = "../review_mark_unavailable.rs"]
 mod review_mark_unavailable;
+#[path = "../preview_page.rs"]
+mod preview_page;
 #[path = "../review_panes.rs"]
 mod review_panes;
 #[path = "../review_sidebar_row.rs"]

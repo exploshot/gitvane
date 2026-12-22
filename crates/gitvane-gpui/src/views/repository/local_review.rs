@@ -348,8 +348,8 @@ impl RepositoryView {
             LocalReviewWorkspace {
                 view: view.as_ref(),
                 availability: self.local_review.availability(),
-                tree_width: self.review_tree.width(),
-                side_width: self.review_side.fit_review_side(&self.review_tree, available_width),
+                tree_width: self.review_panes.tree().width(),
+                side_width: self.review_panes.side_width(available_width),
                 diff,
             },
             gutters,

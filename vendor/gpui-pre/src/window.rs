@@ -5545,6 +5545,30 @@ impl Window {
         hitbox
     }
 
+    /// Whether a mouse-blocking hitbox or the tooltip of this frame lies over the visible part of
+    /// `hitbox`. Complete once every element is prepainted, so only valid while painting.
+    pub(crate) fn is_covered(&self, hitbox: &Hitbox) -> bool {
+        self.invalidator.debug_assert_paint();
+
+        let visible = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+        self.tooltip_bounds
+            .as_ref()
+            .is_some_and(|tooltip| tooltip.bounds.intersects(&visible))
+            || self
+                .next_frame
+                .hitboxes
+                .iter()
+                .rev()
+                .take_while(|above| above.id != hitbox.id)
+                .filter(|above| above.behavior != HitboxBehavior::Normal)
+                .any(|above| {
+                    above
+                        .bounds
+                        .intersect(&above.content_mask.bounds)
+                        .intersects(&visible)
+                })
+    }
+
     /// Set a hitbox which will act as a control area of the platform window.
     ///
     /// This method should only be called as part of the paint phase of element drawing.

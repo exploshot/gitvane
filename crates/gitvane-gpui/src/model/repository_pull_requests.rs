@@ -14,6 +14,7 @@ use shared_errors::{Error, Result};
 use shared_types::durable::SurfaceDensity;
 use shared_types::outbox::ReplayReport;
 use shared_types::pr_query::PrQueryState;
+use shared_types::preview::PreviewIdentity;
 use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
@@ -994,12 +995,44 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn comparison_view_for(&self, number: u64) -> Option<ComparisonView> {
-        self.comparison.view(number, self.preview.target(number)?)
+        let view = self.comparison.view(number, self.preview.target(number)?)?;
+        let can_start = view.can_close && self.pair_identities().is_some();
+        Some(ComparisonView { can_start, ..view })
+    }
+
+    fn pair_identities(&self) -> Option<[PreviewIdentity; 2]> {
+        let (head, base) = (&self.preview, &self.comparison.base);
+        let pair = [head.pairable_identity()?.clone(), base.pairable_identity()?.clone()];
+        head.startable_identity().or(base.startable_identity())?;
+        Some(pair)
+    }
+
+    pub fn begin_pair_start(&mut self) -> Option<[PreviewIdentity; 2]> {
+        let pair = self.pair_identities()?;
+        self.preview.begin_pair_start();
+        self.comparison.base.begin_pair_start();
+        Some(pair)
+    }
+
+    pub fn close_preview(&mut self, side: PreviewSide) {
+        match side {
+            PreviewSide::Head => {
+                self.preview.close();
+                self.comparison.close();
+            }
+            PreviewSide::Base => self.comparison.base.close(),
+        }
+    }
+
+    pub fn take_abandoned_previews(&mut self) -> Vec<PreviewIdentity> {
+        let mut abandoned = self.preview.take_abandoned();
+        abandoned.extend(self.comparison.base.take_abandoned());
+        abandoned
     }
 
     fn clear_preview(&mut self) {
+        self.close_preview(PreviewSide::Head);
         self.preview.set_targets(HashMap::new());
-        self.comparison.close();
         self.comparison.bases.clear();
     }
 
@@ -1329,7 +1362,7 @@ impl RepositoryPullRequestsModel {
         let view = self.linked_view(linked, now_seconds)?;
         let (targets, bases) = preview_inputs(&linked.page.items)?;
         self.preview.set_targets(targets);
-        self.comparison.bases = bases;
+        self.comparison.set_bases(bases);
         let owner = (linked.repository.connection_id.clone(), linked.repository.remote_id.clone());
         if self.offline_owner.as_ref() != Some(&owner) {
             self.offline.clear();

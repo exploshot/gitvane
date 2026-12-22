@@ -573,9 +573,7 @@ fn authorize_preview_identity(sql: &store::SqlStore, identity: &PreviewIdentity)
 
 #[test]
 fn preview_compare_preserves_foreign_session_when_capacity_is_full() {
-    use gitvane_cli::commands::preview::{
-        ComparisonSide, comparison_capacity_for_memory, run_foreground_compare_with_capacity,
-    };
+    use gitvane_cli::commands::preview::{ComparisonSide, run_foreground_compare_with_capacity};
 
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
@@ -613,7 +611,7 @@ fn preview_compare_preserves_foreign_session_when_capacity_is_full() {
             pull_id.as_str(),
             ComparisonSide::Before,
             gitvane_cli::commands::preview::ForegroundCompareOptions {
-                capacity: comparison_capacity_for_memory(None),
+                capacity: workspace_runtime::preview::PREVIEW_COMPARISON_ON_DEMAND_SESSIONS,
                 data_directory: Some(data.path()),
                 guest: None,
             },

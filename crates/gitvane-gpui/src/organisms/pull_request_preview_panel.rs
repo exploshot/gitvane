@@ -17,7 +17,7 @@ pub(super) fn lines(rows: &[String]) -> impl Iterator<Item = Div> {
     rows.iter().map(|row| div().child(muted_text(SharedString::from(row.clone()))))
 }
 
-pub fn pr_preview_panel(
+pub(super) fn preview_controls(
     view: &PreviewPanelView,
     side: PreviewSide,
     on_action: &RepositoryPullRequestsHandler,
@@ -36,8 +36,6 @@ pub fn pr_preview_panel(
         let action = RepositoryPullRequestsAction::Preview(side, action);
         secondary_button(id, label, action_click(on_action, action))
     };
-    let dropped = (view.dropped_log_bytes > 0)
-        .then(|| format!("{}{}", copy::PREVIEW_DROPPED_LOG_PREFIX, view.dropped_log_bytes));
     ruled_section(selector)
         .child(section_title(title))
         .child(
@@ -61,6 +59,11 @@ pub fn pr_preview_panel(
                         control(PR_PREVIEW_STOP_ID, copy::PREVIEW_STOP, PreviewAction::Stop)
                     }),
                 )
+                .children(
+                    view.can_clean.then(|| {
+                        control(PR_PREVIEW_STOP_ID, copy::PREVIEW_CLEAN, PreviewAction::Stop)
+                    }),
+                )
                 .children(view.can_refresh.then(|| {
                     control(PR_PREVIEW_REFRESH_ID, copy::PREVIEW_REFRESH, PreviewAction::Refresh)
                 }))
@@ -70,6 +73,16 @@ pub fn pr_preview_panel(
         )
         .children(view.notice.map(muted_text))
         .children(view.phase.map(muted_text))
+}
+
+pub fn pr_preview_panel(
+    view: &PreviewPanelView,
+    side: PreviewSide,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    let dropped = (view.dropped_log_bytes > 0)
+        .then(|| format!("{}{}", copy::PREVIEW_DROPPED_LOG_PREFIX, view.dropped_log_bytes));
+    preview_controls(view, side, on_action)
         .children(view.endpoint.clone().map(|endpoint| {
             muted_text(SharedString::from(format!("{}{}", copy::PREVIEW_ENDPOINT_PREFIX, endpoint)))
         }))

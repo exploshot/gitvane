@@ -40,10 +40,10 @@ use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
     FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource, Keymap,
-    LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point, Priority,
-    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
-    ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window, WindowControlArea,
-    hash, point, px, size,
+    LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, PlatformWebView, Point,
+    Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene,
+    ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task,
+    WebViewEventSender, WebViewUnavailable, Window, WindowControlArea, hash, point, px, size,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use anyhow::bail;
@@ -1452,6 +1452,15 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 
     fn supports_view_capture(&self) -> bool {
         false
+    }
+
+    /// Opens a web view above the window content that may only show the origin of one loopback port.
+    fn open_web_view(
+        &self,
+        _port: u16,
+        _events: WebViewEventSender,
+    ) -> std::result::Result<Box<dyn PlatformWebView>, WebViewUnavailable> {
+        Err(WebViewUnavailable::Platform)
     }
 
     /// Renders the given scene to a texture and returns the pixel data as an RGBA image.

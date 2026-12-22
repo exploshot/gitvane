@@ -55,16 +55,38 @@ pub const PREVIEW_APPROVE_FAILED: &str = "Could not approve the preview configur
 pub const PREVIEW_START_FAILED: &str = "Could not start the preview";
 pub const PREVIEW_STOP_FAILED: &str = "Could not stop the preview";
 pub const PREVIEW_REFRESH_FAILED: &str = "Could not refresh the preview";
+pub const PREVIEW_CLEAN: &str = "Retry cleanup";
+pub const PREVIEW_AFTER: &str = "After";
+pub const PREVIEW_BEFORE: &str = "Before";
+pub const PREVIEW_BACK: &str = "Back in the preview";
+pub const PREVIEW_FORWARD: &str = "Forward in the preview";
+pub const PREVIEW_RELOAD: &str = "Reload the preview page";
+pub const PREVIEW_PAGE_GROUP: &str = "pull-request-preview-page";
+pub const PREVIEW_PAGE_MISSING: &str = "Could not open the preview page";
+pub const PREVIEW_PAGE_FAILED: &str = "The preview page did not load. Reload it to try again.";
+pub const PREVIEW_PAGE_CRASHED: &str = "The preview page stopped working. Reload it to try again.";
+pub const PREVIEW_PAGE_REFUSED: &str =
+    "The preview tried to open another address, a new window or a download. GitVane blocked it.";
+pub const PREVIEW_PAGE_UNSUPPORTED: &str =
+    "The preview runs, but GitVane cannot show its page on this system yet.";
+pub const PREVIEW_PAGE_UNRESTRICTED: &str =
+    "The preview page was not opened because its network access could not be restricted.";
+pub const PREVIEW_PAIR_REFUSED: &str = "Could not start the base and head previews together";
+pub const PREVIEW_PAIR_CAPACITY: &str =
+    "There is no room for two previews. Stop other previews, or start one side at a time.";
+pub const JOB_RUNNING_PREVIEW: &str = "Pull request preview is active";
+pub const JOB_OPENING_PREVIEW_PAGE: &str = "Opening preview page";
+pub const JOB_STARTING_PREVIEW_PAIR: &str = "Starting base and head previews";
 pub const JOB_OPENING_PREVIEW: &str = "Preparing pull request preview";
 pub const JOB_APPROVING_PREVIEW: &str = "Approving preview configuration";
 pub const JOB_STARTING_PREVIEW: &str = "Starting pull request preview";
 pub const JOB_STOPPING_PREVIEW: &str = "Stopping pull request preview";
 pub const JOB_REFRESHING_PREVIEW: &str = "Refreshing pull request preview";
 pub const PREVIEW_BASE_TITLE_PREFIX: &str = "Base preview of pull request #";
-pub const PREVIEW_BASE_UNAVAILABLE_GROUP: &str = "pull-request-preview-base";
 pub const PREVIEW_COMPARE_TITLE: &str = "Compare base and head";
 pub const PREVIEW_COMPARE: &str = "Compare";
 pub const PREVIEW_COMPARE_REFRESH: &str = "Refresh comparison";
+pub const PREVIEW_COMPARE_START: &str = "Start both";
 pub const PREVIEW_COMPARE_CLOSE: &str = "Close comparison";
 pub const PREVIEW_COMPARE_STALE: &str =
     "The pull request changed since this comparison was pinned. Refresh it.";

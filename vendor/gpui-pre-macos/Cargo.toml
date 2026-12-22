@@ -230,6 +230,7 @@ features = [
     "NSSet",
     "NSString",
     "NSURL",
+    "NSURLRequest",
     "NSValue",
     "objc2-core-foundation",
     "std",
@@ -283,6 +284,31 @@ features = [
     "UNNotificationResponse",
     "UNNotificationTrigger",
     "UNUserNotificationCenter",
+]
+default-features = false
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-web-kit]
+version = "0.3.2"
+features = [
+    "WKContentRuleList",
+    "WKContentRuleListStore",
+    "WKFrameInfo",
+    "WKNavigation",
+    "WKNavigationAction",
+    "WKNavigationDelegate",
+    "WKNavigationResponse",
+    "WKPreferences",
+    "WKSecurityOrigin",
+    "WKUIDelegate",
+    "WKUserContentController",
+    "WKUserScript",
+    "WKWebView",
+    "WKWebViewConfiguration",
+    "WKWebsiteDataStore",
+    "block2",
+    "objc2-app-kit",
+    "objc2-core-foundation",
+    "std",
 ]
 default-features = false
 

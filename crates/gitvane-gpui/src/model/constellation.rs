@@ -758,7 +758,7 @@ pub struct ConstellationSession {
     fit_pending: bool,
     streaming: bool,
     drawable: HashSet<String>,
-    kept_sizes: HashMap<usize, Point2>,
+    kept_sizes: HashMap<(String, String), Point2>,
     scene: Option<Scene>,
     pending_reveal: Option<usize>,
     focus_gesture: bool,
@@ -804,7 +804,14 @@ impl ConstellationSession {
 
     pub fn begin_load(&mut self) {
         if let AnalysisState::Ready(constellation) = &mut self.state {
-            self.kept_sizes = std::mem::take(&mut constellation.sizes);
+            self.kept_sizes.extend(constellation.nodes().iter().enumerate().filter_map(
+                |(index, node)| {
+                    constellation
+                        .sizes
+                        .get(&index)
+                        .map(|size| ((node.file_id.clone(), node.id.clone()), *size))
+                },
+            ));
         }
         self.state = AnalysisState::Loading;
         self.streaming = true;
@@ -822,7 +829,6 @@ impl ConstellationSession {
                         Constellation::build(std::slice::from_ref(page))
                     {
                         constellation.drawable = self.drawable.clone();
-                        constellation.sizes = std::mem::take(&mut self.kept_sizes);
                         self.state = AnalysisState::Ready(Box::new(constellation));
                         self.selected = None;
                         self.opened = None;
@@ -833,6 +839,14 @@ impl ConstellationSession {
                 | AnalysisState::Absent
                 | AnalysisState::Failed
                 | AnalysisState::Unlinked => {}
+            }
+        }
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            for (index, node) in constellation.walk.units.iter().enumerate() {
+                if let Some(size) = self.kept_sizes.remove(&(node.file_id.clone(), node.id.clone()))
+                {
+                    constellation.sizes.insert(index, size);
+                }
             }
         }
         self.relayout_if(grew);
@@ -866,6 +880,7 @@ impl ConstellationSession {
     }
 
     pub fn finish_load(&mut self) {
+        self.kept_sizes.clear();
         self.streaming = false;
         if self.state == AnalysisState::Loading {
             self.state = AnalysisState::Absent;
@@ -899,6 +914,10 @@ impl ConstellationSession {
 
     pub fn viewport(&self) -> &Viewport {
         &self.viewport
+    }
+
+    pub fn zoom_percent(&self) -> u8 {
+        Viewport { scale: self.zoom, ..self.viewport }.zoom_percent()
     }
 
     pub fn selected(&self) -> Option<usize> {

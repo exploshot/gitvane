@@ -72,7 +72,9 @@ impl RepositoryView {
     }
 
     pub(super) fn close_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.rows_focus, cx);
+        if self.diff_focus.contains_focused(window, cx) {
+            window.focus(&self.files_focus, cx);
+        }
         self.drag = None;
         self.set_diff_closed(true, cx);
     }

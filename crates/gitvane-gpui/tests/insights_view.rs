@@ -235,9 +235,7 @@ fn the_all_preset_renders_bars_and_no_failure_notice() {
         &root.path().join("repository"),
     );
     pick_pill(window, insights_range_selector(&InsightsPreset::All.slug()));
-    wait_until(window, &executor, "all preset bars", |window| {
-        !volume_bars(window).is_empty() && !churn_bars(window).is_empty()
-    });
+    wait_for_bars(window, &executor, 1, "all preset bars");
     assert!(support::bounds(window, INSIGHTS_NOTICE_SELECTOR.to_owned()).is_none());
     assert_eq!(volume_bars(window).len(), churn_bars(window).len());
 }

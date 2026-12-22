@@ -34,7 +34,7 @@ const BODY_LINES: usize = 40;
 const GUTTERS_PER_LINE: f32 = 2.0;
 const PINNED_SCROLL_ROWS: f32 = 5.0;
 const LONG_LINE_BYTES: usize = 5000;
-const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 30] = [
+const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 32] = [
     ("src/a.rs", Some("rust")),
     ("a.ts", Some("typescript")),
     ("a.tsx", Some("tsx")),
@@ -56,6 +56,8 @@ const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 30] = [
     ("a.cpp", Some("cpp")),
     ("Makefile", Some("make")),
     ("GNUmakefile", Some("make")),
+    ("build/Makefile.am", Some("make")),
+    ("build/Makefile.in", Some("make")),
     ("rules.mk", Some("make")),
     ("ts", None),
     ("dir/rs", None),

@@ -61,6 +61,7 @@ const BARE_MARKER: &str = "command";
 const ERROR_MARKER: &str = "##[error]";
 const WARNING_MARKER: &str = "##[warning]";
 const SGR_PARAMS_MAX: usize = 32;
+const SGR_PARAMETER_CHARS_MAX: usize = 64;
 const BYTE_ORDER_MARK: char = '\u{feff}';
 const ERROR_WORD: &str = "error";
 const WARNING_WORD: &str = "warning";
@@ -173,14 +174,21 @@ impl Styler {
 
     fn select_graphic_rendition(&mut self, params: &str) {
         self.flush();
+        if params.len() > SGR_PARAMETER_CHARS_MAX
+            || params.split(';').count() > SGR_PARAMS_MAX
+            || params.split(';').any(|group| group.split(':').count() > SGR_PARAMS_MAX)
+        {
+            self.tone = None;
+            self.bold = false;
+            return;
+        }
         let groups: Vec<Vec<Option<u16>>> = params
             .split(';')
-            .take(SGR_PARAMS_MAX)
             .map(|group| {
                 if group.is_empty() {
                     vec![Some(SGR_RESET)]
                 } else {
-                    group.split(':').take(SGR_PARAMS_MAX).map(|code| code.parse().ok()).collect()
+                    group.split(':').map(|code| code.parse().ok()).collect()
                 }
             })
             .collect();
@@ -320,7 +328,9 @@ fn style(body: &str, tone: Option<CheckLogTone>) -> Styler {
                 if !(next.is_ascii_digit() || next == ';' || next == ':') {
                     break;
                 }
-                params.push(next);
+                if params.len() <= SGR_PARAMETER_CHARS_MAX {
+                    params.push(next);
+                }
             }
         }
     }

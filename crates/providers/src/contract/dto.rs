@@ -353,13 +353,17 @@ const TAB: char = '\t';
 const CARRIAGE_RETURN: char = '\r';
 const MARKER_PREFIX: &str = "##[";
 const MARKER_CLOSE: char = ']';
+const DISPLAYED_MARKERS: [&str; 6] = ["group", "error", "warning", "command", "debug", "notice"];
+const END_GROUP_MARKER: &str = "endgroup";
+const BARE_COMMAND_MARKER: &str = "[command]";
+const BYTE_ORDER_MARK: char = '\u{feff}';
 const CSI_FINAL_LOW: u8 = 0x40;
 const CSI_FINAL_HIGH: u8 = 0x7e;
 const CSI_INTRODUCER: char = '[';
 const OSC_INTRODUCER: char = ']';
 const DCS_INTRODUCER: char = 'P';
 const SGR_FINAL: char = 'm';
-const SGR_PARAMETER_SEPARATOR: char = ';';
+const SGR_PARAMETER_SEPARATORS: [char; 2] = [';', ':'];
 const MAX_SGR_PARAMETER_CHARS: usize = 64;
 const MAX_STRING_SEQUENCE_CHARS: usize = 4096;
 const C1_CONTROL_LOW: u32 = 0x80;
@@ -427,7 +431,9 @@ fn read_control_sequence(
         if (CSI_FINAL_LOW as u32..=CSI_FINAL_HIGH as u32).contains(&(next as u32)) {
             return Some((parameters, next));
         }
-        parameters.push(next);
+        if parameters.len() <= MAX_SGR_PARAMETER_CHARS {
+            parameters.push(next);
+        }
     }
     None
 }
@@ -449,9 +455,9 @@ fn skip_string_sequence(characters: &mut std::iter::Peekable<std::str::Chars<'_>
 
 fn is_sgr_parameters(parameters: &str) -> bool {
     parameters.len() <= MAX_SGR_PARAMETER_CHARS
-        && parameters
-            .chars()
-            .all(|character| character.is_ascii_digit() || character == SGR_PARAMETER_SEPARATOR)
+        && parameters.chars().all(|character| {
+            character.is_ascii_digit() || SGR_PARAMETER_SEPARATORS.contains(&character)
+        })
 }
 
 fn overwrite_prefix_len(line: &str) -> usize {
@@ -555,6 +561,30 @@ pub fn failure_excerpt(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+fn search_body(mut line: &str) -> &str {
+    line = line.trim_start_matches(BYTE_ORDER_MARK);
+    if let Some((token, rest)) = line.split_once(SPACE)
+        && chrono::DateTime::parse_from_rfc3339(token).is_ok()
+    {
+        line = rest;
+    }
+    let trimmed = line.trim_start();
+    if let Some((name, rest)) =
+        trimmed.strip_prefix(MARKER_PREFIX).and_then(|rest| rest.split_once(MARKER_CLOSE))
+    {
+        if name == END_GROUP_MARKER {
+            return "";
+        }
+        if DISPLAYED_MARKERS.contains(&name) {
+            return rest.trim_start();
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix(BARE_COMMAND_MARKER) {
+        return rest.trim_start();
+    }
+    line
+}
+
 fn search_bounded(
     lines: &[JobLogLine],
     query: &str,
@@ -564,7 +594,7 @@ fn search_bounded(
     let mut hits = Vec::new();
     let mut truncated = false;
     'lines: for line in lines {
-        let haystack = visible_text(&line.text).to_ascii_lowercase();
+        let haystack = visible_text(search_body(&line.text)).to_ascii_lowercase();
         let mut start = 0usize;
         while let Some(offset) = haystack[start..].find(&needle) {
             let column = start + offset;

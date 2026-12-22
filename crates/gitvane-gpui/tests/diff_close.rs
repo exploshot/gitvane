@@ -18,7 +18,8 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{
-    AppContext, Bounds, Entity, FocusHandle, Pixels, TestAppContext, VisualTestContext, px,
+    AppContext, Bounds, Entity, FocusHandle, Modifiers, MouseButton, Pixels, TestAppContext,
+    VisualTestContext, px,
 };
 use shared_types::{RepositoryPaneLayout, WorktreeViewPatch};
 use store::SqlStore;
@@ -296,7 +297,7 @@ fn a_saved_layout_never_overrides_a_pane_the_user_already_acted_on() {
 }
 
 #[test]
-fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
+fn closing_the_focused_diff_pane_returns_focus_to_the_selected_file() {
     let root = fixture();
     let repository = root.path().join("repository");
     let data = root.path().join("state");
@@ -306,11 +307,38 @@ fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &database, &repository);
     settle_pane(&mut mounted, &sha);
+    mounted.click(detail_file_selector(0));
     let before = mounted.focused();
-    assert!(before.is_some(), "selecting a commit left nothing focused");
-    mounted.cx.update(|window, cx| window.blur(cx));
+    assert!(before.is_some(), "selecting a file left nothing focused");
+    let close = mounted.bounds(DIFF_CLOSE_ID).expect("close control").center();
+    mounted.cx.simulate_mouse_down(close, MouseButton::Left, Modifiers::none());
+    assert!(mounted.focused().is_some(), "close control is not focused");
     assert_ne!(mounted.focused(), before);
-    mounted.click(DIFF_CLOSE_ID.to_owned());
+    mounted.cx.simulate_mouse_up(close, MouseButton::Left, Modifiers::none());
+    mounted.redraw();
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert_eq!(mounted.focused(), before);
+}
+
+#[test]
+fn closing_the_diff_pane_preserves_focus_outside_the_pane() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = git(&repository, &["rev-parse", "HEAD"]);
+    let database = open_store(&data);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
+    settle_pane(&mut mounted, &sha);
+    mounted.click(detail_file_selector(0));
+    let outside = mounted.focused().expect("selected file focus");
+    let close = mounted.bounds(DIFF_CLOSE_ID).expect("close control").center();
+    mounted.cx.simulate_mouse_down(close, MouseButton::Left, Modifiers::none());
+    assert_ne!(mounted.focused(), Some(outside.clone()));
+    mounted.cx.update(|window, cx| window.focus(&outside, cx));
+    mounted.cx.simulate_mouse_up(close, MouseButton::Left, Modifiers::none());
+    mounted.redraw();
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    assert_eq!(mounted.focused(), Some(outside));
 }

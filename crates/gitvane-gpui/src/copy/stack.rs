@@ -165,10 +165,6 @@ pub const STACK_VERDICT_NEEDS_RESOLUTION: &str = "Needs resolution";
 pub const STACK_VERDICT_JOIN_DIVERGED: &str = "Join tree diverged";
 pub const STACK_VERDICT_BLOCKED: &str = "Blocked by upstream conflict";
 
-pub const STACK_PR_OPEN: &str = "PR open";
-pub const STACK_PR_MERGED: &str = "PR merged";
-pub const STACK_PR_CLOSED: &str = "PR closed";
-pub const STACK_PR_LOCKED: &str = "PR locked";
 pub const STACK_REVIEW_APPROVED: &str = "approved";
 pub const STACK_REVIEW_CHANGES: &str = "changes requested";
 pub const STACK_REVIEW_REQUIRED: &str = "review required";

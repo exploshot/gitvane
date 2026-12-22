@@ -93,7 +93,7 @@ const LOCAL_REMOTE: &str = ".";
 const DEFAULT_FETCH_REMOTE: &str = "origin";
 const FETCH_REMOTE_UNSUPPORTED: &str = "fetch without REMOTE requires a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+pub(crate) const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
 const PATH_ARGUMENT_HOLDS_SEVERAL: &str =
     "path argument contains whitespace and cannot be read; pass each path as its own argument";

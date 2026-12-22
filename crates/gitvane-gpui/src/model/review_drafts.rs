@@ -409,10 +409,11 @@ impl ReviewDrafts {
         if self.can_comment() && self.composer.is_none() && self.inline.is_none() {
             self.composer = Some(DraftComposer {
                 surface,
-                title: copy::review_draft_composer_title(
-                    copy::REVIEW_DRAFT_COMPOSER_NEW,
-                    &copy::review_pending_location(&target.path, target.first, target.line),
-                ),
+                title: copy::review_draft_composer_title(&copy::review_pending_location(
+                    &target.path,
+                    target.first,
+                    target.line,
+                )),
                 target,
                 body: String::new(),
                 saving: false,

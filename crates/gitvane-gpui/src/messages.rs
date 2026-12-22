@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
+    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
@@ -36,6 +36,29 @@ pub fn report_syntax_failures(messages: &Entity<MessageCentre>, cx: &mut App) {
         };
         messages.update(cx, |messages, cx| messages.push(summary, Some(language.to_owned()), cx));
     }
+}
+
+struct DiagramReports {
+    messages: Entity<MessageCentre>,
+    reported: HashSet<String>,
+}
+
+impl Global for DiagramReports {}
+
+pub fn install_diagram_reports(messages: Entity<MessageCentre>, cx: &mut App) {
+    cx.set_global(DiagramReports { messages, reported: HashSet::new() });
+}
+
+pub fn report_diagram_failure(source: &str, notice: String, cx: &mut App) {
+    if !cx.has_global::<DiagramReports>() {
+        return;
+    }
+    let reports = cx.global_mut::<DiagramReports>();
+    if !reports.reported.insert(source.to_owned()) {
+        return;
+    }
+    let messages = reports.messages.clone();
+    cx.defer(move |cx| messages.update(cx, |messages, cx| messages.push(notice, None, cx)));
 }
 
 pub fn failure_detail(error: &Error) -> String {

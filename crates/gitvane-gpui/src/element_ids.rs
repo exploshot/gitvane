@@ -478,6 +478,10 @@ pub fn pull_request_badge_id(key: &str) -> SharedString {
     SharedString::from(format!("{PR_BADGE_PREFIX}{key}"))
 }
 
+pub fn stack_badge_focus_id(row_id: &str, key: &str) -> SharedString {
+    SharedString::from(format!("{row_id}/{}", pull_request_badge_id(key)))
+}
+
 pub fn pull_request_author_id(key: &str) -> SharedString {
     SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_AUTHOR_SUFFIX}"))
 }

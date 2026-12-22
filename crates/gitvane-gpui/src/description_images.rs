@@ -21,7 +21,10 @@ use crate::{
     atoms::markdown_text,
     copy,
     lru::Lru,
-    messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail},
+    messages::{
+        MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail,
+        install_diagram_reports,
+    },
     model::{BodySegment, body_segments},
     molecules::{FocusTrap, diagram_block, dismissable_overlay, suggestion_block},
     runtime::run_read_on,
@@ -88,6 +91,7 @@ pub fn install(
     cx: &mut App,
 ) {
     let reported = Reported::default();
+    install_diagram_reports(messages.clone(), cx);
     cx.set_global(ImageRuntime { providers, issues, handle, messages, reported });
 }
 

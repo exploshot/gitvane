@@ -90,12 +90,14 @@ fn layer_cell(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Di
 fn pull_request_cell(
     index: usize,
     row: &StackTableRow,
-    cards: &StackCards,
+    cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Div {
     let cell = gpui_base::h_flex();
     match (&row.linked, row.preview_submission) {
-        (Some(linked), _) => cell.child(pull_request_trigger(linked, cards)),
+        (Some(linked), _) => {
+            cell.child(pull_request_trigger(linked, &stack_table_row_id(index), cards))
+        }
         (None, Some(action)) => cell.child(text_action(
             stack_open_pr_id(index),
             copy::STACK_ACTION_PREVIEW_SUBMISSION,
@@ -108,7 +110,7 @@ fn pull_request_cell(
 fn table_row(
     index: usize,
     row: &StackTableRow,
-    cards: &StackCards,
+    cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Div {
     let palette = theme::palette();
@@ -133,12 +135,12 @@ fn table_row(
         )
         .child(marked("ci", cell(theme::STACK_CI_COLUMN_PX)).child(ci_word(&row.ci)))
         .child(marked("sync", cell(theme::STACK_SYNC_COLUMN_PX)).child(status_word(&row.sync)));
-    let selector = stack_table_row_id(index);
-    div().debug_selector(move || selector).child(pressable(
-        body,
-        stack_table_row_id(index),
-        press(action_click(on_action, row.select)),
-    ))
+    let row_id = stack_table_row_id(index);
+    let row_focus = cards.row_focus(&row_id);
+    let selector = row_id.clone();
+    div().debug_selector(move || selector).child(
+        pressable(body, row_id, press(action_click(on_action, row.select))).track_focus(&row_focus),
+    )
 }
 
 fn trunk_row(trunk: &StackTrunkRow, index: usize) -> Div {
@@ -158,7 +160,7 @@ pub fn branch_table(
     rows: &[StackTableRow],
     trunk: Option<&StackTrunkRow>,
     tree: &StackTree,
-    cards: &StackCards,
+    cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Option<Div> {
     let focus = tree.handle.clone();

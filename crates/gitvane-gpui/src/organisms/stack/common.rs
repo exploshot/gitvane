@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use super::{StackCards, StackHandler};
 use crate::atoms::{ButtonKind, ClickHandler, badge, button, meta_text, section_title, status_dot};
+use crate::element_ids::stack_badge_focus_id;
 use crate::model::{PullRequestRowView, StackChip, StackEntry};
 use crate::molecules::{
     PullRequestBadgeHandlers, action_row, keyed_hover, pull_request_badge_trigger,
@@ -31,12 +32,19 @@ pub fn ci_word(chip: &StackChip) -> Div {
     }
 }
 
-pub fn pull_request_trigger(row: &PullRequestRowView, cards: &StackCards) -> Stateful<Div> {
+pub fn pull_request_trigger(
+    row: &PullRequestRowView,
+    row_id: &str,
+    cards: &StackCards<'_>,
+) -> Stateful<Div> {
+    let (ring, cx) = cards.focus;
     pull_request_badge_trigger(
         row,
         PullRequestBadgeHandlers {
             on_hover: keyed_hover(&cards.on_hover, &row.key),
             on_dismiss: Rc::clone(&cards.on_dismiss),
+            focus: ring.handle(&stack_badge_focus_id(row_id, &row.key), cx),
+            row_focus: cards.row_focus(row_id),
         },
     )
 }

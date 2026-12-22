@@ -132,7 +132,7 @@ impl Mounted<'_> {
 
     fn body(&mut self) -> StackBody {
         let now = epoch_seconds(SystemTime::now());
-        self.repository().read_with(&*self.cx, |view, _| view.stack_model().body(now, &[]))
+        self.repository().read_with(&*self.cx, |view, _| view.stack_model().body(now, &[], false))
     }
 
     fn sections(&mut self) -> StackSections {
@@ -548,7 +548,7 @@ fn empty_panel_model() -> gitvane_gpui::model::StackModel {
 }
 
 fn panel_sections(model: &gitvane_gpui::model::StackModel) -> Box<StackSections> {
-    match model.body(0, &[]) {
+    match model.body(0, &[], false) {
         StackBody::Sections(sections) => sections,
         other => panic!("expected sections, got {other:?}"),
     }

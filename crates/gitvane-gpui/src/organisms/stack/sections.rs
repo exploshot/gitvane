@@ -43,13 +43,15 @@ fn candidate_chain(index: usize, branches: &[String]) -> Div {
 fn candidate_card(
     index: usize,
     row: &StackCandidateRow,
-    cards: &StackCards,
+    cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Div {
     let palette = theme::palette();
+    let row_id = stack_candidate_id(index);
     v_flex()
+        .track_focus(&cards.row_focus(&row_id))
         .debug_selector({
-            let id = stack_candidate_id(index);
+            let id = row_id.clone();
             move || id
         })
         .gap(px(theme::SPACE_8_PX))
@@ -72,7 +74,9 @@ fn candidate_card(
                 .children(row.author.clone().map(muted_text))
                 .children(row.numbers.iter().map(|entry| {
                     match &entry.linked {
-                        Some(linked) => pull_request_trigger(linked, cards).into_any_element(),
+                        Some(linked) => {
+                            pull_request_trigger(linked, &row_id, cards).into_any_element()
+                        }
                         None => soft_badge(copy::pr_number(entry.number), BadgeTone::Neutral)
                             .into_any_element(),
                     }
@@ -99,7 +103,7 @@ pub fn candidate_section(
     rows: &[StackCandidateRow],
     total: usize,
     overflow: Option<&str>,
-    cards: &StackCards,
+    cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Option<Div> {
     if rows.is_empty() {

@@ -9,7 +9,7 @@ mod table;
 
 use gpui::prelude::*;
 
-use gpui::{AnyElement, Deferred, Div, FocusHandle, Stateful, div, px, rgb};
+use gpui::{AnyElement, Deferred, Div, FocusHandle, SharedString, Stateful, div, px, rgb};
 
 use self::centre::centre_column;
 use self::common::loading_body;
@@ -18,7 +18,8 @@ use self::plan::stack_plan_surface;
 use self::rail::stack_rail;
 use self::side::side_body;
 use crate::atoms::{
-    ActionHandler, action_click, muted_text, secondary_button, section_title, split_gutter,
+    ActionHandler, FocusWire, action_click, muted_text, secondary_button, section_title,
+    split_gutter,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -50,14 +51,22 @@ pub struct StackTree {
     pub on_key: SidebarKeyHandler,
 }
 
-pub struct StackCards {
+pub struct StackCards<'a> {
     pub on_hover: IssueHover,
     pub on_dismiss: DismissHandler,
+    pub focus: FocusWire<'a>,
+}
+
+impl StackCards<'_> {
+    fn row_focus(&self, row_id: &str) -> FocusHandle {
+        let (ring, cx) = self.focus;
+        ring.handle(&SharedString::from(row_id.to_owned()), cx).tab_stop(false)
+    }
 }
 
 pub struct StackSide<'a> {
     pub tree: StackTree,
-    pub cards: StackCards,
+    pub cards: StackCards<'a>,
     pub card_host: Option<Deferred>,
     pub layout: &'a SplitLayout,
     pub on_intent: IntentAction,

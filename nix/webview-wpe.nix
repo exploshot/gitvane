@@ -25,5 +25,8 @@ craneLib.buildPackage {
     export WEBKIT_EXEC_PATH="${libexec}"
     export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
     export NO_AT_BRIDGE=1
+    export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
+    export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
+    export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
   '';
 }

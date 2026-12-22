@@ -42,7 +42,3 @@ git-fixtures = { package = "test-support", path = "../test-support" }
 [[test]]
 name = "workspace_runtime_integration"
 path = "tests/workspace-runtime/main.rs"
-
-[[test]]
-name = "status_cache"
-path = "tests/status_cache.rs"

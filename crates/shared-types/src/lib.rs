@@ -1969,3 +1969,5 @@ pub use repository_provider_link::{
     ReverseRepositoryLinkResolution, ReviewTabRepositoryResolution, StaleRemoteUrl,
     UnrecognizedRemote,
 };
+
+#[cfg(test)] #[path = "../tests/unit/validation_helpers.rs"] mod validation_helpers_tests;

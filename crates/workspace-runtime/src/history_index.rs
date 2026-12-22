@@ -2763,3 +2763,5 @@ impl Drop for HistoryIndexService {
         }
     }
 }
+
+#[cfg(test)] #[path = "../tests/private/history_index.rs"] mod tests;

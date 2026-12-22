@@ -1,19 +1,3 @@
-#[path = "../../src/bounded_record_codec.rs"]
-mod bounded_record_codec;
-#[path = "../unit/bounded_record_codec.rs"]
-mod bounded_record_codec_tests;
-#[allow(dead_code)]
-#[path = "../../src/error.rs"]
-mod error;
-#[path = "../unit/error.rs"]
-mod error_tests;
-#[cfg(unix)]
-#[allow(dead_code)]
-#[path = "../../src/secure_fs.rs"]
-mod secure_fs;
-#[path = "../unit/secure_fs.rs"]
-mod secure_fs_tests;
-
 #[path = "../advisory_store.rs"]
 mod advisory_store;
 #[cfg(unix)]

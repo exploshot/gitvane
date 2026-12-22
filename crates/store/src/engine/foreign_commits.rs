@@ -153,3 +153,5 @@ fn modifies(event: &Event, file_name: &OsStr) -> bool {
             EventKind::Modify(_) | EventKind::Create(_) | EventKind::Any | EventKind::Other
         ) && event.paths.iter().any(|path| path.file_name() == Some(file_name))
 }
+
+#[cfg(test)] #[path = "../../tests/unit/foreign_commits.rs"] mod tests;

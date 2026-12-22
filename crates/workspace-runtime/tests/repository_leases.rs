@@ -465,3 +465,134 @@ fn replaced_established_control_refuses_and_preserves_foreign_bytes() {
     assert_eq!(std::fs::read(&control).unwrap(), FOREIGN_CONTROL_BYTES);
     assert!(root.path().exists());
 }
+
+#[test]
+fn initialization_crash_states_recover_or_refuse_without_reset() {
+    let states = [
+        ("absent", true, 1),
+        ("empty-lock", false, 1),
+        ("no-control", true, 1),
+        ("empty-control", false, 1),
+        ("bound", true, 1),
+        ("initial-frame", true, 1),
+        ("established", true, 2),
+    ];
+    for (state, recovers, minimum) in states {
+        let (_root, scope, path) = setup();
+        crate::lease_repair::write_initialization_state(&path, state);
+        let backend = lease_backend(scope, &path);
+        match backend.try_acquire(request(&path)) {
+            Ok(permit) => {
+                assert!(recovers, "{state}");
+                assert!(permit.grant().record().fence().get() >= minimum, "{state}");
+                permit.release().unwrap();
+            }
+            Err(error) => {
+                assert!(!recovers, "{state}: {error}");
+                assert!(matches!(
+                    error,
+                    LeaseError::StateUnavailable
+                        | LeaseError::RepositoryLeaseMalformedControlRecord { .. }
+                ));
+                let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+                let lock = std::fs::read(common.join("gitvane-lease.lock")).unwrap();
+                assert!(matches!(
+                    backend.try_acquire(request(&path)),
+                    Err(LeaseError::StateUnavailable
+                        | LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+                ));
+                assert_eq!(std::fs::read(common.join("gitvane-lease.lock")).unwrap(), lock);
+            }
+        }
+    }
+}
+
+#[test]
+fn transition_crash_states_advance_without_foreign_reset() {
+    for state in ["before-inactive", "torn-inactive", "inactive", "released", "broken"] {
+        let (_root, scope, path) = setup();
+        let backend = lease_backend(scope, &path);
+        let first = backend.try_acquire(request(&path)).unwrap();
+        let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+        let control = common.join("gitvane-lease-control");
+        let first_fence = first.grant().record().fence().get();
+        first.release().unwrap();
+        let released = std::fs::read(&control).unwrap();
+        let successor = backend.try_acquire(request(&path)).unwrap();
+        let active = std::fs::read(&control).unwrap();
+        let successor_fence = successor.grant().record().fence().get();
+        if state == "broken" {
+            backend.break_lease(successor.grant()).unwrap();
+            drop(successor);
+        } else {
+            successor.release().unwrap();
+            let recovered = match state {
+                "before-inactive" => released,
+                "torn-inactive" => {
+                    let mut torn = released;
+                    let frame = CONTROL_HEADER_SIZE;
+                    let written_prefix = size_of::<u32>()
+                        + serde_json::to_vec(&crate::lease_repair::read_slot(&active, frame))
+                            .unwrap()
+                            .len();
+                    torn[frame..frame + written_prefix]
+                        .copy_from_slice(&active[frame..frame + written_prefix]);
+                    torn
+                }
+                "inactive" => active,
+                "released" => std::fs::read(&control).unwrap(),
+                _ => panic!("unknown transition state"),
+            };
+            std::fs::write(&control, recovered).unwrap();
+        }
+        let recovered = backend.try_acquire(request(&path)).unwrap();
+        assert!(recovered.grant().record().fence().get() > first_fence, "{state}");
+        if matches!(state, "inactive" | "released" | "broken") {
+            assert!(recovered.grant().record().fence().get() > successor_fence, "{state}");
+        }
+        recovered.release().unwrap();
+    }
+}
+
+#[test]
+fn successor_contention_during_establishment_does_not_name_released_predecessor() {
+    const TEST: &str = "repository_leases::successor_contention_during_establishment_does_not_name_released_predecessor";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let path = std::path::Path::new(&path);
+        let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(common.join("gitvane-lease.lock"))
+            .unwrap();
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
+        println!("ready");
+        std::io::stdout().flush().unwrap();
+        let mut release = [0];
+        std::io::stdin().read_exact(&mut release).unwrap();
+        return;
+    }
+    let (_root, scope, path) = setup();
+    let backend = lease_backend(scope, &path);
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
+    let before = backend.current_record().unwrap().unwrap();
+    assert_eq!(before.status(), agents::RepositoryLeaseStatus::Released);
+    let mut successor = child(TEST, &path);
+    let mut output = std::io::BufReader::new(successor.child.stdout.take().unwrap());
+    loop {
+        let mut line = String::new();
+        assert!(output.read_line(&mut line).unwrap() > 0);
+        if line.trim() == "ready" {
+            break;
+        }
+    }
+    assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::Occupied)));
+    assert_eq!(backend.current_record().unwrap().unwrap(), before);
+    successor.child.kill().unwrap();
+    let status = successor.child.wait().unwrap();
+    assert!(!status.success());
+    successor.finished = true;
+    let recovered = backend.try_acquire(request(&path)).unwrap();
+    assert!(recovered.grant().record().fence().get() > before.fence().get());
+    recovered.release().unwrap();
+}

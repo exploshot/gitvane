@@ -1035,3 +1035,150 @@ async fn prune_from_a_linked_worktree_repairs_run_leases_with_a_stale_stored_dev
         .count();
     assert!(backups >= MINIMUM_BACKUPS);
 }
+
+fn release_failure_child(test: &str) -> bool {
+    const CHILD: &str = "GITVANE_RELEASE_FILE_LIMIT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8(output.stdout).unwrap().contains("1 passed; 0 failed"));
+    false
+}
+
+fn failing_file_writes<T>(operation: impl FnOnce() -> T) -> T {
+    struct Restore {
+        limit: libc::rlimit,
+        signal: libc::sighandler_t,
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &self.limit) }, 0);
+            assert_ne!(unsafe { libc::signal(libc::SIGXFSZ, self.signal) }, libc::SIG_ERR);
+        }
+    }
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit) }, 0);
+    let signal = unsafe { libc::signal(libc::SIGXFSZ, libc::SIG_IGN) };
+    assert_ne!(signal, libc::SIG_ERR);
+    let restore = Restore { limit, signal };
+    let limited = libc::rlimit { rlim_cur: 0, rlim_max: restore.limit.rlim_max };
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limited) }, 0);
+    let result = operation();
+    drop(restore);
+    result
+}
+
+#[test]
+fn preframe_release_failure_allows_higher_fence_reacquisition() {
+    if !release_failure_child(
+        "lease_gate::preframe_release_failure_allows_higher_fence_reacquisition",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let backend =
+        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
+            .unwrap();
+    let common = common_repository_path(&scope, &path);
+    let holder = RepositoryLeaseHolder::new(
+        LeaseId::from_hex(INCUMBENT_LEASE_ID).unwrap(),
+        INCUMBENT_OWNER.to_owned(),
+        INCUMBENT_TASK.to_owned(),
+    )
+    .unwrap();
+    let request =
+        || RepositoryLeaseAcquire::new(common.clone(), path.clone(), holder.clone()).unwrap();
+    let first = backend.try_acquire(request()).unwrap();
+    let first_fence = first.grant().record().fence().get();
+    let result = failing_file_writes(|| first.release());
+    assert!(matches!(result, Err(LeaseError::StateUnavailable)));
+    assert_eq!(backend.inspect(&common).unwrap().fence().get(), first_fence);
+    let successor = backend.try_acquire(request()).unwrap();
+    successor.release().unwrap();
+    let record = backend.inspect(&common).unwrap();
+    assert_eq!(record.status(), RepositoryLeaseStatus::Released);
+    assert!(record.fence().get() > first_fence);
+}
+
+#[test]
+fn failed_release_write_restores_capacity_after_mutation_drain_without_losing_fencing() {
+    const TEST: &str = "lease_gate::failed_release_write_restores_capacity_after_mutation_drain_without_losing_fencing";
+    const TTL: Duration = Duration::from_secs(3600);
+    if !release_failure_child(TEST) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    for path in [root.path(), other.path()] {
+        git2::Repository::init(path).unwrap();
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(path).unwrap(),
+                path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+    }
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
+    let contender = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
+    let gate = LeaseMutationAdmission::new(scope.clone(), service.clone());
+    let rival_gate = LeaseMutationAdmission::new(scope.clone(), contender.clone());
+    let owner = service.open_session(INCUMBENT_OWNER).unwrap();
+    let rival = contender.open_session(REQUESTER_OWNER).unwrap();
+    let worktree = gate.admit_worktree(Arc::new(scope.admit(root.path()).unwrap())).unwrap();
+    let alias = rival_gate.admit_worktree(Arc::new(scope.admit(root.path()).unwrap())).unwrap();
+    let spare = gate.admit_worktree(Arc::new(scope.admit(other.path()).unwrap())).unwrap();
+    let worker = service.acquire(&owner, &worktree, "original", TTL).unwrap();
+    let fence = worker.fence();
+    let old_id = worker.id();
+    let permit = worker.begin_mutation().unwrap();
+    let ledger =
+        store::lease_ledger::LeaseLedgerStore::open(worktree.common_repository_path()).unwrap();
+    drop(worker);
+    assert!(matches!(service.acquire(&owner, &spare, "early", TTL), Err(LeaseError::Capacity)));
+    assert!(matches!(
+        contender.acquire(&rival, &alias, "early", TTL),
+        Err(LeaseError::OccupiedByAgent { .. })
+    ));
+    assert!(matches!(permit.checkpoint(), Err(LeaseError::Fenced)));
+    let original = ledger.read().unwrap();
+    assert_eq!(original.value.leases.len(), 1);
+    failing_file_writes(|| drop(permit));
+    let unreleased = ledger.read().unwrap();
+    assert_eq!(unreleased.version, original.version);
+    assert_eq!(unreleased.value, original.value);
+    let replacement = service.acquire(&owner, &worktree, "replacement", TTL).unwrap();
+    assert!(replacement.fence() > fence);
+    assert!(matches!(service.break_lease(old_id), Err(LeaseError::NotFound)));
+    replacement.checkpoint().unwrap();
+    assert!(matches!(
+        contender.acquire(&rival, &alias, "concurrent", TTL),
+        Err(LeaseError::OccupiedByAgent { .. })
+    ));
+    assert!(matches!(
+        service.acquire(&owner, &spare, "concurrent", TTL),
+        Err(LeaseError::Capacity)
+    ));
+    let active = service.snapshot().unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].lease_id, replacement.id());
+    drop(replacement);
+    assert!(service.snapshot().unwrap().is_empty());
+}

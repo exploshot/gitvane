@@ -434,3 +434,7 @@ pub use issue_tracker::{
     list_tracker_connections, put_repository_tracker_binding, put_tracker_connection,
     remove_repository_tracker_binding, remove_tracker_connection, validate_tracker_connection,
 };
+
+#[cfg(test)] #[path = "../tests/unit/bounded_record_codec.rs"] mod bounded_record_codec_tests;
+#[cfg(test)] #[path = "../tests/unit/error.rs"] mod error_tests;
+#[cfg(test)] #[path = "../tests/unit/secure_fs.rs"] mod secure_fs_tests;

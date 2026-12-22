@@ -93,6 +93,8 @@ mod provider_refresh_lock;
 mod pull_request_conflict_attempts_migration;
 #[path = "../pull_request_issue_links.rs"]
 mod pull_request_issue_links;
+#[path = "../pull_request_refresh_facts_conflict_attempts_migration.rs"]
+mod pull_request_refresh_facts_conflict_attempts_migration;
 #[path = "../pull_request_snapshot.rs"]
 mod pull_request_snapshot;
 #[path = "../pull_request_snapshot_bodies.rs"]

@@ -1982,10 +1982,14 @@ fn conflict_backoff(
 fn advance_conflict_backoff(prior_attempts: u32, now: i64) -> Result<ConflictBackoff, Error> {
     let attempts =
         prior_attempts.checked_add(1).ok_or_else(|| invalid(CONFLICT_ATTEMPTS_INVALID))?;
-    let delay = (CONFLICT_DETAIL_RETRY_SECONDS << prior_attempts.min(CONFLICT_RETRY_MAX_EXPONENT))
-        .min(CONFLICT_DETAIL_MAX_RETRY_SECONDS);
+    let delay = conflict_retry_seconds(prior_attempts);
     let retry_after = now.checked_add(delay).ok_or_else(|| invalid(CONFLICT_RETRY_TIME_INVALID))?;
     Ok(ConflictBackoff { retry_after, attempts })
+}
+
+pub fn conflict_retry_seconds(attempts: u32) -> i64 {
+    (CONFLICT_DETAIL_RETRY_SECONDS << attempts.min(CONFLICT_RETRY_MAX_EXPONENT))
+        .min(CONFLICT_DETAIL_MAX_RETRY_SECONDS)
 }
 
 pub struct AdapterPageSource<'a> {

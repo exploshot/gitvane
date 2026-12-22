@@ -2832,7 +2832,7 @@ impl SqlStore {
     pub async fn next_conflict_retry_after(
         &self,
         provider_account_id: RecordId,
-    ) -> Result<Option<i64>> {
+    ) -> Result<Option<pull_request_cache::ConflictRetrySchedule>> {
         self.read_snapshot(move |snapshot| {
             pull_request_cache::next_conflict_retry_after(snapshot, &provider_account_id)
         })

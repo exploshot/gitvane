@@ -233,11 +233,17 @@ fn repository_needs_fact_refresh(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConflictRetrySchedule {
+    pub deadline: i64,
+    pub attempts: u32,
+}
+
 pub fn next_conflict_retry_after(
     snapshot: &Snapshot,
     provider_account_id: &RecordId,
-) -> Result<Option<i64>> {
-    let mut earliest: Option<i64> = None;
+) -> Result<Option<ConflictRetrySchedule>> {
+    let mut earliest: Option<ConflictRetrySchedule> = None;
     let mut unscheduled = false;
     for repository in provider_repository::all_for_account(snapshot, provider_account_id)? {
         for row in pull_request::refresh_facts_for_provider_repository(snapshot, &repository.id)? {
@@ -249,13 +255,19 @@ pub fn next_conflict_retry_after(
             }
             match row.conflict_retry_after {
                 Some(deadline) => {
-                    earliest = Some(earliest.map_or(deadline, |current| current.min(deadline)));
+                    if earliest.is_none_or(|current| deadline < current.deadline) {
+                        let attempts = row.conflict_attempts;
+                        earliest = Some(ConflictRetrySchedule { deadline, attempts });
+                    }
                 }
                 None => unscheduled = true,
             }
         }
     }
-    if unscheduled { Ok(Some(current_unix_seconds()?)) } else { Ok(earliest) }
+    if unscheduled {
+        return Ok(Some(ConflictRetrySchedule { deadline: current_unix_seconds()?, attempts: 0 }));
+    }
+    Ok(earliest)
 }
 
 pub(crate) fn register_provider_account(

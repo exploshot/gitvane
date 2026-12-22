@@ -11,7 +11,7 @@ use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 
 use crate::provider_adapter::{
-    Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter_with_progress,
+    Adapter, conflict_retry_seconds, sync_pull_requests_for_adapter_with_progress,
 };
 
 const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
@@ -345,18 +345,19 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         refresh_result: FactRefreshResult,
     ) -> Result<Option<Duration>> {
         let account_id = store::RecordId::parse(provider_account_id)?;
-        let deadline = self.sql.next_conflict_retry_after(account_id).await?;
-        let Some(deadline) = deadline else { return Ok(None) };
+        let schedule = self.sql.next_conflict_retry_after(account_id).await?;
+        let Some(schedule) = schedule else { return Ok(None) };
         let now = SystemClock.unix_seconds()?;
-        let seconds = if deadline > now {
-            deadline
+        let seconds = if schedule.deadline > now {
+            schedule
+                .deadline
                 .checked_sub(now)
                 .ok_or_else(|| Error::Validation { reason: INVALID_RETRY_TIME.to_owned() })?
         } else if matches!(
             refresh_result,
             FactRefreshResult::Completed { should_backoff: true, .. }
         ) {
-            CONFLICT_DETAIL_RETRY_SECONDS
+            conflict_retry_seconds(schedule.attempts)
         } else {
             return Ok(Some(Duration::ZERO));
         };

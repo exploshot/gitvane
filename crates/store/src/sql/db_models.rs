@@ -23,6 +23,7 @@ pub struct PullRequestRefreshFacts {
     pub(crate) change_size_status: Option<String>,
     pub(crate) change_size_head_oid: Option<CommitOid>,
     pub(crate) change_size_base_oid: Option<CommitOid>,
+    pub(crate) conflict_attempts: u32,
 }
 
 impl PullRequestRefreshFacts {
@@ -37,7 +38,7 @@ impl PullRequestRefreshFacts {
 
 impl From<&StoredPullRequest> for PullRequestRefreshFacts {
     fn from(stored: &StoredPullRequest) -> Self {
-        Self::from(&stored.view)
+        Self { conflict_attempts: stored.conflict_attempts, ..Self::from(&stored.view) }
     }
 }
 
@@ -56,6 +57,7 @@ impl From<&PullRequestFilterView> for PullRequestRefreshFacts {
             change_size_status: stored.change_size_status.clone(),
             change_size_head_oid: stored.change_size_head_oid.clone(),
             change_size_base_oid: stored.change_size_base_oid.clone(),
+            conflict_attempts: 0,
         }
     }
 }

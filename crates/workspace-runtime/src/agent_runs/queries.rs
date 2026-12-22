@@ -447,20 +447,7 @@ impl RunServices {
         principal: BusPrincipalId,
         mode: MailboxMode,
     ) -> Result<()> {
-        self.set_run_bus_mailbox_mode_after(bus, run_id, principal, mode, std::future::ready(()))
-            .await
-    }
-
-    pub(super) async fn set_run_bus_mailbox_mode_after(
-        &self,
-        bus: BusService,
-        run_id: AgentRunId,
-        principal: BusPrincipalId,
-        mode: MailboxMode,
-        after_admission: impl Future<Output = ()>,
-    ) -> Result<()> {
         let (admission, record) = self.bus_admission(run_id).await?;
-        after_admission.await;
         let scope = Arc::clone(&self.scope);
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         tokio::task::spawn_blocking(move || {

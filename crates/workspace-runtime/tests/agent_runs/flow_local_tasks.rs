@@ -25,8 +25,8 @@ const CLEANUP_NOW_MS: i64 = 1;
 const CLEANUP_LEASE_ID: &str = "cleanup-regression-lease";
 const CLEANUP_OWNER: &str = "cleanup-regression-owner";
 const CLEANUP_LEASE_FENCE: u64 = 1;
-const CLEANUP_SESSION: &str = "cleanup-regression-session";
-const CLEANUP_DIRTY_FILE: &str = "untracked-cleanup.txt";
+pub(super) const CLEANUP_SESSION: &str = "cleanup-regression-session";
+pub(super) const CLEANUP_DIRTY_FILE: &str = "untracked-cleanup.txt";
 const CLEANUP_DIRTY_CONTENT: &str = "preserve this work\n";
 const CLEANUP_REVIEWER_TASK: &str = "cleanup-reviewer-task";
 const CLEANUP_AUTHOR_TASK: &str = "cleanup-author-task";
@@ -194,12 +194,12 @@ async fn linked_review(fixture: &Fixture, run_id: AgentRunId) -> FlowExecution {
     review
 }
 
-struct ActiveWorktreeRun {
-    record: store::AgentRunRecord,
-    checkout: PathBuf,
+pub(super) struct ActiveWorktreeRun {
+    pub(super) record: store::AgentRunRecord,
+    pub(super) checkout: PathBuf,
 }
 
-async fn apply_transition(
+pub(super) async fn apply_transition(
     store: &Arc<store::SqlStore>,
     current: &store::AgentRunRecord,
     transition: &agents::RunTransition,
@@ -213,12 +213,12 @@ async fn apply_transition(
     next
 }
 
-async fn admit_active_worktree_run(
+pub(super) async fn seed_queued_run(
     fixture: &Fixture,
     repository_path: &str,
     kind: RunKind,
     task_ref: &str,
-) -> ActiveWorktreeRun {
+) -> store::AgentRunRecord {
     let run_id = AgentRunId::generate().expect("run id");
     let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
     let repository_id = admission.common().to_str().expect("utf8 common directory").to_owned();
@@ -255,16 +255,35 @@ async fn admit_active_worktree_run(
         ended_at_ms: None,
     };
     fixture.store.insert_agent_run(queued.clone()).await.expect("queued run");
-    let preparing = apply_transition(
-        &fixture.store,
-        &queued,
-        &agents::RunTransition::Prepare {
-            lease_id: CLEANUP_LEASE_ID.to_owned(),
-            fence: agents::RepositoryLeaseFence::new(CLEANUP_LEASE_FENCE).expect("lease fence"),
-            owner_instance_id: CLEANUP_OWNER.to_owned(),
-        },
-    )
-    .await;
+    queued
+}
+
+pub(super) fn unheld_lease() -> agents::RunTransition {
+    agents::RunTransition::Prepare {
+        lease_id: CLEANUP_LEASE_ID.to_owned(),
+        fence: agents::RepositoryLeaseFence::new(CLEANUP_LEASE_FENCE).expect("lease fence"),
+        owner_instance_id: CLEANUP_OWNER.to_owned(),
+    }
+}
+
+async fn admit_active_worktree_run(
+    fixture: &Fixture,
+    repository_path: &str,
+    kind: RunKind,
+    task_ref: &str,
+) -> ActiveWorktreeRun {
+    let queued = seed_queued_run(fixture, repository_path, kind, task_ref).await;
+    seed_worktree(fixture, repository_path, &queued, &unheld_lease()).await
+}
+
+pub(super) async fn seed_worktree(
+    fixture: &Fixture,
+    repository_path: &str,
+    queued: &store::AgentRunRecord,
+    prepare: &agents::RunTransition,
+) -> ActiveWorktreeRun {
+    let run_id = queued.run.run_id;
+    let preparing = apply_transition(&fixture.store, queued, prepare).await;
     let worktree_id = WorktreeId::generate().expect("worktree id");
     let identity = git_engine::create_agent_worktree(repository_path, run_id, worktree_id)
         .expect("real agent worktree");

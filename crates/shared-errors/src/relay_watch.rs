@@ -18,6 +18,4 @@ pub enum RelayWatchError {
     MalformedMessage,
     #[error("relay watch message exceeds its size limit")]
     MessageTooLarge,
-    #[error("relay watch provider is unknown")]
-    UnknownProvider,
 }

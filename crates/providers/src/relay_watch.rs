@@ -19,8 +19,9 @@ use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{
     Error as SocketError, Message,
+    error::ProtocolError,
     handshake::{client::generate_key, derive_accept_key},
-    protocol::{Role, WebSocketConfig},
+    protocol::{Role, WebSocketConfig, frame::coding::CloseCode},
 };
 
 use crate::gitvane_account::RelayOrigin;
@@ -62,10 +63,13 @@ impl WireEvent {
             "hint" => {
                 let hint: WireHint = serde_json::from_str(text)
                     .map_err(|_| failure(RelayWatchError::MalformedMessage))?;
+                if hint.repo <= 0 {
+                    return Err(failure(RelayWatchError::MalformedMessage));
+                }
                 let kind = match hint.provider.as_str() {
                     "github" => ProviderKind::GitHub,
                     "gitlab" => ProviderKind::GitLab,
-                    _ => return Err(failure(RelayWatchError::UnknownProvider)),
+                    _ => return Ok(None),
                 };
                 let remote_id = hint.repo.to_string();
                 Ok(Some(RelayWatchEvent::Hint(RepositoryHint { kind, remote_id })))
@@ -165,14 +169,37 @@ impl RelayWatch {
 
     async fn receive(&mut self) -> Result<Option<RelayWatchEvent>> {
         let Some(socket) = self.socket.as_mut() else { return Ok(None) };
-        let mut deadline = Instant::now() + self.idle_limit;
+        let heartbeat = self.idle_limit / 2;
+        let mut deadline = Instant::now() + heartbeat;
+        let mut ping_sent = false;
         loop {
-            let message = timeout_at(deadline, socket.next())
-                .await
-                .map_err(|_| failure(RelayWatchError::IdleTimeout))?;
+            let message = match timeout_at(deadline, socket.next()).await {
+                Ok(message) => message,
+                Err(_) if !ping_sent => {
+                    deadline += heartbeat;
+                    timeout_at(deadline, socket.send(Message::Ping(Vec::new().into())))
+                        .await
+                        .map_err(|_| failure(RelayWatchError::IdleTimeout))?
+                        .map_err(socket_failure)?;
+                    ping_sent = true;
+                    continue;
+                }
+                Err(_) => return Err(failure(RelayWatchError::IdleTimeout)),
+            };
+            deadline = Instant::now() + heartbeat;
+            ping_sent = false;
             match message {
                 None => return Ok(None),
-                Some(Ok(Message::Close(_))) => {
+                Some(Ok(Message::Close(frame))) => {
+                    if let Some(frame) = frame {
+                        match frame.code {
+                            CloseCode::Normal | CloseCode::Away | CloseCode::Restart => {}
+                            CloseCode::Size => {
+                                return Err(failure(RelayWatchError::MessageTooLarge));
+                            }
+                            _ => return Err(failure(RelayWatchError::Rejected)),
+                        }
+                    }
                     timeout_at(deadline, socket.flush())
                         .await
                         .map_err(|_| failure(RelayWatchError::IdleTimeout))?
@@ -187,18 +214,14 @@ impl RelayWatch {
                         }
                         return Ok(Some(event));
                     }
-                    deadline = Instant::now() + self.idle_limit;
                 }
                 Some(Ok(Message::Ping(_))) => {
                     timeout_at(deadline, socket.flush())
                         .await
                         .map_err(|_| failure(RelayWatchError::IdleTimeout))?
                         .map_err(socket_failure)?;
-                    deadline = Instant::now() + self.idle_limit;
                 }
-                Some(Ok(Message::Pong(_))) => {
-                    deadline = Instant::now() + self.idle_limit;
-                }
+                Some(Ok(Message::Pong(_))) => {}
                 Some(Ok(_)) => return Err(failure(RelayWatchError::MalformedMessage)),
             }
         }
@@ -227,6 +250,9 @@ fn loopback(url: &reqwest::Url) -> bool {
 fn socket_failure(error: SocketError) -> Error {
     let reason = match error {
         SocketError::Capacity(_) => RelayWatchError::MessageTooLarge,
+        SocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
+            RelayWatchError::Transport
+        }
         SocketError::Utf8(_) | SocketError::Protocol(_) => RelayWatchError::MalformedMessage,
         _ => RelayWatchError::Transport,
     };

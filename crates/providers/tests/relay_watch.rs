@@ -10,8 +10,11 @@ use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};
 use shared_types::provider::ProviderKind;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use tokio_tungstenite::tungstenite::{
+    Message,
+    protocol::{CloseFrame, frame::coding::CloseCode},
+};
 
 const TOKEN: &str = "test-device-token";
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -92,6 +95,8 @@ async fn malformed_messages_are_terminal_and_redacted() {
         r#"{"ev":"hint","provider":"github","repo":"123"}"#,
         r#"{"ev":"hint","provider":"github","repo":9223372036854775808}"#,
         r#"{"ev":"hint","provider":"github","repo":1.5}"#,
+        r#"{"ev":"hint","provider":"github","repo":0}"#,
+        r#"{"ev":"hint","provider":"github","repo":-1}"#,
         r#"{"ev":"watching","ev":"watching"}"#,
         r#"{"ev":"error"}"#,
         r#"{"ev":"error","code":12}"#,
@@ -111,10 +116,13 @@ async fn oversized_message_is_rejected() {
 }
 
 #[tokio::test]
-async fn unknown_provider_is_a_typed_error() {
-    let (mut watch, server) =
-        fixture(vec![text(r#"{"ev":"hint","provider":"forgejo","repo":1}"#)]).await;
-    assert_failure(watch.next_event().await.unwrap_err(), RelayWatchError::UnknownProvider);
+async fn unknown_provider_is_skipped() {
+    let (mut watch, server) = fixture(vec![
+        text(r#"{"ev":"hint","provider":"forgejo","repo":1}"#),
+        text(r#"{"ev":"watching"}"#),
+    ])
+    .await;
+    assert_eq!(watch.next_event().await.unwrap(), Some(RelayWatchEvent::Watching));
     server.abort();
 }
 
@@ -148,7 +156,9 @@ async fn unsupported_and_unauthorized_are_distinct() {
 #[tokio::test]
 async fn silent_server_hits_idle_deadline() {
     let (mut watch, server) = fixture(Vec::new()).await;
+    let started = tokio::time::Instant::now();
     let result = tokio::time::timeout(TEST_TIMEOUT, watch.next_event()).await.unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(limits().server_milliseconds as u64));
     assert_failure(result.unwrap_err(), RelayWatchError::IdleTimeout);
     server.abort();
 }
@@ -316,4 +326,140 @@ async fn error_after_watching_is_a_rejection_not_unsupported() {
     assert_eq!(watch.next_event().await.unwrap(), Some(RelayWatchEvent::Watching));
     assert_failure(watch.next_event().await.unwrap_err(), RelayWatchError::Rejected);
     server.abort();
+}
+
+#[tokio::test]
+async fn abrupt_disconnect_is_transport_failure() {
+    let (mut watch, server) = fixture(Vec::new()).await;
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    assert_failure(watch.next_event().await.unwrap_err(), RelayWatchError::Transport);
+    assert_eq!(watch.next_event().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn close_codes_are_classified() {
+    for (code, expected) in [
+        (1000, None),
+        (1001, None),
+        (1012, None),
+        (1008, Some(RelayWatchError::Rejected)),
+        (1009, Some(RelayWatchError::MessageTooLarge)),
+        (4001, Some(RelayWatchError::Rejected)),
+    ] {
+        let (mut watch, server) = fixture(vec![Message::Close(Some(CloseFrame {
+            code: CloseCode::from(code),
+            reason: TOKEN.into(),
+        }))])
+        .await;
+        let result = watch.next_event().await;
+        if let Some(expected) = expected {
+            assert_failure(result.unwrap_err(), expected);
+        } else {
+            assert_eq!(result.unwrap(), None);
+        }
+        assert_eq!(watch.next_event().await.unwrap(), None);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn activity_resets_idle_deadline() {
+    let interval = Duration::from_millis(350);
+    for message in [
+        Message::Ping(vec![42].into()),
+        Message::Pong(vec![42].into()),
+        text(r#"{"ev":"future_event"}"#),
+        text(r#"{"ev":"hint","provider":"forgejo","repo":1}"#),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin =
+            RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            socket.next().await.unwrap().unwrap();
+            for _ in 0..4 {
+                tokio::time::sleep(interval).await;
+                socket.send(message.clone()).await.unwrap();
+            }
+            socket.send(text(r#"{"ev":"watching"}"#)).await.unwrap();
+            tokio::time::sleep(TEST_TIMEOUT).await;
+        });
+        let mut watch = RelayWatch::connect(&origin, &OAuthSecret::new(TOKEN).unwrap(), &limits())
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(TEST_TIMEOUT, watch.next_event()).await.unwrap().unwrap(),
+            Some(RelayWatchEvent::Watching)
+        );
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn quiet_reading_server_is_kept_alive_by_client_pings() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin =
+        RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        socket.next().await.unwrap().unwrap();
+        for _ in 0..3 {
+            assert!(matches!(socket.next().await.unwrap().unwrap(), Message::Ping(_)));
+            socket.flush().await.unwrap();
+        }
+        socket.send(text(r#"{"ev":"watching"}"#)).await.unwrap();
+        tokio::time::sleep(TEST_TIMEOUT).await;
+    });
+    let mut watch =
+        RelayWatch::connect(&origin, &OAuthSecret::new(TOKEN).unwrap(), &limits()).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(TEST_TIMEOUT, watch.next_event()).await.unwrap().unwrap(),
+        Some(RelayWatchEvent::Watching)
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn missing_upgrade_headers_and_unsolicited_negotiation_are_rejected() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+    for headers in [
+        "Connection: Upgrade\r\n",
+        "Upgrade: websocket\r\n",
+        "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: unexpected\r\n",
+        "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Extensions: permessage-deflate\r\n",
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin =
+            RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                assert!(request.len() < MAX_WATCH_MESSAGE_BYTES);
+                request.push(stream.read_u8().await.unwrap());
+            }
+            let request = String::from_utf8(request).unwrap();
+            let key = request
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("sec-websocket-key").then_some(value.trim())
+                })
+                .unwrap();
+            let accept = derive_accept_key(key.as_bytes());
+            stream.write_all(format!("HTTP/1.1 101 Switching Protocols\r\n{headers}Sec-WebSocket-Accept: {accept}\r\n\r\n").as_bytes()).await.unwrap();
+            assert_eq!(
+                stream.read_u8().await.unwrap_err().kind(),
+                std::io::ErrorKind::UnexpectedEof
+            );
+        });
+        let result =
+            RelayWatch::connect(&origin, &OAuthSecret::new(TOKEN).unwrap(), &limits()).await;
+        assert_failure(result.err().unwrap(), RelayWatchError::MalformedMessage);
+        tokio::time::timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
+    }
 }

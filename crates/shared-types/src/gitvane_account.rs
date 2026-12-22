@@ -51,8 +51,7 @@ pub enum GitVaneEnrollmentPoll {
     Approved { device_id: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryHint {
     pub kind: crate::provider::ProviderKind,
     pub remote_id: String,

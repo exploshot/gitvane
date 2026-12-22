@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
@@ -68,7 +67,7 @@ pub struct MultiplanQueueRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanQueueGroup {
     pub heading: String,
-    pub rows: Vec<Arc<MultiplanQueueRow>>,
+    pub rows: Vec<MultiplanQueueRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -679,7 +678,7 @@ fn queue_groups(analysis: &MultiplanAnalysis) -> Result<Vec<MultiplanQueueGroup>
                     let search_text =
                         format!("{} {} {repository} {}", pr.key, pr.title, section.label)
                             .to_lowercase();
-                    Ok(Arc::new(MultiplanQueueRow {
+                    Ok(MultiplanQueueRow {
                         id: pr.id.clone(),
                         key: pr.key.clone(),
                         title: pr.title.clone(),
@@ -687,7 +686,7 @@ fn queue_groups(analysis: &MultiplanAnalysis) -> Result<Vec<MultiplanQueueGroup>
                         action,
                         decides,
                         search_text,
-                    }))
+                    })
                 })
                 .collect::<Result<Vec<_>>>()?;
             Ok(MultiplanQueueGroup { heading, rows })

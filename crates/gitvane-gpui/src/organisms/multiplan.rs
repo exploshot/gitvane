@@ -1,12 +1,10 @@
 use crate::molecules::content_layout as layout;
 use std::collections::BTreeSet;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, Entity, FocusHandle, ListState, MouseButton, SharedString, Stateful, div,
-    px, rgb,
+    AnyElement, App, Div, Entity, FocusHandle, MouseButton, SharedString, Stateful, div, px, rgb,
 };
 use gpui_base::slider::SliderState;
 use gpui_component::input::InputState;
@@ -14,9 +12,8 @@ use gpui_component::input::InputState;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
     ScrollRegion, SurfaceVariant, TextEditHandler, TooltipExt, avatar, badge, button, count_badge,
-    heading, icon_button, inline_row, input_field, measured_list, meta_text, muted_text, press,
-    press_if, resize_list, secondary_button, skeleton_line, surface, text_input, toggle,
-    value_slider,
+    heading, icon_button, inline_row, input_field, meta_text, muted_text, press, press_if,
+    secondary_button, skeleton_line, surface, text_input, toggle, value_slider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -39,7 +36,7 @@ use crate::element_ids::{
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLens, MultiplanLoad, MultiplanPopover,
-    MultiplanQueue, MultiplanQueueRow, MultiplanTab, Rect, WindowField, initials, stack_label,
+    MultiplanQueueRow, MultiplanTab, Rect, WindowField, initials, stack_label,
 };
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
@@ -60,7 +57,6 @@ pub struct MultiplanHandlers<'a> {
     pub canvas_focus: &'a FocusHandle,
     pub on_canvas: &'a CanvasHandler,
     pub revision: Option<AnyElement>,
-    pub queue_list: &'a ListState,
 }
 
 pub fn revision_scrubber(line: String, state: &Entity<SliderState>, cx: &App) -> AnyElement {
@@ -247,12 +243,7 @@ fn programme_page(
                     handlers.on_canvas,
                 ),
             );
-        div().flex().flex_1().gap_3().child(page).child(work_queue(
-            view,
-            tab,
-            handlers.queue_list,
-            on,
-        ))
+        div().flex().flex_1().gap_3().child(page).child(work_queue(view, tab, on))
     };
     v_flex().flex_1().gap_3().child(header).children(confirmation).child(body)
 }
@@ -379,48 +370,7 @@ fn queue_action(row: &MultiplanQueueRow) -> MultiplanAction {
     if row.decides { MultiplanAction::QueueDecide(id) } else { MultiplanAction::QueueView(id) }
 }
 
-enum QueueEntry {
-    Caption(String, usize),
-    Row(Arc<MultiplanQueueRow>),
-}
-
-fn queue_list(
-    queue: MultiplanQueue,
-    focus: Option<&str>,
-    list: &ListState,
-    on: &Act,
-) -> Stateful<Div> {
-    let entries: Vec<QueueEntry> = queue
-        .groups
-        .into_iter()
-        .flat_map(|group| {
-            let caption = QueueEntry::Caption(group.heading, group.rows.len());
-            std::iter::once(caption).chain(group.rows.into_iter().map(QueueEntry::Row))
-        })
-        .collect();
-    resize_list(list, entries.len(), theme::ROW_H_PX);
-    let focus = focus.map(str::to_owned);
-    let on = Rc::clone(on);
-    let body = div().id(MULTIPLAN_QUEUE_LIST_ID);
-    measured_list(MULTIPLAN_QUEUE_LIST_ID, list, body, move |index, _, _| {
-        let entry = entries.get(index).map(|entry| match entry {
-            QueueEntry::Caption(heading, count) => {
-                div().when(index > 0, Styled::pt_3).child(section_caption(heading, Some(*count)))
-            }
-            QueueEntry::Row(row) => div().pt(layout::COMPACT).child(queue_row(
-                row,
-                focus.as_deref() == Some(row.id.as_str()),
-                prefixed_id(MULTIPLAN_QUEUE_ROW_PREFIX, &row.id),
-                prefixed_id(MULTIPLAN_QUEUE_ACTION_PREFIX, &row.id),
-                tap(&on, MultiplanAction::QueueFocus(row.id.clone())),
-                tap(&on, queue_action(row)),
-            )),
-        });
-        div().w_full().children(entry).into_any_element()
-    })
-}
-
-fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, list: &ListState, on: &Act) -> Div {
+fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div {
     let toggle = |icon, label| {
         icon_button(
             MULTIPLAN_QUEUE_TOGGLE_ID,
@@ -460,7 +410,22 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, list: &ListState
                 copy::MULTIPLAN_NO_MATCH
             })
         }))
-        .child(queue_list(queue, focus, list, on))
+        .child(v_flex().flex_1().gap_3().scroll_y(MULTIPLAN_QUEUE_LIST_ID).children(
+            queue.groups.into_iter().map(|group| {
+                layout::column(layout::COMPACT)
+                    .child(section_caption(&group.heading, Some(group.rows.len())))
+                    .children(group.rows.iter().map(|row| {
+                        queue_row(
+                            row,
+                            focus == Some(row.id.as_str()),
+                            prefixed_id(MULTIPLAN_QUEUE_ROW_PREFIX, &row.id),
+                            prefixed_id(MULTIPLAN_QUEUE_ACTION_PREFIX, &row.id),
+                            tap(on, MultiplanAction::QueueFocus(row.id.clone())),
+                            tap(on, queue_action(row)),
+                        )
+                    }))
+            }),
+        ))
 }
 
 fn chain_opacity(chain: Option<&BTreeSet<usize>>, slot: usize) -> f32 {

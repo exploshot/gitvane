@@ -12,7 +12,6 @@ mod label;
 mod lane_canvas;
 mod log_row;
 mod markdown_text;
-mod measured_list;
 mod pressable;
 mod progress_bar;
 mod pull_request_state_icon;
@@ -67,7 +66,6 @@ pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_t
 pub use lane_canvas::{EdgeTone, Stroke, edge_layer, lane_canvas};
 pub use log_row::log_row;
 pub use markdown_text::{OpenMarkdownLink, markdown_text};
-pub use measured_list::{measured_list, resize_list};
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,
     SharedClickHandler, action_click, control_chrome, focus_ring, named, press, press_if,
@@ -100,6 +98,6 @@ pub use text_field::{TextEditHandler, TextInput, edit_action, text_input, typing
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;
 pub use virtual_list::{
-    reveal_row, reveal_row_after, scrolled_rows, scrolled_top, viewport_rows, virtual_list,
-    visible_rows,
+    measured_list, resize_list, reveal_row, reveal_row_after, scrolled_rows, scrolled_top,
+    viewport_rows, virtual_list, visible_rows,
 };

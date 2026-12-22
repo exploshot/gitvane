@@ -5660,7 +5660,7 @@ impl RepositoryView {
         }
     }
 
-    fn pane_style(width: f32) -> StyleRefinement {
+    pub(super) fn pane_style(width: f32) -> StyleRefinement {
         StyleRefinement::default().flex_none().w(px(width)).h_full()
     }
 

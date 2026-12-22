@@ -32,7 +32,10 @@ fn run_icon(row: &ExecutionRow) -> impl IntoElement + use<> {
     status_icon(StatusKind::of_tone(row.tone), row.tone.color())
 }
 
-fn flow_rows(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Vec<AnyElement> {
+fn library_rows(
+    model: &FlowLibraryModel,
+    on_action: &ActionHandler<FlowAction>,
+) -> Vec<AnyElement> {
     let palette = theme::palette();
     model
         .visible()
@@ -118,7 +121,7 @@ pub fn flow_rail(
 ) -> Div {
     let search_action = Rc::clone(on_action);
     let palette = theme::palette();
-    let flows = flow_rows(model, on_action);
+    let flows = library_rows(model, on_action);
     let runs = model.runs().rail_order();
     let open = |kind: FlowSection| model.panes().section_open(kind);
     let flows_empty = model.loaded().then(|| {

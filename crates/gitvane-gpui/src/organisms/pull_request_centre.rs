@@ -37,23 +37,18 @@ pub struct PullRequestCentreHandlers<'a> {
     pub menu: Option<PrFacet>,
     pub sort: PrListSort,
     pub filters_panel: Option<AnyElement>,
-    pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
-    pub query: &'a str,
+    pub rows: AnyElement,
     pub search: &'a Entity<InputState>,
-    pub selected: Option<&'a str>,
-    pub scroll: &'a ScrollHandle,
     pub programme_scroll: &'a ScrollHandle,
     pub multiplan_body: Option<AnyElement>,
-    pub offline: &'a RepositoryOfflineMarks,
-    pub now_seconds: i64,
 }
 
-struct ListInputs<'a> {
-    offline: &'a RepositoryOfflineMarks,
-    now_seconds: i64,
-    query: &'a str,
-    selected: Option<&'a str>,
-    scroll: &'a ScrollHandle,
+pub struct PullRequestRows<'a> {
+    pub offline: &'a RepositoryOfflineMarks,
+    pub now_seconds: i64,
+    pub query: &'a str,
+    pub selected: Option<&'a str>,
+    pub scroll: &'a ScrollHandle,
 }
 
 fn chips(view: &PullRequestCardView, on_action: &SavedHandler) -> Div {
@@ -88,9 +83,9 @@ fn chips(view: &PullRequestCardView, on_action: &SavedHandler) -> Div {
         }))
 }
 
-fn list(
+pub fn pull_request_list(
     view: &PullRequestCardView,
-    inputs: &ListInputs<'_>,
+    inputs: &PullRequestRows<'_>,
     on_action: &SavedHandler,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> AnyElement {
@@ -132,19 +127,14 @@ fn list(
         .into_any_element()
 }
 
-fn ready(
-    view: &PullRequestCardView,
-    inputs: &ListInputs<'_>,
-    on_action: &SavedHandler,
-    on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
-) -> Div {
+fn ready(view: &PullRequestCardView, rows: AnyElement, on_action: &SavedHandler) -> Div {
     v_flex()
         .flex_1()
         .min_h_0()
         .gap_3()
         .children((!view.chips.is_empty()).then(|| chips(view, on_action)))
         .children(view.team_lines.iter().map(muted_text))
-        .child(list(view, inputs, on_action, on_row))
+        .child(rows)
 }
 
 fn scope_rows(view: Option<&PullRequestCardView>) -> Vec<ScopeRow<SavedAction>> {
@@ -301,15 +291,10 @@ pub fn pull_request_centre(
         menu,
         sort,
         filters_panel,
-        on_row,
-        query,
+        rows,
         search,
-        selected,
-        scroll,
         programme_scroll,
         multiplan_body,
-        offline,
-        now_seconds,
     } = handlers;
     let card = match state {
         PullRequestCardState::Ready(view) => Some(view),
@@ -320,10 +305,7 @@ pub fn pull_request_centre(
         PullRequestCardState::Hidden
         | PullRequestCardState::Loading
         | PullRequestCardState::Unavailable => (div(), 0),
-        PullRequestCardState::Ready(view) => {
-            let inputs = ListInputs { offline, now_seconds, query, selected, scroll };
-            (ready(view, &inputs, on_action, on_row), view.chips.len())
-        }
+        PullRequestCardState::Ready(view) => (ready(view, rows, on_action), view.chips.len()),
     };
     let frame = v_flex()
         .flex_1()

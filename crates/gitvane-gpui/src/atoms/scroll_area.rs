@@ -33,24 +33,21 @@ pub fn scrollbar_frame(
     handle: &ScrollHandle,
     scroller: Stateful<Div>,
 ) -> Stateful<Div> {
-    let id = id.into();
-    div()
-        .id(id.clone())
-        .relative()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .child(scroller.overflow_y_scroll().track_scroll(handle).flex_1().min_h_0())
-        .child(scrollbar_overlay(id, handle))
+    framed(id.into(), handle, scroller.overflow_y_scroll().track_scroll(handle).flex_1().min_h_0())
 }
 
-pub(super) fn scrollbar_overlay<H: ScrollbarHandle + Clone>(id: ElementId, handle: &H) -> Div {
-    div()
-        .debug_selector(|| SCROLLBAR_OVERLAY_SELECTOR.to_owned())
-        .absolute()
-        .inset_0()
-        .child(Scrollbar::vertical(handle).id((id, SCROLLBAR_SUFFIX)).viewport_from_layout())
+pub(super) fn framed<H: ScrollbarHandle + Clone>(
+    id: ElementId,
+    handle: &H,
+    body: impl IntoElement,
+) -> Stateful<Div> {
+    div().id(id.clone()).relative().flex().flex_col().flex_1().min_h_0().child(body).child(
+        div()
+            .debug_selector(|| SCROLLBAR_OVERLAY_SELECTOR.to_owned())
+            .absolute()
+            .inset_0()
+            .child(Scrollbar::vertical(handle).id((id, SCROLLBAR_SUFFIX)).viewport_from_layout()),
+    )
 }
 
 pub fn scrollbar_frame_x(

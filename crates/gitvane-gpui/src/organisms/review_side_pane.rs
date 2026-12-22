@@ -167,14 +167,17 @@ fn thread_location(
 ) -> AnyElement {
     let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
     let preview = (!open).then(|| thread.last_preview()).flatten();
+    let id = review_thread_id(index);
+    let selector = id.clone();
     pressable(
         layout::inline(layout::COMPACT)
             .child(icon(chevron, theme::palette().text_muted))
             .child(thread_header(thread).flex_1().min_w_0())
             .children(preview.map(|text| meta_text(text).min_w_0().truncate())),
-        review_thread_id(index),
+        id,
         press(action_click(on_action, ReviewAction::Thread(ThreadIntent::Toggle(index)))),
     )
+    .debug_selector(move || selector.to_string())
     .into_any_element()
 }
 

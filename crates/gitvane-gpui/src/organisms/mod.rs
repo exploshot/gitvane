@@ -202,7 +202,9 @@ pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
-pub use pull_request_centre::{PullRequestCentreHandlers, pull_request_centre};
+pub use pull_request_centre::{
+    PullRequestCentreHandlers, PullRequestRows, pull_request_centre, pull_request_list,
+};
 pub use pull_request_detail::{
     OutboxConflicts, PullRequestDetail, detail_frame, pull_request_detail,
     pull_request_detail_empty, pull_request_detail_pane,
@@ -239,7 +241,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
-pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, stack_modal};
+pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, review_side_pane, stack_modal};
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog, review_submit_panel};
 pub use revision_browser::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};

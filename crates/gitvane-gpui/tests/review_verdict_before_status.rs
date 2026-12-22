@@ -145,8 +145,14 @@ fn stored_threads_show_until_the_live_threads_replace_them() {
     assert_eq!(model.threads_status(), ReviewThreadsStatus::Loaded);
     assert_eq!(shown(&model), [Some("live".to_owned())]);
 
-    let refused = Err(Error::Validation { reason: "provider is down".to_owned() });
-    assert!(model.apply_comments(generation, refused).is_err());
+    let refused = || Err(Error::Validation { reason: "provider is down".to_owned() });
+    assert!(model.apply_comments(generation, refused()).is_err());
     assert_eq!(model.threads_status(), ReviewThreadsStatus::Failed);
     assert_eq!(shown(&model), [Some("live".to_owned())]);
+
+    let generation = model.begin();
+    assert!(model.apply_comments(generation, refused()).is_err());
+    model.apply_stored_comments(generation, &[comment("stored")]).unwrap();
+    assert_eq!(model.threads_status(), ReviewThreadsStatus::Failed);
+    assert_eq!(shown(&model), [Some("stored".to_owned())]);
 }

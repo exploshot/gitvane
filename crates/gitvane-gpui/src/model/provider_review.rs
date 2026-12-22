@@ -1303,11 +1303,14 @@ impl ProviderReviewModel {
         generation: u64,
         comments: &[ProviderReviewComment],
     ) -> Result<()> {
-        if self.threads_status != ReviewThreadsStatus::Loading {
+        let status = self.threads_status;
+        let awaited = status == ReviewThreadsStatus::Loading
+            || (status == ReviewThreadsStatus::Failed && self.threads.is_empty());
+        if !awaited {
             return Ok(());
         }
         match self.threads_of(generation, comments) {
-            Some((threads, _)) => self.set_threads(threads, ReviewThreadsStatus::Loading),
+            Some((threads, _)) => self.set_threads(threads, status),
             None => Ok(()),
         }
     }

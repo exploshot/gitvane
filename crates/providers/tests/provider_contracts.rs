@@ -2021,7 +2021,8 @@ mod github_merge_controls {
         ];
 
         let mut replies = target();
-        replies.push(json!({"workflow_runs":[replaced.as_slice(), ended.as_slice()].concat()}));
+        let runs = [replaced, ended].concat();
+        replies.push(json!({"workflow_runs": runs}));
         replies.extend([json!({}), json!({}), json!({})]);
         let (github, repo, transport) = adapter(replies);
         let action = Action::RerunFailedChecks;

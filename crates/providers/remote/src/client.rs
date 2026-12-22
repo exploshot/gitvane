@@ -25,7 +25,6 @@ use std::sync::{
     Arc, Mutex as StdMutex, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Serialize, de::DeserializeOwned};

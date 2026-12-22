@@ -8,6 +8,8 @@ const VIEW_WIDTH: i32 = 64;
 const VIEW_HEIGHT: i32 = 64;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 const BYTES_PER_PIXEL: usize = 4;
+// Cairo CAIRO_FORMAT_ARGB32 (NGG-4180): host-endian 0xAARRGGBB, so a
+// little-endian capture stores BGRA bytes.
 const RED_BGRA: [u8; BYTES_PER_PIXEL] = [0x00, 0x00, 0xFF, 0xFF];
 const RED_FIXTURE: &str = "<html><body style=\"margin:0;background:#ff0000;\"></body></html>";
 

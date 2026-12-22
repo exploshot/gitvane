@@ -625,7 +625,7 @@ fn group_card(
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(SharedString::from(group.title.clone())),
                     )
-                    .child(meta_text(copy::changed_files(group.paths.len()))),
+                    .child(meta_text(copy::changed_files(group.files.len()))),
             )
             .child(meta_text(SharedString::from(group.why.clone()))),
     );

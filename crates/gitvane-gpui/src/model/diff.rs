@@ -1174,7 +1174,7 @@ impl DiffModel {
         self.folded.contains(&(file, hunk))
     }
 
-    pub fn toggle_hunk_fold(&mut self, file: usize, hunk: usize) {
+    fn toggle_hunk_fold(&mut self, file: usize, hunk: usize) {
         if !self.folded.remove(&(file, hunk)) {
             self.folded.insert((file, hunk));
         }
@@ -1199,7 +1199,7 @@ impl DiffModel {
         foldable.peek().is_some() && foldable.all(|key| self.folded.contains(&key))
     }
 
-    pub fn toggle_all_folds(&mut self) {
+    fn toggle_all_folds(&mut self) {
         self.folded = match self.all_folded() {
             true => BTreeSet::new(),
             false => self.hunk_keys().collect(),

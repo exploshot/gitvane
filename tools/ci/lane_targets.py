@@ -8,6 +8,8 @@ import cargo_test_targets
 LIB_TARGET = 'lib'
 LIB_KINDS = {'lib', 'rlib', 'dylib', 'cdylib', 'staticlib', 'proc-macro'}
 TEST_KIND = 'test'
+PACKAGE_SEPARATOR = ':'
+TARGET_SEPARATOR = ','
 METADATA = ['cargo', 'metadata', '--no-deps', '--format-version', '1', '--offline']
 
 
@@ -42,9 +44,12 @@ def check(package, tests, workspace):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) < 3:
-        raise SystemExit('usage: lane_targets.py PACKAGE TARGET [TARGET ...]')
+    if len(sys.argv) < 2:
+        raise SystemExit('usage: lane_targets.py PACKAGE:TARGET[,TARGET ...] [PACKAGE:TARGET ...]')
     try:
-        check(sys.argv[1], sys.argv[2:], workspace_targets())
+        workspace = workspace_targets()
+        for entry in sys.argv[1:]:
+            package, _, tests = entry.partition(PACKAGE_SEPARATOR)
+            check(package, tests.split(TARGET_SEPARATOR), workspace)
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(f'lane targets: {error}') from error

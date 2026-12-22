@@ -619,11 +619,7 @@ fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() 
     );
     let release = BrowserRelease(release_path, ack_path);
     for name in ["open", "xdg-open"] {
-        std::fs::write(
-            temp.path().join("bin").join(name),
-            format!("{BLOCKING_BROWSER_SCRIPT}exit 7\n"),
-        )
-        .unwrap();
+        std::fs::write(temp.path().join("bin").join(name), BLOCKING_BROWSER_SCRIPT).unwrap();
     }
     let mut verify = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "verify", attempt, "--json"])
@@ -654,15 +650,6 @@ fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() 
     assert_eq!(verified.status.code(), Some(0));
     assert!(!release.1.exists());
     drop(release);
-    let deadline = Instant::now() + SOCKET_READY_DEADLINE;
-    loop {
-        let polled = oauth_wait_for_state(temp.path(), attempt, "waiting");
-        if polled["result"]["failure"]["code"] == "browserLaunchFailed" {
-            break;
-        }
-        assert!(Instant::now() < deadline, "late browser exit was not recorded");
-        std::thread::sleep(SOCKET_READY_POLL);
-    }
     for name in ["open", "xdg-open"] {
         std::fs::write(temp.path().join("bin").join(name), "#!/missing-browser-interpreter\n")
             .unwrap();

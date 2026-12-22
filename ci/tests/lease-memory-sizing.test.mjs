@@ -40,6 +40,12 @@ test('the engine memory limit replaces the host memory the probe reports', () =>
   }
 })
 
+test('package tests follow the engine CPUs, not the compile job memory rule', () => {
+  assert.equal(resourceSizing.sizePackageTestJobs(lab), lab.cpu_count - 2)
+  assert.ok(resourceSizing.sizePackageTestJobs(lab) > sizeGate(lab, 0, 0, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES).cargoJobs)
+  assert.equal(resourceSizing.sizePackageTestJobs({ ...lab, cpu_count: 1 }), 1)
+})
+
 test('ciTests workers follow the CPU share of a lease, not the cargo job count', () => {
   assert.equal(typeof resourceSizing.sizeTestWorkers, 'function')
   assert.equal(resourceSizing.sizeTestWorkers(lab), 4)

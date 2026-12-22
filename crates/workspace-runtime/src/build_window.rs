@@ -106,15 +106,17 @@ where
     if !window_open(window, now)? {
         return Ok(report);
     }
-    let running =
-        snapshot.prs.iter().filter(|pr| pr.status == MultiplanPrStatus::InProgress).count();
-    let mut slots = BUILD_WINDOW_CONCURRENCY.saturating_sub(running);
+    let mut slots = BUILD_WINDOW_CONCURRENCY;
     let queue = multiplan::load_queued_builds(&store, multiplan_id).await?;
     for build in queue.iter().filter(|build| build.build_state == MultiplanBuildState::Ready) {
-        if slots == 0 {
+        let current = store::load_multiplan(&store, multiplan_id)?
+            .ok_or(Error::Multiplan { reason: MultiplanRejection::NotFound })?;
+        let running =
+            current.prs.iter().filter(|pr| pr.status == MultiplanPrStatus::InProgress).count();
+        if slots == 0 || running >= BUILD_WINDOW_CONCURRENCY {
             break;
         }
-        let started = start_when_unbuilt(&store, runner_for, scope, &snapshot, &build.pr_id).await;
+        let started = start_when_unbuilt(&store, runner_for, scope, &current, &build.pr_id).await;
         match started {
             Ok(Some(execution)) => {
                 slots -= 1;
@@ -147,13 +149,12 @@ where
         .iter()
         .find(|pr| pr.id == pr_id)
         .ok_or(Error::Multiplan { reason: MultiplanRejection::PullRequestNotFound })?;
-    if store
-        .has_multiplan_build(multiplan_id.clone(), pr.id.clone(), pr.content_hash.clone())
-        .await?
-    {
+    let built =
+        || store.has_multiplan_build(multiplan_id.clone(), pr.id.clone(), pr.content_hash.clone());
+    if built().await? {
         return Ok(None);
     }
-    let execution = multiplan::start_approved_build(
+    let started = multiplan::start_approved_build(
         Arc::clone(store),
         scope,
         runner_for,
@@ -162,8 +163,22 @@ where
         &pr.repository_id,
         None,
     )
-    .await?;
-    Ok(Some(execution))
+    .await;
+    match started {
+        Ok(execution) => Ok(Some(execution)),
+        Err(
+            error @ Error::Multiplan {
+                reason: MultiplanRejection::BuildBlocked | MultiplanRejection::StaleRevision,
+            },
+        ) => {
+            if built().await? {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub async fn run_all_due_builds<F>(

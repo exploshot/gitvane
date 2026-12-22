@@ -39,6 +39,7 @@ gpui-base = { workspace = true }
 gpui-component = { workspace = true }
 gpui-kit-assets = { workspace = true }
 gpui_platform = { workspace = true }
+jiff = { workspace = true }
 providers = { workspace = true }
 review-analysis = { workspace = true }
 serde = { workspace = true }

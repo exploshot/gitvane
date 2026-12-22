@@ -328,3 +328,16 @@ async fn build_window_does_not_restart_approved_content() {
     assert_eq!(fixture.attempts(FIRST).await, 1);
     assert_eq!(report.started.len(), 1);
 }
+
+#[tokio::test]
+async fn two_callers_at_once_start_a_due_build_once() {
+    let fixture = Fixture::new(Some(window("UTC", "00:00", None, &ALL_DAYS))).await;
+    let runner = Runner::succeeding();
+    let (app, daemon) = tokio::join!(
+        fixture.tick(&runner, "2026-06-10T01:00:00Z"),
+        fixture.tick(&runner, "2026-06-10T01:00:00Z"),
+    );
+    assert_eq!(app + daemon, 1);
+    assert_eq!(fixture.attempts(FIRST).await, 1);
+    assert_eq!(fixture.attempts(SECOND).await, 0);
+}

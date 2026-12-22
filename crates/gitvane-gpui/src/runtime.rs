@@ -163,6 +163,7 @@ use workspace_runtime::agent_leases::parse_agent_lease_id;
 use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::build_window::{DueBuildReport, run_all_due_builds};
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::code_index::CodeIndexReport;
 use workspace_runtime::commit_diff::{commit_diff_target, diff_path_matches};
@@ -1306,6 +1307,21 @@ impl RepositoryRuntime {
                 &pr_key,
                 &repository_id,
                 Some(&target_branch),
+            )
+            .await
+        })
+    }
+
+    pub fn run_due_builds(&self) -> RuntimeFuture<DueBuildReport> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let runner_for = |_: &str| live_runner(&cell, &session);
+            run_all_due_builds(
+                session.store(),
+                &runner_for,
+                &session.repository_scope(),
+                jiff::Timestamp::now(),
             )
             .await
         })

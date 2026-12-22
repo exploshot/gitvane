@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use shared_types::repository_insights::GraphHeatMetric;
 
-use git_engine::StagePathspecWarning;
+use git_engine::{RepositoryWatchImpact, StagePathspecWarning};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Empty, Entity,
@@ -126,7 +126,8 @@ use crate::organisms::{
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
-    DeferredListings, RepositoryRuntime, RuntimeFuture, StatusRequest, both_started,
+    DeferredListings, RepositoryRuntime, RuntimeFuture, SavedGraphView, StatusRequest,
+    WatchBaseline, both_started,
 };
 use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
@@ -412,6 +413,8 @@ pub struct RepositoryView {
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
     pending: BTreeSet<LoadKind>,
     watch_refresh: Option<(Instant, Task<()>)>,
+    watch_impact: RepositoryWatchImpact,
+    watch_settled: bool,
     worktree_queue: VecDeque<String>,
     coupling_paths: Vec<String>,
     ownership: OwnershipGapsModel,
@@ -503,7 +506,7 @@ pub struct RepositoryView {
     revision_browser: revision_browser::RevisionBrowserState,
     workers: workers::WorkersState,
     account_emails_failure_reported: bool,
-    _watching: Option<Task<()>>,
+    _watching: Task<()>,
 }
 
 impl EventEmitter<RepositoryEvent> for RepositoryView {}
@@ -629,6 +632,8 @@ impl RepositoryView {
             flights: BTreeMap::new(),
             pending: BTreeSet::new(),
             watch_refresh: None,
+            watch_impact: RepositoryWatchImpact::default(),
+            watch_settled: remote,
             worktree_queue: VecDeque::new(),
             coupling_paths: Vec::new(),
             ownership: OwnershipGapsModel::default(),
@@ -720,7 +725,7 @@ impl RepositoryView {
             revision_browser: revision_browser::RevisionBrowserState::new(cx),
             workers: workers::WorkersState::new(),
             account_emails_failure_reported: false,
-            _watching: None,
+            _watching: Task::ready(()),
         };
         cx.observe(&cx.entity(), |this, _, cx| {
             this.push_history_sidebar(cx);
@@ -732,18 +737,15 @@ impl RepositoryView {
         view.load_workers(cx);
         view.load_host(cx);
         view.restore_pane_layout(cx);
-        view.restore_graph_view(cx);
         view.restore_sidebar_layout(cx);
         view.resolve_picture_origin(cx);
-        if remote {
-            view.open_loads(cx);
-            return view;
-        }
-        let watching = view.runtime.watch(view.path.clone());
-        let generation = view.loads.current();
-        view._watching = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            follow(&this, &followed, watching, generation, cx).await;
-        }));
+        let saved = view.runtime.graph_view(view.path.clone());
+        let watching = (!remote).then(|| {
+            (view.runtime.watch_baseline(view.path.clone()), view.runtime.watch(view.path.clone()))
+        });
+        view._watching = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            open_and_follow(&this, &followed, saved, watching, cx).await;
+        });
         view
     }
 
@@ -757,12 +759,14 @@ impl RepositoryView {
             && !self.path.to_str().is_some_and(shared_types::endpoint::is_remote_endpoint)
     }
 
-    fn open_loads(&mut self, cx: &mut Context<Self>) {
-        self.reload(cx);
-        self.restart_history(cx);
+    pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        if !self.open_deferred && matches!(self.state, RepositoryState::Ready(_)) {
+            self.refresh_working(cx);
+        }
+        self.start_reload(cx);
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    fn start_reload(&mut self, cx: &mut Context<Self>) {
         if self.coalesced(LoadKind::Repository) {
             return;
         }
@@ -850,6 +854,9 @@ impl RepositoryView {
                     self.load_stacks(wanted, cx);
                 }
                 if !self.open_deferred {
+                    if opening {
+                        self.refresh_working(cx);
+                    }
                     self.load_deferred_open(cx);
                     self.load_listings(cx);
                 }
@@ -1066,7 +1073,6 @@ impl RepositoryView {
     }
 
     fn load_deferred_open(&mut self, cx: &mut Context<Self>) {
-        self.refresh_working(cx);
         self.load_identity(cx);
         self.load_commit_prefix(cx);
         self.load_command_options(cx);
@@ -1088,6 +1094,9 @@ impl RepositoryView {
         if std::mem::take(&mut self.open_deferred) {
             self.open_probe.first_page_applied();
             self.reorder_due = true;
+            if self.watch_settled {
+                self.refresh_working(cx);
+            }
             self.load_deferred_open(cx);
             let baseline =
                 self.history_worktrees.listed().is_some().then(|| self.history_worktrees.clone());
@@ -1574,6 +1583,7 @@ impl RepositoryView {
         self.ownership.reset();
         self.cancel_flights(cx);
         self.watch_refresh = None;
+        self.watch_impact = RepositoryWatchImpact::default();
         self.forget_worktree_reads(cx);
         self.divergence_requested.clear();
         self.diff.reset();
@@ -1610,11 +1620,26 @@ impl RepositoryView {
         } else if let Some(detail) = event.error {
             push_note(&self.messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
         } else {
-            self.schedule_watch_refresh(cx);
+            self.schedule_watch_refresh(event.impact, cx);
         }
     }
 
-    pub(crate) fn schedule_watch_refresh(&mut self, cx: &mut Context<Self>) {
+    fn settle_watch(&mut self, unchanged: bool, cx: &mut Context<Self>) {
+        self.watch_settled = true;
+        if !unchanged {
+            self.schedule_watch_refresh(RepositoryWatchImpact::everything(), cx);
+        } else if !self.open_deferred {
+            self.refresh_working(cx);
+            self.load_listings(cx);
+        }
+    }
+
+    pub(crate) fn schedule_watch_refresh(
+        &mut self,
+        impact: RepositoryWatchImpact,
+        cx: &mut Context<Self>,
+    ) {
+        self.watch_impact.merge(impact);
         let since = self.watch_refresh.as_ref().map_or_else(Instant::now, |(since, _)| *since);
         let wait = theme::WATCH_REFRESH_DEBOUNCE
             .min(theme::WATCH_REFRESH_MAX_WAIT.saturating_sub(since.elapsed()));
@@ -1627,10 +1652,7 @@ impl RepositoryView {
                         task.detach();
                     }
                     match outcome {
-                        Ok(()) => {
-                            view.refresh(cx);
-                            cx.emit(RepositoryEvent::WorkingTreeChanged);
-                        }
+                        Ok(()) => view.refresh_impact(cx),
                         Err(error) => push_note(
                             &view.messages,
                             copy::REPOSITORY_WATCH_FAILED,
@@ -1644,9 +1666,31 @@ impl RepositoryView {
         self.watch_refresh = Some((since, task));
     }
 
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.reload(cx);
-        self.refresh_working(cx);
+    fn refresh_impact(&mut self, cx: &mut Context<Self>) {
+        let impact = std::mem::take(&mut self.watch_impact);
+        let (stale, submodules) = match &self.state {
+            RepositoryState::Ready(data) => (
+                impact.repository || (impact.current && data.operation().is_some()),
+                data.submodules.listed().is_some_and(|listing| !listing.entries.is_empty()),
+            ),
+            _ => (true, false),
+        };
+        if stale {
+            self.reload(cx);
+        } else {
+            if impact.current && self.inspected.is_some() {
+                self.load_working(WorkingTarget::Current, cx);
+            } else if impact.current {
+                self.refresh_working(cx);
+            }
+            if impact.current && submodules {
+                self.load_listings(cx);
+            }
+            self.reread_worktrees(impact.checkouts.iter().filter_map(|root| root.to_str()), cx);
+        }
+        if impact.touches_checkout() {
+            cx.emit(RepositoryEvent::WorkingTreeChanged);
+        }
     }
 
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -3252,6 +3296,22 @@ impl RepositoryView {
         self.pump_worktree_reads(cx);
     }
 
+    fn reread_worktrees<'a>(
+        &mut self,
+        paths: impl Iterator<Item = &'a str>,
+        cx: &mut Context<Self>,
+    ) {
+        for path in paths {
+            if self.worktree_health.is_target(path)
+                && !self.worktree_queue.iter().any(|queued| queued == path)
+            {
+                self.worktree_health.begin_read(path);
+                self.worktree_queue.push_back(path.to_owned());
+            }
+        }
+        self.pump_worktree_reads(cx);
+    }
+
     fn load_identity(&mut self, cx: &mut Context<Self>) {
         if self.coalesced(LoadKind::Identity) {
             return;
@@ -3567,9 +3627,6 @@ impl RepositoryView {
                 if action == ComposerAction::CommitAndPush {
                     self.push_committed(path, cx);
                 }
-                if self.inspected.is_some() {
-                    self.load_working(WorkingTarget::Inspected, cx);
-                }
             }
             None => self.refresh_working(cx),
         }
@@ -3580,7 +3637,7 @@ impl RepositoryView {
         match action {
             ToolbarAction::Refresh => {
                 self.status_request = StatusRequest::Explicit;
-                self.refresh(cx);
+                self.reload(cx);
                 self.load_attached_tracker_bindings(true, cx);
             }
             ToolbarAction::Commit => self.focus_commit(cx),
@@ -6081,13 +6138,29 @@ fn finish_orphaned_history_job(
     }
 }
 
-async fn follow(
+async fn open_and_follow(
     view: &WeakEntity<RepositoryView>,
     messages: &Entity<MessageCentre>,
-    watching: RuntimeFuture<HubSubscription>,
-    generation: u64,
+    saved: RuntimeFuture<SavedGraphView>,
+    watching: Option<(RuntimeFuture<WatchBaseline>, RuntimeFuture<HubSubscription>)>,
     cx: &mut AsyncApp,
 ) {
+    let saved = saved.await;
+    let (baseline, watching) = match watching {
+        Some((baseline, watching)) => (Some(baseline.await), Some(watching)),
+        None => (None, None),
+    };
+    let Some(entity) = view.upgrade() else {
+        return;
+    };
+    let generation = entity.update(cx, |view, cx| {
+        view.open_with_graph_view(saved, cx);
+        view.loads.current()
+    });
+    drop(entity);
+    let Some((baseline, watching)) = baseline.zip(watching) else {
+        return;
+    };
     let mut watch = match watching.await {
         Ok(watch) => watch,
         Err(error) => {
@@ -6099,17 +6172,26 @@ async fn follow(
                 entity.update(cx, |view, cx| {
                     view.apply_watch_start_failure(generation, &effect, cx);
                     if effect.unavailable.is_none() {
-                        view.open_loads(cx);
+                        view.settle_watch(true, cx);
                     }
                 });
             }
             return;
         }
     };
+    let reading = view.upgrade().map(|entity| {
+        entity.read_with(cx, |view, _| view.runtime.watch_baseline(view.path.clone()))
+    });
+    let Some(reading) = reading else {
+        return;
+    };
+    let current = reading.await;
+    let unchanged = matches!((&baseline, &current), (Ok(before), Ok(now)) if before.holds(now));
     let Some(entity) = view.upgrade() else {
         return;
     };
-    entity.update(cx, |view, cx| view.open_loads(cx));
+    entity.update(cx, |view, cx| view.settle_watch(unchanged, cx));
+    drop(entity);
     while let Some(event) = watch.events.recv().await {
         let Some(entity) = view.upgrade() else {
             break;

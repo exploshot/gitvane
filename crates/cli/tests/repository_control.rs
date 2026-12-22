@@ -395,6 +395,7 @@ fn watch_human_text_reports_repository_unavailable_reason() {
         error: Some("repository disappeared".to_owned()),
         unavailable_reason: Some(RepositoryUnavailableReason::Missing),
         ref_changes: None,
+        impact: Default::default(),
     };
     assert_eq!(
         gitvane_cli::commands::repo::watch_event_text(&event),
@@ -412,6 +413,7 @@ fn watch_human_text_reports_watcher_error_without_claiming_change() {
         error: Some("watcher failed\nretry".to_owned()),
         unavailable_reason: None,
         ref_changes: None,
+        impact: Default::default(),
     };
     assert_eq!(
         gitvane_cli::commands::repo::watch_event_text(&event),

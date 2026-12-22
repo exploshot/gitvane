@@ -10,7 +10,7 @@ const MAX_SNAPSHOT_REFS: usize = 4096;
 const MAX_REF_BYTES: usize = 256;
 const OPERATION: &str = "repository_watch_snapshot";
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RepositoryWatchSnapshot {
     pub head_oid: Option<String>,
     pub refs: BTreeMap<String, String>,
@@ -120,7 +120,7 @@ fn snapshot(repo: &git2::Repository) -> Result<RepositoryWatchSnapshot> {
     Ok(snapshot)
 }
 
-fn head_oid(repo: &git2::Repository) -> Result<Option<String>> {
+pub(crate) fn head_oid(repo: &git2::Repository) -> Result<Option<String>> {
     Ok(match repo.head() {
         Ok(head) => head.target().map(|oid| oid.to_string()),
         Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,

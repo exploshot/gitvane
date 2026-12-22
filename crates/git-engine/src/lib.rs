@@ -153,7 +153,7 @@ pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
 pub use branches::{list_branch_refs, list_branch_refs_bounded, list_branches_with_checkpoint};
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
-pub use change_token::get_repository_change_token;
+pub use change_token::{get_checkout_change_token, get_repository_change_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::inspect_context_target;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
@@ -397,8 +397,8 @@ pub use validation::{
     repository_zero_oid, split_pathspec_magic,
 };
 pub use watch_paths::{
-    RepositoryWatchRelevance, repository_recovery_ref_watch_root, repository_recovery_watch_roots,
-    repository_watch_paths, repository_watch_relevance,
+    RepositoryWatchImpact, RepositoryWatchRelevance, repository_recovery_ref_watch_root,
+    repository_recovery_watch_roots, repository_watch_paths, repository_watch_relevance,
 };
 pub use workdir_paths::{VerifiedWorkdirFile, resolve_workdir_file, resolve_workdir_file_for_open};
 #[cfg(unix)]

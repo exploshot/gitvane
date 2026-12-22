@@ -28,6 +28,7 @@ enum WatchSignal {
     Unavailable(RepositoryUnavailableReason),
     Failed(String),
     Changed,
+    Elsewhere,
 }
 
 impl WatchSignal {
@@ -35,7 +36,8 @@ impl WatchSignal {
         match (event.unavailable_reason, event.error) {
             (Some(reason), _) => Self::Unavailable(reason),
             (None, Some(detail)) => Self::Failed(detail),
-            (None, None) => Self::Changed,
+            (None, None) if event.impact.touches_checkout() => Self::Changed,
+            (None, None) => Self::Elsewhere,
         }
     }
 }
@@ -159,6 +161,7 @@ impl RepositoryView {
                 push_note(&self.messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx)
             }
             WatchSignal::Changed => self.refresh_working(cx),
+            WatchSignal::Elsewhere => {}
         }
     }
 }

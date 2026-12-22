@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -1218,9 +1218,14 @@ fn snapshot_with_mode(repo: &Repository, mode: SnapshotMode) -> Result<Oid, Erro
     let root = repo.workdir().ok_or_else(unsupported_partial)?;
     append_digest(&mut bytes, root.as_os_str().as_encoded_bytes())?;
     let mut index = repo.index().map_err(|err| staging_err("snapshot_index", err))?;
+    let index_path = index.path().ok_or_else(unsupported_partial)?.to_path_buf();
+    let written = match std::fs::metadata(&index_path) {
+        Ok(metadata) => Some((metadata.mtime(), metadata.mtime_nsec())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(snapshot_io(err)),
+    };
     index.read(true).map_err(|err| staging_err("snapshot_index_read", err))?;
-    let index_path = index.path().ok_or_else(unsupported_partial)?;
-    match std::fs::read(index_path) {
+    match std::fs::read(&index_path) {
         Ok(content) => {
             bytes.push(1);
             append_digest(&mut bytes, &content)?;
@@ -1242,7 +1247,8 @@ fn snapshot_with_mode(repo: &Repository, mode: SnapshotMode) -> Result<Oid, Erro
         }
         None => bytes.push(0),
     }
-    snapshot_directory(repo, root, root, Some(&tracked), false, mode, &mut bytes)?;
+    let checkout = SnapshotCheckout { repo, root, index: &index, written, mode };
+    snapshot_directory(&checkout, root, Some(&tracked), false, &mut bytes)?;
     Oid::hash_object(git2::ObjectType::Blob, &bytes).map_err(|err| staging_err(SNAPSHOT_IO, err))
 }
 
@@ -1292,15 +1298,42 @@ fn invalid_snapshot_path() -> Error {
     Error::Validation { reason: INVALID_SNAPSHOT_PATH.to_string() }
 }
 
+struct SnapshotCheckout<'a> {
+    repo: &'a Repository,
+    root: &'a Path,
+    index: &'a Index,
+    written: Option<(i64, i64)>,
+    mode: SnapshotMode,
+}
+
+impl SnapshotCheckout<'_> {
+    fn unchanged_blob(&self, relative: &Path, metadata: &std::fs::Metadata) -> Option<Oid> {
+        let entry = self.index.get_path(relative, 0)?;
+        let intended =
+            entry.flags_extended & git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits() != 0;
+        let modified = (metadata.mtime(), metadata.mtime_nsec());
+        let changed = (metadata.ctime(), metadata.ctime_nsec());
+        (!intended
+            && self.written.is_some_and(|written| modified < written)
+            && index_stamp(entry.mtime) == modified
+            && index_stamp(entry.ctime) == changed
+            && u64::from(entry.file_size) == metadata.len())
+        .then_some(entry.id)
+    }
+}
+
+fn index_stamp(time: git2::IndexTime) -> (i64, i64) {
+    (i64::from(time.seconds()), i64::from(time.nanoseconds()))
+}
+
 fn snapshot_directory(
-    repo: &Repository,
-    root: &Path,
+    checkout: &SnapshotCheckout<'_>,
     directory: &Path,
     tracked: Option<&SnapshotPaths>,
     ignored: bool,
-    mode: SnapshotMode,
     bytes: &mut Vec<u8>,
 ) -> Result<(), Error> {
+    let SnapshotCheckout { repo, root, mode, .. } = *checkout;
     let nested_owns_paths = match tracked {
         Some(paths) => paths.children.is_empty(),
         None => true,
@@ -1353,12 +1386,17 @@ fn snapshot_directory(
             append_digest(bytes, target.as_os_str().as_encoded_bytes())?;
         } else if metadata.is_dir() {
             bytes.push(b'd');
-            snapshot_directory(repo, root, &path, tracked_child, ignored_child, mode, bytes)?;
+            snapshot_directory(checkout, &path, tracked_child, ignored_child, bytes)?;
         } else if metadata.is_file() {
             bytes.push(b'f');
             if matches!(mode, SnapshotMode::Content) {
-                let oid = Oid::hash_file(git2::ObjectType::Blob, &path)
-                    .map_err(|err| staging_err(SNAPSHOT_IO, err))?;
+                let unchanged =
+                    tracked_child.and_then(|_| checkout.unchanged_blob(relative, &metadata));
+                let oid = match unchanged {
+                    Some(oid) => oid,
+                    None => Oid::hash_file(git2::ObjectType::Blob, &path)
+                        .map_err(|err| staging_err(SNAPSHOT_IO, err))?,
+                };
                 bytes.extend_from_slice(oid.as_bytes());
             }
         } else {
@@ -1398,8 +1436,6 @@ fn append_metadata_identity(
     bytes: &mut Vec<u8>,
     metadata: &std::fs::Metadata,
 ) -> Result<(), Error> {
-    use std::os::unix::fs::MetadataExt;
-
     bytes.extend_from_slice(&metadata.dev().to_le_bytes());
     bytes.extend_from_slice(&metadata.ino().to_le_bytes());
     bytes.extend_from_slice(&metadata.mode().to_le_bytes());

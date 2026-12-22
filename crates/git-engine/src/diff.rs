@@ -49,7 +49,13 @@ fn live_rename_candidates(
     let mut options = DiffOptions::new();
     let diff = match target {
         DiffTarget::WorkdirToIndex => {
-            options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
+            let include_untracked = wanted == Delta::Untracked;
+            let dirty = crate::status::dirty_workdir_paths(repo, include_untracked, false)?;
+            if dirty.is_empty() {
+                return Ok(Vec::new());
+            }
+            options.disable_pathspec_match(true).update_index(false);
+            restrict_to_paths(&mut options, &dirty, include_untracked)?;
             repo.diff_index_to_workdir(None, Some(&mut options))
                 .map_err(|err| git_err("rename_workdir_candidates", err))?
         }

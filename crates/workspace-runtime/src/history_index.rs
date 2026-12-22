@@ -835,6 +835,13 @@ fn index_snapshot(
         worker_failure,
     } = work;
     let checkpoints = std::sync::atomic::AtomicUsize::new(0);
+    let guarded = || -> Result<()> {
+        context.checkpoint()?;
+        if checkpoints.fetch_add(1, Ordering::Relaxed).is_multiple_of(GRANT_CHECK_INTERVAL) {
+            admission.checkpoint()?;
+        }
+        ensure_live(&cancel)
+    };
     trace_history(WORKER_STARTED_EVENT, spawned, None);
     let mut first_batch_traced = false;
     context.checkpoint()?;
@@ -941,11 +948,7 @@ fn index_snapshot(
             &snapshot,
             &cached_nodes,
             BATCH_SIZE,
-            || {
-                context.checkpoint()?;
-                admission.checkpoint()?;
-                ensure_live(&cancel)
-            },
+            guarded,
             |count| {
                 total.store(count, Ordering::Release);
                 Ok(())
@@ -997,11 +1000,7 @@ fn index_snapshot(
             .cloned()
             .collect::<Vec<_>>();
         let churn = activity_line_statistics(&db, &worker_key, &fresh, |missing| {
-            git_engine::commit_churn(&snapshot, missing, || {
-                context.checkpoint()?;
-                admission.checkpoint()?;
-                ensure_live(&cancel)
-            })
+            git_engine::commit_churn(&snapshot, missing, guarded)
         })?;
         let activity = fresh
             .iter()
@@ -1125,14 +1124,7 @@ fn index_snapshot(
         &snapshot,
         &cached_nodes,
         BATCH_SIZE,
-        || {
-            context.checkpoint()?;
-            ensure_live(&cancel)?;
-            if checkpoints.fetch_add(1, Ordering::Relaxed).is_multiple_of(GRANT_CHECK_INTERVAL) {
-                admission.checkpoint()?;
-            }
-            Ok(())
-        },
+        guarded,
         |population| {
             admission.checkpoint()?;
             context.checkpoint()?;
@@ -1320,11 +1312,7 @@ fn index_snapshot(
                 return Err(invalid("activity line range is incomplete"));
             }
             let churn = activity_line_statistics(&db, &worker_key, &range.nodes, |missing| {
-                git_engine::commit_churn(&snapshot, missing, || {
-                    context.checkpoint()?;
-                    admission.checkpoint()?;
-                    ensure_live(&cancel)
-                })
+                git_engine::commit_churn(&snapshot, missing, guarded)
             })?;
             let commits = range
                 .nodes

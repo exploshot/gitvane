@@ -166,9 +166,7 @@ fn merge_hook_fixture() -> (common::Fixture, std::path::PathBuf, std::path::Path
     commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_branch).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", AUTHOR).unwrap();
-    config.set_str("user.email", EMAIL).unwrap();
+    test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);
     let hooks = fixture.temp.path().join("caller-hooks");
     std::fs::create_dir(&hooks).unwrap();
     let hook = hooks.join("pre-merge-commit");
@@ -181,7 +179,6 @@ fn merge_hook_fixture() -> (common::Fixture, std::path::PathBuf, std::path::Path
     .unwrap();
     std::os::unix::fs::symlink(SCRIPT_SHIM, &hook).unwrap();
     let trace = fixture.temp.path().join("merge-hook-trace");
-    drop(config);
     drop(base);
     (fixture, hooks, trace)
 }
@@ -228,14 +225,7 @@ fn structural_source(side: &str) -> String {
 }
 
 fn commit_structural_file(repo: &Repository, content: &str) {
-    std::fs::write(repo.workdir().unwrap().join(STRUCTURAL_PATH), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(STRUCTURAL_PATH)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "structural", &tree, &[&parent]).unwrap();
+    test_support::commit_path(repo, STRUCTURAL_PATH, content, "structural", &common::signature());
 }
 
 #[test]
@@ -299,9 +289,8 @@ pub(super) fn conflicting() -> (common::Fixture, git2::Oid, git2::Oid) {
     let theirs = commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&format!("refs/heads/{OURS}")).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);
     let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", AUTHOR).unwrap();
-    config.set_str("user.email", EMAIL).unwrap();
     config.set_str("core.editor", "false").unwrap();
     drop(base);
     (fixture, ours, theirs)

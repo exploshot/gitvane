@@ -1,6 +1,7 @@
 use crate::guarded_mutation_execution::execute_mutation;
+use git_fixtures::commit_staged_to;
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -29,15 +30,10 @@ struct Fixture {
 }
 
 fn commit(repo: &git2::Repository, content: &str, parent: Option<git2::Oid>) -> git2::Oid {
-    std::fs::write(repo.workdir().unwrap().join(FILE), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(FILE)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    git_fixtures::write_and_stage(repo, FILE, content);
     let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = parent.map(|oid| repo.find_commit(oid).unwrap());
-    let parents: Vec<_> = parent.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, content, &tree, &parents).unwrap()
+    let parents: Vec<_> = parent.into_iter().collect();
+    commit_staged_to(repo, Some("HEAD"), &parents, content, &signature)
 }
 
 impl Fixture {
@@ -45,9 +41,8 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("repository");
         let repo = git2::Repository::init(&path).unwrap();
+        git_fixtures::configure_identity(&repo, AUTHOR, EMAIL);
         let mut config = repo.config().unwrap();
-        config.set_str("user.name", AUTHOR).unwrap();
-        config.set_str("user.email", EMAIL).unwrap();
         config.set_bool("commit.gpgsign", false).unwrap();
         config.set_str("core.editor", "true").unwrap();
         repo.set_head(TARGET_BRANCH).unwrap();

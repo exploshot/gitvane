@@ -3,6 +3,7 @@ use git2::{FileMode, Oid, Repository, Signature};
 use shared_errors::Error;
 use std::path::Path;
 use std::process::Command;
+use test_support::commit_staged_to;
 
 const TRACKED: &str = "tracked.txt";
 const EMBEDDED: &str = "scratch/deep/checkout";
@@ -12,13 +13,9 @@ const INDEX_POPULATION: usize = 2;
 const PATHSPEC_INDEX_POPULATION: usize = 3;
 
 fn commit_file(repo: &Repository, path: &str) -> Oid {
-    let mut index = repo.index().expect("index");
-    index.add_path(Path::new(path)).expect("stage fixture file");
-    index.write().expect("write index");
-    let tree = repo.find_tree(index.write_tree().expect("tree id")).expect("tree");
+    test_support::stage(repo, path);
     let signature = Signature::now("Fixture", "fixture@example.invalid").expect("signature");
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[])
-        .expect("commit fixture")
+    commit_staged_to(repo, Some("HEAD"), &[], "fixture", &signature)
 }
 
 fn fixture(path: &Path) -> (Repository, Oid) {

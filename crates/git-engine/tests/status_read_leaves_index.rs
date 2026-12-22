@@ -17,13 +17,8 @@ const ATTRIBUTES: &str = "*.txt filter=slow\n";
 
 fn committed_repository(directory: &Path) {
     let repository = Repository::init(directory).unwrap();
-    fs::write(directory.join(TRACKED_FILE), CONTENT).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(TRACKED_FILE)).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = Signature::now("Status fixture", "status@example.test").unwrap();
-    repository.commit(Some("HEAD"), &signature, &signature, "seed", &tree, &[]).unwrap();
+    test_support::commit_path(&repository, TRACKED_FILE, CONTENT, "seed", &signature);
 }
 
 #[test]

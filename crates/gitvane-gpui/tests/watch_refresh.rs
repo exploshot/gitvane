@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use gitvane_gpui::copy::{self, HISTORY_LOAD_FAILED};
 use gitvane_gpui::element_ids::{
-    GRAPH_LIST_SELECTOR, commit_row_selector, detail_hash_copy_selector, uncommitted_count_selector,
+    GRAPH_LIST_SELECTOR, OPERATIONS_BAR_SELECTOR, commit_row_selector, detail_hash_copy_selector,
+    uncommitted_count_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::JobOutcome;
@@ -41,6 +42,7 @@ const SCROLL_TOLERANCE_PIXELS: f32 = 0.5;
 const MAIN_BRANCH: &str = "main";
 const TRACKED_FILE: &str = "tracked.txt";
 const CONFLICT_BRANCH: &str = "conflicting";
+const REFRESH_BRANCH: &str = "watch-refresh";
 const SELECTED_REVISION: &str = "HEAD~5";
 
 #[derive(Debug, PartialEq)]
@@ -358,15 +360,33 @@ fn a_conflict_refreshes_the_working_count_and_keeps_the_selection() {
         copy::GRAPH_WIP_CONFLICTED,
     );
     assert!(!mounted.present(count_selector.clone()));
+    let history = mounted.completed_history().expect("loaded history");
     let merge = git_command(&repository)
         .args(["merge", "--no-edit", CONFLICT_BRANCH])
         .output()
         .expect("merge");
     assert!(!merge.status.success(), "merge must conflict");
+    git(&repository, &["branch", REFRESH_BRANCH]);
     mounted.wait_retaining(
-        |mounted| mounted.present(count_selector.clone()),
+        |mounted| {
+            mounted.present(count_selector.clone())
+                && mounted.present(OPERATIONS_BAR_SELECTOR.to_owned())
+                && mounted.completed_history().is_some_and(|job| job > history)
+        },
         &before,
         "working conflict count never appeared",
+    );
+    let history = mounted.completed_history().expect("conflicted history");
+    git(&repository, &["merge", "--abort"]);
+    git(&repository, &["branch", "-D", REFRESH_BRANCH]);
+    mounted.wait_retaining(
+        |mounted| {
+            !mounted.present(count_selector.clone())
+                && !mounted.present(OPERATIONS_BAR_SELECTOR.to_owned())
+                && mounted.completed_history().is_some_and(|job| job > history)
+        },
+        &before,
+        "working conflict count never disappeared",
     );
 }
 

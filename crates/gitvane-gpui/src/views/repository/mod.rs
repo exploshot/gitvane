@@ -832,6 +832,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.open_probe.mark(REPOSITORY_APPLY_LOAD_EVENT);
+        let toolbar_height = self.first_visible_anchor().map(|_| self.operation_toolbar_height());
         self.data_revision += 1;
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
@@ -926,6 +927,11 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
+        if let Some(toolbar_height) = toolbar_height {
+            let toolbar_shift = self.operation_toolbar_height() - toolbar_height;
+            let offset = self.graph_scroll.offset();
+            self.graph_scroll.set_offset(gpui::point(offset.x, offset.y - px(toolbar_shift)));
+        }
         self.sync_graph_worktrees();
         self.sync_operation_job(cx);
         if matches!(self.state, RepositoryState::Ready(_)) {
@@ -1365,7 +1371,7 @@ impl RepositoryView {
 
     fn first_visible_anchor(&self) -> Option<ScrollAnchor> {
         let row = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
-        if row == 0 {
+        if self.graph_scroll.offset().y >= px(0.0) {
             return None;
         }
         let sha = self.graph.anchor_sha_at(row)?.to_owned();
@@ -3060,7 +3066,7 @@ impl RepositoryView {
             WorkingEffect::Unavailable => self.dismiss_worktree_messages(&[path_text], cx),
             WorkingEffect::Stale => return,
         }
-        self.sync_graph_worktrees_preserving_scroll();
+        self.sync_graph_worktrees();
         cx.notify();
     }
 
@@ -3104,17 +3110,15 @@ impl RepositoryView {
     }
 
     fn sync_graph_worktrees(&mut self) {
-        self.graph.set_wip(self.graph_worktrees());
-    }
-
-    fn sync_graph_worktrees_preserving_scroll(&mut self) {
         let anchor = self.first_visible_anchor();
-        self.sync_graph_worktrees();
+        self.graph.set_wip(self.graph_worktrees());
         if let Some(anchor) = anchor {
             self.shift_to_anchor(&anchor);
         }
-        if self.scroll_anchor.is_some() {
-            self.scroll_anchor = self.first_visible_anchor();
+        if let Some(anchor) = &mut self.scroll_anchor
+            && let Some(row) = self.graph.display_index(&anchor.sha)
+        {
+            anchor.row = row;
         }
     }
 
@@ -3273,7 +3277,7 @@ impl RepositoryView {
         }
         let rows = self.graph_worktrees();
         self.report_unavailable_worktrees(&rows, cx);
-        self.graph.set_wip(rows);
+        self.sync_graph_worktrees();
         self.retry_worktree_statuses(failed, cx);
         cx.notify();
     }

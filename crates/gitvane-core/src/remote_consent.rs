@@ -458,12 +458,13 @@ impl DaemonDeploymentConsent for DeploymentConsentService {
         }
         let _mutation =
             self.consent_mutations.lock().map_err(|_| RemoteConnectError::ConsentUnreadable)?;
-        let Some(grant) = self.stored_grant(request)? else {
-            return Ok(());
-        };
+        let grant = self.stored_grant(request)?.ok_or(RemoteConnectError::ConsentMissing)?;
         let key = request.consent_key();
-        store::remove_remote_deployment_consent(self.database.as_ref(), self.grantee, &key)
-            .map_err(|_| RemoteConnectError::ConsentUnreadable)?;
+        if !store::remove_remote_deployment_consent(self.database.as_ref(), self.grantee, &key)
+            .map_err(|_| RemoteConnectError::ConsentUnreadable)?
+        {
+            return Err(RemoteConnectError::ConsentMissing);
+        }
         self.connection_grants
             .lock()
             .map_err(|_| RemoteConnectError::ConsentUnreadable)?

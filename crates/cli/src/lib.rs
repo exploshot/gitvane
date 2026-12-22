@@ -31,8 +31,7 @@ const REPO_HELP: &str = "Repository directory; defaults to discovery from the cu
 const JSON_HELP: &str = "Emit versioned JSON; complete logs stream one response per page";
 const REMOTE_HELP: &str = "Private runtime directory of a running gitvane-daemon";
 const GRANT_HELP: &str = "Label of the daemon repository grant to target";
-const SSH_HOST_HELP: &str =
-    "SSH host and optional port of the --remote repository, for issue bindings and agent consent";
+const SSH_HOST_HELP: &str = "SSH host, with optional user and port, of the --remote repository, for issue bindings and agent consent";
 const DAEMON_HELP: &str = "Private runtime directory of the live job controller";
 const LOG_COMMAND: &str = "log";
 const LIMIT_FLAG: &str = "--limit";
@@ -98,7 +97,7 @@ pub struct GlobalArgs {
     #[arg(
         long,
         global = true,
-        value_name = "HOST[:PORT]",
+        value_name = "[USER@]HOST[:PORT]",
         help = SSH_HOST_HELP,
         value_parser = parse_text,
         requires = "remote"

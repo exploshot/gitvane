@@ -74,11 +74,12 @@ const LEASE_CAPACITY: usize = 1;
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
-const FORWARDED_START_REFUSED: &str = "gv starts an agent over a forwarded --remote socket only with a consent for that computer: grant it with `gv remote-host consent grant` and pass --ssh-host HOST[:PORT]";
+const FORWARDED_START_REFUSED: &str = "gv starts an agent over a forwarded --remote socket only with a consent for that computer: grant it with `gv remote-host consent grant` and pass --ssh-host [USER@]HOST[:PORT]";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const SSH_HOST_REQUIRED: &str = "issue tracker commands on a remote repository require --ssh-host";
-const SSH_HOST_INVALID: &str = "--ssh-host takes only a host with an optional port";
+const SSH_USER_SEPARATOR: char = '@';
+const SSH_HOST_INVALID: &str = "--ssh-host takes a host with an optional user and port";
 const HOST_ONLY_PATH: &str = "/";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
@@ -322,7 +323,8 @@ impl Target {
             Self::Remote(remote) => {
                 let ssh_host = ssh_host
                     .ok_or_else(|| Error::Validation { reason: SSH_HOST_REQUIRED.to_owned() })?;
-                Ok(remote_tracker_repository(ssh_host, &remote.repository_path)?)
+                let (_, host) = split_ssh_user(ssh_host);
+                Ok(remote_tracker_repository(host, &remote.repository_path)?)
             }
         }
     }
@@ -1956,7 +1958,10 @@ impl Remote {
                 .map(|entry| (entry.grant_id.clone(), entry.repository_path.clone()));
             match (matches.next(), matches.next()) {
                 (Some((grant, repository_path)), None) if selected.is_none() => {
-                    selected = Some(Self::new(client, grant, repository_path)?);
+                    selected = Some(
+                        Self::new(client, grant, repository_path)?
+                            .reached_through(&runtime, None)?,
+                    );
                 }
                 (Some(_), Some(_)) => {
                     return Err(Error::RepositoryNotInSession { path: None }.into());
@@ -2033,6 +2038,10 @@ impl Remote {
         let (Some((grant, repository_path)), None) = (matches.next(), matches.next()) else {
             return Err(Error::RepositoryNotInSession { path: None }.into());
         };
+        Self::new(client, grant, repository_path)?.reached_through(runtime, ssh_host)
+    }
+
+    fn reached_through(self, runtime: &Path, ssh_host: Option<&str>) -> Result<Self, Failure> {
         let local =
             daemon_runtime::held_by_local_daemon(runtime).map_err(RuntimeFault::into_error)?;
         let origin = if local {
@@ -2040,7 +2049,7 @@ impl Remote {
         } else {
             Origin::Forwarded { ssh_host: ssh_host.map(str::to_owned) }
         };
-        Ok(Self { origin, ..Self::new(client, grant, repository_path)? })
+        Ok(Self { origin, ..self })
     }
 
     fn new(
@@ -2183,8 +2192,16 @@ fn forwarded_start_refusal(refusal: &RemoteConnectError) -> Failure {
     Failure::Remote { code, class, message: format!("{refusal}; {FORWARDED_START_REFUSED}") }
 }
 
+fn split_ssh_user(ssh_host: &str) -> (Option<&str>, &str) {
+    match ssh_host.rsplit_once(SSH_USER_SEPARATOR) {
+        Some((user, host)) => (Some(user), host),
+        None => (None, ssh_host),
+    }
+}
+
 fn ssh_target(ssh_host: &str) -> shared_errors::Result<RemoteDeploymentTarget> {
-    let endpoint = remote_tracker_repository(ssh_host, HOST_ONLY_PATH)?;
+    let (user, host) = split_ssh_user(ssh_host);
+    let endpoint = remote_tracker_repository(host, HOST_ONLY_PATH)?;
     let RepositoryEndpoint::Remote { host, port, .. } = parse_repository_endpoint(&endpoint)?
     else {
         return Err(Error::Validation { reason: SSH_HOST_INVALID.to_owned() });
@@ -2193,7 +2210,7 @@ fn ssh_target(ssh_host: &str) -> shared_errors::Result<RemoteDeploymentTarget> {
         Some(port) => port,
         None => SSH_CONFIG_PORT,
     };
-    RemoteDeploymentTarget::new(host, None, port)
+    RemoteDeploymentTarget::new(host, user.map(str::to_owned), port)
         .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 

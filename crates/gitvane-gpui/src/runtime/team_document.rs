@@ -255,7 +255,9 @@ impl TeamDocumentRuntime {
         document: String,
     ) -> Result<()> {
         let mut current = session.replica.current.lock().await;
-        let replica = match current.as_ref().filter(|active| active.repository == repository) {
+        let active = current.as_ref().filter(|active| active.repository == repository);
+        let claimed = active.is_some_and(|active| active.document == document);
+        let replica = match active {
             Some(active) => Arc::clone(&active.replica),
             None => {
                 let opening = repository.clone();
@@ -263,12 +265,14 @@ impl TeamDocumentRuntime {
                     run_blocking(TEAM_DOCUMENT_OPERATION, move || {
                         dashboard.peer_document_replica(&opening, &local_key_vault())
                     })
-                    .await?,
+                    .await?
+                    .taking_ownership(),
                 )
             }
         };
-        let (claiming, claimed) = (Arc::clone(&replica), document.clone());
-        run_blocking(TEAM_DOCUMENT_OPERATION, move || claiming.claim(&claimed)).await?;
+        if !claimed {
+            replica.converge(document.clone(), replica.key().device_id(), None).await?;
+        }
         *current = Some(ActiveDocument { repository, document, replica, snapshot: None });
         Ok(())
     }

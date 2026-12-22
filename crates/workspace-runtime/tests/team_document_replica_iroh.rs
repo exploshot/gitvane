@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use agents::{LeaseService, SystemLeaseClock};
 use git_engine::{publish_team_document, read_team_document_updates};
@@ -20,6 +20,7 @@ use team_docs::{
     DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, SignedUpdate,
     ThreadComment, ThreadDocument, ThreadRecord,
 };
+use workspace_runtime::branch_review::BranchReview;
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::presence::PresenceHost;
@@ -153,7 +154,7 @@ async fn peer_document_replicas_converge_over_iroh_through_stored_routes() {
         async move { endpoint.serve(replica, presence).await }
     });
 
-    server.replica.claim(DOCUMENT).unwrap();
+    server.replica.converge(DOCUMENT.to_owned(), server_device, None).await.unwrap();
     client.replica.remember_peer_address(&server_device, address).unwrap();
     let routes = client.replica.peer_routes().unwrap();
     assert_eq!(routes, vec![(server_device, vec![address])]);
@@ -206,7 +207,7 @@ async fn a_device_trusted_for_one_repository_is_refused_the_documents_of_another
     assert_eq!(outcomes.len(), 1);
     assert!(outcomes[0].result.is_err());
 
-    trusted_replica.claim(DOCUMENT).unwrap();
+    trusted_replica.converge(DOCUMENT.to_owned(), server_device, None).await.unwrap();
     let outcomes = sync_against(&trusted_replica, &client, server_device).await;
     assert_eq!(outcomes.len(), 1);
     assert!(outcomes[0].result.is_ok());
@@ -294,7 +295,8 @@ const PULL_REQUEST: u64 = 7;
 
 fn commit_branch(path: &Path, message: &str) -> String {
     let repository = git2::Repository::open(path).unwrap();
-    let author = git2::Signature::now("ann", "ann@example.com").unwrap();
+    let time = git2::Time::new(0, 0);
+    let author = git2::Signature::new("ann", "ann@example.com", &time).unwrap();
     let tree = repository.treebuilder(None).unwrap().write().unwrap();
     let tree = repository.find_tree(tree).unwrap();
     let commit = repository.commit(None, &author, &author, message, &tree, &[]).unwrap();
@@ -394,8 +396,14 @@ async fn a_peer_of_one_repository_cannot_read_or_write_the_documents_of_another(
             Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch })
         )
     };
-    first_replica.claim(&first_documents[0]).unwrap();
-    second_replica.claim(&second_documents[0]).unwrap();
+    for (replica, documents) in
+        [(&first_replica, &first_documents[..]), (&second_replica, &second_documents[..2])]
+    {
+        assert!(!documents.is_empty());
+        for document in documents {
+            replica.converge(document.clone(), server, None).await.unwrap();
+        }
+    }
 
     let sides = [
         (&first_replica, &first_peer, &first_documents[..], &second_documents[..]),
@@ -421,7 +429,70 @@ async fn a_peer_of_one_repository_cannot_read_or_write_the_documents_of_another(
     assert_eq!(store::team_document_repository(&store, unused).unwrap(), None);
 
     let moved = &second_documents[0];
-    first_replica.converge(moved.clone(), first_peer.device_id(), None).await.unwrap();
-    let remote = sealed(&first_peer, moved);
-    first_replica.converge(moved.clone(), first_peer.device_id(), remote).await.unwrap();
+    let owner = store::team_document_repository(&store, moved).unwrap();
+    assert!(owner.is_some());
+    let refused = first_replica.converge(moved.clone(), first_peer.device_id(), None).await;
+    assert!(matches!(
+        refused,
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere })
+    ));
+    assert_eq!(store::team_document_repository(&store, moved).unwrap(), owner);
+
+    let taking = Arc::into_inner(open_replica(data_dir, &first, &server_vault)).unwrap();
+    let taking = taking.taking_ownership();
+    taking.converge(moved.clone(), first_peer.device_id(), None).await.unwrap();
+    assert_ne!(store::team_document_repository(&store, moved).unwrap(), owner);
+}
+
+#[derive(Default)]
+struct SharedVault(Mutex<Option<Vec<u8>>>);
+
+impl KeyVault for SharedVault {
+    fn read(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn write(&self, secret: &[u8]) -> Result<()> {
+        *self.0.lock().unwrap() = Some(secret.to_vec());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_peer_of_one_fork_cannot_reach_the_branch_review_of_the_other() {
+    let server_vault = MemoryVault::default();
+    let peer_vault = MemoryVault::default();
+    let server = DeviceKey::load_or_create_marked(&server_vault).unwrap().0.device_id();
+    let peer = DeviceKey::load_or_create_marked(&peer_vault).unwrap().0;
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    git2::Repository::init(&first).unwrap();
+    git2::Repository::init(&second).unwrap();
+    let shared_root = commit_branch(&first, "fork");
+    assert_eq!(commit_branch(&second, "fork"), shared_root);
+    trust_for(&data_dir, &first, &[&server, &peer.device_id()]);
+    let replica = open_replica(data_dir.clone(), &first, &server_vault);
+
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&second).unwrap();
+    scope.grant_repository_identity(identity, &second, GrantSource::UserDialog).unwrap();
+    let admission = Arc::new(scope.admit(&second).unwrap());
+    let store = Arc::new(store::open_peer_sql_store(&data_dir).unwrap());
+    let vault = Arc::new(SharedVault::default());
+    let review = BranchReview::open(Arc::clone(&store), vault, &admission, BRANCH).unwrap();
+    review.open_thread("src/lib.rs", 1, "private").await.unwrap();
+
+    let document = scoped_name("branch-review-threads", &shared_root, BRANCH);
+    let reviewed = store::list_team_changes(&store, &document).unwrap();
+    assert!(!reviewed.is_empty());
+    let empty = ThreadDocument::new(MERGE_PEER).unwrap().snapshot().unwrap();
+    let remote = Some(SignedUpdate::seal(&peer, &document, &empty).unwrap());
+    let answer = replica.converge(document.clone(), peer.device_id(), remote).await;
+    assert!(matches!(
+        answer,
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch })
+    ));
+    assert_eq!(store::list_team_changes(&store, &document).unwrap(), reviewed);
 }

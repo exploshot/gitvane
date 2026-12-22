@@ -1,7 +1,9 @@
 use crate::jobs::{GitOperationKind, GitScheduler};
 use crate::mutations::MutationAdmission;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
-use crate::team_document_access::{DocumentRequester, require_held_document};
+use crate::team_document_access::{
+    claim_document, require_claimable_document, require_held_document,
+};
 use crate::transport::LazyPublication;
 use git_engine::Converged;
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,7 @@ pub struct TeamDocumentSyncOutcome {
 pub struct TeamDocumentSyncRequest {
     pub remote_name: String,
     pub document: String,
+    pub take_ownership: bool,
 }
 
 pub fn peer_ref_name(peer: u64) -> String {
@@ -45,6 +48,7 @@ pub struct TeamDocumentReplica {
     pub gate: Arc<dyn MutationAdmission>,
     pub data_dir: PathBuf,
     pub key: Arc<DeviceKey>,
+    pub take_ownership: bool,
 }
 
 #[derive(Serialize)]
@@ -52,6 +56,7 @@ struct ConvergeIdentity<'a> {
     document: &'a str,
     requester: String,
     merges_remote: bool,
+    take_ownership: bool,
 }
 
 impl TeamDocumentReplica {
@@ -65,7 +70,9 @@ impl TeamDocumentReplica {
             document: &document,
             requester: requester.to_hex(),
             merges_remote: remote.is_some(),
+            take_ownership: self.take_ownership,
         };
+        let take_ownership = self.take_ownership;
         let common = repository_key(&self.admission)?;
         let name = document.clone();
         let data_dir = self.data_dir.clone();
@@ -87,17 +94,12 @@ impl TeamDocumentReplica {
                     });
                 }
                 if remote.is_some() {
-                    require_held_document(
-                        &store,
-                        &DocumentRequester { path, common: &common, trust_scope: &trust_scope },
-                        &name,
-                    )?;
+                    require_held_document(&store, &common, &trust_scope, &name)?;
+                } else {
+                    require_claimable_document(&store, &name, &trust_scope, take_ownership)?;
                 }
                 let peer = store::repository_document_peer(&store, &common, &name)?;
                 let merged = team_docs::open_document(&name, peer)?;
-                if remote.is_none() {
-                    store::claim_team_document(&store, &name, &trust_scope)?;
-                }
                 let mut skipped = Vec::new();
                 merge_local_updates(
                     path,
@@ -113,6 +115,9 @@ impl TeamDocumentReplica {
                     merged.merge(&payload)?;
                 }
                 fold_local_store(&data_dir, &name, merged.as_ref())?;
+                if remote.is_none() {
+                    claim_document(&store, &name, &trust_scope, take_ownership)?;
+                }
                 let snapshot =
                     publish_signed(path, &name, &peer_ref_name(peer), &key, merged.as_ref())?;
                 Ok(Converged { snapshot, skipped })
@@ -277,7 +282,7 @@ pub(crate) fn synchronise(
     let key = crate::team_identity::local_device_key(&store, vault, trust_scope)?;
     let trusted = crate::team_identity::trusted_device_set(&store, trust_scope)?;
     let document = team_docs::open_document(&request.document, peer_id)?;
-    store::claim_team_document(&store, &request.document, trust_scope)?;
+    require_claimable_document(&store, &request.document, trust_scope, request.take_ownership)?;
     let mut skipped = Vec::new();
     git_engine::fetch_team_documents(path, &request.remote_name, credentials, environment)?;
     git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
@@ -291,6 +296,7 @@ pub(crate) fn synchronise(
         &mut skipped,
     )?;
     fold_local_store(data_dir, &request.document, document.as_ref())?;
+    claim_document(&store, &request.document, trust_scope, request.take_ownership)?;
     publish_signed(path, &request.document, &peer, &key, document.as_ref())?;
     git_engine::push_team_document(
         path,
@@ -354,6 +360,7 @@ impl PeerDocumentReplica {
             gate,
             data_dir,
             key: Arc::clone(&key),
+            take_ownership: false,
         };
         Ok(Self { template, trust_scope, store, key })
     }
@@ -368,9 +375,9 @@ impl PeerDocumentReplica {
         Self::open(scope, admission, scheduler, gate, crate::app_data::app_data_dir()?, vault)
     }
 
-    pub fn claim(&self, document: &str) -> Result<(), Error> {
-        team_docs::open_document(document, store::fresh_team_document_peer()?)?;
-        store::claim_team_document(&self.store, document, &self.trust_scope)
+    pub fn taking_ownership(mut self) -> Self {
+        self.template.take_ownership = true;
+        self
     }
 
     pub fn key(&self) -> &DeviceKey {

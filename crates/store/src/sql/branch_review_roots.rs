@@ -24,14 +24,3 @@ pub fn branch_review_root(
         Ok((writes, derived.clone()))
     })
 }
-
-pub fn branch_review_roots(store: &SqlStore, repository: &str) -> Result<Vec<(String, String)>> {
-    let prefix = RecordKey::new().text(repository);
-    let mut roots = Vec::new();
-    for (key, record) in store.durable().snapshot()?.scan_prefix(&BRANCH_REVIEW_ROOTS, &prefix)? {
-        if let Some(branch) = key.texts()?.into_iter().nth(1) {
-            roots.push((branch, record.value));
-        }
-    }
-    Ok(roots)
-}

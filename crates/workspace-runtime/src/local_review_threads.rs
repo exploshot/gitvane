@@ -267,7 +267,7 @@ impl<'a> ReviewThreads<'a> {
             };
             return refusal.map(refused).ok_or(error);
         }
-        persist_scoped(self.store, &self.scope, &self.document)?;
+        persist_scoped(self.store, self.path, &self.scope, &self.document)?;
         let (revision_oid, projection_failure) = if self.legacy_pending {
             match migrated_revision_oid(self.path, &self.record.id, &self.record) {
                 Ok(revision_oid) => (revision_oid, None),

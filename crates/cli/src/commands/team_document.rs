@@ -24,6 +24,9 @@ const SYNC_COMPLETE: &str = "Synced team document";
 const SKIPPED_PREFIX: &str = "skipped team document refs: ";
 const SKIPPED_SEPARATOR: &str = "; ";
 const SERVE_COMMAND: &str = "team-document.serve";
+const TAKE_OWNERSHIP_HELP: &str = "Move the document from another repository to this one";
+const REFUSED_PREFIX: &str = "refused a peer request for ";
+const REFUSED_HINT: &str = ": this repository does not hold it; sync it from here first";
 const SYNC_PEER_COMMAND: &str = "team-document.sync-peer";
 const ENDPOINT_PREFIX: &str = "iroh endpoint ";
 const PEER_SYNCED_PREFIX: &str = "Synced team document over iroh with ";
@@ -49,6 +52,8 @@ pub enum TeamDocumentCommand {
             value_parser = crate::parse_text
         )]
         on_remote: String,
+        #[arg(long, help = TAKE_OWNERSHIP_HELP)]
+        take_ownership: bool,
     },
     #[command(about = "Serve team documents to trusted iroh peers until interrupted")]
     Serve,
@@ -64,6 +69,8 @@ pub enum TeamDocumentCommand {
             requires = "peer"
         )]
         address: Vec<SocketAddr>,
+        #[arg(long, help = TAKE_OWNERSHIP_HELP)]
+        take_ownership: bool,
     },
 }
 
@@ -79,8 +86,9 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let text = format!("{CREATE_COMPLETE} {document}: {}", created.id);
             Ok(Output::new(CREATE_COMMAND, &created, text)?)
         }
-        TeamDocumentCommand::Sync { document, on_remote } => {
-            let request = TeamDocumentSyncRequest { remote_name: on_remote, document };
+        TeamDocumentCommand::Sync { document, on_remote, take_ownership } => {
+            let request =
+                TeamDocumentSyncRequest { remote_name: on_remote, document, take_ownership };
             let (outcome, warning) = target.local()?.team_document_sync(request).await?;
             let text = format!(
                 "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",
@@ -93,7 +101,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
         }
         TeamDocumentCommand::Serve => {
-            let (replica, presence, endpoint) = bind(target).await?;
+            let (replica, presence, endpoint) = bind(target, false).await?;
             let (announcement, text) = announce(&endpoint);
             eprintln!("{text}");
             let ended = tokio::select! {
@@ -106,8 +114,8 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             ended?;
             Ok(Output::new(SERVE_COMMAND, &announcement, text)?)
         }
-        TeamDocumentCommand::SyncPeer { document, peer, address } => {
-            let (replica, _, endpoint) = bind(target).await?;
+        TeamDocumentCommand::SyncPeer { document, peer, address, take_ownership } => {
+            let (replica, _, endpoint) = bind(target, take_ownership).await?;
             let synced = async {
                 let routes = peer_routes(&replica.0, peer.as_deref(), &address)?;
                 Ok::<_, Error>(endpoint.sync_peers(&replica, &document, &routes).await)
@@ -192,7 +200,15 @@ impl TeamDocumentReplica for IrohReplica {
         requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
-        self.0.converge(document, requester, remote).await
+        let serves_peer = remote.is_some();
+        let answer = self.0.converge(document.clone(), requester, remote).await;
+        if serves_peer
+            && let Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch }) =
+                &answer
+        {
+            eprintln!("{REFUSED_PREFIX}{document}{REFUSED_HINT}");
+        }
+        answer
     }
 
     async fn trusted_devices(&self) -> Result<Vec<String>, Error> {
@@ -202,8 +218,10 @@ impl TeamDocumentReplica for IrohReplica {
 
 async fn bind(
     target: &Target,
+    take_ownership: bool,
 ) -> Result<(IrohReplica, Arc<PresenceHost>, TeamDocumentEndpoint), Failure> {
-    let replica = Arc::new(target.local()?.peer_document_replica()?);
+    let replica = target.local()?.peer_document_replica()?;
+    let replica = Arc::new(if take_ownership { replica.taking_ownership() } else { replica });
     let trusted = Arc::clone(&replica);
     let (endpoint, presence) =
         bind_team_endpoint(replica.key(), move || trusted.trusted_devices()).await?;

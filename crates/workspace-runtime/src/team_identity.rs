@@ -49,6 +49,11 @@ pub fn trust_scope(admission: &RepositoryAdmission) -> Result<String> {
     Ok(repository_identity_from_directory(admission.common())?.as_str().to_owned())
 }
 
+pub fn trust_scope_at(path: &str) -> Result<String> {
+    let metadata = git_engine::repository_metadata(path)?;
+    Ok(repository_identity_from_directory(metadata.common())?.as_str().to_owned())
+}
+
 fn document_trust_scope(store: &SqlStore, document: &str) -> Result<String> {
     store::team_document_repository(store, document)?
         .ok_or_else(|| rejected(TeamDocumentRejection::UnknownDocument))

@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::local_review_quality::timestamp;
@@ -9,7 +8,7 @@ use shared_errors::{
 };
 use shared_types::{
     AnchorPathMapping, DiffFileStatus, DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor,
-    RefKind, ReviewAnchor,
+    ReviewAnchor,
 };
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{
@@ -20,7 +19,7 @@ use team_docs::{
 pub use team_docs::ReviewVerdict;
 
 use crate::repository_scope::RepositoryAdmission;
-use crate::team_identity::device_identity;
+use crate::team_identity::{device_identity, trust_scope_at};
 
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LOCAL_PULL_REQUEST_SCOPE_PREFIX: &str = "local-pull-request:";
@@ -95,59 +94,6 @@ fn scoped_name<S: Schema>(scope: &ReviewScope) -> String {
     scoped_document_name(S::KIND.document_prefix(), root, &key)
 }
 
-fn review_root(store: &SqlStore, path: &str, branch: &str) -> Result<String> {
-    store::branch_review_root(store, path, branch, || {
-        git_engine::first_parent_root(path, &format!("{BRANCH_REF_PREFIX}{branch}"))
-    })
-}
-
-fn names_review_document(scope: &ReviewScope, document: &str) -> bool {
-    scoped_name::<Threads>(scope) == document || scoped_name::<ReviewState>(scope) == document
-}
-
-pub(crate) fn is_scoped_name(prefix: &str, document: &str) -> bool {
-    document.len() == scoped_document_name(prefix, "", "").len()
-        && document
-            .strip_prefix(prefix)
-            .and_then(|rest| rest.strip_prefix(NAME_SEPARATOR))
-            .is_some_and(|digest| digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
-
-pub(crate) fn repository_reviews_document(
-    store: &SqlStore,
-    path: &str,
-    document: &str,
-) -> Result<bool> {
-    let stored = store::branch_review_roots(store, path)?;
-    let names = |root: &str, branch: &str| {
-        let scope = ReviewScope::Branch { root: root.to_owned(), branch: branch.to_owned() };
-        names_review_document(&scope, document)
-    };
-    if stored.iter().any(|(branch, root)| names(root, branch)) {
-        return Ok(true);
-    }
-    let mut branches = git_engine::list_branch_refs(path)?;
-    branches.retain(|branch| branch.kind == RefKind::LocalBranch);
-    let mut roots: BTreeSet<String> = stored.into_iter().map(|(_, root)| root).collect();
-    if let Some(current) = branches.iter().find(|branch| branch.is_head).or(branches.first()) {
-        roots.insert(git_engine::first_parent_root(path, &current.full_name)?);
-    }
-    let pull_requests = match git_engine::list_local_pull_requests(path)? {
-        git_engine::ListLocalPullRequestsOutcome::Listed(pull_requests) => pull_requests,
-        git_engine::ListLocalPullRequestsOutcome::Refused(reason) => {
-            return Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) });
-        }
-    };
-    Ok(roots.iter().any(|root| {
-        branches.iter().any(|branch| names(root, &branch.name))
-            || pull_requests.iter().any(|pull_request| {
-                let id = pull_request.id.as_str().to_owned();
-                let scope = ReviewScope::LocalPullRequest { root: root.clone(), id };
-                names_review_document(&scope, document)
-            })
-    }))
-}
-
 pub(crate) fn scoped_document_name(prefix: &str, root: &str, scope: &str) -> String {
     let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(scope).finalize();
     let mut name = format!("{prefix}{NAME_SEPARATOR}{digest:x}");
@@ -169,6 +115,7 @@ pub(crate) fn load_scoped<S: Schema>(
 
 pub(crate) fn persist_scoped<S: Schema>(
     store: &SqlStore,
+    path: &str,
     scope: &ReviewScope,
     document: &TeamDocument<S>,
 ) -> Result<()> {
@@ -178,7 +125,9 @@ pub(crate) fn persist_scoped<S: Schema>(
             document.merge(update)?;
         }
         document.snapshot()
-    })
+    })?;
+    store::claim_team_document(store, &name, &trust_scope_at(path)?, false)?;
+    Ok(())
 }
 
 fn human_meta() -> Result<CommentMeta> {
@@ -269,7 +218,9 @@ impl BranchReview {
             .to_str()
             .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
             .to_owned();
-        let root = review_root(&store, &path, branch)?;
+        let root = store::branch_review_root(&store, &path, branch, || {
+            git_engine::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))
+        })?;
         Ok(Self { store, vault, root, path, branch: branch.to_owned() })
     }
 
@@ -587,6 +538,6 @@ impl BranchReview {
     }
 
     fn persist<S: Schema>(&self, document: &TeamDocument<S>) -> Result<()> {
-        persist_scoped(&self.store, &self.scope(), document)
+        persist_scoped(&self.store, &self.path, &self.scope(), document)
     }
 }

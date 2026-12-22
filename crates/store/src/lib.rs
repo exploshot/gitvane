@@ -214,7 +214,7 @@ pub use sql::agent_history::{
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
 };
-pub use sql::branch_review_roots::{branch_review_root, branch_review_roots};
+pub use sql::branch_review_roots::branch_review_root;
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,

@@ -83,7 +83,7 @@ pub(crate) fn import(
     }
     let reanchored = reanchor(path, &record, &document)?;
     if imported || reanchored {
-        persist_scoped(store, &scope, &document)?;
+        persist_scoped(store, path, &scope, &document)?;
     }
     Ok(ImportedThreads { record, scope, document, legacy_pending: legacy.is_some() })
 }

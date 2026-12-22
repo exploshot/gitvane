@@ -1254,6 +1254,7 @@ impl ManagementModel {
             request: TeamDocumentSyncRequest {
                 remote_name: remote_name.to_owned(),
                 document: document.to_owned(),
+                take_ownership: false,
             },
             job: copy::JOB_SYNCING_TEAM_DOCUMENT,
             failure: copy::TEAM_DOCUMENT_SYNC_FAILED,

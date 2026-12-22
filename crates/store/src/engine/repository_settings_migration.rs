@@ -14,7 +14,7 @@ const LEGACY_VALUE_FORMAT: u8 = 1;
 #[derive(Deserialize)]
 struct LegacyRepositorySettings {
     structural_merge_enabled: bool,
-    os_sandbox_agents_enabled: bool,
+    _retired_agent_isolation: bool,
 }
 
 pub(super) fn migrate_repository_settings(table: &mut EngineTable<'_>) -> Result<(), Error> {
@@ -36,7 +36,6 @@ fn upgraded_record(stored: &[u8]) -> Result<Vec<u8>, Error> {
         postcard::from_bytes(payload).map_err(store_err("decode", REPOSITORY_SETTINGS.name()))?;
     let settings = RepositorySettings {
         structural_merge_enabled: Some(legacy.structural_merge_enabled),
-        os_sandbox_agents_enabled: Some(legacy.os_sandbox_agents_enabled),
         ..RepositorySettings::default()
     };
     Ok(stored_record(version, &REPOSITORY_SETTINGS.encode_value(&settings)?))

@@ -1,4 +1,4 @@
-use review_analysis::{HunkWalk, derive_hunk_walk};
+use review_analysis::HunkWalk;
 use shared_types::{
     DiffSide, ReviewAnalysisPage, ReviewAnchor, ReviewChangeKind, ReviewFile,
     ReviewFileLineCoverage, ReviewNodeId, ReviewNodeRanking, ReviewOrderReason, ReviewPriority,
@@ -108,13 +108,14 @@ fn unit_of(walk: &HunkWalk, title: &str) -> usize {
 
 #[test]
 fn every_hunk_is_its_own_card() {
-    let walk = derive_hunk_walk(&[page(
+    let mut walk = HunkWalk::default();
+    walk.extend(&page(
         vec![
             file("a.rs", 0, vec![section("a.rs", "a1", 0, 1, 3), section("a.rs", "a2", 1, 10, 12)]),
             file("b.rs", 1, vec![section("b.rs", "b1", 0, 5, 5)]),
         ],
         Vec::new(),
-    )]);
+    ));
     assert_eq!(walk.units.len(), 3);
     assert!(walk.units.iter().all(|unit| unit.nodes.len() == 1));
     assert_eq!(walk.order.len(), 3);
@@ -123,13 +124,14 @@ fn every_hunk_is_its_own_card() {
 
 #[test]
 fn definition_precedes_its_use_across_files() {
-    let walk = derive_hunk_walk(&[page(
+    let mut walk = HunkWalk::default();
+    walk.extend(&page(
         vec![
             file("sum.rs", 0, vec![section("sum.rs", "use_sum", 0, 1, 1)]),
             file("main.rs", 1, vec![section("main.rs", "def_sum", 0, 1, 3)]),
         ],
         vec![defuse(node("main.rs", "def_sum"), node("sum.rs", "use_sum"))],
-    )]);
+    ));
     let definition = unit_of(&walk, "def_sum");
     let usage = unit_of(&walk, "use_sum");
     assert_eq!(walk.units[definition].step, 1);
@@ -143,7 +145,8 @@ fn definition_precedes_its_use_across_files() {
 
 #[test]
 fn mutually_dependent_hunks_merge_into_one_card() {
-    let walk = derive_hunk_walk(&[page(
+    let mut walk = HunkWalk::default();
+    walk.extend(&page(
         vec![
             file("a.rs", 0, vec![section("a.rs", "a1", 0, 1, 2)]),
             file("b.rs", 1, vec![section("b.rs", "b1", 0, 4, 6)]),
@@ -154,7 +157,7 @@ fn mutually_dependent_hunks_merge_into_one_card() {
             defuse(node("b.rs", "b1"), node("a.rs", "a1")),
             defuse(node("b.rs", "b1"), node("c.rs", "c1")),
         ],
-    )]);
+    ));
     assert_eq!(walk.units.len(), 2);
     let merged = &walk.units[unit_of(&walk, "a1")];
     assert_eq!(merged.nodes.len(), 2);

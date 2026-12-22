@@ -23,27 +23,18 @@ pub struct AgentHistoryService {
     app_data_dir: PathBuf,
 }
 
-pub async fn configure_pool_history_retention(
-    store: Arc<SqlStore>,
-    app_data_dir: Result<PathBuf>,
-    settings: PoolHistoryRetentionSettings,
-) -> Result<PoolHistoryRetentionOutcome> {
-    configure_retention(store, app_data_dir, settings, false).await
-}
-
 pub async fn configure_pool_history_retention_and_wait(
     store: Arc<SqlStore>,
     app_data_dir: Result<PathBuf>,
     settings: PoolHistoryRetentionSettings,
 ) -> Result<PoolHistoryRetentionOutcome> {
-    configure_retention(store, app_data_dir, settings, true).await
+    configure_retention(store, app_data_dir, settings).await
 }
 
 async fn configure_retention(
     store: Arc<SqlStore>,
     app_data_dir: Result<PathBuf>,
     settings: PoolHistoryRetentionSettings,
-    wait_for_completion: bool,
 ) -> Result<PoolHistoryRetentionOutcome> {
     let root = app_data_dir?;
     let (applied, generation) = store.begin_pool_history_retention_sweep(settings)?;
@@ -58,18 +49,10 @@ async fn configure_retention(
         }
     };
     store.finish_pool_history_retention_sweep(generation, sweep.clone())?;
-    if continues && wait_for_completion {
+    if continues {
         let service = AgentHistoryService::new(store, root);
         let sweep = finish_retention_continuations(&service, generation).await?;
         return Ok(PoolHistoryRetentionOutcome { settings: applied, sweep });
-    }
-    if continues {
-        tokio::spawn(async move {
-            let service = AgentHistoryService::new(store, root);
-            if let Err(error) = finish_retention_continuations(&service, generation).await {
-                eprintln!("agent history retention status update failed: {error}");
-            }
-        });
     }
     Ok(PoolHistoryRetentionOutcome { settings: applied, sweep })
 }

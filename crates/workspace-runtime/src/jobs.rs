@@ -120,22 +120,7 @@ const CANCELLATION_TOMBSTONE_CAPACITY: usize = 512;
 const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
 const OWNED_CANCEL_POLL: Duration = Duration::from_millis(25);
 pub const READ_QUEUE_DEADLINE: Duration = Duration::from_secs(90);
-pub const ASYNC_READ_RUN_DEADLINE: Duration = Duration::from_secs(120);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadRunPolicy {
-    Bounded,
-    Unbounded,
-}
-
-impl ReadRunPolicy {
-    fn deadline(self) -> Option<Duration> {
-        match self {
-            Self::Bounded => Some(ASYNC_READ_RUN_DEADLINE),
-            Self::Unbounded => None,
-        }
-    }
-}
 pub const BACKGROUND_STARVATION_LIMIT: usize = 4;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
@@ -214,7 +199,6 @@ struct CancellationTombstone {
 struct Inner {
     state: Mutex<State>,
     active_mutations: AtomicUsize,
-    submitted_jobs: AtomicUsize,
     read_epoch: AtomicUsize,
     mutations_drained: Notify,
     admission: Arc<Semaphore>,
@@ -474,7 +458,6 @@ impl GitScheduler {
         Ok(Self {
             inner: Arc::new(Inner {
                 active_mutations: AtomicUsize::new(0),
-                submitted_jobs: AtomicUsize::new(0),
                 read_epoch: AtomicUsize::new(0),
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
@@ -547,10 +530,6 @@ impl GitScheduler {
 
     pub fn invalidate_reads(&self) {
         self.inner.read_epoch.fetch_add(1, Ordering::AcqRel);
-    }
-
-    pub fn submitted_job_count(&self) -> usize {
-        self.inner.submitted_jobs.load(Ordering::Acquire)
     }
 
     pub fn admitted_count(&self) -> usize {
@@ -879,46 +858,9 @@ impl GitScheduler {
         .await
     }
 
-    pub async fn run_read_async<T, F, Fut>(&self, job: JobId, operation: F) -> Result<T, Error>
-    where
-        T: Serialize + Clone + Send + 'static,
-        F: FnOnce(JobContext) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
-    {
-        let kind = if crate::review_precompute::background_lane_active() {
-            GitOperationKind::BackgroundRead
-        } else {
-            GitOperationKind::Read
-        };
-        self.run_read_async_kind(job, kind, None, ReadRunPolicy::Bounded, operation).await
-    }
-
     pub async fn run_background_async<T, F, Fut>(
         &self,
         job: JobId,
-        operation: F,
-    ) -> Result<T, Error>
-    where
-        T: Serialize + Clone + Send + 'static,
-        F: FnOnce(JobContext) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
-    {
-        self.run_read_async_kind(
-            job,
-            GitOperationKind::BackgroundRead,
-            None,
-            ReadRunPolicy::Unbounded,
-            operation,
-        )
-        .await
-    }
-
-    async fn run_read_async_kind<T, F, Fut>(
-        &self,
-        job: JobId,
-        kind: GitOperationKind,
-        repository: Option<PathBuf>,
-        policy: ReadRunPolicy,
         operation: F,
     ) -> Result<T, Error>
     where
@@ -930,10 +872,10 @@ impl GitScheduler {
         let RegisteredJob { record, joined, .. } = self
             .register_waiting(
                 JobSubmission {
-                    kind,
-                    lane: kind.lane(),
+                    kind: GitOperationKind::BackgroundRead,
+                    lane: JobLane::Background,
                     interruption: MutationInterruption::Unsupported,
-                    repository,
+                    repository: None,
                     job: Some(job),
                     submitted_at: Instant::now(),
                 },
@@ -949,13 +891,7 @@ impl GitScheduler {
         let waiter_job = submitted_job.clone();
         tokio::spawn(async move {
             let result = scheduler
-                .execute_async_read(
-                    Arc::clone(&worker_record),
-                    kind,
-                    policy,
-                    submitted_job,
-                    operation,
-                )
+                .execute_async_read(Arc::clone(&worker_record), submitted_job, operation)
                 .await;
             finish_if_pending(&scheduler.inner, &worker_record, &result);
         });
@@ -965,8 +901,6 @@ impl GitScheduler {
     async fn execute_async_read<T, F, Fut>(
         &self,
         record: Arc<Record>,
-        kind: GitOperationKind,
-        policy: ReadRunPolicy,
         submitted_job: JobId,
         operation: F,
     ) -> Result<T, Error>
@@ -976,11 +910,7 @@ impl GitScheduler {
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
         let _guard = AsyncReadGuard(Arc::clone(&record), Arc::clone(&self.inner));
-        let slot = if kind.lane() == JobLane::Background {
-            &self.inner.background
-        } else {
-            &self.inner.reads
-        };
+        let slot = &self.inner.background;
         bounded_queue(&record, async {
             acquire(Arc::clone(slot), &record).await?;
             acquire_admission(&self.inner, &record).await
@@ -1005,7 +935,7 @@ impl GitScheduler {
                 context.checkpoint()?;
                 Err(invalid("read notification without cancellation"))
             }
-            result = bounded_run(&record, policy, operation(context.clone())) => result.and_then(|value| {
+            result = operation(context.clone()) => result.and_then(|value| {
                 context.checkpoint()?;
                 check_job_result(&record, &value, self.inner.limits.result_bytes)?;
                 Ok(value)
@@ -1361,7 +1291,7 @@ impl GitScheduler {
                 return Err(error);
             }
             state.records.insert(job, Arc::clone(&existing));
-            self.inner.submitted_jobs.fetch_add(1, Ordering::AcqRel);
+
             return Ok(RegisteredJob {
                 record: existing,
                 joined: true,
@@ -1525,7 +1455,7 @@ impl GitScheduler {
         }
         state.order.push_back(job.clone());
         state.records.insert(job, Arc::clone(&record));
-        self.inner.submitted_jobs.fetch_add(1, Ordering::AcqRel);
+
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
         let read_class = match (lane, kind) {
             (JobLane::Interactive, GitOperationKind::Read | GitOperationKind::ExclusiveRead) => {
@@ -2036,29 +1966,6 @@ where
     match tokio::time::timeout(READ_QUEUE_DEADLINE, queued).await {
         Ok(result) => result,
         Err(_) => Err(fail_with(record, queue_deadline_exceeded(&record_query_key(record)?))?),
-    }
-}
-
-async fn bounded_run<T, Fut>(
-    record: &Record,
-    policy: ReadRunPolicy,
-    running: Fut,
-) -> Result<T, Error>
-where
-    Fut: std::future::Future<Output = Result<T, Error>>,
-{
-    let Some(deadline) = policy.deadline() else {
-        return running.await;
-    };
-    match tokio::time::timeout(deadline, running).await {
-        Ok(result) => result,
-        Err(_) => Err(fail_with(
-            record,
-            Error::JobRunDeadlineExceeded {
-                query_key: record_query_key(record)?,
-                seconds: deadline.as_secs(),
-            },
-        )?),
     }
 }
 

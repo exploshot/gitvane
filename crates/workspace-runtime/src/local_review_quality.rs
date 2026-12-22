@@ -26,8 +26,7 @@ use crate::flow_execution::FlowProgress;
 use crate::local_checks::{
     LocalCheckGuest, LocalCheckMutationGate, resolve_local_check_programs,
     run_flow_check_suite_contained, run_flow_check_suite_contained_with_gate,
-    run_local_check_suite_contained, run_review_check_suite_contained_with_checkpoint,
-    run_review_check_suite_contained_with_gate,
+    run_local_check_suite_contained,
 };
 use crate::local_review_threads::ReviewThreads;
 use crate::mutations::{
@@ -585,71 +584,6 @@ async fn run_checks_inner(
         if let Some(progress) = progress {
             progress.ensure_active()?;
         }
-        store.record_local_check_run(repository_identity, request.id, run.clone()).await?;
-    }
-    Ok(outcome)
-}
-
-pub async fn run_checks_with_gate(
-    path: &Path,
-    common: &Path,
-    store: &store::SqlStore,
-    request: RunLocalChecksRequest,
-    guest: Option<&dyn LocalCheckGuest>,
-    checkpoint: &dyn Fn() -> Result<()>,
-    gate: Option<&dyn LocalCheckMutationGate>,
-) -> Result<RunLocalChecksOutcome> {
-    checkpoint()?;
-    let repository_identity = identity(common)?;
-    let repo_path = path_str(path)?;
-    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
-    match git_engine::open_local_pull_request(repo_path, &id)? {
-        git_engine::OpenLocalPullRequestOutcome::Found(record)
-            if record.head_oid == request.expected_head_oid.as_str() => {}
-        git_engine::OpenLocalPullRequestOutcome::Found(record) => {
-            return Ok(RunLocalChecksOutcome::Refused {
-                reason: LocalCheckRunRefusal::HeadMoved {
-                    observed_head_oid: LocalCommitOid::new(record.head_oid),
-                },
-            });
-        }
-        git_engine::OpenLocalPullRequestOutcome::Missing => {
-            return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::Missing });
-        }
-        git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
-            return Ok(RunLocalChecksOutcome::Refused { reason: local_check_refusal(reason)? });
-        }
-    }
-    let definitions = store.list_local_check_definitions(repository_identity.clone()).await?;
-    let outcome = match gate {
-        Some(gate) => {
-            run_review_check_suite_contained_with_gate(
-                repo_path,
-                request.id.as_str(),
-                request.expected_head_oid.as_str(),
-                definitions,
-                guest,
-                checkpoint,
-                gate,
-            )
-            .await?
-        }
-        None => {
-            run_review_check_suite_contained_with_checkpoint(
-                repo_path,
-                request.id.as_str(),
-                request.expected_head_oid.as_str(),
-                definitions,
-                guest,
-                checkpoint,
-            )
-            .await?
-        }
-    };
-    checkpoint()?;
-    if let RunLocalChecksOutcome::Started { run } = &outcome
-        && recordable_local_check_run(run)
-    {
         store.record_local_check_run(repository_identity, request.id, run.clone()).await?;
     }
     Ok(outcome)

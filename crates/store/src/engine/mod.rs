@@ -39,8 +39,6 @@ use shared_errors::Error;
 use tokio::sync::watch;
 
 pub(crate) use self::registry::{ISSUE_MARKS, JIRA_PROGRESS, JIRA_QUEUE};
-#[cfg(feature = "test-support")]
-pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE_SYNCED};
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
     compaction::{EngineCompaction, compact_exclusive},
@@ -154,17 +152,6 @@ impl Engine {
         Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS, MigrationBackup::Skip)
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn open_at(
-        path: &Path,
-        limits: CommitLimits,
-        target_format: u32,
-        steps: &[MigrationStep],
-        backup: MigrationBackup,
-    ) -> Result<Self, Error> {
-        Self::open_with(path, limits, target_format, steps, backup)
-    }
-
     pub fn open_on_backend(
         backend: impl redb::StorageBackend,
         limits: CommitLimits,
@@ -212,7 +199,9 @@ impl Engine {
     ) -> Result<Self, Error> {
         let peers = path.map(PeerDirectory::beside);
         let counter = initialise(&database, format)?;
-        let enrollment = peers.as_ref().map(PeerDirectory::enroll).transpose()?;
+        let metrics = Arc::new(EngineMetrics::new());
+        let enrollment =
+            peers.as_ref().map(|peers| peers.enroll(&metrics.snapshot())).transpose()?;
         let database = Arc::new(database);
         let (published_sender, published) = watch::channel(counter);
         let published_sender = Arc::new(PublishedCounter::new(published_sender));
@@ -226,7 +215,6 @@ impl Engine {
             })
             .transpose()?;
         let (queue, inbox) = mpsc::channel();
-        let metrics = Arc::new(EngineMetrics::new());
         let committer = committer::spawn(
             Arc::clone(&database),
             inbox,

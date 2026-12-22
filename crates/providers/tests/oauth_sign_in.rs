@@ -326,11 +326,14 @@ where
     panic!("sign-in attempt did not reach the expected state");
 }
 
-async fn wait_until_settled(registry: &SignInRegistry, attempt: &str) {
-    tokio::time::timeout(BACKGROUND_SETTLE_TIMEOUT, registry.wait_until_settled(attempt))
-        .await
-        .expect("background attempt did not settle")
-        .expect("attempt completion signal");
+async fn wait_for_registry_owner(registry: &Arc<SignInRegistry>) {
+    tokio::time::timeout(BACKGROUND_SETTLE_TIMEOUT, async {
+        while Arc::strong_count(registry) != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("background attempt did not release its registry owner");
 }
 
 fn terminal(status: &ProviderSignInStatus) -> bool {
@@ -488,7 +491,7 @@ async fn cancelling_a_device_attempt_is_final() {
     let cancelled = harness.registry.cancel(&started.attempt_id).await.unwrap();
     assert_eq!(cancelled.state, ProviderSignInState::Cancelled);
     let requests_at_cancel = harness.transport.requests().len();
-    wait_until_settled(&harness.registry, &started.attempt_id).await;
+    wait_for_registry_owner(&harness.registry).await;
     let after = harness.registry.status(&started.attempt_id).await.unwrap();
     assert_eq!(after.state, ProviderSignInState::Cancelled);
     assert!(harness.sink.completions().is_empty());
@@ -632,7 +635,7 @@ async fn a_callback_arriving_after_cancellation_connects_nothing() {
             .await
             .is_err()
     );
-    wait_until_settled(&harness.registry, &started.attempt_id).await;
+    wait_for_registry_owner(&harness.registry).await;
     let after = harness.registry.status(&started.attempt_id).await.unwrap();
     assert_eq!(after.state, ProviderSignInState::Cancelled);
     assert!(harness.sink.completions().is_empty());
@@ -724,7 +727,7 @@ async fn cancellation_during_identity_preparation_prevents_every_publication() {
     let cancelled = harness.registry.cancel(&started.attempt_id).await.unwrap();
     assert_eq!(cancelled.state, ProviderSignInState::Cancelled);
     gate.notify_one();
-    wait_until_settled(&harness.registry, &started.attempt_id).await;
+    wait_for_registry_owner(&harness.registry).await;
     assert_eq!(harness.transport.requests().len(), 2);
     assert!(harness.sink.completions().is_empty());
     assert_eq!(

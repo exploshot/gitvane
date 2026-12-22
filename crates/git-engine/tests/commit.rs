@@ -48,13 +48,6 @@ fn repo_path(repo: &Repository) -> &str {
     repo.workdir().unwrap().to_str().unwrap()
 }
 
-fn stage(repo: &Repository, content: &str) {
-    write_file(repo.workdir().unwrap(), TRACKED_FILE, content);
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(TRACKED_FILE)).unwrap();
-    index.write().unwrap();
-}
-
 fn is_commit_refusal(error: &Error) -> bool {
     matches!(error, Error::Commit { .. })
 }
@@ -89,11 +82,9 @@ fn assert_refused_as(
 fn staged_commit_updates_branch_and_head_tree_without_unstaged_content() {
     let fixture = BareRemoteFixture::new("commit-staged");
     let repo = &fixture.local;
-    let mut config = repo.config().unwrap();
-    config.set_str("user.name", AUTHOR).unwrap();
-    config.set_str("user.email", EMAIL).unwrap();
+    test_support::configure_identity(repo, AUTHOR, EMAIL);
     let parent = repo.head().unwrap().target().unwrap();
-    stage(repo, LOCAL_CONTENT);
+    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
     let expected_tree = repo.index().unwrap().write_tree().unwrap();
     write_file(repo.workdir().unwrap(), TRACKED_FILE, UNSTAGED_CONTENT);
     let outcome =
@@ -130,7 +121,7 @@ fn successful_commit_returns_hook_output_on_stderr_like_git() {
     )
     .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    stage(repo, LOCAL_CONTENT);
+    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
     let outcome =
         create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     let stdout = outcome.stdout.unwrap();
@@ -154,7 +145,7 @@ fn failed_commit_hook_preserves_stderr_after_oversized_stdout() {
         .expect("hook writable");
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
         .expect("hook executable");
-    stage(repo, LOCAL_CONTENT);
+    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
 
     let error = create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
         .expect_err("hook refuses commit");
@@ -174,7 +165,7 @@ fn first_commit_on_unborn_head_has_no_parent() {
     let repo = Repository::init(fixture.root().join("unborn")).unwrap();
     repo.set_head(MAIN_REF).unwrap();
     assert_eq!(repo.head().err().unwrap().code(), git2::ErrorCode::UnbornBranch);
-    stage(&repo, LOCAL_CONTENT);
+    test_support::write_and_stage(&repo, TRACKED_FILE, LOCAL_CONTENT);
     let tree = repo.index().unwrap().write_tree().unwrap();
     let outcome =
         create_commit(repo_path(&repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -189,12 +180,12 @@ fn first_commit_on_unborn_head_has_no_parent() {
 fn amend_replaces_tip_and_preserves_parent() {
     let fixture = BareRemoteFixture::new("commit-amend");
     let repo = &fixture.local;
-    stage(repo, LOCAL_CONTENT);
+    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
     let previous =
         create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     let tip = repo.find_commit(Oid::from_str(&previous.commit_oid).unwrap()).unwrap();
     assert!(tip.parent_count() > 0);
-    stage(repo, AMENDED_CONTENT);
+    test_support::write_and_stage(repo, TRACKED_FILE, AMENDED_CONTENT);
     let expected_tree = repo.index().unwrap().write_tree().unwrap();
     let amended =
         amend_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -220,7 +211,7 @@ fn unchanged_index_refuses_new_commit() {
 fn message_only_amend_preserves_tree_and_parent() {
     let fixture = BareRemoteFixture::new("commit-message-only-amend");
     let repo = &fixture.local;
-    stage(repo, LOCAL_CONTENT);
+    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
     create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     let previous = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(previous.parent_count(), 1);
@@ -261,7 +252,7 @@ fn unresolved_conflict_refuses_commit_and_amend_even_without_merge_state() {
 fn rebase_state_refuses_commit_and_amend() {
     let fixture = BareRemoteFixture::new("commit-rebase-state");
     let repo = &fixture.local;
-    stage(repo, LOCAL_CONTENT);
+    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
     std::fs::create_dir(repo.path().join("rebase-merge")).unwrap();
     assert_eq!(repo.state(), git2::RepositoryState::RebaseMerge);
     assert_refused(repo, false, &request());

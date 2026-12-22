@@ -8,6 +8,7 @@ license.workspace = true
 [[bin]]
 name = "gv"
 path = "src/main.rs"
+test = false
 
 [features]
 macos-cross = ["dep:git2"]
@@ -24,7 +25,7 @@ git2 = { workspace = true, optional = true, features = ["vendored-openssl"] }
 openssl = { workspace = true, optional = true, features = ["vendored"] }
 gitvane-core = { workspace = true }
 libc = { workspace = true }
-rustix = { workspace = true, features = ["stdio"] }
+rustix = { workspace = true, features = ["stdio", "termios"] }
 clap = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }
@@ -41,17 +42,13 @@ workspace-runtime = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-agents = { workspace = true, features = ["test-support"] }
-providers = { workspace = true, features = ["test-support"] }
-daemon-binding = { path = "../daemon-binding", features = ["test-support"] }
+daemon-binding = { path = "../daemon-binding" }
 git2 = { workspace = true }
 openssl = { workspace = true }
 reqwest = { workspace = true }
 rustix = { workspace = true, features = ["fs"] }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
-store = { workspace = true, features = ["test-fixtures", "test-support"] }
-workspace-runtime = { workspace = true, features = ["lease-test-support", "test-support"] }
 test-support = { workspace = true }
 
 [[test]]

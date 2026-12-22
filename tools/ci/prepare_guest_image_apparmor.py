@@ -7,6 +7,7 @@ from pathlib import Path
 PROFILE = Path(__file__).resolve().parents[2] / 'packaging/linux/apparmor/gitvane'
 PARENT_ATTACHMENT = '/usr/bin/{ngg,gv}'
 SIDECAR_ATTACHMENT = '/usr/lib/GitVane/sidecars/'
+TOOLS_RULE = '  /** Cx -> tools,\n'
 SAFE_PATH = re.compile(r'/[A-Za-z0-9_./-]+')
 
 
@@ -29,7 +30,9 @@ def render_profile(source, binary, sidecars):
         if actual != expected:
             raise ValueError(f'AppArmor attachment count: {original}: expected {expected}, actual {actual}')
         source = source.replace(original, replacement)
-    return source
+    if source.count(TOOLS_RULE) != 1:
+        raise ValueError('AppArmor tools rule count: expected 1')
+    return source.replace(TOOLS_RULE, f'  {confined_path(binary)} ix,\n{TOOLS_RULE}')
 
 
 def main():

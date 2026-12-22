@@ -147,14 +147,18 @@ pub struct ReqwestModelProbeTransport {
     client: Client,
 }
 
+pub(crate) fn reqwest_client_with_timeout(timeout: Duration) -> reqwest::Result<Client> {
+    Client::builder()
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .no_proxy()
+        .timeout(timeout)
+        .build()
+}
+
 impl ReqwestModelProbeTransport {
     pub fn new() -> Result<Self> {
-        let client = Client::builder()
-            .redirect(Policy::none())
-            .retry(reqwest::retry::never())
-            .no_proxy()
-            .timeout(PROBE_TIMEOUT)
-            .build()
+        let client = reqwest_client_with_timeout(PROBE_TIMEOUT)
             .map_err(|_| refused(AgentToolingRejection::ModelUnavailable))?;
         Ok(Self { client })
     }

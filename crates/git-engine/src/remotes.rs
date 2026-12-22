@@ -770,10 +770,6 @@ pub fn list_remote_url_views(repo_path: &str) -> Result<RemoteUrlViews, Error> {
     remotes_in_config(&config)
 }
 
-pub fn list_remotes_pinned(directory: &std::fs::File) -> Result<Vec<RemoteEntry>, Error> {
-    Ok(list_remote_url_views_pinned(directory)?.effective)
-}
-
 pub fn list_remote_url_views_pinned(directory: &std::fs::File) -> Result<RemoteUrlViews, Error> {
     #[cfg(target_os = "macos")]
     return crate::repository::with_pinned_repository_config(directory, remotes_in_config);

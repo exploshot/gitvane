@@ -1,17 +1,16 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 use git2::Repository;
-use review_analysis::{
-    MAX_REVIEW_ANALYSIS_INVENTORY_FILES, analyze_pull_request,
-    analyze_pull_request_with_rules_and_publication, validate_review_analysis,
-};
+use review_analysis::{MAX_REVIEW_ANALYSIS_INVENTORY_FILES, validate_review_analysis};
 use shared_errors::Error;
 use shared_types::{
-    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind, ReviewFileLineCoverage,
-    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, ReviewOrderRuleTable, provider::ProviderKind,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind,
+    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewOrderRuleTable,
+    provider::ProviderKind,
 };
 use tempfile::TempDir;
 use test_support::{commit_worktree as commit, write_files};
@@ -171,14 +170,47 @@ fn inventory_with_file_count(
     }
 }
 
+fn evidence(
+    directory: &Path,
+    inventory: &ReviewAnalysisInventory,
+) -> Vec<git_engine::ReviewDiffFileEvidence> {
+    git_engine::exact_tree_to_tree_review_evidence(
+        directory.to_str().expect("fixture path is UTF-8"),
+        &inventory.scope.base_oid,
+        &inventory.scope.head_oid,
+    )
+    .expect("local review evidence")
+}
+
+fn analyze(
+    directory: &Path,
+    inventory: &ReviewAnalysisInventory,
+    table: &ReviewOrderRuleTable,
+) -> Result<(ReviewAnalysis, review_analysis::ReviewAnalysisPhaseDurations), Error> {
+    review_analysis::analyze_pull_request_with_rules_and_hotspots(
+        directory.to_str().expect("fixture path is UTF-8"),
+        inventory,
+        review_analysis::ReviewOrderRuleInput {
+            table,
+            source: &shared_errors::ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        evidence(directory, inventory),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
+    )
+}
+
 #[test]
 fn small_text_pr_builds_real_old_and_new_anchors() {
     let fixture = single_file_fixture();
-    let analysis = analyze_pull_request(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &fixture.inventory,
-    )
-    .expect("analyze fixture");
+    let analysis =
+        analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .expect("analyze fixture");
     assert_eq!(analysis.files.len(), 1);
     assert_eq!(analysis.stacks.len(), 1);
     assert_eq!(analysis.file_tree.len(), 1);
@@ -200,11 +232,10 @@ fn blank_line_changes_inside_python_triple_strings_are_runtime_changes() {
         "def value():\n    text = \"\"\"first\nlast\"\"\"\n",
         "def value():\n    text = \"\"\"first\n\nlast\"\"\"\n",
     );
-    let analysis = analyze_pull_request(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &fixture.inventory,
-    )
-    .expect("analyze Python triple string change");
+    let analysis =
+        analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .expect("analyze Python triple string change");
 
     assert_eq!(analysis.files.len(), fixture.inventory.files.len());
     assert_eq!(analysis.files[0].change_kind, ReviewChangeKind::Runtime);
@@ -216,36 +247,43 @@ fn partition_precedes_detail_and_first_stack_publishes_while_others_remain_pendi
     let pending = RefCell::new(Vec::new());
     let mut published = 0;
     let rules = ReviewOrderRuleTable { maximum_stack_files: 2, ..Default::default() };
-    let (analysis, _) = analyze_pull_request_with_rules_and_publication(
+    let (analysis, _) = review_analysis::analyze_pull_request_with_rules_and_hotspots(
         fixture.directory.path().to_str().expect("fixture path is UTF-8"),
         &fixture.inventory,
-        &rules,
-        &shared_errors::ReviewOrderRuleSource::Global,
-        &mut |_, _, _, _| Ok(()),
-        &mut |partition| {
-            assert!(partition.files.is_empty(), "file detail must follow the manifest");
-            assert!(partition.stacks.len() > 1);
-            assert_eq!(
-                partition.stacks.iter().map(|stack| stack.file_ids.len()).sum::<usize>(),
-                fixture.inventory.files.len(),
-            );
-            *pending.borrow_mut() = partition.stacks.iter().map(|stack| stack.id.clone()).collect();
-            Ok("generation".to_owned())
+        review_analysis::ReviewOrderRuleInput {
+            table: &rules,
+            source: &shared_errors::ReviewOrderRuleSource::Global,
         },
-        &mut |pages| {
-            for page in pages {
-                let mut remaining = pending.borrow_mut();
-                assert_eq!(page.stack.id, remaining.remove(0));
-                assert!(!page.files.is_empty());
-                if published == 0 {
-                    assert!(
-                        !remaining.is_empty(),
-                        "other stacks remain pending after the first page"
-                    );
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        evidence(fixture.directory.path(), &fixture.inventory),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |partition| {
+                assert!(partition.files.is_empty(), "file detail must follow the manifest");
+                assert!(partition.stacks.len() > 1);
+                assert_eq!(
+                    partition.stacks.iter().map(|stack| stack.file_ids.len()).sum::<usize>(),
+                    fixture.inventory.files.len(),
+                );
+                *pending.borrow_mut() =
+                    partition.stacks.iter().map(|stack| stack.id.clone()).collect();
+                Ok("generation".to_owned())
+            },
+            publish: &mut |pages| {
+                for page in pages {
+                    let mut remaining = pending.borrow_mut();
+                    assert_eq!(page.stack.id, remaining.remove(0));
+                    assert!(!page.files.is_empty());
+                    if published == 0 {
+                        assert!(
+                            !remaining.is_empty(),
+                            "other stacks remain pending after the first page"
+                        );
+                    }
+                    published += 1;
                 }
-                published += 1;
-            }
-            Ok(())
+                Ok(())
+            },
         },
     )
     .expect("publish review stacks");
@@ -284,19 +322,25 @@ fn oversized_anchor_revision_fails_before_publication_begins() {
     }];
     let mut began = false;
     let mut published = 0;
-    let result = analyze_pull_request_with_rules_and_publication(
+    let result = review_analysis::analyze_pull_request_with_rules_and_hotspots(
         fixture.directory.path().to_str().expect("fixture path is UTF-8"),
         &inventory,
-        &ReviewOrderRuleTable::default(),
-        &shared_errors::ReviewOrderRuleSource::Global,
-        &mut |_, _, _, _| Ok(()),
-        &mut |_| {
-            began = true;
-            Ok("generation".to_owned())
+        review_analysis::ReviewOrderRuleInput {
+            table: &ReviewOrderRuleTable::default(),
+            source: &shared_errors::ReviewOrderRuleSource::Global,
         },
-        &mut |_| {
-            published += 1;
-            Ok(())
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        evidence(fixture.directory.path(), &inventory),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| {
+                began = true;
+                Ok("generation".to_owned())
+            },
+            publish: &mut |_| {
+                published += 1;
+                Ok(())
+            },
         },
     );
     assert!(
@@ -318,20 +362,18 @@ fn mixed_fixture_classification_and_unavailable_coverage_are_exact() {
     large.line_coverage = ReviewFileLineCoverage::Unavailable {
         reason: ReviewLineUnavailableReason::ProviderTooLarge,
     };
-    let result = analyze_pull_request(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &false_unavailable,
-    );
+    let result =
+        analyze(fixture.directory.path(), &false_unavailable, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis);
     assert!(matches!(
         result,
         Err(Error::Validation { reason })
             if reason == "review analysis inventory coverage contradicts the local diff"
     ));
-    let analysis = analyze_pull_request(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &fixture.inventory,
-    )
-    .expect("analyze fixture");
+    let analysis =
+        analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .expect("analyze fixture");
     assert!(analysis.files.len() >= 11);
     assert!(analysis.confidence.is_none());
     let actual = analysis
@@ -376,18 +418,15 @@ fn validation_rejects_populated_out_of_diff_inventory_and_wrong_anchor() {
     let mut foreign = fixture.inventory.clone();
     foreign.files[0].path = "foreign/not-in-diff.rs".to_string();
     assert!(
-        analyze_pull_request(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &foreign,
-        )
-        .is_err()
+        analyze(fixture.directory.path(), &foreign, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .is_err()
     );
 
-    let mut analysis = analyze_pull_request(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &fixture.inventory,
-    )
-    .expect("analyze fixture");
+    let mut analysis =
+        analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .expect("analyze fixture");
     let anchored = analysis
         .files
         .iter_mut()
@@ -414,11 +453,9 @@ fn truncated_inventory_is_rejected_before_analysis() {
         reason: shared_types::ReviewInventoryTruncationReason::ProviderTruncated,
     };
     assert!(
-        analyze_pull_request(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &inventory,
-        )
-        .is_err()
+        analyze(fixture.directory.path(), &inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .is_err()
     );
 }
 
@@ -428,9 +465,23 @@ fn oversized_inventory_is_rejected_before_repository_access() {
     let actual = MAX_REVIEW_ANALYSIS_INVENTORY_FILES + 1;
     let inventory = inventory_with_file_count(&fixture.inventory, actual);
     let directory = tempfile::tempdir().expect("non-repository directory");
-    let error =
-        analyze_pull_request(directory.path().to_str().expect("fixture path is UTF-8"), &inventory)
-            .expect_err("oversized inventory must be rejected before repository access");
+    let error = review_analysis::analyze_pull_request_with_rules_and_hotspots(
+        directory.path().to_str().expect("fixture path is UTF-8"),
+        &inventory,
+        review_analysis::ReviewOrderRuleInput {
+            table: &shared_types::ReviewOrderRuleTable::default(),
+            source: &shared_errors::ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        Vec::new(),
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
+    )
+    .map(|(analysis, _)| analysis)
+    .expect_err("oversized inventory must be rejected before repository access");
 
     assert!(matches!(
         error,

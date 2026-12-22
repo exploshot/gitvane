@@ -3,7 +3,7 @@ use std::io::Read;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -164,7 +164,6 @@ impl CloneCancelHandle {
 
 #[derive(Debug)]
 pub struct CloneProcess {
-    program: PathBuf,
     url: CloneUrl,
     destination: CloneDestination,
     credential_mode: CloneCredentialMode,
@@ -179,30 +178,7 @@ impl CloneProcess {
         credential_mode: CloneCredentialMode,
         depth_mode: CloneDepthMode,
     ) -> Self {
-        Self::with_program(
-            PathBuf::from(GIT_PROGRAM),
-            url,
-            destination,
-            credential_mode,
-            depth_mode,
-        )
-    }
-
-    pub fn with_program(
-        program: PathBuf,
-        url: CloneUrl,
-        destination: CloneDestination,
-        credential_mode: CloneCredentialMode,
-        depth_mode: CloneDepthMode,
-    ) -> Self {
-        Self {
-            program,
-            url,
-            destination,
-            credential_mode,
-            depth_mode,
-            cancel: CloneCancelHandle::new(),
-        }
+        Self { url, destination, credential_mode, depth_mode, cancel: CloneCancelHandle::new() }
     }
 
     pub fn cancel_handle(&self) -> CloneCancelHandle {
@@ -246,7 +222,7 @@ impl CloneProcess {
             completed_units: STARTING_UNITS,
             total_units: None,
         });
-        let mut command = Command::new(&self.program);
+        let mut command = Command::new(GIT_PROGRAM);
         let working_directory = match &ssh_source {
             None => {
                 command.arg(CLONE_SUBCOMMAND).arg(PROGRESS_FLAG);

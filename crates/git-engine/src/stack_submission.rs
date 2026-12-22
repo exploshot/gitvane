@@ -28,35 +28,6 @@ pub struct SubmissionCreateTarget {
     pub repository: ProviderRepositoryKey,
 }
 
-pub fn plan_stack_submission(
-    validated: &ValidatedStack,
-    projection: &StackProviderProjection,
-    sync: &StackProviderSyncPlan,
-    remote_name: &str,
-    remote_tips: &[StackSubmissionObservedTip],
-) -> Result<StackSubmissionPreview, Error> {
-    plan_stack_subtree_submission(validated, projection, sync, remote_name, remote_tips, None)
-}
-
-pub fn plan_stack_subtree_submission(
-    validated: &ValidatedStack,
-    projection: &StackProviderProjection,
-    sync: &StackProviderSyncPlan,
-    remote_name: &str,
-    remote_tips: &[StackSubmissionObservedTip],
-    root_branch: Option<&str>,
-) -> Result<StackSubmissionPreview, Error> {
-    plan_stack_subtree_submission_for_creation(
-        validated,
-        projection,
-        sync,
-        remote_name,
-        remote_tips,
-        root_branch,
-        None,
-    )
-}
-
 pub fn plan_stack_subtree_submission_for_creation(
     validated: &ValidatedStack,
     projection: &StackProviderProjection,
@@ -153,25 +124,6 @@ pub fn plan_stack_subtree_submission_for_creation(
         planned_actions,
         provider_projection: projection.clone(),
     })
-}
-
-pub fn verify_submission_preview_is_current(
-    repo_path: &str,
-    validated: &ValidatedStack,
-    projection: &StackProviderProjection,
-    current_sync: &StackProviderSyncPlan,
-    preview: &StackSubmissionPreview,
-    expected_remote_name: &str,
-) -> Result<(), Error> {
-    verify_submission_preview_is_current_for_creation(
-        repo_path,
-        validated,
-        projection,
-        current_sync,
-        preview,
-        expected_remote_name,
-        None,
-    )
 }
 
 pub fn verify_submission_preview_is_current_for_creation(

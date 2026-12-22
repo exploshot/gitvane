@@ -43,49 +43,30 @@ pub enum MergeChoice {
     Squash,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalReviewField {
-    Head,
-    Target,
-    Reply,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum LocalReviewField {
+        Head => (copy::LOCAL_REVIEW_HEAD_LABEL, copy::LOCAL_REVIEW_HEAD_PLACEHOLDER),
+        Target => (copy::LOCAL_REVIEW_TARGET_LABEL, copy::LOCAL_REVIEW_TARGET_PLACEHOLDER),
+        Reply => (copy::LOCAL_REVIEW_REPLY_LABEL, copy::LOCAL_REVIEW_REPLY_PLACEHOLDER),
+    }
+    label: &'static str = 0;
+    placeholder: &'static str = 1;
 }
 
-impl LocalReviewField {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Head => copy::LOCAL_REVIEW_HEAD_LABEL,
-            Self::Target => copy::LOCAL_REVIEW_TARGET_LABEL,
-            Self::Reply => copy::LOCAL_REVIEW_REPLY_LABEL,
-        }
+super::enum_metadata! {
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum LocalReviewTab {
+        #[default]
+        Comments => (copy::LOCAL_REVIEW_TAB_COMMENTS,),
+        Agent => (copy::LOCAL_REVIEW_TAB_AGENT,),
+        Checks => (copy::LOCAL_REVIEW_TAB_CHECKS,),
     }
-
-    pub fn placeholder(self) -> &'static str {
-        match self {
-            Self::Head => copy::LOCAL_REVIEW_HEAD_PLACEHOLDER,
-            Self::Target => copy::LOCAL_REVIEW_TARGET_PLACEHOLDER,
-            Self::Reply => copy::LOCAL_REVIEW_REPLY_PLACEHOLDER,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LocalReviewTab {
-    #[default]
-    Comments,
-    Agent,
-    Checks,
+    label: &'static str = 0;
 }
 
 impl LocalReviewTab {
     pub const ORDERED: [Self; 3] = [Self::Comments, Self::Agent, Self::Checks];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Comments => copy::LOCAL_REVIEW_TAB_COMMENTS,
-            Self::Agent => copy::LOCAL_REVIEW_TAB_AGENT,
-            Self::Checks => copy::LOCAL_REVIEW_TAB_CHECKS,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

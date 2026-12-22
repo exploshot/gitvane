@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Output;
 use store::engine::{
-    DEFAULT_COMMIT_LIMITS, EXPORT_MAGIC, Engine, PROBE_SYNCED, RecordKey, WriteSet,
+    DEFAULT_COMMIT_LIMITS, EXPORT_MAGIC, Engine, RecordKey, STACK_PLAN_TITLES, WriteSet,
 };
 
 const ENGINE_FILE: &str = "durable.engine.redb";
@@ -32,7 +32,7 @@ fn seed(data_dir: &Path) {
     let engine = Engine::open(&data_dir.join(ENGINE_FILE), DEFAULT_COMMIT_LIMITS).unwrap();
     for key in RECORD_KEYS {
         let mut set = WriteSet::new();
-        set.put(&PROBE_SYNCED, &RecordKey::new().text(key), &RECORD_VALUE.to_owned()).unwrap();
+        set.put(&STACK_PLAN_TITLES, &RecordKey::new().text(key), &RECORD_VALUE.to_owned()).unwrap();
         engine.submit(set).unwrap().wait().unwrap();
     }
     engine.close().unwrap();
@@ -45,7 +45,7 @@ fn read_all(data_dir: &Path) -> Vec<Option<String>> {
         .iter()
         .map(|key| {
             snapshot
-                .get(&PROBE_SYNCED, &RecordKey::new().text(key))
+                .get(&STACK_PLAN_TITLES, &RecordKey::new().text(key))
                 .unwrap()
                 .map(|record| record.value)
         })

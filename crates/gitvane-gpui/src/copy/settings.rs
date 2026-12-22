@@ -151,7 +151,6 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches.", "Creation", ""),
         SettingId::PruneStaleOnOpen => setting("Prune on open", "Prune stale worktrees on open.", "Maintenance", ""),
         SettingId::StructuralMerge => setting("Structural merge", "Resolve merges structurally.", "Merging", ""),
-        SettingId::OsSandboxAgents => setting("OS sandbox", "Run agents in an OS sandbox.", "Isolation", ""),
         SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Sync pull requests in the background.", "Synchronisation", ""),
         SettingId::FetchPrune => setting("Prune on fetch", "Prune deleted remote branches.", "Fetch", "delete remote branches"),
         SettingId::FetchTags => setting("Fetch tags", "Fetch tags with every fetch.", "Fetch", ""),
@@ -276,7 +275,7 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
         (ManagedPage::ModelProviders, _) => Some("Providers and accounts"),
         (ManagedPage::GuestImage, _) => Some("Image status"),
         (ManagedPage::About, _) => Some("This installation"),
-        (ManagedPage::GitAccounts, _) | (ManagedPage::UserLayers, _) => None,
+        (ManagedPage::GitAccounts | ManagedPage::TeamSpace | ManagedPage::UserLayers, _) => None,
     }
 }
 
@@ -285,6 +284,7 @@ pub fn page_description(page: ManagedPage) -> &'static str {
         ManagedPage::GitAccounts => {
             "Connect or disconnect GitHub and GitLab accounts and the YouTrack and Jira issue trackers used for repository issues and pull requests."
         }
+        ManagedPage::TeamSpace => super::SPACE_PAGE_DESCRIPTION,
         ManagedPage::ModelProviders => "Manage model providers and their connections.",
         ManagedPage::GuestImage => super::GUEST_IMAGE_EXPLANATION,
         ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,
@@ -346,8 +346,6 @@ pub const EFFECT_SIGNING: &str = "Commit signing";
 pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
 pub const EFFECT_KEYBOARD: &str = "Shortcuts are listed on the Keyboard page.";
 pub const EFFECT_BACKEND: &str = "Isolation in use";
-pub const EFFECT_NETWORK: &str = "Network";
-pub const EFFECT_NETWORK_OFF: &str = "Off";
 pub const EFFECT_ENGINE_SCOPE: &str =
     "Fetch and push apply to this repository and its current branch.";
 pub const EFFECT_ENGINE_NO_REPOSITORY: &str =

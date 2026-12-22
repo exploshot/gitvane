@@ -14,12 +14,12 @@ use serde::Serialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    GuestLiveness, PreviewAdapterSnapshot, PreviewComparisonIdentities,
-    PreviewComparisonIdentityOutcome, PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity,
-    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
-    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
+    GuestLiveness, PreviewComparisonIdentities, PreviewComparisonIdentityOutcome,
+    PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
+    preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -131,6 +131,14 @@ impl PreviewLogs {
         }
         Ok(())
     }
+
+    fn ends_with(&self, suffix: &[u8]) -> bool {
+        if suffix.len() > self.bytes.len() {
+            return false;
+        }
+        let skip = self.bytes.len() - suffix.len();
+        self.bytes.iter().skip(skip).eq(suffix.iter())
+    }
 }
 
 fn invalid() -> Error {
@@ -167,14 +175,6 @@ pub fn active_preview_session_count(store: &SqlStore) -> Result<usize> {
         .count())
 }
 
-pub fn prepare_preview_workspace(
-    authorization: &PreviewStartAuthorization,
-    repository_path: &str,
-    proposal: &PreviewProposal,
-) -> Result<git_engine::PreviewSnapshot> {
-    prepare_preview_workspace_recorded(authorization, repository_path, proposal, |_| Ok(()))
-}
-
 pub fn prepare_preview_workspace_recorded(
     authorization: &PreviewStartAuthorization,
     repository_path: &str,
@@ -201,7 +201,9 @@ pub fn prepare_preview_workspace_recorded(
             &proposal.project_root,
         )
         .map(|_| ())
-        .map_err(|_| Error::Validation { reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned() })
+        .map_err(|error| Error::Validation {
+            reason: format!("{PREVIEW_PROJECT_ROOT_UNAVAILABLE}: {error}"),
+        })
     };
     if let Err(primary) = root {
         return match workspace.remove() {
@@ -230,12 +232,6 @@ pub struct PreviewService {
     guest_layers: Arc<dyn PreviewGuestLayers>,
 }
 
-pub struct PreviewAdapterSource {
-    pub root: PathBuf,
-    pub source_prefix: String,
-    pub revision_files: Vec<String>,
-}
-
 enum PreviewWorkspace {
     Preparing {
         cancelled: bool,
@@ -245,7 +241,6 @@ enum PreviewWorkspace {
     },
     Live {
         snapshot: git_engine::PreviewSnapshot,
-        project_root: String,
         guest: Arc<dyn PreviewGuest>,
         guest_running: bool,
         last_activity: Instant,
@@ -459,28 +454,15 @@ impl PreviewService {
             residues.insert((snapshot.identity, snapshot.generation));
         }
         for (identity, generation) in residues {
-            let outcome: Result<()> = (|| {
-                if !Self::claim_for_recovery(
-                    store,
-                    &mut claims,
-                    &identity,
-                    generation,
-                    owner_process_identity,
-                )? {
-                    return Ok(());
-                }
-                let session =
-                    store.get_preview_session(identity.clone())?.ok_or_else(state_error)?;
-                Self::drain_recorded_residue_with(
-                    store,
-                    launcher,
-                    &identity,
-                    generation,
-                    false,
-                    session.cleanup_error || unproven_vms.contains(&identity),
-                )
-                .map(|_| ())
-            })();
+            let outcome = Self::recover_residue(
+                store,
+                launcher,
+                &mut claims,
+                &identity,
+                generation,
+                owner_process_identity,
+                &unproven_vms,
+            );
             if let Err(error) = outcome {
                 Self::report_recovery_failure(store, &identity, generation, &error);
                 unavailable.insert(identity, PreviewUnavailable::Workspace);
@@ -544,6 +526,30 @@ impl PreviewService {
         }
         store.recover_preview_sessions()?;
         Ok(unavailable)
+    }
+
+    fn recover_residue(
+        store: &SqlStore,
+        launcher: &dyn PreviewGuestLauncher,
+        claims: &mut BTreeMap<PreviewIdentity, bool>,
+        identity: &PreviewIdentity,
+        generation: u64,
+        owner_process_identity: &str,
+        unproven_vms: &BTreeSet<PreviewIdentity>,
+    ) -> Result<()> {
+        if !Self::claim_for_recovery(store, claims, identity, generation, owner_process_identity)? {
+            return Ok(());
+        }
+        let session = store.get_preview_session(identity.clone())?.ok_or_else(state_error)?;
+        Self::drain_recorded_residue_with(
+            store,
+            launcher,
+            identity,
+            generation,
+            false,
+            session.cleanup_error || unproven_vms.contains(identity),
+        )
+        .map(|_| ())
     }
 
     fn report_recovery_failure(
@@ -1049,63 +1055,6 @@ impl PreviewService {
         self.poll_session(identity, true)
     }
 
-    pub fn invalidate_adapter(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
-        crate::preview_mapping::invalidate(&self.store, identity, generation)
-    }
-
-    pub fn publish_adapter(
-        &self,
-        identity: PreviewIdentity,
-        generation: u64,
-        adapter: PreviewAdapterSnapshot,
-        changed_paths: Option<Vec<String>>,
-    ) -> Result<Option<PreviewAdapterSnapshot>> {
-        let Some(source) = self.live_adapter_source(&identity, generation)? else {
-            return Ok(None);
-        };
-        if !crate::preview_mapping::publish(
-            &self.store,
-            identity.clone(),
-            generation,
-            source.source_prefix,
-            adapter,
-            changed_paths,
-        )? {
-            return Ok(None);
-        }
-        crate::preview_mapping::read_session_adapter(&self.store, &identity, generation)
-    }
-
-    pub fn live_adapter_source(
-        &self,
-        identity: &PreviewIdentity,
-        generation: u64,
-    ) -> Result<Option<PreviewAdapterSource>> {
-        let live = self.live.lock().map_err(|_| state_error())?;
-        let Some(PreviewWorkspace::Live { snapshot, project_root, .. }) = live.get(identity) else {
-            return Ok(None);
-        };
-        let Some(session) = self.store.get_preview_session(identity.clone())? else {
-            return Ok(None);
-        };
-        if session.generation != generation {
-            return Ok(None);
-        }
-        let source_prefix =
-            if project_root == "." { String::new() } else { format!("{project_root}/") };
-        let revision_files = snapshot
-            .vue_sources()
-            .iter()
-            .filter(|path| path.starts_with(&source_prefix))
-            .cloned()
-            .collect();
-        Ok(Some(PreviewAdapterSource {
-            root: snapshot.path().to_path_buf(),
-            source_prefix,
-            revision_files,
-        }))
-    }
-
     pub fn bootstrap_url(
         &self,
         identity: &PreviewIdentity,
@@ -1249,10 +1198,11 @@ impl PreviewService {
         }
         drop(live);
         if let Some((reason, failure)) = terminal {
-            self.stop_live(identity.clone(), session.generation, reason, failure)?;
+            let stopped = self.stop_live(identity.clone(), session.generation, reason, failure);
             if let Some(error) = &guest_failure {
                 self.record_session_error(&identity, session.generation, error)?;
             }
+            stopped?;
             session = match self.store.get_preview_session(identity.clone()) {
                 Ok(Some(session)) => session,
                 Ok(None) => {
@@ -1576,7 +1526,6 @@ impl PreviewService {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
         }
         let directory = workspace.path().join(&launch_proposal.project_root);
-        let launch_project_root = launch_proposal.project_root.clone();
         let launcher = Arc::clone(&self.launcher);
         let store = Arc::clone(&self.store);
         let launch_identity = session.identity.clone();
@@ -1689,7 +1638,6 @@ impl PreviewService {
             session.identity.clone(),
             PreviewWorkspace::Live {
                 snapshot: workspace,
-                project_root: launch_project_root,
                 guest,
                 guest_running: true,
                 last_activity: self.clock.now(),
@@ -1769,7 +1717,16 @@ impl PreviewService {
                                 }
                                 last_error = Some(text);
                             }
-                            true
+                            match monitor.live.lock() {
+                                Ok(guard) => guard.contains_key(&monitor_identity),
+                                Err(_) => {
+                                    tracing::error!(
+                                        identity = ?monitor_identity,
+                                        "preview monitor live registry lock poisoned, stopping"
+                                    );
+                                    false
+                                }
+                            }
                         }
                     };
                     if !active {
@@ -1780,7 +1737,7 @@ impl PreviewService {
             return Ok(PreviewStartOutcome::Session(running));
         }
         drop(live);
-        self.stop_live(
+        let stopped = self.stop_live(
             session.identity.clone(),
             session.generation,
             PreviewStopReason::Cancelled,
@@ -1789,10 +1746,11 @@ impl PreviewService {
             } else {
                 guest_exited.then_some(PreviewFailure::Guest)
             },
-        )?;
+        );
         if let Err(error) = guest_exit {
             self.record_session_error(&session.identity, session.generation, &error)?;
         }
+        stopped?;
         Ok(PreviewStartOutcome::Unavailable(if missing_endpoint || guest_exited {
             PreviewUnavailable::GuestRuntime
         } else {
@@ -1823,10 +1781,8 @@ impl PreviewService {
             )?;
         }
         let entry = live.remove(&identity).ok_or_else(state_error)?;
-        let (snapshot, project_root, guest) = match entry {
-            PreviewWorkspace::Live { snapshot, project_root, guest, .. } => {
-                (snapshot, project_root, guest)
-            }
+        let (snapshot, guest) = match entry {
+            PreviewWorkspace::Live { snapshot, guest, .. } => (snapshot, guest),
             _ => return Err(state_error()),
         };
         let first_logs = self.drain_guest_logs(&identity, &guest);
@@ -1850,7 +1806,6 @@ impl PreviewService {
                 identity.clone(),
                 PreviewWorkspace::Live {
                     snapshot,
-                    project_root,
                     guest,
                     guest_running,
                     last_activity: self.clock.now(),
@@ -1950,8 +1905,12 @@ impl PreviewService {
         let capacity =
             PREVIEW_LOG_CAPACITY_BYTES.checked_div(logs.len()).ok_or_else(state_error)?;
         let buffer = logs.get_mut(identity).ok_or_else(state_error)?;
+        let line = format!("{error}\n");
+        if buffer.ends_with(line.as_bytes()) {
+            return Ok(());
+        }
         buffer.trim_to(capacity)?;
-        buffer.push(format!("{error}\n").as_bytes(), capacity)?;
+        buffer.push(line.as_bytes(), capacity)?;
         self.store.put_preview_logs(
             identity.clone(),
             generation,

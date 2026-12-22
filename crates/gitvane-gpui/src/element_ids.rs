@@ -1206,7 +1206,7 @@ pub const ACCOUNT_CONNECT_SELECTOR: &str = "account-connect";
 pub const ACCOUNT_SIGN_IN_SELECTOR: &str = "account-sign-in";
 pub const ACCOUNT_SIGN_IN_CODE_SELECTOR: &str = "account-sign-in-code";
 pub const ACCOUNT_SIGN_IN_NOTE_SELECTOR: &str = "account-sign-in-note";
-pub const ACCOUNT_TOGGLE_ID: &str = "account-toggle";
+pub const ACCOUNT_OPEN_ID: &str = "account-open";
 pub const ACCOUNT_SIGN_IN_GITHUB_ID: &str = "account-sign-in-github";
 pub const ACCOUNT_SIGN_IN_GITLAB_ID: &str = "account-sign-in-gitlab";
 pub const ACCOUNT_SIGN_IN_CANCEL_ID: &str = "account-sign-in-cancel";
@@ -1230,7 +1230,8 @@ pub const ACCOUNT_TRACKERS_EMPTY_SELECTOR: &str = "account-trackers-empty";
 pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
 pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";
 pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";
-pub const ACCOUNT_CANCEL_EDIT_ID: &str = "account-cancel-edit";
+pub const ACCOUNT_CANCEL_ID: &str = "account-cancel";
+pub const FORM_DIALOG_BODY_ID: &str = "form-dialog-body";
 pub const ACCOUNT_BIND_PREFIXES_ID: &str = "account-bind-prefixes";
 pub const ACCOUNT_CLEAR_PREFIXES_ID: &str = "account-clear-prefixes";
 pub const ACCOUNT_REMOVE_REMAINING_ID: &str = "account-remove-remaining";
@@ -1337,6 +1338,7 @@ pub const SUBMODULE_MODAL_EMPTY_SELECTOR: &str = "submodule-modal-empty";
 pub const SUBMODULE_MODAL_CLOSE_ID: &str = "submodule-modal-close";
 pub const SUBMODULE_MODAL_FIND_ID: &str = "submodule-modal-find";
 pub const SUBMODULE_MODAL_LIST_ID: &str = "submodule-modal-list";
+pub const SUBMODULE_MODAL_MORE_ID: &str = "submodule-modal-more";
 pub const SUBMODULE_MODAL_CHECKOUT_ID: &str = "submodule-modal-checkout";
 const SUBMODULE_MODAL_COPY_PREFIX: &str = "submodule-modal-copy-";
 const SUBMODULE_MODAL_ACTION_PREFIX: &str = "submodule-modal-action-";
@@ -1355,7 +1357,6 @@ pub const AUTHORIZE_GRANT_ID: &str = "repo-settings-authorize-grant";
 pub const REPO_SETTINGS_CLOSE_ID: &str = "repo-settings-close";
 pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";
 pub const REPO_SETTINGS_SLUG_INTEGRATIONS: &str = "integrations";
-pub const REPO_SETTINGS_SLUG_AGENTS: &str = "agents";
 pub const REPO_SETTINGS_SLUG_RULES: &str = "rules";
 pub const REPO_SETTINGS_SLUG_ACCESS: &str = "access";
 const REPO_SETTINGS_TAB_PREFIX: &str = "repo-settings-tab-";
@@ -1517,7 +1518,6 @@ pub const WORKER_LOGS_ID: &str = "remote-worker-logs-scroll";
 pub const WORKER_LOGS_SELECTOR: &str = "remote-worker-logs";
 pub const WORKER_PROFILE_SELECTOR: &str = "remote-worker-profile-control";
 pub const WORKER_INPUT_SELECTOR: &str = "remote-worker-input-control";
-pub const WORKER_LAUNCH_SELECTOR: &str = WORKER_LAUNCH_ID;
 pub const MODEL_TILE_CLAUDE_ID: &str = "model-tile-claude-code";
 pub const MODEL_TILE_CODEX_ID: &str = "model-tile-codex";
 pub const MODEL_CAPACITY_ID: &str = "model-capacity";
@@ -2144,43 +2144,25 @@ pub fn diff_thread_body_id(thread: usize, comment: usize) -> SharedString {
     SharedString::from(format!("{DIFF_THREAD_BODY_PREFIX}{thread}-{comment}"))
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum ThreadControl {
-    Expand,
-    Hide,
-    Edit,
-    Apply,
-    Reply,
-    Resolve,
-    Minimize,
-    Delete,
-    DismissReview,
-    Confirm,
-    Cancel,
-    React(usize),
-    AddReaction,
-    Classifier(usize),
-}
-
-impl ThreadControl {
-    fn suffix(self) -> String {
-        match self {
-            Self::Expand => THREAD_CONTROL_EXPAND.to_owned(),
-            Self::Hide => THREAD_CONTROL_HIDE.to_owned(),
-            Self::Edit => THREAD_CONTROL_EDIT.to_owned(),
-            Self::Apply => THREAD_CONTROL_APPLY.to_owned(),
-            Self::Reply => THREAD_CONTROL_REPLY.to_owned(),
-            Self::Resolve => THREAD_CONTROL_RESOLVE.to_owned(),
-            Self::Minimize => THREAD_CONTROL_MINIMIZE.to_owned(),
-            Self::Delete => THREAD_CONTROL_DELETE.to_owned(),
-            Self::DismissReview => THREAD_CONTROL_DISMISS_REVIEW.to_owned(),
-            Self::Confirm => THREAD_CONTROL_CONFIRM.to_owned(),
-            Self::Cancel => THREAD_CONTROL_CANCEL.to_owned(),
-            Self::React(slot) => format!("{THREAD_CONTROL_REACT}{slot}"),
-            Self::AddReaction => THREAD_CONTROL_ADD_REACTION.to_owned(),
-            Self::Classifier(slot) => format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),
-        }
+crate::model::enum_metadata! {
+    #[derive(Debug, Clone, Copy)]
+    pub enum ThreadControl {
+        Expand => (THREAD_CONTROL_EXPAND.to_owned(),),
+        Hide => (THREAD_CONTROL_HIDE.to_owned(),),
+        Edit => (THREAD_CONTROL_EDIT.to_owned(),),
+        Apply => (THREAD_CONTROL_APPLY.to_owned(),),
+        Reply => (THREAD_CONTROL_REPLY.to_owned(),),
+        Resolve => (THREAD_CONTROL_RESOLVE.to_owned(),),
+        Minimize => (THREAD_CONTROL_MINIMIZE.to_owned(),),
+        Delete => (THREAD_CONTROL_DELETE.to_owned(),),
+        DismissReview => (THREAD_CONTROL_DISMISS_REVIEW.to_owned(),),
+        Confirm => (THREAD_CONTROL_CONFIRM.to_owned(),),
+        Cancel => (THREAD_CONTROL_CANCEL.to_owned(),),
+        React(slot: usize) => (format!("{THREAD_CONTROL_REACT}{slot}"),),
+        AddReaction => (THREAD_CONTROL_ADD_REACTION.to_owned(),),
+        Classifier(slot: usize) => (format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),),
     }
+    suffix: String = 0;
 }
 
 pub fn thread_control_id(
@@ -2903,3 +2885,14 @@ pub fn pr_defer_preset_id(minutes: u64) -> String {
 pub const HOVERCARD_FOOTER_SELECTOR: &str = "hovercard-footer";
 pub const ISSUE_RICH_CONTENT_SELECTOR: &str = "issue-rich-content";
 pub const ISSUE_CARD_SECTIONS_SELECTOR: &str = "issue-card-sections";
+
+pub const SPACE_DIALOG_SELECTOR: &str = "space-dialog";
+pub const SPACE_DIALOG_CANCEL_ID: &str = "space-dialog-cancel";
+pub const SPACE_DIALOG_SUBMIT_ID: &str = "space-dialog-submit";
+pub const SPACE_DIALOG_CONFIRM_ID: &str = "space-dialog-confirm";
+pub const SPACE_DIALOG_COPY_ID: &str = "space-dialog-copy";
+pub const SPACE_FINGERPRINT_SELECTOR: &str = "space-fingerprint";
+
+pub fn space_control_id(control: &str, target: &str) -> SharedString {
+    SharedString::from(format!("space-{control}-{target}"))
+}

@@ -398,16 +398,6 @@ fn adapter_source(
     })
 }
 
-pub async fn snapshot_source(
-    store: &Arc<store::SqlStore>,
-    app_data_dir: &Path,
-    connection: Arc<dyn SubmissionConnection>,
-    key: &PullRequestSnapshotKey,
-) -> Result<AdapterSnapshotSource, Error> {
-    let resolved = resolve_key(store, key).await?;
-    adapter_source(store, app_data_dir, connection, key, &resolved)
-}
-
 pub struct ProviderSnapshotSources {
     pub provider: Arc<ProviderService>,
     pub store: Arc<store::SqlStore>,

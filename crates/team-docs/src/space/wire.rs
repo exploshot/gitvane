@@ -1,6 +1,6 @@
 use shared_errors::{Error, RelaySpaceError, Result};
 
-pub(crate) fn refuse(reason: RelaySpaceError) -> Error {
+pub fn refuse(reason: RelaySpaceError) -> Error {
     Error::RelaySpace { reason }
 }
 

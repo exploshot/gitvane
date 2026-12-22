@@ -288,14 +288,6 @@ impl AgentEnvironmentCache {
             && self.setup_recorded_unlocked(selected.key())?)
     }
 
-    pub fn setup_recorded(&self, key: &str) -> Result<bool> {
-        if !valid_key(key) {
-            return Err(failure("key", "invalid snapshot key"));
-        }
-        let _lock = self.lock()?;
-        self.setup_recorded_unlocked(key)
-    }
-
     fn setup_recorded_unlocked(&self, key: &str) -> Result<bool> {
         let path = self.directory.join(setup_name(key));
         match fs::symlink_metadata(&path) {
@@ -384,44 +376,6 @@ impl AgentEnvironmentCache {
             .persist(self.directory.join(setup_decision_name(key)))
             .map_err(|error| failure("publish_decision", error))?;
         Ok(())
-    }
-
-    pub fn last_setup_skipped(&self, key: &str) -> Result<Option<bool>> {
-        if !valid_key(key) {
-            return Err(failure("key", "invalid snapshot key"));
-        }
-        let _lock = self.lock()?;
-        let path = self.directory.join(setup_decision_name(key));
-        match fs::symlink_metadata(&path) {
-            Ok(_) => {
-                let file = private_file(&path)?;
-                let mut contents = Vec::new();
-                file.take(MAX_RECORD_READ_BYTES)
-                    .read_to_end(&mut contents)
-                    .map_err(|error| failure("read_decision", error))?;
-                if contents == SETUP_RAN_BYTES {
-                    Ok(Some(false))
-                } else if contents == SETUP_SKIPPED_BYTES {
-                    Ok(Some(true))
-                } else {
-                    Err(failure("read_decision", "invalid setup decision"))
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(failure("decision_metadata", error)),
-        }
-    }
-
-    pub fn restore_into(&self, key: &str, destination: &mut File) -> Result<bool> {
-        Ok(self.restore_into_with_source(key, destination)?.is_some())
-    }
-
-    pub fn restore_into_with_source(
-        &self,
-        key: &str,
-        destination: &mut File,
-    ) -> Result<Option<File>> {
-        self.restore_into_with_source_checked(key, None, destination)
     }
 
     pub fn restore_selected_into_with_source(

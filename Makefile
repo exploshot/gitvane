@@ -114,7 +114,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
+override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
 override LEASE_WRAP :=
 override GATE_WRAP :=
 override GATE_HELD :=
@@ -200,13 +200,19 @@ build-cli:
 	$(GATE_PRECOMMAND) mkdir -p "dist/cli/$$target"; \
 	temporary=$$($(GATE_PRECOMMAND) mktemp -d "dist/cli/$$target/.bundle.XXXXXX"); \
 	$(DAGGER_RUN) "$$@" export --path="$$temporary"; \
-	$(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "$$temporary" "dist/cli/$$target"; \
+	failed="dist/cli/$$target/.failed-bundle"; \
+	if ! $(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "$$temporary" "dist/cli/$$target"; then \
+		$(GATE_PRECOMMAND) rm -rf "$$failed"; $(GATE_PRECOMMAND) mv "$$temporary" "$$failed"; temporary=; \
+		echo "build-cli: install failed, bundle kept; rerun: python3 tools/ci/install_cli.py $$failed dist/cli/$$target" >&2; exit 1; \
+	fi; \
+	$(GATE_PRECOMMAND) rm -rf "$$failed"; \
 	echo "CLI exported to dist/cli/$$target"
 
 .PHONY: install-cli
 install-cli: build-cli
 	@$(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "dist/cli/$$CLI_TARGET" "$$CLI_INSTALL_DIR" && \
-		test -L "$$CLI_INSTALL_DIR/gv" && test -L "$$CLI_INSTALL_DIR/gitvane-structural-helper"
+		test -L "$$CLI_INSTALL_DIR/gv" && test -L "$$CLI_INSTALL_DIR/gitvane-structural-helper" || \
+		{ echo "install-cli: failed, bundle kept; rerun: python3 tools/ci/install_cli.py dist/cli/$$CLI_TARGET $$CLI_INSTALL_DIR" >&2; exit 1; }
 
 lint:
 	$(DAGGER_RUN) fmt-check --source=.
@@ -237,6 +243,12 @@ test-store-sql:
 
 lint-musl:
 	$(DAGGER_RUN) musl-clippy --source=.
+
+.PHONY: lint-macos
+lint-macos:
+	@set -eu; sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
+	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'lint-macos: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+	$(DAGGER_RUN) lint-macos --source=. --macos-sdk="$$sdk"
 
 .PHONY: test-history-index
 test-history-index:

@@ -7,12 +7,10 @@ pub const ACCOUNTS_EMPTY: &str =
     "Connect a GitHub or GitLab account to load repository issues and pull requests.";
 pub const ACCOUNT_MENU: &str = "Account menu";
 pub const ACCOUNT_MANAGE: &str = "Manage accounts";
-pub const ACCOUNT_ADD: &str = "Add account";
 pub const ACCOUNT_CARD_DESCRIPTION: &str = "Git hosts you are signed in to. \
     Sign in or connect a token to browse repositories and pull requests.";
 pub const ACCOUNT_TRACKERS_DESCRIPTION: &str =
     "Issue trackers such as YouTrack and Jira used to link issues to commits and branches.";
-pub const ACCOUNT_CLOSE_FORM: &str = "Close connection form";
 pub const ACCOUNT_SIGN_IN_HELP: &str = "GitVane opens your browser to authorise this device. \
     Tokens are saved in the OS keychain.";
 pub const ACCOUNT_SIGN_IN_GITHUB: &str = "Sign in with GitHub";
@@ -77,12 +75,12 @@ pub const ACCOUNT_SOURCE: &str = "Source";
 pub const ACCOUNT_PROXY: &str = "Proxy URL";
 pub const ACCOUNT_TRUSTED_ROOT: &str = "Trusted CA certificate (PEM)";
 pub const ACCOUNT_CONNECT: &str = "Connect account";
-pub const ACCOUNT_CONNECT_TRACKER_SUBMIT: &str = "Connect";
+pub const ACCOUNT_CONNECT_SUBMIT: &str = "Connect";
 pub const ACCOUNT_SAVE_EDIT: &str = "Save";
 pub const ACCOUNT_REPLACE_TOKEN_ACTION: &str = "Replace token";
 pub const ACCOUNT_REPLACE_TOKEN: &str = "Replace token and save";
 pub const ACCOUNT_REMOVE_REMAINING: &str = "Remove remaining credentials";
-pub const ACCOUNT_CANCEL_EDIT: &str = "Cancel edit";
+pub const ACCOUNT_EDIT_TRACKER: &str = "Edit issue tracker";
 pub const ACCOUNT_LABEL: &str = "Connection name";
 pub const ACCOUNT_LABEL_PLACEHOLDER: &str = "Defaults to the site address";
 pub const ACCOUNT_PREFIXES: &str = "Project key override";

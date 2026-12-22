@@ -16,30 +16,15 @@ use crate::molecules::{
 use crate::theme;
 use gpui_base::v_flex;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToastKind {
-    Error,
-    Warning,
-    Success,
-}
-
-impl ToastKind {
-    pub fn border(self) -> u32 {
-        let palette = theme::palette();
-        match self {
-            Self::Error => palette.danger,
-            Self::Warning => palette.warning,
-            Self::Success => palette.success,
-        }
+crate::model::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ToastKind {
+        Error => (theme::palette().danger, IconName::CircleX),
+        Warning => (theme::palette().warning, IconName::TriangleAlert),
+        Success => (theme::palette().success, IconName::CircleCheck),
     }
-
-    pub fn icon(self) -> IconName {
-        match self {
-            Self::Error => IconName::CircleX,
-            Self::Warning => IconName::TriangleAlert,
-            Self::Success => IconName::CircleCheck,
-        }
-    }
+    border: u32 = 0;
+    icon: IconName = 1;
 }
 
 pub struct ToastCardProps {

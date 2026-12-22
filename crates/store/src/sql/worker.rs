@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use shared_errors::{AgentBusRejection, AgentRunError, Error, FlowRejection, Result};
+use shared_errors::{
+    AgentBusRejection, AgentRunError, Error, FlowRejection, RelaySpaceError, Result,
+};
 use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
@@ -81,6 +83,7 @@ use crate::sql::stack_records::{
 };
 use crate::sql::store;
 use crate::sql::subjects::STORE_SUBJECT;
+use crate::sql::team_spaces::SpaceKey;
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderHost,
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, StoredProviderKind,
@@ -103,6 +106,7 @@ const READER_LANE: usize = 0;
 
 const WORKER_THREAD_NAME: &str = "ngg-sql-store";
 const DISPATCH_OPERATION: &str = "sql_store_dispatch";
+const PROFILE_CHANGES_OPERATION: &str = "sql_profile_changes";
 const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
 const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
@@ -208,8 +212,23 @@ pub struct SqlStore {
     multiplan_changes: Arc<tokio::sync::Notify>,
     run_state_observers: Mutex<Vec<RunStateObserver>>,
     issue_cache: OnceLock<Arc<StoreHandle>>,
-    #[cfg(feature = "test-support")]
-    recent_repository_writes_refused: AtomicBool,
+}
+
+pub struct ProfileChanges {
+    revisions: watch::Receiver<u64>,
+    store: Arc<SqlStore>,
+}
+
+impl ProfileChanges {
+    pub async fn changed(&mut self) -> Result<()> {
+        self.revisions.changed().await.map_err(sql_err(PROFILE_CHANGES_OPERATION, STORE_SUBJECT))
+    }
+}
+
+impl Drop for ProfileChanges {
+    fn drop(&mut self) {
+        self.store.profile_changes.deactivate();
+    }
 }
 
 pub struct ReviewSubmissionGuard {
@@ -227,7 +246,7 @@ impl RecoveryWatcher {
     }
 }
 
-pub struct ProviderRepositoryGuard {
+pub struct FileGuard {
     #[cfg(unix)]
     _lock: std::os::fd::OwnedFd,
 }
@@ -283,28 +302,6 @@ fn release_flow_execution_file_lock(lock: &Option<std::os::fd::OwnedFd>) {
     }
 }
 
-#[cfg(all(unix, feature = "test-support"))]
-fn duplicate_flow_execution_file_lock(
-    lock: &Option<std::os::fd::OwnedFd>,
-    operation: &'static str,
-) -> Result<std::os::fd::OwnedFd> {
-    let lock = lock.as_ref().ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
-    rustix::io::dup(lock).map_err(sql_err(operation, STORE_SUBJECT))
-}
-
-#[cfg(all(unix, feature = "test-support"))]
-impl FlowExecutionDriverLock {
-    pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
-        duplicate_flow_execution_file_lock(&self._file.lock, FLOW_EXECUTION_DRIVER_LOCK_OPERATION)
-    }
-}
-
-#[cfg(all(unix, feature = "test-support"))]
-impl FlowExecutionDecisionLock {
-    pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
-        duplicate_flow_execution_file_lock(&self._file.lock, FLOW_EXECUTION_DECISION_LOCK_OPERATION)
-    }
-}
 #[cfg(unix)]
 const FLOW_EXECUTION_DRIVER_LOCK_PREFIX: &str = "-flow-execution-";
 const FLOW_EXECUTION_DRIVER_LOCK_SUFFIX: &str = ".lock";
@@ -397,41 +394,58 @@ fn acquire_flow_execution_decision_lock(
 
 const PROVIDER_REPOSITORY_LOCK_OPERATION: &str = "sql_provider_repository_lock";
 const PROVIDER_REPOSITORY_LOCK_PREFIX: &str = "-provider-repository-";
-const PROVIDER_REPOSITORY_LOCK_SUFFIX: &str = ".lock";
+const SPACE_LOCK_OPERATION: &str = "space_lock";
+const SPACE_LOCK_PREFIX: &str = "-space-";
+const SPACE_LOCK_ATTEMPTS: usize = 100;
+const SPACE_LOCK_RETRY: Duration = Duration::from_millis(100);
+const FILE_LOCK_OPERATION: &str = "file_lock";
+const FILE_LOCK_SUFFIX: &str = ".lock";
 #[cfg(not(unix))]
-const PROVIDER_REPOSITORY_LOCK_UNSUPPORTED: &str =
-    "cross-process provider repository locking requires unix";
+const FILE_LOCK_UNSUPPORTED: &str = "cross-process locking requires unix";
 
 #[cfg(unix)]
-fn acquire_provider_repository_guard(
-    path: PathBuf,
-    provider_repository_id: RecordId,
-) -> Result<ProviderRepositoryGuard> {
-    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+fn open_lock_file(
+    path: &Path,
+    name: &str,
+    operation: &'static str,
+) -> Result<std::os::fd::OwnedFd> {
+    use rustix::fs::{Mode, OFlags, open};
 
-    let suffix = format!(
-        "{PROVIDER_REPOSITORY_LOCK_PREFIX}{}{PROVIDER_REPOSITORY_LOCK_SUFFIX}",
-        provider_repository_id.as_str()
-    );
-    let lock_path = sidecar_path(&path, &suffix);
+    let lock_path = sidecar_path(path, &format!("{name}{FILE_LOCK_SUFFIX}"));
     crate::secure_fs::create_private_file(&lock_path)?;
-    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT))?;
-    flock(&lock, FlockOperation::LockExclusive)
-        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT))?;
-    Ok(ProviderRepositoryGuard { _lock: lock })
+    open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(operation, STORE_SUBJECT))
+}
+
+#[cfg(unix)]
+fn acquire_file_guard(path: &Path, name: &str, operation: &'static str) -> Result<FileGuard> {
+    use rustix::fs::{FlockOperation, flock};
+
+    let lock = open_lock_file(path, name, operation)?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(sql_err(operation, STORE_SUBJECT))?;
+    Ok(FileGuard { _lock: lock })
+}
+
+#[cfg(unix)]
+fn try_file_guard(path: &Path, name: &str, operation: &'static str) -> Result<Option<FileGuard>> {
+    use rustix::fs::{FlockOperation, flock};
+
+    let lock = open_lock_file(path, name, operation)?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(FileGuard { _lock: lock })),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(sql_err(operation, STORE_SUBJECT)(error)),
+    }
 }
 
 #[cfg(not(unix))]
-fn acquire_provider_repository_guard(
-    _path: PathBuf,
-    _provider_repository_id: RecordId,
-) -> Result<ProviderRepositoryGuard> {
-    Err(sql_failure(
-        PROVIDER_REPOSITORY_LOCK_OPERATION,
-        STORE_SUBJECT,
-        PROVIDER_REPOSITORY_LOCK_UNSUPPORTED.to_owned(),
-    ))
+fn try_file_guard(_path: &Path, _name: &str, operation: &'static str) -> Result<Option<FileGuard>> {
+    Err(sql_failure(operation, STORE_SUBJECT, FILE_LOCK_UNSUPPORTED.to_owned()))
+}
+
+#[cfg(not(unix))]
+fn acquire_file_guard(_path: &Path, _name: &str, operation: &'static str) -> Result<FileGuard> {
+    Err(sql_failure(operation, STORE_SUBJECT, FILE_LOCK_UNSUPPORTED.to_owned()))
 }
 
 #[cfg(unix)]
@@ -635,15 +649,37 @@ impl SqlStore {
     pub async fn lock_provider_repository(
         &self,
         provider_repository_id: RecordId,
-    ) -> Result<ProviderRepositoryGuard> {
-        let path = self.path.clone();
-        tokio::task::spawn_blocking(move || {
-            acquire_provider_repository_guard(path, provider_repository_id)
+    ) -> Result<FileGuard> {
+        let name = format!("{PROVIDER_REPOSITORY_LOCK_PREFIX}{}", provider_repository_id.as_str());
+        self.lock_file(move |path| {
+            acquire_file_guard(path, &name, PROVIDER_REPOSITORY_LOCK_OPERATION)
         })
         .await
-        .map_err(|error| {
-            sql_failure(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT, error.to_string())
-        })?
+    }
+
+    pub async fn lock_space(&self, space: &SpaceKey) -> Result<FileGuard> {
+        let name = format!("{SPACE_LOCK_PREFIX}{:032x}", u128::from_be_bytes(*space));
+        for _ in 0..SPACE_LOCK_ATTEMPTS {
+            let name = name.clone();
+            let guard = self
+                .lock_file(move |path| try_file_guard(path, &name, SPACE_LOCK_OPERATION))
+                .await?;
+            if let Some(guard) = guard {
+                return Ok(guard);
+            }
+            tokio::time::sleep(SPACE_LOCK_RETRY).await;
+        }
+        Err(Error::RelaySpace { reason: RelaySpaceError::Busy })
+    }
+
+    async fn lock_file<T: Send + 'static>(
+        &self,
+        lock: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || lock(&path))
+            .await
+            .map_err(|error| sql_failure(FILE_LOCK_OPERATION, STORE_SUBJECT, error.to_string()))?
     }
 }
 
@@ -841,8 +877,6 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         multiplan_changes: Arc::default(),
         run_state_observers: Mutex::new(Vec::new()),
         issue_cache: OnceLock::new(),
-        #[cfg(feature = "test-support")]
-        recent_repository_writes_refused: AtomicBool::new(false),
         settings_migration: SettingsMigrationReport::default(),
     };
     store.settings_migration = settings_file::migrate_records(&store);
@@ -1134,17 +1168,6 @@ impl GuiBusStore {
             .await
     }
 
-    pub async fn expire_bus_leases(&self, batch_limit: u32) -> Result<u32> {
-        let clock = Arc::clone(&self.clock);
-        let batch_limit = batch_limit.min(bus::BUS_CLAIM_EXPIRY_BATCH_SIZE);
-        let durable = self.store.durable_handle();
-        self.store
-            .with_writer_state(move |_| {
-                bus::expire_bus_leases(&durable, batch_limit, clock.as_ref())
-            })
-            .await
-    }
-
     pub async fn send_validated<F>(
         &self,
         request: StoredBusSendRequest,
@@ -1375,23 +1398,13 @@ impl SqlStore {
         self.profile_changes.changes()
     }
 
+    pub fn follow_profile_changes(self: &Arc<Self>) -> ProfileChanges {
+        self.profile_changes.activate();
+        ProfileChanges { revisions: self.profile_changes(), store: Arc::clone(self) }
+    }
+
     pub fn profile_change_status(&self) -> watch::Receiver<Result<()>> {
         self.profile_changes.status()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn refuse_recent_repository_writes_for_test(&self, refused: bool) {
-        self.recent_repository_writes_refused.store(refused, Ordering::SeqCst);
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn recent_repository_writes_are_refused(&self) -> bool {
-        self.recent_repository_writes_refused.load(Ordering::SeqCst)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_next_profile_change_attempts_for_test(&self, count: u32) {
-        self.profile_changes.fail_next_attempts_for_test(count);
     }
 
     pub fn observe_run_states(
@@ -1432,21 +1445,12 @@ impl SqlStore {
     }
 
     pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
-        self.bus_with_clock(Arc::new(SystemBusClock))
-    }
-
-    fn bus_with_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
         if !self.bus_enabled {
             return Err(Error::AgentBus {
                 reason: shared_errors::AgentBusRejection::StorageUnavailable,
             });
         }
-        Ok(GuiBusStore { store: Arc::clone(self), clock })
-    }
-
-    #[cfg(any(feature = "test-fixtures", feature = "test-support"))]
-    pub fn bus_with_test_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
-        self.bus_with_clock(clock)
+        Ok(GuiBusStore { store: Arc::clone(self), clock: Arc::new(SystemBusClock) })
     }
 
     pub async fn insert_dropped_entity_changes(
@@ -1950,13 +1954,6 @@ impl SqlStore {
         .await
     }
 
-    #[cfg(feature = "test-fixtures")]
-    pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&record)?, move || store::upsert_repository(&durable, &record))
-            .await
-    }
-
     pub async fn list_repositories(&self) -> Result<Vec<RepositoryRecord>> {
         let durable = self.durable_handle();
         self.read(move || store::list_repositories(&durable.snapshot()?)).await
@@ -2031,15 +2028,6 @@ impl SqlStore {
                 &origin,
                 &remote_account_id,
             )
-        })
-        .await
-    }
-
-    #[cfg(feature = "test-fixtures")]
-    pub async fn upsert_provider_repository(&self, record: ProviderRepositoryRecord) -> Result<()> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&record)?, move || {
-            store::upsert_provider_repository(&durable, &record)
         })
         .await
     }

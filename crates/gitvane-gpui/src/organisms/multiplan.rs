@@ -175,7 +175,8 @@ fn programme_page(
                 .flex_1()
                 .min_w(px(theme::MULTIPLAN_GOAL_MIN_WIDTH_PX))
                 .overflow_hidden()
-                .children(editable.then(|| goal_line(tab, on))),
+                .children(editable.then(|| goal_line(tab, on)))
+                .children(tab.shared_line().map(muted_text)),
         )
         .children(editable.then(|| {
             window_chip(
@@ -248,13 +249,19 @@ fn programme_page(
                 handlers.canvas_focus,
                 handlers.on_canvas,
             ));
-        div().flex().flex_1().gap_3().child(page).child(work_queue(view, tab, on))
+        div()
+            .flex()
+            .flex_1()
+            .gap_3()
+            .child(page)
+            .children((!tab.is_shared()).then(|| work_queue(view, tab, on)))
     };
     v_flex().flex_1().gap_3().child(header).children(confirmation).child(body)
 }
 
 fn graph_node(
     node: &MultiplanGraphNodeView,
+    report: Option<String>,
     focused: bool,
     rect: Rect,
     scale: f32,
@@ -268,7 +275,10 @@ fn graph_node(
         selector: prefixed_id(MULTIPLAN_NODE_PREFIX, &node.row.id),
         kind: &node.row.key,
         label: &node.row.title,
-        meta: node.row.repository.name.clone(),
+        meta: match report {
+            Some(report) => report,
+            None => node.row.repository.name.clone(),
+        },
         accent: if node.on_path {
             palette.accent
         } else if next {
@@ -336,6 +346,7 @@ fn dependencies(
         let node = view.nodes().nth(slot)?;
         Some(graph_node(
             node,
+            tab.plan_report(&node.row.id),
             focus == Some(node.row.id.as_str()),
             rect,
             viewport.scale,

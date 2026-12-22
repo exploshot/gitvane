@@ -89,7 +89,8 @@ fn stage_hunk_preserves_a_missing_final_newline() {
     let fixture = build_missing_newline_fixture("stage-hunk-missing-final-newline");
     let repo_path = repo_path_str(&fixture);
 
-    let unstaged = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let unstaged = git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+        .expect("diff must parse");
     let file = unstaged
         .iter()
         .find(|file| file.new_path.as_deref() == Some("a.txt"))
@@ -107,7 +108,8 @@ fn discard_hunk_preserves_a_missing_final_newline() {
     let fixture = build_missing_newline_fixture("discard-hunk-missing-final-newline");
     let repo_path = repo_path_str(&fixture);
 
-    let unstaged = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let unstaged = git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+        .expect("diff must parse");
     let file = unstaged
         .iter()
         .find(|file| file.new_path.as_deref() == Some("a.txt"))
@@ -126,7 +128,9 @@ fn stage_hunk_moves_only_the_selected_hunk_into_the_index() {
     let fixture = build_multi_hunk_fixture("stage-hunk");
     let repo_path = repo_path_str(&fixture);
 
-    let unstaged_before = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let unstaged_before =
+        git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+            .expect("diff must parse");
     let unstaged_hunk_count = count_hunks(&unstaged_before);
     assert!(unstaged_hunk_count >= 1, "expected at least one unstaged hunk, got 0");
     assert_eq!(
@@ -144,7 +148,8 @@ fn stage_hunk_moves_only_the_selected_hunk_into_the_index() {
     git_engine::stage_hunk(repo_path, first_hunk.selection.as_ref().expect("selection"))
         .expect("stage_hunk must succeed");
 
-    let staged_after = git_engine::diff_index_to_head(repo_path).expect("diff must parse");
+    let staged_after = git_engine::get_diff(repo_path, &shared_types::DiffTarget::IndexToHead)
+        .expect("diff must parse");
     let staged_hunk_count = count_hunks(&staged_after);
     assert!(staged_hunk_count >= 1, "expected the staged hunk to appear in the index diff, got 0");
     assert_eq!(
@@ -152,7 +157,9 @@ fn stage_hunk_moves_only_the_selected_hunk_into_the_index() {
         "unexpected staged hunk count after partial stage"
     );
 
-    let remaining_unstaged = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let remaining_unstaged =
+        git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+            .expect("diff must parse");
     let remaining_hunk_count = count_hunks(&remaining_unstaged);
     assert!(remaining_hunk_count >= 1, "expected the second hunk to remain unstaged, got 0");
     assert_eq!(
@@ -198,7 +205,8 @@ fn unstage_hunk_reverts_only_the_selected_hunk_in_the_index() {
 
     stage(&fixture.repo, "a.txt");
 
-    let staged_before = git_engine::diff_index_to_head(repo_path).expect("diff must parse");
+    let staged_before = git_engine::get_diff(repo_path, &shared_types::DiffTarget::IndexToHead)
+        .expect("diff must parse");
     let staged_hunk_count = count_hunks(&staged_before);
     assert!(staged_hunk_count >= 1, "expected staged hunks before unstage, got 0");
     assert_eq!(staged_hunk_count, EXPECTED_UNSTAGED_HUNK_COUNT, "unexpected staged hunk count");
@@ -211,7 +219,8 @@ fn unstage_hunk_reverts_only_the_selected_hunk_in_the_index() {
     git_engine::unstage_hunk(repo_path, first_hunk.selection.as_ref().expect("selection"))
         .expect("unstage_hunk must succeed");
 
-    let staged_after = git_engine::diff_index_to_head(repo_path).expect("diff must parse");
+    let staged_after = git_engine::get_diff(repo_path, &shared_types::DiffTarget::IndexToHead)
+        .expect("diff must parse");
     let remaining_staged_hunk_count = count_hunks(&staged_after);
     assert!(remaining_staged_hunk_count >= 1, "expected one hunk to remain staged, got 0");
     assert_eq!(
@@ -219,7 +228,8 @@ fn unstage_hunk_reverts_only_the_selected_hunk_in_the_index() {
         "unexpected staged hunk count after unstage"
     );
 
-    let unstaged_after = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let unstaged_after = git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+        .expect("diff must parse");
     let unstaged_hunk_count = count_hunks(&unstaged_after);
     assert!(
         unstaged_hunk_count >= 1,
@@ -236,7 +246,9 @@ fn discard_hunk_reverts_only_the_selected_hunk_in_the_workdir() {
     let fixture = build_multi_hunk_fixture("discard-hunk");
     let repo_path = repo_path_str(&fixture);
 
-    let unstaged_before = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let unstaged_before =
+        git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+            .expect("diff must parse");
     let file = unstaged_before
         .iter()
         .find(|file| file.new_path.as_deref() == Some("a.txt"))
@@ -245,7 +257,8 @@ fn discard_hunk_reverts_only_the_selected_hunk_in_the_workdir() {
     git_engine::discard_hunk(repo_path, first_hunk.selection.as_ref().expect("selection"))
         .expect("discard_hunk must succeed");
 
-    let remaining = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let remaining = git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+        .expect("diff must parse");
     let remaining_hunk_count = count_hunks(&remaining);
     assert!(remaining_hunk_count >= 1, "expected one hunk to remain in the workdir, got 0");
     assert_eq!(
@@ -265,21 +278,25 @@ fn stage_file_and_unstage_file_round_trip() {
     let repo_path = repo_path_str(&fixture);
 
     git_engine::stage_file(repo_path, "a.txt").expect("stage_file must succeed");
-    let staged = git_engine::diff_index_to_head(repo_path).expect("diff must parse");
+    let staged = git_engine::get_diff(repo_path, &shared_types::DiffTarget::IndexToHead)
+        .expect("diff must parse");
     assert_eq!(
         count_hunks(&staged),
         EXPECTED_UNSTAGED_HUNK_COUNT,
         "stage_file must stage all hunks"
     );
 
-    let unstaged = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let unstaged = git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+        .expect("diff must parse");
     assert_eq!(count_hunks(&unstaged), 0, "stage_file must leave nothing unstaged");
 
     git_engine::unstage_file(repo_path, "a.txt").expect("unstage_file must succeed");
-    let staged_after = git_engine::diff_index_to_head(repo_path).expect("diff must parse");
+    let staged_after = git_engine::get_diff(repo_path, &shared_types::DiffTarget::IndexToHead)
+        .expect("diff must parse");
     assert_eq!(count_hunks(&staged_after), 0, "unstage_file must clear the index diff");
 
-    let unstaged_after = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let unstaged_after = git_engine::get_diff(repo_path, &shared_types::DiffTarget::WorkdirToIndex)
+        .expect("diff must parse");
     assert_eq!(
         count_hunks(&unstaged_after),
         EXPECTED_UNSTAGED_HUNK_COUNT,
@@ -373,4 +390,43 @@ fn sentinel_entry(repo: &Repository) -> String {
             (entry.dev, entry.ino, entry.uid, entry.gid, entry.file_size),
         )
     )
+}
+
+#[test]
+fn restore_keeps_the_files_whose_content_the_index_does_not_hold() {
+    let fixture = build_multi_hunk_fixture("restore-untracked-again");
+    write_file(&fixture.path, "b.txt", "committed\n");
+    stage(&fixture.repo, "b.txt");
+    let parent = fixture.repo.head().unwrap().target();
+    commit_all(&fixture.repo, "add b", parent);
+    let mut index = fixture.repo.index().unwrap();
+    index.remove_path(Path::new("b.txt")).unwrap();
+    index.write().unwrap();
+    write_file(&fixture.path, "new.txt", "not stored anywhere else\n");
+    let added = std::process::Command::new("git")
+        .args(["add", "--intent-to-add", "--", "new.txt"])
+        .current_dir(&fixture.path)
+        .status()
+        .unwrap();
+    assert!(added.success());
+
+    git_engine::restore_paths(repo_path_str(&fixture), &[".".to_owned()]).unwrap();
+
+    let read = |path: &str| std::fs::read_to_string(fixture.path.join(path)).unwrap();
+    assert_eq!(read("a.txt"), numbered_lines());
+    assert_eq!(read("b.txt"), "committed\n");
+    assert_eq!(read("new.txt"), "not stored anywhere else\n");
+}
+
+#[test]
+fn restore_replaces_a_file_that_stands_in_place_of_a_tracked_directory() {
+    let fixture = build_multi_hunk_fixture("restore-blocked-parent");
+    write_file(&fixture.path, "d/f.txt", "staged\n");
+    stage(&fixture.repo, "d/f.txt");
+    std::fs::remove_dir_all(fixture.path.join("d")).unwrap();
+    write_file(&fixture.path, "d", "in the way\n");
+
+    git_engine::restore_paths(repo_path_str(&fixture), &[".".to_owned()]).unwrap();
+
+    assert_eq!(std::fs::read_to_string(fixture.path.join("d/f.txt")).unwrap(), "staged\n");
 }

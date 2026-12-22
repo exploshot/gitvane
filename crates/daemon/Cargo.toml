@@ -4,8 +4,20 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+test = false
+
+[[bin]]
+name = "gitvane-daemon"
+path = "src/main.rs"
+test = false
+
+[[bin]]
+name = "verify_daemon_bundle"
+path = "src/bin/verify_daemon_bundle.rs"
+test = false
+
 [features]
-test-support = ["workspace-runtime/test-support"]
 musl-cross = ["dep:openssl"]
 
 [dependencies]
@@ -30,14 +42,11 @@ store = { workspace = true }
 openssl = { workspace = true, optional = true, features = ["vendored"] }
 
 [dev-dependencies]
-gitvane-daemon = { path = ".", features = ["test-support"] }
 clap = { workspace = true }
 futures-util = { workspace = true, features = ["sink"] }
 git2 = { workspace = true }
 gitvane-cli = { workspace = true }
 libc = { workspace = true }
 redb = { workspace = true }
-store = { workspace = true, features = ["test-fixtures"] }
 tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }
-workspace-runtime = { workspace = true, features = ["test-support"] }

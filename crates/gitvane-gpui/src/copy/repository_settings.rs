@@ -5,18 +5,14 @@ pub const REPO_SETTINGS_DESCRIPTION_GENERAL: &str =
     "Where this repository lives and how GitVane treats it.";
 pub const REPO_SETTINGS_DESCRIPTION_INTEGRATIONS: &str =
     "Issue trackers and provider accounts used by this repository.";
-pub const REPO_SETTINGS_DESCRIPTION_AGENTS: &str =
-    "Isolation used when agents work in this repository.";
 pub const REPO_SETTINGS_DESCRIPTION_RULES: &str =
     "Rules, skills and MCP configuration for this repository.";
 pub const REPO_SETTINGS_DESCRIPTION_ACCESS: &str = "Repositories this application may open.";
 pub const REPO_SETTINGS_GROUP_OVERVIEW: &str = "Overview";
 pub const REPO_SETTINGS_GROUP_REMOTES: &str = "Remotes";
-pub const REPO_SETTINGS_GROUP_SANDBOX: &str = "Sandbox";
 pub const REPO_SETTINGS_GROUP_GRANTS: &str = "Granted repositories";
 pub const REPO_SETTINGS_TAB_GENERAL: &str = "General";
 pub const REPO_SETTINGS_TAB_INTEGRATIONS: &str = "Integrations";
-pub const REPO_SETTINGS_TAB_AGENTS: &str = "Agent accounts";
 pub const REPO_SETTINGS_TAB_RULES: &str = "Rules, skills & MCP";
 pub const REPO_SETTINGS_TAB_ACCESS: &str = "Repository access";
 pub const REPO_SETTINGS_PATH: &str = "Repository path";
@@ -25,10 +21,6 @@ pub const REPO_SETTINGS_REMOTES: &str = "Remotes";
 pub const REPO_SETTINGS_NO_REMOTES: &str = "No remotes configured";
 pub const REPO_SETTINGS_REMOTE_SEPARATOR: &str = ", ";
 pub const REPO_SETTINGS_STRUCTURAL_MERGE: &str = "Structural merge resolution";
-pub const REPO_SETTINGS_AGENTS_SANDBOX: &str = "OS sandbox fallback";
-pub const REPO_SETTINGS_AGENTS_DESCRIPTION: &str = "Allow agents to use an OS sandbox when a microVM is unavailable. This provides weaker isolation. Agent access remains limited to its worktree, and network access is denied.";
-pub const REPO_SETTINGS_AGENTS_ENABLED: &str = "OS sandbox fallback enabled";
-pub const REPO_SETTINGS_AGENTS_DISABLED: &str = "OS sandbox fallback disabled";
 pub const REPO_SETTINGS_ENDPOINT_UNAVAILABLE: &str =
     "Repository settings are not available for a repository opened over a remote endpoint.";
 pub const REPO_SETTINGS_RULES_UNAVAILABLE: &str = "This view does not yet provide controls to display or edit repository rules, skills and MCP configuration.";
@@ -89,6 +81,7 @@ pub const TRACKER_UNBIND_FAILED: &str = "The project key override could not be c
 pub const TRACKER_PROJECT_LOOKUP_FAILED: &str = "Issue prefixes could not be verified";
 pub const TRACKER_BINDINGS_LOAD_FAILED: &str = "Project key overrides could not be loaded";
 pub const JOB_LOADING_TRACKER_BINDINGS: &str = "Loading project key overrides";
+pub const JOB_DETECTING_TRACKER_BINDINGS: &str = "Detecting project keys";
 pub const JOB_BINDING_TRACKER: &str = "Saving project key override";
 pub const JOB_UNBINDING_TRACKER: &str = "Clearing project key override";
 pub const REPO_SETTINGS_DISCONNECT_TITLE: &str = "Disconnect this account?";

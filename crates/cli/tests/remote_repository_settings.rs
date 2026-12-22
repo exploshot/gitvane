@@ -3,7 +3,6 @@
 use crate::common;
 use agents::{LeaseService, SystemLeaseClock};
 use daemon_binding::DaemonReadBinding;
-use gitvane_cli::commands::repo::settings_key_names;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
@@ -22,7 +21,7 @@ use workspace_runtime::repository_scope::{
 const SECRET: [u8; 32] = [83; 32];
 const GRANT_LABEL: &str = "settings fixture";
 const PRIVATE_MODE: u32 = 0o700;
-const MIN_REPOSITORY_KEYS: usize = 5;
+const MIN_REPOSITORY_KEYS: usize = 4;
 
 pub(crate) struct Fixture {
     repository: common::Fixture,
@@ -68,7 +67,10 @@ pub(crate) async fn fixture() -> Fixture {
         vec![(ProtocolText::try_from(GRANT_LABEL.to_owned()).expect("label"), admission)],
     )
     .expect("binding")
-    .with_preview_mapping_storage(Ok(Arc::clone(&host_store)));
+    .with_preview_mapping_opener({
+        let host_store = Arc::clone(&host_store);
+        move || Ok(Arc::clone(&host_store))
+    });
     let server = Arc::new(
         RemoteServer::new(
             binding,
@@ -128,7 +130,7 @@ pub(crate) async fn call(fixture: &Fixture, daemon: bool, args: &[&str]) -> Valu
 async fn daemon_and_remote_settings_round_trip_every_repository_key() {
     let fixture = fixture().await;
     let keys: Vec<String> =
-        settings_key_names().filter(|key| key.starts_with("repository.")).collect();
+        common::cli_settings_keys().filter(|key| key.starts_with("repository.")).collect();
     assert!(keys.len() >= MIN_REPOSITORY_KEYS, "repository key population: {}", keys.len());
     let common =
         git_engine::repository_metadata(fixture.repository.path.to_str().expect("repository path"))
@@ -148,7 +150,6 @@ async fn daemon_and_remote_settings_round_trip_every_repository_key() {
                     .expect("host repository settings");
             match key {
                 "repository.structuralMergeEnabled" => assert!(!stored.structural_merge()),
-                "repository.osSandboxAgentsEnabled" => assert!(!stored.os_sandbox_agents()),
                 "repository.pullRequests.automaticSync" => {
                     assert_eq!(stored.pull_requests.automatic_sync, Some(false))
                 }

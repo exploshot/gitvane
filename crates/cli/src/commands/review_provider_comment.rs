@@ -270,106 +270,15 @@ pub enum CommentWriteCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum CommentKindArg {
-    ReviewThreadComment,
-    ReviewSummary,
-    IssueComment,
-}
+crate::value_enum! { pub enum CommentKindArg => ProviderCommentKind { ReviewThreadComment, ReviewSummary, IssueComment, } }
 
-impl From<CommentKindArg> for ProviderCommentKind {
-    fn from(value: CommentKindArg) -> Self {
-        match value {
-            CommentKindArg::ReviewThreadComment => Self::ReviewThreadComment,
-            CommentKindArg::ReviewSummary => Self::ReviewSummary,
-            CommentKindArg::IssueComment => Self::IssueComment,
-        }
-    }
-}
+crate::value_enum! { pub enum ReviewActionArg => ProviderReviewAction { Comment, Approve, RequestChanges, } }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum ReviewActionArg {
-    Comment,
-    Approve,
-    RequestChanges,
-}
+crate::value_enum! { pub enum SideArg => shared_types::DiffSide { Old, New, } }
 
-impl From<ReviewActionArg> for ProviderReviewAction {
-    fn from(value: ReviewActionArg) -> Self {
-        match value {
-            ReviewActionArg::Comment => Self::Comment,
-            ReviewActionArg::Approve => Self::Approve,
-            ReviewActionArg::RequestChanges => Self::RequestChanges,
-        }
-    }
-}
+crate::value_enum! { pub enum ReactionArg => ProviderReaction { ThumbsUp, ThumbsDown, Laugh, Confused, Heart, Hooray, Rocket, Eyes, } }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum SideArg {
-    Old,
-    New,
-}
-
-impl From<SideArg> for shared_types::DiffSide {
-    fn from(value: SideArg) -> Self {
-        match value {
-            SideArg::Old => Self::Old,
-            SideArg::New => Self::New,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum ReactionArg {
-    ThumbsUp,
-    ThumbsDown,
-    Laugh,
-    Confused,
-    Heart,
-    Hooray,
-    Rocket,
-    Eyes,
-}
-
-impl From<ReactionArg> for ProviderReaction {
-    fn from(value: ReactionArg) -> Self {
-        match value {
-            ReactionArg::ThumbsUp => Self::ThumbsUp,
-            ReactionArg::ThumbsDown => Self::ThumbsDown,
-            ReactionArg::Laugh => Self::Laugh,
-            ReactionArg::Confused => Self::Confused,
-            ReactionArg::Heart => Self::Heart,
-            ReactionArg::Hooray => Self::Hooray,
-            ReactionArg::Rocket => Self::Rocket,
-            ReactionArg::Eyes => Self::Eyes,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum ClassifierArg {
-    Abuse,
-    Duplicate,
-    LowQuality,
-    OffTopic,
-    Outdated,
-    Resolved,
-    Spam,
-}
-
-impl From<ClassifierArg> for ProviderMinimizeClassifier {
-    fn from(value: ClassifierArg) -> Self {
-        match value {
-            ClassifierArg::Abuse => Self::Abuse,
-            ClassifierArg::Duplicate => Self::Duplicate,
-            ClassifierArg::LowQuality => Self::LowQuality,
-            ClassifierArg::OffTopic => Self::OffTopic,
-            ClassifierArg::Outdated => Self::Outdated,
-            ClassifierArg::Resolved => Self::Resolved,
-            ClassifierArg::Spam => Self::Spam,
-        }
-    }
-}
+crate::value_enum! { pub enum ClassifierArg => ProviderMinimizeClassifier { Abuse, Duplicate, LowQuality, OffTopic, Outdated, Resolved, Spam, } }
 
 const UNNAMED_VALUE: &str = "review comment value has no command line name";
 

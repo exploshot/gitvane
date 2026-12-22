@@ -20,7 +20,7 @@ pub use conflict_agent::{
     ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentNodeIdentity,
     ConflictAgentPath, ConflictAgentProposal, ConflictAgentStages,
 };
-pub use relay_space::{SpaceDevice, SpaceRole, SpaceStatus};
+pub use relay_space::{OperationSpan, QuotaClaim, SpaceDevice, SpaceRole, SpaceStatus};
 pub mod agent_tooling;
 pub mod flow;
 pub mod gitvane_account;
@@ -95,9 +95,6 @@ pub mod remote_workers;
 #[cfg(unix)]
 pub mod resource_trust;
 mod validated_string;
-#[cfg(test)]
-#[path = "../tests/unit/validation_helpers.rs"]
-mod validation_helpers_tests;
 
 pub mod endpoint;
 pub mod history_purge;

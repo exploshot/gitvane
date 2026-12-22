@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -7,22 +6,20 @@ use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     inbox::InboxSignal,
-    time::{Clock, SleepFuture, Sleeper},
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
+    origin::InstanceOrigin,
 };
 use reqwest::{
     Request, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
-use shared_errors::{Error, Result};
+use shared_errors::Error;
 
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
-const NOW_SECONDS: i64 = 1_700_000_000;
 const GITHUB_ACCOUNT: &str = "583231";
 const GITLAB_ACCOUNT: &str = "4242";
 const NOTIFICATIONS_ETAG: &str = "\"notifications-v1\"";
@@ -73,30 +70,6 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
-struct TestClock(AtomicI64);
-
-impl Clock for TestClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-
-struct TestSleeper;
-
-impl Sleeper for TestSleeper {
-    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
-        Box::pin(async {})
-    }
-}
-
-struct TestJitter;
-
-impl Jitter for TestJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
-    }
-}
-
 fn scope(kind: ProviderKind, api: &str, web: &str, account: &str) -> AccountScope {
     let instance = ProviderInstance::new(
         kind,
@@ -123,14 +96,7 @@ fn client(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient 
         ApiToken::new(FIXTURE_TOKEN).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
-        .unwrap()
-        .with_retry_environment(
-            Arc::new(RateLimitLedger::new().unwrap()),
-            Arc::new(TestClock(AtomicI64::new(NOW_SECONDS))),
-            Arc::new(TestSleeper),
-            Arc::new(TestJitter),
-        )
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 
 fn github(transport: Arc<ScriptedTransport>) -> GithubAdapter {

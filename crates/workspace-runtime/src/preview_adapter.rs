@@ -148,7 +148,6 @@ struct SnapshotRoot {
 pub struct PreviewAdapterState {
     root: PathBuf,
     expected_root: Option<SnapshotRoot>,
-    revision_sources: Option<BTreeSet<String>>,
     snapshot: PreviewAdapterSnapshot,
     instances: BTreeMap<String, (PreviewRenderedInstance, SourceIdentity)>,
     route_sources: Vec<(PreviewSourceLocation, SourceIdentity)>,
@@ -228,7 +227,6 @@ impl PreviewAdapterState {
         Self {
             root: PathBuf::new(),
             expected_root: None,
-            revision_sources: None,
             snapshot: empty_snapshot(PreviewAdapterStatus::Unavailable),
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
@@ -241,14 +239,6 @@ impl PreviewAdapterState {
     }
 
     pub fn new(root: PathBuf) -> Self {
-        Self::with_revision_sources(root, None)
-    }
-
-    pub fn for_revision(root: PathBuf, sources: Vec<String>) -> Self {
-        Self::with_revision_sources(root, Some(sources.into_iter().collect()))
-    }
-
-    fn with_revision_sources(root: PathBuf, revision_sources: Option<BTreeSet<String>>) -> Self {
         let resolved = (|| {
             let path = root.canonicalize().map_err(|error| source_io_error(&root, error))?;
             let metadata = path.metadata().map_err(|error| source_io_error(&path, error))?;
@@ -269,7 +259,6 @@ impl PreviewAdapterState {
         Self {
             root,
             expected_root,
-            revision_sources,
             snapshot: empty_snapshot(status),
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
@@ -412,16 +401,6 @@ impl PreviewAdapterState {
             self.allowed_sources.as_ref()
         };
         validate_instance_shape(&self.snapshot.capabilities, allowed_sources, &instance)?;
-        if self
-            .revision_sources
-            .as_ref()
-            .is_some_and(|sources| !sources.contains(&instance.source.path))
-        {
-            self.instances.remove(&instance.instance_id);
-            self.snapshot.instances =
-                self.instances.values().map(|(instance, _)| instance.clone()).collect();
-            return Ok(());
-        }
         let identity = source_identity(&root.path, &instance.source)?;
         let mounted = self.instances.contains_key(&instance.instance_id);
         if mounted != reuse || !mounted && self.instances.len() >= MAX_PREVIEW_ADAPTER_INSTANCES {

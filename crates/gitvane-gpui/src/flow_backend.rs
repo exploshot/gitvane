@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage, FlowRecord};
-use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
 use store::SqlStore;
 use tokio::runtime::Handle;
 use workspace_runtime::agent_runs::IsolationPreflight;
@@ -48,25 +47,9 @@ impl FlowBackend {
         }
     }
 
-    pub fn isolation(
-        &self,
-        repository: PathBuf,
-        definition: FlowDefinition,
-    ) -> RuntimeFuture<IsolationPreflight> {
+    pub fn isolation(&self, definition: FlowDefinition) -> RuntimeFuture<IsolationPreflight> {
         match &self.engine {
-            Some(engine) => engine.flow_isolation(repository, definition),
-            None => run_on(&self.handle, async {
-                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-            }),
-        }
-    }
-
-    pub fn enable_os_sandbox(&self, repository: PathBuf) -> RuntimeFuture<RepositorySettings> {
-        match &self.engine {
-            Some(engine) => engine.set_repository_setting(
-                repository,
-                RepositorySettingsOperation::SetOsSandboxAgentsEnabled(true),
-            ),
+            Some(engine) => engine.flow_isolation(definition),
             None => run_on(&self.handle, async {
                 Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
             }),

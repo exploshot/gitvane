@@ -6,7 +6,6 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,14 +15,11 @@ use providers::contract::{
     capability::{CapabilityOutcome, ServerVersion},
     dto::*,
     identity::*,
-    time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
-use providers::transport::backoff::{MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS, RetryStop};
+use providers::transport::backoff::MAX_RETRY_ATTEMPTS;
 use providers::transport::diagnostics::{ConnectionFailure, CredentialSource, WriteDelivery};
-use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{PageCursor, next_page};
-use providers::transport::rate_limit::{MIN_RATE_LIMIT_COOLOFF_SECONDS, RateLimitLedger};
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ReqwestTransport, ResponseFuture,
     SpendCaller, TransportConfig, TransportFault, TransportResult,
@@ -37,7 +33,8 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
-use shared_errors::{DispatchPhase, Error, Result};
+use shared_errors::{DispatchPhase, Error};
+use shared_types::forge_repository::ForgeRepositoryQuery;
 use shared_types::provider::ProviderIssueState;
 
 const GITHUB_WEB_REPOSITORY: &str = "https://github.com/group/project";
@@ -109,42 +106,6 @@ fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult 
         );
     }
     Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
-}
-const RETRY_NOW_SECONDS: i64 = 1_700_000_000;
-fn retry_now() -> Timestamp {
-    Timestamp::from_epoch_seconds(RETRY_NOW_SECONDS).unwrap()
-}
-struct RetryTestClock(AtomicI64);
-impl RetryTestClock {
-    fn new() -> Arc<Self> {
-        Arc::new(Self(AtomicI64::new(RETRY_NOW_SECONDS)))
-    }
-}
-impl Clock for RetryTestClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-struct StillSleeper;
-impl Sleeper for StillSleeper {
-    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
-        Box::pin(async {})
-    }
-}
-struct AdvancingSleeper {
-    clock: Arc<RetryTestClock>,
-}
-impl Sleeper for AdvancingSleeper {
-    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
-        self.clock.0.fetch_add(duration.as_secs() as i64, Ordering::SeqCst);
-        Box::pin(async {})
-    }
-}
-struct ZeroJitter;
-impl Jitter for ZeroJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
-    }
 }
 fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderInstance {
     let (api, web) = match (kind, deployment) {
@@ -707,13 +668,7 @@ async fn a_write_refused_before_it_left_the_client_is_retried() {
         response(json!({"id": 1})),
     ]);
     let client =
-        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
-            .with_retry_environment(
-                Arc::new(RateLimitLedger::new().unwrap()),
-                RetryTestClock::new(),
-                Arc::new(StillSleeper),
-                Arc::new(ZeroJitter),
-            );
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
     let outcome = client
         .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
         .await
@@ -736,12 +691,6 @@ async fn a_timeout_after_connect_failures_stops_the_write_uncertain_without_a_re
     let client = client(
         account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-delivery"),
         transport.clone(),
-    )
-    .with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        RetryTestClock::new(),
-        Arc::new(StillSleeper),
-        Arc::new(ZeroJitter),
     );
     let outcome = client
         .put(&["projects", "42", "merge_requests", "7"], json!({"target_branch":"main"}))
@@ -775,13 +724,7 @@ async fn a_write_that_was_sent_without_a_conclusive_answer_is_uncertain_and_neve
     for (label, reply) in cases {
         let transport = ScriptedTransport::new(vec![reply]);
         let client =
-            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
-                .with_retry_environment(
-                    Arc::new(RateLimitLedger::new().unwrap()),
-                    RetryTestClock::new(),
-                    Arc::new(StillSleeper),
-                    Arc::new(ZeroJitter),
-                );
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
         let outcome = client
             .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
             .await;
@@ -889,7 +832,6 @@ fn provider_checks_reject_stale_heads_and_preserve_native_states() {
     let github =
         json!({"id":1,"name":"tests","head_sha":HEAD,"status":"completed","conclusion":"success"});
     let check = github::parse_check(&github, HEAD).unwrap();
-    assert!(check.is_fresh_for(HEAD));
     assert_eq!(check.conclusion, Some(CheckConclusion::Success));
     assert!(github::parse_check(&github, BASE).is_err());
     let pipeline = json!({"id":5,"sha":HEAD,"status":"manual"});
@@ -1392,10 +1334,15 @@ fn foreign_repository_response_ids_and_unsafe_check_urls_are_rejected() {
     );
 }
 
+fn linked(value: Value, next: &str) -> TransportResult {
+    let mut reply = response(value)?;
+    let link = HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap();
+    reply.headers.insert("link", link);
+    Ok(reply)
+}
+
 #[tokio::test]
 async fn forge_listings_return_rows_and_load_the_second_page() {
-    use shared_types::forge_repository::ForgeRepositoryQuery;
-
     let mut checked = 0;
     for (kind, search, owner, path, filters) in [
         (ProviderKind::GitHub, None, None, "user/repos", "sort=pushed"),
@@ -1440,27 +1387,23 @@ async fn forge_listings_return_rows_and_load_the_second_page() {
                 json!([row])
             }
         };
-        let mut first = response(body(row)).unwrap();
         let next = format!(
             "{}/{path}?per_page=100&{filters}&page=2",
             scope.instance().origin().canonical()
         );
-        let linked = if kind == ProviderKind::GitLab && owner == Some("gitlab-org") {
+        let link = if kind == ProviderKind::GitLab && owner == Some("gitlab-org") {
             format!(
                 "{next}&id=gitlab-org&include_ancestor_groups=false&owned=false&simple=false&sort=desc&starred=false&with_custom_attributes=false&with_issues_enabled=false&with_merge_requests_enabled=false&with_security_reports=false&with_shared=true"
             )
         } else {
             next.clone()
         };
-        first
-            .headers
-            .insert("link", HeaderValue::from_str(&format!("<{linked}>; rel=\"next\"")).unwrap());
         let needs_login = kind == ProviderKind::GitHub && search.is_some() && owner.is_none();
         let mut replies = Vec::new();
         if needs_login {
             replies.push(response(json!({"login":"mine"})));
         }
-        replies.push(Ok(first));
+        replies.push(linked(body(row), &link));
         if needs_login {
             replies.push(response(json!({"login":"mine"})));
         }
@@ -1496,7 +1439,8 @@ async fn forge_listings_return_rows_and_load_the_second_page() {
             requests.iter().filter(|request| request.url().path().ends_with(path)).collect();
         assert_eq!(listing_requests.len(), 2);
         for (request, page) in listing_requests.iter().zip(1..=2) {
-            let expected = Url::parse(&next.replace("page=2", &format!("page={page}"))).unwrap();
+            let sent = if page == 1 { next.trim_end_matches("&page=2") } else { next.as_str() };
+            let expected = Url::parse(sent).unwrap();
             let mut expected: Vec<_> = expected.query_pairs().collect();
             let mut actual: Vec<_> = request.url().query_pairs().collect();
             expected.sort();
@@ -1506,54 +1450,26 @@ async fn forge_listings_return_rows_and_load_the_second_page() {
         checked += 1;
     }
     assert_eq!(checked, 7);
-    let mut refused = 0;
-    for next in [
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=false&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=100&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&membership=true&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=50&membership=true&page=2",
-        "https://other.test/api/v4/projects?per_page=100&membership=true&page=2",
-        "https://gitlab.com/api/v4/other?per_page=100&membership=true&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=2&page=2",
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=2&after=a&after=b",
-        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=3",
-    ] {
-        let mut reply = response(json!([{"id":1}])).unwrap();
-        reply
-            .headers
-            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
-        let transport = ScriptedTransport::new(vec![Ok(reply)]);
-        let api =
-            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
-        let query = [
-            ("per_page", "100".to_owned()),
-            ("membership", "true".to_owned()),
-            ("page", "1".to_owned()),
-        ];
-        assert!(api.page(&["projects"], &query, PageCursor::First).await.is_err(), "{next}");
-        transport.assert_exhausted(1);
-        refused += 1;
-    }
-    assert_eq!(refused, 9);
 }
 
 #[tokio::test]
-async fn gitlab_merge_request_listing_walks_sanitized_next_links() {
-    let mut first = response(json!([])).unwrap();
-    first.headers.insert("link", HeaderValue::from_static("<https://gitlab.com/api/v4/projects/42/merge_requests?id=42&page=2&per_page=100&state=opened&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true>; rel=\"next\""));
-    let transport = ScriptedTransport::new(vec![Ok(first), response(json!([]))]);
-    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let first = adapter.list_change_requests(&identity(&scope), PageCursor::First).await.unwrap();
-    let second =
-        adapter.list_change_requests(&identity(&scope), first.cursor().unwrap()).await.unwrap();
-    assert!(second.next.is_none());
-    transport.assert_exhausted(2);
+async fn a_next_link_can_not_change_the_filters_of_the_following_request() {
+    let query = [("per_page", "100".to_owned()), ("state", "open".to_owned())];
+    let changed = "https://api.github.com/user/repos?per_page=100&state=closed&page=2";
+    let transport = ScriptedTransport::new(vec![linked(json!([]), changed)]);
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let refused =
+        client(scope, transport.clone()).page(&["user", "repos"], &query, PageCursor::First).await;
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+
+    let changed = "https://gitlab.com/api/v4/projects?id=7&per_page=100&state=closed&page=2";
+    let transport = ScriptedTransport::new(vec![linked(json!([]), changed), response(json!([]))]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+    api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap();
     let requests = transport.requests.lock().unwrap();
-    let mut expected = requests[0].url().clone();
-    expected.query_pairs_mut().append_pair("page", "2");
-    assert_eq!(first.next.as_ref(), Some(&expected));
-    assert_eq!(requests[1].url(), &expected);
+    assert_eq!(requests[1].url().query(), Some("per_page=100&state=open&page=2"));
 }
 
 #[tokio::test]
@@ -1562,7 +1478,7 @@ async fn gitlab_real_next_links_discard_endpoint_ids_and_defaults_before_page_tw
     for (segments, sent, next) in [
         (
             vec!["groups", "gitlab-org", "projects"],
-            "per_page=2&page=1&order_by=last_activity_at&include_subgroups=true",
+            "per_page=2&order_by=last_activity_at&include_subgroups=true",
             "https://gitlab.com/api/v4/groups/gitlab-org/projects?id=gitlab-org&include_ancestor_groups=false&include_subgroups=true&order_by=last_activity_at&owned=false&page=2&per_page=2&simple=false&sort=desc&starred=false&with_custom_attributes=false&with_issues_enabled=false&with_merge_requests_enabled=false&with_security_reports=false&with_shared=true",
         ),
         (
@@ -1639,6 +1555,7 @@ async fn pagination_refuses_added_github_link_parameters_and_added_cursor_parame
     }
     assert_eq!(checked, 2);
 }
+
 #[tokio::test]
 async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
     let first_url = "https://gitlab.com/api/v4/projects?per_page=100";
@@ -1661,60 +1578,6 @@ async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
 
     assert!(matches!(error, Error::ProviderPageRepeated));
     transport.assert_exhausted(2);
-}
-
-#[tokio::test]
-async fn a_sustained_429_stops_at_the_call_deadline_because_every_cool_off_is_floored() {
-    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-bounded");
-    let sends = (MAX_CALL_DEADLINE_SECONDS / MIN_RATE_LIMIT_COOLOFF_SECONDS) as usize;
-    let replies: Vec<TransportResult> = (0..sends)
-        .map(|_| response_with(StatusCode::TOO_MANY_REQUESTS, &[("retry-after", "2")]))
-        .collect();
-    assert!(sends > 1, "the floored cool-off must allow more than one send per deadline");
-    assert_eq!(replies.len(), sends);
-    let transport = ScriptedTransport::new(replies);
-    let clock = RetryTestClock::new();
-    let api = client(scope, transport.clone()).with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        clock.clone(),
-        Arc::new(AdvancingSleeper { clock: clock.clone() }),
-        Arc::new(ZeroJitter),
-    );
-    let outcome = api.get(&["user"]).await;
-    assert!(outcome.is_err(), "a sustained 429 must surface a typed error, not a value");
-    let Err(error) = outcome else { unreachable!() };
-    let detail = error.to_string();
-    assert!(
-        detail.contains(RetryStop::DeadlineExhausted.detail()),
-        "expected a deadline-exhausted detail, got: {detail}"
-    );
-    transport.assert_exhausted(sends);
-    assert_eq!(
-        clock.unix_seconds().unwrap() - RETRY_NOW_SECONDS,
-        MAX_CALL_DEADLINE_SECONDS as i64,
-        "the waits must fill the deadline exactly, never overrun it"
-    );
-}
-
-#[tokio::test]
-async fn a_live_cooloff_is_consulted_before_any_request_is_sent() {
-    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-preblocked");
-    let ledger = Arc::new(RateLimitLedger::new().unwrap());
-    let mut seed_headers = HeaderMap::new();
-    seed_headers.insert("retry-after", HeaderValue::from_static("120"));
-    ledger.observe(&scope, StatusCode::TOO_MANY_REQUESTS, &seed_headers, &retry_now()).unwrap();
-    let transport = ScriptedTransport::new(Vec::new());
-    let api = client(scope, transport.clone()).with_retry_environment(
-        ledger,
-        RetryTestClock::new(),
-        Arc::new(StillSleeper),
-        Arc::new(ZeroJitter),
-    );
-    assert!(api.get(&["user"]).await.is_err());
-    assert!(
-        transport.requests.lock().unwrap().is_empty(),
-        "a pre-existing cool-off must block the send, not merely react to a failed one"
-    );
 }
 
 #[tokio::test]

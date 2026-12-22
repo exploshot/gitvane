@@ -76,14 +76,8 @@ fn immutable_nodes_survive_ref_changes_and_reopening_without_cross_repository_hi
         store::get_repository_cached_commit_nodes(&database, "repository").unwrap();
     assert_eq!(cached_repository.len(), nodes.len());
     assert!(store::get_repository_cached_commit_nodes(&database, "other").unwrap().is_empty());
-    let requested = vec![nodes[2].sha.clone(), node(99).sha, nodes[0].sha.clone()];
-    let cached = store::get_cached_commit_nodes(&database, "repository", &requested).unwrap();
-    assert_eq!(cached.len(), 2);
-    assert_eq!(cached[0].sha, nodes[2].sha);
-    assert_eq!(cached[1].sha, nodes[0].sha);
-    assert_eq!(cached[0].parents, nodes[2].parents);
-    assert_eq!(cached[0].body, nodes[2].body);
-    assert!(store::get_cached_commit_nodes(&database, "other", &requested).unwrap().is_empty());
+    assert_eq!(cached_repository[2].parents, nodes[2].parents);
+    assert_eq!(cached_repository[2].body, nodes[2].body);
 }
 
 #[test]
@@ -100,12 +94,7 @@ fn conflicting_metadata_aborts_the_entire_node_batch() {
         store::put_cached_commit_nodes(&database, "repository", &[incoming.clone(), conflict]),
         Err(Error::Store { operation: "node_identity_conflict", .. })
     ));
-    let cached = store::get_cached_commit_nodes(
-        &database,
-        "repository",
-        &[incoming.sha, original.sha.clone()],
-    )
-    .unwrap();
+    let cached = store::get_repository_cached_commit_nodes(&database, "repository").unwrap();
     assert_eq!(cached.len(), 1);
     assert_eq!(cached[0].summary, original.summary);
     assert_eq!(assert_accounting(&database), 1);

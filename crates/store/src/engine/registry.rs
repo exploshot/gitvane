@@ -49,7 +49,7 @@ use crate::{
         multiplan::StoredMultiplan,
         recent_repositories::StoredRecentRepository,
         stack_group::StoredDroppedChange,
-        team_spaces::{StoredSpaceEntry, StoredSpaceLink, StoredSpaceRecord},
+        team_spaces::{LinkRecord, StoredSpaceDocument, StoredSpaceEntry, StoredSpaceRecord},
     },
 };
 
@@ -270,10 +270,10 @@ pub const TEAM_SPACES: Keyspace<StoredSpaceRecord> =
 pub const TEAM_SPACE_ENTRIES: Keyspace<StoredSpaceEntry> =
     Keyspace::new("durable.team_space_entries", &[0x3E, 0x07], 1, DurabilityClass::Synced);
 
-pub const TEAM_SPACE_DOCUMENTS: Keyspace<Vec<u8>> =
+pub const TEAM_SPACE_DOCUMENTS: Keyspace<StoredSpaceDocument> =
     Keyspace::new("durable.team_space_documents", &[0x3E, 0x08], 1, DurabilityClass::Synced);
 
-pub const TEAM_SPACE_LINKS: Keyspace<StoredSpaceLink> =
+pub const TEAM_SPACE_LINKS: Keyspace<LinkRecord> =
     Keyspace::new("durable.team_space_links", &[0x3E, 0x09], 1, DurabilityClass::Synced);
 
 pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =
@@ -575,22 +575,6 @@ pub const POOL_HISTORY_RETENTION: Keyspace<StoredPoolHistoryRetention> = Keyspac
 pub const DURABLE_ACCOUNT_REGISTRY: Keyspace<Vec<u8>> =
     Keyspace::new("durable.durable_account_registry", &[0x54, 0x07], 1, DurabilityClass::Synced);
 
-#[cfg(feature = "test-support")]
-pub const PROBE_SYNCED: Keyspace<String> =
-    Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
-
-#[cfg(feature = "test-support")]
-pub const PROBE_RELAXED: Keyspace<String> =
-    Keyspace::new("engine.probe_relaxed", &[0x7F, 0x02], 1, DurabilityClass::Relaxed);
-
-#[cfg(feature = "test-support")]
-pub const PROBE_INDEXED_SOURCE: Keyspace<String> =
-    Keyspace::new("engine.probe_indexed_source", &[0x7F, 0x03], 1, DurabilityClass::Synced);
-
-#[cfg(feature = "test-support")]
-pub const PROBE_INDEX: Keyspace<()> =
-    Keyspace::new("engine.probe_index", &[0x7F, 0x04], 1, DurabilityClass::Synced);
-
 pub const REPOSITORIES: Keyspace<RepositoryRecord> =
     Keyspace::new("durable.repositories", &[0x70, 0x01], 1, DurabilityClass::Synced);
 
@@ -796,10 +780,7 @@ pub struct IndexSpec {
     pub index: KeyspacePrefix,
 }
 
-pub const REGISTERED_INDEXES: &[IndexSpec] = &[
-    #[cfg(feature = "test-support")]
-    IndexSpec { source: PROBE_INDEXED_SOURCE.prefix(), index: PROBE_INDEX.prefix() },
-];
+pub const REGISTERED_INDEXES: &[IndexSpec] = &[];
 
 pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
     let keyspaces = vec![
@@ -1002,17 +983,6 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
     [keyspaces, probe_keyspaces()].concat()
 }
 
-#[cfg(feature = "test-support")]
-fn probe_keyspaces() -> Vec<KeyspaceDescriptor> {
-    vec![
-        PROBE_SYNCED.descriptor(),
-        PROBE_RELAXED.descriptor(),
-        PROBE_INDEXED_SOURCE.descriptor(),
-        PROBE_INDEX.descriptor(),
-    ]
-}
-
-#[cfg(not(feature = "test-support"))]
 fn probe_keyspaces() -> Vec<KeyspaceDescriptor> {
     Vec::new()
 }
@@ -1216,12 +1186,4 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     DRAFT_COMMENT_OWNERS.prefix(),
     SAVED_PR_VIEWS.prefix(),
     SAVED_PR_VIEW_PRESET_SEEDS.prefix(),
-    #[cfg(feature = "test-support")]
-    PROBE_SYNCED.prefix(),
-    #[cfg(feature = "test-support")]
-    PROBE_RELAXED.prefix(),
-    #[cfg(feature = "test-support")]
-    PROBE_INDEXED_SOURCE.prefix(),
-    #[cfg(feature = "test-support")]
-    PROBE_INDEX.prefix(),
 ];

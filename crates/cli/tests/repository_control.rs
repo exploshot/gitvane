@@ -1,5 +1,4 @@
 use crate::common;
-use gitvane_cli::commands::repo::settings_key_names;
 use serde_json::{Value, json};
 use shared_types::AppSettings;
 use std::collections::HashSet;
@@ -174,40 +173,6 @@ fn watch_reports_a_repository_change() {
 }
 
 #[test]
-fn os_sandbox_setting_is_repository_scoped_and_labelled_weaker() {
-    let first = common::repository();
-    let second = common::repository();
-    let data = tempfile::tempdir().expect("data");
-    let first_path = first.path.to_str().expect("first repository");
-    let second_path = second.path.to_str().expect("second repository");
-    let before = json(data.path(), &["--repo", first_path, "--json", "repo", "settings", "show"]);
-    assert_eq!(before["result"]["repository"]["osSandboxAgentsEnabled"], false);
-    let enabled = json(
-        data.path(),
-        &[
-            "--repo",
-            first_path,
-            "--json",
-            "repo",
-            "settings",
-            "set",
-            "repository.osSandboxAgentsEnabled",
-            "true",
-        ],
-    );
-    assert_eq!(enabled["status"], "success", "{enabled}");
-    assert_eq!(enabled["result"]["repository"]["osSandboxAgentsEnabled"], true);
-    let other = json(data.path(), &["--repo", second_path, "--json", "repo", "settings", "show"]);
-    assert_eq!(other["result"]["repository"]["osSandboxAgentsEnabled"], false);
-    let text = gv(data.path(), &["--repo", first_path, "repo", "settings", "show"]);
-    assert!(text.status.success());
-    assert!(
-        String::from_utf8_lossy(&text.stdout)
-            .contains("OS sandbox agents (weaker isolation) enabled")
-    );
-}
-
-#[test]
 fn settings_set_rejects_unknown_keys_and_invalid_values() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
@@ -232,7 +197,6 @@ fn settings_set_rejects_unknown_keys_and_invalid_values() {
 fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
     match key {
         "repository.structuralMergeEnabled" => ("false", json!(false)),
-        "repository.osSandboxAgentsEnabled" => ("true", json!(true)),
         "repository.pullRequests.automaticSync" => ("false", json!(false)),
         "repository.git.fetch.prune" => ("true", json!(true)),
         "repository.git.fetch.tags" => ("false", json!(false)),
@@ -305,7 +269,7 @@ fn every_settings_key_round_trips_through_get() {
     let path = fixture.path.to_str().expect("repository path");
     let review_order =
         serde_json::to_string(&AppSettings::default().review_order).expect("review order JSON");
-    let keys: Vec<String> = settings_key_names().collect();
+    let keys: Vec<String> = common::cli_settings_keys().collect();
     let mut exercised = HashSet::new();
     for key in keys.iter().map(String::as_str) {
         assert!(exercised.insert(key), "duplicate production setting key: {key}");

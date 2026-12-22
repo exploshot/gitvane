@@ -104,10 +104,7 @@ struct ActiveUserLayer {
 pub struct GuestLayerCache {
     root: CacheRoot,
     data: CacheRoot,
-    operation_lock_probe: Option<OperationLockProbe>,
 }
-
-pub type OperationLockProbe = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 struct CacheRoot {
     path: PathBuf,
@@ -536,13 +533,7 @@ impl GuestLayerCache {
     pub fn new(data_dir: &Path) -> Result<Self> {
         let data = CacheRoot::new(data_dir)?;
         let root = CacheRoot::new(&data.path.join(CACHE_DIRECTORY))?;
-        Ok(Self { root, data, operation_lock_probe: None })
-    }
-
-    pub fn with_operation_lock_probe(data_dir: &Path, probe: OperationLockProbe) -> Result<Self> {
-        let mut cache = Self::new(data_dir)?;
-        cache.operation_lock_probe = Some(probe);
-        Ok(cache)
+        Ok(Self { root, data })
     }
 
     pub fn staging(&self, artifact_digest: &str) -> Result<GuestLayerStaging> {
@@ -672,18 +663,6 @@ impl GuestLayerCache {
     fn operation_lock(&self, mode: FlockOperation) -> Result<GuestLayerOperation> {
         let lock =
             self.root.open(Path::new(OPERATION_LOCK_FILE), OFlags::RDWR | OFlags::CREATE, false)?;
-        if let Some(probe) = &self.operation_lock_probe {
-            let attempt = match &mode {
-                FlockOperation::LockShared => FlockOperation::NonBlockingLockShared,
-                FlockOperation::LockExclusive => FlockOperation::NonBlockingLockExclusive,
-                _ => return Err(invalid()),
-            };
-            match flock(&lock, attempt) {
-                Ok(()) => return Ok(GuestLayerOperation { _lock: lock }),
-                Err(rustix::io::Errno::AGAIN) => probe(),
-                Err(_) => return Err(unavailable()),
-            }
-        }
         flock(&lock, mode).map_err(|_| unavailable())?;
         Ok(GuestLayerOperation { _lock: lock })
     }
@@ -1131,14 +1110,6 @@ impl GuestLayerCache {
             .into_iter()
             .filter(|layer| layer.name.starts_with(USER_LAYER_PREFIX))
             .collect())
-    }
-
-    pub fn active_user_name(&self) -> Result<Option<String>> {
-        self.active_user_layer()?
-            .map(|layer| {
-                layer.name.strip_prefix(USER_LAYER_PREFIX).map(str::to_owned).ok_or_else(invalid)
-            })
-            .transpose()
     }
 
     pub fn active_user_layer(&self) -> Result<Option<InstalledGuestLayer>> {

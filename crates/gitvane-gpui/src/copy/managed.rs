@@ -115,8 +115,6 @@ pub const AGENT_CLI_GUEST_MISSING: &str = "missing in guest";
 pub const AGENT_BACKEND_ID: &str = "agents-backend";
 pub const AGENT_BACKEND_TITLE: &str = "Isolation in use";
 pub const AGENT_BACKEND_MICRO_VM: &str = "Guest microVM";
-pub const AGENT_BACKEND_OS_SANDBOX: &str = "Host sandbox";
-pub const AGENT_BACKEND_DIRECT_PROCESS: &str = "Host process";
 pub const AGENT_BACKEND_NONE: &str = "None available";
 pub const AGENT_MCP_ID: &str = "agents-mcp";
 pub const AGENT_MCP_TITLE: &str = "MCP endpoint";
@@ -137,6 +135,7 @@ pub fn consent_destination(user: Option<&str>, host: &str, port: u16) -> String 
 pub fn page_label(page: ManagedPage) -> &'static str {
     match page {
         ManagedPage::GitAccounts => "Accounts & trackers",
+        ManagedPage::TeamSpace => "Team space",
         ManagedPage::ModelProviders => "Model providers",
         ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",
@@ -238,8 +237,6 @@ pub fn agent_backend_detail(
 ) -> String {
     let label = match backend {
         Some(IsolationClass::MicroVm) => AGENT_BACKEND_MICRO_VM,
-        Some(IsolationClass::OsSandbox) => AGENT_BACKEND_OS_SANDBOX,
-        Some(IsolationClass::DirectProcess) => AGENT_BACKEND_DIRECT_PROCESS,
         None => AGENT_BACKEND_NONE,
     };
     match fallback {

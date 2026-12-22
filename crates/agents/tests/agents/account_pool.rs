@@ -1,3 +1,7 @@
+#[path = "../../../store/tests/support/bus_seed.rs"]
+mod bus_seed;
+use bus_seed::{BusSeed, StoredModelPoolBinding};
+
 use agents::{
     AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
     MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
@@ -11,10 +15,7 @@ use shared_types::agent_tooling::{LimitKind, LimitSignal, PositiveTimestamp, Res
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use store::{
-    AccountRegistryMutation, BusFixture, MAX_POOL_BINDINGS_PER_RUN, SqlStore,
-    StoredModelPoolBinding, open_app_sql_store,
-};
+use store::{AccountRegistryMutation, MAX_POOL_BINDINGS_PER_RUN, SqlStore, open_app_sql_store};
 
 const FIRST_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
 const SECOND_ACCOUNT: &str = "00000000-0000-0000-0000-000000000002";
@@ -271,7 +272,12 @@ fn cooling_expires_at_the_stated_reset() {
         PoolAdmission::Queued
     );
     assert_eq!(
-        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        pool.snapshot()
+            .expect("pool snapshot")
+            .into_iter()
+            .find(|account| account.id == account_id(FIRST_ACCOUNT))
+            .expect("first account")
+            .cooling,
         Some(CoolingUntil::Stated(PositiveTimestamp::new(RESET_MS).expect("reset")))
     );
     assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), CAP);
@@ -427,7 +433,12 @@ fn vendor_stated_reset_is_preserved_beyond_estimated_backoff() {
     .expect("signal");
     assert_eq!(pool.limited(&first, &package, &signal).expect("limited"), PoolAdmission::Queued);
     assert_eq!(
-        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        pool.snapshot()
+            .expect("pool snapshot")
+            .into_iter()
+            .find(|account| account.id == account_id(FIRST_ACCOUNT))
+            .expect("first account")
+            .cooling,
         Some(CoolingUntil::Stated(PositiveTimestamp::new(distant_reset).expect("stated reset")))
     );
 }
@@ -537,7 +548,7 @@ fn run_at_the_binding_cap_is_refused_without_a_lease_and_other_runs_still_admit(
             reset_at_ms: None,
         })
         .collect();
-    let fixture = BusFixture::open(scratch.path()).expect("fixture");
+    let fixture = BusSeed::open(scratch.path()).expect("fixture");
     fixture.put_model_pool_bindings(&bindings).expect("seeded bindings");
     let last = lease(pool.acquire_for_dispatch(&capped).expect("last binding"));
     pool.release(&last).expect("release");

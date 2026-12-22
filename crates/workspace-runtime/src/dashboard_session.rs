@@ -95,6 +95,11 @@ impl RemoteReopener for UnsupportedRemoteReopener {
     }
 }
 
+pub struct ProviderAccounts {
+    pub accounts: Vec<ProviderAccount>,
+    pub unavailable: Vec<store::ProviderProfileFailure>,
+}
+
 pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
@@ -176,25 +181,6 @@ impl DashboardSession {
             sessions,
             (Arc::new(restore_repository_grant_with_store), GRANT_RESTORE_TIMEOUT),
             (cache, cache_engine),
-            None,
-        )
-    }
-
-    pub fn open_with_restorer(
-        store: Arc<store::SqlStore>,
-        profile: RecentRepositoryProfile,
-        reopener: Arc<dyn RemoteReopener>,
-        sessions: RemoteSessionsProvider,
-        restorer: GrantRestorer,
-        restore_timeout: Duration,
-    ) -> Result<Self> {
-        Self::build(
-            store,
-            profile,
-            reopener,
-            sessions,
-            (restorer, restore_timeout),
-            (Arc::new(store::open_in_memory()?), None),
             None,
         )
     }
@@ -558,14 +544,14 @@ impl DashboardSession {
             .await
     }
 
-    pub async fn provider_accounts(&self) -> Result<Vec<ProviderAccount>> {
+    pub async fn provider_accounts(&self) -> Result<ProviderAccounts> {
         let store = Arc::clone(&self.store);
         run_blocking(SESSION_OPERATION, move || {
             let loaded = store::list_provider_profiles(&store)?;
-            if let Some(failure) = loaded.unavailable.into_iter().next() {
-                return Err(failure.error);
-            }
-            Ok(loaded.profiles.into_iter().map(|profile| profile.account).collect())
+            Ok(ProviderAccounts {
+                accounts: loaded.profiles.into_iter().map(|profile| profile.account).collect(),
+                unavailable: loaded.unavailable,
+            })
         })
         .await
     }

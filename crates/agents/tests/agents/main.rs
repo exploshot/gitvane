@@ -11,19 +11,17 @@ mod linux_backend;
 mod linux_identity;
 #[path = "../../../../tools/benchmarks/microvm/live_guest.rs"]
 mod live_guest;
-#[cfg(target_os = "linux")]
-#[path = "live_linux.rs"]
-mod live_linux;
 #[path = "measurement.rs"]
 mod measurement;
 #[path = "../../../../tools/benchmarks/microvm/harness.rs"]
 mod measurement_harness;
 mod model_lanes;
-mod os_sandbox;
 #[path = "overlay.rs"]
 mod overlay;
 mod preview_poll;
 mod preview_svelte;
+#[path = "../private/process_identity.rs"]
+mod process_identity;
 #[path = "protocol.rs"]
 mod protocol;
 #[path = "session.rs"]

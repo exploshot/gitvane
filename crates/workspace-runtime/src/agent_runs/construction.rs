@@ -32,11 +32,6 @@ impl RunServices {
         Ok(())
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn resolved_guest_run_launch(&self, cli: AgentCli) -> Result<agents::GuestRunLaunch> {
-        self.current_launch()?.resolve_guest_run(cli)
-    }
-
     pub fn conflict_available(&self) -> Result<bool> {
         Ok(self.conflict_model_family()?.is_some())
     }
@@ -47,7 +42,6 @@ impl RunServices {
         if !(self.reconciled.load(Ordering::Acquire)
             && self.history_root.is_some()
             && self.runner_configured()
-            && self.runner().isolation() == IsolationClass::MicroVm
             && account_pool_available
             && self.account_lanes_configured())
         {
@@ -94,12 +88,6 @@ impl RunServices {
     }
 
     pub(super) fn install_unavailable_runner(&mut self) {
-        #[cfg(feature = "test-support")]
-        if std::env::var(TEST_DIRECT_RUNNER_ENVIRONMENT)
-            .is_ok_and(|value| value == TEST_DIRECT_RUNNER_ENABLED)
-        {
-            return;
-        }
         let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
         self.backend.send_modify(|backend| backend.replace_runner(&self.store, runner, false));
     }
@@ -124,11 +112,8 @@ impl RunServices {
         launch: RunLaunchConfig,
         load_existing_pool: bool,
     ) -> Result<Self> {
-        #[cfg(not(feature = "test-support"))]
         let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
-        #[cfg(feature = "test-support")]
-        let runner: Arc<dyn AgentRunner> =
-            Arc::new(agents::DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)));
+
         if capacity == 0 {
             return Err(Error::invalid_agent_run(InvalidRequestSite::RunCapacityZero));
         }
@@ -141,7 +126,7 @@ impl RunServices {
         } else {
             None
         };
-        let backend = IsolationBackend::new(&store, runner, cfg!(feature = "test-support"));
+        let backend = IsolationBackend::new(&store, runner, false);
         let injected_credentials = InjectedCredentials::observing(&store)?;
         Ok(Self {
             scope,
@@ -155,8 +140,6 @@ impl RunServices {
             lane_profile_root: None,
             durable_account_pool: load_existing_pool,
             require_account_pool: false,
-            pool_family: None,
-            pool_wait_for_cooling: true,
             admission: Arc::new(Mutex::new(())),
             reconciled: Arc::new(AtomicBool::new(false)),
             reconcile_lock: Arc::new(AsyncMutex::new(())),
@@ -189,115 +172,7 @@ impl RunServices {
             history_root: None,
             granted_only: false,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
-            #[cfg(feature = "test-support")]
-            output_before_finish: None,
-            #[cfg(feature = "test-support")]
-            before_store_admission: None,
-            #[cfg(feature = "test-support")]
-            before_inbox_observe: None,
-            #[cfg(feature = "test-support")]
-            before_inbox_stop: None,
-            #[cfg(feature = "test-support")]
-            state_notify: Arc::new(Notify::new()),
-            #[cfg(feature = "test-support")]
-            author_settlement_waits: tokio::sync::watch::channel(Vec::new()).0,
-            #[cfg(feature = "test-support")]
-            control_requests: tokio::sync::watch::channel(Vec::new()).0,
-            #[cfg(feature = "test-support")]
-            author_transition_count: Arc::new(AtomicUsize::new(0)),
-            #[cfg(feature = "test-support")]
-            after_author_transition: None,
         })
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_runner_for_test(mut self, runner: Arc<dyn AgentRunner>) -> Self {
-        self.backend.send_modify(|backend| backend.replace_runner(&self.store, runner, true));
-        if self.account_pool.is_none() && self.lane_profile_root.is_none() {
-            self.durable_account_pool = false;
-        }
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn attach_micro_vm_runner_for_test(&self, runner: Arc<dyn AgentRunner>) {
-        self.backend
-            .send_modify(|backend| backend.attach_micro_vm_runner_for_test(&self.store, runner));
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_before_store_admission_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.before_store_admission = Some(Arc::new(AsyncMutex::new(Some(gate))));
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_before_inbox_observe_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.before_inbox_observe = Some(gate);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_before_inbox_stop_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.before_inbox_stop = Some(Arc::new(AsyncMutex::new(Some(gate))));
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn state_notifications_for_test(&self) -> Arc<Notify> {
-        Arc::clone(&self.state_notify)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn author_settlement_waits_for_test(
-        &self,
-    ) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
-        self.author_settlement_waits.subscribe()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn control_requests_for_test(&self) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
-        self.control_requests.subscribe()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_after_author_transition_for_test(
-        mut self,
-        ordinal: usize,
-        gate: Arc<RunGate>,
-    ) -> Self {
-        self.after_author_transition = Some((ordinal, gate));
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn terminal_recovery_pending_for_test(&self, run_id: AgentRunId) -> bool {
-        self.terminal_recovery.lock().await.contains_key(&run_id)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn run_lease_fence_for_test(&self, record: &AgentRunRecord) -> Result<Option<u64>> {
-        let repository = self
-            .scope
-            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
-        let repository_path = repository.to_str().ok_or_else(persistence)?;
-        let worktree_path = agent_worktree_path(repository_path, record.run.run_id)?;
-        let admission = Arc::new(self.scope.admit(&repository)?);
-        let backend = RepositoryLocalLeaseBackend::for_run_worktree(
-            Arc::clone(&self.scope),
-            admission.clone(),
-            &worktree_path,
-        )?;
-        backend
-            .current_record()
-            .map(|record| record.map(|record| record.fence().get()))
-            .map_err(|error| map_lease_error(&admission, error))
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_output_before_finish_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.output_before_finish = Some(gate);
-        self
     }
 
     pub fn with_micro_vm_runner(
@@ -311,15 +186,6 @@ impl RunServices {
     pub fn with_micro_vm_redetector(mut self, redetector: Arc<MicroVmRedetector>) -> Self {
         self.micro_vm_redetector = Some(redetector);
         self
-    }
-
-    pub fn with_os_sandbox_runner(self) -> Result<Self> {
-        let runner: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::os_sandbox(
-            Arc::clone(&self.leases),
-            Arc::clone(&self.store),
-        )?);
-        self.backend.send_modify(|backend| backend.replace_runner(&self.store, runner, true));
-        Ok(self)
     }
 
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
@@ -413,20 +279,6 @@ impl RunServices {
         self.account_pool = None;
         self.durable_account_pool = true;
         self.require_account_pool = true;
-        self
-    }
-
-    pub fn with_model_account_policy(
-        mut self,
-        account_pool: Arc<agents::AccountPool>,
-        model_family: String,
-        wait_for_cooling: bool,
-    ) -> Self {
-        self.account_pool = Some(account_pool);
-        self.durable_account_pool = false;
-        self.require_account_pool = false;
-        self.pool_family = Some(model_family);
-        self.pool_wait_for_cooling = wait_for_cooling;
         self
     }
 }

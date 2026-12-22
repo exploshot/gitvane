@@ -2,10 +2,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use gitvane_core::issue_trackers::{
-    self, JiraIssueAction, JiraIssueRead, JiraIssueReadOutcome, JiraIssueSource,
-    TrackerPersistence, TrackerService, TrackerWrite, TrackerWriteOutcome,
+    self, JiraIssueAction, JiraIssueRead, JiraIssueReadOutcome, TrackerPersistence, TrackerService,
+    TrackerWrite, TrackerWriteOutcome,
 };
 use gitvane_core::provider_commands::{self, ProviderIssueBrowserSource};
 use serde::Serialize;
@@ -57,20 +57,7 @@ const ISSUE_CREATE_COMMAND: &str = "issue.create";
 const ISSUE_FILE_UNREADABLE: &str = "issue text file is unreadable";
 const ISSUE_APPLIED: &str = "Issue updated\n";
 
-#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
-pub enum ProviderIssueStateArg {
-    Open,
-    Closed,
-}
-
-impl From<ProviderIssueStateArg> for ProviderIssueState {
-    fn from(value: ProviderIssueStateArg) -> Self {
-        match value {
-            ProviderIssueStateArg::Open => Self::Open,
-            ProviderIssueStateArg::Closed => Self::Closed,
-        }
-    }
-}
+crate::value_enum! { pub enum ProviderIssueStateArg => ProviderIssueState { Open, Closed, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum IssueCommand {
@@ -1091,15 +1078,6 @@ fn jira_read_output(
             Output::new(command_name, &issue, preview_text(&issue))
         }
     }
-}
-
-pub async fn jira_with_source(
-    command: JiraIssueCommand,
-    source: &impl JiraIssueSource,
-) -> Result<Output, Failure> {
-    let (_, command_name, query) = jira_read_query(command)?;
-    let result = issue_trackers::jira_read_with_source(query, source).await?;
-    jira_read_output(command_name, result)
 }
 
 fn open_issue_url(url: &str) -> Result<(), Error> {

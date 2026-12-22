@@ -295,15 +295,6 @@ impl InvalidationSink {
         self.publish_grant_discontinuity(session_id, incarnation, grant_id, kind, true)
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn latest_kind(&self, grant_id: &RemoteGrantId) -> Result<Option<InvalidationKind>> {
-        self.channel
-            .state
-            .lock()
-            .map(|state| state.latest.get(grant_id).map(|event| event.kind.clone()))
-            .map_err(|_| transport("invalidation sink state unavailable"))
-    }
-
     pub fn publish_resync_after_restart(
         &self,
         session_id: &RemoteSessionId,

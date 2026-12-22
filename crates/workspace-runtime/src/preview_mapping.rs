@@ -50,26 +50,6 @@ pub(crate) fn valid_repository_path(path: &str) -> bool {
             .all(|component| !component.is_empty() && component != "." && component != "..")
 }
 
-pub fn invalidate(store: &SqlStore, identity: PreviewIdentity, generation: u64) -> Result<()> {
-    store.clear_preview_mapping(identity, generation)
-}
-
-pub fn read_session_adapter(
-    store: &SqlStore,
-    identity: &PreviewIdentity,
-    generation: u64,
-) -> Result<Option<PreviewAdapterSnapshot>> {
-    let sessions = store.read_preview_mapping(identity.repository_identity.clone())?;
-    Ok(sessions
-        .into_iter()
-        .find(|session| {
-            session.identity == *identity
-                && session.generation == generation
-                && matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
-        })
-        .and_then(|session| session.adapter))
-}
-
 pub fn read_repository(store: &SqlStore, repository_path: &Path) -> PreviewMappingOutcome {
     let common = match repository_path
         .to_str()

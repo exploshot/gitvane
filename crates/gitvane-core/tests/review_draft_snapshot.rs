@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -146,7 +150,7 @@ async fn submission_snapshot(error: Option<Error>) {
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let local_repository_id = RecordId::generate().expect("local repository id");
-    sql.upsert_repository(RepositoryRecord {
+    sql.seed_repository(RepositoryRecord {
         id: local_repository_id.clone(),
         canonical_git_dir: LocalDirectoryPath::parse(
             directory.path().to_str().expect("fixture path"),
@@ -175,7 +179,7 @@ async fn submission_snapshot(error: Option<Error>) {
     .await
     .expect("provider account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: provider_repository_id.clone(),
         provider_account_id: account_id,
         remote_repository_id: REMOTE_REPOSITORY_ID.to_owned(),
@@ -262,7 +266,7 @@ async fn submission_snapshot(error: Option<Error>) {
     ));
     let other_directory = tempfile::tempdir().expect("other checkout");
     let other_repository_id = RecordId::generate().expect("other repository id");
-    sql.upsert_repository(RepositoryRecord {
+    sql.seed_repository(RepositoryRecord {
         id: other_repository_id,
         canonical_git_dir: LocalDirectoryPath::parse(
             other_directory.path().to_str().expect("other checkout path"),
@@ -332,7 +336,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
     let local_repository_id = RecordId::generate().expect("local repository id");
-    sql.upsert_repository(RepositoryRecord {
+    sql.seed_repository(RepositoryRecord {
         id: local_repository_id.clone(),
         canonical_git_dir: LocalDirectoryPath::parse(
             directory.path().to_str().expect("fixture path"),
@@ -361,7 +365,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
     .await
     .expect("provider account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: provider_repository_id.clone(),
         provider_account_id: account_id,
         remote_repository_id: REMOTE_REPOSITORY_ID.to_owned(),

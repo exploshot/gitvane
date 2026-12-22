@@ -1,3 +1,6 @@
+#[path = "support/preview_seed.rs"]
+mod preview_seed;
+
 use crate::sql_support::{
     PROVIDER_REPOSITORY_ID_SEED, PULL_REQUEST_ID_SEED, open_store, pull_request, scratch,
     seed_chain, seeded_oid,
@@ -78,7 +81,11 @@ fn preview_stop_request_is_fenced_and_cleared_on_new_generation() {
     store
         .set_preview_authorization(identity.clone(), authorization(&proposal()))
         .expect("authorization");
-    let session = store.begin_preview_session(identity.clone()).expect("session");
+    preview_seed::current_pull_request(&store, &identity);
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("session")
+        .expect("current pull request");
     let owner = "owner".to_owned();
     assert!(
         store
@@ -130,7 +137,11 @@ fn preview_stop_request_is_fenced_and_cleared_on_new_generation() {
     assert!(
         !store.request_preview_stop(identity.clone(), session.generation, owner).expect("terminal")
     );
-    let next = store.begin_preview_session(identity.clone()).expect("next session");
+    preview_seed::current_pull_request(&store, &identity);
+    let next = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("next session")
+        .expect("current pull request");
     assert!(next.generation > session.generation);
     assert!(
         !store
@@ -150,7 +161,11 @@ fn preview_endpoint_is_local_fenced_and_cleared_when_stopping() {
     store
         .set_preview_authorization(identity.clone(), authorization(&proposal()))
         .expect("authorization");
-    let session = store.begin_preview_session(identity.clone()).expect("session");
+    preview_seed::current_pull_request(&store, &identity);
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("session")
+        .expect("current pull request");
     store
         .advance_preview_session(
             identity.clone(),
@@ -298,7 +313,11 @@ fn preview_recovery_does_not_stop_session_with_vm_residue() {
     store
         .set_preview_authorization(identity.clone(), authorization(&configured))
         .expect("authorization");
-    let session = store.begin_preview_session(identity.clone()).expect("session");
+    preview_seed::current_pull_request(&store, &identity);
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("session")
+        .expect("current pull request");
     store
         .advance_preview_session(
             identity.clone(),
@@ -413,7 +432,11 @@ fn interrupted_session_keeps_worktree_identity_until_cleanup_is_recorded() {
     let proposal = proposal();
     put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
     store.set_preview_authorization(identity.clone(), authorization(&proposal)).expect("authorize");
-    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    preview_seed::current_pull_request(&store, &identity);
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("begin")
+        .expect("current pull request");
     store
         .record_preview_workspace(
             identity.clone(),
@@ -505,7 +528,8 @@ fn proposal_update_revokes_local_authorization_and_invalid_input_is_not_saved() 
     let mut invalid = proposal();
     invalid.project_root = "../private".to_owned();
     assert!(put_proposal(&store, identity.clone(), invalid).is_err());
-    assert!(store.begin_preview_session(identity).is_err());
+    preview_seed::current_pull_request(&store, &identity);
+    assert!(store.begin_preview_session_for_pull_request_with_owner(identity, None).is_err());
 }
 
 #[test]
@@ -546,7 +570,11 @@ fn restarted_session_is_stopped_and_stale_generation_cannot_advance() {
     let proposal = proposal();
     put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
     store.set_preview_authorization(identity.clone(), authorization(&proposal)).expect("authorize");
-    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    preview_seed::current_pull_request(&store, &identity);
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
+        .expect("begin")
+        .expect("current pull request");
     assert_eq!(session.phase, PreviewPhase::Preparing);
     assert!(
         store
@@ -594,12 +622,17 @@ async fn revised_pull_request_head_refuses_old_preview_revision() {
     store.set_preview_authorization(identity.clone(), authorization(&proposal)).expect("authorize");
     assert!(
         store
-            .begin_preview_session_for_pull_request(identity.clone())
+            .begin_preview_session_for_pull_request_with_owner(identity.clone(), None)
             .expect("head check")
             .is_some()
     );
     let mut advanced = pull_request(&seeded_oid("bb"));
     advanced.fetched_at += 1;
     store.upsert_pull_request(advanced).await.expect("new head");
-    assert!(store.begin_preview_session_for_pull_request(identity).expect("stale check").is_none());
+    assert!(
+        store
+            .begin_preview_session_for_pull_request_with_owner(identity, None)
+            .expect("stale check")
+            .is_none()
+    );
 }

@@ -34,6 +34,7 @@ fn category_icon(category: SettingCategory) -> IconName {
 fn page_icon(page: ManagedPage) -> IconName {
     match page {
         ManagedPage::GitAccounts => IconName::Globe,
+        ManagedPage::TeamSpace => IconName::KeyRound,
         ManagedPage::ModelProviders => IconName::Layers,
         ManagedPage::GuestImage => IconName::Server,
         ManagedPage::UserLayers => IconName::FolderDown,

@@ -68,8 +68,14 @@ fn assert_selected_rename(path: &str, target: &DiffTarget) {
     let listed = git_engine::list_diff_files(path, target).unwrap();
     assert_eq!(listed.len(), EXPECTED_CHANGED_FILES_WITH_SIBLING);
     for selected in [OLD_PATH, NEW_PATH] {
-        let files =
-            git_engine::get_diff_path_with_checkpoint(path, target, selected, &|| Ok(())).unwrap();
+        let files = git_engine::get_diff_path_whitespace_with_checkpoint(
+            path,
+            target,
+            selected,
+            false,
+            &|| Ok(()),
+        )
+        .unwrap();
         assert_rename(&files);
         let file = git_engine::get_diff_file(path, target, selected).unwrap();
         assert_rename(&[file]);
@@ -273,10 +279,11 @@ fn directory_selection_preserves_rename_with_non_utf8_filename() {
     index.write().unwrap();
     let new = commit(&repo, Some(old));
     let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
-    let files = git_engine::get_diff_path_with_checkpoint(
+    let files = git_engine::get_diff_path_whitespace_with_checkpoint(
         temp.path().to_str().unwrap(),
         &target,
         OLD_DIRECTORY_SELECTION,
+        false,
         &|| Ok(()),
     )
     .unwrap();

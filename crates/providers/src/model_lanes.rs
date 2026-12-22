@@ -8,7 +8,7 @@ use agents::{
     validate_api_model_endpoint,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
-use reqwest::{Client, StatusCode, Url, redirect::Policy};
+use reqwest::{Client, StatusCode, Url};
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::account_registry::ACCOUNT_KEYCHAIN_SCHEME;
@@ -120,12 +120,7 @@ pub struct ReqwestModelHttpTransport {
 
 impl ReqwestModelHttpTransport {
     pub fn new() -> Result<Self> {
-        let client = Client::builder()
-            .redirect(Policy::none())
-            .retry(reqwest::retry::never())
-            .no_proxy()
-            .timeout(MODEL_TIMEOUT)
-            .build()
+        let client = crate::model_tooling::reqwest_client_with_timeout(MODEL_TIMEOUT)
             .map_err(|_| rejected(AgentToolingRejection::ModelUnavailable))?;
         Ok(Self { client })
     }

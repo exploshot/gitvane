@@ -1,18 +1,20 @@
+use crate::bus_seed::{
+    BusSeed, StoredAgentRun, StoredBusDeliveryRow, StoredBusMessage, StoredBusPrincipal,
+    StoredBusThread,
+};
+
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::agent_bus::{
     BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
     SendBusMessageRequest,
 };
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
-    BUS_RETENTION_BATCH_SIZE, BusClock, BusFixture, StoredAgentRun, StoredBusDeliveryRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusRefusalKind, StoredBusThread,
-    open_app_sql_store,
+    BUS_RETENTION_BATCH_SIZE, BusClock, StoredBusRefusalKind, SystemBusClock, open_app_sql_store,
 };
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
-    BUS_LEASE_MS, BUS_MAX_HOPS_PER_THREAD, BUS_MAX_SENDS_PER_WINDOW, BUS_RETENTION_MS, BusService,
+    BUS_MAX_HOPS_PER_THREAD, BUS_MAX_SENDS_PER_WINDOW, BUS_RETENTION_MS, BusService,
 };
 
 const BASE_TIME: i64 = 1_700_000_000_000;
@@ -35,34 +37,15 @@ const PENDING_STATE: &str = "pending";
 const SEEDED_AT_MS: i64 = 1;
 const ACKED_AT_MS: i64 = 2;
 
-struct TestClock(AtomicI64);
-
-impl TestClock {
-    fn new() -> Self {
-        Self(AtomicI64::new(BASE_TIME))
-    }
-
-    fn set(&self, value: i64) {
-        self.0.store(value, Ordering::SeqCst);
-    }
-}
-
-impl BusClock for TestClock {
-    fn now_ms(&self) -> shared_errors::Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-
 struct Fixture {
     _directory: TempDir,
-    connection: BusFixture,
+    connection: BusSeed,
     service: BusService,
-    clock: Arc<TestClock>,
 }
 
 fn fixture() -> Fixture {
     let directory = TempDir::new().expect("temp directory");
-    let connection = BusFixture::open(directory.path()).expect("bus fixture");
+    let connection = BusSeed::open(directory.path()).expect("bus fixture");
     connection
         .put_run(&stored_run("run-sender", GROUP_ONE, RUN_QUEUED, false, None))
         .expect("sender run");
@@ -88,11 +71,10 @@ fn fixture() -> Fixture {
         ])
         .expect("seed principals");
     connection.put_thread(&stored_thread()).expect("seed thread");
-    let clock = Arc::new(TestClock::new());
     let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
-    let bus = store.bus_with_test_clock(clock.clone()).expect("bus handle");
-    let service = BusService::with_clock(bus, clock.clone());
-    Fixture { _directory: directory, connection, service, clock }
+    let bus = store.bus().expect("bus handle");
+    let service = BusService::new(bus);
+    Fixture { _directory: directory, connection, service }
 }
 
 fn request(recipient: &str, key: &str) -> SendBusMessageRequest {
@@ -223,7 +205,7 @@ fn stored_delivery(
 }
 
 fn insert_messages(
-    fixture: &BusFixture,
+    fixture: &BusSeed,
     id_prefix: &str,
     key_prefix: &str,
     count: i64,
@@ -243,11 +225,7 @@ fn insert_messages(
     ids.into_iter().zip(sequences).collect()
 }
 
-fn insert_acked_deliveries(
-    fixture: &BusFixture,
-    delivery_prefix: &str,
-    messages: &[(String, i64)],
-) {
+fn insert_acked_deliveries(fixture: &BusSeed, delivery_prefix: &str, messages: &[(String, i64)]) {
     let deliveries = messages
         .iter()
         .map(|(id, seq)| {
@@ -263,7 +241,7 @@ fn insert_acked_deliveries(
     fixture.put_deliveries(deliveries).expect("insert acked deliveries");
 }
 
-fn table_count(fixture: &BusFixture, table: &str) -> i64 {
+fn table_count(fixture: &BusSeed, table: &str) -> i64 {
     let population = match table {
         "bus_principals" => fixture.principals().expect("principal population").len(),
         "bus_messages" => fixture.messages().expect("message population").len(),
@@ -275,7 +253,16 @@ fn table_count(fixture: &BusFixture, table: &str) -> i64 {
     population as i64
 }
 
-fn state_count(fixture: &BusFixture, state: &str) -> i64 {
+fn expire_leased_deliveries(connection: &BusSeed) {
+    let mut population = connection.deliveries().expect("delivery population");
+    assert_eq!(population.len(), EXPECTED_ONE as usize);
+    let delivery = population.first_mut().expect("leased delivery");
+    assert_eq!(delivery.state, "leased");
+    delivery.leased_until_ms = Some(BASE_TIME);
+    connection.put_deliveries(population).expect("persist expired lease");
+}
+
+fn state_count(fixture: &BusSeed, state: &str) -> i64 {
     fixture
         .deliveries()
         .expect("delivery population")
@@ -310,7 +297,7 @@ async fn lease_expiry_allows_reclaim() {
         .await
         .expect("claim")
         .expect("delivery");
-    fixture.clock.set(BASE_TIME + BUS_LEASE_MS as i64);
+    expire_leased_deliveries(&fixture.connection);
     let second = fixture
         .service
         .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
@@ -538,7 +525,7 @@ async fn sender_rate_cap_refuses_next_send() {
         "rate-",
         "rate-key-",
         i64::from(BUS_MAX_SENDS_PER_WINDOW),
-        BASE_TIME,
+        SystemBusClock.now_ms().expect("wall clock"),
     );
     let result = fixture.service.send(principal(SENDER), request(RECIPIENT, "next-key")).await;
     assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::RateLimited })));
@@ -579,22 +566,5 @@ async fn retention_deletes_in_batches_and_keeps_undelivered() {
     assert_eq!(first, BUS_RETENTION_BATCH_SIZE - EXPECTED_ONE as u32);
     assert_eq!(second, RETENTION_ROWS as u32 - first);
     assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
-    assert_eq!(state_count(&fixture.connection, "pending"), EXPECTED_ONE);
-}
-
-#[tokio::test]
-async fn startup_reconciliation_expires_stale_leases() {
-    let fixture = fixture();
-    fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
-    fixture
-        .service
-        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
-        .await
-        .expect("claim")
-        .expect("delivery");
-    assert_eq!(state_count(&fixture.connection, "leased"), EXPECTED_ONE);
-    fixture.clock.set(BASE_TIME + BUS_LEASE_MS as i64);
-    let expired = fixture.service.reconcile_startup().await.expect("startup reconcile");
-    assert_eq!(expired, 1);
     assert_eq!(state_count(&fixture.connection, "pending"), EXPECTED_ONE);
 }

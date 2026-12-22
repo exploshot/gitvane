@@ -3,8 +3,8 @@ use crate::common;
 use common::bare_remote::BareRemoteFixture;
 use git_engine::{
     ChangeRequestKey, CommitAncestry, ProviderRepositoryKey, StackProviderSyncPlan,
-    StackProviderSyncStep, ValidatedStack, plan_stack_submission, plan_stack_subtree_submission,
-    validate_stack, verify_submission_preview_is_current,
+    StackProviderSyncStep, ValidatedStack, plan_stack_subtree_submission_for_creation,
+    validate_stack, verify_submission_preview_is_current_for_creation,
 };
 use git2::Oid;
 use shared_errors::{Error, StackRejection};
@@ -169,12 +169,14 @@ fn plan(
     steps: Vec<StackProviderSyncStep>,
     observations: Vec<StackSubmissionObservedTip>,
 ) -> shared_types::StackSubmissionPreview {
-    plan_stack_submission(
+    plan_stack_subtree_submission_for_creation(
         &validated(REPOSITORY_IDENTITY),
         &projection(),
         &sync(steps),
         REMOTE,
         &observations,
+        None,
+        None,
     )
     .unwrap()
 }
@@ -230,12 +232,14 @@ fn plan_refuses_when_the_sync_plan_carries_a_rejection() {
         StackRejection::StackSubmissionUnboundChangeRequest { change_request_number: PR_UNBOUND };
     let mut sync = sync(Vec::new());
     sync.rejections.push(rejection.clone());
-    let error = plan_stack_submission(
+    let error = plan_stack_subtree_submission_for_creation(
         &validated(REPOSITORY_IDENTITY),
         &projection(),
         &sync,
         REMOTE,
         &all_absent(),
+        None,
+        None,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Stack { reason } if reason == rejection));
@@ -257,18 +261,26 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
             .unwrap();
     }
     let validated = validate_stack(&stack, &AllAncestry).unwrap();
-    let preview =
-        plan_stack_submission(&validated, &projection(), &sync(Vec::new()), REMOTE, &all_absent())
-            .unwrap();
+    let preview = plan_stack_subtree_submission_for_creation(
+        &validated,
+        &projection(),
+        &sync(Vec::new()),
+        REMOTE,
+        &all_absent(),
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(preview.planned_actions.len(), stack.nodes.len());
     assert!(
-        verify_submission_preview_is_current(
+        verify_submission_preview_is_current_for_creation(
             repo_path,
             &validated,
             &projection(),
             &sync(Vec::new()),
             &preview,
-            REMOTE
+            REMOTE,
+            None
         )
         .is_ok()
     );
@@ -276,13 +288,14 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
     let mut wrong_remote = preview.clone();
     wrong_remote.remote_name = OTHER_REMOTE.to_string();
     assert!(matches!(
-        verify_submission_preview_is_current(
+        verify_submission_preview_is_current_for_creation(
             repo_path,
             &validated,
             &projection(),
             &sync(Vec::new()),
             &wrong_remote,
-            REMOTE
+            REMOTE,
+            None
         ),
         Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
     ));
@@ -297,43 +310,46 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
     let mut tampered = preview.clone();
     tampered.planned_actions[0] = trunk.clone();
     assert!(matches!(
-        verify_submission_preview_is_current(
+        verify_submission_preview_is_current_for_creation(
             repo_path,
             &validated,
             &projection(),
             &sync(Vec::new()),
             &tampered,
-            REMOTE
+            REMOTE,
+            None
         ),
         Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
     ));
     let mut tampered = preview.clone();
     tampered.planned_actions.push(trunk);
     assert!(matches!(
-        verify_submission_preview_is_current(
+        verify_submission_preview_is_current_for_creation(
             repo_path,
             &validated,
             &projection(),
             &sync(Vec::new()),
             &tampered,
-            REMOTE
+            REMOTE,
+            None
         ),
         Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
     ));
     let mut tampered = preview.clone();
     tampered.planned_actions.swap(0, 1);
     assert!(matches!(
-        verify_submission_preview_is_current(
+        verify_submission_preview_is_current_for_creation(
             repo_path,
             &validated,
             &projection(),
             &sync(Vec::new()),
             &tampered,
-            REMOTE
+            REMOTE,
+            None
         ),
         Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
     ));
-    let tampered = plan_stack_submission(
+    let tampered = plan_stack_subtree_submission_for_creation(
         &validated,
         &projection(),
         &sync(vec![StackProviderSyncStep::RetargetChangeRequestBase {
@@ -343,16 +359,19 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
         }]),
         REMOTE,
         &all_absent(),
+        None,
+        None,
     )
     .unwrap();
     assert!(matches!(
-        verify_submission_preview_is_current(
+        verify_submission_preview_is_current_for_creation(
             repo_path,
             &validated,
             &projection(),
             &sync(Vec::new()),
             &tampered,
-            REMOTE
+            REMOTE,
+            None
         ),
         Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
     ));
@@ -374,17 +393,25 @@ fn preview_is_stale_when_a_local_layer_tip_moved() {
             .unwrap();
     }
     let validated = validate_stack(&stack, &AllAncestry).unwrap();
-    let preview =
-        plan_stack_submission(&validated, &projection(), &sync(Vec::new()), REMOTE, &all_absent())
-            .unwrap();
+    let preview = plan_stack_subtree_submission_for_creation(
+        &validated,
+        &projection(),
+        &sync(Vec::new()),
+        REMOTE,
+        &all_absent(),
+        None,
+        None,
+    )
+    .unwrap();
     assert!(
-        verify_submission_preview_is_current(
+        verify_submission_preview_is_current_for_creation(
             repo_path,
             &validated,
             &projection(),
             &sync(Vec::new()),
             &preview,
-            REMOTE
+            REMOTE,
+            None
         )
         .is_ok()
     );
@@ -403,13 +430,14 @@ fn preview_is_stale_when_a_local_layer_tip_moved() {
         .unwrap();
     assert_ne!(Oid::from_str(&stack.nodes[0].tip_oid).unwrap(), moved);
     fixture.local.reference(&format!("{HEADS_PREFIX}{A}"), moved, true, REFLOG_MESSAGE).unwrap();
-    let error = verify_submission_preview_is_current(
+    let error = verify_submission_preview_is_current_for_creation(
         repo_path,
         &validated,
         &projection(),
         &sync(Vec::new()),
         &preview,
         REMOTE,
+        None,
     )
     .unwrap_err();
     assert!(matches!(
@@ -421,7 +449,7 @@ fn preview_is_stale_when_a_local_layer_tip_moved() {
 #[test]
 fn subtree_submission_preserves_parent_context_and_limits_layers_and_actions() {
     let stack = validated(REPOSITORY_IDENTITY);
-    let preview = plan_stack_subtree_submission(
+    let preview = plan_stack_subtree_submission_for_creation(
         &stack,
         &projection(),
         &sync(vec![StackProviderSyncStep::RetargetChangeRequestBase {
@@ -432,6 +460,7 @@ fn subtree_submission_preserves_parent_context_and_limits_layers_and_actions() {
         REMOTE,
         &all_absent(),
         Some(B),
+        None,
     )
     .unwrap();
     assert_eq!(stack.ordered_nodes().len(), 3);

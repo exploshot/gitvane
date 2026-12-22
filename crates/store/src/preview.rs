@@ -780,45 +780,6 @@ impl SqlStore {
         })
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn begin_preview_session(&self, identity: PreviewIdentity) -> Result<PreviewSession> {
-        self.begin_session(identity, None, None)?.ok_or_else(invalid_input)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn seed_preview_session(
-        &self,
-        identity: PreviewIdentity,
-        phase: PreviewPhase,
-        workspace_path: Option<String>,
-    ) -> Result<()> {
-        valid_identity(&identity)?;
-        let connection = if is_active(phase) {
-            PreviewConnection::Connected
-        } else {
-            PreviewConnection::Disconnected
-        };
-        let stored = StoredPreviewSession {
-            generation: INITIAL_GENERATION,
-            phase,
-            connection,
-            workspace: workspace_path.map(|path| StoredPreviewWorkspace {
-                common_path: path.clone(),
-                name: path.clone(),
-                path,
-            }),
-            ..StoredPreviewSession::empty(identity.clone())
-        };
-        self.durable().put(&PREVIEW_SESSIONS, &identity_key(&identity), &stored)
-    }
-
-    pub fn begin_preview_session_for_pull_request(
-        &self,
-        identity: PreviewIdentity,
-    ) -> Result<Option<PreviewSession>> {
-        self.begin_preview_session_for_pull_request_with_owner(identity, None)
-    }
-
     pub fn begin_preview_session_for_pull_request_with_owner(
         &self,
         identity: PreviewIdentity,

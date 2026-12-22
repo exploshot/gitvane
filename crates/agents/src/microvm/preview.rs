@@ -157,11 +157,6 @@ fn discard_failed_preview_launch(scratch: ScratchLayer) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn discard_failed_preview_launch_for_test(scratch: ScratchLayer) -> Result<()> {
-    discard_failed_preview_launch(scratch)
-}
-
 pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
     let root_path = ownership
         .scratch_path

@@ -8,8 +8,7 @@ use shared_types::agent_bus::{
     BusThreadId, DeliveryState, MailboxMode, SendBusMessageRequest,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
-#[cfg(feature = "test-support")]
-use std::sync::atomic::{AtomicBool, Ordering};
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
@@ -33,7 +32,6 @@ pub const BUS_MAX_PAGE: u32 = 100;
 pub const BUS_RECENT_PAGE_CURSOR: i64 = -1;
 pub const BUS_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
-pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 pub const BUS_MAX_ID_BYTES: usize = 256;
 pub const BUS_RECONCILE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(250);
@@ -95,12 +93,9 @@ struct ObservedRecipient {
 #[derive(Clone)]
 pub struct BusService {
     store: Arc<GuiBusStore>,
-    clock: Arc<dyn BusClock>,
     signals: Arc<Mutex<BusSignals>>,
     gui_human: Arc<Mutex<Option<BusPrincipalId>>>,
     gui_receipt_changes: watch::Sender<u64>,
-    #[cfg(feature = "test-support")]
-    pending_delivery_read_failure: Arc<AtomicBool>,
 }
 
 impl BusService {
@@ -109,30 +104,13 @@ impl BusService {
     }
 
     pub fn new(store: GuiBusStore) -> Self {
-        Self::clocked(store, Arc::new(SystemBusClock))
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_clock(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
-        Self::clocked(store, clock)
-    }
-
-    fn clocked(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
         let gui_receipt_changes = store.receipt_changes();
         Self {
             store: Arc::new(store),
-            clock,
             signals: Arc::new(Mutex::new(BusSignals::new())),
             gui_human: Arc::new(Mutex::new(None)),
             gui_receipt_changes,
-            #[cfg(feature = "test-support")]
-            pending_delivery_read_failure: Arc::new(AtomicBool::new(false)),
         }
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_next_pending_delivery_read_for_test(&self) {
-        self.pending_delivery_read_failure.store(true, Ordering::Release);
     }
 
     pub async fn register_gui_human(&self) -> Result<BusPrincipalId> {
@@ -229,7 +207,7 @@ impl BusService {
                 run_id.to_hex(),
                 principal.0.clone(),
                 mode_name(mode).to_owned(),
-                self.clock.now_ms()?,
+                SystemBusClock.now_ms()?,
             )
             .await?;
         self.notify_with_run(&principal.0).await
@@ -271,7 +249,7 @@ impl BusService {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
         let human = self.gui_human()?;
-        let at_ms = self.clock.now_ms()?;
+        let at_ms = SystemBusClock.now_ms()?;
         self.store
             .ack_gui_delivery(human.0.clone(), delivery_id.0.clone(), claim_generation, at_ms)
             .await?;
@@ -293,7 +271,7 @@ impl BusService {
         request: SendBusMessageRequest,
     ) -> Result<StoredBusSendOutcome> {
         validate_request(&request)?;
-        let now_ms = self.clock.now_ms()?;
+        let now_ms = SystemBusClock.now_ms()?;
         let window_start_ms = now_ms.checked_sub(BUS_SEND_WINDOW_MS).ok_or_else(storage_error)?;
         let recipient_ids: Vec<String> = request.recipients.iter().map(|id| id.0.clone()).collect();
         let notified = recipient_ids.clone();
@@ -438,7 +416,7 @@ impl BusService {
                 principal.0.clone(),
                 mode_name(mode).to_owned(),
                 BUS_DEFAULT_PENDING_CAP,
-                self.clock.now_ms()?,
+                SystemBusClock.now_ms()?,
             )
             .await?;
         self.notify_with_run(&principal.0).await
@@ -453,7 +431,7 @@ impl BusService {
         expires_at_ms: Option<i64>,
     ) -> Result<()> {
         if let Some(expires_at_ms) = expires_at_ms
-            && expires_at_ms <= self.clock.now_ms()?
+            && expires_at_ms <= SystemBusClock.now_ms()?
         {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
@@ -587,7 +565,7 @@ impl BusService {
 
     pub async fn sweep_retention(&self) -> Result<u32> {
         let cutoff_ms =
-            self.clock.now_ms()?.checked_sub(BUS_RETENTION_MS).ok_or_else(storage_error)?;
+            SystemBusClock.now_ms()?.checked_sub(BUS_RETENTION_MS).ok_or_else(storage_error)?;
         let swept = self.store.sweep_bus_retention(cutoff_ms).await?;
         for recipient in &swept.recipients {
             self.notify_with_run(recipient).await?;
@@ -795,10 +773,6 @@ impl BusService {
     }
 
     pub async fn pending_delivery_sequences(&self, recipient: &BusPrincipalId) -> Result<Vec<i64>> {
-        #[cfg(feature = "test-support")]
-        if self.pending_delivery_read_failure.swap(false, Ordering::AcqRel) {
-            return Err(storage_error());
-        }
         self.store.pending_bus_delivery_sequences(recipient.0.clone()).await
     }
 
@@ -834,12 +808,6 @@ impl BusService {
             self.notify(&recipient.0)?;
         }
         Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn has_subscriber_for_test(&self, recipient: &BusPrincipalId) -> Result<bool> {
-        let signals = self.signals.lock().map_err(|_| storage_error())?;
-        Ok(signals.recipients.get(&recipient.0).is_some_and(|signal| signal.subscribers > 0))
     }
 
     pub fn unsubscribe(&self, subscription_id: u64) -> Result<()> {
@@ -900,17 +868,6 @@ impl BusService {
             self.notify(&human.0)?;
         }
         Ok(())
-    }
-
-    pub async fn reconcile_startup(&self) -> Result<u32> {
-        let mut total = 0_u32;
-        loop {
-            let expired = self.store.expire_bus_leases(BUS_STARTUP_EXPIRY_BATCH).await?;
-            total = total.checked_add(expired).ok_or_else(storage_error)?;
-            if expired < BUS_STARTUP_EXPIRY_BATCH {
-                return Ok(total);
-            }
-        }
     }
 }
 

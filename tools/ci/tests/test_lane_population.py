@@ -18,8 +18,8 @@ assert SPEC.loader is not None
 module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 ROOT = MODULE_PATH.parents[2]
-AARCH64_LINUX_AGENT_TEST_COUNT = 252
-AARCH64_LINUX_AGENT_NAME_DIGEST = 'c5370358bf4ea419e39c09b85c57762cb47db7a4b6d20ab0d0e7ce5419b7ccf0'
+AARCH64_LINUX_AGENT_TEST_COUNT = 216
+AARCH64_LINUX_AGENT_NAME_DIGEST = 'af6b8e1bee5cdd9503130550cf6eb04f435b27288a1976f27961c42bf1527a2f'
 
 
 def repin_module():
@@ -145,7 +145,7 @@ fn unconditional() {}
 
         def reachable_from(entry, seen):
             entry = entry.resolve()
-            if entry in seen:
+            if entry in seen or entry.is_dir():
                 return
             seen.add(entry)
             for relative in re.findall(r'#\[path = "([^"]+)"\]', entry.read_text()):
@@ -169,10 +169,8 @@ fn unconditional() {}
         self.assertGreater(checked, 0)
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
-        package, _, features, _ = module.FEATURE_TESTS
         identities = set(module.CONSOLIDATED_TESTS)
         identities.update(f'{package}/{target}' for package, target, _ in module.ADDITIONAL_TESTS)
-        identities.add(f'{package}+{features}')
         self.assertEqual(set(module.EXPECTED_NAME_DIGESTS), identities)
         requests = module.consolidated_requests()
         self.assertEqual(len(requests), len(module.CONSOLIDATED_TESTS) + len(module.FILTERED_TESTS) + len(module.ADDITIONAL_TESTS))
@@ -203,7 +201,7 @@ fn unconditional() {}
         cargo.assert_not_called()
         self.assertEqual(checked.call_count, len(requests))
         self.assertEqual(len(listed), len(requests))
-        skipped = [call for call in checked.call_args_list if call.args[5] is not None]
+        skipped = [call for call in checked.call_args_list if call.args[4] is not None]
         self.assertEqual(len(skipped), len(module.FILTERED_TESTS))
         self.assertGreater(len(skipped), 0)
 

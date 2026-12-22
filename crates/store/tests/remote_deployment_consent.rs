@@ -1,13 +1,13 @@
+use crate::raw_records::{count_blobs, read_blob, write_blob};
+
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 };
 use store::engine::{REMOTE_DEPLOYMENT_CONSENT, RecordKey};
 use store::{
-    DurableGrantee, count_raw_durable_blobs_for_test, get_raw_durable_blob_for_test,
-    get_remote_deployment_consent, list_remote_deployment_consent, open_app_sql_store,
-    put_raw_durable_blob_for_test, record_remote_deployment_consent,
-    remove_remote_deployment_consent,
+    DurableGrantee, get_remote_deployment_consent, list_remote_deployment_consent,
+    open_app_sql_store, record_remote_deployment_consent, remove_remote_deployment_consent,
 };
 
 const DIGEST_A: &str = "aa11bb22cc33dd44ee55ff6600778899aabbccddeeff00112233445566778899";
@@ -123,15 +123,12 @@ async fn a_valid_consent_filed_under_a_different_key_is_refused() {
     first.close().await.expect("close first owner");
     let foreign_key = request("misfiled.example.test", DIGEST_A).consent_key();
     let store = open_app_sql_store(root.path()).unwrap();
-    let payload = get_raw_durable_blob_for_test(
-        &store,
-        &REMOTE_DEPLOYMENT_CONSENT,
-        &consent_record_key(&recorded.consent_key()),
-    )
-    .unwrap()
-    .unwrap()
-    .payload;
-    put_raw_durable_blob_for_test(
+    let payload =
+        read_blob(&store, &REMOTE_DEPLOYMENT_CONSENT, &consent_record_key(&recorded.consent_key()))
+            .unwrap()
+            .unwrap()
+            .payload;
+    write_blob(
         &store,
         &REMOTE_DEPLOYMENT_CONSENT,
         &consent_record_key(&foreign_key),
@@ -159,17 +156,11 @@ async fn corrupt_consent_is_refused_and_list_reports_recovery_without_deleting_r
     let first = open_app_sql_store(root.path()).unwrap();
     first.close().await.expect("close first owner");
     let store = open_app_sql_store(root.path()).unwrap();
-    put_raw_durable_blob_for_test(
-        &store,
-        &REMOTE_DEPLOYMENT_CONSENT,
-        &consent_record_key(&key),
-        &key,
-        &[255u8, 1, 2],
-    )
-    .unwrap();
+    write_blob(&store, &REMOTE_DEPLOYMENT_CONSENT, &consent_record_key(&key), &key, &[255u8, 1, 2])
+        .unwrap();
     assert!(get_remote_deployment_consent(&store, DurableGrantee::Gui, &key).is_err());
     let listed = list_remote_deployment_consent(&store, DurableGrantee::Gui).unwrap();
     assert!(listed.grants.is_empty());
     assert_eq!(listed.recoveries.len(), 1);
-    assert_eq!(count_raw_durable_blobs_for_test(&store, &REMOTE_DEPLOYMENT_CONSENT).unwrap(), 1);
+    assert_eq!(count_blobs(&store, &REMOTE_DEPLOYMENT_CONSENT).unwrap(), 1);
 }

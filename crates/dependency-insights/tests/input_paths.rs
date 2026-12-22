@@ -1,4 +1,3 @@
-use dependency_insights::cargo::{CargoAnalysisInput, analyze_cargo};
 use dependency_insights::npm::{RegistryContext, parse_manifest};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::MAX_DEPENDENCY_PATH_BYTES;
@@ -7,13 +6,11 @@ const CARGO_MANIFEST: &str = "[package]\nname = 'sample'\nversion = '1.0.0'\n";
 const NPM_MANIFEST: &[u8] = b"{}";
 
 fn cargo_path_is_accepted(path: &str) -> bool {
-    analyze_cargo(CargoAnalysisInput {
-        manifest_path: path,
-        manifest_text: CARGO_MANIFEST,
-        workspace_root: "",
-        workspace_manifest: None,
-        lockfile: None,
-    })
+    dependency_insights::revision::analyze(
+        &std::collections::BTreeMap::from([(path.to_owned(), CARGO_MANIFEST.as_bytes().to_vec())]),
+        &[shared_types::dependency_insights::Ecosystem::CratesIo],
+    )
+    .and_then(dependency_insights::revision::reject_notices)
     .is_ok()
 }
 
@@ -46,13 +43,13 @@ fn cargo_and_npm_reject_the_same_unsafe_path_forms() {
     let oversized = format!("{}/Cargo.toml", "a".repeat(MAX_DEPENDENCY_PATH_BYTES));
     let oversized_npm = oversized.replace("Cargo.toml", "package.json");
     assert!(matches!(
-        analyze_cargo(CargoAnalysisInput {
-            manifest_path: &oversized,
-            manifest_text: CARGO_MANIFEST,
-            workspace_root: "",
-            workspace_manifest: None,
-            lockfile: None,
-        }),
+        dependency_insights::revision::analyze(
+            &std::collections::BTreeMap::from([(
+                oversized.to_owned(),
+                CARGO_MANIFEST.as_bytes().to_vec()
+            ),]),
+            &[shared_types::dependency_insights::Ecosystem::CratesIo],
+        ),
         Err(Error::DependencyInsights {
             reason: DependencyInsightsRejection::ManifestParseFailed { .. }
         })

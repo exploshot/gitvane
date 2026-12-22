@@ -308,7 +308,7 @@ class RustLaneWiringTests(unittest.TestCase):
         lanes = re.search(r'const rustSubLanes = \[(.*?)\n\s*\]', self.source, re.S)
         self.assertIsNotNone(lanes)
         names = re.findall(r"name: '(\w+)'", lanes.group(1))
-        self.assertEqual(names, ['ciToolTests', 'cargo'])
+        self.assertEqual(names, ['fmt', 'ciToolTests', 'cargo'])
         self.assertIn('rust: () => verifyLanes(rustSubLanes, '
                       '{ maxConcurrent: rustSubLanes.length, reportAll: true, timeoutMs })', self.source)
 

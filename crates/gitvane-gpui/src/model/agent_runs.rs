@@ -56,12 +56,15 @@ impl AgentsMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum RunGroup {
-    NeedsYou,
-    Active,
-    Queued,
-    Finished,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    pub enum RunGroup {
+        NeedsYou => (copy::AGENT_RUN_GROUP_NEEDS_YOU,),
+        Active => (copy::AGENT_RUN_GROUP_ACTIVE,),
+        Queued => (copy::AGENT_RUN_GROUP_QUEUED,),
+        Finished => (copy::AGENT_RUN_GROUP_FINISHED,),
+    }
+    title: &'static str = 0;
 }
 
 impl RunGroup {
@@ -81,61 +84,32 @@ impl RunGroup {
             RunState::Completed | RunState::Cancelled => Self::Finished,
         }
     }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::NeedsYou => copy::AGENT_RUN_GROUP_NEEDS_YOU,
-            Self::Active => copy::AGENT_RUN_GROUP_ACTIVE,
-            Self::Queued => copy::AGENT_RUN_GROUP_QUEUED,
-            Self::Finished => copy::AGENT_RUN_GROUP_FINISHED,
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunControl {
-    Pause,
-    Resume,
-    CheckInbox,
-    Cancel,
-    RunAgain,
-    Publish,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RunControl {
+        Pause => (copy::AGENT_RUN_CONTROL_PAUSE, copy::JOB_PAUSING_AGENT_RUN, "pause"),
+        Resume => (copy::AGENT_RUN_CONTROL_RESUME, copy::JOB_RESUMING_AGENT_RUN, "resume"),
+        CheckInbox => (
+            copy::AGENT_RUN_CONTROL_CHECK_INBOX,
+            copy::JOB_CHECKING_AGENT_RUN_INBOX,
+            "check-inbox",
+        ),
+        Cancel => (copy::AGENT_RUN_CONTROL_CANCEL, copy::JOB_CANCELLING_AGENT_RUN, "cancel"),
+        RunAgain => (
+            copy::AGENT_RUN_CONTROL_RUN_AGAIN,
+            copy::JOB_STARTING_AGENT_RUN,
+            "run-again",
+        ),
+        Publish => (copy::AGENT_RUN_CONTROL_PUBLISH, copy::JOB_PUBLISHING_AGENT_RUN, "publish"),
+    }
+    label: &'static str = 0;
+    job_label: &'static str = 1;
+    slug: &'static str = 2;
 }
 
 impl RunControl {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Pause => copy::AGENT_RUN_CONTROL_PAUSE,
-            Self::Resume => copy::AGENT_RUN_CONTROL_RESUME,
-            Self::CheckInbox => copy::AGENT_RUN_CONTROL_CHECK_INBOX,
-            Self::Cancel => copy::AGENT_RUN_CONTROL_CANCEL,
-            Self::RunAgain => copy::AGENT_RUN_CONTROL_RUN_AGAIN,
-            Self::Publish => copy::AGENT_RUN_CONTROL_PUBLISH,
-        }
-    }
-
-    pub fn job_label(self) -> &'static str {
-        match self {
-            Self::Pause => copy::JOB_PAUSING_AGENT_RUN,
-            Self::Resume => copy::JOB_RESUMING_AGENT_RUN,
-            Self::CheckInbox => copy::JOB_CHECKING_AGENT_RUN_INBOX,
-            Self::Cancel => copy::JOB_CANCELLING_AGENT_RUN,
-            Self::RunAgain => copy::JOB_STARTING_AGENT_RUN,
-            Self::Publish => copy::JOB_PUBLISHING_AGENT_RUN,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Pause => "pause",
-            Self::Resume => "resume",
-            Self::CheckInbox => "check-inbox",
-            Self::Cancel => "cancel",
-            Self::RunAgain => "run-again",
-            Self::Publish => "publish",
-        }
-    }
-
     pub fn destructive(self) -> bool {
         matches!(self, Self::Cancel)
     }
@@ -316,32 +290,20 @@ pub fn failure_line(failure: &RunFailure) -> String {
     label.to_owned()
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ConsoleTab {
-    #[default]
-    Output,
-    Artifacts,
-    Egress,
+super::enum_metadata! {
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ConsoleTab {
+        #[default]
+        Output => (copy::AGENT_RUN_TAB_OUTPUT, "output"),
+        Artifacts => (copy::AGENT_RUN_TAB_ARTIFACTS, "artifacts"),
+        Egress => (copy::AGENT_RUN_TAB_EGRESS, "egress"),
+    }
+    label: &'static str = 0;
+    slug: &'static str = 1;
 }
 
 impl ConsoleTab {
     pub const EVERY: [Self; 3] = [Self::Output, Self::Artifacts, Self::Egress];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Output => copy::AGENT_RUN_TAB_OUTPUT,
-            Self::Artifacts => copy::AGENT_RUN_TAB_ARTIFACTS,
-            Self::Egress => copy::AGENT_RUN_TAB_EGRESS,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Output => "output",
-            Self::Artifacts => "artifacts",
-            Self::Egress => "egress",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default)]

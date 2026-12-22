@@ -6,8 +6,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
-    DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
-    uncommitted_row_selector, working_row_selector,
+    DIFF_EMPTY_SELECTOR, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR,
+    WORKING_TITLE_SELECTOR, uncommitted_row_selector, working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -90,16 +90,20 @@ impl Mounted<'_> {
             .count()
     }
 
-    fn wait_for_job(&mut self, label: &str) -> gitvane_gpui::jobs::JobOutcome {
+    fn job_failed(&mut self, label: &str) -> bool {
         for _ in 0..POLLS {
             self.redraw();
-            if let Some(outcome) = self.jobs.read_with(&*self.cx, |jobs, _| {
-                jobs.finished()
-                    .iter()
-                    .find(|job| job.label.as_ref() == label)
-                    .map(|job| job.outcome)
-            }) {
-                return outcome;
+            let (active, failed) = self.jobs.read_with(&*self.cx, |jobs, _| {
+                (
+                    jobs.running().chain(jobs.queued()).any(|job| job.label.as_ref() == label),
+                    jobs.finished().iter().any(|job| {
+                        job.label.as_ref() == label
+                            && job.outcome == gitvane_gpui::jobs::JobOutcome::Failed
+                    }),
+                )
+            });
+            if !active {
+                return failed;
             }
             sleep(POLL_INTERVAL);
         }
@@ -152,6 +156,21 @@ fn selecting_a_linked_worktree_wip_row_lists_its_two_files_and_their_diff() {
         shell.repository_view().expect("repository").read(cx).diff_paths()
     });
     assert_eq!(paths, [TRACKED_FILES[0]]);
+}
+
+#[test]
+fn an_open_file_that_an_agent_restores_never_gives_way_to_another_files_diff() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    mounted.wait_for(&linked_row(&fixture));
+    mounted.click(&linked_row(&fixture));
+    mounted.wait_for(&working_row_selector(1));
+    mounted.click(&working_row_selector(0));
+    mounted.wait_for(DIFF_HUNK_SELECTOR);
+    fs::write(fixture.linked.join(TRACKED_FILES[0]), "one\n").expect("restored file");
+    mounted.wait_for(DIFF_EMPTY_SELECTOR);
+    assert!(!mounted.present(DIFF_HUNK_SELECTOR));
 }
 
 fn main_row(fixture: &Fixture) -> String {
@@ -214,7 +233,6 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
     let lock =
         git(&fixture.linked, &["rev-parse", "--path-format=absolute", "--git-path", "index.lock"]);
     fs::write(lock, "locked").expect("block staging");
-    let first_job = mounted.jobs.read_with(&*mounted.cx, |jobs, _| jobs.started_count());
     let view = mounted
         .shell
         .read_with(&*mounted.cx, |shell, _| shell.repository_view().cloned())
@@ -234,8 +252,7 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
         mounted.redraw();
         if mounted.jobs.read_with(&*mounted.cx, |jobs, _| {
             jobs.finished().iter().any(|job| {
-                job.id >= first_job
-                    && job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
+                job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
                     && job.outcome == gitvane_gpui::jobs::JobOutcome::Failed
             })
         }) {
@@ -247,8 +264,7 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
         jobs.finished()
             .iter()
             .filter(|job| {
-                job.id >= first_job
-                    && job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
+                job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
                     && job.outcome == gitvane_gpui::jobs::JobOutcome::Failed
             })
             .count()
@@ -281,7 +297,6 @@ fn a_failed_commit_from_an_old_inspection_still_reports_the_failure() {
 }
 
 fn commit_after_switch(push: bool, fail: bool) {
-    use gitvane_gpui::jobs::JobOutcome;
     use gitvane_gpui::{copy, element_ids, model::RepositoryShortcut};
     let fixture = fixture();
     git(&fixture.main, &["config", "user.name", "Ada"]);
@@ -305,7 +320,7 @@ fn commit_after_switch(push: bool, fail: bool) {
     mounted.wait_for(&working_row_selector(1));
     let jobs = mounted.jobs.clone();
     crate::repository_mount::wait_until(mounted.cx, "initial reads never settled", |window| {
-        jobs.read_with(&*window, |jobs, _| jobs.started_count() > 0 && jobs.active_count() == 0)
+        jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0)
     });
     mounted.click(element_ids::COMPOSER_SUMMARY_ID);
     mounted.cx.simulate_input("commit from A");
@@ -344,10 +359,7 @@ fn commit_after_switch(push: bool, fail: bool) {
     mounted.wait_for(DIFF_HUNK_SELECTOR);
     release_tx.send(()).expect("release lease");
     fixture.tokio.block_on(holding).expect("lease task").expect("held lease");
-    assert_eq!(
-        mounted.wait_for_job(copy::JOB_COMMITTING),
-        if fail { JobOutcome::Failed } else { JobOutcome::Finished }
-    );
+    assert_eq!(mounted.job_failed(copy::JOB_COMMITTING), fail);
     assert_eq!(mounted.file_rows(), 1);
     assert_eq!(view.read_with(&*mounted.cx, |view, _| view.diff_paths()), [TRACKED_FILES[1]]);
     assert_eq!(git(&second, &["rev-parse", "HEAD"]), before);
@@ -361,7 +373,7 @@ fn commit_after_switch(push: bool, fail: bool) {
     let committed = git(&fixture.linked, &["rev-parse", "HEAD"]);
     assert_ne!(committed, before);
     if push {
-        assert_eq!(mounted.wait_for_job(copy::JOB_PUSHING), JobOutcome::Finished);
+        assert!(!mounted.job_failed(copy::JOB_PUSHING));
         assert_eq!(git(&remote, &["rev-parse", "refs/heads/linked"]), committed);
         assert_eq!(git(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/linked");
         assert_eq!(mounted.file_rows(), 1);

@@ -1,4 +1,7 @@
 #![cfg(unix)]
+use futures_util::SinkExt;
+use std::os::unix::fs::PermissionsExt;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 #[path = "process/bus_receipts.rs"]
 mod bus_receipts;
 #[path = "process/busy_store.rs"]
@@ -7,54 +10,59 @@ mod busy_store;
 mod merge_recovery;
 #[path = "process/profile_writers.rs"]
 mod profile_writers;
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
 use clap::Parser;
-use daemon_binding::{RepositoryOperation, RepositoryResult};
-use futures_util::{SinkExt, StreamExt};
-use gitvane_cli::{Cli, commands, reply::Reply};
-use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
-use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
-    IsolationClass, RunKind, RunState,
-};
+use daemon_binding::RepositoryOperation;
+use daemon_binding::RepositoryResult;
+use futures_util::StreamExt;
+use gitvane_cli::Cli;
+use gitvane_cli::commands;
+use gitvane_cli::reply::Reply;
+use providers_remote::AuthSecret;
+use providers_remote::HostSshAgent;
+use providers_remote::RemoteClient;
+use providers_remote::TransportLimits;
+
 use shared_types::remote_codec::encode_hello;
-use shared_types::remote_events::{InvalidationKind, InvalidationOrder};
-use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
-};
+use shared_types::remote_events::InvalidationKind;
+use shared_types::remote_events::InvalidationOrder;
+use shared_types::remote_protocol::ClientHello;
+use shared_types::remote_protocol::HandshakeNonce;
+use shared_types::remote_protocol::ProtocolText;
+use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
+use shared_types::remote_protocol::RpcResponse;
 use shared_types::repository_settings::RepositorySettingsOperation;
-use std::io::{BufRead, BufReader, Read};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Read;
+use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
+use std::process::Command;
+use std::process::Stdio;
 use std::time::Duration;
 use tokio::net::UnixStream;
-use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
-use workspace_runtime::agent_run_remote::AgentRunOperation;
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use tokio_tungstenite::tungstenite::Message;
+
+use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::reads::ReadResult;
 
 const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
+
+const LIFECYCLE_DEADLINE: Duration = Duration::from_secs(60);
+const APP_DATA_DIRECTORY_ENVIRONMENT: &str = "GITVANE_DATA_DIR";
 const REPLY_SUCCESS: &str = "success";
 const REPLY_FAILURE: &str = "failure";
 const RUN_HOST_STARTING_CODE: &str = "agent_run_host_starting";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RESOURCE_DIRECTORY: &str = "resources";
 const HOST_AGENT_SOCKET_MODE: u32 = 0o600;
-const FENCED_RUN_SEED: u8 = 92;
-const FENCED_CODE: &str = "agent_run_lease_fenced";
-const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
-const TEST_DIRECT_RUNNER_ENABLED: &str = "1";
-const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
-const TASK_REF: &str = "daemon-fixture";
-const SHELL_PROGRAM: &str = "/bin/sh";
-const SHELL_SCRIPT: &str = "read -r task || :; printf '%s' \"$task\" > guest-started; printf '%s' \"$task\"; trap 'exit 0' TERM; while :; do /bin/sleep 1; done";
-const GUEST_MARKER_FILE: &str = "guest-started";
-const TASK_INPUT: &str = "Wait for cancellation";
-const LIFECYCLE_DEADLINE: Duration = Duration::from_secs(60);
-const APP_DATA_DIRECTORY_ENVIRONMENT: &str = "GITVANE_DATA_DIR";
+
 const FIXTURE_AUTHOR_NAME: &str = "Fixture";
 const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
 struct Running(Child);
@@ -236,24 +244,6 @@ async fn unsafe_host_config_is_refused_before_missing_ssh_auth_sock() {
     )
     .await;
 }
-async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
-    let mut arguments = vec![
-        "gv".to_owned(),
-        "--remote".to_owned(),
-        root.display().to_string(),
-        "--grant".to_owned(),
-        "Fixture repository".to_owned(),
-        "--json".to_owned(),
-    ];
-    arguments.extend(command.iter().map(|argument| (*argument).to_owned()));
-    let cli = Cli::try_parse_from(arguments).unwrap();
-    let reply = match Box::pin(commands::run(cli.command, &cli.global)).await {
-        Ok(output) => Reply::from_output(&output),
-        Err(failure) => Reply::failure(&failure),
-    };
-    serde_json::from_str(&reply.to_json().unwrap()).unwrap()
-}
-
 async fn wait_for_run_host(root: &Path) {
     tokio::time::timeout(DEADLINE, async {
         loop {
@@ -270,215 +260,22 @@ async fn wait_for_run_host(root: &Path) {
     .expect("run host ready timeout");
 }
 
-async fn gv_run(root: &Path, command: &[&str]) -> AgentRun {
-    let mut arguments = vec!["agent", "run"];
-    arguments.extend_from_slice(command);
-    let reply = gv_remote(root, &arguments).await;
-    assert_eq!(reply["status"], "success", "{reply}");
-    serde_json::from_value(reply["result"].clone()).unwrap()
-}
-
-async fn gv_output(root: &Path, run_id: AgentRunId) -> AgentRunOutput {
-    let reply = gv_remote(root, &["agent", "run", "output", &run_id.to_hex()]).await;
-    assert_eq!(reply["status"], "success", "{reply}");
-    serde_json::from_value(reply["result"].clone()).unwrap()
-}
-
-async fn remote_run_failure(
-    root: &Path,
-    operation: AgentRunOperation,
-) -> gitvane_cli::reply::Failure {
-    let cli = Cli::try_parse_from([
-        "gv",
-        "--remote",
-        root.to_str().unwrap(),
-        "--grant",
-        "Fixture repository",
-        "agent",
-        "run",
-        "list",
-    ])
-    .unwrap();
-    let target = Box::pin(gitvane_cli::Target::open(&cli.global)).await.unwrap();
-    Box::pin(target.agent_run(operation)).await.unwrap_err()
-}
-
-#[tokio::test]
-async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_protocol() {
-    tokio::time::timeout(
-        LIFECYCLE_DEADLINE,
-        Box::pin(async {
-            let root = setup();
-            let data = root.path().join("app-data");
-            let store = store::open_app_sql_store(&data).unwrap();
-            store::put_local_task_launch_override(
-                &store,
-                &store::LocalTaskLaunchOverride {
-                    program: std::path::PathBuf::from(SHELL_PROGRAM),
-                    arguments: vec!["-c".to_owned(), SHELL_SCRIPT.to_owned()],
-                    environment_allowlist: Vec::new(),
-                    guest_program: None,
-                    guest_arguments: Vec::new(),
-                    guest_environment_names: Vec::new(),
-                },
-            )
-            .unwrap();
-            drop(store);
-            let mut daemon = Running(
-                daemon_command(root.path(), None)
-                    .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
-                    .env(TEST_DIRECT_RUNNER_ENVIRONMENT, TEST_DIRECT_RUNNER_ENABLED)
-                    .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).unwrap())
-                    .spawn()
-                    .unwrap(),
-            );
-            let stdout = daemon.0.stdout.take().unwrap();
-            let ready = tokio::task::spawn_blocking(move || {
-                let mut line = String::new();
-                BufReader::new(stdout).read_line(&mut line).unwrap();
-                line
-            });
-            assert_eq!(
-                tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-                "GitVane daemon ready"
-            );
-            wait_for_run_host(root.path()).await;
-            let store = store::open_peer_sql_store(&data).unwrap();
-            let run_id = AgentRunId::from_bytes([FENCED_RUN_SEED; 16]);
-            let request = AgentRunRequest::new(
-                run_id,
-                root.path().canonicalize().unwrap().join("repository").to_str().unwrap().to_owned(),
-                RunKind::LocalTask,
-                TASK_REF.to_owned(),
-                IsolationClass::DirectProcess,
-                AgentRunInput::new(BoundedText::new(TASK_INPUT.to_owned()).unwrap(), Vec::new())
-                    .unwrap(),
-            )
-            .unwrap();
-            let started = gv_run(
-                root.path(),
-                &["start", "--request", &serde_json::to_string(&request).unwrap()],
-            )
-            .await;
-            assert_eq!(started.run_id, run_id);
-            assert_eq!(started.state, RunState::Queued);
-            let running = tokio::time::timeout(DEADLINE, async {
-                loop {
-                    let run = gv_run(root.path(), &["show", &run_id.to_hex()]).await;
-                    if run.state == RunState::Running {
-                        break run;
-                    }
-                    assert!(matches!(run.state, RunState::Queued | RunState::Preparing), "{run:?}");
-                    tokio::time::sleep(POLL).await;
-                }
-            })
-            .await
-            .expect("run launch deadline");
-            let marker =
-                Path::new(running.worktree_path.as_deref().unwrap()).join(GUEST_MARKER_FILE);
-            let guest_input = tokio::time::timeout(DEADLINE, async {
-                loop {
-                    match std::fs::read(&marker) {
-                        Ok(bytes) => break bytes,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                            tokio::time::sleep(POLL).await;
-                        }
-                        Err(error) => panic!("guest fixture marker is unreadable: {error}"),
-                    }
-                }
-            })
-            .await
-            .unwrap();
-            assert!(!guest_input.is_empty());
-            let first_fence = store.get_agent_run(run_id).await.unwrap().lease_fence.unwrap();
-
-            let paused = gv_run(
-                root.path(),
-                &["pause", &run_id.to_hex(), "--revision", &running.revision.to_string()],
-            )
-            .await;
-            assert_eq!(paused.state, RunState::Paused);
-            let unread_resume = remote_run_failure(
-                root.path(),
-                AgentRunOperation::Resume {
-                    run_id,
-                    revision: paused.revision,
-                    expected_fence: None,
-                },
-            )
-            .await;
-            assert_eq!(unread_resume.code(), "agent_run_output_unread");
-            assert!(gv_output(root.path(), run_id).await.text().as_str().contains(TASK_INPUT));
-            let resumed = gv_run(
-                root.path(),
-                &["resume", &run_id.to_hex(), "--revision", &paused.revision.to_string()],
-            )
-            .await;
-            assert_eq!(resumed.state, RunState::Running);
-            let second_fence = store.get_agent_run(run_id).await.unwrap().lease_fence.unwrap();
-            assert_ne!(second_fence, first_fence);
-
-            let stale_pause = remote_run_failure(
-                root.path(),
-                AgentRunOperation::Pause {
-                    run_id,
-                    revision: resumed.revision,
-                    expected_fence: Some(first_fence),
-                },
-            )
-            .await;
-            assert_eq!(stale_pause.code(), FENCED_CODE);
-            let stale_cancel = remote_run_failure(
-                root.path(),
-                AgentRunOperation::Cancel {
-                    run_id,
-                    revision: resumed.revision,
-                    expected_fence: Some(first_fence),
-                },
-            )
-            .await;
-            assert_eq!(stale_cancel.code(), FENCED_CODE);
-            let shown = gv_run(root.path(), &["show", &run_id.to_hex()]).await;
-            assert_eq!(shown.state, RunState::Running);
-            assert_eq!(shown.revision, resumed.revision);
-
-            let paused_again = gv_run(
-                root.path(),
-                &["pause", &run_id.to_hex(), "--revision", &resumed.revision.to_string()],
-            )
-            .await;
-            assert_eq!(paused_again.state, RunState::Paused);
-            let stale_resume = remote_run_failure(
-                root.path(),
-                AgentRunOperation::Resume {
-                    run_id,
-                    revision: paused_again.revision,
-                    expected_fence: Some(first_fence),
-                },
-            )
-            .await;
-            assert_eq!(stale_resume.code(), FENCED_CODE);
-            assert!(gv_output(root.path(), run_id).await.text().as_str().contains(TASK_INPUT));
-            let resumed_again = gv_run(
-                root.path(),
-                &["resume", &run_id.to_hex(), "--revision", &paused_again.revision.to_string()],
-            )
-            .await;
-            assert_eq!(resumed_again.state, RunState::Running);
-            let third_fence = store.get_agent_run(run_id).await.unwrap().lease_fence.unwrap();
-            assert_ne!(third_fence, second_fence);
-
-            let cancelled = gv_run(
-                root.path(),
-                &["cancel", &run_id.to_hex(), "--revision", &resumed_again.revision.to_string()],
-            )
-            .await;
-            assert_eq!(cancelled.state, RunState::Cancelled);
-            drop(daemon);
-        }),
-    )
-    .await
-    .expect("daemon run lifecycle deadline");
+async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
+    let mut arguments = vec![
+        "gv".to_owned(),
+        "--remote".to_owned(),
+        root.display().to_string(),
+        "--grant".to_owned(),
+        "Fixture repository".to_owned(),
+        "--json".to_owned(),
+    ];
+    arguments.extend(command.iter().map(|argument| (*argument).to_owned()));
+    let cli = Cli::try_parse_from(arguments).unwrap();
+    let reply = match Box::pin(commands::run(cli.command, &cli.global)).await {
+        Ok(output) => Reply::from_output(&output),
+        Err(failure) => Reply::failure(&failure),
+    };
+    serde_json::from_str(&reply.to_json().unwrap()).unwrap()
 }
 
 #[tokio::test]

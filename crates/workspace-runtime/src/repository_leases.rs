@@ -55,8 +55,7 @@ pub struct RepositoryLeaseRepair {
     pub repaired: bool,
     pub backup: Option<PathBuf>,
 }
-#[cfg(feature = "lease-test-support")]
-const CONTENDED_MARKER_ENV: &str = "GITVANE_TEST_LEASE_CONTENDED_MARKER";
+
 fn mode() -> Mode {
     Mode::RUSR | Mode::WUSR
 }
@@ -143,41 +142,6 @@ struct Frame {
     record: RepositoryLeaseControlRecord,
 }
 
-#[cfg(feature = "lease-test-support")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RepositoryLeaseTestPhase {
-    BeforeLockCreate,
-    LockCreated,
-    NoControlSlotWrittenBeforeFileSync,
-    NoControlFileSyncedBeforeDirectorySync,
-    NoControlWritten,
-    ControlCreated,
-    ControlBoundSlotWrittenBeforeFileSync,
-    ControlBoundFileSyncedBeforeDirectorySync,
-    ControlBoundWritten,
-    ControlHeaderFrameWrittenBeforeFileSync,
-    ControlWritten,
-    EstablishedSlotWrittenBeforeFileSync,
-    EstablishedFileSyncedBeforeDirectorySync,
-    EstablishedWritten,
-    BeforeInactiveFrameWrite,
-    InactiveFrameWrittenBeforeFileSync,
-    InactiveFrameWritten,
-    BeforeReleaseFrameWrite,
-    BeforeReleaseUnlock,
-    BeforeBreakUnlock,
-    RepositoryLockAcquired,
-    AfterRunLeaseCheck,
-}
-
-#[cfg(feature = "lease-test-support")]
-pub trait RepositoryLeaseTestHook: Send + Sync {
-    fn reached(&self, phase: RepositoryLeaseTestPhase);
-    fn release_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
-        None
-    }
-}
-
 pub struct RepositoryLocalLeaseBackend {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
@@ -189,8 +153,6 @@ pub struct RepositoryLocalLeaseBackend {
     control_name: String,
     rotating_lock_prefix: String,
     run_worktree: bool,
-    #[cfg(feature = "lease-test-support")]
-    hook: Option<Arc<dyn RepositoryLeaseTestHook>>,
 }
 pub(crate) struct RepositoryLeaseAcquisitionBarrier {
     lock: File,
@@ -257,8 +219,6 @@ impl RepositoryLocalLeaseBackend {
             control_name: CONTROL.to_owned(),
             rotating_lock_prefix: ROTATING_LOCK.to_owned(),
             run_worktree: false,
-            #[cfg(feature = "lease-test-support")]
-            hook: None,
         })
     }
 
@@ -329,16 +289,7 @@ impl RepositoryLocalLeaseBackend {
         self.run_worktree = true;
         self
     }
-    #[cfg(feature = "lease-test-support")]
-    pub fn with_test_hook(mut self, hook: Arc<dyn RepositoryLeaseTestHook>) -> Self {
-        self.hook = Some(hook);
-        self
-    }
-    pub fn diagnose(&self) -> LeaseResult<RepositoryLeaseDiagnosis> {
-        self.validate()?;
-        let _arbiter = arbiter(self)?;
-        diagnose_under_arbiter(self)
-    }
+
     pub fn repair(&self, dry_run: bool) -> LeaseResult<RepositoryLeaseRepair> {
         self.validate()?;
         let _arbiter = arbiter(self)?;
@@ -417,7 +368,7 @@ impl RepositoryLocalLeaseBackend {
             && old.record.status() == RepositoryLeaseStatus::Broken
         {
             let record = with_status(&old.record, RepositoryLeaseStatus::Released)?;
-            write_frame(&mut control, old, record, self)?;
+            write_frame(&mut control, old, record)?;
         }
         flock(&control, FlockOperation::Unlock).map_err(io)
     }
@@ -448,14 +399,6 @@ impl RepositoryLocalLeaseBackend {
             control_name: self.control_name.clone(),
             rotating_lock_prefix: self.rotating_lock_prefix.clone(),
             run_worktree: self.run_worktree,
-            #[cfg(feature = "lease-test-support")]
-            hook: self.hook.clone(),
-        }
-    }
-    #[cfg(feature = "lease-test-support")]
-    fn phase(&self, phase: RepositoryLeaseTestPhase) {
-        if let Some(hook) = &self.hook {
-            hook.reached(phase);
         }
     }
 }
@@ -490,7 +433,7 @@ impl RepositoryLocalLeasePermit {
         Ok(())
     }
 
-    fn close_record(&mut self, notify: bool) -> LeaseResult<()> {
+    fn close_record(&mut self) -> LeaseResult<()> {
         flock(&self.control, FlockOperation::LockExclusive).map_err(io)?;
         if lock_rotated(&self.control, &self.instance, self.lock_id)? {
             return Err(fenced(&self.grant));
@@ -502,24 +445,10 @@ impl RepositoryLocalLeasePermit {
             return Err(fenced(&self.grant));
         }
         let next = with_status(&old.record, RepositoryLeaseStatus::Released)?;
-        #[cfg(feature = "lease-test-support")]
-        if notify {
-            let phase = RepositoryLeaseTestPhase::BeforeReleaseFrameWrite;
-            self.backend.phase(phase);
-            if let Some(error) =
-                self.backend.hook.as_ref().and_then(|hook| hook.release_failure(phase))
-            {
-                return Err(error);
-            }
-        }
-        #[cfg(not(feature = "lease-test-support"))]
-        let _ = notify;
-        write_frame(&mut self.control, old, next, &self.backend)?;
+
+        write_frame(&mut self.control, old, next)?;
         self.record_closed = true;
-        #[cfg(feature = "lease-test-support")]
-        if notify {
-            self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseUnlock);
-        }
+
         flock(&self.control, FlockOperation::Unlock).map_err(io)
     }
     pub fn handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
@@ -541,7 +470,7 @@ impl Drop for RepositoryLocalLeasePermit {
     fn drop(&mut self) {
         if !self.inherited
             && !self.record_closed
-            && let Err(error) = self.close_record(false)
+            && let Err(error) = self.close_record()
         {
             eprintln!("repository lease drop release failed: {error}");
         }
@@ -619,7 +548,7 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
             return Ok(());
         }
         let validation = self.backend.validate();
-        let close = self.close_record(true);
+        let close = self.close_record();
         let release = close.and_then(|()| {
             flock(&self.lock, FlockOperation::Unlock).map_err(io)?;
             if let Some(coordination_guard) = &self.coordination_guard {
@@ -689,15 +618,8 @@ impl RepositoryLocalLeaseBackend {
         ensure_healthy(self)?;
         let (mut lock, state) = lock_state(self, request.holder().lease_id().to_hex())?;
         match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {
-                #[cfg(feature = "lease-test-support")]
-                self.phase(RepositoryLeaseTestPhase::RepositoryLockAcquired);
-            }
+            Ok(()) => {}
             Err(error) if error == Errno::WOULDBLOCK => {
-                #[cfg(feature = "lease-test-support")]
-                if let Some(path) = std::env::var_os(CONTENDED_MARKER_ENV) {
-                    std::fs::write(path, b"").map_err(|_| LeaseError::StateUnavailable)?;
-                }
                 if !matches!(&state.stage, Stage::Established(_)) {
                     return Err(LeaseError::Occupied);
                 }
@@ -777,10 +699,9 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             return Err(fenced(grant));
         }
         let record = with_status(&old.record, RepositoryLeaseStatus::Broken)?;
-        write_frame(&mut control, old, record, self)?;
+        write_frame(&mut control, old, record)?;
         rotate_broken_lock(self, &state, &mut control)?;
-        #[cfg(feature = "lease-test-support")]
-        self.phase(RepositoryLeaseTestPhase::BeforeBreakUnlock);
+
         flock(&control, FlockOperation::Unlock).map_err(io)
     }
 }
@@ -828,19 +749,12 @@ impl RepositoryLocalLeaseBackend {
             RepositoryLeaseStatus::Active,
         )?;
         if let Some(old) = old {
-            #[cfg(feature = "lease-test-support")]
-            self.phase(RepositoryLeaseTestPhase::BeforeInactiveFrameWrite);
-            write_frame(&mut control, old, record.clone(), self)?;
-            #[cfg(feature = "lease-test-support")]
-            self.phase(RepositoryLeaseTestPhase::InactiveFrameWritten);
+            write_frame(&mut control, old, record.clone())?;
         } else {
-            initial_control(&mut control, &state, record.clone(), self)?;
-            #[cfg(feature = "lease-test-support")]
-            self.phase(RepositoryLeaseTestPhase::ControlWritten);
+            initial_control(&mut control, &state, record.clone())?;
+
             self.directory.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
-            establish(&mut lock, &state, &self.directory, self)?;
-            #[cfg(feature = "lease-test-support")]
-            self.phase(RepositoryLeaseTestPhase::EstablishedWritten);
+            establish(&mut lock, &state, &self.directory)?;
         }
         flock(&control, FlockOperation::Unlock).map_err(io)?;
         Ok(RepositoryLocalLeasePermit {
@@ -1383,8 +1297,6 @@ fn lock_state(
             Ok((file.try_clone().map_err(|_| LeaseError::StateUnavailable)?, state))
         }
         Err(error) if error == Errno::NOENT => {
-            #[cfg(feature = "lease-test-support")]
-            backend.phase(RepositoryLeaseTestPhase::BeforeLockCreate);
             let file = openat(
                 &*backend.directory,
                 backend.lock_name.as_str(),
@@ -1394,18 +1306,14 @@ fn lock_state(
             .map_err(io)?;
             let mut file: File = file.into();
             regular(&file)?;
-            #[cfg(feature = "lease-test-support")]
-            backend.phase(RepositoryLeaseTestPhase::LockCreated);
+
             let state = LockState::new(1, instance, id(&file)?, Stage::NoControl);
             put(&mut file, 0, LOCK_SLOT, &state)?;
-            #[cfg(feature = "lease-test-support")]
-            backend.phase(RepositoryLeaseTestPhase::NoControlSlotWrittenBeforeFileSync);
+
             file.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
-            #[cfg(feature = "lease-test-support")]
-            backend.phase(RepositoryLeaseTestPhase::NoControlFileSyncedBeforeDirectorySync);
+
             backend.directory.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
-            #[cfg(feature = "lease-test-support")]
-            backend.phase(RepositoryLeaseTestPhase::NoControlWritten);
+
             Ok((file, state))
         }
         Err(error) => Err(io(error)),
@@ -1466,18 +1374,14 @@ fn control_state(
             .map_err(io)?;
             let file: File = file.into();
             regular(&file)?;
-            #[cfg(feature = "lease-test-support")]
-            backend.phase(RepositoryLeaseTestPhase::ControlCreated);
+
             let next = state.successor(Stage::Bound(id(&file)?))?;
             next_lock(lock_file, &state, &next)?;
-            #[cfg(feature = "lease-test-support")]
-            backend.phase(RepositoryLeaseTestPhase::ControlBoundSlotWrittenBeforeFileSync);
+
             lock_file.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
-            #[cfg(feature = "lease-test-support")]
-            backend.phase(RepositoryLeaseTestPhase::ControlBoundFileSyncedBeforeDirectorySync);
+
             backend.directory.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
-            #[cfg(feature = "lease-test-support")]
-            backend.phase(RepositoryLeaseTestPhase::ControlBoundWritten);
+
             Ok((file, false, next))
         }
         Stage::Bound(expected) => {
@@ -1502,23 +1406,16 @@ fn existing_control(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> 
     regular(&file)?;
     Ok(file)
 }
-fn establish(
-    lock_file: &mut File,
-    state: &LockState,
-    directory: &File,
-    _backend: &RepositoryLocalLeaseBackend,
-) -> LeaseResult<()> {
+fn establish(lock_file: &mut File, state: &LockState, directory: &File) -> LeaseResult<()> {
     let expected = match &state.stage {
         Stage::Bound(value) => *value,
         _ => return Err(malformed()),
     };
     let next = state.successor(Stage::Established(expected))?;
     next_lock(lock_file, state, &next)?;
-    #[cfg(feature = "lease-test-support")]
-    _backend.phase(RepositoryLeaseTestPhase::EstablishedSlotWrittenBeforeFileSync);
+
     lock_file.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
-    #[cfg(feature = "lease-test-support")]
-    _backend.phase(RepositoryLeaseTestPhase::EstablishedFileSyncedBeforeDirectorySync);
+
     directory.sync_all().map_err(|_| LeaseError::StateUnavailable)
 }
 fn established(lock_file: &File, state: &LockState, control: &File) -> LeaseResult<()> {
@@ -1544,7 +1441,6 @@ fn initial_control(
     file: &mut File,
     state: &LockState,
     record: RepositoryLeaseControlRecord,
-    _backend: &RepositoryLocalLeaseBackend,
 ) -> LeaseResult<()> {
     put(
         file,
@@ -1569,8 +1465,7 @@ fn initial_control(
             record,
         },
     )?;
-    #[cfg(feature = "lease-test-support")]
-    _backend.phase(RepositoryLeaseTestPhase::ControlHeaderFrameWrittenBeforeFileSync);
+
     file.sync_all().map_err(|_| LeaseError::StateUnavailable)
 }
 fn lock(file: &File) -> LeaseResult<LockState> {
@@ -1611,7 +1506,6 @@ fn write_frame(
     file: &mut File,
     old: Frame,
     record: RepositoryLeaseControlRecord,
-    _backend: &RepositoryLocalLeaseBackend,
 ) -> LeaseResult<()> {
     let next = Frame {
         format: FRAME_FORMAT,
@@ -1621,8 +1515,7 @@ fn write_frame(
         record,
     };
     put(file, HEADER + if old.sequence.is_multiple_of(2) { 0 } else { FRAME }, FRAME, &next)?;
-    #[cfg(feature = "lease-test-support")]
-    _backend.phase(RepositoryLeaseTestPhase::InactiveFrameWrittenBeforeFileSync);
+
     file.sync_all().map_err(state)
 }
 fn select<T>(file: &File, start: usize, size: usize) -> LeaseResult<T>

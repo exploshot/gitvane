@@ -82,7 +82,7 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
                 "{language} {kind:?} {found:?}"
             );
             for dark in [true, false] {
-                let palette = theme::palette_of(dark);
+                let palette = theme::resolve(&shared_types::AppearanceSettings::default(), dark);
                 let color = theme::syntax_color(dark, Some(language), kind);
                 for background in [
                     palette.text,
@@ -100,6 +100,53 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
         assert_ne!(
             theme::syntax_color(dark, Some("csharp"), SyntaxKind::Attribute),
             theme::syntax_color(dark, Some("typescript"), SyntaxKind::Attribute),
+        );
+    }
+}
+
+#[test]
+fn value_identifiers_and_embedded_code_keep_their_own_colors() {
+    let cases = [
+        (
+            "typescript",
+            "NAV_ITEMS.find(Promise, `a ${entry.id} b`);",
+            &[
+                (SyntaxKind::Constant, "NAV_ITEMS"),
+                (SyntaxKind::Function, "find"),
+                (SyntaxKind::Type, "Promise"),
+                (SyntaxKind::Property, "id"),
+            ][..],
+        ),
+        (
+            "csharp",
+            "class A : Base { Task Run(object o) { return Go<Job>(o as User, $\"a {entry.Id} b\"); } }",
+            &[
+                (SyntaxKind::Type, "Base"),
+                (SyntaxKind::Type, "Task"),
+                (SyntaxKind::Function, "Go"),
+                (SyntaxKind::Type, "Job"),
+                (SyntaxKind::Type, "User"),
+                (SyntaxKind::Property, "Id"),
+            ][..],
+        ),
+    ];
+    for (language, text, expected) in cases {
+        let found = kinds(text, language);
+        for (kind, token) in expected {
+            assert!(
+                found.contains(&(*kind, (*token).to_owned())),
+                "{language} {kind:?} {token} {found:?}"
+            );
+        }
+        assert!(
+            found.iter().any(|(kind, token)| *kind == SyntaxKind::String && token.contains('a')),
+            "{language} {found:?}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|(kind, token)| *kind == SyntaxKind::String && token.contains("entry")),
+            "{language} {found:?}"
         );
     }
 }

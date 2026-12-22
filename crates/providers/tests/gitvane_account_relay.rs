@@ -1,7 +1,7 @@
 use ed25519_dalek::{Signature, VerifyingKey};
 use providers::gitvane_account::{RelayClient, RelayOrigin, RelayPoll};
 use providers::oauth::secret::OAuthSecret;
-use providers::transport::ReqwestTransport;
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, TransportFault};
 use shared_errors::Error;
 use team_docs::{DeviceKey, KeyVault};
 
@@ -108,7 +108,7 @@ pub(crate) fn serve(
 }
 
 pub(crate) fn client(origin: &str) -> RelayClient {
-    let transport = ReqwestTransport::oauth_loopback_fixture().expect("transport");
+    let transport = LocalTransport::new().expect("transport");
     RelayClient::new(Arc::new(transport), RelayOrigin::parse(origin).expect("origin"))
 }
 
@@ -326,5 +326,33 @@ async fn device_ids_must_be_canonical_on_poll_bind_and_revoke() {
         ));
         assert!(matches!(relay.revoke(&token, id).await, Err(Error::Validation { .. })));
         assert_eq!(server.join().unwrap().len(), 1);
+    }
+}
+
+struct LocalTransport(reqwest::Client);
+
+impl LocalTransport {
+    fn new() -> Result<Self, reqwest::Error> {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .no_proxy()
+            .build()
+            .map(Self)
+    }
+}
+
+impl HttpTransport for LocalTransport {
+    fn send(&self, request: reqwest::Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let failure = || {
+                TransportFault::new(providers::transport::diagnostics::ConnectionFailure::Routing)
+            };
+            let response = self.0.execute(request).await.map_err(|_| failure())?;
+            let status = response.status();
+            let headers = response.headers().clone();
+            let body = response.bytes().await.map_err(|_| failure())?.to_vec();
+            Ok(HttpResponse { status, headers, body })
+        })
     }
 }

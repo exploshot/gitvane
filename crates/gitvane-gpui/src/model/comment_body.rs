@@ -1,6 +1,7 @@
 use crate::model::{Emphasis, SyntaxLanguage, diff_text, text_emphases};
 
 const FENCE_MARK: char = '`';
+const FENCE_MARKS: [char; 2] = [FENCE_MARK, '~'];
 const FENCE_MIN_LENGTH: usize = 3;
 const FENCE_MAX_INDENT: usize = 3;
 const SUGGESTION_INFO: &str = "suggestion";
@@ -50,27 +51,30 @@ fn indent(line: &str) -> usize {
 enum FenceKind {
     Suggestion,
     Diagram,
+    Code,
 }
 
-fn opening_fence(line: &str) -> Option<(usize, FenceKind)> {
-    if indent(line) > FENCE_MAX_INDENT {
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let trimmed = line.trim();
+    let mark = trimmed.chars().next().filter(|mark| FENCE_MARKS.contains(mark))?;
+    let info = trimmed.trim_start_matches(mark);
+    let length = trimmed.len() - info.len();
+    (indent(line) <= FENCE_MAX_INDENT && length >= FENCE_MIN_LENGTH).then_some((mark, length, info))
+}
+
+fn opening_fence(line: &str) -> Option<(char, usize, FenceKind)> {
+    let (mark, length, info) = fence(line)?;
+    if mark == FENCE_MARK && info.contains(FENCE_MARK) {
         return None;
     }
-    let trimmed = line.trim();
-    let length = fence_length(trimmed);
-    let info = trimmed.get(length..)?;
-    let kind = match info.trim() {
-        SUGGESTION_INFO => FenceKind::Suggestion,
-        MERMAID_INFO => FenceKind::Diagram,
-        _ => return None,
+    let kind = if info.trim() == SUGGESTION_INFO {
+        FenceKind::Suggestion
+    } else if info.split_whitespace().next() == Some(MERMAID_INFO) {
+        FenceKind::Diagram
+    } else {
+        FenceKind::Code
     };
-    (length >= FENCE_MIN_LENGTH).then_some((length, kind))
-}
-
-fn closes_fence(line: &str, opened: usize) -> bool {
-    let trimmed = line.trim();
-    let length = fence_length(trimmed);
-    indent(line) <= FENCE_MAX_INDENT && length >= opened && length == trimmed.len()
+    Some((mark, length, kind))
 }
 
 fn flush_prose(segments: &mut Vec<BodySegment>, prose: &mut Vec<&str>) {
@@ -81,10 +85,19 @@ fn flush_prose(segments: &mut Vec<BodySegment>, prose: &mut Vec<&str>) {
 }
 
 struct OpenFence<'a> {
+    mark: char,
     length: usize,
     kind: FenceKind,
     opener: &'a str,
     content: Vec<&'a str>,
+}
+
+impl OpenFence<'_> {
+    fn closed_by(&self, line: &str) -> bool {
+        fence(line).is_some_and(|(mark, length, info)| {
+            mark == self.mark && length >= self.length && info.is_empty()
+        })
+    }
 }
 
 pub fn body_segments(body: &str) -> Vec<BodySegment> {
@@ -94,27 +107,28 @@ pub fn body_segments(body: &str) -> Vec<BodySegment> {
     for line in body.lines() {
         match open.take() {
             None => match opening_fence(line) {
-                Some((length, kind)) => {
-                    open = Some(OpenFence { length, kind, opener: line, content: Vec::new() })
+                Some((mark, length, kind)) => {
+                    let content = Vec::new();
+                    open = Some(OpenFence { mark, length, kind, opener: line, content });
                 }
                 None => prose.push(line),
             },
             Some(mut fence) => {
-                if closes_fence(line, fence.length) {
-                    flush_prose(&mut segments, &mut prose);
-                    segments.push(match fence.kind {
-                        FenceKind::Suggestion => suggestion(
-                            Vec::new(),
-                            fence.content.into_iter().map(str::to_owned).collect(),
-                            None,
-                        ),
-                        FenceKind::Diagram => {
-                            BodySegment::Diagram { source: fence.content.join("\n") }
-                        }
-                    });
-                } else {
+                if !fence.closed_by(line) {
                     fence.content.push(line);
                     open = Some(fence);
+                } else if fence.kind == FenceKind::Code {
+                    prose.push(fence.opener);
+                    prose.append(&mut fence.content);
+                    prose.push(line);
+                } else {
+                    flush_prose(&mut segments, &mut prose);
+                    segments.push(if fence.kind == FenceKind::Diagram {
+                        BodySegment::Diagram { source: fence.content.join("\n") }
+                    } else {
+                        let suggested = fence.content.into_iter().map(str::to_owned).collect();
+                        suggestion(Vec::new(), suggested, None)
+                    });
                 }
             }
         }

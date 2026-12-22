@@ -79,8 +79,6 @@ pub struct SessionArtifacts {
     pub(super) base_disk_bytes: u64,
     pub(super) sidecar_directory: Option<PathBuf>,
     pub(super) sidecar_digest: Option<String>,
-    #[cfg(target_os = "linux")]
-    pub(super) sidecar_owner_policy: crate::microvm::linux::SidecarOwnerPolicy,
     pub(super) runtime_directory: PathBuf,
     pub(super) layers: Vec<GuestLayerDisk>,
     pub(super) user_layer: Option<UserLayerAttachment>,
@@ -155,15 +153,6 @@ pub struct DevicePlanRequest<'a> {
 }
 
 impl SessionArtifacts {
-    #[cfg(all(target_os = "linux", feature = "test-support"))]
-    pub fn with_trusted_sidecar_owner_for_test(
-        mut self,
-        owner_policy: crate::microvm::linux::SidecarOwnerPolicy,
-    ) -> Self {
-        self.sidecar_owner_policy = owner_policy;
-        self
-    }
-
     pub fn with_user_layer(mut self, user_layer: Option<UserLayerAttachment>) -> Self {
         self.user_layer = user_layer;
         self
@@ -318,8 +307,6 @@ impl SessionArtifacts {
             base_disk_bytes,
             sidecar_directory,
             sidecar_digest,
-            #[cfg(target_os = "linux")]
-            sidecar_owner_policy: crate::microvm::linux::SidecarOwnerPolicy::root(),
             runtime_directory,
             layers: Vec::new(),
             user_layer: None,

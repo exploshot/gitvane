@@ -201,6 +201,129 @@ fn metadata_tree_and_manifest(repository: &Repository, oid: Oid) -> (Oid, Oid, V
     (tree.id(), blob.id(), blob.content().to_vec())
 }
 
+#[cfg(unix)]
+fn advance_candidate_oid(base: Oid, head: Oid, expected: &str) -> Oid {
+    let manifest = manifest_bytes(ID, TITLE, "open", base, head, 1, 3);
+    let blob = Oid::hash_object(git2::ObjectType::Blob, &manifest).unwrap();
+    let mut tree = b"100644 manifest.json\0".to_vec();
+    tree.extend_from_slice(blob.as_bytes());
+    let tree = Oid::hash_object(git2::ObjectType::Tree, &tree).unwrap();
+    let commit = format!(
+        "tree {tree}\nparent {expected}\nparent {base}\nparent {head}\nauthor {METADATA_AUTHOR} <{METADATA_EMAIL}> 0 +0000\ncommitter {METADATA_AUTHOR} <{METADATA_EMAIL}> 0 +0000\n\n{METADATA_MESSAGE}"
+    );
+    Oid::hash_object(git2::ObjectType::Commit, commit.as_bytes()).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn concurrent_head_advances_have_exactly_one_winner() {
+    use std::io::{Read, Write};
+
+    const FIFO_PERMISSIONS: libc::mode_t = 0o600;
+    let fixture = Fixture::working(false);
+    let initial = fixture.create(ID);
+    let head_a = commit(&fixture.repository, Some("refs/heads/a"), &[fixture.head], "a\n", "a");
+    let head_b = commit(&fixture.repository, Some("refs/heads/b"), &[fixture.head], "b\n", "b");
+    let candidate_a = advance_candidate_oid(fixture.base, head_a, &initial.revision_oid);
+    let candidate_b = advance_candidate_oid(fixture.base, head_b, &initial.revision_oid);
+    assert!(!fixture.repository.odb().unwrap().exists(candidate_a));
+    assert!(!fixture.repository.odb().unwrap().exists(candidate_b));
+    let ready = fixture._directory.path().join("advance-ready");
+    let release = fixture._directory.path().join("advance-release");
+    for path in [&ready, &release] {
+        let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), FIFO_PERMISSIONS) }, 0);
+    }
+    let hooks = fixture.repository.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    fixture
+        .repository
+        .config()
+        .unwrap()
+        .set_str("core.hooksPath", hooks.to_str().unwrap())
+        .unwrap();
+    script_fixture::write_executable(
+        &hooks.join("reference-transaction"),
+        &format!(
+            "if test \"$1\" = prepared; then\n  printf r > '{}'\n  read release < '{}'\nfi\nexit 0\n",
+            ready.display(),
+            release.display(),
+        ),
+    );
+    let path = fixture.path.clone();
+    let expected = initial.revision_oid.clone();
+    let first = std::thread::spawn(move || {
+        advance_local_pull_request_head(
+            path.to_str().unwrap(),
+            &AdvanceLocalPullRequestHeadRequest {
+                id: LocalPullRequestId::parse(ID).unwrap(),
+                expected_revision_oid: expected,
+                head: head_a.to_string(),
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap()
+    });
+    std::fs::File::open(&ready).unwrap().read_exact(&mut [0]).unwrap();
+    let second = advance_local_pull_request_head(
+        fixture.path(),
+        &AdvanceLocalPullRequestHeadRequest {
+            id: LocalPullRequestId::parse(ID).unwrap(),
+            expected_revision_oid: initial.revision_oid.clone(),
+            head: head_b.to_string(),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    std::fs::File::create(&release).unwrap().write_all(b"go\n").unwrap();
+    let first = first.join().unwrap();
+    assert_eq!(
+        second.unwrap(),
+        AdvanceLocalPullRequestHeadOutcome::Refused(
+            git_engine::LocalPullRequestAdvanceRefusal::Busy
+        )
+    );
+    let AdvanceLocalPullRequestHeadOutcome::Advanced(winner) = first else {
+        panic!("the lock owner must publish")
+    };
+    assert_eq!(winner.revision_oid, candidate_a.to_string());
+    assert_eq!(winner.head_oid, head_a.to_string());
+    assert_eq!(winner.revision, 1);
+    assert_eq!(opened(fixture.path(), ID), winner);
+    let metadata = fixture.repository.find_commit(candidate_a).unwrap();
+    assert_eq!(metadata.parent_id(0).unwrap().to_string(), initial.revision_oid);
+    assert_eq!(metadata.parent_id(1).unwrap(), fixture.base);
+    assert_eq!(metadata.parent_id(2).unwrap(), head_a);
+    let tree = metadata.tree().unwrap();
+    assert_eq!(tree.len(), 1);
+    assert_eq!(tree.get_name(MANIFEST_NAME).unwrap().filemode(), FILE_MODE);
+    assert_eq!(
+        advance_local_pull_request_head(
+            fixture.path(),
+            &AdvanceLocalPullRequestHeadRequest {
+                id: LocalPullRequestId::parse(ID).unwrap(),
+                expected_revision_oid: initial.revision_oid.clone(),
+                head: head_b.to_string(),
+            },
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap(),
+        AdvanceLocalPullRequestHeadOutcome::Refused(
+            git_engine::LocalPullRequestAdvanceRefusal::Changed {
+                expected_revision_oid: initial.revision_oid,
+                observed_revision_oid: Some(candidate_a.to_string()),
+            }
+        )
+    );
+    assert!(fixture.repository.odb().unwrap().exists(candidate_b));
+    fixture.repository.find_reference("refs/heads/a").unwrap().delete().unwrap();
+    fixture.repository.find_reference("refs/heads/b").unwrap().delete().unwrap();
+    expire_and_prune(&fixture.path);
+    assert!(!fixture.repository.odb().unwrap().exists(candidate_b));
+    assert!(!fixture.repository.odb().unwrap().exists(head_b));
+    assert!(fixture.repository.odb().unwrap().exists(candidate_a));
+    assert!(fixture.repository.odb().unwrap().exists(head_a));
+}
+
 fn delete_refs_except_local(repository: &Repository) {
     let names: Vec<String> = repository
         .references()

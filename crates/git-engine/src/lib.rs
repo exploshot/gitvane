@@ -183,9 +183,8 @@ pub use credentials::{
     SecretBytes, SshTransport, UNSUPPORTED_REMOTE_SCHEME,
 };
 pub use diff::{
-    diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff, get_diff_file,
-    get_diff_file_with_checkpoint, get_diff_path_whitespace_with_checkpoint,
-    get_diff_path_with_checkpoint, get_diff_with_checkpoint, get_diff_with_progress,
+    diff_tree_to_tree, get_diff, get_diff_file, get_diff_file_with_checkpoint,
+    get_diff_path_whitespace_with_checkpoint, get_diff_with_checkpoint, get_diff_with_progress,
     get_worktree_wip_diff, get_worktree_wip_diff_with_checkpoint,
     get_worktree_wip_diff_with_progress, list_diff_files, list_diff_files_filtered,
     list_diff_files_filtered_with_checkpoint, list_diff_files_filtered_with_progress,
@@ -201,8 +200,8 @@ pub use graph_layout::layout_commits;
 pub use graph_pages::{
     GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,
     LogFilter, LogPageSelection, MAX_STREAMED_LOG_CURSOR_BYTES, RenderedGraphPage, StockLogOptions,
-    capture_graph_render_state, capture_streamed_log_selection, render_graph_page,
-    render_graph_page_with_details, render_graph_page_with_input_state, render_stock_log,
+    capture_graph_render_state, capture_streamed_log_selection, render_graph_page_with_details,
+    render_graph_page_with_input_state, render_stock_log,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use history_reorder::history_reorder_preflight;
@@ -240,17 +239,15 @@ pub use local_pull_request_merge::{
     MAX_LOCAL_MERGE_MESSAGE_BYTES, MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES,
     MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES, MAX_LOCAL_MERGE_WORKTREES,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, merge_local_pull_request,
-    merge_local_pull_request_on_target, merge_local_pull_request_on_target_with_rendezvous,
-    merge_local_pull_request_with_rendezvous,
+    merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
 };
 pub use merge::{
     MergeOutcome, MergeStatus, abort_merge, continue_merge, start_fast_forward_merge, start_merge,
     structurally_resolved_merge_paths,
 };
 pub use merge_cleanup::{
-    BranchCleanupCondition, BranchCleanupPreflight, MergeCleanupCandidate, MergeCleanupMovePhase,
-    abandon_merge_cleanup, cleanup_branch, cleanup_branch_with_recovery_move,
-    cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
+    BranchCleanupCondition, BranchCleanupPreflight, MergeCleanupCandidate, abandon_merge_cleanup,
+    cleanup_branch, cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
     read_merge_cleanup_record, record_merge_cleanup, validate_merge_cleanup_branch,
 };
 #[cfg(unix)]
@@ -263,13 +260,12 @@ pub use merge_recovery::{
     abort_merge_recovery, discard_merge_recovery, merge_recovery_state, resume_merge,
 };
 pub use native_rebase::{
-    abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
-    run_native_rebase_onto, skip_native_rebase,
+    abort_native_rebase, continue_native_rebase, run_native_rebase, run_native_rebase_onto,
+    skip_native_rebase,
 };
 pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{
-    BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges,
-    changed_ranges_bounded,
+    BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges_bounded,
 };
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
@@ -280,7 +276,7 @@ pub use preview_snapshot::{
 };
 pub use project_config::{read_project_file, write_project_files};
 pub use pull::{
-    PullCheckpoint, configured_pull_policy, pull_branch, pull_branch_aborting_conflicts,
+    PullCheckpoint, configured_pull_policy, pull_branch,
     pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_checkpoint, pull_remote_name,
 };
 pub use push_target::{configured_push_target, publish_push_target, reject_push_mapped_remote};
@@ -305,15 +301,15 @@ pub use remotes::{
     delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
     fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remote_url_views, list_remote_url_views_pinned, list_remotes,
-    list_remotes_pinned, missing_review_commits, push_branch, push_branch_with_checkpoint,
-    push_refspec_with_checkpoint, remote_credential_identity, remote_tip, remove_remote,
-    rename_remote, show_remote, ssh_login_user,
+    missing_review_commits, push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
+    remote_credential_identity, remote_tip, remove_remote, rename_remote, show_remote,
+    ssh_login_user,
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
     linked_worktree_registration_intact, repository_identity, repository_metadata,
     status_relative_paths, take_read_open_time, with_child_repository_binding,
-    with_repository_binding, worktree_metadata_directory,
+    with_repository_binding,
 };
 #[cfg(unix)]
 pub use repository::{
@@ -338,7 +334,7 @@ pub use review_diff::{
 };
 pub use revision::{
     FirstParentCommit, FirstParentWindow, first_parent_root, first_parent_window, is_ancestor,
-    resolve_commit_oid_prefix, resolve_head_commit, resolve_merge_base, resolve_revision,
+    resolve_head_commit, resolve_merge_base, resolve_revision,
 };
 pub use signing::{get_signing_settings, set_global_signing_value};
 pub use stack_push::{
@@ -346,8 +342,7 @@ pub use stack_push::{
     observe_remote_branch_tips,
 };
 pub use stack_submission::{
-    SubmissionCreateTarget, plan_stack_submission, plan_stack_subtree_submission,
-    plan_stack_subtree_submission_for_creation, verify_submission_preview_is_current,
+    SubmissionCreateTarget, plan_stack_subtree_submission_for_creation,
     verify_submission_preview_is_current_for_creation,
 };
 pub use staging::{
@@ -400,8 +395,6 @@ pub use working_file::{
     MAX_EDIT_BYTES, WorkingFileInspection, inspect_working_file, read_working_file,
     save_working_file,
 };
-#[cfg(unix)]
-pub use worktrees::prune_worktrees_with_root_remove;
 pub use worktrees::{
     BranchStart, MAX_WORKTREE_STATE_PATHS, StagedPathOutcome, StagedPathReason, StagedPathStatus,
     WorktreeBranch, WorktreePlacement, WorktreePruneResult, WorktreeStatusReader,
@@ -409,7 +402,7 @@ pub use worktrees::{
     add_worktree_at_revision_with_placement, add_worktree_from_start,
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,
     current_worktree_path, get_worktree_state, get_worktree_states_with_hook, list_worktrees,
-    preview_worktree_removal_with_branch, prune_worktrees, prune_worktrees_with, remove_worktree,
+    preview_worktree_removal_with_branch, prune_worktrees, remove_worktree,
     remove_worktree_registration, remove_worktree_with_branch, set_worktree_lock,
     validate_worktree_state_paths,
 };
@@ -421,8 +414,7 @@ pub use history_stream::{
     CommitHistorySnapshot, cached_history_matches, capture_commit_history_snapshot,
     capture_commit_history_snapshot_trusting, capture_first_window_preview, preserved_tip_history,
     stream_commit_history, stream_commit_history_from_cache, stream_commit_history_with_membership,
-    stream_commit_history_with_membership_ready, stream_commit_history_with_progress,
-    stream_first_parent_history,
+    stream_commit_history_with_progress, stream_first_parent_history,
 };
 
 mod watch_snapshot;
@@ -431,7 +423,7 @@ pub use watch_snapshot::{
 };
 
 mod index_lock_retry;
-pub use index_lock_retry::{IndexLockWait, SystemIndexLockWait};
+pub use index_lock_retry::SystemIndexLockWait;
 pub use staging::{
     StagePathspecOutcome, StagePathspecWarning, intent_to_add_paths_with_retry,
     rooted_pathspec_magic, stage_file_with_retry, stage_pathspec_with_retry,
@@ -478,10 +470,9 @@ pub use stack_restack::{
     STACK_RESTACK_SECONDARY_REF_PREFIX, StackOperationJournal, StackOperationsInFlight,
     StackResolutionKey, StackRestackCancellation, StackRestackContext, abort_restack,
     apply_restack, apply_restack_with_drops, continue_restack, continue_restack_with_drops,
-    delete_restore_points, has_abort_residue, list_restore_point_operations, preview_restack,
-    preview_subtree_restack, refresh_stack_restore_checkouts, require_consumable_restore_point,
-    restore_stack_backup, skip_restack_node, skip_restack_node_with_drops,
-    stack_step_excluded_from_restack,
+    delete_restore_points, has_abort_residue, preview_restack, preview_subtree_restack,
+    refresh_stack_restore_checkouts, require_consumable_restore_point, restore_stack_backup,
+    skip_restack_node, skip_restack_node_with_drops, stack_step_excluded_from_restack,
 };
 pub use stack_restore_points::{
     StackRestorePointRefs, inspect_stack_restore_point, list_stack_restore_point_refs,
@@ -507,8 +498,7 @@ pub use branch_hygiene::{
 mod branch_removal;
 pub use branch_removal::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
-    delete_branch_if_tip, remove_branch_and_worktree, remove_branch_and_worktree_with,
-    undo_branch_removal,
+    delete_branch_if_tip, remove_branch_and_worktree, undo_branch_removal,
 };
 mod stack_merge_detection;
 pub use stack_merge_detection::{

@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use gitvane_core::repository_provider_links::resolve_remote_forward_link;
 use shared_types::{ForwardRepositoryLinkResolution, RemoteEntry};
 use store::{
@@ -38,7 +42,7 @@ async fn account(sql: &store::SqlStore, number: usize) -> RecordId {
 }
 
 async fn cache(sql: &store::SqlStore, account: &RecordId, full_path: &str) {
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: RecordId::generate().expect("repository id"),
         provider_account_id: account.clone(),
         remote_repository_id: format!("{account:?}-{full_path}"),

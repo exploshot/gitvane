@@ -32,11 +32,7 @@ pub(super) fn verify_session_artifacts(
             .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
         verify_file_hex(&directory.join(SIDECAR_MANIFEST), digest, MAX_MANIFEST_BYTES, false)
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-        crate::microvm::linux::LinuxSidecars::resolve_with_owner_policy(
-            directory,
-            architecture,
-            artifacts.sidecar_owner_policy,
-        )?;
+        crate::microvm::linux::LinuxSidecars::resolve(directory, architecture)?;
     }
     Ok(())
 }
@@ -57,16 +53,14 @@ impl SessionBackend for NativeSessionBackend {
         crate::microvm::macos::check_virtualization_entitlement()?;
         #[cfg(target_os = "linux")]
         {
-            crate::microvm::linux::LinuxHost::check_kvm(&crate::microvm::linux::RealLinuxHost)?;
+            crate::microvm::linux::RealLinuxHost.check_kvm()?;
         }
         Ok(())
     }
 
     fn verify_sandbox(&self, _spec: &SessionSpec) -> Result<()> {
         #[cfg(target_os = "linux")]
-        crate::microvm::linux::LinuxHost::check_user_namespace(
-            &crate::microvm::linux::RealLinuxHost,
-        )?;
+        crate::microvm::linux::RealLinuxHost.check_user_namespace()?;
         Ok(())
     }
 
@@ -86,10 +80,9 @@ impl SessionBackend for NativeSessionBackend {
                 spec.artifacts.sidecar_directory.as_ref().ok_or_else(|| {
                     refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar)
                 })?;
-            let sidecars = crate::microvm::linux::LinuxSidecars::resolve_with_owner_policy(
+            let sidecars = crate::microvm::linux::LinuxSidecars::resolve(
                 directory,
                 spec.description.architecture,
-                spec.artifacts.sidecar_owner_policy,
             )?;
             crate::microvm::backend::start_linux(
                 &plan,
@@ -157,10 +150,8 @@ pub fn native_virtualization_available() -> Result<()> {
     crate::microvm::macos::check_virtualization_entitlement()?;
     #[cfg(target_os = "linux")]
     {
-        crate::microvm::linux::LinuxHost::check_kvm(&crate::microvm::linux::RealLinuxHost)?;
-        crate::microvm::linux::LinuxHost::check_user_namespace(
-            &crate::microvm::linux::RealLinuxHost,
-        )?;
+        crate::microvm::linux::RealLinuxHost.check_kvm()?;
+        crate::microvm::linux::RealLinuxHost.check_user_namespace()?;
     }
     Ok(())
 }
@@ -267,14 +258,6 @@ pub(super) fn macos_backend_process_exited(identity: &str, id: &MicroVmSessionId
         return legacy_macos_process_exited(pid, id);
     }
     process_identity_live_json(identity).map(|live| !live).map_err(|_| unproven_process(id))
-}
-
-#[cfg(all(target_os = "macos", feature = "test-support"))]
-pub fn macos_backend_process_exited_for_test(
-    identity: &str,
-    id: &MicroVmSessionId,
-) -> Result<bool> {
-    macos_backend_process_exited(identity, id)
 }
 
 #[cfg(target_os = "macos")]

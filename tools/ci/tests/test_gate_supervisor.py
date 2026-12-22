@@ -456,7 +456,7 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('Gate silence bound expired', errors.getvalue())
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         invocations = [line for line in make.splitlines() if 'gate.py precommand' in line]
-        self.assertEqual(len(invocations), 12)
+        self.assertEqual(len(invocations), 13)
         for invocation in invocations:
             self.assertTrue('--silence-seconds "$${GATE_SILENCE_SECONDS}"' in invocation
                             or '--silence-seconds $(call shell-quote,$(parse-silence))' in invocation)
@@ -464,7 +464,7 @@ class GateSupervisorTests(unittest.TestCase):
     def test_standalone_macos_sdk_probe_stops_hanging_xcrun(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         sdk_lines = [line for line in make.splitlines() if 'xcrun --sdk macosx --show-sdk-path' in line]
-        self.assertEqual(len(sdk_lines), 6)
+        self.assertEqual(len(sdk_lines), 7)
         for line in sdk_lines:
             self.assertIn('gate.py precommand --label macos-sdk', line)
             self.assertIn('--silence-seconds "$${GATE_SILENCE_SECONDS}"', line)
@@ -1357,7 +1357,7 @@ class GateSupervisorTests(unittest.TestCase):
     def test_cleanup_targets_use_advisory_lock(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         guarded = make.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
-        self.assertEqual(len(guarded), 48)
+        self.assertEqual(len(guarded), 49)
         targets = ('build-daemon', 'remote-live-testbin', 'gpui-macos-binary')
         self.assertTrue(set(targets) <= set(guarded))
         self.assertIn('locked-shell --lock "$(GATE_LOCK)"', make)

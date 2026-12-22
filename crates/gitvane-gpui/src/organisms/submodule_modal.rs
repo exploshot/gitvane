@@ -12,8 +12,9 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     SUBMODULE_MODAL_CHECKOUT_ID, SUBMODULE_MODAL_CLOSE_ID, SUBMODULE_MODAL_EMPTY_SELECTOR,
-    SUBMODULE_MODAL_FIND_ID, SUBMODULE_MODAL_LIST_ID, SUBMODULE_MODAL_SELECTOR,
-    submodule_modal_action_id, submodule_modal_copy_id, submodule_modal_row_id,
+    SUBMODULE_MODAL_FIND_ID, SUBMODULE_MODAL_LIST_ID, SUBMODULE_MODAL_MORE_ID,
+    SUBMODULE_MODAL_SELECTOR, submodule_modal_action_id, submodule_modal_copy_id,
+    submodule_modal_row_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{
@@ -248,6 +249,14 @@ fn footer(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
                 submodule_modal_action_id(label),
                 *label,
                 press(action_click(on_action, SubmoduleModalAction::Manage(*action))),
+            )
+        }))
+        .children(props.history.can_grow().then(|| {
+            button(
+                ButtonKind::Secondary,
+                SUBMODULE_MODAL_MORE_ID,
+                copy::SUBMODULE_HISTORY_MORE,
+                press(action_click(on_action, SubmoduleModalAction::LoadMore)),
             )
         }))
         .child(div().flex_1())

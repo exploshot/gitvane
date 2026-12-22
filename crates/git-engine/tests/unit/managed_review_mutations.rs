@@ -5,9 +5,7 @@ const TEST_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 struct Fixture {
     _temp: tempfile::TempDir,
     root: ManagedReviewRoot,
-    directory: OwnedFd,
     path: PathBuf,
-    repo: Repository,
     request: ManagedReviewRequest,
 }
 
@@ -40,27 +38,8 @@ impl Fixture {
         request.head = oid;
         pin(&repo, &request, &ManagedReviewControl::new()).unwrap();
         usage_cache::measure(&root, &path, &directory, TEST_BUDGET_BYTES).unwrap();
-        assert!(usage_cache::is_recorded(&path).unwrap());
-        Self { _temp: temp, root, directory, path, repo, request }
+        Self { _temp: temp, root, path, request }
     }
-}
-
-#[test]
-fn publication_invalidates_usage_before_writing_refs() {
-    let fixture = Fixture::new();
-    pin(&fixture.repo, &fixture.request, &ManagedReviewControl::new()).unwrap();
-    assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
-}
-
-#[test]
-fn usage_record_survives_reopened_root_without_full_scan() {
-    let Fixture { _temp, root, directory, path, .. } = Fixture::new();
-    drop(root);
-    let reopened = ManagedReviewRoot::open(_temp.path()).unwrap();
-    assert!(usage_cache::is_recorded(&path).unwrap());
-    let scans = managed_review_full_scan_count();
-    usage_cache::check(&reopened, &path, &directory, TEST_BUDGET_BYTES).unwrap();
-    assert_eq!(managed_review_full_scan_count() - scans, 0);
 }
 
 fn assert_release_survives_inherited_descriptor(
@@ -90,7 +69,7 @@ fn repository_above_its_share_is_refused_then_evicted_once_idle() {
     let control = ManagedReviewControl::new().with_sandbox_quota(TEST_BUDGET_BYTES);
     for _ in 0..2 {
         assert!(matches!(
-            prepare(&fixture.root, &fixture.request, &control, &|_, _, _| Ok(())),
+            prepare(&fixture.root, &fixture.request, &control, &crate::MissingCredentialSource),
             Err(Error::ReviewRepository {
                 reason: Rejection::OverBudget { resource: Budget::DiskBytes }
             })

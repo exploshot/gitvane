@@ -33,14 +33,7 @@ fn commit_readme_change(fixture: &Fixture, message: &str) {
 }
 
 fn stage_readme_change(fixture: &Fixture, body: &str) {
-    stage_file_change(fixture, README_FILE, body);
-}
-
-fn stage_file_change(fixture: &Fixture, relative: &str, body: &str) {
-    write_file(fixture.directory.path(), relative, body);
-    let mut index = fixture.repository.index().unwrap();
-    index.add_path(Path::new(relative)).unwrap();
-    index.write().unwrap();
+    test_support::write_and_stage(&fixture.repository, README_FILE, body);
 }
 
 struct Fixture {
@@ -396,5 +389,32 @@ fn mixed_stash_previews_tracked_and_untracked_trees_separately() {
             .iter()
             .flat_map(|hunk| &hunk.lines)
             .any(|line| line.content == UNTRACKED_BODY)
+    );
+}
+
+#[test]
+fn apply_stash_keeps_an_ignored_file_at_a_stashed_path() {
+    let fixture = Fixture::new();
+    test_support::write_and_stage(&fixture.repository, UNTRACKED_FILE, STASH_BODY);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+    write_file(fixture.directory.path(), ".gitignore", UNTRACKED_FILE);
+    write_file(fixture.directory.path(), UNTRACKED_FILE, WORKTREE_BODY);
+
+    let request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false };
+    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
+
+    assert!(
+        matches!(
+            &error,
+            Error::StashMutationRefused {
+                reason: StashMutationRefusal::LocalChangesWouldBeOverwritten { paths },
+                ..
+            } if *paths == [UNTRACKED_FILE]
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.directory.path().join(UNTRACKED_FILE)).unwrap(),
+        WORKTREE_BODY
     );
 }

@@ -1,7 +1,4 @@
-use dependency_insights::cargo::{
-    CargoAnalysisInput, CargoLockfile, MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH,
-    analyze_cargo,
-};
+use dependency_insights::cargo::{MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
     ConstraintKind, DependencyInsight, DependencyInsightStatus, PackageSource, ResolutionState,
@@ -19,13 +16,16 @@ const VIRTUAL_ROOT_DEPENDENCY_COUNT: usize = 2;
 const VIRTUAL_MEMBER_DEPENDENCY_COUNT: usize = 1;
 
 fn analyze(manifest: &str, lock: Option<&str>) -> shared_errors::Result<Vec<DependencyInsight>> {
-    analyze_cargo(CargoAnalysisInput {
-        manifest_path: "Cargo.toml",
-        manifest_text: manifest,
-        workspace_root: "",
-        workspace_manifest: None,
-        lockfile: lock.map(|text| CargoLockfile { path: "Cargo.lock", text }),
-    })
+    let mut documents =
+        std::collections::BTreeMap::from([("Cargo.toml".to_owned(), manifest.as_bytes().to_vec())]);
+    if let Some(lock) = lock {
+        documents.insert("Cargo.lock".to_owned(), lock.as_bytes().to_vec());
+    }
+    dependency_insights::revision::analyze(
+        &documents,
+        &[shared_types::dependency_insights::Ecosystem::CratesIo],
+    )
+    .and_then(dependency_insights::revision::reject_notices)
 }
 
 fn analyze_virtual_workspace(lock: &str) -> shared_errors::Result<Vec<DependencyInsight>> {
@@ -126,12 +126,19 @@ fn renamed_dependency_package_key_resolves_to_real_crate_name() {
 
 #[test]
 fn workspace_dependency_inheritance_resolves_from_workspace_root() {
-    let insights = analyze_cargo(CargoAnalysisInput {
-        manifest_path: "crates/member/Cargo.toml",
-        manifest_text: MEMBER,
-        workspace_root: "",
-        workspace_manifest: Some(WORKSPACE),
-        lockfile: Some(CargoLockfile { path: "Cargo.lock", text: LOCK }),
+    let insights = dependency_insights::revision::analyze(
+        &std::collections::BTreeMap::from([
+            ("Cargo.toml".to_owned(), WORKSPACE.as_bytes().to_vec()),
+            ("crates/member/Cargo.toml".to_owned(), MEMBER.as_bytes().to_vec()),
+            ("Cargo.lock".to_owned(), LOCK.as_bytes().to_vec()),
+        ]),
+        &[shared_types::dependency_insights::Ecosystem::CratesIo],
+    )
+    .and_then(dependency_insights::revision::reject_notices)
+    .map(|rows| {
+        rows.into_iter()
+            .filter(|row| row.identity.manifest_path == "crates/member/Cargo.toml")
+            .collect::<Vec<_>>()
     })
     .expect("inherited dependencies");
     populated(MEMBER, &insights);
@@ -250,7 +257,7 @@ fn malformed_cargo_lock_yields_typed_parse_rejection() {
     assert!(matches!(
         error,
         Error::DependencyInsights {
-            reason: DependencyInsightsRejection::LockfileParseFailed { .. }
+            reason: DependencyInsightsRejection::ManifestParseFailed { .. }
         }
     ));
 }
@@ -321,13 +328,13 @@ fn cargo_rejects_size_depth_paths_and_invalid_inheritance() {
     ] {
         analyze(manifest, None).expect_err("invalid manifest rejected");
     }
-    analyze_cargo(CargoAnalysisInput {
-        manifest_path: "../Cargo.toml",
-        manifest_text: MANIFEST,
-        workspace_root: "",
-        workspace_manifest: None,
-        lockfile: None,
-    })
+    dependency_insights::revision::analyze(
+        &std::collections::BTreeMap::from([(
+            "../Cargo.toml".to_owned(),
+            MANIFEST.as_bytes().to_vec(),
+        )]),
+        &[shared_types::dependency_insights::Ecosystem::CratesIo],
+    )
     .expect_err("traversal rejected");
 }
 

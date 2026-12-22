@@ -1,14 +1,20 @@
-use git2::{Repository, Signature};
-use shared_types::{JobId, RepositoryStatus, WorkingTreeStatus};
-use std::path::{Path, PathBuf};
+use git2::Repository;
+use git2::Signature;
+use shared_types::JobId;
+use shared_types::JobPhase;
+use shared_types::RepositoryStatus;
+use shared_types::WorkingTreeStatus;
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler, named_job_for_request};
+use workspace_runtime::jobs::GitOperationKind;
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::jobs::named_job_for_request;
 use workspace_runtime::reads::ReadOperation;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const STAGED_FILE: &str = "staged.txt";
-const EXPECTED_JOBS: usize = 2;
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -47,11 +53,12 @@ fn spawn_status(
     scheduler: &GitScheduler,
     path: &Path,
     hold: Option<(tokio::sync::oneshot::Sender<()>, mpsc::Receiver<()>)>,
-) -> tokio::task::JoinHandle<Result<RepositoryStatus, shared_errors::Error>> {
+) -> (tokio::task::JoinHandle<Result<RepositoryStatus, shared_errors::Error>>, JobId) {
     let scheduler = scheduler.clone();
     let path = path.to_path_buf();
     let job = status_job(&path);
-    tokio::spawn(async move {
+    let returned_job = job.clone();
+    let task = tokio::spawn(async move {
         let repository = path.clone();
         scheduler
             .run_read_in_lane(
@@ -69,12 +76,13 @@ fn spawn_status(
                 },
             )
             .await
-    })
+    });
+    (task, returned_job)
 }
 
-async fn wait_for_submissions(scheduler: &GitScheduler, expected: usize) {
+async fn wait_for_submission(scheduler: &GitScheduler, job: &JobId) {
     tokio::time::timeout(DEADLINE, async {
-        while scheduler.submitted_job_count() < expected {
+        while !matches!(scheduler.poll(job), Ok(progress) if matches!(progress.phase, JobPhase::Queued | JobPhase::Running | JobPhase::Succeeded)) {
             tokio::task::yield_now().await;
         }
     })
@@ -88,12 +96,12 @@ async fn a_status_read_requested_after_an_index_change_is_not_answered_by_an_old
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, held) = mpsc::channel();
-    let first = spawn_status(&scheduler, &fixture.path, Some((entered, held)));
+    let (first, _) = spawn_status(&scheduler, &fixture.path, Some((entered, held)));
     started.await.unwrap();
     stage_file(&fixture);
     scheduler.invalidate_reads();
-    let second = spawn_status(&scheduler, &fixture.path, None);
-    wait_for_submissions(&scheduler, EXPECTED_JOBS).await;
+    let (second, job) = spawn_status(&scheduler, &fixture.path, None);
+    wait_for_submission(&scheduler, &job).await;
     release.send(()).unwrap();
     let first = first.await.unwrap().unwrap();
     let second = second.await.unwrap().unwrap();
@@ -107,11 +115,11 @@ async fn status_reads_without_an_invalidation_between_them_share_one_execution()
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, held) = mpsc::channel();
-    let first = spawn_status(&scheduler, &fixture.path, Some((entered, held)));
+    let (first, _) = spawn_status(&scheduler, &fixture.path, Some((entered, held)));
     started.await.unwrap();
     stage_file(&fixture);
-    let second = spawn_status(&scheduler, &fixture.path, None);
-    wait_for_submissions(&scheduler, EXPECTED_JOBS).await;
+    let (second, job) = spawn_status(&scheduler, &fixture.path, None);
+    wait_for_submission(&scheduler, &job).await;
     release.send(()).unwrap();
     let first = first.await.unwrap().unwrap();
     let second = second.await.unwrap().unwrap();

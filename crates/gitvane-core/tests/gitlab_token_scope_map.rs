@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::sync::Arc;
 
 use gitvane_core::provider_accounts::Session;
@@ -262,7 +266,7 @@ async fn repo_less_mapping_uses_a_reassigned_path_instead_of_the_cached_project_
         display_name: OLD_PATH.to_owned(),
         full_path: OLD_PATH.to_owned(),
     };
-    database.upsert_provider_repository(cached.clone()).await.unwrap();
+    database.seed_provider_repository(cached.clone()).await.unwrap();
 
     let session = Session::open_with_dependencies(
         Arc::clone(&database),

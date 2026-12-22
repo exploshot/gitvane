@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use gitvane_gpui::model::{
     BranchContext, BranchWorktree, CommandKind, ContextCommand, ContextEffect, ContextMenu,
-    ContextTarget, Inspection, Listing, OperationRefusal, PrimaryRef, RefView, RepositoryData,
-    ReviewLookup, ReviewTarget, TipCommit, effect, items,
+    ContextTarget, FolderDeletion, Inspection, Listing, OperationRefusal, PrimaryRef, RefView,
+    RepositoryData, ReviewLookup, ReviewTarget, TipCommit, effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
@@ -104,6 +104,21 @@ fn feature() -> ContextTarget {
 fn tipped_context() -> BranchContext {
     let context = BranchContext::inspecting(None, RefView::default());
     BranchContext {
+        tip: Some(TipCommit {
+            parent_labels: vec!["parent-0".to_owned()],
+            summary: String::new(),
+            body: None,
+            inspection: Inspection::Ready(ContextTargetState {
+                rewrite_reachable: true,
+                interactive_rebase_range: false,
+                replay_blocked: false,
+                has_parent: true,
+                has_older_neighbor: true,
+                branch_merged: None,
+                branch_merge_target: None,
+                branch_checked_out: None,
+            }),
+        }),
         review: ReviewLookup::Open(Box::new(ReviewTarget {
             connection_id: "connection".to_owned(),
             remote_id: "remote".to_owned(),
@@ -123,21 +138,6 @@ fn tipped_context() -> BranchContext {
         })),
         ..context
     }
-    .with_tip(Some(TipCommit {
-        parent_labels: vec!["parent-0".to_owned()],
-        summary: String::new(),
-        body: None,
-        inspection: Inspection::Ready(ContextTargetState {
-            rewrite_reachable: true,
-            interactive_rebase_range: false,
-            replay_blocked: false,
-            has_parent: true,
-            has_older_neighbor: true,
-            branch_merged: None,
-            branch_merge_target: None,
-            branch_checked_out: None,
-        }),
-    }))
 }
 
 fn commit(parents: usize) -> ContextTarget {
@@ -438,6 +438,46 @@ fn checked_out_in_worktree(branch_name: &str) -> Worktree {
         prunable: false,
         is_current: false,
         unavailable_reason: None,
+    }
+}
+
+#[test]
+fn a_folder_delete_waits_for_the_merge_check_and_leaves_unmerged_branches_out() {
+    let mut menu = ContextMenu::default();
+    menu.open(ContextTarget::Folder {
+        prefix: "topic/".to_owned(),
+        folders: Vec::new(),
+        deletion: Some(FolderDeletion {
+            remote: None,
+            branches: vec![
+                branch("topic/merged", false, HEAD_OID),
+                branch("topic/open", false, FEATURE_OID),
+            ],
+            skipped: 0,
+            unmerged: Inspection::Inspecting,
+        }),
+    });
+    let delete_enabled = |menu: &ContextMenu| {
+        items(menu.target().expect("folder"), None)
+            .into_iter()
+            .find(|item| item.command == ContextCommand::DeleteFolderBranches)
+            .map(|item| item.enabled)
+    };
+    assert_eq!(delete_enabled(&menu), Some(false));
+
+    menu.resolve_unmerged(
+        menu.generation(),
+        Inspection::Ready(vec!["refs/heads/topic/open".to_owned()]),
+    );
+
+    assert_eq!(delete_enabled(&menu), Some(true));
+    match effect(menu.target().expect("folder"), ContextCommand::DeleteFolderBranches, None) {
+        Ok(ContextEffect::DeleteLocalBranches(requests)) => {
+            let names: Vec<&str> =
+                requests.iter().map(|request| request.branch_name.as_str()).collect();
+            assert_eq!(names, vec!["topic/merged"]);
+        }
+        other => panic!("unexpected effect {other:?}"),
     }
 }
 

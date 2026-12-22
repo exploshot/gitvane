@@ -1,11 +1,10 @@
 use super::*;
-use crate::{LeaseResult, SystemLeaseClock, WorktreeAuthority};
+use crate::{LeaseClock, LeaseResult, WorktreeAuthority};
 use std::path::{Path, PathBuf};
 
 #[tokio::test]
 async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() {
     use std::sync::mpsc;
-    const WAIT: Duration = Duration::from_secs(5);
     struct PanickingAuthority {
         path: PathBuf,
         panic: AtomicBool,
@@ -40,7 +39,13 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
         panic: AtomicBool::new(false),
         entered_panic,
     });
-    let service = LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap();
+    struct Clock;
+    impl LeaseClock for Clock {
+        fn now(&self) -> LeaseResult<Duration> {
+            Ok(Duration::ZERO)
+        }
+    }
+    let service = LeaseService::new(1, Arc::new(Clock)).unwrap();
     let session = service.open_session("owner").unwrap();
     let worktree = service.register_worktree(authority.clone()).unwrap();
     let lease =
@@ -65,13 +70,13 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
                 ttl: Duration::from_secs(20),
                 heartbeat_interval: Duration::from_millis(5),
             },
-            ShutdownPolicy::Bound,
+            ShutdownPolicy::ProcessDrain,
             move |context, guard| {
                 thread::Builder::new().spawn(move || {
                     let _guard = guard;
                     drop(context);
                     entered.send(()).unwrap();
-                    released.recv_timeout(WAIT).unwrap();
+                    released.recv().unwrap();
                     finished.send(()).unwrap();
                     Ok(())
                 })
@@ -80,24 +85,24 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
         drop(session);
         let _observed = sender.send(result);
     });
-    started.recv_timeout(WAIT).unwrap();
+    started.recv().unwrap();
     authority.panic.store(true, Ordering::Release);
-    panicking.recv_timeout(WAIT).unwrap();
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), worker.wait()).await.is_err(),
-        "supervisor panic must not publish terminal observation before job join"
-    );
+    panicking.recv().unwrap();
+    {
+        let mut completion = worker.completion.lock().await;
+        assert!(matches!(
+            completion.as_mut().unwrap().try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+    }
     assert!(
         retained.upgrade().is_some(),
         "actual job dropped its context; guard must retain lease"
     );
     assert!(matches!(completed.try_recv(), Err(mpsc::TryRecvError::Empty)));
     release.send(()).unwrap();
-    completed.recv_timeout(WAIT).unwrap();
-    assert!(matches!(
-        tokio::time::timeout(WAIT, worker.wait()).await.unwrap(),
-        Err(WorkerError::JoinFailed)
-    ));
+    completed.recv().unwrap();
+    assert!(matches!(worker.wait().await, Err(WorkerError::JoinFailed)));
     assert!(supervisor.join().is_ok());
     assert!(retained.upgrade().is_none(), "lease must discharge after actual job join");
 }

@@ -146,7 +146,7 @@ impl RunServices {
             self.backend.borrow().runner_for(record.run.required_isolation).ok_or_else(|| {
                 run_error(AgentRunError::IsolationUnavailable {
                     required: record.run.required_isolation.to_string(),
-                    micro_vm_refusal: self.recorded_refusal_for(record.run.required_isolation),
+                    micro_vm_refusal: self.micro_vm_refusal(),
                 })
             })?;
         let proof = runner
@@ -197,8 +197,6 @@ impl RunServices {
         revision: u64,
         action: Control,
     ) -> Result<AgentRun> {
-        #[cfg(feature = "test-support")]
-        self.control_requests.send_modify(|requests| requests.push(run_id));
         let _dispatch = self.dispatch_lock.lock().await;
         let record = self.store.get_agent_run(run_id).await?;
         self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;

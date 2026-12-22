@@ -68,6 +68,8 @@ mod lru;
 mod managed_settings;
 #[path = "../management.rs"]
 mod management;
+#[path = "../../../workspace-runtime/tests/common/memory_key_vault.rs"]
+mod memory_key_vault;
 #[path = "../mermaid_git67.rs"]
 mod mermaid_git67;
 #[path = "../mermaid_layout.rs"]
@@ -83,8 +85,6 @@ mod multiplan_scene;
 #[path = "../../../cli/tests/network_startup.rs"]
 mod network_startup;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
-#[path = "../open_dispatch_once.rs"]
-mod open_dispatch_once;
 #[path = "../operations.rs"]
 mod operations;
 #[path = "../provider_card.rs"]
@@ -161,6 +161,8 @@ mod shell_support;
 mod shortcuts;
 #[path = "../source_open_split.rs"]
 mod source_open_split;
+#[path = "../space_dialog.rs"]
+mod space_dialog;
 #[path = "../stack_agent_gating.rs"]
 mod stack_agent_gating;
 #[path = "../stack_panel.rs"]

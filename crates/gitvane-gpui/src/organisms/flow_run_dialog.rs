@@ -117,7 +117,6 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
         .children(model.start_blocker().map(muted_text))
         .children(model.isolation_fix().map(|fix| {
             let label = match fix {
-                IsolationFix::EnableSandbox => copy::FLOW_ISOLATION_ENABLE_SANDBOX,
                 IsolationFix::PrepareGuest => copy::FLOW_ISOLATION_PREPARE_GUEST,
             };
             secondary_button(

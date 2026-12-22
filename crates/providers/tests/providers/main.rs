@@ -78,8 +78,6 @@ mod providers_stack_retarget;
 mod providers_viewer_teams;
 #[path = "../pull_request_start.rs"]
 mod pull_request_start;
-#[path = "../rate_limit_reset.rs"]
-mod rate_limit_reset;
 #[path = "../relay_session.rs"]
 mod relay_session;
 #[path = "../relay_spaces.rs"]

@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 pub const MAX_NAME_BYTES: usize = 64;
 const SHA256_HEX_BYTES: usize = 64;
-pub const USER_LAYER_BUILD_PROGRESS_EVENT: &str = "user-layer-build-progress";
 const MAX_PACKAGE_BYTES: usize = 128;
 const MAX_PACKAGES: usize = 64;
 const PINNED_FLAKE_PREFIX: &str = "nixpkgs#";

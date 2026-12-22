@@ -10,7 +10,6 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
-use std::time::Duration;
 
 use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
@@ -87,7 +86,7 @@ use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
-use providers::advisory::FirstRequestAnnouncer;
+use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
@@ -106,10 +105,11 @@ use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome};
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
-    ProviderIssuePage, ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
+    ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
+    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus,
+    ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
@@ -166,7 +166,7 @@ use workspace_runtime::dashboard::{
     DashboardFailure, DashboardService, DashboardSnapshot, READS_FAILURE_SOURCE, RowFailureSource,
 };
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
-use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::dashboard_session::{DashboardSession, ProviderAccounts};
 use workspace_runtime::dashboard_watch::DashboardWatches;
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
@@ -212,7 +212,9 @@ use crate::pull_requests::{
     sync_listed_pull_requests, take_offline_set,
 };
 use crate::remote::RemoteRuntime;
-use workspace_runtime::pull_request_offline::{OfflineRelease, OfflineReport};
+use workspace_runtime::pull_request_offline::{
+    OfflineRelease, OfflineReport, stored_review_comments,
+};
 
 mod branch_review;
 pub mod jira_media;
@@ -222,7 +224,6 @@ mod review_drafts;
 pub(crate) mod review_hotspots;
 mod team_document;
 
-const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
 const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a new path";
@@ -926,6 +927,7 @@ impl DashboardRuntime {
     }
 
     pub fn set_suspended(&self, suspended: bool) {
+        self.service.set_shown(!suspended);
         self.watches.set_shown(!suspended);
         if self.suspended.swap(suspended, Ordering::AcqRel) && !suspended {
             spawn_refresh(&self.handle, self.service.clone());
@@ -1074,7 +1076,10 @@ pub struct RepositoryRuntime {
 
 pub enum CorpusRefreshEvent {
     Syncing,
-    Settled(Result<Option<AdvisoryCorpusSyncOutcome>>),
+    Settled {
+        ecosystem: Option<shared_types::Ecosystem>,
+        result: Result<Option<AdvisoryCorpusSyncOutcome>>,
+    },
 }
 
 async fn summary_context(
@@ -1106,6 +1111,11 @@ impl RepositoryProviders {
     }
 }
 
+pub struct ConversationReads {
+    pub stored: RuntimeFuture<Vec<ConversationComment>>,
+    pub live: RuntimeFuture<Vec<ConversationComment>>,
+}
+
 pub struct ReviewStream {
     pub key: PullRequestSnapshotKey,
     pub events: broadcast::Receiver<SyncEvent>,
@@ -1122,6 +1132,26 @@ pub struct DependencyDetailRequest {
 }
 
 impl RepositoryRuntime {
+    fn read_operation<T: Send + 'static>(
+        &self,
+        path: PathBuf,
+        operation: ReadOperation,
+        convert: fn(ReadResult) -> Result<T>,
+    ) -> RuntimeFuture<T> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { convert(session.load(path, operation).await?) })
+    }
+
+    fn mutation_operation<T: Send + 'static>(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        convert: fn(MutationResult) -> Result<T>,
+    ) -> RuntimeFuture<T> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { convert(session.mutate(path, operation).await?) })
+    }
+
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
         Self {
             watches: session.watch_hub(),
@@ -1166,16 +1196,12 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn flow_isolation(
-        &self,
-        path: PathBuf,
-        definition: FlowDefinition,
-    ) -> RuntimeFuture<IsolationPreflight> {
+    pub fn flow_isolation(&self, definition: FlowDefinition) -> RuntimeFuture<IsolationPreflight> {
         let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
             run_blocking(FLOW_ISOLATION_OPERATION, move || {
-                resolve_run_services(&cell, &session)?.flow_isolation_preflight(&path, &definition)
+                resolve_run_services(&cell, &session)?.flow_isolation_preflight(&definition)
             })
             .await
         })
@@ -1717,13 +1743,43 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn provider_review_conversation(
+    pub fn stored_review_comments(
         &self,
         repository: ProviderRepository,
         number: u64,
-    ) -> RuntimeFuture<Vec<ConversationComment>> {
-        let comments = self.provider_review_comments(repository, number);
-        Box::pin(async move { conversation_comments(comments.await?) })
+    ) -> RuntimeFuture<Vec<ProviderReviewComment>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let providers = providers?;
+            let environment = &providers.environment;
+            let account =
+                environment.provider().connected_account_id(&repository.connection_id).await;
+            match account {
+                Some(account) => {
+                    stored_review_comments(
+                        environment.store(),
+                        &account,
+                        &repository.remote_id,
+                        number,
+                    )
+                    .await
+                }
+                None => Ok(Vec::new()),
+            }
+        })
+    }
+
+    pub fn review_conversation(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> ConversationReads {
+        let stored = self.stored_review_comments(repository.clone(), number);
+        let live = self.provider_review_comments(repository, number);
+        ConversationReads {
+            stored: Box::pin(async move { conversation_comments(stored.await?) }),
+            live: Box::pin(async move { conversation_comments(live.await?.items) }),
+        }
     }
 
     pub fn write_provider_review_comment(
@@ -1857,7 +1913,6 @@ impl RepositoryRuntime {
                 provider,
                 session.repository_scope(),
                 ReviewObservers { progress: sink, pages: Some(tap) },
-                None,
             )
             .await?;
             if forwarded.load(Ordering::SeqCst) < manifest.stack_ids.len() {
@@ -2399,12 +2454,32 @@ impl RepositoryRuntime {
         path: PathBuf,
         commit_oid: String,
     ) -> RuntimeFuture<ContextTargetState> {
+        self.read_operation(
+            path,
+            ReadOperation::ContextTarget { commit_oid, branch_name: None },
+            ReadResult::into_context_target,
+        )
+    }
+
+    pub fn unmerged_branches(
+        &self,
+        path: PathBuf,
+        branches: Vec<BranchRef>,
+    ) -> RuntimeFuture<Vec<String>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::ContextTarget { commit_oid, branch_name: None })
-                .await?
-                .into_context_target()
+            let mut unmerged = Vec::new();
+            for branch in branches {
+                let operation = ReadOperation::ContextTarget {
+                    commit_oid: branch.target_sha,
+                    branch_name: Some(branch.name),
+                };
+                let state = session.load(path.clone(), operation).await?.into_context_target()?;
+                if state.branch_merged == Some(false) {
+                    unmerged.push(branch.full_name);
+                }
+            }
+            Ok(unmerged)
         })
     }
 
@@ -2414,13 +2489,11 @@ impl RepositoryRuntime {
         upstream_oid: String,
         head_oid: String,
     ) -> RuntimeFuture<shared_types::RebaseAvailability> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::RebaseAvailability { upstream_oid, head_oid })
-                .await?
-                .into_rebase_availability()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::RebaseAvailability { upstream_oid, head_oid },
+            ReadResult::into_rebase_availability,
+        )
     }
 
     pub fn start_pull_request_url(
@@ -2462,28 +2535,22 @@ impl RepositoryRuntime {
         path: PathBuf,
         submodule_path: String,
         head: String,
+        limit: u32,
     ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let operation = ReadOperation::SubmoduleHistory {
-                submodule_path,
-                head,
-                limit: COMMIT_LIST_PAGE_LIMIT,
-            };
+            let operation = ReadOperation::SubmoduleHistory { submodule_path, head, limit };
             let page = session.load(path, operation).await?.into_log_page()?;
-            let more = page.has_more || page.truncation.is_some();
-            Ok((page.nodes, more))
+            Ok((page.nodes, page.has_more))
         })
     }
 
     pub fn commit_patch(&self, path: PathBuf, commit_oid: String) -> RuntimeFuture<String> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::CommitPatch { commit_oid })
-                .await?
-                .into_create_patch_from_commit()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::CommitPatch { commit_oid },
+            ReadResult::into_create_patch_from_commit,
+        )
     }
 
     pub fn stash_patch(&self, path: PathBuf, stash: &StashEntry) -> RuntimeFuture<String> {
@@ -2690,10 +2757,7 @@ impl RepositoryRuntime {
     }
 
     pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.load(path, ReadOperation::Remotes {}).await?.into_list_remotes()
-        })
+        self.read_operation(path, ReadOperation::Remotes {}, ReadResult::into_list_remotes)
     }
 
     pub fn read_stacks(&self, path: PathBuf, wanted: Option<String>) -> ReadFuture<StackPanelData> {
@@ -3141,7 +3205,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.revoke_repository_grant(identity).await })
     }
 
-    pub fn provider_accounts(&self) -> RuntimeFuture<Vec<ProviderAccount>> {
+    pub fn provider_accounts(&self) -> RuntimeFuture<ProviderAccounts> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { session.provider_accounts().await })
     }
@@ -3293,30 +3357,27 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let preferred = match read {
-                DiffRead::File(file) => {
-                    let file = diff_of_file(&session, path, target, file, ignore_whitespace);
-                    return Ok(vec![file.await?]);
+            match read {
+                DiffRead::File(None) => return Ok(Vec::new()),
+                DiffRead::File(Some(file)) => {
+                    let read =
+                        ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
+                    let files = session.load(path, read).await?.into_diff_path()?;
+                    let wanted = files.into_iter().find(|entry| {
+                        [&entry.old_path, &entry.new_path]
+                            .into_iter()
+                            .flatten()
+                            .any(|at| *at == file)
+                    });
+                    return Ok(wanted.into_iter().collect());
                 }
                 DiffRead::Everything if !ignore_whitespace => {
                     return session.load(path, ReadOperation::Diff { target }).await?.into_diff();
                 }
-                DiffRead::Everything => None,
-                DiffRead::Preferred(file) => Some(file),
-            };
-            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
-            let mut summaries = session.load(path.clone(), read).await?.into_diff_files()?;
-            if let Some(preferred) = preferred {
-                let named = preferred.as_deref().and_then(|wanted| {
-                    summaries.iter().find(|summary| {
-                        summary.old_path.as_deref() == Some(wanted)
-                            || summary.new_path.as_deref() == Some(wanted)
-                    })
-                });
-                let chosen: Vec<_> =
-                    named.or_else(|| summaries.first()).cloned().into_iter().collect();
-                summaries = chosen;
+                DiffRead::Everything => {}
             }
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let summaries = session.load(path.clone(), read).await?.into_diff_files()?;
             let mut files = Vec::with_capacity(summaries.len());
             for summary in summaries {
                 let file = summary
@@ -3338,13 +3399,11 @@ impl RepositoryRuntime {
         file: String,
         revision: String,
     ) -> RuntimeFuture<Vec<u8>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::FileAtRevision { path: file, revision })
-                .await?
-                .into_file_at_revision()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::FileAtRevision { path: file, revision },
+            ReadResult::into_file_at_revision,
+        )
     }
 
     pub fn list_tree(
@@ -3352,13 +3411,11 @@ impl RepositoryRuntime {
         path: PathBuf,
         revision: String,
     ) -> RuntimeFuture<Vec<git_engine::TreeEntry>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::ListTree { revision, path: None, recursive: true })
-                .await?
-                .into_list_tree()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::ListTree { revision, path: None, recursive: true },
+            ReadResult::into_list_tree,
+        )
     }
 
     pub fn grep_tree(
@@ -3556,10 +3613,11 @@ impl RepositoryRuntime {
         path: PathBuf,
         target_ref: String,
     ) -> RuntimeFuture<Vec<DiffFile>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.load(path, ReadOperation::WorktreeWipDiff { target_ref }).await?.into_diff()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::WorktreeWipDiff { target_ref },
+            ReadResult::into_diff,
+        )
     }
 
     pub fn open_workdir_file(
@@ -3595,26 +3653,22 @@ impl RepositoryRuntime {
         source_ref: String,
         target_ref: Option<String>,
     ) -> RuntimeFuture<BranchIntegrationPreview> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::PreviewBranchIntegration { source_ref, target_ref })
-                .await?
-                .into_preview_branch_integration()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::PreviewBranchIntegration { source_ref, target_ref },
+            ReadResult::into_preview_branch_integration,
+        )
     }
 
     pub fn integration_sessions(
         &self,
         path: PathBuf,
     ) -> RuntimeFuture<Vec<BranchIntegrationSession>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::BranchIntegrationSessions {})
-                .await?
-                .into_branch_integration_sessions()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::BranchIntegrationSessions {},
+            ReadResult::into_branch_integration_sessions,
+        )
     }
 
     pub fn integration_moved_commits(
@@ -3625,21 +3679,11 @@ impl RepositoryRuntime {
         offset: u32,
         limit: u32,
     ) -> RuntimeFuture<Vec<String>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(
-                    path,
-                    ReadOperation::BranchIntegrationMovedCommits {
-                        source_oid,
-                        target_oid,
-                        offset,
-                        limit,
-                    },
-                )
-                .await?
-                .into_branch_integration_moved_commits()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::BranchIntegrationMovedCommits { source_oid, target_oid, offset, limit },
+            ReadResult::into_branch_integration_moved_commits,
+        )
     }
 
     pub fn rebase_recoveries(&self, path: PathBuf) -> RuntimeFuture<Vec<RebaseRecoveryEntry>> {
@@ -3658,13 +3702,11 @@ impl RepositoryRuntime {
         path: PathBuf,
         request: BranchIntegrationRequest,
     ) -> RuntimeFuture<BranchIntegrationOutcome> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .mutate(path, MutationOperation::IntegrateBranches { request })
-                .await?
-                .into_integrate_branches()
-        })
+        self.mutation_operation(
+            path,
+            MutationOperation::IntegrateBranches { request },
+            MutationResult::into_integrate_branches,
+        )
     }
 
     pub fn rebase_plan(
@@ -3673,20 +3715,19 @@ impl RepositoryRuntime {
         upstream_oid: String,
         head_oid: String,
     ) -> RuntimeFuture<RebasePlan> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::BuildRebase { upstream_oid, head_oid })
-                .await?
-                .into_build_rebase_plan()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::BuildRebase { upstream_oid, head_oid },
+            ReadResult::into_build_rebase_plan,
+        )
     }
 
     pub fn merge_conflicts(&self, path: PathBuf) -> RuntimeFuture<Vec<MergeConflict>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.load(path, ReadOperation::MergeConflicts {}).await?.into_get_merge_conflicts()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::MergeConflicts {},
+            ReadResult::into_get_merge_conflicts,
+        )
     }
 
     pub fn session_conflicts(
@@ -3694,21 +3735,16 @@ impl RepositoryRuntime {
         path: PathBuf,
         integration: BranchIntegrationSession,
     ) -> RuntimeFuture<Vec<MergeConflict>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(
-                    path,
-                    ReadOperation::BranchIntegrationConflicts {
-                        source_worktree_path: integration.source_worktree_path,
-                        worktree_path: integration.worktree_path,
-                        request: integration.request,
-                        pause: integration.pause,
-                    },
-                )
-                .await?
-                .into_branch_integration_conflicts()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::BranchIntegrationConflicts {
+                source_worktree_path: integration.source_worktree_path,
+                worktree_path: integration.worktree_path,
+                request: integration.request,
+                pause: integration.pause,
+            },
+            ReadResult::into_branch_integration_conflicts,
+        )
     }
 
     pub fn merge_token(&self, path: PathBuf) -> RuntimeFuture<Option<MergeRecoveryToken>> {
@@ -3725,13 +3761,11 @@ impl RepositoryRuntime {
         path: PathBuf,
         submodule_path: String,
     ) -> RuntimeFuture<SubmoduleInspection> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::SubmoduleInspection { submodule_path })
-                .await?
-                .into_inspect_submodule()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::SubmoduleInspection { submodule_path },
+            ReadResult::into_inspect_submodule,
+        )
     }
 
     pub fn preview_destructive(
@@ -3739,13 +3773,11 @@ impl RepositoryRuntime {
         path: PathBuf,
         operation: DestructiveOperation,
     ) -> RuntimeFuture<OperationConsequence> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::DestructivePreview { operation })
-                .await?
-                .into_preview_destructive_operation()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::DestructivePreview { operation },
+            ReadResult::into_preview_destructive_operation,
+        )
     }
 
     pub fn branch_hygiene(
@@ -3754,13 +3786,11 @@ impl RepositoryRuntime {
         base_ref: String,
         stale_after_days: u32,
     ) -> RuntimeFuture<BranchHygieneReport> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::BranchHygiene { base_ref, stale_after_days })
-                .await?
-                .into_branch_hygiene()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::BranchHygiene { base_ref, stale_after_days },
+            ReadResult::into_branch_hygiene,
+        )
     }
 
     pub fn coupling(
@@ -3846,20 +3876,19 @@ impl RepositoryRuntime {
         from_ref: String,
         to_ref: String,
     ) -> RuntimeFuture<shared_types::ChangelogReport> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::Changelog { from_ref, to_ref })
-                .await?
-                .into_changelog()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::Changelog { from_ref, to_ref },
+            ReadResult::into_changelog,
+        )
     }
 
     pub fn history_purges(&self, path: PathBuf) -> RuntimeFuture<Vec<PurgeManifest>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.load(path, ReadOperation::HistoryPurges {}).await?.into_list_history_purges()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::HistoryPurges {},
+            ReadResult::into_list_history_purges,
+        )
     }
 
     pub fn history_size(
@@ -3867,10 +3896,11 @@ impl RepositoryRuntime {
         path: PathBuf,
         scope: RefScope,
     ) -> RuntimeFuture<HistorySizeOutcome> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.load(path, ReadOperation::HistorySize { scope }).await?.into_history_size()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::HistorySize { scope },
+            ReadResult::into_history_size,
+        )
     }
 
     pub fn purge_history(
@@ -3893,23 +3923,19 @@ impl RepositoryRuntime {
         path: PathBuf,
         purge_id: String,
     ) -> RuntimeFuture<PurgeReport> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .mutate(path, MutationOperation::UndoHistoryPurge { purge_id })
-                .await?
-                .into_undo_history_purge()
-        })
+        self.mutation_operation(
+            path,
+            MutationOperation::UndoHistoryPurge { purge_id },
+            MutationResult::into_undo_history_purge,
+        )
     }
 
     pub fn finalize_history_purge(&self, path: PathBuf, purge_id: String) -> RuntimeFuture<()> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .mutate(path, MutationOperation::FinalizeHistoryPurge { purge_id })
-                .await?
-                .into_finalize_history_purge()
-        })
+        self.mutation_operation(
+            path,
+            MutationOperation::FinalizeHistoryPurge { purge_id },
+            MutationResult::into_finalize_history_purge,
+        )
     }
 
     pub fn job_progress(&self, job: JobId) -> RuntimeFuture<JobProgress> {
@@ -4206,9 +4232,12 @@ impl RepositoryRuntime {
                 &sync,
                 source.directory.clone(),
                 load_settings,
-                announcer,
-                move |result| {
-                    if publisher.send(CorpusRefreshEvent::Settled(result)).is_err() {
+                || {
+                    Ok(ReqwestAdvisoryTransport::new()?
+                        .announcing_first_request(Arc::clone(&announcer)))
+                },
+                move |ecosystem, result| {
+                    if publisher.send(CorpusRefreshEvent::Settled { ecosystem, result }).is_err() {
                         tracing::warn!("{CORPUS_EVENTS_CLOSED}");
                     }
                 },
@@ -4250,7 +4279,7 @@ impl RepositoryRuntime {
                 budget_bytes: settings.corpus_budget_bytes,
                 force: false,
             };
-            let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+            let transport = ReqwestAdvisoryTransport::new()?;
             AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await
         })
     }
@@ -4328,13 +4357,11 @@ impl RepositoryRuntime {
     }
 
     pub fn graph_date_map(&self, path: PathBuf, snapshot: String) -> RuntimeFuture<GraphDateMap> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::GraphDateMap { snapshot })
-                .await?
-                .into_graph_date_map()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::GraphDateMap { snapshot },
+            ReadResult::into_graph_date_map,
+        )
     }
 
     pub fn graph_heat_range(
@@ -4345,13 +4372,11 @@ impl RepositoryRuntime {
         count: u32,
         metric: GraphHeatMetric,
     ) -> RuntimeFuture<GraphHeatRange> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::GraphHeatRange { snapshot, start, count, metric })
-                .await?
-                .into_graph_heat_range()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::GraphHeatRange { snapshot, start, count, metric },
+            ReadResult::into_graph_heat_range,
+        )
     }
 
     pub fn graph_range_first_commit(
@@ -4433,10 +4458,11 @@ impl RepositoryRuntime {
     }
 
     pub fn working_file(&self, path: PathBuf, file: String) -> RuntimeFuture<WorkingFileRead> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.load(path, ReadOperation::WorkingFile { path: file }).await?.into_working_file()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::WorkingFile { path: file },
+            ReadResult::into_working_file,
+        )
     }
 
     pub fn save_working_file(
@@ -4474,10 +4500,11 @@ impl RepositoryRuntime {
         path: PathBuf,
         request: DiffContextRequest,
     ) -> RuntimeFuture<Vec<DiffLine>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.load(path, ReadOperation::DiffContext { request }).await?.into_diff_context()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::DiffContext { request },
+            ReadResult::into_diff_context,
+        )
     }
 
     pub fn diff_sources(
@@ -4504,10 +4531,7 @@ impl RepositoryRuntime {
     }
 
     pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.load(path, ReadOperation::ImageBlob { oid }).await?.into_image_blob()
-        })
+        self.read_operation(path, ReadOperation::ImageBlob { oid }, ReadResult::into_image_blob)
     }
 
     pub fn review_file_diff(
@@ -4518,16 +4542,11 @@ impl RepositoryRuntime {
         file: String,
         previous_path: Option<String>,
     ) -> RuntimeFuture<Option<DiffFile>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(
-                    path,
-                    ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path },
-                )
-                .await?
-                .into_review_file_diff()
-        })
+        self.read_operation(
+            path,
+            ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path },
+            ReadResult::into_review_file_diff,
+        )
     }
 
     pub fn review_files(
@@ -4536,20 +4555,11 @@ impl RepositoryRuntime {
         base_oid: String,
         head_oid: String,
     ) -> RuntimeFuture<Vec<LocalReviewFile>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::ReviewFiles { base_oid, head_oid })
-                .await?
-                .into_review_files()
-        })
-    }
-
-    pub fn settle(&self, wait: Duration) -> RuntimeFuture<()> {
-        run_on(&self.handle, async move {
-            tokio::time::sleep(wait).await;
-            Ok(())
-        })
+        self.read_operation(
+            path,
+            ReadOperation::ReviewFiles { base_oid, head_oid },
+            ReadResult::into_review_files,
+        )
     }
 
     pub fn watch_baseline(&self, path: PathBuf) -> RuntimeFuture<WatchBaseline> {

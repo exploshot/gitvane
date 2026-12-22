@@ -132,103 +132,37 @@ pub struct LinuxSidecars {
     virtiofsd: File,
     cloud_binary: SidecarBinary,
     virtiofsd_binary: SidecarBinary,
-    owner_policy: SidecarOwnerPolicy,
 }
 
-#[derive(Clone, Copy)]
-pub struct SidecarOwnerPolicy {
-    file_owner: u32,
-    manifest_owner: u32,
-    trusted_fixture_directories: bool,
+fn validate_caller() -> Result<()> {
+    let uid_map = std::fs::read_to_string(PROC_UID_MAP)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
+    let caller_euid = unsafe { libc::geteuid() };
+    if caller_euid == ROOT_UID || !uid_map.split_ascii_whitespace().eq(INITIAL_UID_MAP) {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
+    }
+    Ok(())
 }
 
-impl SidecarOwnerPolicy {
-    const ROOT: Self =
-        Self { file_owner: ROOT_UID, manifest_owner: ROOT_UID, trusted_fixture_directories: false };
+fn accepts_directory(metadata: &std::fs::Metadata) -> bool {
+    metadata.is_dir() && metadata.uid() == ROOT_UID && unwritable_by_others_directory(metadata)
+}
 
-    pub(crate) const fn root() -> Self {
-        Self::ROOT
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn trusted_fixture_owner(owner: u32) -> Self {
-        Self { file_owner: owner, manifest_owner: owner, trusted_fixture_directories: true }
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn trusted_fixture_directories(owner: u32) -> Self {
-        Self { file_owner: ROOT_UID, manifest_owner: owner, trusted_fixture_directories: true }
-    }
-
-    fn root_owner_is_unwritable(caller_euid: u32, uid_map: &str) -> bool {
-        caller_euid != ROOT_UID && uid_map.split_ascii_whitespace().eq(INITIAL_UID_MAP)
-    }
-
-    fn validate_root_caller(self, caller_euid: u32, uid_map: &str) -> Result<()> {
-        if self.trusted_fixture_directories {
-            return Ok(());
-        }
-        if !Self::root_owner_is_unwritable(caller_euid, uid_map) {
-            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn validate_root_caller_for_test(caller_euid: u32, uid_map: &str) -> Result<()> {
-        Self::ROOT.validate_root_caller(caller_euid, uid_map)
-    }
-
-    fn validate_caller(self) -> Result<()> {
-        if self.trusted_fixture_directories {
-            return Ok(());
-        }
-        let uid_map = std::fs::read_to_string(PROC_UID_MAP)
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-        self.validate_root_caller(unsafe { libc::geteuid() }, &uid_map)
-    }
-
-    fn accepts_directory(self, metadata: &std::fs::Metadata) -> bool {
-        metadata.is_dir()
-            && (metadata.uid() == ROOT_UID
-                || (self.trusted_fixture_directories && metadata.uid() == self.manifest_owner))
-            && (self.trusted_fixture_directories || unwritable_by_others_directory(metadata))
-    }
-
-    fn accepts_file(self, metadata: &std::fs::Metadata, name: &str) -> bool {
-        let owner = if name == MANIFEST { self.manifest_owner } else { self.file_owner };
-        metadata.uid() == owner && metadata.mode() & NON_ROOT_WRITE_BITS == 0
-    }
+fn accepts_file(metadata: &std::fs::Metadata) -> bool {
+    metadata.uid() == ROOT_UID && metadata.mode() & NON_ROOT_WRITE_BITS == 0
 }
 
 impl LinuxSidecars {
     pub fn resolve(dir: &Path, arch: GuestArchitecture) -> Result<Self> {
-        Self::resolve_with_owner_policy(dir, arch, SidecarOwnerPolicy::ROOT)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn resolve_with_trusted_owner(
-        dir: &Path,
-        arch: GuestArchitecture,
-        owner_policy: SidecarOwnerPolicy,
-    ) -> Result<Self> {
-        Self::resolve_with_owner_policy(dir, arch, owner_policy)
-    }
-
-    pub(crate) fn resolve_with_owner_policy(
-        dir: &Path,
-        arch: GuestArchitecture,
-        owner_policy: SidecarOwnerPolicy,
-    ) -> Result<Self> {
         if !dir.is_absolute() {
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
         }
-        owner_policy.validate_caller()?;
+        validate_caller()?;
         let expected = match arch {
             GuestArchitecture::Aarch64 => SidecarArchitecture::Aarch64Linux,
             GuestArchitecture::X86_64 => SidecarArchitecture::X86_64Linux,
         };
-        let directory = open_sidecar_directory(dir, owner_policy)?;
+        let directory = open_sidecar_directory(dir)?;
         let directory_path = dir.to_path_buf();
         let opened = directory
             .metadata()
@@ -238,7 +172,7 @@ impl LinuxSidecars {
         if !same_file(&opened, &visible) {
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
         }
-        let manifest = open_sidecar(&directory, MANIFEST, owner_policy)?;
+        let manifest = open_sidecar(&directory, MANIFEST)?;
         let mut bytes = Vec::new();
         manifest
             .take((MAX_SIDECAR_MANIFEST_BYTES + 1) as u64)
@@ -246,10 +180,8 @@ impl LinuxSidecars {
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
         let decoded = decode_sidecar_manifest(&bytes, expected)
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-        let (cloud, _) =
-            verify_sidecar(&directory, CLOUD_HYPERVISOR, &decoded.binaries()[0], owner_policy)?;
-        let (virtiofsd, _) =
-            verify_sidecar(&directory, VIRTIOFSD, &decoded.binaries()[1], owner_policy)?;
+        let (cloud, _) = verify_sidecar(&directory, CLOUD_HYPERVISOR, &decoded.binaries()[0])?;
+        let (virtiofsd, _) = verify_sidecar(&directory, VIRTIOFSD, &decoded.binaries()[1])?;
         Ok(Self {
             architecture: expected,
             directory,
@@ -258,19 +190,17 @@ impl LinuxSidecars {
             virtiofsd,
             cloud_binary: decoded.binaries()[0].clone(),
             virtiofsd_binary: decoded.binaries()[1].clone(),
-            owner_policy,
         })
     }
 
     pub fn command(&self, name: SidecarName) -> Result<(Command, File)> {
-        self.owner_policy.validate_caller()?;
+        validate_caller()?;
         let (basename, pinned, expected) = match name {
             SidecarName::CloudHypervisor => (CLOUD_HYPERVISOR, &self.cloud, &self.cloud_binary),
             SidecarName::Virtiofsd => (VIRTIOFSD, &self.virtiofsd, &self.virtiofsd_binary),
         };
         let path = self.directory_path.join(basename);
-        let (current, expected_stamp) =
-            verify_sidecar(&self.directory, basename, expected, self.owner_policy)?;
+        let (current, expected_stamp) = verify_sidecar(&self.directory, basename, expected)?;
         let metadata = |result: io::Result<std::fs::Metadata>| {
             result
                 .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))
@@ -288,14 +218,11 @@ impl LinuxSidecars {
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
         }
         let descriptor = current.as_raw_fd();
-        let owner_policy = self.owner_policy;
         let mut command = Command::new(format!("{PROC_FD_PATH_PREFIX}{descriptor}"));
         unsafe {
             command.pre_exec(move || {
                 let mut actual: libc::stat = std::mem::zeroed();
-                if libc::fstat(descriptor, &mut actual) != 0
-                    || !expected_stamp.matches(&actual, owner_policy)
-                {
+                if libc::fstat(descriptor, &mut actual) != 0 || !expected_stamp.matches(&actual) {
                     return Err(io::Error::from_raw_os_error(CHILD_SIDECAR_FAILURE_ERRNO));
                 }
                 Ok(())
@@ -348,7 +275,7 @@ impl SidecarStamp {
         })
     }
 
-    fn matches(&self, actual: &libc::stat, owner_policy: SidecarOwnerPolicy) -> bool {
+    fn matches(&self, actual: &libc::stat) -> bool {
         self.device == actual.st_dev
             && self.inode == actual.st_ino
             && self.size == actual.st_size
@@ -359,11 +286,11 @@ impl SidecarStamp {
             && self.changed_seconds == actual.st_ctime
             && self.changed_nanoseconds == actual.st_ctime_nsec
             && actual.st_mode & NON_ROOT_WRITE_BITS == 0
-            && actual.st_uid == owner_policy.file_owner
+            && actual.st_uid == ROOT_UID
     }
 }
 
-fn open_sidecar_directory(path: &Path, owner_policy: SidecarOwnerPolicy) -> Result<File> {
+fn open_sidecar_directory(path: &Path) -> Result<File> {
     let mut directory = File::from(
         open(Path::new("/"), OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?,
@@ -375,7 +302,7 @@ fn open_sidecar_directory(path: &Path, owner_policy: SidecarOwnerPolicy) -> Resu
                 let metadata = directory.metadata().map_err(|_| {
                     refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch)
                 })?;
-                if !owner_policy.accepts_directory(&metadata) {
+                if !accepts_directory(&metadata) {
                     return Err(refused(
                         MicroVmStage::Artifact,
                         MicroVmRefusal::SidecarDigestMismatch,
@@ -397,13 +324,13 @@ fn open_sidecar_directory(path: &Path, owner_policy: SidecarOwnerPolicy) -> Resu
     let metadata = directory
         .metadata()
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-    if !owner_policy.accepts_directory(&metadata) {
+    if !accepts_directory(&metadata) {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
     Ok(directory)
 }
 
-fn open_sidecar(directory: &File, name: &str, owner_policy: SidecarOwnerPolicy) -> Result<File> {
+fn open_sidecar(directory: &File, name: &str) -> Result<File> {
     let fd =
         openat(directory, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
@@ -413,7 +340,7 @@ fn open_sidecar(directory: &File, name: &str, owner_policy: SidecarOwnerPolicy) 
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
     if !metadata.is_file()
         || (metadata.nlink() != SINGLE_LINK && metadata.uid() != ROOT_UID)
-        || !owner_policy.accepts_file(&metadata, name)
+        || !accepts_file(&metadata)
     {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
@@ -424,14 +351,13 @@ fn verify_sidecar(
     directory: &File,
     name: &str,
     expected: &shared_types::sidecar_manifest::SidecarBinary,
-    owner_policy: SidecarOwnerPolicy,
 ) -> Result<(File, SidecarStamp)> {
-    let mut file = open_sidecar(directory, name, owner_policy)?;
+    let mut file = open_sidecar(directory, name)?;
     let length = expected.byte_length();
     let metadata = file
         .metadata()
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
-    if metadata.len() != length || !owner_policy.accepts_file(&metadata, name) {
+    if metadata.len() != length || !accepts_file(&metadata) {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
     let stamp = SidecarStamp::from_metadata(&metadata)?;
@@ -467,25 +393,6 @@ fn verify_sidecar(
     Ok((file, stamp))
 }
 
-pub trait LinuxHost: Send + Sync {
-    fn check_architecture(&self, plan: &DevicePlan) -> Result<()>;
-    fn check_kvm(&self) -> Result<()>;
-    fn check_user_namespace(&self) -> Result<()>;
-    fn apparmor_enabled(&self) -> Result<bool>;
-    fn current_apparmor_label(&self) -> Result<String>;
-    fn enter_user_namespace(&self) -> bool;
-    fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<bool>;
-    fn child_close_range(&self) -> ChildCloseRange {
-        ChildCloseRange::System
-    }
-    fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
-        profile
-    }
-    fn runtime_child_lock(&self) -> Option<&File> {
-        None
-    }
-}
-
 pub fn check_pidfd_support() -> Result<()> {
     let denied = || refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation);
     let fd = pidfd_open(rustix::process::getpid(), PidfdFlags::empty()).map_err(|_| denied())?;
@@ -497,18 +404,14 @@ pub fn check_pidfd_support() -> Result<()> {
 
 pub struct RealLinuxHost;
 
-impl LinuxHost for RealLinuxHost {
-    fn check_architecture(&self, _plan: &DevicePlan) -> Result<()> {
-        Ok(())
-    }
-
-    fn check_kvm(&self) -> Result<()> {
+impl RealLinuxHost {
+    pub fn check_kvm(&self) -> Result<()> {
         open(Path::new(KVM_DEVICE), OFlags::RDWR | OFlags::NOFOLLOW, Mode::empty())
             .map(|_| ())
             .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::MissingKvm))
     }
 
-    fn check_user_namespace(&self) -> Result<()> {
+    pub fn check_user_namespace(&self) -> Result<()> {
         check_host_child(
             libc::CLONE_NEWUSER | libc::CLONE_FILES,
             MicroVmRefusal::UserNamespaceDenied,
@@ -516,11 +419,7 @@ impl LinuxHost for RealLinuxHost {
         )
     }
 
-    fn enter_user_namespace(&self) -> bool {
-        true
-    }
-
-    fn apparmor_enabled(&self) -> Result<bool> {
+    pub fn apparmor_enabled(&self) -> Result<bool> {
         match std::fs::read_to_string(APPARMOR_ENABLED) {
             Ok(enabled) if enabled.trim_end() == APPARMOR_ENABLED_VALUE => Ok(true),
             Ok(_) | Err(_) => {
@@ -529,12 +428,12 @@ impl LinuxHost for RealLinuxHost {
         }
     }
 
-    fn current_apparmor_label(&self) -> Result<String> {
+    pub fn current_apparmor_label(&self) -> Result<String> {
         std::fs::read_to_string(APPARMOR_CURRENT)
             .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
     }
 
-    fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<bool> {
+    pub fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<()> {
         let expected = match profile {
             APPARMOR_VIRTIO => APPARMOR_VIRTIO_CURRENT,
             APPARMOR_CLOUD => APPARMOR_CLOUD_CURRENT,
@@ -564,12 +463,7 @@ impl LinuxHost for RealLinuxHost {
             count > 0
                 && closed == 0
                 && label[..count as usize].trim_ascii_end() == expected.as_bytes()
-        })?;
-        Ok(true)
-    }
-
-    fn runtime_child_lock(&self) -> Option<&File> {
-        super::inherited_lock::runtime_child_lock()
+        })
     }
 }
 
@@ -615,15 +509,14 @@ fn require_parent_profile(label: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn check_apparmor(host: &dyn LinuxHost) -> Result<(bool, bool)> {
+pub fn check_apparmor(host: &RealLinuxHost) -> Result<()> {
     if !host.apparmor_enabled()? {
         return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
     }
     require_parent_profile(&host.current_apparmor_label()?)?;
-    Ok((
-        host.require_apparmor_profile(APPARMOR_VIRTIO)?,
-        host.require_apparmor_profile(APPARMOR_CLOUD)?,
-    ))
+    host.require_apparmor_profile(APPARMOR_VIRTIO)?;
+    host.require_apparmor_profile(APPARMOR_CLOUD)?;
+    Ok(())
 }
 
 pub struct LinuxBackend;
@@ -634,24 +527,14 @@ impl LinuxBackend {
         sidecars: &LinuxSidecars,
         runtime_dir: &Path,
     ) -> Result<BackendHandle> {
-        Self::start_with_host(plan, sidecars, runtime_dir, &RealLinuxHost)
-    }
-
-    pub fn start_with_host(
-        plan: &DevicePlan,
-        sidecars: &LinuxSidecars,
-        runtime_dir: &Path,
-        host: &dyn LinuxHost,
-    ) -> Result<BackendHandle> {
         let started = Instant::now();
         if sidecars.architecture != host_sidecar_architecture()? {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
-        host.check_architecture(plan)?;
-        let (virtio_profile_required, vm_profile_required) = check_apparmor(host)?;
+        check_apparmor(&RealLinuxHost)?;
         check_pidfd_support()?;
-        host.check_kvm()?;
-        host.check_user_namespace()?;
+        RealLinuxHost.check_kvm()?;
+        RealLinuxHost.check_user_namespace()?;
         let session_id = plan.session_id().clone();
         let directory_name = session_id
             .as_str()
@@ -663,14 +546,7 @@ impl LinuxBackend {
         } else if cfg!(target_arch = "aarch64") {
             SnapshotDecision::Fallback(SnapshotFallbackReason::Unsupported)
         } else {
-            prepare_snapshot(
-                plan,
-                sidecars,
-                runtime_dir,
-                host,
-                virtio_profile_required,
-                vm_profile_required,
-            )?
+            prepare_snapshot(plan, sidecars, runtime_dir)?
         };
         let snapshot = match snapshot {
             SnapshotDecision::Ready { path, .. } if !snapshot_setup_matches(plan, &path)? => {
@@ -689,10 +565,7 @@ impl LinuxBackend {
             directory,
             state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
         };
-        let environment =
-            LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
-        let result =
-            driver.launch(plan, plan.share_file(), snapshot.path(), None, false, &environment);
+        let result = driver.launch(plan, plan.share_file(), snapshot.path(), None, false, sidecars);
         let kind = match result {
             Ok(()) => snapshot.start_kind(),
             Err(error) => {
@@ -723,7 +596,7 @@ impl LinuxBackend {
                         stopped: None,
                     }),
                 };
-                let cold = driver.launch(plan, plan.share_file(), None, None, false, &environment);
+                let cold = driver.launch(plan, plan.share_file(), None, None, false, sidecars);
                 if let Err(cold_error) = cold {
                     driver.cleanup(Duration::ZERO, false)?;
                     return Err(cold_error);
@@ -806,21 +679,10 @@ impl SnapshotDecision {
     }
 }
 
-#[derive(Clone, Copy)]
-struct LaunchEnvironment<'a> {
-    sidecars: &'a LinuxSidecars,
-    host: &'a dyn LinuxHost,
-    virtio_profile_required: bool,
-    vm_profile_required: bool,
-}
-
 fn prepare_snapshot(
     plan: &DevicePlan,
     sidecars: &LinuxSidecars,
     runtime_dir: &Path,
-    host: &dyn LinuxHost,
-    virtio_profile_required: bool,
-    vm_profile_required: bool,
 ) -> Result<SnapshotDecision> {
     let runtime =
         open(runtime_dir, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
@@ -910,10 +772,7 @@ fn prepare_snapshot(
         directory: template_dir.path().to_path_buf(),
         state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
     };
-    let environment =
-        LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
-    if let Err(error) =
-        template.launch(plan, &share, None, Some(&pristine_scratch), true, &environment)
+    if let Err(error) = template.launch(plan, &share, None, Some(&pristine_scratch), true, sidecars)
     {
         if template.cleanup(Duration::ZERO, false).is_err() {
             let _residue_dir = template_dir.keep();
@@ -1514,10 +1373,8 @@ impl LinuxDriver {
         restore: Option<&Path>,
         scratch_override: Option<&File>,
         template: bool,
-        environment: &LaunchEnvironment<'_>,
+        sidecars: &LinuxSidecars,
     ) -> Result<()> {
-        let LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required } =
-            *environment;
         let (mut virtio, virtio_executable) = sidecars.command(SidecarName::Virtiofsd)?;
         virtio
             .arg("--shared-dir")
@@ -1534,22 +1391,13 @@ impl LinuxDriver {
         {
             virtio.arg("--readonly");
         }
-        prepare_child(
-            &mut virtio,
-            &[&virtio_executable],
-            host.enter_user_namespace(),
-            Some(share),
-            virtio_profile_required.then(|| host.child_profile(APPARMOR_VIRTIO)),
-            host.child_close_range(),
-        );
+        prepare_child(&mut virtio, &[&virtio_executable], true, Some(share), Some(APPARMOR_VIRTIO));
         let child = virtio
             .spawn()
             .map_err(|error| child_spawn_error(&error, MicroVmStage::Mount, &self.session_id))?;
         let virtio_pid = child.id();
         self.lock()?.virtiofsd = Some(child);
-        if virtio_profile_required {
-            verify_child_profile(virtio_pid, APPARMOR_VIRTIO_CURRENT)?;
-        }
+        verify_child_profile(virtio_pid, APPARMOR_VIRTIO_CURRENT)?;
         self.await_socket(&self.paths.virtiofs, false)?;
 
         let (mut vm, vm_executable) = sidecars.command(SidecarName::CloudHypervisor)?;
@@ -1578,23 +1426,14 @@ impl LinuxDriver {
         vm.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut inherited = vec![&vm_executable, kernel, base, scratch];
         inherited.extend(plan.layer_files().iter());
-        inherited.extend(host.runtime_child_lock());
-        prepare_child(
-            &mut vm,
-            &inherited,
-            false,
-            None,
-            vm_profile_required.then(|| host.child_profile(APPARMOR_CLOUD)),
-            host.child_close_range(),
-        );
+        inherited.extend(super::inherited_lock::runtime_child_lock());
+        prepare_child(&mut vm, &inherited, false, None, Some(APPARMOR_CLOUD));
         let child = vm
             .spawn()
             .map_err(|error| child_spawn_error(&error, MicroVmStage::Boot, &self.session_id))?;
         let vm_pid = child.id();
         self.lock()?.vm = Some(child);
-        if vm_profile_required {
-            verify_child_profile(vm_pid, APPARMOR_CLOUD_CURRENT)?;
-        }
+        verify_child_profile(vm_pid, APPARMOR_CLOUD_CURRENT)?;
         let mut state = self.lock()?;
         let child =
             state.vm.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
@@ -1797,11 +1636,7 @@ impl LinuxDriver {
                 [&self.paths.api, &self.paths.vsock, &self.paths.virtiofs],
                 &mut residue,
             );
-            let _ = std::fs::remove_dir(self.directory.join(SNAPSHOT_SHARE));
-            let _ = std::fs::remove_dir_all(self.directory.join(RESTORE_DIRECTORY));
-            if std::fs::remove_dir(&self.directory).is_err() {
-                residue.push(socket_residue(&self.directory));
-            }
+            remove_runtime_directory(&self.directory, &mut residue);
         }
         let reader_error =
             if state.vm.is_none() { self.console_after_cleanup().err() } else { None };
@@ -2104,12 +1939,6 @@ pub enum ChildSetupStep {
     UserNamespace,
 }
 
-#[derive(Clone, Copy)]
-pub enum ChildCloseRange {
-    System,
-    Fail(i32),
-}
-
 pub fn child_setup_steps(
     user_namespace: bool,
     apparmor_profile: Option<&'static [u8]>,
@@ -2130,7 +1959,6 @@ fn prepare_child(
     user_namespace: bool,
     working_directory: Option<&File>,
     apparmor_profile: Option<&'static [u8]>,
-    close_range: ChildCloseRange,
 ) {
     command.env_clear().env("PATH", CHILD_PATH);
     let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
@@ -2152,21 +1980,14 @@ fn prepare_child(
                 if libc::getppid() != parent_pid {
                     return Err(io::Error::from_raw_os_error(libc::ECHILD));
                 }
-                match close_range {
-                    ChildCloseRange::System => {
-                        if libc::syscall(
-                            libc::SYS_close_range,
-                            FIRST_NON_STD_FD,
-                            u32::MAX,
-                            libc::CLOSE_RANGE_CLOEXEC,
-                        ) != 0
-                        {
-                            return Err(io::Error::last_os_error());
-                        }
-                    }
-                    ChildCloseRange::Fail(errno) => {
-                        return Err(io::Error::from_raw_os_error(errno));
-                    }
+                if libc::syscall(
+                    libc::SYS_close_range,
+                    FIRST_NON_STD_FD,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                ) != 0
+                {
+                    return Err(io::Error::last_os_error());
                 }
                 for descriptor in &descriptors {
                     if libc::fcntl(*descriptor, libc::F_SETFD, 0) != 0 {
@@ -2278,11 +2099,6 @@ fn wait_child(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitSta
     try_wait_child(child)
 }
 
-#[cfg(feature = "test-support")]
-pub fn wait_child_for_test(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitStatus>> {
-    wait_child(child, deadline)
-}
-
 fn reap(
     child: &mut Option<Child>,
     kind: ResidueKind,
@@ -2305,14 +2121,6 @@ fn reap(
             }
         }
     }
-}
-
-#[cfg(feature = "test-support")]
-pub fn reap_child_for_test(child: Child) -> bool {
-    let mut child = Some(child);
-    let mut residue = Vec::new();
-    reap(&mut child, ResidueKind::VmProcess, &mut None, &mut residue);
-    child.is_none() && residue.is_empty()
 }
 
 fn process_proof(pid: u32, session: &MicroVmSessionId) -> Result<ProcessProof> {
@@ -2363,13 +2171,6 @@ fn process_proof_exited(proof: &ProcessProof, session: &MicroVmSessionId) -> Res
         return Ok(true);
     }
     Ok(read_start_ticks(proof.pid, session)? != Some(proof.start_ticks))
-}
-
-#[cfg(feature = "test-support")]
-pub fn linux_process_exited_for_test(identity: &str, session: &MicroVmSessionId) -> Result<bool> {
-    let proof: ProcessProof =
-        serde_json::from_str(identity).map_err(|_| failed(MicroVmStage::Reconcile, session))?;
-    process_proof_exited(&proof, session)
 }
 
 fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<()> {
@@ -2458,10 +2259,18 @@ pub fn recover_session(session: &MicroVmSessionId, identity: &str) -> Result<Vec
         [&proof.api_socket, &proof.vsock_socket, &proof.virtiofs_socket],
         &mut residue,
     );
-    if residue.is_empty() && std::fs::remove_dir(path).is_err() {
-        residue.push(socket_residue(path));
+    if residue.is_empty() {
+        remove_runtime_directory(path, &mut residue);
     }
     Ok(residue)
+}
+
+fn remove_runtime_directory(directory: &Path, residue: &mut Vec<TeardownResidue>) {
+    let _ = std::fs::remove_dir(directory.join(SNAPSHOT_SHARE));
+    let _ = std::fs::remove_dir_all(directory.join(RESTORE_DIRECTORY));
+    if std::fs::remove_dir(directory).is_err() {
+        residue.push(socket_residue(directory));
+    }
 }
 
 fn map_exit(status: ExitStatus) -> GuestExit {

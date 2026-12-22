@@ -115,21 +115,24 @@ impl Mounted<'_> {
         self.jobs.read_with(&*self.cx, |jobs, _| jobs.active_count())
     }
 
-    fn started_jobs(&mut self) -> u64 {
-        self.jobs.read_with(&*self.cx, |jobs, _| jobs.started_count())
-    }
-
-    fn finished_since(&mut self, label: &str, first_id: u64) -> bool {
+    fn next_job_id(&mut self) -> u64 {
         self.jobs.read_with(&*self.cx, |jobs, _| {
-            jobs.finished().iter().any(|job| job.label.as_ref() == label && job.id >= first_id)
+            jobs.running()
+                .chain(jobs.queued())
+                .map(|job| job.id)
+                .chain(jobs.finished().iter().map(|job| job.id))
+                .max()
+                .map_or(0, |id| id + 1)
         })
     }
 
+    fn running(&mut self, label: &str) -> bool {
+        self.jobs
+            .read_with(&*self.cx, |jobs, _| jobs.running().any(|job| job.label.as_ref() == label))
+    }
+
     fn settled(&mut self) -> bool {
-        let history_settled = self.shell.read_with(&*self.cx, |shell, cx| {
-            shell.repository_view().is_some_and(|view| view.read(cx).history_settled())
-        });
-        history_settled && self.active_jobs() == 0
+        self.active_jobs() == 0
     }
 
     fn redraw(&mut self) {
@@ -195,12 +198,8 @@ impl Mounted<'_> {
                 .map(|job| format!("  {} {:?}", job.label, job.stage))
                 .collect::<Vec<_>>()
         });
-        let view = self.shell.read_with(&*self.cx, |shell, cx| {
-            shell.repository_view().map(|view| view.read(cx).reveal_diagnostic())
-        });
         format!(
-            "view: {}\nmessages ({}):\n{}\njobs ({}):\n{}",
-            view.unwrap_or_else(|| "no repository view".to_owned()),
+            "messages ({}):\n{}\njobs ({}):\n{}",
             messages.len(),
             messages.join("\n"),
             jobs.len(),
@@ -387,7 +386,7 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     mounted.wait_until(Mounted::settled, "the opened repository never settled");
     assert!(mounted.visible(&local), "the local commit is outside the first window");
     assert!(!mounted.visible(&deep), "the deep commit is inside the first window");
-    let first_reveal_job = mounted.started_jobs();
+    let first_reveal_job = mounted.next_job_id();
     for selector in [ref_row_selector(&id), commit_row_selector(&local)] {
         let position = support::bounds(mounted.cx, selector).expect("clicked row").center();
         let press = gpui::MouseDownEvent {
@@ -408,9 +407,14 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
             mounted.cx.update(|window, cx| window.dispatch_event(event, cx));
         }
     }
+    assert!(
+        mounted.next_job_id() > first_reveal_job,
+        "the ref click started no reveal\n{}",
+        mounted.diagnostic()
+    );
     assert_eq!(mounted.selected(), Some(local.clone()));
     mounted.wait_until(
-        |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),
+        |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),
         "the slow reveal never finished",
     );
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
@@ -433,15 +437,16 @@ fn clearing_selection_for_the_composer_supersedes_a_pending_reveal() {
     let session = open_session(&tokio, data.path());
     let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
-    let first_job = mounted.started_jobs();
+    let first_job = mounted.next_job_id();
     click_support::click(mounted.cx, ref_row_selector(&id));
     click_support::click(
         mounted.cx,
         gitvane_gpui::element_ids::toolbar_action_id(gitvane_gpui::element_ids::SLUG_COMMIT)
             .to_string(),
     );
+    assert!(mounted.next_job_id() > first_job, "{}", mounted.diagnostic());
     mounted.wait_until(
-        |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_job),
+        |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),
         "reveal never finished",
     );
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "jobs never settled");

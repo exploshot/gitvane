@@ -13,30 +13,6 @@ const NODE_KEY_VERSION: u8 = 1;
 const SHA1_HEX_BYTES: usize = 40;
 const SHA256_HEX_BYTES: usize = 64;
 
-pub fn get_cached_commit_nodes(
-    database: &Database,
-    repository_id: &str,
-    oids: &[String],
-) -> Result<Vec<CommitNode>, Error> {
-    let transaction = database.begin_read().map_err(node_error("begin_read"))?;
-    let table =
-        transaction.open_table(COMMIT_NODE_CACHE_TABLE).map_err(node_error("open_table"))?;
-    let mut nodes = Vec::with_capacity(oids.len());
-    for oid in oids {
-        let key = node_key(repository_id, oid)?;
-        if let Some(value) = table.get(key.as_slice()).map_err(node_error("get"))? {
-            let node = decode(value.value())?;
-            if node.sha != *oid {
-                return Err(node_error("node_identity_mismatch")(
-                    "cached commit OID differs from key",
-                ));
-            }
-            nodes.push(node);
-        }
-    }
-    Ok(nodes)
-}
-
 pub fn get_repository_cached_commit_nodes(
     database: &Database,
     repository_id: &str,

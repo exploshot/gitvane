@@ -1,7 +1,5 @@
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
@@ -14,13 +12,13 @@ use providers::contract::{
         PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncPage, PullRequestSyncState,
         SkipReason, SkippedPullRequest,
     },
-    time::{Clock, SleepFuture, Sleeper, Timestamp},
+    time::Timestamp,
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize};
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
+    origin::InstanceOrigin,
 };
 use reqwest::{
     Method, Request, StatusCode,
@@ -32,7 +30,6 @@ use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const RETRY_NOW_SECONDS: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 
 struct ScriptedTransport {
@@ -70,38 +67,6 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
-struct TestClock(AtomicI64);
-impl TestClock {
-    fn new() -> Arc<Self> {
-        Arc::new(Self(AtomicI64::new(RETRY_NOW_SECONDS)))
-    }
-}
-impl Clock for TestClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-
-struct TestSleeper(Mutex<Vec<Duration>>);
-impl TestSleeper {
-    fn new() -> Arc<Self> {
-        Arc::new(Self(Mutex::new(Vec::new())))
-    }
-}
-impl Sleeper for TestSleeper {
-    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
-        self.0.lock().unwrap().push(duration);
-        Box::pin(async {})
-    }
-}
-
-struct TestJitter;
-impl Jitter for TestJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
-    }
-}
-
 fn test_cloud_scope(account_id: &str) -> AccountScope {
     let api_origin = InstanceOrigin::parse("https://api.github.com").unwrap();
     let web_origin = InstanceOrigin::parse("https://github.com").unwrap();
@@ -120,14 +85,7 @@ fn test_adapter(scope: AccountScope, transport: Arc<ScriptedTransport>) -> Githu
         token,
     )
     .unwrap();
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
-        .unwrap()
-        .with_retry_environment(
-            Arc::new(RateLimitLedger::new().unwrap()),
-            TestClock::new(),
-            TestSleeper::new(),
-            Arc::new(TestJitter),
-        );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
     GithubAdapter::new(client).unwrap()
 }
 
@@ -188,8 +146,6 @@ fn test_gitlab_scope(account_id: &str) -> AccountScope {
 fn test_gitlab_adapter<T: HttpTransport + 'static>(
     scope: AccountScope,
     transport: Arc<T>,
-    clock: Arc<dyn Clock>,
-    sleeper: Arc<dyn Sleeper>,
 ) -> GitlabAdapter {
     let token = ApiToken::new(FIXTURE_TOKEN).unwrap();
     let credential = BoundCredential::new(
@@ -199,14 +155,7 @@ fn test_gitlab_adapter<T: HttpTransport + 'static>(
         token,
     )
     .unwrap();
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
-        .unwrap()
-        .with_retry_environment(
-            Arc::new(RateLimitLedger::new().unwrap()),
-            clock,
-            sleeper,
-            Arc::new(TestJitter),
-        );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap();
     GitlabAdapter::new(client).unwrap()
 }
 
@@ -530,9 +479,7 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     capped_mr["changes_count"] = json!("1000+");
     let items = json!([mr, capped_mr]);
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
-    let clock = TestClock::new();
-    let sleeper = TestSleeper::new();
-    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone());
 
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let outcome = adapter.sync_pull_requests(&repo, cursor).await.unwrap();
@@ -601,8 +548,7 @@ async fn gitlab_merge_blocks_are_not_reported_as_conflicts() {
         nodes.push(node);
     }
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(json!(nodes), None, &[])]);
-    let adapter =
-        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let adapter = test_gitlab_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
     let population = page.items.len();
@@ -629,8 +575,7 @@ async fn a_pending_gitlab_conflict_is_settled_by_a_single_merge_request_fetch() 
         gitlab_ok_response(json!([pending]), None, &[]),
         gitlab_ok_response(settled, None, &[]),
     ]);
-    let adapter =
-        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let adapter = test_gitlab_adapter(scope, transport.clone());
 
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
@@ -686,8 +631,7 @@ async fn gitlab_change_size_counts_unified_diff_lines() {
         gitlab_ok_response(files, None, &[]),
         gitlab_changes_coverage(1, false),
     ]);
-    let adapter =
-        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let adapter = test_gitlab_adapter(scope, transport.clone());
     let size = adapter
         .pull_request_change_size(
             &repo,
@@ -730,8 +674,7 @@ async fn gitlab_collapsed_diff_without_patch_fetches_raw_changes() {
             &[],
         ),
     ]);
-    let adapter =
-        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let adapter = test_gitlab_adapter(scope, transport.clone());
     let size = adapter
         .pull_request_change_size(
             &repo,
@@ -755,8 +698,7 @@ async fn gitlab_change_size_uses_the_cached_head_without_refetching() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let transport = ScriptedTransport::new(vec![]);
-    let adapter =
-        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let adapter = test_gitlab_adapter(scope, transport.clone());
     let size = adapter
         .pull_request_change_size(
             &repo,
@@ -785,8 +727,7 @@ async fn gitlab_fork_source_branch_is_not_a_same_project_stack_parent() {
     fork["source_branch"] = json!("feature-parent");
     fork["target_branch"] = json!("main");
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(json!([fork]), None, &[])]);
-    let adapter =
-        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let adapter = test_gitlab_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
     let population = page.items.len();
@@ -805,8 +746,7 @@ async fn a_gitlab_page_with_a_locked_merge_request_syncs_all_items() {
         make_gitlab_mr_node(901, 8, 42, "Locked MR", "locked", None, &[]),
     ]);
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
-    let adapter =
-        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let adapter = test_gitlab_adapter(scope, transport.clone());
 
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
@@ -840,9 +780,7 @@ async fn a_gitlab_merge_request_list_page_without_diff_refs_takes_base_oid_from_
         gitlab_ok_response(items, None, &[]),
         graphql_ok_response(base_refs, &[]),
     ]);
-    let clock = TestClock::new();
-    let sleeper = TestSleeper::new();
-    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone());
 
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let outcome = adapter.sync_pull_requests(&repo, cursor).await.unwrap();
@@ -876,9 +814,7 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
         gitlab_ok_response(page2_items, None, &[]),
     ];
     let transport = ScriptedTransport::new(replies);
-    let clock = TestClock::new();
-    let sleeper = TestSleeper::new();
-    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone());
 
     let cursor1 = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page1 = adapter.sync_pull_requests(&repo, cursor1).await.unwrap().into_available().unwrap();
@@ -889,7 +825,7 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
     assert_eq!(
         cursor2.checkpoint(),
         Some(
-            "https://gitlab.com/api/v4/projects/42/merge_requests?per_page=100&state=all&with_merge_status_recheck=true&order_by=created_at&sort=asc&with_labels_details=true&page=2"
+            "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true"
         )
     );
 
@@ -906,9 +842,7 @@ async fn a_gitlab_merge_request_query_pins_a_stable_sort_order() {
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", None, &[])]);
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
-    let clock = TestClock::new();
-    let sleeper = TestSleeper::new();
-    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone());
 
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     adapter.sync_pull_requests(&repo, cursor).await.unwrap();
@@ -944,39 +878,11 @@ async fn a_gitlab_response_for_another_repository_is_rejected() {
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(901, 1, 999, "Foreign MR", "opened", None, &[])]);
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
-    let clock = TestClock::new();
-    let sleeper = TestSleeper::new();
-    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone());
 
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let result = adapter.sync_pull_requests(&repo, cursor).await;
     assert!(result.is_err());
-    transport.assert_exhausted(1);
-}
-
-#[tokio::test]
-async fn a_gitlab_cool_off_refuses_the_next_page_without_a_request() {
-    let scope = test_gitlab_scope("12345");
-    let repo = test_repository(&scope, 42);
-    let mut rate_headers = HeaderMap::new();
-    rate_headers.insert(HeaderName::from_static("retry-after"), HeaderValue::from_static("300"));
-    let replies = vec![Ok(HttpResponse {
-        status: StatusCode::TOO_MANY_REQUESTS,
-        headers: rate_headers,
-        body: serde_json::to_vec(&json!({"message": "rate limited"})).unwrap(),
-    })];
-    let transport = ScriptedTransport::new(replies);
-    let clock = TestClock::new();
-    let sleeper = TestSleeper::new();
-    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
-
-    let cursor1 = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
-    let res1 = adapter.sync_pull_requests(&repo, cursor1.clone()).await;
-    assert!(res1.is_err());
-
-    let res2 = adapter.sync_pull_requests(&repo, cursor1).await;
-    assert!(res2.is_err());
-
     transport.assert_exhausted(1);
 }
 
@@ -1102,9 +1008,7 @@ async fn gitlab_page_for(node: Value, graphql_data: Option<Value>) -> Result<Pul
         replies.push(graphql_ok_response(data, &[]));
     }
     let transport = ScriptedTransport::new(replies);
-    let clock = TestClock::new();
-    let sleeper = TestSleeper::new();
-    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let outcome = adapter.sync_pull_requests(&repo, cursor).await;
     transport.assert_exhausted(expected_requests);

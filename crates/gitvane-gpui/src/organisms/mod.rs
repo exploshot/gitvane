@@ -93,6 +93,8 @@ mod settings_tree;
 mod shortcuts_modal;
 mod source_dialog;
 mod source_editor;
+mod space_dialog;
+mod space_settings;
 mod stack;
 mod stash_page;
 mod status_bar;
@@ -101,7 +103,7 @@ mod tab_strip;
 mod working_tree;
 mod worktrees_modal;
 
-pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
+pub use account_connect::{account_connect, account_dialog, tracker_connect, tracker_empty_line};
 pub use agent_bus_panel::agent_bus_panel;
 pub use agent_environment_panel::{agent_environment_confirmation, agent_environment_panel};
 pub use agent_map::agent_map;
@@ -258,6 +260,8 @@ pub use settings_tree::{
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
+pub use space_dialog::space_dialog;
+pub use space_settings::{space_link_group, space_page};
 pub use stack::{
     PlanHandler, StackCards, StackFormView, StackHandler, StackPlanSurface, StackSide, StackTree,
     stack_panel,

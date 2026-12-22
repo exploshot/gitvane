@@ -2,9 +2,9 @@ mod http;
 mod payload;
 
 pub use http::{
-    MAX_RELEASE_RESPONSE_BYTES, RELEASE_ORIGIN_ALLOWLIST, RELEASE_USER_AGENT,
-    RegistryReleaseTransport, ReleaseBody, ReleaseHttp, ReleaseHttpFuture, ReleaseHttpRequest,
-    ReleaseResponse, ReqwestReleaseHttp, release_retry_delay_seconds,
+    MAX_RELEASE_RESPONSE_BYTES, RELEASE_USER_AGENT, RegistryReleaseTransport, ReleaseBody,
+    ReleaseHttp, ReleaseHttpFuture, ReleaseHttpRequest, ReleaseResponse, ReqwestReleaseHttp,
+    release_retry_delay_seconds,
 };
 
 pub use payload::MAX_RELEASE_JSON_DEPTH;

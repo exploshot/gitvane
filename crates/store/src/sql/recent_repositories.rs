@@ -39,8 +39,6 @@ const FRONT_ENTRY_COUNT: usize = 1;
 const MAX_OPENED_AT_MILLIS: i64 = 8_640_000_000_000_000;
 const INVALID_ENTRY: &str = "recent repository entry is invalid";
 const TOO_MANY_ENTRIES: &str = "recent repository list exceeds its limit";
-#[cfg(feature = "test-support")]
-const WRITES_REFUSED: &str = "recent repository writes refused";
 const RELOCATE_SOURCE_NOT_LISTED: &str = "relocated repository is not in the recent list";
 const PIN_NOT_LISTED: &str = "repository is not in the recent list";
 const PIN_LIMIT_REACHED: &str = "pinned repositories would fill the recent list";
@@ -295,10 +293,6 @@ impl SqlStore {
         from: String,
         to: RecentRepositoryEntry,
     ) -> Result<()> {
-        #[cfg(feature = "test-support")]
-        if self.recent_repository_writes_are_refused() {
-            return Err(Error::Validation { reason: WRITES_REFUSED.to_string() });
-        }
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&from, &to, &profile))?, move || {
             relocate_recent_repository(durable.handle()?.as_ref(), profile, &from, &to)
@@ -320,10 +314,6 @@ impl SqlStore {
         entries: Vec<RecentRepositoryEntry>,
         limit: usize,
     ) -> Result<Option<String>> {
-        #[cfg(feature = "test-support")]
-        if self.recent_repository_writes_are_refused() {
-            return Err(Error::Validation { reason: WRITES_REFUSED.to_string() });
-        }
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&entries, &profile))?, move || {
             write_recent_repositories(durable.handle()?.as_ref(), profile, &entries, limit)

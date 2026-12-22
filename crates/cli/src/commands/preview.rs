@@ -19,10 +19,7 @@ use shared_types::preview::{
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::preview::{
-    PreviewGuestLauncher, PreviewService, SystemPreviewClock, active_preview_session_count,
-    cleanup_pending,
-};
+use workspace_runtime::preview::{PreviewService, active_preview_session_count, cleanup_pending};
 use workspace_runtime::preview_adapter::PreviewAdapterState;
 use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
 use workspace_runtime::repository_scope::{
@@ -103,17 +100,6 @@ struct LiveComparison {
     pull_request_id: String,
     comparison: PreviewComparison,
     sessions: Vec<OwnedComparisonSession>,
-}
-
-pub struct ForegroundCompareOptions<'a> {
-    pub capacity: usize,
-    pub data_directory: Option<&'a Path>,
-    pub guest: Option<InjectedPreviewGuest>,
-}
-
-pub struct InjectedPreviewGuest {
-    pub launcher: Arc<dyn PreviewGuestLauncher>,
-    pub layers: Arc<dyn PreviewGuestLayers>,
 }
 
 fn guest_layers(
@@ -346,12 +332,18 @@ pub async fn run_foreground_start(
     )
     .with_repository_scope(scoped_repository(&repository_path)?);
     let mut cancelled = false;
+    let mut start_cause: Option<String> = None;
     let outcome = {
         let request = StartPreviewRequest { repository_path, identity: identity.clone() };
         let mut start = std::pin::pin!(service.start(request));
         loop {
             let exit_status = tokio::select! {
-                outcome = &mut start => break outcome?,
+                outcome = &mut start => {
+                    let (started, recovered) =
+                        recover_preview(outcome, PreviewStartOutcome::Unavailable)?;
+                    start_cause = recovered;
+                    break started;
+                }
                 _ = interrupt.recv() => EXIT_INTERRUPTED,
                 _ = terminate.recv() => EXIT_TERMINATED,
             };
@@ -375,7 +367,8 @@ pub async fn run_foreground_start(
     let session = match outcome {
         PreviewStartOutcome::Session(session) => session,
         PreviewStartOutcome::Unavailable(reason) => {
-            let output = unavailable(START, &PreviewStartOutcome::Unavailable(reason), reason)?;
+            let output = unavailable(START, &PreviewStartOutcome::Unavailable(reason), reason)?
+                .with_warning(start_cause);
             let code = output.exit_code();
             emit(output)?;
             return Ok(code);
@@ -400,13 +393,24 @@ pub async fn run_foreground_start(
     let mut seen = 0_u64;
     let mut interval = tokio::time::interval(PREVIEW_STREAM_INTERVAL);
     loop {
+        let mut stop_cause: Option<String> = None;
         let outcome = tokio::select! {
             _ = interval.tick() => service.session(identity.clone())?,
             _ = interrupt.recv() => {
-                service.stop(identity.clone(), generation)?
+                let (outcome, recovered) = recover_preview(
+                    service.stop(identity.clone(), generation),
+                    PreviewSessionOutcome::Unavailable,
+                )?;
+                stop_cause = recovered;
+                outcome
             }
             _ = terminate.recv() => {
-                service.stop(identity.clone(), generation)?
+                let (outcome, recovered) = recover_preview(
+                    service.stop(identity.clone(), generation),
+                    PreviewSessionOutcome::Unavailable,
+                )?;
+                stop_cause = recovered;
+                outcome
             }
         };
         let current = match outcome {
@@ -419,7 +423,8 @@ pub async fn run_foreground_start(
             }
             PreviewSessionOutcome::Unavailable(reason) => {
                 let output =
-                    unavailable(START, &PreviewSessionOutcome::Unavailable(reason), reason)?;
+                    unavailable(START, &PreviewSessionOutcome::Unavailable(reason), reason)?
+                        .with_warning(stop_cause);
                 let code = output.exit_code();
                 emit(output)?;
                 return Ok(code);
@@ -656,6 +661,40 @@ async fn run_identity(
         PreviewIdentityOutcome::Unavailable(reason) => {
             unavailable(IDENTITY, &PreviewIdentityOutcome::Unavailable(reason), reason)
         }
+    }
+}
+
+fn preview_unavailable_reason(error: &Error) -> Option<PreviewUnavailable> {
+    match error {
+        Error::Store { .. }
+        | Error::StoreBusy { .. }
+        | Error::StoreClosed
+        | Error::StoreWriteConflict { .. } => Some(PreviewUnavailable::Storage),
+        Error::RepositoryPathUnavailable { .. }
+        | Error::RepositoryNotFound { .. }
+        | Error::RepositoryNotInSession { .. } => Some(PreviewUnavailable::Repository),
+        Error::LocalCheckCleanupFailed { .. } => Some(PreviewUnavailable::Workspace),
+        _ => None,
+    }
+}
+
+fn recover_preview<T>(
+    result: shared_errors::Result<T>,
+    unavailable: impl FnOnce(PreviewUnavailable) -> T,
+) -> Result<(T, Option<String>), Failure> {
+    match result {
+        Ok(outcome) => Ok((outcome, None)),
+        Err(error) => match preview_unavailable_reason(&error) {
+            Some(reason) => Ok((unavailable(reason), Some(error.to_string()))),
+            None => Err(error.into()),
+        },
+    }
+}
+
+fn recover_unavailable_output(name: &'static str, error: Error) -> Result<Output, Failure> {
+    match preview_unavailable_reason(&error) {
+        Some(reason) => Ok(unavailable_for(name, reason)?.with_warning(Some(error.to_string()))),
+        None => Err(error.into()),
     }
 }
 
@@ -919,7 +958,11 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             let context: ResolutionContext = parse(&context, INVALID_CONTEXT)?;
             let expected =
                 service.settings(identity.clone())?.map(|settings| settings.proposal_sha256);
-            service.save_proposals(identity, layers, context, expected)?;
+            match service.save_proposals(identity, layers, context, expected) {
+                Ok(_) => {}
+                Err(error @ Error::Validation { .. }) => return Err(error.into()),
+                Err(error) => return recover_unavailable_output(name, error),
+            }
             Output::new(name, &(), SAVED.to_owned())
         }
         PreviewCommand::Config {
@@ -927,7 +970,11 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         } => {
             let authorization: PreviewLocalAuthorization =
                 parse(&authorization, INVALID_AUTHORIZATION)?;
-            service.authorize(identity, authorization)?;
+            match service.authorize(identity, authorization) {
+                Ok(()) => {}
+                Err(error @ Error::Validation { .. }) => return Err(error.into()),
+                Err(error) => return recover_unavailable_output(name, error),
+            }
             Output::new(name, &(), AUTHORIZED.to_owned())
         }
         PreviewCommand::Start { .. } => {
@@ -939,9 +986,12 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 guest_layers(&store, &directory)?,
             )
             .with_repository_scope(scoped_repository(&repository_path)?);
-            let outcome = owner
-                .start(StartPreviewRequest { repository_path, identity: identity.clone() })
-                .await?;
+            let (outcome, start_cause) = recover_preview(
+                owner
+                    .start(StartPreviewRequest { repository_path, identity: identity.clone() })
+                    .await,
+                PreviewStartOutcome::Unavailable,
+            )?;
             match outcome {
                 PreviewStartOutcome::Session(session) => {
                     let record = match store.get_durable_preview_session(identity) {
@@ -949,7 +999,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                             record
                         }
                         Ok(_) => return unavailable_for(name, PreviewUnavailable::Session),
-                        Err(error) => return Err(error.into()),
+                        Err(error) => return recover_unavailable_output(name, error),
                     };
                     let Some(session_id) = record.session_id else {
                         return unavailable_for(name, PreviewUnavailable::Session);
@@ -968,7 +1018,9 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                     )
                 }
                 PreviewStartOutcome::Unavailable(reason) => {
-                    unavailable(name, &PreviewStartOutcome::Unavailable(reason), reason)
+                    let output =
+                        unavailable(name, &PreviewStartOutcome::Unavailable(reason), reason)?;
+                    Ok(output.with_warning(start_cause))
                 }
             }
         }
@@ -1004,7 +1056,7 @@ async fn run_session_command(
     let record = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
         Ok(Some(record)) => record,
         Ok(None) => return unavailable_for(name, PreviewUnavailable::Session),
-        Err(error) => return Err(error.into()),
+        Err(error) => return recover_unavailable_output(name, error),
     };
     authorize_recorded_session(global, record.repository_path.as_deref())?;
     if name != STOP && selected_repository(global, &record.session.identity)?.is_none() {
@@ -1012,9 +1064,13 @@ async fn run_session_command(
     }
     let service = PreviewService::peer(Arc::clone(&store));
     if name == STOP {
-        let outcome = service.stop_by_session_id(session_id)?;
+        let (outcome, stop_cause) = recover_preview(
+            service.stop_by_session_id(session_id),
+            PreviewSessionOutcome::Unavailable,
+        )?;
         let PreviewSessionOutcome::Session(session) = &outcome else {
-            return session_output(name, outcome, false);
+            return session_output(name, outcome, false)
+                .map(|output| output.with_warning(stop_cause));
         };
         let retrying_cleanup = session.phase == PreviewPhase::Failed && session.cleanup_error;
         if matches!(session.phase, PreviewPhase::Stopped | PreviewPhase::Failed)
@@ -1031,7 +1087,7 @@ async fn run_session_command(
             let current = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
                 Ok(Some(current)) => current,
                 Ok(None) => return unavailable_for(name, PreviewUnavailable::Session),
-                Err(error) => return Err(error.into()),
+                Err(error) => return recover_unavailable_output(name, error),
             };
             if current.session.generation != session.generation {
                 return unavailable_for(name, PreviewUnavailable::Session);
@@ -1264,7 +1320,7 @@ fn comparison_side(
         Some(PreviewSettingsOutcome::Settings(settings)) => match settings.proposal.digest() {
             Ok(digest) => (Some(PreviewSettingsOutcome::Settings(settings)), Some(digest)),
             Err(error) => {
-                cause.get_or_insert_with(|| format!("{error:?}"));
+                cause.get_or_insert_with(|| error.to_string());
                 (Some(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Configuration)), None)
             }
         },
@@ -1352,16 +1408,9 @@ pub async fn run_compare(
     pull_request_id: &str,
     side: ComparisonSide,
 ) -> Result<Output, Failure> {
-    let (output, _) = prepare_comparison(
-        global,
-        pull_request_id,
-        side,
-        false,
-        comparison_session_capacity()?,
-        None,
-        None,
-    )
-    .await?;
+    let (output, _) =
+        prepare_comparison(global, pull_request_id, side, false, comparison_session_capacity()?)
+            .await?;
     Ok(output)
 }
 
@@ -1369,44 +1418,17 @@ pub async fn run_foreground_compare(
     global: &GlobalArgs,
     pull_request_id: &str,
     side: ComparisonSide,
-    emit: impl FnMut(Output) -> Result<(), Failure>,
-) -> Result<u8, Failure> {
-    run_foreground_compare_with_capacity(
-        global,
-        pull_request_id,
-        side,
-        ForegroundCompareOptions {
-            capacity: comparison_session_capacity()?,
-            data_directory: None,
-            guest: None,
-        },
-        preview_signals,
-        emit,
-    )
-    .await
-}
-
-pub async fn run_foreground_compare_with_capacity(
-    global: &GlobalArgs,
-    pull_request_id: &str,
-    side: ComparisonSide,
-    options: ForegroundCompareOptions<'_>,
-    setup_signals: impl FnOnce() -> Result<
-        (tokio::signal::unix::Signal, tokio::signal::unix::Signal),
-        Error,
-    >,
     mut emit: impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
-    let ForegroundCompareOptions { capacity, data_directory, guest } = options;
     let (output, live) =
-        prepare_comparison(global, pull_request_id, side, true, capacity, data_directory, guest)
+        prepare_comparison(global, pull_request_id, side, true, comparison_session_capacity()?)
             .await?;
     let code = output.exit_code();
     emit(output)?;
     let Some(mut live) = live else {
         return Ok(code);
     };
-    let (mut interrupt, mut terminate) = setup_signals()?;
+    let (mut interrupt, mut terminate) = preview_signals()?;
     let mut interval = tokio::time::interval(PREVIEW_STREAM_INTERVAL);
     loop {
         let stop_requested = tokio::select! {
@@ -1501,8 +1523,6 @@ async fn prepare_comparison(
     side: ComparisonSide,
     launch: bool,
     capacity: usize,
-    data_directory: Option<&Path>,
-    guest: Option<InjectedPreviewGuest>,
 ) -> Result<(Output, Option<LiveComparison>), Failure> {
     let Some((repository_path, common)) = repository_location(global)? else {
         return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
@@ -1510,10 +1530,7 @@ async fn prepare_comparison(
     with_scoped_repository(&repository_path, || {
         git_engine::preview_source_context(&repository_path)
     })?;
-    let directory = match data_directory {
-        Some(directory) => directory.to_path_buf(),
-        None => crate::data_dir::app_data_dir()?,
-    };
+    let directory = crate::data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&directory)?);
     let peer = PreviewService::peer(Arc::clone(&store));
     let identities = match peer.resolve_comparison(&common, pull_request_id).await? {
@@ -1524,7 +1541,7 @@ async fn prepare_comparison(
     };
     let (before, before_cause) = comparison_side(identities.before, &peer, &store);
     let (after, after_cause) = comparison_side(identities.after, &peer, &store);
-    let causes: Vec<String> = [before_cause, after_cause].into_iter().flatten().collect();
+    let mut causes: Vec<String> = [before_cause, after_cause].into_iter().flatten().collect();
     let mut comparison = PreviewComparison {
         before,
         after,
@@ -1550,20 +1567,12 @@ async fn prepare_comparison(
     let mut live = if launch && available_slots > 0 {
         let resource_dir = resource_dir();
         let service = Arc::new(
-            match guest {
-                Some(injected) => PreviewService::with_launcher_and_clock(
-                    Arc::clone(&store),
-                    injected.launcher,
-                    Arc::new(SystemPreviewClock),
-                    injected.layers,
-                ),
-                None => PreviewService::from_resources(
-                    Arc::clone(&store),
-                    &directory,
-                    resource_dir.as_deref(),
-                    guest_layers(&store, &directory)?,
-                ),
-            }
+            PreviewService::from_resources(
+                Arc::clone(&store),
+                &directory,
+                resource_dir.as_deref(),
+                guest_layers(&store, &directory)?,
+            )
             .with_repository_scope(scoped_repository(&repository_path)?),
         );
         let guard_service = Arc::clone(&service);
@@ -1603,16 +1612,19 @@ async fn prepare_comparison(
             }
             continue;
         };
-        let started = live
-            .service
-            .start_with_capacity(
-                StartPreviewRequest {
-                    repository_path: repository_path.clone(),
-                    identity: identity.clone(),
-                },
-                capacity,
-            )
-            .await?;
+        let (started, started_cause) = recover_preview(
+            live.service
+                .start_with_capacity(
+                    StartPreviewRequest {
+                        repository_path: repository_path.clone(),
+                        identity: identity.clone(),
+                    },
+                    capacity,
+                )
+                .await,
+            PreviewStartOutcome::Unavailable,
+        )?;
+        causes.extend(started_cause);
         if let PreviewStartOutcome::Session(session) = &started {
             live.guard.track(session.identity.clone(), session.generation);
             match store.get_durable_preview_session(identity) {
@@ -1623,7 +1635,13 @@ async fn prepare_comparison(
                     side.session =
                         Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session))
                 }
-                Err(error) => return Err(error.into()),
+                Err(error) => match preview_unavailable_reason(&error) {
+                    Some(reason) => {
+                        causes.push(error.to_string());
+                        side.session = Some(PreviewStartOutcome::Unavailable(reason));
+                    }
+                    None => return Err(error.into()),
+                },
             }
             if let Some(session_id) = &side.session_id {
                 live.sessions.push(OwnedComparisonSession {

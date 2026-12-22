@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, SharedString, div};
+use gpui::{App, Div, ElementId, SharedString, Window, div};
 
 use crate::atoms::markdown_text;
 use crate::model::{BodySegment, body_segments};
@@ -28,6 +28,34 @@ pub fn comment_body(id: SharedString, segments: &[BodySegment]) -> Div {
     }))
 }
 
-pub fn plain_comment_body(id: SharedString, body: &str) -> Div {
-    comment_body(id, &body_segments(body))
+#[derive(IntoElement)]
+struct PlainBody {
+    id: SharedString,
+    body: String,
+}
+
+struct ParsedBody {
+    body: String,
+    segments: Vec<BodySegment>,
+}
+
+impl ParsedBody {
+    fn new(body: String) -> Self {
+        Self { segments: body_segments(&body), body }
+    }
+}
+
+impl RenderOnce for PlainBody {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = (ElementId::from(self.id.clone()), "parsed-body");
+        let state = window.use_keyed_state(key, cx, |_, _| ParsedBody::new(self.body.clone()));
+        if state.read(cx).body != self.body {
+            state.update(cx, |parsed, _| *parsed = ParsedBody::new(self.body));
+        }
+        comment_body(self.id, &state.read(cx).segments)
+    }
+}
+
+pub fn plain_comment_body(id: SharedString, body: &str) -> impl IntoElement + use<> {
+    PlainBody { id, body: body.to_owned() }
 }

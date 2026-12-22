@@ -30,6 +30,22 @@ function failureDetail(cause: unknown): string {
   return String(cause)
 }
 
+export function limitConcurrency(limit: number): <T>(run: () => Promise<T>) => Promise<T> {
+  let active = 0
+  const waiting: Array<() => void> = []
+  return async run => {
+    if (active >= limit) await new Promise<void>(resolve => waiting.push(resolve))
+    else active += 1
+    try {
+      return await run()
+    } finally {
+      const next = waiting.shift()
+      if (next === undefined) active -= 1
+      else next()
+    }
+  }
+}
+
 export function verifyLanes(
   lanes: Array<{ name: string; run: () => Promise<string> }>,
   options: { failureDrainMs?: number; timeoutMs?: number; maxConcurrent: number; reportAll?: boolean; unboundedNames?: ReadonlySet<string> },

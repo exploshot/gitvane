@@ -1,5 +1,5 @@
 use crate::checkout_filters::require_unfiltered_checkout;
-use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
+use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
@@ -20,6 +20,7 @@ use shared_types::{HunkLineSelection, HunkSelection};
 use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     git_environment::{GitEnvironmentPolicy, capture_capped_output, select_repository_location},
+    patch::{hunk_range, matching_hunks},
     repository::{git_err, open_repository},
     validation::{
         PATHSPEC_MAGIC_CLOSE, PATHSPEC_MAGIC_MARKER, PATHSPEC_MAGIC_OPEN, short_magic_word,
@@ -111,7 +112,7 @@ pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
 pub fn stage_file_with_retry(
     repo_path: &str,
     path: &str,
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
@@ -179,7 +180,7 @@ pub fn unstage_file(repo_path: &str, path: &str) -> Result<(), Error> {
 pub fn unstage_file_with_retry(
     repo_path: &str,
     path: &str,
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     unstage_paths_with_retry(repo_path, &[path.to_owned()], policy, checkpoint).map(|_| ())
@@ -188,7 +189,7 @@ pub fn unstage_file_with_retry(
 pub fn unstage_paths_with_retry(
     repo_path: &str,
     paths: &[String],
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     index_paths_with_retry(repo_path, paths, policy, &checkpoint, |repo, index, operands| {
@@ -227,7 +228,7 @@ pub fn unstage_paths_with_retry(
 pub fn intent_to_add_paths_with_retry(
     repo_path: &str,
     paths: &[String],
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     index_paths_with_retry(repo_path, paths, policy, &checkpoint, |repo, index, operands| {
@@ -374,7 +375,7 @@ pub fn stage_pathspec_with_retry(
     repo_path: &str,
     pathspecs: &[String],
     force: bool,
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<StagePathspecOutcome, Error> {
     let repo = open_repository(repo_path)?;
@@ -428,7 +429,7 @@ fn write_index<T>(index: &mut Index, value: T) -> Result<IndexAttempt<T>, Error>
 fn index_paths_with_retry<T>(
     repo_path: &str,
     paths: &[String],
-    policy: &mut impl IndexLockWait,
+    policy: &mut SystemIndexLockWait,
     checkpoint: &impl Fn() -> Result<(), Error>,
     apply: impl Fn(&Repository, &mut Index, &[PathBuf]) -> Result<IndexAttempt<T>, Error>,
 ) -> Result<T, Error> {
@@ -607,36 +608,65 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
     index.read(true).map_err(|err| staging_err("index_read", err))?;
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().update_index(false).disable_pathspec_match(true);
-    let mut specs = Vec::with_capacity(paths.len());
+    let mut entries = BTreeSet::new();
     for path in paths {
         let spec = validated_pathspec(path)?;
         if !spec.is_empty() {
             validated_index_entry_path(&repo, path)?;
         }
-        let mut covered = index
+        let covered: Vec<_> = index
             .iter()
             .filter(|entry| spec.is_empty() || literal_pathspec_covers(&spec, &entry.path))
-            .peekable();
-        if covered.peek().is_none() {
+            .filter(|entry| !crate::commit::is_intent_to_add(entry))
+            .collect();
+        if covered.is_empty() {
             return Err(Error::StagePathspecUnmatched { path: path.clone() });
         }
-        if covered.any(|entry| entry.flags & INDEX_STAGE_MASK != 0) {
+        if covered.iter().any(|entry| entry.flags & INDEX_STAGE_MASK != 0) {
             return Err(Error::Staging {
                 operation: "restore_paths",
                 detail: format!("{UNMERGED_PATH}: {path}"),
             });
         }
-        specs.push(spec);
+        entries.extend(covered.into_iter().map(|entry| entry.path));
     }
-    if specs.iter().all(|spec| !spec.is_empty()) {
-        for spec in &specs {
-            checkout.path(spec.as_slice()).map_err(|err| staging_err("restore_paths", err))?;
-        }
+    for entry in &entries {
+        checkout.path(entry.as_slice()).map_err(|err| staging_err("restore_paths", err))?;
+    }
+    for blocker in files_at_parent_paths(&repo, &entries)? {
+        checkout.path(blocker).map_err(|err| staging_err("restore_paths", err))?;
     }
     require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
         .checkout_index(Some(&mut index), Some(&mut checkout))
         .map_err(|err| staging_err("restore_paths", err))?;
     Ok(paths.to_vec())
+}
+
+fn files_at_parent_paths<'entries>(
+    repo: &Repository,
+    entries: &'entries BTreeSet<Vec<u8>>,
+) -> Result<Vec<&'entries Path>, Error> {
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
+    let parents: BTreeSet<_> = entries
+        .iter()
+        .flat_map(|entry| Path::new(OsStr::from_bytes(entry)).ancestors().skip(1))
+        .collect();
+    let mut blockers = Vec::new();
+    for parent in parents {
+        match std::fs::symlink_metadata(workdir.join(parent)) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => blockers.push(parent),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => return Err(snapshot_io(error)),
+        }
+    }
+    Ok(blockers)
 }
 
 pub fn discard_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {
@@ -734,7 +764,7 @@ fn apply_whole_hunk(
     let selected_range = if reverse {
         (hunk.new_start(), hunk.new_lines(), hunk.old_start(), hunk.old_lines())
     } else {
-        (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines())
+        hunk_range(&hunk)
     };
     // NGG-15 / NGG-52: native deltas own headers; partial renames are refused.
     let selected_diff = live_diff(repo, staged, reverse)?;
@@ -749,17 +779,9 @@ fn apply_whole_hunk(
     let selected_patch = Patch::from_diff(&selected_diff, selected_index)
         .map_err(|err| staging_err("selected_patch", err))?
         .ok_or_else(unsupported_partial)?;
-    let mut matching_hunks = 0;
-    for index in 0..selected_patch.num_hunks() {
-        let (hunk, _) =
-            selected_patch.hunk(index).map_err(|err| staging_err("selected_hunk", err))?;
-        if (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines())
-            == selected_range
-        {
-            matching_hunks += 1;
-        }
-    }
-    if matching_hunks != 1 {
+    let matched = matching_hunks(&selected_patch, selected_range)
+        .map_err(|err| staging_err("selected_hunk", err))?;
+    if matched != 1 {
         return Err(unsupported_partial());
     }
     let mut options = ApplyOptions::new();
@@ -769,12 +791,7 @@ fn apply_whole_hunk(
                 && candidate.new_file().path_bytes() == delta.new_file().path_bytes()
         })
     });
-    options.hunk_callback(|hunk| {
-        hunk.is_some_and(|hunk| {
-            (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines())
-                == selected_range
-        })
-    });
+    options.hunk_callback(|hunk| hunk.is_some_and(|hunk| hunk_range(&hunk) == selected_range));
     if before != snapshot(repo)? {
         return Err(selection_error());
     }

@@ -1,18 +1,18 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
+mod provider_service_support;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gitvane_core::provider_adapter::Adapter;
-use gitvane_core::provider_service::{Connection, ProviderService};
+use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_analysis::{
     ensure_stored_review_link_available, project_review_file, resolve_review_pull_request_id,
 };
-use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
-    identity::{AccountId, AccountScope, Deployment, ProviderInstance},
-};
-use providers::github::GithubAdapter;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, origin::InstanceOrigin,
+    HttpResponse, HttpTransport, ResponseFuture, SpendCaller, origin::InstanceOrigin,
 };
 use reqwest::{Request, StatusCode};
 use shared_errors::Error;
@@ -20,7 +20,10 @@ use shared_types::{
     CiInsights, ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
     WorkspaceReview,
-    provider::{ProviderKind, ProviderRepository},
+    provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository,
+        ProviderTokenKind,
+    },
 };
 use workspace_runtime::repository_scope::RepositoryScope;
 const STORE_DIRECTORY: &str = "app";
@@ -29,8 +32,8 @@ const MISSING_CHECKOUT: &str = "/unavailable/review-checkout";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const HOST: &str = "github.com";
-const API_ORIGIN: &str = "https://api.github.com";
-const WEB_ORIGIN: &str = "https://github.com";
+const API_ORIGIN: &str = "https://api.github.com:443";
+const WEB_ORIGIN: &str = "https://github.com:443";
 const REMOTE_ID: &str = "42";
 const REMOTE_ACCOUNT_ID: &str = "1001";
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1001";
@@ -43,15 +46,22 @@ struct MissingRepositoryHttp {
 }
 
 impl HttpTransport for MissingRepositoryHttp {
-    fn send(&self, _request: Request) -> ResponseFuture<'_> {
-        self.requests.fetch_add(1, Ordering::SeqCst);
-        let status = self.status;
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let (status, body) = if request.url().path() == "/user" {
+            (
+                StatusCode::OK,
+                serde_json::to_vec(&serde_json::json!({
+                    "id": REMOTE_ACCOUNT_ID.parse::<u64>().expect("account id"),
+                    "login": "fixture",
+                }))
+                .expect("account response"),
+            )
+        } else {
+            self.requests.fetch_add(1, Ordering::SeqCst);
+            (self.status, b"{}".to_vec())
+        };
         Box::pin(async move {
-            Ok(HttpResponse {
-                status,
-                headers: reqwest::header::HeaderMap::new(),
-                body: b"{}".to_vec(),
-            })
+            Ok(HttpResponse { status, headers: reqwest::header::HeaderMap::new(), body })
         })
     }
 }
@@ -65,47 +75,29 @@ async fn ci_insights_deleted_provider_repository_is_unavailable() {
         let sql = Arc::new(
             store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
         );
-        let service =
-            ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::ManualRefresh)
-                .expect("provider service");
-        let kind = providers::contract::identity::ProviderKind::GitHub;
-        let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
-        let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
-        let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
-        let scope =
-            AccountScope::new(instance, AccountId::new(REMOTE_ACCOUNT_ID).expect("remote account"));
-        let credential = BoundCredential::new(
-            scope,
-            api,
-            AuthScheme::default_for(kind),
-            ApiToken::new("fixture-token").expect("token"),
-        )
-        .expect("bound credential");
         let transport = Arc::new(MissingRepositoryHttp { status, requests: AtomicUsize::new(0) });
-        let adapter = Adapter::GitHub(Box::new(
-            GithubAdapter::new(
-                ApiClient::new(credential, transport.clone(), SpendCaller::ManualRefresh)
-                    .expect("client"),
-            )
-            .expect("adapter"),
-        ));
-        let connection = Arc::new(Connection::new(
-            shared_types::provider::ProviderAccount {
-                connection_id: CONNECTION_ID.to_owned(),
-                kind: ProviderKind::GitHub,
-                deployment: shared_types::provider::ProviderDeployment::Cloud,
-                account_id: REMOTE_ACCOUNT_ID.to_owned(),
-                login: "fixture".to_owned(),
-                api_origin: API_ORIGIN.to_owned(),
-                web_origin: WEB_ORIGIN.to_owned(),
-                server_version: None,
+        let service = provider_service_support::restored(
+            Arc::clone(&sql),
+            &ProviderProfile {
+                account: ProviderAccount {
+                    connection_id: CONNECTION_ID.to_owned(),
+                    kind: ProviderKind::GitHub,
+                    deployment: ProviderDeployment::Cloud,
+                    account_id: REMOTE_ACCOUNT_ID.to_owned(),
+                    login: "fixture".to_owned(),
+                    api_origin: API_ORIGIN.to_owned(),
+                    web_origin: WEB_ORIGIN.to_owned(),
+                    server_version: None,
+                },
+                token_kind: ProviderTokenKind::PersonalAccess,
+                proxy: None,
+                trusted_root_pem: None,
+                oauth: None,
             },
-            adapter,
-            true,
-        ));
-        service
-            .install_test_connection(connection, store::RecordId::generate().expect("account id"))
-            .await;
+            transport.clone(),
+            SpendCaller::ManualRefresh,
+        )
+        .await;
         let (cache, _) = store::open_cache_store(
             &directory.path().join(CACHE_DIRECTORY),
             &store::CacheInstance::gui(),
@@ -221,7 +213,7 @@ async fn linked_repository_fixture()
         display_name: FULL_PATH.to_owned(),
         full_path: FULL_PATH.to_owned(),
     };
-    store.upsert_provider_repository(repository.clone()).await.expect("repository stored");
+    store.seed_provider_repository(repository.clone()).await.expect("repository stored");
     let checkout = directory.path().join("checkout");
     git2::Repository::init(&checkout).expect("local repository");
     let git_dir = git_engine::repository_identity(checkout.to_str().expect("checkout path"))
@@ -236,7 +228,7 @@ async fn linked_repository_fixture()
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(local.clone()).await.expect("local repository stored");
+    store.seed_repository(local.clone()).await.expect("local repository stored");
     store.persist_repository_provider_link(local, repository, 1).await.expect("repository linked");
     (directory, store, repository_id, git_dir)
 }

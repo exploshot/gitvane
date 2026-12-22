@@ -67,7 +67,6 @@ const SETTINGS_BRANCH_INTEGRATION_LABEL: &str = "branch integration";
 const SETTINGS_WORKTREES_LABEL: &str = "worktrees";
 const SETTINGS_SIGNING_LABEL: &str = "signing";
 const SETTINGS_STRUCTURAL_MERGE_LABEL: &str = "structural merge";
-const SETTINGS_OS_SANDBOX_AGENTS_LABEL: &str = "OS sandbox agents (weaker isolation)";
 const SETTINGS_ONLINE: &str = "online";
 const SETTINGS_OFFLINE: &str = "offline";
 const SETTINGS_ENABLED: &str = "enabled";
@@ -184,22 +183,7 @@ pub enum RepoCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum RecentProfileArg {
-    Release,
-    Development,
-    E2e,
-}
-
-impl From<RecentProfileArg> for RecentRepositoryProfile {
-    fn from(profile: RecentProfileArg) -> Self {
-        match profile {
-            RecentProfileArg::Release => Self::Release,
-            RecentProfileArg::Development => Self::Development,
-            RecentProfileArg::E2e => Self::E2e,
-        }
-    }
-}
+crate::value_enum! { pub enum RecentProfileArg => RecentRepositoryProfile { Release, Development, E2e, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RecentCommand {
@@ -527,12 +511,6 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
 
 fn repository_descriptors() -> impl Iterator<Item = &'static SettingDescriptor> {
     SETTING_DESCRIPTORS.iter().filter(|descriptor| descriptor.scope == SettingScope::Repository)
-}
-
-pub fn settings_key_names() -> impl Iterator<Item = String> {
-    repository_descriptors()
-        .map(|descriptor| format!("{SETTINGS_REPOSITORY_PREFIX}{}", descriptor.id.key()))
-        .chain(SETTINGS_KEYS.iter().map(|(name, _)| (*name).to_owned()))
 }
 
 impl SettingsKey {
@@ -1167,7 +1145,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
 
 fn settings_text(settings: &SettingsScopes) -> String {
     format!(
-        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
+        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}\n",
         settings.app.review_order.version,
         if settings.app.dependency_insights.network_mode.is_online() {
             SETTINGS_ONLINE
@@ -1178,15 +1156,13 @@ fn settings_text(settings: &SettingsScopes) -> String {
         settings.app.worktrees,
         settings.signing.global,
         if settings.repository.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
-        if settings.repository.os_sandbox_agents() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
     )
 }
 
 fn repository_settings_text(settings: &RepositorySettings) -> String {
     format!(
-        "{SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
+        "{SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}\n",
         if settings.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
-        if settings.os_sandbox_agents() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
     )
 }
 

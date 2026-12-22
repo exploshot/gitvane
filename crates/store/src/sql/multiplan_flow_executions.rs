@@ -344,31 +344,6 @@ impl SqlStore {
         .await
     }
 
-    pub async fn create_multiplan_flow_execution(
-        &self,
-        execution: FlowExecution,
-        expected_multiplan_revision: i64,
-    ) -> Result<FlowExecution> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&execution, &expected_multiplan_revision))?, move || {
-            durable.commit_optimistic(|snapshot| {
-                let mut writes = WriteSet::new();
-                let mut plan = PlanState::load(snapshot, &approval(&execution)?.multiplan_id)?;
-                let saved = stage_create_multiplan_execution(
-                    snapshot,
-                    &mut writes,
-                    &mut plan,
-                    execution.clone(),
-                    expected_multiplan_revision,
-                    false,
-                )?;
-                plan.stage(&mut writes)?;
-                Ok((writes, saved))
-            })
-        })
-        .await
-    }
-
     pub async fn update_multiplan_flow_execution(
         &self,
         execution: FlowExecution,

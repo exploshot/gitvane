@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use gitvane_gpui::element_ids::{MESSAGE_TOAST_SELECTOR, toast_dismiss_selector};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
     ChangeCounts, WorktreeFailure, WorktreeHealth, WorktreeReadout, worktree_rows,
     worktree_status_targets,
 };
-use gpui::{AppContext, SharedString, TestAppContext};
+use gpui::{SharedString, TestAppContext};
 use shared_errors::Error;
 use shared_types::{RepositoryUnavailableReason, Worktree};
 
@@ -52,7 +53,8 @@ fn a_worktree_removed_on_disk_produces_no_message_and_its_row_disappears(cx: &mu
         WorktreeFailure::classify(&Error::RepositoryPathUnavailable { path: removed.clone() });
     assert_eq!(failure, WorktreeFailure::Unavailable(RepositoryUnavailableReason::Missing));
 
-    let messages = cx.new(|_| MessageCentre::new());
+    cx.update(gpui_component::init);
+    let (messages, cx) = cx.add_window_view(|_, _| MessageCentre::new());
     for _ in 0..POLLS {
         messages.update(cx, |messages, cx| {
             messages.report_worktree_status(
@@ -64,7 +66,8 @@ fn a_worktree_removed_on_disk_produces_no_message_and_its_row_disappears(cx: &mu
         });
     }
     assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));
-    assert!(messages.read_with(cx, |messages, _| messages.toast_summaries().is_empty()));
+    crate::support::redraw(cx);
+    assert!(crate::support::bounds(cx, MESSAGE_TOAST_SELECTOR.to_owned()).is_none());
 
     let listing =
         [worktree(CHECKOUT, false), worktree(LINKED, false), worktree(&removed_text, true)];
@@ -83,14 +86,17 @@ fn an_unreadable_worktree_produces_one_entry_however_many_polls_fail(cx: &mut Te
     let present = root.path().display().to_string();
     let failure = WorktreeFailure::classify(&refusal(&present));
     assert!(matches!(failure, WorktreeFailure::Unreadable { .. }));
-    let messages = cx.new(|_| MessageCentre::new());
+    cx.update(gpui_component::init);
+    let (messages, cx) = cx.add_window_view(|_, _| MessageCentre::new());
     for _ in 0..POLLS {
         messages.update(cx, |messages, cx| {
             messages.report_worktree_status(SharedString::from(REPOSITORY), &present, &failure, cx)
         });
     }
     assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
-    assert_eq!(messages.read_with(cx, |messages, _| messages.toast_summaries().len()), 1);
+    crate::support::redraw(cx);
+    assert!(crate::support::bounds(cx, toast_dismiss_selector(0)).is_some());
+    assert!(crate::support::bounds(cx, toast_dismiss_selector(1)).is_none());
 }
 
 #[gpui::test]
@@ -98,7 +104,8 @@ fn a_dismissed_entry_stays_dismissed_until_the_failure_changes_or_the_worktree_r
     cx: &mut TestAppContext,
 ) {
     let first = git_failure(FIRST_DETAIL);
-    let messages = cx.new(|_| MessageCentre::new());
+    cx.update(gpui_component::init);
+    let (messages, cx) = cx.add_window_view(|_, _| MessageCentre::new());
     let report = |failure: &WorktreeFailure, cx: &mut TestAppContext| {
         messages.update(cx, |messages, cx| {
             messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, failure, cx)
@@ -113,7 +120,8 @@ fn a_dismissed_entry_stays_dismissed_until_the_failure_changes_or_the_worktree_r
         report(&first, cx);
     }
     assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));
-    assert!(messages.read_with(cx, |messages, _| messages.toast_summaries().is_empty()));
+    crate::support::redraw(cx);
+    assert!(crate::support::bounds(cx, MESSAGE_TOAST_SELECTOR.to_owned()).is_none());
 
     report(&git_failure(SECOND_DETAIL), cx);
     assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);

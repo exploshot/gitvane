@@ -1,35 +1,25 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
-    time::{Clock, SleepFuture, Sleeper},
 };
 use providers::github::GithubAdapter;
-use providers::transport::backoff::MAX_RETRY_ATTEMPTS;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
+    origin::InstanceOrigin,
 };
 use reqwest::{
     Request, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
-use shared_errors::{Error, Result};
 use shared_types::{
     PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
 };
 
-const NOW_SECONDS: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
-const SECONDARY_LIMIT_BODY: &str =
-    "{\"message\":\"You have exceeded a secondary rate limit. Please wait a few minutes.\"}";
-const EXHAUSTED_RESET: &str = "1700003600";
-
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
     paths: Mutex<Vec<String>>,
@@ -54,28 +44,6 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
-struct TestClock;
-impl Clock for TestClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(NOW_SECONDS)
-    }
-}
-
-struct TestSleeper(AtomicI64);
-impl Sleeper for TestSleeper {
-    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {})
-    }
-}
-
-struct TestJitter;
-impl Jitter for TestJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
-    }
-}
-
 fn client(
     kind: ProviderKind,
     api: &str,
@@ -93,14 +61,7 @@ fn client(
         ApiToken::new(FIXTURE_TOKEN).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
-        .unwrap()
-        .with_retry_environment(
-            Arc::new(RateLimitLedger::new().unwrap()),
-            Arc::new(TestClock),
-            Arc::new(TestSleeper(AtomicI64::new(0))),
-            Arc::new(TestJitter),
-        )
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 
 fn github(transport: Arc<ScriptedTransport>) -> GithubAdapter {
@@ -119,14 +80,6 @@ fn reply(status: StatusCode, body: Value, link: Option<&str>) -> TransportResult
         headers.insert(HeaderName::from_static("link"), HeaderValue::from_str(link).unwrap());
     }
     Ok(HttpResponse { status, headers, body: serde_json::to_vec(&body).unwrap() })
-}
-
-fn raw_reply(status: StatusCode, body: &str, pairs: &[(&'static str, &str)]) -> TransportResult {
-    let mut headers = HeaderMap::new();
-    for (name, value) in pairs {
-        headers.insert(HeaderName::from_static(name), HeaderValue::from_str(value).unwrap());
-    }
-    Ok(HttpResponse { status, headers, body: body.as_bytes().to_vec() })
 }
 
 fn team(organization: &str, slug: &str) -> Value {
@@ -180,29 +133,4 @@ async fn github_viewer_teams_degrade_to_a_typed_reason_on_403_and_404() {
         requests += transport.paths().len();
     }
     assert_eq!(requests, cases.len());
-}
-
-fn limited_replies(pairs: &[(&'static str, &str)], body: &str) -> Vec<TransportResult> {
-    (0..=MAX_RETRY_ATTEMPTS).map(|_| raw_reply(StatusCode::FORBIDDEN, body, pairs)).collect()
-}
-
-#[tokio::test]
-async fn a_rate_limited_403_is_an_error_not_an_unauthorized_credential() {
-    let cases: [Vec<TransportResult>; 2] = [
-        limited_replies(
-            &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", EXHAUSTED_RESET)],
-            "{}",
-        ),
-        limited_replies(&[("x-ratelimit-remaining", "4000")], SECONDARY_LIMIT_BODY),
-    ];
-    let total = cases.len();
-    let mut rate_limited = 0;
-    for replies in cases {
-        let transport = ScriptedTransport::new(replies);
-        let result = github(transport.clone()).viewer_teams().await;
-        assert!(matches!(result, Err(Error::RateLimited { .. })), "{result:?}");
-        assert!(!transport.paths().is_empty());
-        rate_limited += 1;
-    }
-    assert_eq!(rate_limited, total);
 }

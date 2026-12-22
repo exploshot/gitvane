@@ -718,10 +718,14 @@ fn checkout_result(repo: &Repository, result: Oid) -> Result<(), Error> {
         .map_err(|error| git_err(OPERATION, error))
 }
 
-fn restore_checkout(repo: &Repository, previous: Oid) -> Result<(), Error> {
+fn restore_checkout(repo: &Repository, result: Oid, previous: Oid) -> Result<(), Error> {
+    let applied = repo
+        .find_commit(result)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| git_err(OPERATION, error))?;
     let object = repo.find_object(previous, None).map_err(|error| git_err(OPERATION, error))?;
     let mut checkout = CheckoutBuilder::new();
-    checkout.force();
+    checkout.safe().baseline(&applied);
     require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
         .checkout_tree(&object, Some(&mut checkout))
         .map_err(|error| git_err(OPERATION, error))
@@ -785,10 +789,13 @@ fn publish_result(
         checkout_result(repo, result)?;
     }
     if let Err(error) = update_ref(repo, branch_ref, previous, result) {
-        if current {
-            restore_checkout(repo, previous)?;
+        if !current {
+            return Err(error);
         }
-        return Err(error);
+        return Err(match restore_checkout(repo, result, previous) {
+            Ok(()) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        });
     }
     Ok(())
 }

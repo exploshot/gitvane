@@ -234,12 +234,6 @@ pub struct CheckRun {
     pub failure_excerpt: Option<String>,
 }
 
-impl CheckRun {
-    pub fn is_fresh_for(&self, head_oid: &str) -> bool {
-        self.head_oid == head_oid
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepositoryPermissions {
     pub read: bool,

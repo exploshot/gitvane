@@ -73,9 +73,7 @@ fn author_time_child() {
     assert_eq!(signature.offset_minutes, expected_offset);
     let directory = tempfile::tempdir().expect("temporary repository");
     let repo = Repository::init(directory.path()).expect("repository");
-    let mut config = repo.config().expect("repository config");
-    config.set_str("user.name", NAME).expect("committer name");
-    config.set_str("user.email", EMAIL).expect("committer email");
+    test_support::configure_identity(&repo, NAME, EMAIL);
     std::fs::write(directory.path().join(TRACKED_FILE), MESSAGE).expect("tracked file");
     let mut index = repo.index().expect("index");
     index.add_path(std::path::Path::new(TRACKED_FILE)).expect("stage file");

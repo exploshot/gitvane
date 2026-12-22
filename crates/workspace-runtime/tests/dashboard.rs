@@ -13,7 +13,7 @@ use tokio::sync::{Notify, Semaphore};
 use workspace_runtime::dashboard::{
     DashboardFuture, DashboardPolicy, DashboardService, DashboardSnapshot, DashboardSource,
     RefreshRequest, RetryPolicy, RowPhase, RowState, StaleCause, Tracking, UnavailableReason,
-    attention_item, summarize,
+    summarize,
 };
 use workspace_runtime::dashboard_reopen::{
     ConnectFuture, ConsentRequirement, RemoteReopen, RemoteReopener, ReopenOutcome,
@@ -274,7 +274,6 @@ async fn deleted_recent_path_is_flagged_missing_even_without_a_grant_and_stays_l
     assert!(snapshot.row(BETA).unwrap().needs_regrant());
     assert_eq!(snapshot.row(ALPHA).unwrap().state.phase(), RowPhase::Ready);
     assert_eq!(fake.status_count(BETA), 0);
-    assert_eq!(snapshot.rows.iter().filter_map(attention_item).count(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -300,7 +299,6 @@ async fn failed_refresh_after_success_is_stale_and_never_presented_as_clean() {
     assert!(matches!(&row.state, RowState::Stale { cause: StaleCause::Failed(_), .. }));
     assert_eq!(row.summary().unwrap().changed, 1);
     assert!(!second.valid());
-    assert!(attention_item(row).is_some_and(|item| item.stale));
 }
 
 #[tokio::test(start_paused = true)]

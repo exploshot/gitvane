@@ -246,17 +246,29 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertNotIn('MAX_CONCURRENT_TEST_SHARDS : Number(laneGates', source)
         self.assertIn("const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || laneGates.length > 0)]])", source)
 
+    def test_every_clippy_run_names_all_errors(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        runs = re.findall(r"\[\.\.\.CARGO_SNAPSHOT, 'clippy'[^\n]*", source)
+        self.assertGreaterEqual(len(runs), 4)
+        for run in runs:
+            with self.subTest(run=run):
+                self.assertIn("'--keep-going'", run)
+
     def test_rust_concurrency_counts_shards_workspace_and_ci_tools(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         body = method_body(source, 'verifyBody')
-        self.assertIn('const packageTestJobs = sizing.cargoJobs', body)
+        self.assertIn('tests ? laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : laneGates.length > 0', body)
+        self.assertIn('sharesCompiler ? sizeRustcTokens(capacity, sizing) : undefined', body)
+        self.assertIn('laneConcurrency === AUTO_SIZING ? laneNames.length : sizing.laneConcurrency', body)
+        self.assertIn('maxConcurrent: maxLanes, reportAll: reportAll || sharesTokens', body)
+        self.assertIn('Number(right === MACOS_CLIPPY_LANE) - Number(left === MACOS_CLIPPY_LANE)', body)
         self.assertNotIn('PACKAGE_TEST_BUILD_JOB_FACTOR', source)
         self.assertIn('laneNames, CARGO_LANE_NAMES, concurrentRustProcesses', body)
         self.assertIn("'--jobs', String(CI_TOOL_TEST_WORKERS)", body)
-        self.assertIn('activeCargo >= sizing.cargoConcurrency', body)
+        self.assertIn('const runCargo = limitConcurrency(sizing.cargoConcurrency)', body)
         self.assertIn("{ name: 'ciToolTests', run: ciToolTests }", body)
-        self.assertIn('run: () => runCargo(run)', body)
-        self.assertIn('sizing.cargoJobs, timeoutMs, runCargo, sizing.cargoConcurrency)', body)
+        self.assertIn('run: () => runLint(run)', body)
+        self.assertIn('sizing.cargoJobs, timeoutMs, runPackageTests, sizing.cargoConcurrency)', body)
         shards = method_body(source, 'runPreparedTestShards')
         self.assertIn('await runCargo(() => prepared.file(manifest).contents())', shards)
         self.assertIn('await runCargo(() => shard.stdout())', shards)

@@ -1,4 +1,3 @@
-#[cfg(not(feature = "test-support"))]
 use agents::microvm::session::MicroVmWorkerBackend;
 use agents::{
     ContainedWorkerBackend, GuestTask, LeaseError, LeaseService, OwnedContainedWorker,
@@ -6,8 +5,6 @@ use agents::{
     WorkerProcessProfile, WorkerStartChecks, WorkerTiming,
     start_owned_contained_worker_with_start_check,
 };
-#[cfg(feature = "test-support")]
-use agents::{OwnedProcess, start_owned_process_with_start_check};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
 use shared_types::flow::{FlowExecution, FlowNode};
@@ -513,12 +510,6 @@ pub struct WorkerHost {
     ttl: Duration,
     heartbeat: Duration,
     backend: Option<Arc<dyn ContainedWorkerBackend>>,
-    #[cfg(feature = "test-support")]
-    before_start: Option<Arc<dyn Fn() + Send + Sync>>,
-    #[cfg(feature = "test-support")]
-    before_registration: Option<Arc<dyn Fn() + Send + Sync>>,
-    #[cfg(feature = "test-support")]
-    after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 impl WorkerHost {
     pub fn new(
@@ -534,42 +525,13 @@ impl WorkerHost {
             listed.push(profile);
         }
         let profiles = WorkerProfileList::try_from(listed)?;
-        #[cfg(feature = "test-support")]
-        let backend = None;
-        #[cfg(not(feature = "test-support"))]
         let backend = Some(Arc::new(MicroVmWorkerBackend::unavailable(missing_worker_vm()))
             as Arc<dyn ContainedWorkerBackend>);
-        Ok(Self {
-            profiles,
-            processes,
-            limits,
-            ttl,
-            heartbeat,
-            backend,
-            #[cfg(feature = "test-support")]
-            before_start: None,
-            #[cfg(feature = "test-support")]
-            before_registration: None,
-            #[cfg(feature = "test-support")]
-            after_launch: None,
-        })
+        Ok(Self { profiles, processes, limits, ttl, heartbeat, backend })
     }
 
     pub fn with_contained_backend(mut self, backend: Arc<dyn ContainedWorkerBackend>) -> Self {
         self.backend = Some(backend);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_launch_observers(
-        mut self,
-        before_start: Option<Arc<dyn Fn() + Send + Sync>>,
-        before_registration: Option<Arc<dyn Fn() + Send + Sync>>,
-        after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
-    ) -> Self {
-        self.before_start = before_start;
-        self.before_registration = before_registration;
-        self.after_launch = after_launch;
         self
     }
 
@@ -601,8 +563,8 @@ struct LaunchAbortState {
 
 enum LaunchPhase {
     Pending,
-    Started(Arc<WorkerExecution>),
-    Cancelled(Option<Arc<WorkerExecution>>),
+    Started(Arc<OwnedContainedWorker>),
+    Cancelled(Option<Arc<OwnedContainedWorker>>),
 }
 
 impl Default for LaunchAbortState {
@@ -642,8 +604,8 @@ impl LaunchAbort {
         start: impl FnOnce(
             &dyn Fn() -> WorkerResult<()>,
             Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
-        ) -> WorkerResult<(WorkerExecution, WorkerOutputReceiver)>,
-    ) -> Result<(Arc<WorkerExecution>, WorkerOutputReceiver)> {
+        ) -> WorkerResult<(OwnedContainedWorker, WorkerOutputReceiver)>,
+    ) -> Result<(Arc<OwnedContainedWorker>, WorkerOutputReceiver)> {
         launch_checkpoint(bound, self, stop)?;
         let before_spawn = || {
             launch_checkpoint(bound, self, stop).map_err(|error| match error {
@@ -783,7 +745,7 @@ struct Forwarder {
     grant_id: RemoteGrantId,
     key: RequestId,
     stream: Option<FrameStream>,
-    process: Arc<WorkerExecution>,
+    process: Arc<OwnedContainedWorker>,
     leases: Arc<LeaseService>,
     scope: Arc<RepositoryScope>,
     repository_lease: Arc<RepositoryLeaseHold>,
@@ -793,51 +755,6 @@ struct Forwarder {
     _registration: WorkerRegistration,
     repository_leases: Arc<WorkerRepositoryLeases>,
     teardown: Arc<WorkerTeardown>,
-}
-
-enum WorkerExecution {
-    Contained(OwnedContainedWorker),
-    #[cfg(feature = "test-support")]
-    Direct(OwnedProcess),
-}
-
-impl WorkerExecution {
-    fn wait_started(&self, deadline: Duration) -> std::result::Result<(), WorkerError> {
-        match self {
-            Self::Contained(worker) => worker.wait_started(deadline),
-            #[cfg(feature = "test-support")]
-            Self::Direct(_) => Ok(()),
-        }
-    }
-
-    fn id(&self) -> agents::LeaseId {
-        match self {
-            Self::Contained(worker) => worker.id(),
-            #[cfg(feature = "test-support")]
-            Self::Direct(worker) => worker.id(),
-        }
-    }
-
-    fn cancel(&self) {
-        match self {
-            Self::Contained(worker) => worker.cancel(),
-            #[cfg(feature = "test-support")]
-            Self::Direct(worker) => worker.cancel(),
-        }
-    }
-
-    async fn wait(
-        &self,
-    ) -> std::result::Result<
-        shared_types::remote_workers::WorkerOutcome,
-        shared_errors::WorkerProcessWaitError<shared_types::remote_workers::WorkerOutcome>,
-    > {
-        match self {
-            Self::Contained(worker) => worker.wait().await.outcome,
-            #[cfg(feature = "test-support")]
-            Self::Direct(worker) => worker.wait().await,
-        }
-    }
 }
 
 struct FrameStream {
@@ -937,7 +854,6 @@ pub struct DaemonReadBinding {
     repositories: Arc<RepositoryRegistry>,
     workers: Option<Arc<WorkerHost>>,
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
-    agent_runs: Option<Arc<RunServices>>,
     agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
     data_dir: workspace_runtime::app_data::DataDirectory,
@@ -1120,7 +1036,6 @@ impl DaemonReadBinding {
             repositories: Arc::new(RepositoryRegistry::empty()),
             workers: None,
             transport_credentials: None,
-            agent_runs: None,
             agent_run_host: None,
             preview_mapping_store: None,
             data_dir,
@@ -1141,11 +1056,6 @@ impl DaemonReadBinding {
         self
     }
 
-    pub fn with_agent_runs(mut self, services: Arc<RunServices>) -> Self {
-        self.agent_runs = Some(services);
-        self
-    }
-
     pub fn with_engine_commits(mut self, published: watch::Receiver<RecordVersion>) -> Self {
         self.engine_commits = Some(published);
         self
@@ -1154,10 +1064,6 @@ impl DaemonReadBinding {
     pub fn with_agent_run_host(mut self, host: Arc<AgentRunHost>) -> Self {
         self.agent_run_host = Some(host);
         self
-    }
-
-    pub fn with_preview_mapping_storage(self, store: Result<Arc<SqlStore>>) -> Self {
-        self.with_preview_mapping_opener(move || store.clone())
     }
 
     async fn settings_store(&self) -> Result<Arc<SqlStore>> {
@@ -1407,25 +1313,6 @@ impl DaemonReadBinding {
             }
             notified.await;
         }
-    }
-
-    pub fn active_workers(&self, session_id: &RemoteSessionId) -> Result<usize> {
-        let session = lock(&self.sessions)?
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| refusal(SESSION_REFUSED))?;
-        let workers = lock(&session.workers)?;
-        Ok(workers.active.len())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn pending_workers(&self, session_id: &RemoteSessionId) -> Result<usize> {
-        let session = lock(&self.sessions)?
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| refusal(SESSION_REFUSED))?;
-        let workers = lock(&session.workers)?;
-        Ok(workers.pending.len())
     }
 
     pub async fn grant_repository(
@@ -2185,7 +2072,7 @@ impl DaemonReadBinding {
         let profile =
             host.processes.get(profile_id).cloned().ok_or_else(guest_profile_unavailable)?;
         let backend = host.backend.as_ref().cloned();
-        if backend.is_none() && !cfg!(feature = "test-support") {
+        if backend.is_none() {
             return Err(missing_worker_vm());
         }
         let task = if let Some(backend) = &backend {
@@ -2238,10 +2125,6 @@ impl DaemonReadBinding {
             )?;
             return Err(error);
         }
-        #[cfg(feature = "test-support")]
-        if let Some(observer) = &host.before_start {
-            observer();
-        }
         let started =
             abort.start(&stop, &bound, |before_spawn, worker_start| match (backend, task) {
                 (Some(backend), Some(task)) => start_owned_contained_worker_with_start_check(
@@ -2255,21 +2138,7 @@ impl DaemonReadBinding {
                     task,
                     backend,
                     WorkerStartChecks { before_spawn, worker_start },
-                )
-                .map(|(worker, output)| (WorkerExecution::Contained(worker), output)),
-                #[cfg(feature = "test-support")]
-                (None, None) => start_owned_process_with_start_check(
-                    WorkerAdmission {
-                        service: Arc::clone(&self.leases),
-                        worktree,
-                        owner: owner.to_owned(),
-                        task: task_id.as_str().to_owned(),
-                        timing,
-                    },
-                    WorkerProcessLaunch { profile, input: Some(input), limits: host.limits },
-                    WorkerStartChecks { before_spawn, worker_start },
-                )
-                .map(|(worker, output)| (WorkerExecution::Direct(worker), output)),
+                ),
                 _ => Err(WorkerError::Operation(missing_worker_vm())),
             });
         let (process, output) = match started {
@@ -2283,10 +2152,6 @@ impl DaemonReadBinding {
                 return Err(error);
             }
         };
-        #[cfg(feature = "test-support")]
-        if let Some(observer) = &host.before_registration {
-            observer();
-        }
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
         let teardown =
             Arc::new(WorkerTeardown { result: Mutex::new(None), notified: Notify::new() });
@@ -2350,8 +2215,9 @@ impl DaemonReadBinding {
             return Err(error);
         }
         if let Err(error) = readiness.wait_started(CONTAINED_LAUNCH_ACK_WAIT) {
+            let checkpoint = launch_checkpoint(&bound, &abort, &stop);
             abort.cancel()?;
-            launch_checkpoint(&bound, &abort, &stop)?;
+            checkpoint?;
             return Err(worker_start_error(error, &bound));
         }
         if let Err(error) = launch_checkpoint(&bound, &abort, &stop) {
@@ -2449,7 +2315,7 @@ fn fence_worker_if_lease_revoked(
     bound: &BoundRepository,
     repository_lease: &RepositoryLeaseHold,
     leases: &LeaseService,
-    process: &WorkerExecution,
+    process: &OwnedContainedWorker,
 ) -> Result<bool> {
     let inspection: Result<bool> = (|| {
         let current = inspect_repository_lease(Arc::clone(scope), bound.admission())?;
@@ -2572,7 +2438,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
             }
         }
     }
-    let waited = process.wait().await;
+    let waited = process.wait().await.outcome;
     let missing_terminal = terminal.is_none();
     if missing_terminal {
         let outcome = match &waited {
@@ -2841,13 +2707,11 @@ fn worker_error(error: WorkerError) -> Error {
 fn worker_start_error(error: WorkerError, bound: &BoundRepository) -> Error {
     let admission = bound.admission();
     let path = admission.local();
-    if matches!(&error, WorkerError::Lease(LeaseError::AuthorityRefused | LeaseError::Fenced))
-        && path.to_str().is_some_and(|text| {
-            git_engine::repository_metadata(text)
-                .err()
-                .is_some_and(|cause| shared_errors::is_repository_unavailable_code(cause.code()))
-        })
-    {
+    if path.to_str().is_some_and(|text| {
+        git_engine::repository_metadata(text)
+            .err()
+            .is_some_and(|cause| shared_errors::is_repository_unavailable_code(cause.code()))
+    }) {
         Error::RepositoryPathUnavailable { path: path.to_path_buf() }
     } else {
         worker_error(error)
@@ -2955,6 +2819,22 @@ impl DaemonReadBinding {
             }
         }
         Ok(())
+    }
+
+    fn take_receiver<T>(
+        &self,
+        welcome: &ServerWelcome,
+        field: impl FnOnce(&Session) -> &Mutex<Option<T>>,
+    ) -> Result<Option<T>> {
+        let session = self.session(&welcome.session_id)?;
+        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
+            || session.incarnation != welcome.incarnation
+        {
+            return Err(refusal(SESSION_REFUSED));
+        }
+        let mut receiver = lock(field(session.as_ref()))?;
+        ensure_active(&session)?;
+        Ok(receiver.take())
     }
 }
 
@@ -3077,42 +2957,18 @@ impl ReadHandler for DaemonReadBinding {
     }
 
     fn take_invalidations(&self, welcome: &ServerWelcome) -> Result<Option<InvalidationReceiver>> {
-        let session = self.session(&welcome.session_id)?;
-        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
-            || session.incarnation != welcome.incarnation
-        {
-            return Err(refusal(SESSION_REFUSED));
-        }
-        let mut receiver = lock(&session.invalidation_receiver)?;
-        ensure_active(&session)?;
-        Ok(receiver.take())
+        self.take_receiver(welcome, |session| &session.invalidation_receiver)
     }
 
     fn take_clone_progress(
         &self,
         welcome: &ServerWelcome,
     ) -> Result<Option<CloneProgressReceiver>> {
-        let session = self.session(&welcome.session_id)?;
-        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
-            || session.incarnation != welcome.incarnation
-        {
-            return Err(refusal(SESSION_REFUSED));
-        }
-        let mut receiver = lock(&session.clone_progress_receiver)?;
-        ensure_active(&session)?;
-        Ok(receiver.take())
+        self.take_receiver(welcome, |session| &session.clone_progress_receiver)
     }
 
     fn take_worker_output(&self, welcome: &ServerWelcome) -> Result<Option<WorkerFrameReceiver>> {
-        let session = self.session(&welcome.session_id)?;
-        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
-            || session.incarnation != welcome.incarnation
-        {
-            return Err(refusal(SESSION_REFUSED));
-        }
-        let mut receiver = lock(&session.worker_output_receiver)?;
-        ensure_active(&session)?;
-        Ok(receiver.take())
+        self.take_receiver(welcome, |session| &session.worker_output_receiver)
     }
 
     fn response_delivered(
@@ -3296,15 +3152,7 @@ impl ReadHandler for DaemonReadBinding {
                 let binding = self.clone();
                 let result = tokio::task::spawn_blocking(move || {
                     let _operation_guard = operation_guard;
-                    let result = binding.worker_control(authority, operation);
-                    #[cfg(feature = "test-support")]
-                    if result.is_ok()
-                        && let Some(observer) =
-                            binding.workers.as_ref().and_then(|host| host.after_launch.as_ref())
-                    {
-                        observer();
-                    }
-                    result
+                    binding.worker_control(authority, operation)
                 })
                 .await
                 .map_err(|_| refusal(CONTROL_JOIN_FAILED))?
@@ -3317,12 +3165,12 @@ impl ReadHandler for DaemonReadBinding {
                 let services = match &self.agent_run_host {
                     Some(host) => host.current()?.0,
                     None => {
-                        Arc::clone(self.agent_runs.as_ref().ok_or_else(|| Error::AgentRun {
+                        return Err(Error::AgentRun {
                             reason: shared_errors::AgentRunError::IsolationUnavailable {
                                 required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
                                 micro_vm_refusal: None,
                             },
-                        })?)
+                        });
                     }
                 };
                 let result: AgentRunResult =

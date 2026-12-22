@@ -8,6 +8,7 @@ license.workspace = true
 [lib]
 name = "gitvane_gpui"
 path = "src/lib.rs"
+test = false
 
 [features]
 runtime-shaders = ["gpui_platform/runtime_shaders"]
@@ -16,6 +17,7 @@ qa-bridge = ["gpui/test-support"]
 [[bin]]
 name = "gitvane-gpui"
 path = "src/main.rs"
+test = false
 
 [[test]]
 name = "gitvane_gpui_integration"

@@ -114,7 +114,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
+override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
 override LEASE_WRAP :=
 override GATE_WRAP :=
 override GATE_HELD :=
@@ -237,6 +237,12 @@ test-store-sql:
 
 lint-musl:
 	$(DAGGER_RUN) musl-clippy --source=.
+
+.PHONY: lint-macos
+lint-macos:
+	@set -eu; sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
+	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'lint-macos: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+	$(DAGGER_RUN) lint-macos --source=. --macos-sdk="$$sdk"
 
 .PHONY: test-history-index
 test-history-index:

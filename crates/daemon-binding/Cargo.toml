@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+test = false
+
 [features]
 test-support = ["agents/test-support", "providers-remote/test-support", "store/test-support"]
 

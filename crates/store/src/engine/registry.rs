@@ -294,8 +294,8 @@ pub const TEAM_SPACE_DOCUMENTS: Keyspace<StoredSpaceDocument> =
 pub const TEAM_SPACE_LINKS: Keyspace<LinkRecord> =
     Keyspace::new("durable.team_space_links", &[0x3E, 0x09], 1, DurabilityClass::Synced);
 
-pub const TEAM_REPOSITORY_CREATIONS: Keyspace<u64> =
-    Keyspace::new("durable.team_repository_creations", &[0x3E, 0x0C], 1, DurabilityClass::Synced);
+pub const TEAM_REPOSITORY_IDS: Keyspace<String> =
+    Keyspace::new("durable.team_repository_ids", &[0x3E, 0x0C], 1, DurabilityClass::Synced);
 
 pub const COMPANION_DEVICES: Keyspace<CompanionDevice> =
     Keyspace::new("durable.companion_devices", &[0x3E, 0x0A], 1, DurabilityClass::Synced);
@@ -910,7 +910,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         TEAM_SPACE_ENTRIES.descriptor(),
         TEAM_SPACE_DOCUMENTS.descriptor(),
         TEAM_SPACE_LINKS.descriptor(),
-        TEAM_REPOSITORY_CREATIONS.descriptor(),
+        TEAM_REPOSITORY_IDS.descriptor(),
         COMPANION_DEVICES.descriptor(),
         COMPANION_ACTIONS.descriptor(),
         LOCAL_TASK_LAUNCH_PROFILE.descriptor(),
@@ -1137,7 +1137,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     TEAM_SPACE_ENTRIES.prefix(),
     TEAM_SPACE_DOCUMENTS.prefix(),
     TEAM_SPACE_LINKS.prefix(),
-    TEAM_REPOSITORY_CREATIONS.prefix(),
+    TEAM_REPOSITORY_IDS.prefix(),
     COMPANION_DEVICES.prefix(),
     COMPANION_ACTIONS.prefix(),
     LOCAL_TASK_LAUNCH_PROFILE.prefix(),

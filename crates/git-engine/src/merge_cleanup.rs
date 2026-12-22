@@ -14,7 +14,7 @@ use crate::external_filter::with_clean_filters;
 use crate::git_environment::{GitEnvironmentPolicy, optional_config};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository, open_repository_path};
-use crate::staged_directory_removal::{FINDER_FILE, SnapshotEntry, SnapshotKind};
+use crate::staged_directory_removal::{FINDER_FILE, SnapshotEntry, SnapshotKind, VerifiedCheckout};
 #[cfg(unix)]
 use crate::staged_directory_removal::{
     MAX_STAGED_TREE_DEPTH, QuarantineReconciliation, SNAPSHOT_ROOT_QUARANTINE_NAME,
@@ -1302,7 +1302,7 @@ fn verify_snapshot_checkout(
     entries: &[SnapshotEntry],
     branch_name: &str,
     allow_ignored: bool,
-) -> Result<(), Error> {
+) -> Result<VerifiedCheckout, Error> {
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
     let tracked_directories =
         if allow_ignored { tracked_directory_paths(&index)? } else { Default::default() };
@@ -1398,7 +1398,10 @@ fn verify_snapshot_checkout(
     if actual.len() != expected.len() {
         return Err(refused(branch_name, SNAPSHOT_CHANGED));
     }
-    Ok(())
+    let verified = expected.into_values().cloned().collect();
+    let discardable =
+        cache.take().into_iter().filter_map(|(path, ignored)| ignored.then_some(path)).collect();
+    Ok(VerifiedCheckout::new(verified, discardable))
 }
 
 #[cfg(unix)]
@@ -3588,16 +3591,19 @@ impl DetachedCheckout {
         repo: &Repository,
         path: &str,
         pruned: &PruneRecovery,
+        mut verified: VerifiedCheckout,
     ) -> Result<StagedWorktreeRemoval, Error> {
+        let holder =
+            self.backup.parent().and_then(Path::file_name).ok_or_else(cleanup_operation_active)?;
+        verified.discard(holder);
         let removal = move_to_removal_staging(
             repo,
             Path::new(path),
             &self.recovery,
             &pruned.admin,
             pruned.admin_identity.clone(),
+            Some(&verified),
         )?;
-        let holder =
-            self.backup.parent().and_then(Path::file_name).ok_or_else(cleanup_operation_active)?;
         std::fs::rename(&self.backup, removal.checkout().join(holder))
             .map_err(cleanup_git_error)?;
         remove_backup_checkout(&self.backup, &self.stage_dir)?;
@@ -3887,7 +3893,7 @@ fn cleanup_branch_inner(
             }
             return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
         }
-        let verified = (|| -> Result<(), Error> {
+        let verified = (|| -> Result<VerifiedCheckout, Error> {
             #[cfg(not(unix))]
             {
                 let mut after_move_phase = after_move_phase;
@@ -3917,25 +3923,27 @@ fn cleanup_branch_inner(
                 &entries,
                 &candidate.branch_name,
                 allow_ignored,
-            )?;
-            Ok(())
+            )
         })();
         let stage_dir = recovery
             .parent()
             .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?
             .to_path_buf();
         let detached = DetachedCheckout { linked, recovery, backup, stage_dir };
-        if let Err(error) = verified {
-            detached.restore(&repo, path, &branch_ref).map_err(|failure| {
-                partial_failure(
-                    path,
-                    &candidate.branch_name,
-                    format!("{error}; checkout restoration failed: {failure}"),
-                )
-            })?;
-            return Err(error);
-        }
-        Some(detached)
+        let verified = match verified {
+            Ok(verified) => verified,
+            Err(error) => {
+                detached.restore(&repo, path, &branch_ref).map_err(|failure| {
+                    partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{error}; checkout restoration failed: {failure}"),
+                    )
+                })?;
+                return Err(error);
+            }
+        };
+        Some((detached, verified))
     } else {
         None
     };
@@ -3946,7 +3954,7 @@ fn cleanup_branch_inner(
                 error => error,
             });
     if let Err(error) = deletion {
-        if let (Some((path, _)), Some(detached)) = (&bound, &staged) {
+        if let (Some((path, _)), Some((detached, _))) = (&bound, &staged) {
             detached.restore(&repo, path, &branch_ref).map_err(|failure| {
                 partial_failure(
                     path,
@@ -3993,7 +4001,7 @@ fn cleanup_branch_inner(
             if let Err(restore_error) = recreate_branch(&repo, environment, &branch_ref, tip) {
                 restoration_errors.push(format!("branch restoration failed: {restore_error}"));
             }
-            if let Some(detached) = &staged
+            if let Some((detached, _)) = &staged
                 && let Err(failure) = detached.restore(&repo, path, &branch_ref)
             {
                 restoration_errors.push(format!("checkout restoration failed: {failure}"));
@@ -4016,13 +4024,16 @@ fn cleanup_branch_inner(
             }
             return Err(error);
         }
-        if let Some(detached) = &staged {
+        if let Some((detached, verified)) = staged {
             #[cfg(unix)]
-            let released = detached.hand_over(&repo, path, recovery).map(|files| {
+            let released = detached.hand_over(&repo, path, recovery, verified).map(|files| {
                 *removal = Some(files);
             });
             #[cfg(not(unix))]
-            let released = detached.delete();
+            let released = {
+                let _ = verified;
+                detached.delete()
+            };
             released.map_err(|error| {
                 partial_failure(path, &candidate.branch_name, error.to_string())
             })?;

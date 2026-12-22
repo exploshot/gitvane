@@ -18,6 +18,7 @@ const TOPIC_REF: &str = "refs/heads/topic";
 const TOPIC_TRACKING: &str = "refs/remotes/origin/topic";
 const TOPIC_UPSTREAM: &str = "origin/topic";
 const RESERVED_BRANCH: &str = "reserved";
+const LEFTOVER_SNAPSHOT: &str = "gitvane-merge-cleanup-Ab12Cd/admin";
 const OTHER_FILE: &str = "unrelated.txt";
 #[cfg(unix)]
 const SECONDARY_BRANCH: &str = "secondary";
@@ -549,4 +550,8 @@ fn branch_delete_preserves_branch_rebasing_in_missing_detached_worktree() {
     std::fs::remove_dir_all(&linked.worktree.path).unwrap();
     assert!(delete(&fixture, TOPIC, true).is_err());
     assert_eq!(fixture.local.refname_to_id(&format!("refs/heads/{TOPIC}")).unwrap(), tip);
+
+    std::fs::remove_dir_all(&rebase).unwrap();
+    std::fs::create_dir_all(fixture.local.path().join(LEFTOVER_SNAPSHOT)).unwrap();
+    delete(&fixture, TOPIC, true).unwrap();
 }

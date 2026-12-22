@@ -136,6 +136,12 @@ const GITDIR_FILE: &str = "gitdir";
 const CHECKOUT_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 const REMOVAL_RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+#[cfg(unix)]
+const VERIFIED_CHECKOUT_PREFIX: &str = "verified-checkout-";
+#[cfg(unix)]
+const LATE_FILE: &str = "notes.txt";
+#[cfg(unix)]
+const LATE_BYTES: &[u8] = b"written through an open folder";
 const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
 const STAGED_CHECKOUT_DIRECTORY: &str = "checkout";
 const REMOVAL_PROVENANCE_FILE: &str = "provenance";
@@ -1295,6 +1301,7 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
         let records: Vec<_> = std::fs::read_dir(&recovery)
             .expect("recovery directory")
             .map(|entry| entry.expect("record").file_name())
+            .filter(|name| !name.to_string_lossy().starts_with(VERIFIED_CHECKOUT_PREFIX))
             .collect();
         assert_eq!(records.len(), 1);
         let staging = fixture.repo.commondir().join(&records[0]);
@@ -1335,6 +1342,71 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
         assert!(!recovery.exists());
         assert!(checkout.join(README_FILE).is_file());
         assert_eq!(fixture.repo.worktrees().expect("worktrees").len(), 2);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn branch_cleanup_keeps_a_file_that_was_written_after_the_checkout_was_verified() {
+    for (interrupted, late_file) in
+        [(false, LATE_FILE), (true, LATE_FILE), (false, README_FILE), (true, README_FILE)]
+    {
+        let fixture = build_fixture(&format!("late-write-{interrupted}-{late_file}"));
+        let added = git_engine::add_worktree(
+            repo_path(&fixture),
+            FEATURE_WORKTREE_NAME,
+            FEATURE_WORKTREE_PATH,
+            FEATURE_BRANCH,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("worktree must be added");
+        let open_folder =
+            std::fs::File::open(&added.worktree.path).expect("folder opened before the cleanup");
+        let candidate =
+            git_engine::validate_merge_cleanup_branch(repo_path(&fixture), FEATURE_BRANCH)
+                .expect("cleanup candidate");
+        let mut staged = None;
+        git_engine::stage_branch_cleanup(
+            repo_path(&fixture),
+            &candidate,
+            &git_engine::BranchCleanupCondition::Head,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            &mut staged,
+        )
+        .expect("branch cleanup must be staged");
+        let staged = staged.expect("files must still wait for deletion");
+        let written = rustix::fs::openat(
+            &open_folder,
+            late_file,
+            rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::CREATE | rustix::fs::OFlags::TRUNC,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .expect("late file");
+        std::io::Write::write_all(&mut std::fs::File::from(written), LATE_BYTES)
+            .expect("late write");
+
+        if interrupted {
+            drop(staged);
+        } else {
+            let refused = staged.delete().expect_err("the late file must stop the deletion");
+            assert!(refused.to_string().contains(late_file), "{refused}");
+        }
+        let kept = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must report");
+        assert!(kept.recovered_staged_paths.is_empty());
+        let staging = kept
+            .unrecovered_staged_paths
+            .iter()
+            .map(PathBuf::from)
+            .find(|path| path.join(STAGED_CHECKOUT_DIRECTORY).is_dir())
+            .expect("the kept checkout must be named");
+        let late = staging.join(STAGED_CHECKOUT_DIRECTORY).join(late_file);
+        assert_eq!(std::fs::read(&late).expect("late file kept"), LATE_BYTES);
+
+        std::fs::remove_file(&late).expect("late file moved away");
+        let recovered = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must run");
+        assert_eq!(recovered.recovered_staged_paths.len(), 1);
+        assert!(!staging.exists());
+        assert!(!fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY).exists());
     }
 }
 

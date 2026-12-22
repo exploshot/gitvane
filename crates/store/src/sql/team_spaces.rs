@@ -591,20 +591,6 @@ pub fn link_space_repository(
     })
 }
 
-pub(super) fn stage_link_retirement(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    repository: &str,
-    retired: &str,
-) -> Result<()> {
-    let key = RecordKey::new().text(repository);
-    if let Some(held) = snapshot.get(&TEAM_SPACE_LINKS, &key)? {
-        writes.delete_if(&TEAM_SPACE_LINKS, &key, held.version)?;
-        writes.put(&TEAM_SPACE_LINKS, &RecordKey::new().text(retired), &held.value)?;
-    }
-    Ok(())
-}
-
 pub fn get_space_link(store: &SqlStore, repository: &str) -> Result<Option<StoredSpaceLink>> {
     identifier(repository)?;
     Ok(store

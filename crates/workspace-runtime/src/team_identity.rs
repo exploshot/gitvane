@@ -1,6 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 use crate::repository_scope::{RepositoryAdmission, repository_identity_from_directory};
 
@@ -12,7 +11,6 @@ use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, KeyVault, Signed
 pub const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
 const LOCAL_PEER: u64 = 1;
 const MAX_CHANGE_BYTES: usize = 1 << 20;
-const CREATION_TIME_OPERATION: &str = "repository_creation_time";
 const CHECKOUT_UNREACHABLE: &str = "a granted checkout could not be opened";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,44 +53,26 @@ pub fn trust_scope(store: &SqlStore, common: &Path) -> Result<String> {
 
 pub(crate) struct RepositoryMark {
     repository: String,
-    created_ns: Option<u64>,
+    id: Option<String>,
 }
 
 impl RepositoryMark {
     pub(crate) fn of(common: &Path) -> Result<Self> {
-        Ok(Self {
-            repository: repository_identity_from_directory(common)?.as_str().to_owned(),
-            created_ns: reusable_inode_creation(common)?,
-        })
+        let repository = repository_identity_from_directory(common)?.as_str().to_owned();
+        Ok(Self { repository, id: git_engine::repository_instance_id(common)? })
     }
 }
 
 pub(crate) fn recognise(store: &SqlStore, mark: RepositoryMark) -> Result<String> {
-    let RepositoryMark { repository, created_ns } = mark;
-    if let Some(created_ns) = created_ns {
-        store::recognise_team_repository(store, &repository, created_ns)?;
+    let RepositoryMark { repository, id } = mark;
+    if let Some(id) = id {
+        store::recognise_team_repository(store, &repository, &id)?;
     }
     Ok(repository)
 }
 
 pub fn trust_scope_at(store: &SqlStore, path: &str) -> Result<String> {
     trust_scope(store, git_engine::repository_metadata(path)?.common())
-}
-
-fn reusable_inode_creation(common: &Path) -> Result<Option<u64>> {
-    if cfg!(target_os = "macos") {
-        return Ok(None);
-    }
-    let metadata = std::fs::metadata(common).map_err(|error| Error::Repo {
-        operation: CREATION_TIME_OPERATION,
-        path: Some(common.to_path_buf()),
-        detail: error.to_string(),
-    })?;
-    Ok(metadata
-        .created()
-        .ok()
-        .and_then(|created| created.duration_since(UNIX_EPOCH).ok())
-        .and_then(|age| u64::try_from(age.as_nanos()).ok()))
 }
 
 fn document_trust_scope(store: &SqlStore, document: &str) -> Result<String> {
@@ -223,8 +203,9 @@ pub fn rebind_plan(
     admission: &RepositoryAdmission,
     document: &str,
 ) -> Result<Option<RebindPlan>> {
+    let scope = trust_scope(store, admission.common())?;
     let holder = document_trust_scope(store, document)?;
-    if holder == trust_scope(store, admission.common())? {
+    if holder == scope {
         return Ok(None);
     }
     Ok(Some(RebindPlan {

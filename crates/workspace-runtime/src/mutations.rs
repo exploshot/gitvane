@@ -1040,7 +1040,11 @@ where
             });
             if let Some(staged) = staged
                 && deletion_sender
-                    .send(tokio::task::spawn_blocking(move || staged.delete()))
+                    .send(tokio::task::spawn_blocking(move || {
+                        staged.delete().inspect_err(|error| {
+                            tracing::warn!(%error, "worktree files were not deleted");
+                        })
+                    }))
                     .is_err()
             {
                 tracing::info!("worktree files are deleted after the caller left");

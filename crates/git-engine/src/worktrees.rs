@@ -1706,7 +1706,15 @@ pub struct StagedWorktreeRemoval {
     record: RemovalRecord,
     record_path: PathBuf,
     common: PathBuf,
-    _in_progress: std::fs::File,
+    in_progress: std::fs::File,
+}
+
+impl Drop for StagedWorktreeRemoval {
+    fn drop(&mut self) {
+        if let Err(error) = self.in_progress.unlock() {
+            tracing::warn!(%error, "worktree staging folder was not unlocked");
+        }
+    }
 }
 
 impl StagedWorktreeRemoval {
@@ -1714,7 +1722,14 @@ impl StagedWorktreeRemoval {
         let staged = self.record.staging.join(STAGED_CHECKOUT_DIRECTORY);
         remove_recorded_checkout(&self.record, &self.record_path)
             .map_err(|error| staged_deletion_failure(&staged, &error))?;
-        let _reservation = crate::checkout_reservations::lock_common(&self.common)?;
+        let _reservation = match crate::checkout_reservations::lock_common(&self.common) {
+            Ok(reservation) => reservation,
+            Err(error @ Error::RepositoryLeaseBusy { .. }) => {
+                tracing::info!(%error, "the next prune removes the empty worktree staging folder");
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
         if !remove_recorded_staging_directory(&self.record, &self.record_path)? {
             return Err(Error::WorktreeStagedDeletionFailed {
                 staging_path: self.record.staging.clone(),
@@ -1963,7 +1978,11 @@ fn remove_worktree_internal(
         .map_err(|error| repository_directory_error(repo.commondir(), error))?;
     let agent_root = common.join(crate::agent_worktrees::AGENT_WORKTREE_DIRECTORY);
     let name = removal_random_name(REMOVAL_STAGING_PREFIX)?;
-    let staging = if checkout_parent.parent() == Some(agent_root.as_path()) {
+    let inside_repository = common.file_name() == Some(std::ffi::OsStr::new(GITLINK_FILE))
+        && common.parent().is_some_and(|main| checkout_parent.starts_with(main))
+        && removal_identity(checkout_parent, REMOVE_OPERATION)?.device
+            == removal_identity(&common, REMOVE_OPERATION)?.device;
+    let staging = if inside_repository || checkout_parent.parent() == Some(agent_root.as_path()) {
         common.join(&name)
     } else {
         checkout_parent.join(&name)
@@ -2078,12 +2097,7 @@ fn remove_worktree_internal(
     Ok(RemovedWorktree {
         state,
         lease,
-        staged: Some(StagedWorktreeRemoval {
-            record,
-            record_path,
-            common,
-            _in_progress: in_progress,
-        }),
+        staged: Some(StagedWorktreeRemoval { record, record_path, common, in_progress }),
         #[cfg(unix)]
         recovery,
     })
@@ -3451,11 +3465,22 @@ fn recover_staged_removal(
         }
     }
     let staged = record.staging.join(STAGED_CHECKOUT_DIRECTORY);
-    let checkout = match_removal_directory(&record.checkout, &record.checkout_identity)?;
+    let mut checkout = match_removal_directory(&record.checkout, &record.checkout_identity)?;
     let staging = match_removal_directory(&record.staging, &record.staging_identity)?;
     let staged_checkout = match_removal_directory(&staged, &record.checkout_identity)?;
-    let admin = match_removal_directory(&record.admin, &record.admin_identity)?;
+    let mut admin = match_removal_directory(&record.admin, &record.admin_identity)?;
     let staged_admin = match_removal_directory(&record.staged_admin, &record.admin_identity)?;
+    let gitlink = format!("{GITDIR_PREFIX}{}", record.admin.display());
+    if staged_admin == RemovalMatch::Missing {
+        let added_again = checkout == RemovalMatch::Mismatch
+            && removal_link_matches(&record.checkout.join(GITLINK_FILE), &gitlink, false);
+        if admin == RemovalMatch::Mismatch || added_again {
+            admin = RemovalMatch::Missing;
+        }
+        if admin == RemovalMatch::Missing && checkout == RemovalMatch::Mismatch {
+            checkout = RemovalMatch::Missing;
+        }
+    }
     if [&checkout, &staging, &staged_checkout, &admin, &staged_admin]
         .iter()
         .any(|state| **state == RemovalMatch::Mismatch)
@@ -3482,7 +3507,7 @@ fn recover_staged_removal(
     if staged_checkout == RemovalMatch::Present
         && !removal_link_matches(
             &staged.join(GITLINK_FILE),
-            &format!("{GITDIR_PREFIX}{}", record.admin.display()),
+            &gitlink,
             admin == RemovalMatch::Missing,
         )
     {

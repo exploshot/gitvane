@@ -1280,7 +1280,7 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
             .map(|entry| entry.expect("record").file_name())
             .collect();
         assert_eq!(records.len(), 1);
-        let staging = checkout.parent().expect("checkout parent").join(&records[0]);
+        let staging = fixture.repo.commondir().join(&records[0]);
         let waiting = staging.join(STAGED_CHECKOUT_DIRECTORY).join(README_FILE);
         assert!(waiting.is_file());
 
@@ -1292,6 +1292,14 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
             git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .expect("the repository must accept changes while files wait for deletion");
+        git_engine::add_worktree(
+            repo_path(&fixture),
+            FEATURE_WORKTREE_NAME,
+            FEATURE_WORKTREE_PATH,
+            PRUNABLE_BRANCH,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .expect("the removed path must be free again");
         let during = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must run");
         assert!(during.recovered_staged_paths.is_empty());
         assert!(during.unrecovered_staged_paths.is_empty());
@@ -1307,7 +1315,9 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
             staged.delete().expect("files must be deleted");
         }
         assert!(!staging.exists());
-        assert_eq!(std::fs::read_dir(&recovery).expect("recovery directory").count(), 0);
+        assert!(!recovery.exists());
+        assert!(checkout.join(README_FILE).is_file());
+        assert_eq!(fixture.repo.worktrees().expect("worktrees").len(), 2);
     }
 }
 

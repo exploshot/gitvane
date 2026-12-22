@@ -34,6 +34,8 @@ pub(crate) const FINDER_FILE: &str = ".DS_Store";
 const QUARANTINE_STAGE_TOKEN_FILE: &str = "stage-token";
 pub const QUARANTINE_CLEANUP_PREFIX: &str = "gitvane-quarantine-cleanup-";
 #[cfg(unix)]
+const MOUNTED_VOLUME: &str = "another volume is mounted inside the worktree";
+#[cfg(unix)]
 const STAGED_DIRECTORY_CHANGED: &str = "staged directory changed during removal";
 #[cfg(unix)]
 pub(crate) const SNAPSHOT_ROOT_QUARANTINE_NAME: &str = "root";
@@ -45,6 +47,8 @@ fn exceeds_staged_depth(relative: &Path) -> bool {
 }
 
 pub(crate) fn path_at_staged_depth_cap(checkout: &Path) -> io::Result<Option<std::path::PathBuf>> {
+    #[cfg(unix)]
+    let device = std::os::unix::fs::MetadataExt::dev(&std::fs::symlink_metadata(checkout)?);
     let mut pending = vec![std::path::PathBuf::new()];
     while let Some(prefix) = pending.pop() {
         for entry in std::fs::read_dir(checkout.join(&prefix))? {
@@ -54,6 +58,13 @@ pub(crate) fn path_at_staged_depth_cap(checkout: &Path) -> io::Result<Option<std
                 return Ok(Some(checkout.join(relative)));
             }
             if entry.file_type()?.is_dir() {
+                #[cfg(unix)]
+                if std::os::unix::fs::MetadataExt::dev(&entry.metadata()?) != device {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{MOUNTED_VOLUME}: {}", entry.path().display()),
+                    ));
+                }
                 pending.push(relative);
             }
         }

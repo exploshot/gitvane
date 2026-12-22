@@ -293,29 +293,49 @@ GIT_INLINE(int) ensure_transport_state(
 	return 0;
 }
 
-static int normalize_ssh_path(git_net_url *url, bool percent_encoded)
+static int normalize_ssh_path(
+	git_net_url *url,
+	const char *sshpath,
+	bool percent_encoded)
 {
 	git_str decoded = GIT_STR_INIT;
 	const char *source = url->path;
-	char *path;
+	size_t i;
+	int error;
 
 	if (percent_encoded) {
-		if (git_str_decode_percent(&decoded, url->path, strlen(url->path)) < 0)
-			return -1;
+		const char *authority = strstr(sshpath, "://");
 
-		source = decoded.ptr;
+		GIT_ASSERT(authority);
+
+		if ((source = strchr(authority + strlen("://"), '/')) == NULL)
+			source = "/";
+
+		error = git_str_decode_percent(&decoded, source, strlen(source));
+	} else {
+		error = git_str_puts(&decoded, source);
 	}
 
-	if (source[0] == '/' && source[1] == '~')
-		source++;
+	if (error < 0)
+		goto done;
 
-	path = git__strdup(source);
-	git_str_dispose(&decoded);
-	GIT_ERROR_CHECK_ALLOC(path);
+	for (i = 0; i < decoded.size; i++) {
+		if ((unsigned char)decoded.ptr[i] < 0x20 || decoded.ptr[i] == 0x7f) {
+			git_error_set(GIT_ERROR_NET, "invalid url: path contains control characters");
+			error = GIT_EINVALIDSPEC;
+			goto done;
+		}
+	}
+
+	if (decoded.size > 1 && decoded.ptr[0] == '/' && decoded.ptr[1] == '~')
+		git_str_consume_bytes(&decoded, 1);
 
 	git__free(url->path);
-	url->path = path;
-	return 0;
+	url->path = git_str_detach(&decoded);
+
+done:
+	git_str_dispose(&decoded);
+	return error;
 }
 
 static int get_ssh_cmdline(
@@ -455,7 +475,7 @@ static int start_ssh(
 	else
 		error = git_net_url_parse_scp(&url, sshpath);
 
-	if (error < 0 || (error = normalize_ssh_path(&url, is_url)) < 0)
+	if (error < 0 || (error = normalize_ssh_path(&url, sshpath, is_url)) < 0)
 		goto done;
 
 	if ((error = get_ssh_cmdline(&args, &use_shell,

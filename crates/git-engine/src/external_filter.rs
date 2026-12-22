@@ -76,7 +76,7 @@ pub(crate) fn with_clean_filters<T>(
     environment: GitEnvironmentPolicy,
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let config = crate::git_environment::readable_repo_config(repo, OPERATION)?;
     let mut filters = CleanFilters { repo, environment, config, processes: BTreeMap::new() };
     let outcome = git2::with_clean_filter(
         &mut |driver: Option<&str>, encoding: Option<&str>, path: &Path, input: &[u8]| {

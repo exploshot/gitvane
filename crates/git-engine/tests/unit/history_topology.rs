@@ -48,8 +48,10 @@ fn real_commit_graph_fast_path_matches_raw_order_and_parent_edges() {
         )
         .unwrap();
     let replacement = repo.commit(None, &signature, &signature, "replacement", &tree, &[]).unwrap();
-    repo.reference(&format!("refs/replace/{merge}"), replacement, false, "fixture").unwrap();
+    let replace_ref = format!("refs/replace/{merge}");
+    repo.reference(&replace_ref, replacement, false, "fixture").unwrap();
     repo.set_head("refs/heads/main").unwrap();
+    assert!(CommitGraphFile::open(&repo).unwrap().is_none());
     let snapshot =
         crate::capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
             .unwrap();
@@ -69,6 +71,7 @@ fn real_commit_graph_fast_path_matches_raw_order_and_parent_edges() {
     };
     let expected = collect();
     assert_eq!(expected.len(), 4);
+    repo.find_reference(&replace_ref).unwrap().delete().unwrap();
     let write = |arguments: &[&str]| {
         let status = Command::new("git")
             .arg("--no-replace-objects")
@@ -88,8 +91,10 @@ fn real_commit_graph_fast_path_matches_raw_order_and_parent_edges() {
     assert_eq!((topology[&merge].generation, topology[&root].generation), (3, 1));
     assert_eq!(topology[&merge].timestamp, 123);
     assert_eq!(serde_json::to_value(collect()).unwrap(), serde_json::to_value(&expected).unwrap());
-    repo.find_reference(&format!("refs/replace/{merge}")).unwrap().delete().unwrap();
+    repo.reference(&replace_ref, replacement, false, "fixture").unwrap();
+    assert!(CommitGraphFile::open(&repo).unwrap().is_none());
     assert_eq!(serde_json::to_value(collect()).unwrap(), serde_json::to_value(&expected).unwrap());
+    repo.find_reference(&replace_ref).unwrap().delete().unwrap();
     std::fs::write(repo.path().join("shallow"), format!("{merge}\n")).unwrap();
     assert!(CommitGraphFile::open(&repo).unwrap().is_none());
     assert_eq!(serde_json::to_value(collect()).unwrap(), serde_json::to_value(&expected).unwrap());

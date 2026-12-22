@@ -287,15 +287,8 @@ fn desktop_graph_pages_follow_stock_topological_order_with_clock_skew() {
             if indexed {
                 write_commit_graph(&fixture);
             }
-            let mut actual = desktop_graph_shas(&fixture);
-            if skew >= DAY && !indexed {
-                actual.sort_unstable();
-                let mut each_once = expected.clone();
-                each_once.sort_unstable();
-                assert_eq!(actual, each_once);
-            } else {
-                assert_eq!(actual, expected, "skew={skew} indexed={indexed}");
-            }
+            let actual = desktop_graph_shas(&fixture);
+            assert_eq!(actual, expected, "skew={skew} indexed={indexed}");
             compared += 1;
         }
     }

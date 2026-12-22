@@ -2,12 +2,13 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use git2::{Commit, ErrorCode, Mailmap, ObjectType, Oid, Repository};
 use regex::bytes::Regex;
 use shared_errors::Error;
 
-use crate::git_environment::optional_config;
+use crate::git_environment::{optional_config, readable_repo_config};
 use crate::graph_pages::{LogFilter, validate_log_filter};
 use crate::history_topology::{CommitGraphFile, Topology, UNRANKED};
 use crate::repository::git_err;
@@ -21,7 +22,6 @@ const UNKNOWN_PATTERN_TYPE: &str = "grep.patternType is not supported";
 const UNKNOWN_DATE: &str = "log filter date is not understood";
 const LOST_COMMIT: &str = "log walk lost a commit";
 const EXCLUDED_LOOKAHEAD: usize = 5;
-const CLOCK_SKEW_SECONDS: i64 = 7 * 24 * 60 * 60;
 const ESCAPE: char = '\\';
 const WORD_START: &str = r"\b{start}";
 const WORD_END: &str = r"\b{end}";
@@ -117,7 +117,7 @@ struct WalkedCommit {
 
 pub(crate) struct LogWalker<'a> {
     repo: &'a Repository,
-    graph: Option<CommitGraphFile>,
+    graph: Option<Arc<CommitGraphFile>>,
     order: LogOrder,
     skip: usize,
     count: Option<usize>,
@@ -136,7 +136,6 @@ pub(crate) struct LogWalker<'a> {
     ready: BinaryHeap<(i64, usize, Oid)>,
     pushed: usize,
     expanded: usize,
-    guessed: bool,
     emitted: Vec<(Oid, bool)>,
 }
 
@@ -172,7 +171,6 @@ impl<'a> LogWalker<'a> {
             ready: BinaryHeap::new(),
             pushed: 0,
             expanded: 0,
-            guessed: false,
             emitted: Vec::new(),
         };
         for oid in positive.iter().chain(&bottom) {
@@ -323,7 +321,7 @@ impl<'a> LogWalker<'a> {
                     self.push_ready(parent)?;
                 }
             }
-            let alone = !self.guessed && self.expanded == self.emitted.len() + 1;
+            let alone = self.expanded == self.emitted.len() + 1;
             self.emitted.push((oid, alone));
             return Ok(Some(oid));
         }
@@ -351,8 +349,6 @@ impl<'a> LogWalker<'a> {
                 return Ok(false);
             }
             if !commit.queued && (commit.settled || self.precedes_queue(commit)) {
-                let known = commit.settled || self.queue.is_empty() || self.graph.is_some();
-                self.guessed |= !known;
                 return Ok(true);
             }
             self.expand(checkpoint)?;
@@ -360,13 +356,10 @@ impl<'a> LogWalker<'a> {
     }
 
     fn precedes_queue(&self, commit: &WalkedCommit) -> bool {
-        self.queue.peek().is_none_or(|(generation, time, _, _)| {
-            match (*generation == UNRANKED, commit.generation == UNRANKED) {
-                (true, true) => {
-                    self.graph.is_none() && time.saturating_add(CLOCK_SKEW_SECONDS) < commit.time
-                }
-                _ => *generation <= commit.generation,
-            }
+        self.queue.peek().is_none_or(|(generation, _, _, _)| {
+            *generation != UNRANKED
+                && commit.generation != UNRANKED
+                && *generation <= commit.generation
         })
     }
 
@@ -403,7 +396,7 @@ impl<'a> LogWalker<'a> {
             return Ok(());
         }
         let included = !self.excluded.contains(&oid);
-        let loaded = match Topology::load(self.repo, self.graph.as_ref(), oid) {
+        let loaded = match Topology::load(self.repo, self.graph.as_deref(), oid) {
             Ok(loaded) => loaded,
             Err(error) if error.code() == ErrorCode::NotFound && !included => return Ok(()),
             Err(error) => return Err(git_err(LOG_OPERATION, error)),
@@ -650,7 +643,7 @@ fn date_seconds(date: &str) -> Result<i64, Error> {
 }
 
 pub(crate) fn log_mailmap(repo: &Repository) -> Result<Option<Mailmap>, Error> {
-    let config = repo.config().map_err(|error| git_err(LOG_OPERATION, error))?;
+    let config = readable_repo_config(repo, LOG_OPERATION)?;
     if optional_config(config.get_bool(MAILMAP_KEY), LOG_OPERATION)? == Some(false) {
         return Ok(None);
     }
@@ -676,7 +669,7 @@ struct AuthorPattern {
 
 impl AuthorPattern {
     fn new(repo: &Repository, pattern: &str) -> Result<Self, Error> {
-        let config = repo.config().map_err(|error| git_err(LOG_OPERATION, error))?;
+        let config = readable_repo_config(repo, LOG_OPERATION)?;
         let kind = optional_config(config.get_string(PATTERN_TYPE_KEY), LOG_OPERATION)?;
         let translated = match kind.as_deref() {
             None | Some("default") => {

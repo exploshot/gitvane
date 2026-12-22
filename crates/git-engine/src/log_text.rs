@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::io::Read;
 
+use encoding_rs::{Encoding, UTF_8};
 use git2::{Commit, ErrorCode, Mailmap, Odb, Oid, Repository, Time};
 use jiff::Timestamp;
 use jiff::fmt::strtime;
@@ -8,7 +9,7 @@ use jiff::tz::{Offset, TimeZone};
 use shared_errors::Error;
 use unicode_width::UnicodeWidthStr;
 
-use crate::git_environment::optional_config;
+use crate::git_environment::{optional_config, readable_repo_config};
 use crate::log_walk::{LOG_OPERATION, log_author, log_mailmap};
 use crate::repository::git_err;
 
@@ -53,7 +54,7 @@ pub(crate) struct LogText<'a> {
 
 impl<'a> LogText<'a> {
     pub(crate) fn new(repo: &'a Repository, oneline: bool) -> Result<Self, Error> {
-        let config = repo.config().map_err(log_error)?;
+        let config = readable_repo_config(repo, LOG_OPERATION)?;
         let notes_ref = repo.note_default_ref().map_err(log_error)?;
         let noted =
             !oneline && optional_config(repo.find_reference(&notes_ref), LOG_OPERATION)?.is_some();
@@ -71,7 +72,9 @@ impl<'a> LogText<'a> {
 
     pub(crate) fn render(&self, oid: Oid, parents: Option<&[Oid]>) -> Result<String, Error> {
         let commit = self.repo.find_commit(oid).map_err(log_error)?;
-        let lines = utf8(commit.message_raw_bytes())?
+        let encoding = commit.message_encoding().map_err(log_error)?;
+        let message = decode_bytes(commit.message_raw_bytes(), encoding);
+        let lines = message
             .split('\n')
             .map(|line| line.trim_end_matches(BLANKS))
             .skip_while(|line| line.is_empty());
@@ -83,9 +86,9 @@ impl<'a> LogText<'a> {
         self.push_merge(&mut text, &commit, parents)?;
         let author = log_author(&commit, self.mailmap.as_ref())?;
         text.push_str("Author: ");
-        text.push_str(utf8(author.name_bytes())?);
+        text.push_str(&decode_bytes(author.name_bytes(), encoding));
         text.push_str(" <");
-        text.push_str(utf8(author.email_bytes())?);
+        text.push_str(&decode_bytes(author.email_bytes(), encoding));
         text.push_str(">\nDate:   ");
         text.push_str(&self.date.render(author.when())?);
         text.push_str("\n\n");
@@ -123,7 +126,7 @@ impl<'a> LogText<'a> {
         let Some(notes_ref) = self.notes_ref.as_deref() else { return Ok(()) };
         let note = optional_config(self.repo.find_note(Some(notes_ref), oid), LOG_OPERATION)?;
         let Some(note) = note else { return Ok(()) };
-        let message = utf8(note.message_bytes())?;
+        let message = decode_bytes(note.message_bytes(), None);
         if notes_ref == DEFAULT_NOTES_REF {
             text.push_str("\nNotes:\n");
         } else {
@@ -165,8 +168,11 @@ fn log_failure(error: impl std::fmt::Display) -> Error {
     Error::Git { operation: LOG_OPERATION, detail: error.to_string() }
 }
 
-fn utf8(bytes: &[u8]) -> Result<&str, Error> {
-    std::str::from_utf8(bytes).map_err(log_failure)
+fn decode_bytes<'a>(bytes: &'a [u8], encoding: Option<&str>) -> std::borrow::Cow<'a, str> {
+    let encoding = encoding
+        .and_then(|label| Encoding::for_label(label.as_bytes()))
+        .map_or(UTF_8, |found| found);
+    encoding.decode(bytes).0
 }
 
 fn push_expanded(text: &mut String, line: &str) {

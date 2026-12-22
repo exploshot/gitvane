@@ -1,11 +1,14 @@
-use git2::{ErrorCode, Repository};
+use git2::{Config, ErrorCode, Repository};
 use shared_errors::Error;
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
 use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
+
+const LOCAL_CONFIG_FILE: &str = "config";
 
 const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
     "GIT_DIR",
@@ -129,6 +132,26 @@ pub(crate) fn optional_config<T>(
         Ok(value) => Ok(Some(value)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(crate::repository::git_err(operation, error)),
+    }
+}
+
+pub(crate) fn readable_repo_config(
+    repo: &Repository,
+    operation: &'static str,
+) -> Result<Config, Error> {
+    ensure_config_readable(&repo.commondir().join(LOCAL_CONFIG_FILE))?;
+    if let Ok(global) = Config::find_global() {
+        ensure_config_readable(&global)?;
+    }
+    repo.config().map_err(|error| crate::repository::git_err(operation, error))
+}
+
+fn ensure_config_readable(path: &Path) -> Result<(), Error> {
+    match std::fs::File::open(path) {
+        Err(error) if matches!(error.raw_os_error(), Some(libc::EACCES) | Some(libc::EPERM)) => {
+            Err(Error::GitConfigurationUnreadable { path: path.to_path_buf() })
+        }
+        _ => Ok(()),
     }
 }
 

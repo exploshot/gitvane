@@ -25,7 +25,6 @@ const MAX_TIP_REACHABILITY_CHECKS: usize = 4_096;
 const MAX_REF_CAPTURE_ATTEMPTS: usize = 4;
 const FIRST_WINDOW_ROWS: usize = 600;
 const PREVIEW_WINDOW_ROWS: usize = 120;
-const REPLACE_REFS_GLOB: &str = "refs/replace/*";
 const STARTUP_TARGET: &str = "gitvane::startup";
 const STREAM_OPENED_EVENT: &str = "history_stream_opened";
 const PREFIX_BUILT_EVENT: &str = "history_prefix_built";
@@ -747,13 +746,7 @@ pub fn capture_first_window_preview(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(PREVIEW_OPERATION, error))?;
     let shallow = snapshot.shallow_boundaries().next().is_some();
-    if shallow
-        || repository
-            .references_glob(REPLACE_REFS_GLOB)
-            .map_err(|error| git_err(PREVIEW_OPERATION, error))?
-            .next()
-            .is_some()
-    {
+    if shallow || crate::history_topology::has_replace_refs(&repository)? {
         return Ok((Vec::new(), snapshot.graph_refs()));
     }
     let mut queued = HashSet::with_capacity(PREVIEW_WINDOW_ROWS);
@@ -813,14 +806,7 @@ where
     C: FnMut() -> Result<(), Error>,
 {
     let started = std::time::Instant::now();
-    if shallow
-        || tips.is_empty()
-        || repository
-            .references_glob(REPLACE_REFS_GLOB)
-            .map_err(|error| git_err(OPERATION, error))?
-            .next()
-            .is_some()
-    {
+    if shallow || tips.is_empty() || crate::history_topology::has_replace_refs(repository)? {
         return Ok(Vec::new());
     }
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();

@@ -3,9 +3,9 @@ use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::preview::PreviewAdapterStatus;
 use shared_types::preview::{
     GuestLiveness, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
-    PreviewFailure, PreviewIdentity, PreviewPhase, PreviewProposal, PreviewProposalLayer,
-    PreviewReadiness, PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization,
-    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
+    PreviewIdentity, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
+    PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome,
+    PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use std::os::unix::fs::symlink;

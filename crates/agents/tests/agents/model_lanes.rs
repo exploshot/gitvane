@@ -2,7 +2,7 @@ use std::path::Path;
 
 use agents::{
     AgentLaunchRequest, ApiKeyLane, CodexLocalProvider, LaneLaunch, LocalInferenceLane,
-    ModelVendor, SubscriptionLane,
+    ModelLaneAdapter, ModelVendor, SubscriptionLane,
 };
 use shared_errors::Result;
 use shared_types::account_registry::{

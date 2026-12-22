@@ -166,18 +166,6 @@ impl FixtureService {
         let admission = dispatch::admit(repo)?;
         self.0.range(&admission, snapshot, start, count, None)
     }
-    fn position<C>(
-        &self,
-        repo: &str,
-        snapshot: &str,
-        sha: &str,
-        checkpoint: C,
-    ) -> Result<Option<u64>>
-    where
-        C: FnMut() -> Result<()>,
-    {
-        self.0.position(&dispatch::admit(repo)?, snapshot, sha, checkpoint)
-    }
     fn shutdown(&self) {
         self.0.shutdown().expect("joined service shutdown");
     }

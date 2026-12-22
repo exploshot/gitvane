@@ -2,7 +2,6 @@ use gitvane_gpui::model::{
     ContextDirection, DiffEffect, DiffLayout, DiffModel, DiffRow, initial_gaps,
 };
 use gitvane_gpui::theme;
-use gpui::Context;
 use shared_types::{
     DiffContext, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
 };

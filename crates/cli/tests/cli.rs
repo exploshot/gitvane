@@ -1,12 +1,11 @@
 use crate::common;
 
 use common::{assert_failure, gv, json_in};
-use gitvane_cli::commands;
+use gitvane_cli::GlobalArgs;
 use gitvane_cli::commands::insights::InsightsKind;
 use gitvane_cli::commands::insights::{self, InsightsCommand};
 use gitvane_cli::commands::preview;
 use gitvane_cli::reply::Failure;
-use gitvane_cli::{Command, GlobalArgs};
 use serde_json::{Value, json};
 use shared_types::preview::{
     PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewFileMapping, PreviewFileMappingStatus,

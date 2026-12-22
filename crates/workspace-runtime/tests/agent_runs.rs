@@ -16,8 +16,9 @@ use agents::microvm::session::{
 use agents::{
     AccountPool, AccountPoolClock, AgentRunFuture, AgentRunner, ApiKeyLane, DirectProcessRunner,
     LaneDispatcher, LaneLaunch, LeaseService, MicroVmBackendHandle, ModelAccount, PoolAdmission,
-    PoolPackage, RepositoryLeaseFence, RunContext, RunHandle, RunTransition, RunnerExitEvidence,
-    RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock, apply_run_transition,
+    PoolPackage, RepositoryLeaseFence, RepositoryLeasePermit, RunContext, RunHandle, RunTransition,
+    RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock,
+    apply_run_transition,
 };
 use git_engine::{
     AGENT_WORKTREE_DIRECTORY, AdvanceLocalPullRequestHeadOutcome,

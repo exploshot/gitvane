@@ -3,8 +3,8 @@ use agents::{
     MicroVmBackendHandle, PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord,
     RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit,
     RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle,
-    RunTransition, RunnerExitEvidence, RunnerLiveness, RunnerStopReport, RunnerStopVerdict,
-    SystemLeaseClock, apply_run_transition,
+    RunTransition, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
+    apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};

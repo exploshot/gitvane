@@ -1,6 +1,6 @@
 use agent_mcp::broker::{ReadCheckpoint, ToolBroker, ToolReadSource};
 use agent_mcp::inbox::{BusInbox, DOORBELL_METHOD, doorbell_message};
-use serde_json::{Value, json};
+use serde_json::json;
 use shared_errors::{AgentBusRejection, AgentToolingRejection, Error, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{BusMcpTool, BusPageRequest, BusPrincipalId};

@@ -1,5 +1,3 @@
-use gitvane_cli::Command;
-
 #[tokio::test]
 async fn model_browser_helper_delivers_once_without_startup_or_secret_output() {
     use gitvane_core::model_providers::LoginBrowserHandoff;

@@ -34,10 +34,9 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{
     STACK_SCHEMA_VERSION, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
     StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint, StackNode,
-    StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
-    StackOperationState, StackOperationStep, StackPauseReason, StackPreview, StackProvenance,
-    StackResolutionTier, StackRestorePointRefusal, StackRestorePointStatus, StackStepAction,
-    StackStepState,
+    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationState,
+    StackOperationStep, StackPauseReason, StackPreview, StackProvenance, StackResolutionTier,
+    StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -679,10 +678,6 @@ fn tier_of(operation: &StackOperation, branch_name: &str) -> Option<StackResolut
         .rev()
         .find(|step| step.branch_name == branch_name)
         .and_then(|step| step.resolution)
-}
-
-fn node<'p>(preview: &'p StackPreview, branch_name: &str) -> &'p StackNodePreview {
-    preview.nodes.iter().find(|node| node.branch_name == branch_name).unwrap()
 }
 
 fn proposed(preview: &StackPreview, branch_name: &str) -> Oid {

@@ -13,7 +13,7 @@ use store::guest_layer_cache::{
 };
 use workspace_runtime::guest_layers::{
     current_base_view, fetch, fetch_with_pin_and_probe, host_architecture,
-    layer_name_for_digest_against_pin, pinned_artifact, remove, remove_with_lock_probe, status,
+    layer_name_for_digest_against_pin, pinned_artifact, remove_with_lock_probe, status,
     status_against_pin,
 };
 use workspace_runtime::user_layers;

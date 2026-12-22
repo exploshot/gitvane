@@ -1,6 +1,8 @@
 use gitvane_core::repository_provider_links::{
-    REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK, REVIEW_TAB_SELECTED_REMOTE_MISMATCH,
-    ReviewTabRepositoryAdmission, link_review_tab_repository_impl, repository_link_discovery,
+    ProviderEndpoint, REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK,
+    REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery, ReviewFuture,
+    ReviewTabRepositoryAdmission, link_review_tab_repository_impl, persist_review_tab_link,
+    repository_link_discovery,
     resolve_review_tab_repository_impl as resolve_review_tab_repository_core,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
@@ -8,8 +10,9 @@ use std::path::Path;
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderAccountRecord,
     ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
-    RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict, SqlStore, StoredDeployment,
-    StoredProviderKind, WorktreePresence, WorktreeRecord, open_app_sql_store,
+    RepositoryProviderLinkOutcome, RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict,
+    SqlStore, StoredDeployment, StoredProviderKind, WorktreePresence, WorktreeRecord,
+    open_app_sql_store,
 };
 use tempfile::TempDir;
 
@@ -41,6 +44,39 @@ where
 
     fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
         (self.worktree)(git_dir)
+    }
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        Box::pin(
+            async move { repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir)) },
+        )
+    }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        endpoint: ProviderEndpoint,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(async move {
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &endpoint,
+                updated_at,
+            )
+            .await
+        })
     }
 }
 

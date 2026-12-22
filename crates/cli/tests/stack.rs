@@ -3,7 +3,6 @@ use providers::transport::SpendCaller;
 
 use clap::CommandFactory;
 use common::{assert_failure, assert_success, close_and_wait, spawn_take};
-use gitvane_cli::commands::stack;
 use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, sync_stack_impl};
 use serde_json::Value;
 use shared_errors::{Error, StackRejection};

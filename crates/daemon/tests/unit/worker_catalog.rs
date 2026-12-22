@@ -1,6 +1,6 @@
 use super::*;
 use agents::microvm::session::MicroVmWorkerBackend;
-use agents::{GuestTask, WorkerProcessLaunch};
+use agents::{ContainedWorkerBackend, GuestTask, WorkerProcessLaunch};
 use serde_json::{Value, json};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError};
 use shared_types::remote_workers::MAX_WORKER_PROFILES;

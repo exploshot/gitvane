@@ -10,10 +10,7 @@ mod profile_writers;
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use futures_util::{SinkExt, StreamExt};
-use gitvane_cli::{
-    Cli, commands,
-    reply::{Failure, Reply},
-};
+use gitvane_cli::{Cli, commands, reply::Reply};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,

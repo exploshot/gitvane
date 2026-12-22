@@ -18,10 +18,6 @@ use workspace_runtime::workdir_files::{
 const ACTIONS: [&str; 2] = ["open", "reveal"];
 const OUTSIDE_FILE: &str = "outside.txt";
 const EXECUTABLE_FILE: &str = "script.command";
-#[cfg(target_os = "macos")]
-const OPENER_PROGRAM: &str = "open";
-#[cfg(target_os = "linux")]
-const OPENER_PROGRAM: &str = "xdg-open";
 #[cfg(debug_assertions)]
 const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
 #[cfg(debug_assertions)]

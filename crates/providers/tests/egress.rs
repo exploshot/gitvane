@@ -534,7 +534,7 @@ impl HttpTransport for FakeHttpTransport {
     fn exchange<'a>(
         &'a self,
         destination: &'a PinnedDestination,
-        request: &'a EgressRequest,
+        _request: &'a EgressRequest,
         _body: &'a [u8],
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {

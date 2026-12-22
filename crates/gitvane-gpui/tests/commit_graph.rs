@@ -20,7 +20,6 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::graph_rows::{GraphRows, RailSegment, RailStyle, RowRail};
 
 use crate::git_fixture::git;
-use crate::support;
 
 const HUGE_HISTORY: usize = 100_000;
 const SNAPSHOT: &str = "snapshot";

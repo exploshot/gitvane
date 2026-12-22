@@ -4,7 +4,6 @@ use agents::{
     WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
 };
 use git_engine::AgentWorktreeIdentity;
-use shared_errors::Result;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunGroupId,
     RunKind, RunState, WorktreeDisposition, WorktreeId,

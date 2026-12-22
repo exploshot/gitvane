@@ -44,6 +44,7 @@ use shared_types::remote_workers::{
     WorkerProfileLabel, WorkerProfileList, WorkerTaskId,
 };
 use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 use crate::click_support;

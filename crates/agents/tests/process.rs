@@ -656,15 +656,6 @@ async fn profile_working_directory_must_match_leased_worktree() {
 
 #[tokio::test]
 async fn worktree_symlink_swap_during_launch_uses_pinned_directory() {
-    swapped_worktree_launch_uses_pinned_directory(Replacement::Symlink).await;
-}
-
-enum Replacement {
-    Symlink,
-    Directory,
-}
-
-async fn swapped_worktree_launch_uses_pinned_directory(replacement: Replacement) {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("worktree");
     let moved = root.path().join("moved");
@@ -697,10 +688,7 @@ async fn swapped_worktree_launch_uses_pinned_directory(replacement: Replacement)
     .unwrap();
     entered.recv_timeout(WAIT).unwrap();
     fs::rename(&worktree, &moved).unwrap();
-    match replacement {
-        Replacement::Symlink => symlink(&target, &worktree).unwrap(),
-        Replacement::Directory => fs::create_dir(&worktree).unwrap(),
-    }
+    symlink(&target, &worktree).unwrap();
     release_sender.send(()).unwrap();
     let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
     let updates = collect(&service, &mut output).await;

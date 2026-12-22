@@ -6,7 +6,6 @@ use gitvane_gpui::model::{
     SyntaxLanguage, TokenCache, changed_word_ranges, flatten, syntax_emphases,
 };
 use gitvane_gpui::theme;
-use gpui::Context;
 use shared_types::{
     DiffBlob, DiffContext, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin,
     DiffTarget, HunkLineSelection, HunkSelection,

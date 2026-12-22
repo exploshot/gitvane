@@ -1570,7 +1570,13 @@ fn run_line(run: &AgentRun) -> String {
         ""
     };
     let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
-        format!("{FAILURE_LABEL}{}", views::sanitize(&format!("{failure:?}")))
+        let reason = match failure {
+            shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed => {
+                AgentRunError::SubscriptionRefreshFailed.to_string()
+            }
+            other => format!("{other:?}"),
+        };
+        format!("{FAILURE_LABEL}{}", views::sanitize(&reason))
     });
     format!(
         "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}{}",

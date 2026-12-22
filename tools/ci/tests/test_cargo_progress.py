@@ -1,5 +1,4 @@
 import contextlib
-import importlib
 import io
 import json
 from pathlib import Path
@@ -12,8 +11,8 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 try:
-    progress = importlib.import_module('cargo_progress')
-    snapshot = importlib.import_module('cargo_snapshot')
+    import cargo_progress as progress
+    import cargo_snapshot as snapshot
 finally:
     sys.path.pop(0)
 

@@ -1267,53 +1267,29 @@ impl DaemonReadBinding {
                 index_stopped = outcome;
             }
         }
-        loop {
-            let notified = self.lifecycle.watches_drained.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.lifecycle.watches.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            notified.await;
-        }
-        loop {
-            let notified = self.lifecycle.workers_drained.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.lifecycle.workers.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            notified.await;
-        }
+        drain_counter(&self.lifecycle.watches_drained, &self.lifecycle.watches).await;
+        drain_counter(&self.lifecycle.workers_drained, &self.lifecycle.workers).await;
         self.scheduler.shutdown()?;
-        loop {
-            let notified = self.lifecycle.drained.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.lifecycle.jobs.load(Ordering::Acquire) == 0 {
-                if self.lifecycle.cleanup_failed.load(Ordering::Acquire) {
-                    return Err(Error::RemoteCleanupLockPoisoned);
-                }
-                if let Some(reason) = exhausted_watch {
-                    return Err(Error::RemoteWatchRetriesExhausted {
-                        attempts: WATCH_RETRY_MAX_ATTEMPTS,
-                        reason,
-                    });
-                }
-                if self.lifecycle.watch_failed.load(Ordering::Acquire) {
-                    return Err(refusal(WATCH_FAILED));
-                }
-                if self.lifecycle.worker_failed.load(Ordering::Acquire) {
-                    if let Some(error) = cleanup_lock(&self.lifecycle.worker_failure_reason)?.take()
-                    {
-                        return Err(error);
-                    }
-                    return Err(refusal(WORKER_FAILED));
-                }
-                return index_stopped;
-            }
-            notified.await;
+        drain_counter(&self.lifecycle.drained, &self.lifecycle.jobs).await;
+        if self.lifecycle.cleanup_failed.load(Ordering::Acquire) {
+            return Err(Error::RemoteCleanupLockPoisoned);
         }
+        if let Some(reason) = exhausted_watch {
+            return Err(Error::RemoteWatchRetriesExhausted {
+                attempts: WATCH_RETRY_MAX_ATTEMPTS,
+                reason,
+            });
+        }
+        if self.lifecycle.watch_failed.load(Ordering::Acquire) {
+            return Err(refusal(WATCH_FAILED));
+        }
+        if self.lifecycle.worker_failed.load(Ordering::Acquire) {
+            if let Some(error) = cleanup_lock(&self.lifecycle.worker_failure_reason)?.take() {
+                return Err(error);
+            }
+            return Err(refusal(WORKER_FAILED));
+        }
+        index_stopped
     }
 
     pub async fn grant_repository(
@@ -1730,7 +1706,8 @@ impl DaemonReadBinding {
                 method,
                 params: RepositoryOperation::Flow(operation),
             };
-            let result = Box::pin(self.execute_flow(repository_request, cancellation)).await?;
+            let result =
+                Box::pin(self.execute_repository_service(repository_request, cancellation)).await?;
             let RepositoryResult::Flow(result) = result else {
                 return Err(refusal(SESSION_REFUSED));
             };
@@ -1773,7 +1750,7 @@ impl DaemonReadBinding {
         self.live_jobs.execute(operation).await.map(RepositoryResult::LiveControl)
     }
 
-    async fn execute_local_check(
+    async fn execute_repository_service(
         &self,
         request: RpcRequest<RepositoryOperation>,
         cancellation: Cancellation,
@@ -1783,172 +1760,159 @@ impl DaemonReadBinding {
         self.scope.validate_repository_admission(&grant.admission)?;
         let stop =
             RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
-        let RepositoryOperation::LocalCheck(operation) = request.params else {
-            return Err(refusal(SESSION_REFUSED));
-        };
-        stop.checkpoint()?;
-        let store = self.flow_store().await?;
-        stop.checkpoint()?;
-        self.scope.validate_repository_admission(&grant.admission)?;
-        operation_guard.checkpoint()?;
-        let repository_path = grant.repository_path.clone();
-        let result = match operation {
-            LocalCheckOperation::Set { definition } => {
-                local_checks::put_local_check_definition(
-                    &store,
-                    shared_types::PutLocalCheckDefinitionRequest { repository_path, definition },
-                )
-                .await?;
-                LocalCheckResult::Set
-            }
-            LocalCheckOperation::List => LocalCheckResult::List(
-                local_checks::list_local_check_definitions(
-                    &store,
-                    shared_types::ListLocalCheckDefinitionsRequest { repository_path },
-                )
-                .await?,
-            ),
-            LocalCheckOperation::Remove { name } => LocalCheckResult::Remove(
-                local_checks::remove_local_check_definition(
-                    &store,
-                    shared_types::RemoveLocalCheckDefinitionRequest { repository_path, name },
-                )
-                .await?,
-            ),
-        };
-        Ok(RepositoryResult::LocalCheck(result))
-    }
-
-    async fn execute_pull_request_snapshot(
-        &self,
-        request: RpcRequest<RepositoryOperation>,
-        cancellation: Cancellation,
-    ) -> Result<RepositoryResult> {
-        let (session, grant) = self.grant(&request)?;
-        let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
-        self.scope.validate_repository_admission(&grant.admission)?;
-        let stop =
-            RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
-        let RepositoryOperation::PullRequestSnapshot(operation) = request.params else {
-            return Err(refusal(SESSION_REFUSED));
-        };
-        stop.checkpoint()?;
-        let store = self.flow_store().await?;
-        stop.checkpoint()?;
-        self.scope.validate_repository_admission(&grant.admission)?;
-        operation_guard.checkpoint()?;
-        let discovery =
-            discover_remotes(grant.admission.canonical(), grant.admission.common()).await?;
-        let linked = resolve_linked_account(&store, discovery).await?;
-        let target = SnapshotServiceTarget {
-            scheduler: self.scheduler.clone(),
-            app_data_dir: self.data_dir.path()?.to_path_buf(),
-            store,
-            open_reviews: Arc::clone(&self.open_reviews),
-        };
-        execute_snapshot_operation(target, &linked, None, SpendCaller::Daemon, operation)
-            .await
-            .map(RepositoryResult::PullRequestSnapshot)
-    }
-
-    async fn execute_flow(
-        &self,
-        request: RpcRequest<RepositoryOperation>,
-        cancellation: Cancellation,
-    ) -> Result<RepositoryResult> {
-        let (session, grant) = self.grant(&request)?;
-        let _operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
-        self.scope.validate_repository_admission(&grant.admission)?;
-        let stop =
-            RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
-        let RepositoryOperation::Flow(operation) = request.params else {
-            return Err(refusal(SESSION_REFUSED));
-        };
-        stop.checkpoint()?;
-        let result = match operation {
-            FlowOperation::Get { id } => {
+        match request.params {
+            RepositoryOperation::LocalCheck(operation) => {
+                stop.checkpoint()?;
                 let store = self.flow_store().await?;
-                require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                FlowResult::Execution(reconcile_execution(&store, id).await?)
-            }
-            FlowOperation::List { flow_id, offset } => {
-                let store = self.flow_store().await?;
-                let listed = store.list_flow_executions_page(flow_id, offset).await?;
-                let listed_len = listed.len();
-                let mut executions = Vec::new();
-                for execution in listed {
-                    if execution.package.repository_path == grant.repository_path {
-                        executions.push(reconcile_execution(&store, execution.id).await?);
-                    }
-                }
-                let next_offset = if listed_len == store::FLOW_EXECUTION_PAGE_SIZE {
-                    let listed_len = u64::try_from(listed_len)
-                        .map_err(|_| Error::Flow { reason: shared_errors::FlowRejection::Size })?;
-                    Some(
-                        offset
-                            .checked_add(listed_len)
-                            .ok_or(Error::Flow { reason: shared_errors::FlowRejection::Size })?,
-                    )
-                } else {
-                    None
-                };
-                FlowResult::List { executions, next_offset }
-            }
-            FlowOperation::ForRun { run_id } => {
-                shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
-                let store = self.flow_store().await?;
-                let execution = store.get_flow_execution_for_run(run_id).await?;
-                let execution = match execution {
-                    Some(execution) => {
-                        require_flow_grant(&execution, &grant)?;
-                        Some(reconcile_execution(&store, execution.id).await?)
-                    }
-                    None => None,
-                };
-                FlowResult::ForRun(execution)
-            }
-            operation => {
-                let (runner, store) = self.flow_runner(Arc::clone(&grant))?;
-                let service = FlowService::new(Arc::clone(&store), runner);
-                match operation {
-                    FlowOperation::Start { flow_id, version, mut package, definition } => {
-                        package.repository_path.clone_from(&grant.repository_path);
-                        let definition = definition.ok_or(Error::Flow {
-                            reason: shared_errors::FlowRejection::Identity,
-                        })?;
-                        FlowResult::Execution(
-                            service
-                                .start_remote(flow_id, version, package, Some(definition))
-                                .await?,
+                stop.checkpoint()?;
+                self.scope.validate_repository_admission(&grant.admission)?;
+                operation_guard.checkpoint()?;
+                let repository_path = grant.repository_path.clone();
+                let result = match operation {
+                    LocalCheckOperation::Set { definition } => {
+                        local_checks::put_local_check_definition(
+                            &store,
+                            shared_types::PutLocalCheckDefinitionRequest {
+                                repository_path,
+                                definition,
+                            },
                         )
+                        .await?;
+                        LocalCheckResult::Set
                     }
-                    FlowOperation::Approve { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.approve_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Reject { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.reject_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Resume { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.resume_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Stop { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.stop_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Get { .. }
-                    | FlowOperation::List { .. }
-                    | FlowOperation::ForRun { .. } => {
-                        return Err(Error::Flow {
-                            reason: shared_errors::FlowRejection::Checkpoint,
-                        });
-                    }
-                }
+                    LocalCheckOperation::List => LocalCheckResult::List(
+                        local_checks::list_local_check_definitions(
+                            &store,
+                            shared_types::ListLocalCheckDefinitionsRequest { repository_path },
+                        )
+                        .await?,
+                    ),
+                    LocalCheckOperation::Remove { name } => LocalCheckResult::Remove(
+                        local_checks::remove_local_check_definition(
+                            &store,
+                            shared_types::RemoveLocalCheckDefinitionRequest {
+                                repository_path,
+                                name,
+                            },
+                        )
+                        .await?,
+                    ),
+                };
+                Ok(RepositoryResult::LocalCheck(result))
             }
-        };
-        Ok(RepositoryResult::Flow(result))
+            RepositoryOperation::PullRequestSnapshot(operation) => {
+                stop.checkpoint()?;
+                let store = self.flow_store().await?;
+                stop.checkpoint()?;
+                self.scope.validate_repository_admission(&grant.admission)?;
+                operation_guard.checkpoint()?;
+                let discovery =
+                    discover_remotes(grant.admission.canonical(), grant.admission.common()).await?;
+                let linked = resolve_linked_account(&store, discovery).await?;
+                let target = SnapshotServiceTarget {
+                    scheduler: self.scheduler.clone(),
+                    app_data_dir: self.data_dir.path()?.to_path_buf(),
+                    store,
+                    open_reviews: Arc::clone(&self.open_reviews),
+                };
+                execute_snapshot_operation(target, &linked, None, SpendCaller::Daemon, operation)
+                    .await
+                    .map(RepositoryResult::PullRequestSnapshot)
+            }
+            RepositoryOperation::Flow(operation) => {
+                stop.checkpoint()?;
+                let result = match operation {
+                    FlowOperation::Get { id } => {
+                        let store = self.flow_store().await?;
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(reconcile_execution(&store, id).await?)
+                    }
+                    FlowOperation::List { flow_id, offset } => {
+                        let store = self.flow_store().await?;
+                        let listed = store.list_flow_executions_page(flow_id, offset).await?;
+                        let listed_len = listed.len();
+                        let mut executions = Vec::new();
+                        for execution in listed {
+                            if execution.package.repository_path == grant.repository_path {
+                                executions.push(reconcile_execution(&store, execution.id).await?);
+                            }
+                        }
+                        let next_offset = if listed_len == store::FLOW_EXECUTION_PAGE_SIZE {
+                            let listed_len = u64::try_from(listed_len).map_err(|_| {
+                                Error::Flow { reason: shared_errors::FlowRejection::Size }
+                            })?;
+                            Some(offset.checked_add(listed_len).ok_or(Error::Flow {
+                                reason: shared_errors::FlowRejection::Size,
+                            })?)
+                        } else {
+                            None
+                        };
+                        FlowResult::List { executions, next_offset }
+                    }
+                    FlowOperation::ForRun { run_id } => {
+                        shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+                        let store = self.flow_store().await?;
+                        let execution = store.get_flow_execution_for_run(run_id).await?;
+                        let execution = match execution {
+                            Some(execution) => {
+                                require_flow_grant(&execution, &grant)?;
+                                Some(reconcile_execution(&store, execution.id).await?)
+                            }
+                            None => None,
+                        };
+                        FlowResult::ForRun(execution)
+                    }
+                    operation => {
+                        let (runner, store) = self.flow_runner(Arc::clone(&grant))?;
+                        let service = FlowService::new(Arc::clone(&store), runner);
+                        match &operation {
+                            FlowOperation::Approve { id, .. }
+                            | FlowOperation::Reject { id, .. }
+                            | FlowOperation::Resume { id, .. }
+                            | FlowOperation::Stop { id, .. } => {
+                                require_flow_grant(
+                                    &store.get_flow_execution(id.clone()).await?,
+                                    &grant,
+                                )?;
+                            }
+                            _ => {}
+                        }
+                        FlowResult::Execution(match operation {
+                            FlowOperation::Start { flow_id, version, mut package, definition } => {
+                                package.repository_path.clone_from(&grant.repository_path);
+                                let definition = definition.ok_or(Error::Flow {
+                                    reason: shared_errors::FlowRejection::Identity,
+                                })?;
+                                service
+                                    .start_remote(flow_id, version, package, Some(definition))
+                                    .await?
+                            }
+                            FlowOperation::Approve { id, expected_revision } => {
+                                service.approve_remote(id, expected_revision).await?
+                            }
+                            FlowOperation::Reject { id, expected_revision } => {
+                                service.reject_remote(id, expected_revision).await?
+                            }
+                            FlowOperation::Resume { id, expected_revision } => {
+                                service.resume_remote(id, expected_revision).await?
+                            }
+                            FlowOperation::Stop { id, expected_revision } => {
+                                service.stop_remote(id, expected_revision).await?
+                            }
+                            FlowOperation::Get { .. }
+                            | FlowOperation::List { .. }
+                            | FlowOperation::ForRun { .. } => {
+                                return Err(Error::Flow {
+                                    reason: shared_errors::FlowRejection::Checkpoint,
+                                });
+                            }
+                        })
+                    }
+                };
+                Ok(RepositoryResult::Flow(result))
+            }
+            _ => Err(refusal(SESSION_REFUSED)),
+        }
     }
 
     fn lease_control(
@@ -3020,14 +2984,13 @@ impl ReadHandler for DaemonReadBinding {
         if matches!(request.params, RepositoryOperation::RestartWatch) {
             return self.restart_watch(&request);
         }
-        if matches!(request.params, RepositoryOperation::LocalCheck(_)) {
-            return Box::pin(self.execute_local_check(request, cancellation)).await;
-        }
-        if matches!(request.params, RepositoryOperation::PullRequestSnapshot(_)) {
-            return Box::pin(self.execute_pull_request_snapshot(request, cancellation)).await;
-        }
-        if matches!(request.params, RepositoryOperation::Flow(_)) {
-            return Box::pin(self.execute_flow(request, cancellation)).await;
+        if matches!(
+            request.params,
+            RepositoryOperation::LocalCheck(_)
+                | RepositoryOperation::PullRequestSnapshot(_)
+                | RepositoryOperation::Flow(_)
+        ) {
+            return Box::pin(self.execute_repository_service(request, cancellation)).await;
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
@@ -3360,6 +3323,18 @@ impl ReadHandler for DaemonReadBinding {
             }
         };
         cancellable(&self.scheduler, &job, method, pull, cancellation, future).await
+    }
+}
+
+async fn drain_counter(drained: &Notify, counter: &AtomicUsize) {
+    loop {
+        let notified = drained.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if counter.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        notified.await;
     }
 }
 

@@ -374,16 +374,11 @@ fn stage_metadata(
         None => None,
     };
     let display_json = crate::sql::records::serialize_pull_request_display(&record.display)?;
-    let assignees_json = record
-        .facts
-        .assignees
-        .as_ref()
-        .map(|names| crate::sql::records::serialize_labels(names))
-        .transpose()?;
+    let incoming = PullRequestFilterView::from_record(record, labels_json)?;
     let presence = record.facts.presence;
     let assignees_json = merged_fact(
         presence.assignees,
-        assignees_json,
+        incoming.assignees_json,
         previous.and_then(|stored| stored.assignees_json.clone()),
     );
     let head_advanced = previous.is_some_and(|stored| stored.head_oid != record.head_oid);
@@ -529,19 +524,6 @@ fn stage_metadata(
     };
     let next = StoredPullRequest {
         view: PullRequestFilterView {
-            id: record.id.clone(),
-            provider_repository_id: record.provider_repository_id.clone(),
-            remote_pull_request_id: record.remote_pull_request_id.clone(),
-            number: record.number,
-            title: record.title.clone(),
-            state: record.state,
-            head_oid: record.head_oid.clone(),
-            fetched_at: record.fetched_at,
-            base_oid: record.base_oid.clone(),
-            author: record.author.clone(),
-            labels_json,
-            review_decision: record.review_decision,
-            provider_updated_at: record.provider_updated_at,
             assignees_json,
             ci_status,
             has_conflict,
@@ -559,6 +541,7 @@ fn stage_metadata(
             facts_refreshed_at,
             head_ref_name,
             base_ref_name,
+            ..incoming
         },
         created_at,
         closed_at,

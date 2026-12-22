@@ -43,6 +43,7 @@ use workspace_runtime::team_identity::{
 
 const DOCUMENT: &str = "multiplan-replica-e2e";
 const THREAD_DOCUMENT: &str = "pr-threads-replica-e2e";
+const GRAPH_DOCUMENT: &str = "graph-replica-e2e";
 const SERVER_PLAN: &str = "server-plan";
 const CLIENT_PLAN: &str = "client-plan";
 const SERVER_TITLE: &str = "Server rollout";
@@ -573,13 +574,13 @@ fn documents_leave_a_repository_only_after_the_user_was_told_which_checkouts_are
         scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
         (scope.admit(&path).unwrap(), path)
     });
-    create_graph_document(&store, &vault, &first.0, DOCUMENT).unwrap();
-    let holder = store::team_document_repository(&store, DOCUMENT).unwrap();
+    create_graph_document(&store, &vault, &first.0, GRAPH_DOCUMENT).unwrap();
+    let holder = store::team_document_repository(&store, GRAPH_DOCUMENT).unwrap();
 
-    let ungranted = rebind_plan(&store, &second.0, DOCUMENT).unwrap().unwrap();
+    let ungranted = rebind_plan(&store, &second.0, GRAPH_DOCUMENT).unwrap().unwrap();
     assert!(ungranted.unreachable.is_empty());
     assert_eq!((ungranted.documents, ungranted.trusted_devices), (1, 1));
-    assert_eq!(store::team_document_repository(&store, DOCUMENT).unwrap(), holder);
+    assert_eq!(store::team_document_repository(&store, GRAPH_DOCUMENT).unwrap(), holder);
 
     let path = first.1.to_str().unwrap();
     let identity = repository_identity_from_directory(&first.1).unwrap();
@@ -591,7 +592,7 @@ fn documents_leave_a_repository_only_after_the_user_was_told_which_checkouts_are
     )
     .unwrap();
     for refused in [
-        rebind_plan(&store, &second.0, DOCUMENT).err(),
+        rebind_plan(&store, &second.0, GRAPH_DOCUMENT).err(),
         rebind_documents(&store, &second.0, &ungranted).err(),
     ] {
         assert!(matches!(
@@ -601,14 +602,14 @@ fn documents_leave_a_repository_only_after_the_user_was_told_which_checkouts_are
     }
 
     std::fs::remove_dir_all(&first.1).unwrap();
-    let plan = rebind_plan(&store, &second.0, DOCUMENT).unwrap().unwrap();
+    let plan = rebind_plan(&store, &second.0, GRAPH_DOCUMENT).unwrap().unwrap();
     assert_eq!(plan.unreachable, [path]);
     let rebound = rebind_documents(&store, &second.0, &plan).unwrap();
 
-    assert_eq!(rebound.documents, [DOCUMENT]);
+    assert_eq!(rebound.documents, [GRAPH_DOCUMENT]);
     assert!(rebound.contested.is_empty());
-    assert!(rebind_plan(&store, &second.0, DOCUMENT).unwrap().is_none());
-    assert_eq!(list_changes(&store, DOCUMENT).unwrap().len(), 1);
+    assert!(rebind_plan(&store, &second.0, GRAPH_DOCUMENT).unwrap().is_none());
+    assert_eq!(list_changes(&store, GRAPH_DOCUMENT).unwrap().len(), 1);
 }
 
 struct StoredReview {

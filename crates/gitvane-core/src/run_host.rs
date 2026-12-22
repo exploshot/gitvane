@@ -18,15 +18,18 @@ use shared_types::daemon_artifact::{DAEMON_ARTIFACT_FILENAME, DaemonArtifactTarg
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
 };
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
+use tokio::sync::Mutex;
 use tokio::time::Instant;
 use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult};
 use workspace_runtime::agent_runs::RunServices;
@@ -44,6 +47,9 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+const OWNER_SEARCH_INTERVAL: Duration = Duration::from_secs(10);
+const OWNER_TURN_TIMEOUT: Duration = Duration::from_secs(1);
+const OWNER_LOG_TIMEOUT: Duration = Duration::from_secs(5);
 const START_POLL: Duration = Duration::from_millis(50);
 const START_OPERATION: &str = "agent_run_host_start";
 const CONNECT_OPERATION: &str = "agent_run_host_connect";
@@ -132,35 +138,29 @@ impl RunHost {
         }
     }
 
-    async fn answer_of_owner(
+    pub async fn control(&self, common: &Path, operation: AgentRunOperation) -> Result<AgentRun> {
+        self.control_while(common, operation, || Ok(())).await
+    }
+
+    async fn control_while(
         &self,
         common: &Path,
         operation: AgentRunOperation,
-    ) -> Result<AgentRunResult> {
+        admitted: impl Fn() -> Result<()>,
+    ) -> Result<AgentRun> {
+        admitted()?;
         let answered = self.agent_run(operation.clone()).await;
         let owner =
             owner_elsewhere(common, &operation, answered.as_ref().map_err(Error::code)).await?;
-        match owner {
-            Some(host) => host.agent_run(operation).await,
-            None => answered,
-        }
-    }
-
-    pub async fn control(&self, common: &Path, operation: AgentRunOperation) -> Result<AgentRun> {
-        match self.answer_of_owner(common, operation).await? {
+        let result = match owner {
+            Some(host) => {
+                admitted()?;
+                host.agent_run(operation).await?
+            }
+            None => answered?,
+        };
+        match result {
             AgentRunResult::Run(run) => Ok(run),
-            _ => Err(mismatch()),
-        }
-    }
-
-    pub async fn log(
-        &self,
-        common: &Path,
-        run_id: AgentRunId,
-        after: Option<AgentRunLogCursor>,
-    ) -> Result<Option<AgentRunLog>> {
-        match self.answer_of_owner(common, AgentRunOperation::Log { run_id, after }).await? {
-            AgentRunResult::Log(log) => Ok(log),
             _ => Err(mismatch()),
         }
     }
@@ -353,6 +353,92 @@ pub async fn owner_elsewhere(
     }
 }
 
+#[derive(Clone, Copy)]
+enum OwnerKind {
+    Configured,
+    Separate,
+}
+
+struct OwnerLink {
+    kind: OwnerKind,
+    host: Option<RunHost>,
+    search_at: Instant,
+}
+
+impl OwnerLink {
+    fn new(kind: OwnerKind) -> Self {
+        Self { kind, host: None, search_at: Instant::now() }
+    }
+
+    async fn log(
+        &mut self,
+        common: &Path,
+        run_id: AgentRunId,
+        after: Option<AgentRunLogCursor>,
+    ) -> Result<Option<AgentRunLog>> {
+        if self.host.is_none() && Instant::now() >= self.search_at {
+            self.host = match self.kind {
+                OwnerKind::Configured => configured_host(common).await?,
+                OwnerKind::Separate => connect(common).await?,
+            };
+            self.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+        }
+        let Some(host) = &self.host else { return Ok(None) };
+        let asked = host.agent_run(AgentRunOperation::Log { run_id, after });
+        match tokio::time::timeout(OWNER_LOG_TIMEOUT, asked)
+            .await
+            .map_err(|_| Error::RemoteSessionUnavailable)??
+        {
+            AgentRunResult::Log(log) => Ok(log),
+            _ => Err(mismatch()),
+        }
+    }
+}
+
+pub struct RunOwner {
+    common: PathBuf,
+    links: Mutex<[OwnerLink; 2]>,
+}
+
+impl RunOwner {
+    pub async fn log(
+        &self,
+        run_id: AgentRunId,
+        after: Option<AgentRunLogCursor>,
+    ) -> Option<AgentRunLog> {
+        let mut links = tokio::time::timeout(OWNER_TURN_TIMEOUT, self.links.lock()).await.ok()?;
+        for link in links.iter_mut() {
+            match link.log(&self.common, run_id, after).await {
+                Ok(None) => {}
+                Ok(log) => return log,
+                Err(error) => {
+                    tracing::warn!(code = error.code(), "live output of a run host is unavailable");
+                    link.host = None;
+                    link.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
+                }
+            }
+        }
+        None
+    }
+}
+
+#[derive(Default)]
+pub struct RunOwners(Mutex<BTreeMap<PathBuf, Weak<RunOwner>>>);
+
+impl RunOwners {
+    pub async fn shared(&self, common: &Path) -> Arc<RunOwner> {
+        let mut owners = self.0.lock().await;
+        if let Some(owner) = owners.get(common).and_then(Weak::upgrade) {
+            return owner;
+        }
+        owners.retain(|_, owner| owner.strong_count() > 0);
+        let links = [OwnerKind::Configured, OwnerKind::Separate].map(OwnerLink::new);
+        let owner = Arc::new(RunOwner { common: common.to_path_buf(), links: Mutex::new(links) });
+        owners.insert(common.to_path_buf(), Arc::downgrade(&owner));
+        owner
+    }
+}
+
 async fn common_directory(services: &RunServices, run_id: AgentRunId) -> Result<PathBuf> {
     Ok(PathBuf::from(services.get(run_id).await?.repository_id))
 }
@@ -363,12 +449,15 @@ async fn settled_by_owner(
     revision: u64,
     outcome: Result<AgentRun>,
     operation: impl FnOnce(u64) -> AgentRunOperation,
+    admitted: impl Fn(u64) -> Result<()>,
 ) -> Result<AgentRun> {
     match &outcome {
         Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
             let common = common_directory(services, run_id).await?;
             match find(&common).await? {
-                Some(host) => host.control(&common, operation(revision)).await,
+                Some(host) => {
+                    host.control_while(&common, operation(revision), || admitted(revision)).await
+                }
                 None => outcome,
             }
         }
@@ -383,7 +472,8 @@ async fn settled_by_owner(
                     ) {
                         return Ok(run);
                     }
-                    host.control(&common, operation(run.revision)).await
+                    let revision = run.revision;
+                    host.control_while(&common, operation(revision), || admitted(revision)).await
                 }
                 None => outcome,
             }
@@ -394,12 +484,8 @@ async fn settled_by_owner(
 
 pub async fn pause(services: &RunServices, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
     let outcome = services.pause(run_id, revision).await;
-    settled_by_owner(services, run_id, revision, outcome, |revision| AgentRunOperation::Pause {
-        run_id,
-        revision,
-        expected_fence: None,
-    })
-    .await
+    let operation = |revision| AgentRunOperation::Pause { run_id, revision, expected_fence: None };
+    settled_by_owner(services, run_id, revision, outcome, operation, |_| Ok(())).await
 }
 
 pub async fn resume(services: &RunServices, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
@@ -413,14 +499,15 @@ pub async fn resume(services: &RunServices, run_id: AgentRunId, revision: u64) -
     services.resume(run_id, revision).await
 }
 
-pub async fn cancel(services: &RunServices, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
+pub async fn cancel(
+    services: &RunServices,
+    run_id: AgentRunId,
+    revision: u64,
+    admitted: impl Fn(u64) -> Result<()>,
+) -> Result<AgentRun> {
     let outcome = services.cancel(run_id, revision).await;
-    settled_by_owner(services, run_id, revision, outcome, |revision| AgentRunOperation::Cancel {
-        run_id,
-        revision,
-        expected_fence: None,
-    })
-    .await
+    let operation = |revision| AgentRunOperation::Cancel { run_id, revision, expected_fence: None };
+    settled_by_owner(services, run_id, revision, outcome, operation, admitted).await
 }
 
 async fn configured_host(common: &Path) -> Result<Option<RunHost>> {

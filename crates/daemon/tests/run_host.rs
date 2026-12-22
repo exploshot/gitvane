@@ -1,5 +1,6 @@
 #![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 
+use futures_util::future::join_all;
 use futures_util::{SinkExt, StreamExt};
 use gitvane_core::agent_run_setup::build_local_run_services;
 use gitvane_core::companion::{CompanionHost, allow_companion};
@@ -44,6 +45,7 @@ const OLDER_VERSION: u16 = FINISH_SIGNAL_PROTOCOL - 1;
 const POLL: Duration = Duration::from_millis(20);
 const TASK_REF: &str = "run-host-fixture";
 const REPLIES: usize = 4;
+const WATCHES: usize = 40;
 const RUN_OUTPUT: &str = "seen-on-the-phone";
 const SHELL_SCRIPT: &str =
     "trap 'exit 0' TERM; echo seen-on-the-phone; while :; do /bin/sleep 1; done";
@@ -200,17 +202,22 @@ async fn a_phone_watches_and_cancels(data: &Path, linked: &Path, run: &AgentRun)
     }
 
     let (replies, mut queued) = mpsc::channel(REPLIES);
-    let seen = async {
-        while !matches!(
-            queued.recv().await.unwrap(),
-            CompanionReply::LiveOutput { text } if text.contains(RUN_OUTPUT)
-        ) {}
+    let watch = |_| host.answer(phone, CompanionRequest::WatchRun { run_id }, replies.clone());
+    let watches = join_all((0..WATCHES).map(watch));
+    let seen_by_all = async {
+        let mut seen = 0;
+        while seen < WATCHES {
+            if let CompanionReply::LiveOutput { text } = queued.recv().await.unwrap()
+                && text.contains(RUN_OUTPUT)
+            {
+                seen += 1;
+            }
+        }
+        assert!(run_host::connect(Path::new(&run.repository_id)).await.unwrap().is_some());
     };
     tokio::select! {
-        ended = host.answer(phone, CompanionRequest::WatchRun { run_id }, replies) => {
-            panic!("{ended:?}");
-        }
-        seen = tokio::time::timeout(DEADLINE, seen) => seen.unwrap(),
+        ended = watches => panic!("{ended:?}"),
+        seen = tokio::time::timeout(DEADLINE, seen_by_all) => seen.unwrap(),
     }
 
     let (replies, _queued) = mpsc::channel(REPLIES);

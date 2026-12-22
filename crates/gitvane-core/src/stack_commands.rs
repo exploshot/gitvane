@@ -1108,21 +1108,13 @@ pub fn refresh_stack_restore_checkouts_impl(
 ) -> shared_errors::Result<StackCheckoutRefresh> {
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
-    let operation = load_stack_operation(
+    let (operation, _stack, validated) = load_restack_target(
         services,
         &store,
-        &workspace.repository_identity,
+        &workspace,
         &operation_id,
         REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND,
     )?;
-    let stack = load_operation_stack(
-        services,
-        &store,
-        &workspace.repository_identity,
-        &operation,
-        REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND,
-    )?;
-    let validated = validated_stack(&workspace.repo_path, &stack)?;
     let in_flight = StoredOperationsInFlight {
         store: store.as_ref(),
         repository_identity: &workspace.repository_identity,

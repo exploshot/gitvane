@@ -262,51 +262,39 @@ pub async fn preview_restack(
     .await
 }
 
-pub async fn apply_restack(
-    session: &DashboardSession,
-    path: PathBuf,
-    stack: Stack,
-    preview: StackPreview,
-) -> Result<StackOperation> {
-    let store = session.store();
-    session
-        .stack_mutation(
-            path,
-            MutationInterruption::ResumableAtSafePoint,
-            move |canonical, context| {
-                let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
-                stack_commands::apply_stack_restack_impl(
-                    scope,
-                    stack,
-                    preview,
-                    job(),
-                    stack_commands::NODE_BOUNDARY_CANCELLATION,
-                    &context,
-                )
-            },
-        )
-        .await
+macro_rules! stack_scope_mutation_commands {
+    ($(pub async fn $name:ident($($arg:ident: $arg_ty:ty),* $(,)?)
+        -> $ret:ty, $interruption:expr => $impl_fn:ident($($extra:expr),* $(,)?);)+) => {
+        $(pub async fn $name(
+            session: &DashboardSession,
+            path: PathBuf,
+            $($arg: $arg_ty),*
+        ) -> $ret {
+            let store = session.store();
+            session
+                .stack_mutation(path, $interruption, move |canonical, context| {
+                    let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
+                    stack_commands::$impl_fn(scope, $($extra),*, &context)
+                })
+                .await
+        })+
+    };
 }
 
-pub async fn continue_restack(
-    session: &DashboardSession,
-    path: PathBuf,
-    operation_id: String,
-    branch_name: String,
-) -> Result<StackOperation> {
-    let store = session.store();
-    session
-        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
-            stack_commands::continue_stack_restack_impl(
-                scope,
-                operation_id,
-                branch_name,
-                job(),
-                &context,
-            )
-        })
-        .await
+stack_scope_mutation_commands! {
+    pub async fn apply_restack(
+        stack: Stack,
+        preview: StackPreview,
+    ) -> Result<StackOperation>, MutationInterruption::ResumableAtSafePoint =>
+        apply_stack_restack_impl(stack, preview, job(), stack_commands::NODE_BOUNDARY_CANCELLATION);
+}
+
+stack_scope_mutation_commands! {
+    pub async fn continue_restack(
+        operation_id: String,
+        branch_name: String,
+    ) -> Result<StackOperation>, MutationInterruption::Unsupported =>
+        continue_stack_restack_impl(operation_id, branch_name, job());
 }
 
 pub async fn accept_conflict_agent(
@@ -338,47 +326,43 @@ pub async fn accept_conflict_agent(
         .await
 }
 
-pub async fn skip_restack_node(
-    session: &DashboardSession,
-    path: PathBuf,
-    operation_id: String,
-    branch_name: String,
-) -> Result<StackOperation> {
-    let store = session.store();
-    session
-        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
-            stack_commands::skip_stack_restack_node_impl(
-                scope,
-                operation_id,
-                branch_name,
-                job(),
-                &context,
-            )
-        })
-        .await
+stack_scope_mutation_commands! {
+    pub async fn skip_restack_node(
+        operation_id: String,
+        branch_name: String,
+    ) -> Result<StackOperation>, MutationInterruption::Unsupported =>
+        skip_stack_restack_node_impl(operation_id, branch_name, job());
 }
 
-pub async fn abort_restack(
-    session: &DashboardSession,
-    path: PathBuf,
-    operation_id: String,
-) -> Result<StackOperation> {
-    let store = session.store();
-    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
-    session
-        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            stack_commands::abort_stack_restack_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                operation_id,
-                job(),
-                canonical,
-                &context,
-            )
-        })
-        .await
+macro_rules! stack_repo_mutation_commands {
+    ($(pub async fn $name:ident($($arg:ident: $arg_ty:ty),* $(,)?)
+        -> $ret:ty => $impl_fn:ident($($extra:expr),* $(,)?);)+) => {
+        $(pub async fn $name(
+            session: &DashboardSession,
+            path: PathBuf,
+            $($arg: $arg_ty),*
+        ) -> $ret {
+            let store = session.store();
+            let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+            session
+                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+                    stack_commands::$impl_fn(
+                        &STACK_SERVICES,
+                        store,
+                        repo_path,
+                        $($extra),*,
+                        canonical,
+                        &context,
+                    )
+                })
+                .await
+        })+
+    };
+}
+
+stack_repo_mutation_commands! {
+    pub async fn abort_restack(operation_id: String) -> Result<StackOperation> =>
+        abort_stack_restack_impl(operation_id, job());
 }
 
 pub async fn restore_backup(
@@ -395,73 +379,20 @@ pub async fn restore_backup(
         .await
 }
 
-pub async fn refresh_checkouts(
-    session: &DashboardSession,
-    path: PathBuf,
-    operation_id: String,
-) -> Result<StackCheckoutRefresh> {
-    let store = session.store();
-    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
-    session
-        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            stack_commands::refresh_stack_restore_checkouts_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                operation_id,
-                job(),
-                canonical,
-                &context,
-            )
-        })
-        .await
-}
+stack_repo_mutation_commands! {
+    pub async fn refresh_checkouts(operation_id: String) -> Result<StackCheckoutRefresh> =>
+        refresh_stack_restore_checkouts_impl(operation_id, job());
 
-pub async fn adopt_candidate(
-    session: &DashboardSession,
-    path: PathBuf,
-    candidate_id: String,
-    into_stack_id: Option<String>,
-) -> Result<Stack> {
-    let store = session.store();
-    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
-    session
-        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            stack_commands::adopt_stack_candidate_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                stack_commands::StackAdoptionRequest {
-                    candidate_id,
-                    into_stack_id,
-                    trunk_branch: None,
-                },
-                canonical,
-                &context,
-            )
-        })
-        .await
-}
+    pub async fn adopt_candidate(
+        candidate_id: String,
+        into_stack_id: Option<String>,
+    ) -> Result<Stack> => adopt_stack_candidate_impl(stack_commands::StackAdoptionRequest {
+        candidate_id,
+        into_stack_id,
+        trunk_branch: None,
+    });
 
-pub async fn update_stack(
-    session: &DashboardSession,
-    path: PathBuf,
-    stack: Stack,
-) -> Result<Stack> {
-    let store = session.store();
-    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
-    session
-        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            stack_commands::update_stack_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                stack,
-                canonical,
-                &context,
-            )
-        })
-        .await
+    pub async fn update_stack(stack: Stack) -> Result<Stack> => update_stack_impl(stack);
 }
 
 pub async fn rename_stack(

@@ -179,6 +179,19 @@ macro_rules! forward_async_adapter_methods {
     };
 }
 
+macro_rules! forward_async_adapter_methods_via_forgejo_rest {
+    ($(async fn $name:ident($($argument:ident: $argument_type:ty),* $(,)?)
+        -> $result:ty => $method:ident;)+) => {
+        $(pub async fn $name(&self, $($argument: $argument_type),*) -> $result {
+            match self {
+                Self::GitHub(adapter) => adapter.$method($($argument),*).await,
+                Self::GitLab(adapter) => adapter.$method($($argument),*).await,
+                Self::Forgejo(adapter) => adapter.rest().$method($($argument),*).await,
+            }
+        })+
+    };
+}
+
 impl Adapter {
     forward_async_adapter_methods! {
         async fn list_forge_repositories(
@@ -208,32 +221,18 @@ impl Adapter {
         ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> => create_change_request;
     }
 
-    pub async fn issue(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-        report: &IssueReport,
-    ) -> Result<ProviderIssue, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.issue(repository, number, report).await,
-            Self::GitLab(adapter) => adapter.issue(repository, number, report).await,
-            Self::Forgejo(adapter) => adapter.rest().issue(repository, number, report).await,
-        }
-    }
+    forward_async_adapter_methods_via_forgejo_rest! {
+        async fn issue(
+            repository: &identity::RepositoryIdentity,
+            number: u64,
+            report: &IssueReport,
+        ) -> Result<ProviderIssue, Error> => issue;
 
-    pub async fn transition_issue(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-        transition: shared_types::provider::ProviderIssueTransition,
-    ) -> Result<ProviderIssue, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.transition_issue(repository, number, transition).await,
-            Self::GitLab(adapter) => adapter.transition_issue(repository, number, transition).await,
-            Self::Forgejo(adapter) => {
-                adapter.rest().transition_issue(repository, number, transition).await
-            }
-        }
+        async fn transition_issue(
+            repository: &identity::RepositoryIdentity,
+            number: u64,
+            transition: shared_types::provider::ProviderIssueTransition,
+        ) -> Result<ProviderIssue, Error> => transition_issue;
     }
 
     pub async fn viewer_teams(&self) -> Result<ViewerTeamsOutcome, Error> {
@@ -256,131 +255,49 @@ impl Adapter {
         }
     }
 
-    pub async fn repository(
-        &self,
-        locator: &identity::RepositoryLocator,
-    ) -> Result<domain::RepositorySummary, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.repository(locator).await,
-            Self::GitLab(adapter) => adapter.repository(locator).await,
-            Self::Forgejo(adapter) => adapter.rest().repository(locator).await,
-        }
-    }
+    forward_async_adapter_methods_via_forgejo_rest! {
+        async fn repository(
+            locator: &identity::RepositoryLocator,
+        ) -> Result<domain::RepositorySummary, Error> => repository;
 
-    pub async fn requests(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        cursor: PageCursor,
-    ) -> Result<Page<domain::ChangeRequest>, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.list_change_requests(repository, cursor).await,
-            Self::GitLab(adapter) => adapter.list_change_requests(repository, cursor).await,
-            Self::Forgejo(adapter) => adapter.rest().list_change_requests(repository, cursor).await,
-        }
-    }
+        async fn requests(
+            repository: &identity::RepositoryIdentity,
+            cursor: PageCursor,
+        ) -> Result<Page<domain::ChangeRequest>, Error> => list_change_requests;
 
-    pub async fn requests_all(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        cursor: PageCursor,
-    ) -> Result<Page<domain::ChangeRequest>, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.list_all_change_requests(repository, cursor).await,
-            Self::GitLab(adapter) => adapter.list_all_change_requests(repository, cursor).await,
-            Self::Forgejo(adapter) => {
-                adapter.rest().list_all_change_requests(repository, cursor).await
-            }
-        }
-    }
+        async fn requests_all(
+            repository: &identity::RepositoryIdentity,
+            cursor: PageCursor,
+        ) -> Result<Page<domain::ChangeRequest>, Error> => list_all_change_requests;
 
-    pub async fn request(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-    ) -> Result<domain::ChangeRequest, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.change_request(repository, number).await,
-            Self::GitLab(adapter) => adapter.change_request(repository, number).await,
-            Self::Forgejo(adapter) => adapter.rest().change_request(repository, number).await,
-        }
-    }
+        async fn request(
+            repository: &identity::RepositoryIdentity,
+            number: u64,
+        ) -> Result<domain::ChangeRequest, Error> => change_request;
 
-    pub async fn review_repository_credentials(
-        &self,
-        identity: &ReviewRepositoryIdentity,
-        login: &str,
-    ) -> Result<ReviewRepositoryCredentialSource, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.review_repository_credentials(identity, login).await,
-            Self::GitLab(adapter) => adapter.review_repository_credentials(identity, login).await,
-            Self::Forgejo(adapter) => {
-                adapter.rest().review_repository_credentials(identity, login).await
-            }
-        }
-    }
+        async fn review_repository_credentials(
+            identity: &ReviewRepositoryIdentity,
+            login: &str,
+        ) -> Result<ReviewRepositoryCredentialSource, Error> => review_repository_credentials;
 
-    pub async fn capture_review_inventory_with_local(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-        local_inventory: bool,
-    ) -> Result<ReviewCaptureOutcome, Error> {
-        match self {
-            Self::GitHub(adapter) => {
-                adapter
-                    .capture_review_inventory_with_local(repository, number, local_inventory)
-                    .await
-            }
-            Self::GitLab(adapter) => {
-                adapter
-                    .capture_review_inventory_with_local(repository, number, local_inventory)
-                    .await
-            }
-            Self::Forgejo(adapter) => {
-                adapter
-                    .rest()
-                    .capture_review_inventory_with_local(repository, number, local_inventory)
-                    .await
-            }
-        }
-    }
+        async fn capture_review_inventory_with_local(
+            repository: &identity::RepositoryIdentity,
+            number: u64,
+            local_inventory: bool,
+        ) -> Result<ReviewCaptureOutcome, Error> => capture_review_inventory_with_local;
 
-    pub async fn request_if_changed(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<domain::ChangeRequest>, Error> {
-        match self {
-            Self::GitHub(adapter) => {
-                adapter.change_request_if_changed(repository, number, validator).await
-            }
-            Self::GitLab(adapter) => {
-                adapter.change_request_if_changed(repository, number, validator).await
-            }
-            Self::Forgejo(adapter) => {
-                adapter.rest().change_request_if_changed(repository, number, validator).await
-            }
-        }
-    }
+        async fn request_if_changed(
+            repository: &identity::RepositoryIdentity,
+            number: u64,
+            validator: Option<&str>,
+        ) -> Result<ConditionalFetch<domain::ChangeRequest>, Error> => change_request_if_changed;
 
-    pub async fn change_request_commit_oids(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-    ) -> Result<providers::transport::pagination::Page<String>, Error> {
-        match self {
-            Self::GitHub(adapter) => {
-                adapter.change_request_commit_oids(repository, number, cursor).await
-            }
-            Self::GitLab(adapter) => {
-                adapter.change_request_commit_oids(repository, number, cursor).await
-            }
-            Self::Forgejo(adapter) => {
-                adapter.rest().change_request_commit_oids(repository, number, cursor).await
-            }
-        }
+        async fn change_request_commit_oids(
+            repository: &identity::RepositoryIdentity,
+            number: u64,
+            cursor: PageCursor,
+        ) -> Result<providers::transport::pagination::Page<String>, Error>
+            => change_request_commit_oids;
     }
 
     pub async fn github_email_logins(

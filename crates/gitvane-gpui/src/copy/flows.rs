@@ -243,7 +243,6 @@ pub const FLOW_INSPECTOR_ROLE: &str = "Agent role";
 pub const FLOW_INSPECTOR_ROLE_PLACEHOLDER: &str = "Describe the agent role";
 pub const FLOW_INSPECTOR_PROVIDER: &str = "Agent";
 pub const FLOW_INSPECTOR_PROVIDER_NONE: &str = "Not set";
-pub const FLOW_INSPECTOR_PROVIDER_CHANGE: &str = "Change";
 pub fn flow_agent_label(value: &str) -> &str {
     match value {
         FLOW_AGENT_AUTOMATIC => "Automatic",

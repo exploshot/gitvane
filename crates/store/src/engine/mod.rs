@@ -11,6 +11,7 @@ mod issue_cache_migration;
 mod jira_progress_window_migration;
 mod keyspace;
 mod metrics;
+mod model_key_account_migration;
 mod multiplan_goal_migration;
 mod peer_metrics;
 mod published;

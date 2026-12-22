@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
@@ -482,6 +483,8 @@ pub enum AgentRunAction {
     ClearTaskBase,
     SetTaskBranchMenu(bool),
     PickTaskBranch(String),
+    SetTaskAccountMenu(bool),
+    PickTaskAccount(Option<AccountId>),
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {

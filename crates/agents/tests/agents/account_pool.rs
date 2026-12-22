@@ -133,6 +133,7 @@ fn definitions() -> (AccountRegistry, Vec<ModelAccount>) {
             enabled: true,
             concurrency_cap: CAP,
             automatic_use: false,
+            run_limit: None,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
         })

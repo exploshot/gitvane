@@ -392,6 +392,10 @@ pub enum Error {
     ModelKeyMissing,
     #[error("{reason}")]
     ModelKeyRefused { reason: ModelKeyRefusal },
+    #[error(
+        "the API key is still in the system keychain, so the account was not removed; unlock the keychain, then remove the account again"
+    )]
+    ModelKeyRemovalFailed,
     #[error("model provider login credential is not yet complete")]
     ModelProviderLoginCredentialPending,
     #[error("another GitVane process is renewing this model account sign-in; try again")]

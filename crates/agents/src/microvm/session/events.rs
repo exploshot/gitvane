@@ -64,6 +64,7 @@ pub(super) fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<(
                 | GuestExit::HostRejected { .. }
                 | GuestExit::Refused { .. }
                 | GuestExit::SubscriptionRefreshFailed
+                | GuestExit::SpendingLimitReached
         ) {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }

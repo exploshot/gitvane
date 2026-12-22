@@ -767,10 +767,7 @@ impl LiveFlowRunner {
             return Err(unavailable());
         }
         let input = AgentRunInput::new(BoundedText::new(prompt)?, Vec::new())?;
-        let input = match agent {
-            FlowAgent::Automatic => self.runs.pin_run_cli(kind, input)?,
-            FlowAgent::Chosen { .. } => agent.select(input),
-        };
+        let input = self.runs.input_for_agent(kind, agent, input)?;
         AgentRunRequest::new(
             AgentRunId::generate()?,
             execution.package.repository_path.clone(),

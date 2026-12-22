@@ -23,7 +23,7 @@ use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId as ModelAccountId, AccountRegistry, AccountToolKind,
-    OPENAI_SERVICE_URL,
+    OPENAI_SERVICE_URL, RunSpendingLimit,
 };
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
@@ -35,6 +35,7 @@ use crate::contract::auth::{
 };
 use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
 use crate::model_keys::{ModelKeychain, ModelSecret, OsModelKeychain};
+use crate::model_spend::{RunSpendMeter, SpendReservation};
 use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use crate::transport::origin::InstanceOrigin;
 
@@ -59,7 +60,9 @@ pub(crate) const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
-const MODEL_RESOURCES: [&str; 3] = ["responses", "messages", "models"];
+const COUNT_TOKENS_RESOURCE: &str = "messages/count_tokens";
+const MODEL_RESOURCES: [&str; 4] = ["responses", "messages", COUNT_TOKENS_RESOURCE, "models"];
+const SUCCESS_STATUSES: std::ops::Range<u16> = 200..300;
 const REDACTED_SECRET: &[u8] = b"[REDACTED]";
 const PACKAGE_NIX_CACHE_HOST: &str = "cache.nixos.org";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
@@ -572,6 +575,10 @@ pub trait CredentialAttachment: Send + Sync {
     fn upstream(&self, _account_id: &str, _url: &Url) -> Result<Option<Url>> {
         Ok(None)
     }
+
+    fn spend(&self, _account_id: &str, _url: &Url) -> Option<Arc<RunSpendMeter>> {
+        None
+    }
 }
 
 pub struct NoCredentials;
@@ -615,6 +622,10 @@ impl CredentialAttachment for HostScopedCredentials {
     fn upstream(&self, account_id: &str, url: &Url) -> Result<Option<Url>> {
         self.credentials.upstream(account_id, url)
     }
+
+    fn spend(&self, account_id: &str, url: &Url) -> Option<Arc<RunSpendMeter>> {
+        self.credentials.spend(account_id, url)
+    }
 }
 
 struct ProfileCredential {
@@ -634,12 +645,13 @@ struct ModelKey {
     handle: String,
     base: String,
     routed: bool,
+    spend: Arc<RunSpendMeter>,
 }
 
 fn model_resource<'a>(base: &str, url: &'a Url) -> Option<&'a str> {
     let resource = url.as_str().strip_prefix(base)?.strip_prefix('/')?;
-    let name = resource.split(['/', '?']).next()?;
-    MODEL_RESOURCES.contains(&name).then_some(resource)
+    let path = resource.split('?').next()?;
+    MODEL_RESOURCES.contains(&path).then_some(resource)
 }
 
 pub struct ProfileCredentials {
@@ -727,6 +739,7 @@ impl ProfileCredentials {
                 &account.credential,
                 &account.id,
                 true,
+                account.run_spending_limit().map_err(|_| refused())?,
             )?;
         }
         Ok((policy, credentials))
@@ -745,6 +758,7 @@ impl ProfileCredentials {
             &AccountCredentialReference::SubscriptionProfile,
             account,
             false,
+            None,
         )?;
         Ok((policy, credentials))
     }
@@ -770,6 +784,7 @@ impl ProfileCredentials {
         credential: &AccountCredentialReference,
         account: &ModelAccountId,
         refreshable: bool,
+        limit: Option<RunSpendingLimit>,
     ) -> Result<()> {
         if matches!(credential, AccountCredentialReference::Endpoint { .. }) {
             return Err(refused());
@@ -785,6 +800,7 @@ impl ProfileCredentials {
                         credential,
                         AccountCredentialReference::OpenAiCompatible { .. }
                     ),
+                    spend: Arc::new(RunSpendMeter::new(limit.ok_or_else(refused)?)),
                 };
                 (vec![host], Some(key))
             }
@@ -893,11 +909,24 @@ impl CredentialAttachment for ProfileCredentials {
             .map(|key| Url::parse(&format!("{}/{resource}", key.base)).map_err(|_| refused()))
             .transpose()
     }
+
+    fn spend(&self, account_id: &str, url: &Url) -> Option<Arc<RunSpendMeter>> {
+        let host = url.host_str()?;
+        let key = self
+            .model_entries
+            .iter()
+            .find(|entry| entry.host == host && entry.account_id == account_id)?
+            .key
+            .as_ref()?;
+        let paid = !model_resource(&key.base, url)?.starts_with(COUNT_TOKENS_RESOURCE);
+        paid.then(|| Arc::clone(&key.spend))
+    }
 }
 
 struct SecretScrubber {
     secret: ModelSecret,
     held: Vec<u8>,
+    spend: Option<SpendReservation>,
 }
 
 impl SecretScrubber {
@@ -908,10 +937,13 @@ impl SecretScrubber {
             .next()
             .ok_or_else(refused)?;
         let secret = ModelSecret::new(secret.to_vec()).map_err(|_| refused())?;
-        Ok(Self { secret, held: Vec::new() })
+        Ok(Self { secret, held: Vec::new(), spend: None })
     }
 
     fn scrub(&mut self, chunk: &[u8]) -> Vec<u8> {
+        if let Some(spend) = &mut self.spend {
+            spend.observe(chunk);
+        }
         let secret = self.secret.as_bytes();
         let mut pending = std::mem::take(&mut self.held);
         pending.extend_from_slice(chunk);
@@ -933,11 +965,23 @@ impl SecretScrubber {
         clean
     }
 
-    fn body(mut self, body: EgressBody) -> EgressBody {
+    fn finish(&mut self) -> Vec<u8> {
+        if let Some(mut spend) = self.spend.take() {
+            spend.complete();
+        }
+        std::mem::take(&mut self.held)
+    }
+
+    fn body(mut self, status: u16, body: EgressBody) -> EgressBody {
+        if let Some(spend) = &mut self.spend
+            && !SUCCESS_STATUSES.contains(&status)
+        {
+            spend.waive();
+        }
         match body {
             EgressBody::Complete(bytes) => {
                 let mut clean = self.scrub(&bytes);
-                clean.append(&mut self.held);
+                clean.append(&mut self.finish());
                 EgressBody::Complete(clean)
             }
             EgressBody::Streaming(input) => EgressBody::Streaming(self.relay(input)),
@@ -961,7 +1005,7 @@ impl SecretScrubber {
                 let Some(item) = item else { return };
                 let (clean, end) = match item {
                     Ok(Some(chunk)) => (self.scrub(&chunk), None),
-                    Ok(None) => (std::mem::take(&mut self.held), Some(Ok(None))),
+                    Ok(None) => (self.finish(), Some(Ok(None))),
                     Err(error) => (Vec::new(), Some(Err(error))),
                 };
                 for part in clean.chunks(STREAM_CHUNK_BYTES) {
@@ -1259,7 +1303,7 @@ impl EgressService {
                         return Err(refused());
                     }
                 };
-            let scrubber =
+            let mut scrubber =
                 authorization.as_ref().map(|(_, value)| SecretScrubber::new(value)).transpose()?;
             let answers = match resolve_with_deadline(
                 resolver,
@@ -1274,6 +1318,14 @@ impl EgressService {
                     return Err(resolution_error(reason));
                 }
             };
+            if let Some(scrubber) = &mut scrubber
+                && request.method == EgressMethod::Post
+            {
+                scrubber.spend = credentials
+                    .spend(&request.account_id, &url)
+                    .map(RunSpendMeter::begin)
+                    .transpose()?;
+            }
             proxy.connect(&pinned, &ResolvedAnswers(answers), &ApprovedConnector)?;
             let reply = match transport.exchange(&pinned, &request, body, authorization).await {
                 Ok(reply) => reply,
@@ -1312,7 +1364,7 @@ impl EgressService {
                 continue;
             }
             let body = match scrubber {
-                Some(scrubber) => scrubber.body(reply.body),
+                Some(scrubber) => scrubber.body(reply.status, reply.body),
                 None => reply.body,
             };
             return Ok(EgressResponse { status: reply.status, body });

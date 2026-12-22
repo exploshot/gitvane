@@ -12,6 +12,13 @@ pub const OPENAI_SERVICE_URL: &str = "https://api.openai.com/v1";
 pub const OPENROUTER_SERVICE_URL: &str = "https://openrouter.ai/api/v1";
 pub const OPENROUTER_DEFAULT_MODEL: &str = "openai/gpt-5.1-codex-mini";
 pub const ACCOUNT_ID_BYTES: usize = 36;
+const DEFAULT_RUN_LIMIT_USD_CENTS: u64 = 100;
+const DEFAULT_RUN_LIMIT_TOKENS: u64 = 300_000;
+const MAX_RUN_LIMIT_USD_CENTS: u64 = 100_000;
+const MAX_RUN_LIMIT_TOKENS: u64 = 100_000_000;
+const CENTS_PER_USD: u64 = 100;
+const CENT_DIGITS: usize = 2;
+const DECIMAL_POINT: char = '.';
 pub const MAX_ACCOUNTS: usize = 64;
 pub const MAX_FALLBACKS: usize = 16;
 pub const MAX_TOOL_SELECTIONS: usize = 8;
@@ -59,6 +66,7 @@ const FIELD_KEYCHAIN_HANDLE: &str = "accounts.credential.handle";
 const FIELD_ENDPOINT_URL: &str = "accounts.credential.url";
 const FIELD_ENDPOINT_MODEL: &str = "accounts.credential.model";
 const FIELD_AUTOMATIC_USE: &str = "accounts.automaticUse";
+const FIELD_RUN_LIMIT: &str = "accounts.runLimit";
 const FIELD_ACCOUNTS: &str = "accounts";
 const FIELD_CONCURRENCY_CAP: &str = "accounts.concurrencyCap";
 const FIELD_GLOBAL_SELECTIONS: &str = "globalSelections";
@@ -269,6 +277,83 @@ fn validate_label(label: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunSpendingLimit {
+    UsdCents(u64),
+    Tokens(u64),
+}
+
+impl RunSpendingLimit {
+    fn default_for(service_url: &str) -> Self {
+        if service_url == OPENROUTER_SERVICE_URL {
+            Self::UsdCents(DEFAULT_RUN_LIMIT_USD_CENTS)
+        } else {
+            Self::Tokens(DEFAULT_RUN_LIMIT_TOKENS)
+        }
+    }
+
+    pub fn with_amount(self, amount: u64) -> Result<Self> {
+        let (limit, max) = match self {
+            Self::UsdCents(_) => (Self::UsdCents(amount), MAX_RUN_LIMIT_USD_CENTS),
+            Self::Tokens(_) => (Self::Tokens(amount), MAX_RUN_LIMIT_TOKENS),
+        };
+        if amount == 0 || amount > max {
+            return Err(self.invalid());
+        }
+        Ok(limit)
+    }
+
+    pub fn amount(self) -> u64 {
+        match self {
+            Self::UsdCents(amount) | Self::Tokens(amount) => amount,
+        }
+    }
+
+    pub fn amount_text(self) -> String {
+        match self {
+            Self::UsdCents(cents) => {
+                format!("{}{DECIMAL_POINT}{:02}", cents / CENTS_PER_USD, cents % CENTS_PER_USD)
+            }
+            Self::Tokens(tokens) => tokens.to_string(),
+        }
+    }
+
+    pub fn parse_amount(self, text: &str) -> Result<Self> {
+        let text = text.trim();
+        let (whole, fraction) = match (self, text.split_once(DECIMAL_POINT)) {
+            (Self::UsdCents(_), Some((whole, fraction))) => (whole, fraction),
+            _ => (text, ""),
+        };
+        let digits = |value: &str| value.bytes().all(|byte| byte.is_ascii_digit());
+        if !digits(whole) || !digits(fraction) || fraction.len() > CENT_DIGITS {
+            return Err(self.invalid());
+        }
+        let encoded = match self {
+            Self::UsdCents(_) => format!("{whole}{fraction:0<CENT_DIGITS$}"),
+            Self::Tokens(_) => whole.to_owned(),
+        };
+        self.with_amount(encoded.parse().map_err(|_| self.invalid())?)
+    }
+
+    fn invalid(self) -> Rejection {
+        let max = match self {
+            Self::UsdCents(_) => Self::UsdCents(MAX_RUN_LIMIT_USD_CENTS),
+            Self::Tokens(_) => Self::Tokens(MAX_RUN_LIMIT_TOKENS),
+        };
+        Rejection::InvalidRunLimit { max: max.to_string() }
+    }
+}
+
+impl std::fmt::Display for RunSpendingLimit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UsdCents(_) => write!(formatter, "${}", self.amount_text()),
+            Self::Tokens(_) => write!(formatter, "{} tokens", self.amount_text()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccountProfile {
@@ -280,6 +365,8 @@ pub struct AccountProfile {
     pub concurrency_cap: usize,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automatic_use: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_limit: Option<u64>,
     pub created_at_unix_seconds: i64,
     pub updated_at_unix_seconds: i64,
 }
@@ -293,8 +380,12 @@ impl AccountProfile {
         {
             return Err(Rejection::ToolMismatch { field: FIELD_ENDPOINT_URL });
         }
-        if self.automatic_use && self.credential.key_handle().is_none() {
+        if self.automatic_use && !self.paid_by_key() {
             return Err(Rejection::InvalidCredentialReference { field: FIELD_AUTOMATIC_USE });
+        }
+        if self.run_limit.is_some() {
+            self.run_spending_limit()?
+                .ok_or(Rejection::InvalidCredentialReference { field: FIELD_RUN_LIMIT })?;
         }
         if self.concurrency_cap < DEFAULT_ACCOUNT_CONCURRENCY_CAP {
             return Err(Rejection::InvalidConcurrencyCap { field: FIELD_CONCURRENCY_CAP });
@@ -309,6 +400,23 @@ impl AccountProfile {
 
     pub fn directory_name(&self) -> String {
         self.id.directory_name()
+    }
+
+    pub fn paid_by_key(&self) -> bool {
+        self.credential.key_handle().is_some()
+    }
+
+    pub fn needs_choice(&self) -> bool {
+        self.paid_by_key() && !self.automatic_use
+    }
+
+    pub fn run_spending_limit(&self) -> Result<Option<RunSpendingLimit>> {
+        let Some(url) = self.credential.service_url(self.tool) else { return Ok(None) };
+        let limit = RunSpendingLimit::default_for(url);
+        match self.run_limit {
+            Some(amount) => limit.with_amount(amount).map(Some),
+            None => Ok(Some(limit)),
+        }
     }
 
     pub fn uses_openai_key(&self) -> bool {
@@ -577,6 +685,8 @@ struct WireAccountProfile {
     concurrency_cap: Option<usize>,
     #[serde(default)]
     automatic_use: bool,
+    #[serde(default)]
+    run_limit: Option<u64>,
     created_at_unix_seconds: i64,
     updated_at_unix_seconds: i64,
 }
@@ -596,6 +706,7 @@ impl WireAccountProfile {
             enabled: self.enabled,
             concurrency_cap,
             automatic_use: self.automatic_use,
+            run_limit: self.run_limit,
             created_at_unix_seconds: self.created_at_unix_seconds,
             updated_at_unix_seconds: self.updated_at_unix_seconds,
         })

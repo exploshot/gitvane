@@ -17,4 +17,16 @@ pub enum ModelKeyRefusal {
     NotCompatible,
     #[error("the service refused the request with status {status}")]
     Refused { status: u16 },
+    #[error(
+        "this account is paid by key and was not chosen for this run; choose it for the run, or switch on its automatic use in Settings, Model providers"
+    )]
+    NotChosen,
+    #[error(
+        "an agent cannot choose an account that is paid by key; choose it yourself in GitVane or in your terminal"
+    )]
+    PersonMustChoose,
+    #[error(
+        "the run reached the spending limit of this account; raise the limit in Settings, Model providers, then start the run again"
+    )]
+    SpendingLimit,
 }

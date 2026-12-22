@@ -403,6 +403,9 @@ pub fn failed_guest_exit(error: &Error, stage: MicroVmStage) -> GuestExit {
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
             GuestExit::SubscriptionRefreshFailed
         }
+        Error::AgentRun { reason: AgentRunError::SpendingLimitReached } => {
+            GuestExit::SpendingLimitReached
+        }
         _ => {
             GuestExit::HostRejected { cause: Box::new(HostFailureCause::from_error(error, stage)) }
         }

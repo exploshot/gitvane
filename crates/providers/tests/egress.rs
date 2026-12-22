@@ -9,7 +9,7 @@ use reqwest::{
     Url,
     header::{AUTHORIZATION, HeaderName, HeaderValue},
 };
-use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
     OPENROUTER_SERVICE_URL,
@@ -119,11 +119,14 @@ async fn a_routed_key_reaches_only_its_service_and_never_the_guest() {
         seen.extend_from_slice(&chunk);
     }
     assert_eq!(seen, b"key [REDACTED] end");
-    let refused = service
-        .execute(session('b'), guest_request("files"), b"{}", &resolver, &transport, &credentials)
-        .await
-        .expect("exchange");
-    assert_denied(refused.response);
+    for resource in ["files", "responses/resp_1", "messages/batches", "messages/batches?limit=1"] {
+        let request = guest_request(resource);
+        let refused = service
+            .execute(session('b'), request, b"{}", &resolver, &transport, &credentials)
+            .await
+            .expect("exchange");
+        assert_denied(refused.response);
+    }
     let calls = transport.calls.lock().expect("calls");
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].url, format!("{OPENROUTER_SERVICE_URL}/responses"));
@@ -131,6 +134,67 @@ async fn a_routed_key_reaches_only_its_service_and_never_the_guest() {
         calls[0].authorization.as_ref().expect("key").as_bytes(),
         [&b"Bearer "[..], TEST_MODEL_SECRET].concat()
     );
+}
+
+#[tokio::test]
+async fn a_run_with_a_key_stops_at_the_spending_limit_of_its_account() {
+    let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+    account.credential = AccountCredentialReference::OpenAiCompatible {
+        handle: TEST_MODEL_HANDLE.to_owned(),
+        url: OPENROUTER_SERVICE_URL.to_owned(),
+        model: "vendor/coder".to_owned(),
+    };
+    account.run_limit = Some(10);
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    let (policy, credentials) = ProfileCredentials::from_configuration_with_keychain(
+        &[],
+        &registry,
+        Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
+        Arc::new(TestModelKeychain),
+    )
+    .expect("policy");
+    let replies = [
+        (400, "{\"error\":{\"message\":\"bad request\"}}"),
+        (200, "{\"output\":[],\"usage\":{\"input_tokens\":9,\"output_tokens\":1,\"cost\":0.06}}"),
+        (
+            200,
+            "data: {\"type\":\"response.created\"}\n\ndata: {\"response\":{\"usage\":{\"cost\":0.06}}}\n\n",
+        ),
+    ];
+    let transport = FakeHttpTransport::new(
+        replies
+            .iter()
+            .map(|(status, body)| HttpResponse {
+                status: *status,
+                location: None,
+                body: EgressBody::Complete(body.as_bytes().to_vec()),
+            })
+            .collect(),
+    );
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let service = EgressService::new(policy);
+    let send = || async {
+        let request = EgressRequest {
+            url: format!("https://{DISABLED_MODEL_HOST}/v1/responses"),
+            method: EgressMethod::Post,
+            account_id: MODEL_ACCOUNT_ID.to_owned(),
+            headers: Vec::new(),
+        };
+        service
+            .execute(session('a'), request, b"{}", &resolver, &transport, &credentials)
+            .await
+            .expect("exchange")
+            .response
+            .map(|reply| reply.status)
+    };
+    for (status, _) in &replies {
+        assert_eq!(send().await.expect("inside the limit"), *status);
+    }
+    assert!(matches!(
+        send().await,
+        Err(Error::AgentRun { reason: AgentRunError::SpendingLimitReached })
+    ));
+    assert_eq!(transport.calls.lock().expect("calls").len(), replies.len());
 }
 
 const PRIVATE_REBIND_ADDRESS: &str = "10.1.2.3";
@@ -231,6 +295,7 @@ fn model_account(id: &str, tool: AccountToolKind, enabled: bool) -> AccountProfi
         enabled,
         concurrency_cap: 1,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,
     }

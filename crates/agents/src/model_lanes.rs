@@ -1,7 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use shared_errors::{AgentToolingRejection, Error, InvalidRequestSite, Result};
+use shared_errors::{AgentToolingRejection, Error, InvalidRequestSite, ModelKeyRefusal, Result};
 use shared_types::account_registry::{
     ACCOUNT_ENDPOINT_SCHEME_PREFIX, AccountCredentialReference, AccountId, AccountProfile,
     AccountRegistry, AccountToolKind,
@@ -324,6 +324,9 @@ impl LaneDispatcher {
             .iter()
             .find(|profile| profile.id == account.credential_id)
             .ok_or(Error::invalid_agent_run(InvalidRequestSite::LeasedAccountProfileMissing))?;
+        if profile.needs_choice() && package.pin.as_ref() != Some(&account.id) {
+            return Err(Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen });
+        }
         let adapter = self
             .adapters
             .iter()

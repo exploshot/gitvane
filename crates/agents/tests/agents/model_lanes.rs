@@ -1,11 +1,17 @@
 use std::path::Path;
 
-use agents::{AgentLaunchRequest, ApiKeyLane, LaneLaunch, ModelLaneAdapter, SubscriptionLane};
-use shared_errors::Result;
-use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, OPENROUTER_SERVICE_URL,
+use std::sync::Arc;
+
+use agents::{
+    AccountPool, AccountPreference, AgentLaunchRequest, ApiKeyLane, LaneDispatcher, LaneLaunch,
+    ModelAccount, ModelLaneAdapter, PoolPackage, SubscriptionLane, SystemAccountPoolClock,
 };
-use shared_types::agent_runtime::{AgentRunInput, BoundedText};
+use shared_errors::{Error, ModelKeyRefusal, Result};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+    OPENROUTER_SERVICE_URL,
+};
+use shared_types::agent_runtime::{AgentRunId, AgentRunInput, BoundedText};
 use shared_types::agent_tooling::ModelField;
 
 const SUBSCRIPTION_ID: &str = "00000000-0000-0000-0000-000000000001";
@@ -35,6 +41,7 @@ fn profile(
         enabled: true,
         concurrency_cap: ACCOUNT_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIME,
         updated_at_unix_seconds: ACCOUNT_TIME,
     }
@@ -159,4 +166,36 @@ fn key_lanes_start_the_cli_with_a_placeholder_and_the_account_model() {
             .prepare(&gated, &selected, &request().expect("request"), Path::new("/"))
             .is_err()
     );
+}
+
+#[test]
+fn a_key_account_starts_a_run_only_when_the_run_names_it() {
+    let family = "claude";
+    let credential = AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() };
+    let account = profile(API_ID, AccountToolKind::ClaudeCode, credential);
+    let outdated = ModelAccount {
+        id: account.id.clone(),
+        credential_id: account.id.clone(),
+        tool: account.tool,
+        enabled: true,
+        concurrency_cap: ACCOUNT_CAP,
+        model_families: vec![family.to_owned()],
+        preference: AccountPreference::Included,
+    };
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    let clock = Arc::new(SystemAccountPoolClock);
+    let pool = Arc::new(AccountPool::new(&registry, vec![outdated], clock).expect("pool"));
+    let lanes: Vec<Box<dyn ModelLaneAdapter>> = vec![Box::new(ApiKeyLane::new(false))];
+    let dispatcher = LaneDispatcher::new(pool, registry, lanes, "/".into()).expect("dispatcher");
+    let selected = ModelField::new(MODEL.to_owned()).expect("model");
+    let dispatch = |pin| {
+        let run = AgentRunId::from_bytes([1; 16]);
+        let package = PoolPackage::new(run, family.to_owned(), pin, false).expect("package");
+        dispatcher.dispatch(&package, &selected, &request().expect("request"))
+    };
+    assert!(matches!(
+        dispatch(None),
+        Err(Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen })
+    ));
+    assert!(dispatch(Some(id(API_ID))).expect("chosen account").is_some());
 }

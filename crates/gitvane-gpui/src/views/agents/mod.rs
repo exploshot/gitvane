@@ -736,6 +736,7 @@ impl AgentsView {
                     self.runs.set_mode(AgentsMode::Runs);
                     self.task = Some(AgentTaskDraft::default());
                     self.load_task_branches(cx);
+                    self.load_accounts(cx);
                 }
             }
             AgentRunAction::EditTask(field, text) => {
@@ -752,6 +753,12 @@ impl AgentsView {
             AgentRunAction::PickTaskBranch(name) => {
                 self.update_task(|draft| draft.pick_branch(name))
             }
+            AgentRunAction::SetTaskAccountMenu(open) => {
+                self.update_task(|draft| draft.set_account_menu(open))
+            }
+            AgentRunAction::PickTaskAccount(account) => {
+                self.update_task(|draft| draft.pick_account(account))
+            }
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::OpenSetup => self.open_setup(cx),
             AgentRunAction::CloseTask => {
@@ -767,6 +774,7 @@ impl AgentsView {
         if !self.task_pending() {
             self.task.get_or_insert_with(AgentTaskDraft::default).set_base(base);
             self.load_task_branches(cx);
+            self.load_accounts(cx);
         }
         cx.notify();
     }
@@ -817,6 +825,7 @@ impl AgentsView {
             copy::FLOWS_LOAD_GROUP,
         );
         self.run(job, work, cx);
+        self.load_accounts(cx);
     }
 
     fn run(&mut self, job: RunsJob, work: RuntimeFuture<FlowListing>, cx: &mut Context<Self>) {
@@ -1169,7 +1178,13 @@ impl AgentsView {
             FlowAction::SaveVersion => self.save_version(cx),
             FlowAction::Validate => self.validate(cx),
             FlowAction::Discard => self.edit(cx, FlowLibraryModel::discard),
-            FlowAction::CycleProvider => self.edit(cx, FlowLibraryModel::cycle_provider),
+            FlowAction::SetAgentMenu(open) => {
+                self.model.set_agent_menu(open);
+                if open {
+                    self.load_accounts(cx);
+                }
+            }
+            FlowAction::PickAgent(provider) => self.edit(cx, |model| model.pick_agent(provider)),
             FlowAction::Adjust { stepper, increase } => {
                 self.edit(cx, |model| model.adjust(stepper, increase))
             }
@@ -1491,6 +1506,7 @@ impl Render for AgentsView {
                     .children(agent_run_confirmation(&self.runs, &on_run_action))
                     .children(agent_task_dialog(
                         self.task.as_ref().zip(self.repository.as_deref()),
+                        self.model.accounts(),
                         &self.task_focus,
                         &on_run_action,
                     ))

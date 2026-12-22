@@ -18,7 +18,7 @@ use git_engine::{
 };
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, InvalidRequestSite, LeaseError, MicroVmRefusal,
-    MicroVmStage, Result, WorkerError, WorkerProcessWaitError,
+    MicroVmStage, ModelKeyRefusal, Result, WorkerError, WorkerProcessWaitError,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
@@ -123,6 +123,13 @@ impl RunnerOutputStream {
                             reason: AgentRunError::SubscriptionRefreshFailed,
                         });
                     }
+                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                        GuestExit::SpendingLimitReached,
+                    )) => {
+                        return Err(Error::AgentRun {
+                            reason: AgentRunError::SpendingLimitReached,
+                        });
+                    }
                     RunnerLiveness::Exited(exit) => {
                         break RunnerOutputFrame::Terminal(RunnerLiveness::Exited(exit));
                     }
@@ -193,6 +200,9 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
             if outcome == GuestExit::SubscriptionRefreshFailed {
                 return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
             }
+            if outcome == GuestExit::SpendingLimitReached {
+                return Err(Error::AgentRun { reason: AgentRunError::SpendingLimitReached });
+            }
             if outcome == GuestExit::Lost {
                 return Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Stream,
@@ -236,6 +246,9 @@ impl RunnerExitEvidence {
             }
             Self::MicroVm(GuestExit::SubscriptionRefreshFailed) => {
                 RunFailure::SubscriptionRefreshFailed
+            }
+            Self::MicroVm(GuestExit::SpendingLimitReached) => {
+                RunFailure::ModelAccountRefused { refusal: ModelKeyRefusal::SpendingLimit }
             }
             Self::MicroVm(GuestExit::Code { code }) => RunFailure::RunnerExitCode { code: *code },
             Self::MicroVm(GuestExit::Failed { stage }) => {

@@ -172,8 +172,17 @@ impl RunServices {
                 request.input = self.pin_run_cli(request.kind, request.input)?;
             }
         } else {
+            let pinned = self.pinned_account(&request.input)?;
+            if request.input.selected_cli().is_none()
+                && let Some(account) = &pinned
+            {
+                request.input = request.input.with_selected_cli(cli_for_tool(account.tool));
+            }
             if let Some(selected) = request.input.selected_cli() {
-                let configured = self.cli_for_run(request.kind, None)?;
+                let configured = match &pinned {
+                    Some(account) => cli_for_tool(account.tool),
+                    None => self.cli_for_run(request.kind, None)?,
+                };
                 if selected != configured
                     && self
                         .store
@@ -209,6 +218,11 @@ impl RunServices {
             request.input = request.input.with_provider_model(self.model_for(cli)?);
         }
         self.select_runner(request.required_isolation)?;
+        if request.required_isolation != IsolationClass::MicroVm
+            && self.pinned_account(&request.input)?.is_some_and(|account| account.paid_by_key())
+        {
+            return Err(run_error(AgentRunError::AccountCredentialUnavailable));
+        }
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
         self.resolve_run_launch(request.required_isolation, cli)?;
         if self.require_account_pool

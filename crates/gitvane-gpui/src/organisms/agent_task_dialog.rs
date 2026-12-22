@@ -11,13 +11,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_TASK_BASE_BRANCH_ID, AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID, AGENT_TASK_BRANCH_ID,
-    AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID,
+    AGENT_TASK_ACCOUNT_ID, AGENT_TASK_BASE_BRANCH_ID, AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID,
+    AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID,
     AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
 };
 use crate::model::{
-    AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, TASK_FIELD_COUNT,
-    TASK_KINDS, TaskField, TaskKind, TaskKindOption,
+    AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, RunAccount,
+    TASK_FIELD_COUNT, TASK_KINDS, TaskField, TaskKind, TaskKindOption, account_name,
 };
 use crate::molecules::{
     FocusTrap, SelectState, disabled_radio_row, inspector_field_row, labeled_input, radio_row,
@@ -125,8 +125,33 @@ fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRun
     )
 }
 
+fn account_select(
+    draft: &AgentTaskDraft,
+    accounts: &[RunAccount],
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
+    let value = match draft.account() {
+        Some(id) => account_name(accounts, id),
+        None => copy::RUN_ACCOUNT_AUTOMATIC,
+    };
+    let automatic = (copy::RUN_ACCOUNT_AUTOMATIC.to_owned(), AgentRunAction::PickTaskAccount(None));
+    let choices = accounts.iter().map(|account| {
+        (account.name.clone(), AgentRunAction::PickTaskAccount(Some(account.id.clone())))
+    });
+    select_row(
+        AGENT_TASK_ACCOUNT_ID,
+        copy::RUN_ACCOUNT_LABEL,
+        value.to_owned(),
+        SelectState { open: draft.account_menu(), enabled: true },
+        AgentRunAction::SetTaskAccountMenu,
+        std::iter::once(automatic).chain(choices).collect(),
+        on_action,
+    )
+}
+
 fn task_panel(
     draft: &AgentTaskDraft,
+    accounts: &[RunAccount],
     repository: &Path,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
@@ -151,6 +176,7 @@ fn task_panel(
             )
         }))
         .children((!draft.branches().is_empty()).then(|| base_branch_select(draft, on_action)))
+        .child(account_select(draft, accounts, on_action))
         .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
         .children(match draft.kind() {
             TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),
@@ -180,6 +206,7 @@ fn task_panel(
 
 pub fn agent_task_dialog(
     task: Option<(&AgentTaskDraft, &Path)>,
+    accounts: &[RunAccount],
     focus: &FocusHandle,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Option<AnyElement> {
@@ -187,7 +214,7 @@ pub fn agent_task_dialog(
         let dismiss = Rc::clone(on_action);
         deferred(
             modal_frame_sized(
-                task_panel(draft, repository, on_action),
+                task_panel(draft, accounts, repository, on_action),
                 theme::AGENT_TASK_MODAL_WIDTH_PX,
             )
             .bg(theme::MODAL_SCRIM.rgba())

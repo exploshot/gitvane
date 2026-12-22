@@ -253,7 +253,10 @@ pub enum FlowEditCommand {
         node: String,
         #[arg(long, help = "Agent role")]
         role: Option<String>,
-        #[arg(long, help = "Agent: auto, codex, claude or a gpt- or claude- model")]
+        #[arg(
+            long,
+            help = "Agent: auto, codex, claude, a gpt- or claude- model, or account:ID for one model account"
+        )]
         provider: Option<String>,
         #[arg(long, help = "Parallel agents")]
         concurrency: Option<u32>,
@@ -673,7 +676,7 @@ async fn run_remote_execution(
                 (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN)
             }
             FlowRunCommand::Start { id, version, package } => {
-                let definition = remote_saved_definition(&id, version).await?;
+                let definition = saved_definition(&id, version).await?;
                 (
                     FlowOperation::Start {
                         flow_id: id,
@@ -770,7 +773,7 @@ fn record_definition(record: FlowRecord, version: Option<u32>) -> Result<FlowDef
         .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))
 }
 
-async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
+pub(crate) async fn saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
     let store = connection()?;
     if id == flows::BUILTIN_FLOW_ID {
         flows::ensure_builtin(&store).await?;

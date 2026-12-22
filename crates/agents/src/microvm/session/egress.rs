@@ -259,10 +259,14 @@ pub(super) async fn accept_egress<P: EgressPeer>(
             verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
         });
     }
-    let refresh_failed = matches!(
-        &outcome.response,
-        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-    );
+    let run_ending = match &outcome.response {
+        Err(Error::AgentRun {
+            reason:
+                reason
+                @ (AgentRunError::SubscriptionRefreshFailed | AgentRunError::SpendingLimitReached),
+        }) => Some(reason.clone()),
+        _ => None,
+    };
     for decision in outcome.decisions {
         let delivery = inner.emit_egress(decision, flow).await;
         if !matches!(delivery, Ok(true)) {
@@ -271,17 +275,11 @@ pub(super) async fn accept_egress<P: EgressPeer>(
                 Err(error) => error,
             };
             send_egress_response(inner, request_id, &response_host, Err(error), flow).await?;
-            if refresh_failed {
-                return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
-            }
-            return Ok(());
+            return run_ending.map_or(Ok(()), |reason| Err(Error::AgentRun { reason }));
         }
     }
     send_egress_response(inner, request_id, &response_host, outcome.response, flow).await?;
-    if refresh_failed {
-        return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
-    }
-    Ok(())
+    run_ending.map_or(Ok(()), |reason| Err(Error::AgentRun { reason }))
 }
 
 pub(super) fn egress_event_host(raw: &str) -> Result<EgressHost> {

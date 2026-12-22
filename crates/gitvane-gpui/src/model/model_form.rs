@@ -1,7 +1,7 @@
 use gitvane_core::model_providers::ModelKeyService;
 use providers::model_keys::ModelSecret;
 use shared_types::account_registry::{
-    OPENROUTER_DEFAULT_MODEL, OPENROUTER_SERVICE_URL, validate_service_url,
+    OPENROUTER_DEFAULT_MODEL, OPENROUTER_SERVICE_URL, RunSpendingLimit, validate_service_url,
 };
 use team_docs::Zeroizing;
 
@@ -43,6 +43,8 @@ pub enum ModelField {
     Url,
     Model,
     Key,
+    LimitUsd,
+    LimitTokens,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,6 +80,7 @@ impl ModelLane {
 pub enum ModelFormRefusal {
     Incomplete(ModelField),
     InvalidEndpoint,
+    InvalidLimit(&'static str),
 }
 
 impl ModelFormRefusal {
@@ -85,6 +88,7 @@ impl ModelFormRefusal {
         match self {
             Self::Incomplete(_) => copy::MODEL_FORM_INCOMPLETE,
             Self::InvalidEndpoint => copy::MODEL_FORM_ENDPOINT_INVALID,
+            Self::InvalidLimit(_) => copy::MODEL_FORM_LIMIT_INVALID,
         }
     }
 
@@ -92,6 +96,7 @@ impl ModelFormRefusal {
         match self {
             Self::Incomplete(field) => copy::account_field_required(field.label()),
             Self::InvalidEndpoint => copy::MODEL_ENDPOINT_HELP.to_owned(),
+            Self::InvalidLimit(help) => help.to_owned(),
         }
     }
 }
@@ -103,6 +108,8 @@ impl ModelField {
             Self::Url => copy::MODEL_FIELD_ENDPOINT,
             Self::Model => copy::MODEL_FIELD_MODEL,
             Self::Key => copy::MODEL_FIELD_KEY,
+            Self::LimitUsd => copy::MODEL_FIELD_LIMIT_USD,
+            Self::LimitTokens => copy::MODEL_FIELD_LIMIT_TOKENS,
         }
     }
 
@@ -112,6 +119,7 @@ impl ModelField {
             Self::Url => copy::MODEL_FIELD_ENDPOINT_PLACEHOLDER,
             Self::Model => copy::MODEL_FIELD_MODEL_PLACEHOLDER,
             Self::Key => copy::MODEL_FIELD_KEY_PLACEHOLDER,
+            Self::LimitUsd | Self::LimitTokens => copy::MODEL_FIELD_LIMIT_PLACEHOLDER,
         }
     }
 }
@@ -128,11 +136,23 @@ enum Mode {
         account: String,
         revision: String,
     },
+    Limit {
+        account: String,
+        limit: RunSpendingLimit,
+        revision: String,
+    },
     Remove {
         account: String,
         label: String,
         revision: String,
     },
+}
+
+fn limit_help(limit: RunSpendingLimit) -> &'static str {
+    match limit {
+        RunSpendingLimit::UsdCents(_) => copy::MODEL_LIMIT_USD_HELP,
+        RunSpendingLimit::Tokens(_) => copy::MODEL_LIMIT_TOKENS_HELP,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,6 +163,7 @@ pub struct ModelForm {
     label: String,
     url: String,
     model: String,
+    limit: String,
     key: KeyText,
     cap: usize,
 }
@@ -156,6 +177,7 @@ impl Default for ModelForm {
             label: String::new(),
             url: String::new(),
             model: String::new(),
+            limit: String::new(),
             key: KeyText::default(),
             cap: theme::MODEL_MIN_CONCURRENCY,
         }
@@ -182,6 +204,7 @@ impl ModelForm {
                 Some((copy::MODEL_ACTION_REPLACE_KEY, copy::MODEL_ACTION_REPLACE_KEY))
             }
             Mode::Rename { .. } => Some((copy::MODEL_RENAME_TITLE, copy::MODEL_RENAME_SUBMIT)),
+            Mode::Limit { .. } => Some((copy::MODEL_ACTION_LIMIT, copy::MODEL_LIMIT_SUBMIT)),
         }
     }
 
@@ -195,6 +218,14 @@ impl ModelForm {
 
     pub fn open_rename(&mut self, account: String, label: String, revision: String) {
         *self = Self { mode: Mode::Rename { account, revision }, label, ..Self::default() };
+    }
+
+    pub fn open_limit(&mut self, account: String, limit: RunSpendingLimit, revision: String) {
+        *self = Self {
+            mode: Mode::Limit { account, limit, revision },
+            limit: limit.amount_text(),
+            ..Self::default()
+        };
     }
 
     pub fn open_remove(&mut self, account: String, label: String, revision: String) {
@@ -213,6 +244,7 @@ impl ModelForm {
         match self.mode {
             Mode::Add => Some(self.lane.help()),
             Mode::ReplaceKey { .. } => Some(copy::MODEL_REPLACE_HELP),
+            Mode::Limit { limit, .. } => Some(limit_help(limit)),
             _ => None,
         }
     }
@@ -256,6 +288,12 @@ impl ModelForm {
             }
             (Mode::ReplaceKey { .. }, _) => &[ModelField::Key],
             (Mode::Rename { .. }, _) => &[ModelField::Label],
+            (Mode::Limit { limit: RunSpendingLimit::UsdCents(_), .. }, _) => {
+                &[ModelField::LimitUsd]
+            }
+            (Mode::Limit { limit: RunSpendingLimit::Tokens(_), .. }, _) => {
+                &[ModelField::LimitTokens]
+            }
             (Mode::Closed | Mode::Remove { .. }, _) => &[],
         }
     }
@@ -266,6 +304,7 @@ impl ModelForm {
             ModelField::Url => &self.url,
             ModelField::Model => &self.model,
             ModelField::Key => &self.key.0,
+            ModelField::LimitUsd | ModelField::LimitTokens => &self.limit,
         }
     }
 
@@ -275,6 +314,7 @@ impl ModelForm {
             ModelField::Url => self.url = text,
             ModelField::Model => self.model = text,
             ModelField::Key => self.key = KeyText(Zeroizing::new(text)),
+            ModelField::LimitUsd | ModelField::LimitTokens => self.limit = text,
         }
     }
 
@@ -294,6 +334,13 @@ impl ModelForm {
             Mode::Rename { account, revision } => Ok(ManagedCommand::RenameModel {
                 account: account.clone(),
                 label,
+                revision: revision.clone(),
+            }),
+            Mode::Limit { account, limit, revision } => Ok(ManagedCommand::SetModelLimit {
+                account: account.clone(),
+                limit: limit
+                    .parse_amount(&self.limit)
+                    .map_err(|_| ModelFormRefusal::InvalidLimit(limit_help(*limit)))?,
                 revision: revision.clone(),
             }),
             Mode::ReplaceKey { account } => Ok(ManagedCommand::ReplaceModelKey {

@@ -283,6 +283,7 @@ fn model_account_pool_for_clock(
                 enabled: true,
                 concurrency_cap: MODEL_ACCOUNT_CAP,
                 automatic_use: false,
+                run_limit: None,
                 created_at_unix_seconds: ACCOUNT_TIMESTAMP,
                 updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
             })
@@ -2255,6 +2256,7 @@ async fn idle_claude_run() -> IdleWake {
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
@@ -2960,6 +2962,7 @@ async fn run_services_binds_egress_to_credential_id_not_pool_account_id() {
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
@@ -3077,6 +3080,7 @@ async fn waiting_subscription_fixture() -> WaitingSubscriptionFixture {
             enabled: true,
             concurrency_cap: MODEL_ACCOUNT_CAP,
             automatic_use: false,
+            run_limit: None,
             created_at_unix_seconds: ACCOUNT_TIMESTAMP,
             updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
         }],
@@ -4386,6 +4390,7 @@ async fn idle_author_flow(deliver: bool) -> IdleAuthorFlow {
         enabled: true,
         concurrency_cap: MODEL_ACCOUNT_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };

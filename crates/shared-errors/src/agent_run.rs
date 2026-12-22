@@ -54,6 +54,8 @@ pub enum AgentRunError {
     AccountCredentialUnavailable,
     #[error("subscription credential refresh failed; sign in to the model account again")]
     SubscriptionRefreshFailed,
+    #[error("the run reached the spending limit of its model account")]
+    SpendingLimitReached,
     #[error("agent run {run_id} exhausted its limit attempts after {attempts} starts")]
     LimitAttemptsExhausted { run_id: String, attempts: u64 },
     #[error("agent run {run_id} reached the model pool binding cap with {bindings} bindings")]

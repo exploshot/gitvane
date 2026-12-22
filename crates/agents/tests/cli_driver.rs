@@ -143,6 +143,7 @@ fn pool_fixture() -> Result<Arc<AccountPool>> {
                 enabled: true,
                 concurrency_cap: POOL_ACCOUNT_CAP,
                 automatic_use: false,
+                run_limit: None,
                 created_at_unix_seconds: ACCOUNT_TIMESTAMP,
                 updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
             })

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::AgentCli;
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{
@@ -39,6 +40,7 @@ pub const FLOW_AGENT_CODEX: &str = "codex";
 pub const FLOW_AGENT_CLAUDE: &str = "claude";
 pub const FLOW_AGENT_CHOICES: [&str; 3] =
     [FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CODEX, FLOW_AGENT_CLAUDE];
+const ACCOUNT_PREFIX: &str = "account:";
 const CODEX_MODEL_PREFIX: &str = "gpt-";
 const CLAUDE_MODEL_PREFIX: &str = "claude-";
 
@@ -46,10 +48,20 @@ const CLAUDE_MODEL_PREFIX: &str = "claude-";
 pub enum FlowAgent {
     Automatic,
     Chosen { cli: AgentCli, model: Option<ModelField> },
+    Account(AccountId),
 }
 
 impl FlowAgent {
+    pub fn account_value(account: &AccountId) -> String {
+        format!("{ACCOUNT_PREFIX}{account}")
+    }
+
     pub fn parse(value: &str) -> Result<Self> {
+        if let Some(account) = value.strip_prefix(ACCOUNT_PREFIX) {
+            return AccountId::try_from(account.to_owned())
+                .map(Self::Account)
+                .map_err(|_| rejected(FlowRejection::UnknownAgent));
+        }
         let (cli, model) = match value {
             FLOW_AGENT_AUTOMATIC => return Ok(Self::Automatic),
             FLOW_AGENT_CODEX => (AgentCli::Codex, None),
@@ -69,6 +81,7 @@ impl FlowAgent {
             Self::Chosen { cli, model: Some(model) } => {
                 input.with_selected_cli(*cli).with_provider_model(model.clone())
             }
+            Self::Account(account) => input.with_account_pin(account.clone()),
         }
     }
 }

@@ -733,7 +733,10 @@ async fn run_local(
     run_with_services_mode(command, local, store, &services, json).await
 }
 
-fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
+pub(crate) fn parse_run_request(
+    request: &str,
+    model: Option<String>,
+) -> Result<AgentRunRequest, Failure> {
     let mut request: AgentRunRequest = parse_payload(request, REQUEST_INVALID)?;
     if let Some(model) = model {
         request.input = request.input.with_provider_model(ModelField::new(model)?);
@@ -1353,6 +1356,13 @@ fn remote_unavailable() -> Failure {
         },
     }
     .into()
+}
+
+pub async fn subscription_snapshot(store: Arc<SqlStore>, root: &Path) -> Result<Output, Failure> {
+    let profile_root = model_providers::model_provider_profile_root(root);
+    let mut snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
+    snapshot.accounts.retain(|account| !account.paid_by_key());
+    bounded_output(SNAPSHOT_COMMAND, &snapshot, model_text(&snapshot))
 }
 
 pub async fn model_with_store(

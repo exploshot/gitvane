@@ -56,6 +56,16 @@ impl AgentsView {
         );
     }
 
+    pub(super) fn load_accounts(&mut self, cx: &mut Context<Self>) {
+        let work = self.runs_backend.accounts();
+        self.runs_job(
+            RunsJob::load(None),
+            work,
+            |view, accounts, _| view.model.set_accounts(accounts),
+            cx,
+        );
+    }
+
     pub(super) fn release_task(&mut self) {
         self.update_task(|draft| draft.set_pending(false));
     }

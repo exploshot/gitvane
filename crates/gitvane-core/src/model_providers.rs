@@ -11,7 +11,7 @@ use shared_errors::{
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    DEFAULT_ACCOUNT_CONCURRENCY_CAP, LoginEmail,
+    DEFAULT_ACCOUNT_CONCURRENCY_CAP, LoginEmail, RunSpendingLimit,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -44,6 +44,7 @@ const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task failed";
 const UNKNOWN_ACCOUNT_FIELD: &str = "accounts";
+const KEY_HANDLE_FIELD: &str = "accounts.credential.handle";
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
@@ -124,10 +125,17 @@ pub struct ModelProviderAccount {
     pub login_command: Option<String>,
     pub login_email: LoginEmail,
     pub automatic_use: bool,
+    pub run_limit: Option<RunSpendingLimit>,
     pub service_url: Option<String>,
     pub model: Option<String>,
     pub key_check: Option<ModelKeyCheck>,
     pub key_refusal: Option<ModelKeyRefusal>,
+}
+
+impl ModelProviderAccount {
+    pub fn paid_by_key(&self) -> bool {
+        matches!(self.lane, ModelProviderLane::ApiKey | ModelProviderLane::Service)
+    }
 }
 
 #[derive(Serialize)]
@@ -370,35 +378,45 @@ fn mutate_prepared(
     mutation: AccountRegistryMutation,
 ) -> Result<PreparedSnapshot> {
     if let AccountRegistryMutation::Add(profile) = &mutation
-        && !account_usable(profile)
+        && let Some(handle) = profile.credential.key_handle()
     {
-        return Err(Error::OpenAiKeysDisabled);
-    }
-    let removed = match &mutation {
-        AccountRegistryMutation::Remove(account) => Some(account.clone()),
-        _ => None,
-    };
-    let stored_key = match &removed {
-        Some(account) => {
-            let (registry, _) = store.load_configured_account_registry_revision()?;
-            let own = model_key_handle(account.as_str());
-            registry
-                .accounts()
-                .iter()
-                .any(|profile| profile.credential.key_handle() == Some(own.as_str()))
-                .then_some(own)
+        if handle != model_key_handle(profile.id.as_str()) {
+            return Err(Error::AccountRegistry {
+                reason: AccountRegistryRejection::InvalidCredentialReference {
+                    field: KEY_HANDLE_FIELD,
+                },
+            });
         }
-        None => None,
-    };
+        if !account_usable(profile) {
+            return Err(Error::OpenAiKeysDisabled);
+        }
+    }
+    if let AccountRegistryMutation::Remove(account) = &mutation {
+        remove_stored_key(&store, expected_revision.clone(), account)?;
+    }
     let (registry, revision) =
         store.mutate_configured_account_registry(expected_revision, mutation)?;
-    if let Some(account) = &removed {
-        key_checks()?.remove(account.as_str());
-    }
-    if let Some(handle) = stored_key {
-        delete_model_key(&handle)?;
-    }
     prepare_applied_mutation(store, profile_root, &registry, revision)
+}
+
+fn remove_stored_key(store: &SqlStore, revision: String, account: &AccountId) -> Result<()> {
+    store.require_removable_model_account(revision, account.clone())?;
+    key_checks()?.remove(account.as_str());
+    let registry = store.load_configured_account_registry()?;
+    let own = |profile: &&AccountProfile| &profile.id == account;
+    let Some(handle) =
+        registry.accounts().iter().find(own).and_then(|profile| profile.credential.key_handle())
+    else {
+        return Ok(());
+    };
+    let shared = registry
+        .accounts()
+        .iter()
+        .any(|profile| &profile.id != account && profile.credential.key_handle() == Some(handle));
+    if shared {
+        return Ok(());
+    }
+    delete_model_key(handle).map_err(|_| Error::ModelKeyRemovalFailed)
 }
 
 fn prepare_applied_mutation(
@@ -509,6 +527,9 @@ fn account_view(
         login_command,
         login_email,
         automatic_use: profile.automatic_use,
+        run_limit: profile
+            .run_spending_limit()
+            .map_err(|reason| Error::AccountRegistry { reason })?,
         service_url: profile.credential.service_url(profile.tool).map(str::to_owned),
         model: profile.credential.endpoint_model().map(str::to_owned),
         key_check: last_check.and_then(std::result::Result::ok),
@@ -958,6 +979,7 @@ fn new_profile(registry: &AccountRegistry, tool: AccountToolKind) -> Result<Acco
         enabled: true,
         concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: now,
         updated_at_unix_seconds: now,
     })

@@ -1,4 +1,4 @@
-use shared_types::account_registry::AccountToolKind;
+use shared_types::account_registry::{AccountProfile, AccountToolKind, RunSpendingLimit};
 
 pub const MODEL_CLAUDE_NAME: &str = "Claude Code";
 pub const MODEL_CODEX_NAME: &str = "Codex";
@@ -44,12 +44,25 @@ pub const MODEL_LANE_COMPATIBLE: &str = "Other OpenAI-style service";
 pub const MODEL_LANE_OPENAI: &str = "OpenAI API key (experimental)";
 pub const MODEL_KEY_NOT_STORED: &str = "no API key stored";
 pub const MODEL_EXPERIMENTAL_OFF: &str = "off, OpenAI API keys are experimental";
-pub const MODEL_AUTOMATIC: &str = "used for automatic runs";
-pub const MODEL_ONLY_CHOSEN: &str = "only when chosen for a run";
+pub const MODEL_AUTOMATIC: &str =
+    "paid by key, runs move here when subscriptions are at their limit or busy";
+pub const MODEL_ONLY_CHOSEN: &str = "paid by key, only when chosen for a run";
 pub const MODEL_ACTION_TEST_KEY: &str = "Test key";
 pub const MODEL_ACTION_REPLACE_KEY: &str = "Replace key";
-pub const MODEL_ACTION_AUTOMATIC: &str = "Use for automatic runs";
-pub const MODEL_ACTION_ONLY_CHOSEN: &str = "Do not use for automatic runs";
+pub const MODEL_ACTION_AUTOMATIC: &str = "Use when subscriptions are at their limit or busy";
+pub const MODEL_ACTION_ONLY_CHOSEN: &str = "Use only when chosen for a run";
+pub const MODEL_ACTION_LIMIT: &str = "Spending limit per run";
+pub const MODEL_LIMIT_SUBMIT: &str = "Save limit";
+pub const MODEL_FIELD_LIMIT_USD: &str = "US dollars per run";
+pub const MODEL_FIELD_LIMIT_TOKENS: &str = "Tokens per run";
+pub const MODEL_FIELD_LIMIT_PLACEHOLDER: &str = "Limit";
+pub const MODEL_FORM_LIMIT_INVALID: &str = "The spending limit is not usable";
+pub const MODEL_LIMIT_USD_HELP: &str = "A run ends when the cost the service reports reaches this \
+    limit. The request that crosses it still finishes.";
+pub const MODEL_LIMIT_TOKENS_HELP: &str = "This service does not report a cost, so a run ends \
+    when it has used this many tokens. Tokens read from the cache count one tenth. The request \
+    that crosses the limit still finishes.";
+pub const MODEL_KEY_KEPT: &str = "The API key could not be deleted";
 pub const MODEL_LOGIN_EMAIL_UNREADABLE: &str = "The signed-in account email could not be read";
 pub const MODEL_COOLING_INVALID: &str = "The cooling time is out of range";
 pub const JOB_MODEL_SIGNING_IN: &str = "Signing in to a model provider";
@@ -72,7 +85,7 @@ pub const MODEL_RENAME_TITLE: &str = "Rename account";
 pub const MODEL_ADD_SUBMIT: &str = "Add connection";
 pub const MODEL_RENAME_SUBMIT: &str = "Save label";
 pub const MODEL_REMOVE_TITLE: &str = "Remove this connection?";
-pub const MODEL_REMOVE_WARNING: &str = "Removing this account also deletes the API key GitVane stored for it. A CLI sign-in and its files remain.";
+pub const MODEL_REMOVE_WARNING: &str = "Removing this account also deletes its API key from the system keychain. A CLI sign-in and its files remain.";
 pub const MODEL_REMOVE_CONFIRM: &str = "Confirm removal";
 pub const MODEL_FIELD_LABEL: &str = "Account label";
 pub const MODEL_FIELD_LABEL_PLACEHOLDER: &str = "Label";
@@ -101,6 +114,21 @@ pub fn tool_name(tool: AccountToolKind) -> &'static str {
         AccountToolKind::ClaudeCode => MODEL_CLAUDE_NAME,
         AccountToolKind::Codex => MODEL_CODEX_NAME,
     }
+}
+
+pub const RUN_ACCOUNT_LABEL: &str = "Account";
+pub const RUN_ACCOUNT_AUTOMATIC: &str = "Automatic";
+pub const RUN_ACCOUNT_MISSING: &str = "Account not available";
+const RUN_ACCOUNT_PAID_BY_KEY: &str = "paid by key";
+
+pub fn run_account_name(account: &AccountProfile) -> String {
+    let mut parts = vec![account.label.as_str(), tool_name(account.tool)];
+    parts.extend(account.paid_by_key().then_some(RUN_ACCOUNT_PAID_BY_KEY));
+    parts.join(MODEL_SEPARATOR)
+}
+
+pub fn model_run_limit(limit: RunSpendingLimit) -> String {
+    format!("at most {limit} per run")
 }
 
 pub fn model_cooling(time: &str, estimated: bool) -> String {

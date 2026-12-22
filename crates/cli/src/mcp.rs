@@ -1,6 +1,5 @@
 use crate::commands::account::{AccountCommand, ProviderAccountCommand};
-use crate::commands::agent::AgentCommand;
-use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
+use crate::commands::agent::{self, AgentCommand, ModelCommand, OWNERS_COMMAND, OwnershipPage};
 use crate::commands::agent_conflict;
 use crate::commands::branch::BranchCommand;
 use crate::commands::git::{
@@ -8,6 +7,7 @@ use crate::commands::git::{
 };
 use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
+use crate::mcp_model_keys::admit_model_accounts;
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
 use crate::{Cli, Command, GlobalArgs, Target, commands};
@@ -1936,6 +1936,16 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
+    admit_model_accounts(&command).await?;
+    if matches!(
+        &command,
+        Command::Agent { command: AgentCommand::Model { command: ModelCommand::Snapshot } }
+    ) && global.remote.is_none()
+    {
+        let root = crate::data_dir::app_data_dir()?;
+        let store = Arc::new(store::open_peer_sql_store(&root)?);
+        return agent::subscription_snapshot(store, &root).await;
+    }
     if let Command::Pr { command: pr_command } = &mut command
         && pr_command.needs_mcp_account_scope()
         && global.remote.is_some()

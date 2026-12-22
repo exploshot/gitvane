@@ -40,6 +40,13 @@ pub fn tool_for_cli(cli: AgentCli) -> AccountToolKind {
     }
 }
 
+pub fn cli_for_tool(tool: AccountToolKind) -> AgentCli {
+    match tool {
+        AccountToolKind::Codex => AgentCli::Codex,
+        AccountToolKind::ClaudeCode => AgentCli::ClaudeCode,
+    }
+}
+
 pub fn tool_for_cli_id(id: &str) -> Option<AccountToolKind> {
     [AccountToolKind::Codex, AccountToolKind::ClaudeCode]
         .into_iter()

@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::copy;
+use shared_types::account_registry::AccountId;
 use shared_types::review_target::ReviewTarget;
 use shared_types::{BranchRef, RefKind};
 use workspace_runtime::agent_author::MAX_AUTHOR_TITLE_BYTES;
@@ -93,6 +94,7 @@ pub struct TaskSubmission {
     pub instructions: String,
     pub review: Option<ReviewTarget>,
     pub base_branch: Option<String>,
+    pub account: Option<AccountId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +132,8 @@ pub struct AgentTaskDraft {
     branches: Vec<String>,
     base_branch: Option<String>,
     branch_menu: bool,
+    account: Option<AccountId>,
+    account_menu: bool,
 }
 
 impl AgentTaskDraft {
@@ -172,6 +176,23 @@ impl AgentTaskDraft {
 
     pub fn set_branch_menu(&mut self, open: bool) {
         self.branch_menu = open;
+    }
+
+    pub fn account(&self) -> Option<&AccountId> {
+        self.account.as_ref()
+    }
+
+    pub fn pick_account(&mut self, account: Option<AccountId>) {
+        self.account = account;
+        self.account_menu = false;
+    }
+
+    pub fn account_menu(&self) -> bool {
+        self.account_menu
+    }
+
+    pub fn set_account_menu(&mut self, open: bool) {
+        self.account_menu = open;
     }
 
     pub fn kind(&self) -> TaskKind {
@@ -241,6 +262,7 @@ impl AgentTaskDraft {
             instructions: self.trimmed(TaskField::Instructions),
             review: self.review_target(),
             base_branch: self.base_branch.clone(),
+            account: self.account.clone(),
         })
     }
 }

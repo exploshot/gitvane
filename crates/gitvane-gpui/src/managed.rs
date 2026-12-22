@@ -101,6 +101,15 @@ fn account(id: String) -> Result<AccountId> {
     AccountId::try_from(id).map_err(|reason| Error::AccountRegistry { reason })
 }
 
+async fn change_model_accounts(
+    store: Arc<SqlStore>,
+    root: &Path,
+    revision: String,
+    mutation: AccountRegistryMutation,
+) -> Result<Option<EngineOutcome>> {
+    model_providers::mutate_with_probe(store, root, revision, mutation).await.map(|_| None)
+}
+
 fn engine_runtime(engine: Option<RepositoryRuntime>) -> Result<RepositoryRuntime> {
     engine.ok_or(Error::RepositoryNotInSession { path: None })
 }
@@ -782,31 +791,23 @@ impl ManagedBackend {
                 ManagedCommand::SetModelEnabled { account: id, enabled, revision } => {
                     let mutation =
                         AccountRegistryMutation::SetEnabled { account: account(id)?, enabled };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::RenameModel { account: id, label, revision } => {
                     let mutation = AccountRegistryMutation::Rename { account: account(id)?, label };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::SetModelConcurrency { account: id, cap, revision } => {
                     let mutation = AccountRegistryMutation::SetConcurrency {
                         account: account(id)?,
                         concurrency_cap: cap,
                     };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::ReorderModels { order, revision } => {
                     let order = order.into_iter().map(account).collect::<Result<Vec<_>>>()?;
                     let mutation = AccountRegistryMutation::Reorder(order);
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::AddModel { service, label, key, cap } => {
                     let account = NewKeyAccount {
@@ -836,13 +837,19 @@ impl ManagedBackend {
                         account: account(id)?,
                         automatic_use,
                     };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
+                }
+                ManagedCommand::SetModelLimit { account: id, limit, revision } => {
+                    let mutation = AccountRegistryMutation::SetRunLimit {
+                        account: account(id)?,
+                        limit: limit.amount(),
+                    };
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::BeginRenameModel { .. }
                 | ManagedCommand::BeginRemoveModel { .. }
                 | ManagedCommand::BeginReplaceModelKey(_)
+                | ManagedCommand::BeginModelLimit { .. }
                 | ManagedCommand::BeginRemoveTracker(_)
                 | ManagedCommand::BeginEditTracker(_)
                 | ManagedCommand::BeginRevokeConsent { .. }
@@ -856,9 +863,7 @@ impl ManagedBackend {
                 }
                 ManagedCommand::RemoveModel { account: id, revision } => {
                     let mutation = AccountRegistryMutation::Remove(account(id)?);
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::ActivateLayer(name) => {
                     user_layers::activate(&data_dir, &name).await.map(|_| None)

@@ -157,6 +157,13 @@ impl RunServices {
         now: i64,
     ) -> Result<AgentRunRecord> {
         let stop = self.stop_terminal_guest(current, entry).await?;
+        if let Some(RunnerStopVerdict::Exited(
+            evidence @ RunnerExitEvidence::MicroVm(GuestExit::SpendingLimitReached),
+        )) = stop.as_ref().map(RunnerStopReport::verdict)
+        {
+            self.terminal_failure_transition(current, entry, evidence.run_failure()).await?;
+            return self.store.get_agent_run(current.run.run_id).await;
+        }
         let invalid_cause = {
             let output = entry.output_slot.value.lock().await;
             match output.as_ref() {
@@ -347,6 +354,9 @@ impl RunServices {
                 RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::HostRejected {
                     cause,
                 })) => RunFailure::RunnerHostRejected { cause },
+                RunnerLiveness::Exited(
+                    evidence @ RunnerExitEvidence::MicroVm(GuestExit::SpendingLimitReached),
+                ) => evidence.run_failure(),
                 _ => failure,
             }
         } else {

@@ -42,7 +42,8 @@ use workspace_runtime::flow_service;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::model::{
-    ExtraBusPages, RunBusSnapshot, RunToolingSnapshot, TaskSubmission, throughput_window_start_ms,
+    ExtraBusPages, RunAccount, RunBusSnapshot, RunToolingSnapshot, TaskSubmission, run_accounts,
+    throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
 
@@ -56,6 +57,7 @@ pub struct AgentRunBackend {
 }
 
 const ENVIRONMENT_OPERATION: &str = "agent environment";
+const ACCOUNTS_OPERATION: &str = "model accounts";
 
 fn host_unavailable() -> Error {
     Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::InitializationFailed }
@@ -137,13 +139,23 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn accounts(&self) -> RuntimeFuture<Vec<RunAccount>> {
+        let store = Arc::clone(&self.store);
+        run_read_on(&self.handle, async move {
+            run_blocking(ACCOUNTS_OPERATION, move || {
+                Ok(run_accounts(&store.load_configured_account_registry()?))
+            })
+            .await
+        })
+    }
+
     pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
         self.with_engine(move |engine| async move {
             let repository = path
                 .to_str()
                 .map(str::to_owned)
                 .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            let TaskSubmission { title, instructions, review, base_branch } = submission;
+            let TaskSubmission { title, instructions, review, base_branch, account } = submission;
             let head = match base_branch {
                 Some(name) => engine
                     .session
@@ -158,7 +170,7 @@ impl AgentRunBackend {
                 None => engine.head_oid(path).await?,
             };
             let services = engine.agent_run_services()?;
-            let request = match review {
+            let mut request = match review {
                 Some(target) => {
                     review_run_request(
                         &engine.session,
@@ -173,6 +185,12 @@ impl AgentRunBackend {
                 }
                 None => author_run_request(&services, &repository, &head, &title, &instructions)?,
             };
+            if let Some(account) = account {
+                request.input =
+                    services.pin_run_cli(request.kind, request.input.with_account_pin(account))?;
+                request.required_isolation =
+                    services.effective_isolation_for(request.kind, Some(&request.input))?;
+            }
             submit_agent_run(&services, request).await
         })
     }

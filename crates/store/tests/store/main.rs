@@ -67,6 +67,8 @@ mod legacy_state_notice;
 mod mcp_approvals;
 #[path = "../migration_seam.rs"]
 mod migration_seam;
+#[path = "../model_key_account_migration.rs"]
+mod model_key_account_migration;
 #[path = "../multiplan.rs"]
 mod multiplan;
 #[path = "../multiplan_goal_migration.rs"]

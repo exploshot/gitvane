@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use gitvane_gpui::model::{
-    DrawingError, ImageDimensions, ImagePreview, drawing_preview, excalidraw_drawing,
+    DiffModel, DrawingError, FileState, ImageDimensions, ImageNotice, ImagePreview, PendingImage,
+    drawing_preview, excalidraw_drawing, image_preview,
 };
 use gitvane_gpui::theme;
-use gpui::SvgRenderer;
+use gpui::{Image, ImageFormat, SvgRenderer};
 use serde_json::{Value, json};
+use shared_types::{DiffBlob, DiffFile, DiffFileStatus, ImageBlobRead};
 
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
@@ -70,11 +73,12 @@ fn untrusted_elements_are_counted_and_never_reach_the_picture() {
         element("image", json!({ "fileId": "vector" })),
         element("image", json!({ "fileId": "missing" })),
         element("ellipse", json!({ "x": 1e12 })),
+        element("ellipse", json!({ "strokeColor": "nocolor" })),
         element("ellipse", json!({ "strokeColor": "url(#a)\"/><image href=\"file:///etc/passwd" })),
         json!("not an element"),
     ]))
     .expect("the rest of the drawing renders");
-    assert_eq!(drawing.undrawn, 7);
+    assert_eq!(drawing.undrawn, 8);
     assert!(!drawing.svg.contains("href") && !drawing.svg.contains("url("));
 }
 
@@ -88,6 +92,84 @@ fn oversized_empty_and_foreign_files_are_refused() {
     assert_eq!(refused(&scene(vec![path])), DrawingError::TooLarge);
     let huge = json!({ "backgroundColor": "#ffffff", "width": 9_000, "height": 9_000 });
     assert_eq!(refused(&scene(vec![element("ellipse", huge); 200])), DrawingError::TooLarge);
+    let stacked = json!({ "text": "W\n".repeat(20_000), "fontSize": 2048, "lineHeight": 1e-6,
+        "strokeWidth": 0, "width": 2048, "height": 2048 });
+    assert_eq!(refused(&scene(vec![element("text", stacked)])), DrawingError::TooLarge);
+    let wide = json!({ "text": "W".repeat(20_000), "fontSize": 2048, "strokeWidth": 0 });
+    assert_eq!(refused(&scene(vec![element("text", wide)])), DrawingError::TooLarge);
+    let zigzag: Vec<[usize; 2]> = (0..90_000).map(|at| [at % 2_000, at % 2 * 2_000]).collect();
+    let filled = json!({ "points": zigzag, "backgroundColor": "red", "strokeWidth": 0 });
+    assert_eq!(refused(&scene(vec![element("freedraw", filled)])), DrawingError::TooLarge);
     assert_eq!(refused(&scene(Vec::new())), DrawingError::Empty);
     assert_eq!(refused(b"{\"elements\": 3}"), DrawingError::Malformed);
+}
+
+fn moved(from: &str, to: &str, oid: &str) -> DiffFile {
+    let blob = DiffBlob { oid: Some(oid.to_owned()), bytes: 1 };
+    DiffFile {
+        context: None,
+        context_unavailable_reason: None,
+        old_path: Some(from.to_owned()),
+        new_path: Some(to.to_owned()),
+        status: DiffFileStatus::Renamed,
+        binary: false,
+        old_blob: Some(blob.clone()),
+        new_blob: Some(blob),
+        encoding: None,
+        hunks: Vec::new(),
+    }
+}
+
+#[test]
+fn raw_svg_named_as_a_drawing_is_never_rendered() {
+    let mut model = DiffModel::default();
+    let generation = model.begin("drawings");
+    model.apply(
+        generation,
+        Ok(vec![moved("a.excalidraw", "b.excalidraw", "1"), moved("a.svg", "b.svg", "2")]),
+    );
+    let mut pending = model.pending_images();
+    pending.sort_by(|left, right| left.oid.cmp(&right.oid));
+    let named = |oid: &str, drawing| PendingImage { oid: oid.to_owned(), drawing };
+    assert_eq!(pending, [named("1", true), named("2", false)]);
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#.to_vec();
+    let previews = pending.into_iter().map(|image| {
+        let size = svg.len() as u64;
+        let mime_type = "image/svg+xml".to_owned();
+        let read = ImageBlobRead::Ready { mime_type, bytes: svg.clone(), size };
+        let loaded = image_preview(read, image.drawing, SvgRenderer::new(Arc::new(())));
+        model.apply_image(generation, &image.oid, Ok(loaded));
+        model.preview(Some(&image.oid)).cloned()
+    });
+    let previews: Vec<_> = previews.collect();
+    assert!(matches!(previews[0], Some(ImagePreview::Notice(ImageNotice::Unsupported { .. }))));
+    assert!(matches!(previews[1], Some(ImagePreview::Ready(_))));
+}
+
+#[test]
+fn svg_pictures_load_no_file_they_name() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("pixel.png");
+    std::fs::write(&path, STANDARD.decode(PIXEL).expect("pixel")).expect("write pixel");
+    let painted = |href: &str| {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><image width="4" height="4" href="{href}"/></svg>"#
+        );
+        let picture = Image::from_bytes(ImageFormat::Svg, svg.into_bytes())
+            .to_image_data(SvgRenderer::new(Arc::new(())))
+            .expect("picture");
+        picture.as_bytes(0).expect("frame").iter().any(|byte| *byte != 0)
+    };
+    assert!(painted(&format!("data:image/png;base64,{PIXEL}")));
+    assert!(!painted(path.to_str().expect("pixel path")));
+}
+
+#[test]
+fn a_drawing_that_cannot_be_drawn_stays_readable_as_text() {
+    let conflict = "<<<<<<< ours\n{}\n=======\n{}\n>>>>>>> theirs\n";
+    let state = FileState::read("flow.excalidraw", conflict.into()).expect("text");
+    assert!(matches!(state, FileState::Ready(text) if text == conflict));
+    let drawn = scene(vec![element("rectangle", json!({}))]);
+    let state = FileState::read("flow.excalidraw", drawn).expect("drawing");
+    assert!(matches!(state, FileState::Drawing(_)));
 }

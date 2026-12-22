@@ -15,20 +15,6 @@ pub enum RevisionBrowserAction {
     Close,
 }
 
-pub enum RevisionFile {
-    Text(Vec<u8>),
-    Drawing(ImagePreview),
-}
-
-impl RevisionFile {
-    pub fn read(path: &str, bytes: Vec<u8>) -> Self {
-        match git_engine::is_drawing_path(path.as_bytes()) {
-            true => Self::Drawing(drawing_preview(&bytes)),
-            false => Self::Text(bytes),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub enum FileState {
     #[default]
@@ -39,14 +25,19 @@ pub enum FileState {
 }
 
 impl FileState {
-    pub fn settle(&mut self, outcome: Result<RevisionFile>) -> Option<Error> {
-        let settled = outcome.and_then(|file| match file {
-            RevisionFile::Drawing(preview) => Ok(Self::Drawing(preview)),
-            RevisionFile::Text(bytes) => String::from_utf8(bytes)
-                .map(Self::Ready)
-                .map_err(|error| Error::Validation { reason: error.to_string() }),
-        });
-        match settled {
+    pub fn read(path: &str, bytes: Vec<u8>) -> Result<Self> {
+        if git_engine::is_drawing_path(path.as_bytes())
+            && let preview @ ImagePreview::Ready(_) = drawing_preview(&bytes)
+        {
+            return Ok(Self::Drawing(preview));
+        }
+        String::from_utf8(bytes)
+            .map(Self::Ready)
+            .map_err(|error| Error::Validation { reason: error.to_string() })
+    }
+
+    pub fn settle(&mut self, outcome: Result<Self>) -> Option<Error> {
+        match outcome {
             Ok(state) => {
                 *self = state;
                 None
@@ -292,7 +283,7 @@ impl RevisionBrowserModel {
         Some((open.path.as_str(), open.line, &open.state))
     }
 
-    pub fn apply_file(&mut self, generation: u64, outcome: Result<RevisionFile>) -> Option<Error> {
+    pub fn apply_file(&mut self, generation: u64, outcome: Result<FileState>) -> Option<Error> {
         if !self.file_gate.admits(generation) {
             return None;
         }

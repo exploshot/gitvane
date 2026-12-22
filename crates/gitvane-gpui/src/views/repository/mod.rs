@@ -2884,13 +2884,14 @@ impl RepositoryView {
     }
 
     fn load_images(&mut self, generation: u64, slot: DiffSlot, cx: &mut Context<Self>) {
+        let renderer = cx.svg_renderer();
         let loads = self
             .slot_diff(slot)
             .pending_images()
             .into_iter()
-            .map(|oid| {
-                let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
-                (oid, loading)
+            .map(|image| {
+                let oid = image.oid.clone();
+                (oid, self.runtime.image_blob(self.path.clone(), image, renderer.clone()))
             })
             .collect();
         load_diff_images(

@@ -2114,7 +2114,7 @@ impl ReviewView {
             return;
         };
         let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
-            if self.repository_unlinked() {
+            if self.repository_unlinked() && !self.model.shows_drawing_text() {
                 let line = copy::REVIEW_IMAGE_UNLINKED.to_owned();
                 self.notice_once(ReviewNotice::ImageUnlinked, line, cx);
             }
@@ -2126,12 +2126,17 @@ impl ReviewView {
             match view.model.apply_local_diff(generation, outcome) {
                 Ok(DiffEffect::Applied) => {
                     view.apply_pending_jump();
+                    let renderer = cx.svg_renderer();
                     let loads = view
                         .model
                         .diff()
                         .pending_images()
                         .into_iter()
-                        .map(|oid| (oid.clone(), view.runtime.image_blob(path.clone(), oid)))
+                        .map(|image| {
+                            let oid = image.oid.clone();
+                            let renderer = renderer.clone();
+                            (oid, view.runtime.image_blob(path.clone(), image, renderer))
+                        })
                         .collect();
                     load_diff_images(
                         &view.jobs,

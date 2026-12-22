@@ -26,7 +26,7 @@ use crate::model::diff_syntax::{
     Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
 use crate::model::diff_threads::{LineKey, file_path, marked_lines, weave_threads};
-use crate::model::excalidraw::ImageLoad;
+use crate::model::excalidraw::drawing_preview;
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::{
@@ -266,6 +266,7 @@ pub struct ReadyImage {
     pub bytes: u64,
     pub dimensions: ImageDimensions,
     pub undrawn: usize,
+    pub view: Option<[i32; 4]>,
 }
 
 #[derive(Debug, Clone)]
@@ -340,18 +341,32 @@ fn image_format(mime: &str) -> Option<ImageFormat> {
     }
 }
 
-pub fn image_preview(
-    read: ImageBlobRead,
-    measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
-) -> (ImagePreview, Option<Error>) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingImage {
+    pub oid: String,
+    pub drawing: bool,
+}
+
+pub type LoadedImage = (ImagePreview, Option<Error>);
+
+pub fn image_preview(read: ImageBlobRead, drawing: bool, renderer: SvgRenderer) -> LoadedImage {
     let notice = |notice| (ImagePreview::Notice(notice), None);
     match read {
+        ImageBlobRead::Ready { mime_type, bytes, .. }
+            if drawing && mime_type == git_engine::EXCALIDRAW_MIME =>
+        {
+            (drawing_preview(&bytes), None)
+        }
+        ImageBlobRead::Ready { size, .. } if drawing => {
+            notice(ImageNotice::Unsupported { bytes: size })
+        }
         ImageBlobRead::Ready { mime_type, bytes, size } => match image_format(&mime_type) {
             Some(format) => {
                 let image = Arc::new(Image::from_bytes(format, bytes));
-                match measure(&image) {
+                match ImageDimensions::measure(&image, renderer) {
                     Ok(dimensions) => {
-                        let ready = ReadyImage { image, bytes: size, dimensions, undrawn: 0 };
+                        let ready =
+                            ReadyImage { image, bytes: size, dimensions, undrawn: 0, view: None };
                         (ImagePreview::Ready(ready), None)
                     }
                     Err(error) => {
@@ -450,13 +465,14 @@ fn line_text(line: &DiffLine) -> &str {
     line.content.trim_end_matches(['\r', '\n'])
 }
 
+fn named(file: &DiffFile, known: fn(&[u8]) -> bool) -> bool {
+    [&file.old_path, &file.new_path].into_iter().flatten().any(|path| known(path.as_bytes()))
+}
+
 fn previewable(file: &DiffFile) -> bool {
-    let named = |known: fn(&[u8]) -> bool| {
-        [&file.old_path, &file.new_path].into_iter().flatten().any(|path| known(path.as_bytes()))
-    };
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
-    named(git_engine::is_drawing_path)
-        || (file.binary || (moved && file.hunks.is_empty())) && named(git_engine::is_image_path)
+    let opaque = file.binary || (moved && file.hunks.is_empty());
+    named(file, git_engine::is_drawing_path) || (opaque && named(file, git_engine::is_image_path))
 }
 
 fn blob_oid(blob: &Option<DiffBlob>) -> Option<&String> {
@@ -1060,18 +1076,13 @@ impl DiffModel {
         &mut self,
         generation: u64,
         oid: &str,
-        outcome: Result<ImageLoad>,
-        measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
+        outcome: Result<LoadedImage>,
     ) -> DiffEffect {
         if !self.gate.admits(generation) {
             return DiffEffect::Stale;
         }
         match outcome {
-            Ok(load) => {
-                let (preview, unreadable) = match load {
-                    ImageLoad::Blob(read) => image_preview(read, measure),
-                    ImageLoad::Drawn(preview) => (preview, None),
-                };
+            Ok((preview, unreadable)) => {
                 self.images.insert(oid.to_owned(), preview);
                 match (unreadable, self.images.get(oid)) {
                     (Some(error), _) => DiffEffect::Failed(error.to_string()),
@@ -1088,8 +1099,17 @@ impl DiffModel {
         }
     }
 
-    pub fn pending_images(&self) -> Vec<String> {
-        self.images.keys().cloned().collect()
+    pub fn pending_images(&self) -> Vec<PendingImage> {
+        let drawings: HashSet<&String> = self
+            .files
+            .iter()
+            .filter(|file| named(file, git_engine::is_drawing_path))
+            .flat_map(|file| blob_oids(file))
+            .collect();
+        self.images
+            .keys()
+            .map(|oid| PendingImage { oid: oid.clone(), drawing: drawings.contains(oid) })
+            .collect()
     }
 
     pub fn generation(&self) -> u64 {

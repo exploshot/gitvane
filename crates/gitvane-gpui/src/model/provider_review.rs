@@ -1465,6 +1465,12 @@ impl ProviderReviewModel {
         Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
     }
 
+    pub fn shows_drawing_text(&self) -> bool {
+        self.selected_file().is_some_and(|file| {
+            file.patch.is_some() && git_engine::is_drawing_path(file.path.as_bytes())
+        })
+    }
+
     pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
         let file = self.selected_file()?;
         let request = self.request.as_ref()?;

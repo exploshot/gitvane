@@ -3,12 +3,10 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use git_engine::EXCALIDRAW_MIME;
 use gpui::Image;
 use image::{ImageFormat, ImageReader};
 use serde::Deserialize;
 use serde_json::Value;
-use shared_types::ImageBlobRead;
 
 use crate::model::{ImageDimensions, ImageNotice, ImagePreview, ReadyImage};
 use crate::theme;
@@ -16,6 +14,12 @@ use crate::theme;
 const PAPER: &str = "#ffffff";
 const NO_PAINT: &str = "none";
 const TRANSPARENT: &str = "transparent";
+const NAMED_COLORS: [&str; 16] = [
+    "aqua", "black", "blue", "fuchsia", "gray", "green", "lime", "maroon", "navy", "olive",
+    "purple", "red", "silver", "teal", "white", "yellow",
+];
+const HEX_MARK: char = '#';
+const HEX_LENGTHS: [usize; 4] = [3, 4, 6, 8];
 const DELETED_FIELD: &str = "isDeleted";
 const DATA_SCHEME: &str = "data:";
 const BASE64_MARK: &str = ";base64,";
@@ -24,11 +28,6 @@ const CUBIC_TENSION: f64 = 6.0;
 const FULL_OPACITY: f64 = 100.0;
 
 type Point = [f64; 2];
-
-pub enum ImageLoad {
-    Blob(ImageBlobRead),
-    Drawn(ImagePreview),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrawingError {
@@ -42,6 +41,7 @@ pub struct Drawing {
     pub svg: String,
     pub dimensions: ImageDimensions,
     pub undrawn: usize,
+    pub view: [i32; 4],
 }
 
 #[derive(Deserialize)]
@@ -128,6 +128,7 @@ struct Element {
 struct Shape {
     markup: String,
     corners: Vec<Point>,
+    glyph_area: f64,
 }
 
 struct Extent {
@@ -160,16 +161,25 @@ struct Sheet<'a> {
     characters: usize,
     image_bytes: usize,
     image_pixels: u64,
+    lines: usize,
     dashes: f64,
     painted: f64,
+    traced: f64,
+    widest_stroke: f64,
 }
 
 fn paint(value: &str) -> Option<&str> {
     if value == TRANSPARENT {
         return Some(NO_PAINT);
     }
-    let plain = |mark: char| mark == '#' || mark.is_ascii_alphanumeric();
-    (!value.is_empty() && value.chars().all(plain)).then_some(value)
+    let known = match value.strip_prefix(HEX_MARK) {
+        Some(digits) => {
+            HEX_LENGTHS.contains(&digits.len())
+                && digits.chars().all(|digit| digit.is_ascii_hexdigit())
+        }
+        None => NAMED_COLORS.contains(&value),
+    };
+    known.then_some(value)
 }
 
 fn escaped(text: &str) -> String {
@@ -230,6 +240,10 @@ fn arrowhead(tip: Point, tail: Point) -> String {
     format!(r#"<path fill="none" stroke-dasharray="none" d="{head}"/>"#)
 }
 
+fn glyph_area(text: &str, size: f64) -> f64 {
+    text.chars().count() as f64 * size * size
+}
+
 fn dash_array(dash: f64, gap: f64) -> String {
     format!(r#" stroke-dasharray="{dash:.2} {gap:.2}""#)
 }
@@ -241,10 +255,7 @@ fn data_url_payload(url: &str) -> Option<&str> {
 fn raster(payload: &str) -> Option<(ImageFormat, u64)> {
     let bytes = STANDARD.decode(payload).ok()?;
     let format = image::guess_format(&bytes).ok()?;
-    if !matches!(
-        format,
-        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
-    ) {
+    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) {
         return None;
     }
     let (width, height) =
@@ -269,7 +280,8 @@ impl Element {
     fn framed(&self, markup: String) -> Shape {
         let [left, top] = self.origin();
         let (right, bottom) = (left + self.width.abs(), top + self.height.abs());
-        Shape { markup, corners: vec![[left, top], [right, top], [right, bottom], [left, bottom]] }
+        let corners = vec![[left, top], [right, top], [right, bottom], [left, bottom]];
+        Shape { markup, corners, glyph_area: 0.0 }
     }
 
     fn origin(&self) -> Point {
@@ -309,6 +321,7 @@ impl Element {
             let size = theme::EXCALIDRAW_FRAME_NAME_PX;
             let baseline = y - size / 2.0;
             shape.corners.push([x, baseline - size]);
+            shape.glyph_area = glyph_area(name, size);
             shape.markup.push_str(&format!(
                 r#"<text x="{x:.2}" y="{baseline:.2}" font-size="{size}" font-family="sans-serif" stroke="none" fill="{}">{}</text>"#,
                 theme::EXCALIDRAW_FRAME_INK,
@@ -336,7 +349,7 @@ impl Element {
         if self.start_arrowhead.is_some() {
             markup.push_str(&arrowhead(first, points[1]));
         }
-        Some(Shape { markup, corners: points })
+        Some(Shape { markup, corners: points, glyph_area: 0.0 })
     }
 
     fn words(&self, ink: &str) -> Option<Shape> {
@@ -365,7 +378,7 @@ impl Element {
             ));
         }
         markup.push_str("</g>");
-        Some(self.framed(markup))
+        Some(Shape { glyph_area: glyph_area(text, size), ..self.framed(markup) })
     }
 }
 
@@ -380,8 +393,11 @@ impl<'a> Sheet<'a> {
             characters: 0,
             image_bytes: 0,
             image_pixels: 0,
+            lines: 0,
             dashes: 0.0,
             painted: 0.0,
+            traced: 0.0,
+            widest_stroke: 0.0,
         }
     }
 
@@ -432,7 +448,9 @@ impl<'a> Sheet<'a> {
             .windows(2)
             .map(|pair| (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]))
             .sum();
-        self.painted += length * width;
+        self.traced += length;
+        self.widest_stroke = self.widest_stroke.max(width);
+        self.painted += length * width + shape.glyph_area;
         if fill != NO_PAINT || element.kind == Kind::Image {
             self.painted += (extent.high[0] - extent.low[0]) * (extent.high[1] - extent.low[1]);
         }
@@ -474,7 +492,9 @@ impl<'a> Sheet<'a> {
             .flatten()
             .map(|text| text.len())
             .sum::<usize>();
+        self.lines += element.text.iter().map(|text| text.split('\n').count()).sum::<usize>();
         if self.points > theme::EXCALIDRAW_MAX_POINTS
+            || self.lines > theme::EXCALIDRAW_MAX_TEXT_LINES
             || self.characters > theme::EXCALIDRAW_MAX_TEXT_BYTES
         {
             return Err(DrawingError::TooLarge);
@@ -487,14 +507,15 @@ impl<'a> Sheet<'a> {
 
     fn finish(self, background: Option<&str>) -> Result<Drawing, DrawingError> {
         let extent = Extent::of(self.corners).ok_or(DrawingError::Empty)?;
-        let margin = theme::EXCALIDRAW_MARGIN_PX;
+        let margin = theme::EXCALIDRAW_MARGIN_PX + self.widest_stroke / 2.0;
         let [left, top] = extent.low.map(|edge| edge - margin);
         let [width, height] =
             [0, 1].map(|axis| extent.high[axis] - extent.low[axis] + margin * 2.0);
-        if self.painted > width * height * theme::EXCALIDRAW_MAX_OVERDRAW {
+        let scale = (theme::EXCALIDRAW_MAX_SIDE_PX / width.max(height)).min(1.0);
+        let work = self.painted * scale + self.traced * theme::EXCALIDRAW_EDGE_COST_PX;
+        if work > width * height * scale * theme::EXCALIDRAW_MAX_OVERDRAW {
             return Err(DrawingError::TooLarge);
         }
-        let scale = (theme::EXCALIDRAW_MAX_SIDE_PX / width.max(height)).min(1.0);
         let [across, down] = [width, height].map(|side| (side * scale).max(1.0).round() as u32);
         let sheet = |color: &str| {
             format!(
@@ -511,6 +532,7 @@ impl<'a> Sheet<'a> {
             svg,
             dimensions: ImageDimensions { width: across, height: down },
             undrawn: self.undrawn,
+            view: [left, top, width, height].map(|side| side.round() as i32),
         })
     }
 }
@@ -536,26 +558,16 @@ pub fn excalidraw_drawing(source: &[u8]) -> Result<Drawing, DrawingError> {
 pub fn drawing_preview(source: &[u8]) -> ImagePreview {
     let bytes = source.len() as u64;
     match excalidraw_drawing(source) {
-        Ok(Drawing { svg, dimensions, undrawn }) => ImagePreview::Ready(ReadyImage {
+        Ok(Drawing { svg, dimensions, undrawn, view }) => ImagePreview::Ready(ReadyImage {
             image: Arc::new(Image::from_bytes(gpui::ImageFormat::Svg, svg.into_bytes())),
             bytes,
             dimensions,
             undrawn,
+            view: Some(view),
         }),
         Err(DrawingError::TooLarge) => ImagePreview::Notice(ImageNotice::TooLarge { bytes }),
         Err(DrawingError::Malformed | DrawingError::Empty) => {
             ImagePreview::Notice(ImageNotice::Unsupported { bytes })
-        }
-    }
-}
-
-impl From<ImageBlobRead> for ImageLoad {
-    fn from(read: ImageBlobRead) -> Self {
-        match read {
-            ImageBlobRead::Ready { mime_type, bytes, .. } if mime_type == EXCALIDRAW_MIME => {
-                Self::Drawn(drawing_preview(&bytes))
-            }
-            read => Self::Blob(read),
         }
     }
 }

@@ -87,6 +87,7 @@ use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
+use gpui::SvgRenderer;
 use providers::advisory::FirstRequestAnnouncer;
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
@@ -198,12 +199,12 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FlowDecision, ImageLoad,
-    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources,
-    PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary,
-    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, RevisionFile,
-    SourceOrigin, SourceRequest, SourceSyntax, StackOutcome, StackPlan, commit_range,
-    conversation_comments,
+    AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FileState, FlowDecision,
+    InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft, MarkChange, PageRequest,
+    ParsedSources, PendingImage, PreviewRuntimeState, PreviewTarget, ProviderReference,
+    PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
+    ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome,
+    StackPlan, commit_range, conversation_comments, image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -230,7 +231,7 @@ const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
-const DRAWING_OPERATION: &str = "render_drawing";
+const PICTURE_OPERATION: &str = "read_picture";
 const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
@@ -3355,12 +3356,12 @@ impl RepositoryRuntime {
         path: PathBuf,
         file: String,
         revision: String,
-    ) -> RuntimeFuture<RevisionFile> {
+    ) -> RuntimeFuture<FileState> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = ReadOperation::FileAtRevision { path: file.clone(), revision };
             let bytes = session.load(path, read).await?.into_file_at_revision()?;
-            run_blocking(DRAWING_OPERATION, move || Ok(RevisionFile::read(&file, bytes))).await
+            run_blocking(PICTURE_OPERATION, move || FileState::read(&file, bytes)).await
         })
     }
 
@@ -4520,12 +4521,18 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageLoad> {
+    pub fn image_blob(
+        &self,
+        path: PathBuf,
+        PendingImage { oid, drawing }: PendingImage,
+        renderer: SvgRenderer,
+    ) -> RuntimeFuture<LoadedImage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = session.load(path, ReadOperation::ImageBlob { oid }).await?;
             let blob = read.into_image_blob()?;
-            run_blocking(DRAWING_OPERATION, move || Ok(ImageLoad::from(blob))).await
+            run_blocking(PICTURE_OPERATION, move || Ok(image_preview(blob, drawing, renderer)))
+                .await
         })
     }
 

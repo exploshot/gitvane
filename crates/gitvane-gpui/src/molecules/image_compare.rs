@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, ElementId, ObjectFit, SharedString, Window, div, img, px, relative, rgb};
+use gpui::{App, Div, ElementId, SharedString, Window, div, px, relative, rgb};
 
 use crate::atoms::{
     SliderRange, meta_text, muted_text, skeleton_block, slider_state, slider_value, value_slider,
@@ -10,7 +10,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::IMAGE_SWIPE_SELECTOR;
 use crate::model::{DiffLayout, ImageNotice, ImagePreview, ReadyImage, image_change_line};
-use crate::molecules::FullSizeView;
+use crate::molecules::{FullSizeView, Picture};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -79,8 +79,8 @@ fn face(preview: Option<&ImagePreview>) -> Div {
     }
 }
 
-fn picture(ready: &ReadyImage) -> gpui::Img {
-    img(ready.image.clone()).absolute().size_full().object_fit(ObjectFit::ScaleDown)
+fn picture(ready: &ReadyImage) -> Picture {
+    Picture(ready.image.clone())
 }
 
 fn side(label: &'static str, preview: Option<&ImagePreview>) -> Div {
@@ -158,7 +158,9 @@ impl RenderOnce for ImageCompare {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let swipeable = self.layout == DiffLayout::Unified;
         let body = match both_ready(self.before.as_ref(), self.after.as_ref()) {
-            Some((before, after)) if swipeable => self.swipe(before, after, window, cx),
+            Some((before, after)) if swipeable && before.view == after.view => {
+                self.swipe(before, after, window, cx)
+            }
             _ => layout::row(layout::LOOSE)
                 .flex_1()
                 .min_h_0()

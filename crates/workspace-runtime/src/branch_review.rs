@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::local_review_quality::timestamp;
@@ -117,14 +118,19 @@ pub(crate) fn repository_reviews_document(
     path: &str,
     document: &str,
 ) -> Result<bool> {
-    for branch in git_engine::list_branch_refs(path)? {
-        if branch.kind != RefKind::LocalBranch || branch.name.len() > MAX_BRANCH_BYTES {
-            continue;
-        }
-        let root = review_root(store, path, &branch.name)?;
-        if names_review_document(&ReviewScope::Branch { root, branch: branch.name }, document) {
-            return Ok(true);
-        }
+    let stored = store::branch_review_roots(store, path)?;
+    let names = |root: &str, branch: &str| {
+        let scope = ReviewScope::Branch { root: root.to_owned(), branch: branch.to_owned() };
+        names_review_document(&scope, document)
+    };
+    if stored.iter().any(|(branch, root)| names(root, branch)) {
+        return Ok(true);
+    }
+    let mut branches = git_engine::list_branch_refs(path)?;
+    branches.retain(|branch| branch.kind == RefKind::LocalBranch);
+    let mut roots: BTreeSet<String> = stored.into_iter().map(|(_, root)| root).collect();
+    if let Some(current) = branches.iter().find(|branch| branch.is_head).or(branches.first()) {
+        roots.insert(git_engine::first_parent_root(path, &current.full_name)?);
     }
     let pull_requests = match git_engine::list_local_pull_requests(path)? {
         git_engine::ListLocalPullRequestsOutcome::Listed(pull_requests) => pull_requests,
@@ -132,16 +138,14 @@ pub(crate) fn repository_reviews_document(
             return Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) });
         }
     };
-    for pull_request in pull_requests {
-        let scope = ReviewScope::LocalPullRequest {
-            root: git_engine::first_parent_root(path, &pull_request.base_oid)?,
-            id: pull_request.id.as_str().to_owned(),
-        };
-        if names_review_document(&scope, document) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(roots.iter().any(|root| {
+        branches.iter().any(|branch| names(root, &branch.name))
+            || pull_requests.iter().any(|pull_request| {
+                let id = pull_request.id.as_str().to_owned();
+                let scope = ReviewScope::LocalPullRequest { root: root.clone(), id };
+                names_review_document(&scope, document)
+            })
+    }))
 }
 
 pub(crate) fn scoped_document_name(prefix: &str, root: &str, scope: &str) -> String {

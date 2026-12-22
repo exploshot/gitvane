@@ -153,6 +153,7 @@ async fn peer_document_replicas_converge_over_iroh_through_stored_routes() {
         async move { endpoint.serve(replica, presence).await }
     });
 
+    server.replica.claim(DOCUMENT).unwrap();
     client.replica.remember_peer_address(&server_device, address).unwrap();
     let routes = client.replica.peer_routes().unwrap();
     assert_eq!(routes, vec![(server_device, vec![address])]);
@@ -205,6 +206,7 @@ async fn a_device_trusted_for_one_repository_is_refused_the_documents_of_another
     assert_eq!(outcomes.len(), 1);
     assert!(outcomes[0].result.is_err());
 
+    trusted_replica.claim(DOCUMENT).unwrap();
     let outcomes = sync_against(&trusted_replica, &client, server_device).await;
     assert_eq!(outcomes.len(), 1);
     assert!(outcomes[0].result.is_ok());
@@ -380,32 +382,46 @@ async fn a_peer_of_one_repository_cannot_read_or_write_the_documents_of_another(
     let first_branch = scoped_name("branch-review-threads", &first_root, BRANCH);
     let second_branch = scoped_name("branch-review-threads", &second_root, BRANCH);
     let linked_threads = link_provider(&data_dir, &second).await;
-    let first_documents = ["first-notes".to_owned(), first_branch];
-    let second_documents = ["second-notes".to_owned(), second_branch, linked_threads];
+    let first_documents = ["multiplan-first-notes".to_owned(), first_branch];
+    let second_documents = ["multiplan-second-notes".to_owned(), second_branch, linked_threads];
+    let sealed = |peer: &DeviceKey, document: &str| {
+        let empty = ThreadDocument::new(MERGE_PEER).unwrap().snapshot().unwrap();
+        Some(SignedUpdate::seal(peer, document, &empty).unwrap())
+    };
+    let declined = |answer: Result<Converged>| {
+        matches!(
+            answer,
+            Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch })
+        )
+    };
+    first_replica.claim(&first_documents[0]).unwrap();
+    second_replica.claim(&second_documents[0]).unwrap();
 
-    for document in &first_documents {
-        first_replica.converge(document.clone(), first_peer.device_id(), None).await.unwrap();
-    }
-    for document in &second_documents {
-        second_replica.converge(document.clone(), second_peer.device_id(), None).await.unwrap();
-    }
-
-    let crossings = [
-        (&first_replica, &first_peer, &second_documents[..]),
-        (&second_replica, &second_peer, &first_documents[..]),
+    let sides = [
+        (&first_replica, &first_peer, &first_documents[..], &second_documents[..]),
+        (&second_replica, &second_peer, &second_documents[..], &first_documents[..]),
     ];
-    for (replica, peer, documents) in crossings {
-        assert!(!documents.is_empty());
-        for document in documents {
-            let empty = ThreadDocument::new(MERGE_PEER).unwrap().snapshot().unwrap();
-            let sealed = SignedUpdate::seal(peer, document, &empty).unwrap();
-            for remote in [None, Some(sealed)] {
-                let refused = replica.converge(document.clone(), peer.device_id(), remote).await;
-                assert!(matches!(
-                    refused,
-                    Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch })
-                ));
-            }
+    for (replica, peer, own, foreign) in sides {
+        assert!(!own.is_empty() && !foreign.is_empty());
+        for document in own {
+            let remote = sealed(peer, document);
+            replica.converge(document.clone(), peer.device_id(), remote).await.unwrap();
+        }
+        for document in foreign {
+            let remote = sealed(peer, document);
+            assert!(declined(replica.converge(document.clone(), peer.device_id(), remote).await));
         }
     }
+
+    let unused = "multiplan-unused";
+    let remote = sealed(&first_peer, unused);
+    let answer = first_replica.converge(unused.to_owned(), first_peer.device_id(), remote).await;
+    assert!(declined(answer));
+    let store = store::open_peer_sql_store(&data_dir).unwrap();
+    assert_eq!(store::team_document_repository(&store, unused).unwrap(), None);
+
+    let moved = &second_documents[0];
+    first_replica.converge(moved.clone(), first_peer.device_id(), None).await.unwrap();
+    let remote = sealed(&first_peer, moved);
+    first_replica.converge(moved.clone(), first_peer.device_id(), remote).await.unwrap();
 }

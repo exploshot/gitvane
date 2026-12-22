@@ -151,6 +151,21 @@ pub fn append_team_change_after(
     })
 }
 
+pub fn claim_team_document(store: &SqlStore, document: &str, repository: &str) -> Result<()> {
+    identifier(document)?;
+    identifier(repository)?;
+    let binding = RecordKey::new().text(document);
+    store.durable().commit_optimistic(|snapshot| {
+        let held = snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)?;
+        let mut writes = WriteSet::new();
+        if held.as_ref().is_none_or(|record| record.value != repository) {
+            let expected = held.map_or(RecordVersion::ABSENT, |record| record.version);
+            writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, expected, &repository.to_owned())?;
+        }
+        Ok((writes, ()))
+    })
+}
+
 pub fn create_team_document(
     store: &SqlStore,
     document: &str,

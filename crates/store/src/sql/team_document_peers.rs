@@ -6,7 +6,6 @@ use crate::engine::{
 };
 use crate::pull_request_snapshot::repository_prefix;
 use crate::sql::store as queries;
-use crate::sql::team_docs::{list_team_changes, team_document_repository};
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const PEER_ENTROPY_FAILED: &str = "team document peer id generation failed";
@@ -36,30 +35,7 @@ pub fn team_document_peer(engine: &Engine, repository: &str, document: &str) -> 
     })
 }
 
-pub struct TeamDocumentHolders {
-    pub bound: Option<String>,
-    pub repositories: Vec<String>,
-    pub stored: bool,
-}
-
-pub fn team_document_holders(store: &SqlStore, document: &str) -> Result<TeamDocumentHolders> {
-    let mut repositories = Vec::new();
-    for (key, _) in store.durable().scan(&TEAM_DOCUMENT_PEERS)? {
-        let mut texts = key.texts()?.into_iter();
-        if let (Some(repository), Some(held)) = (texts.next(), texts.next())
-            && held == document
-        {
-            repositories.push(repository);
-        }
-    }
-    Ok(TeamDocumentHolders {
-        bound: team_document_repository(store, document)?,
-        repositories,
-        stored: !list_team_changes(store, document)?.is_empty(),
-    })
-}
-
-pub fn claim_team_document_peer(store: &SqlStore, repository: &str, document: &str) -> Result<u64> {
+pub fn repository_document_peer(store: &SqlStore, repository: &str, document: &str) -> Result<u64> {
     team_document_peer(store.durable().handle()?.as_ref(), repository, document)
 }
 

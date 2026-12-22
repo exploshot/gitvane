@@ -1,7 +1,7 @@
 use crate::jobs::{GitOperationKind, GitScheduler};
 use crate::mutations::MutationAdmission;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
-use crate::team_document_access::{DocumentRequester, require_repository_document};
+use crate::team_document_access::{DocumentRequester, require_held_document};
 use crate::transport::LazyPublication;
 use git_engine::Converged;
 use serde::{Deserialize, Serialize};
@@ -86,13 +86,18 @@ impl TeamDocumentReplica {
                         reason: shared_errors::TeamDocumentRejection::UntrustedPeer,
                     });
                 }
-                require_repository_document(
-                    &store,
-                    &DocumentRequester { path, common: &common, trust_scope: &trust_scope },
-                    &name,
-                )?;
-                let peer = store::claim_team_document_peer(&store, &common, &name)?;
+                if remote.is_some() {
+                    require_held_document(
+                        &store,
+                        &DocumentRequester { path, common: &common, trust_scope: &trust_scope },
+                        &name,
+                    )?;
+                }
+                let peer = store::repository_document_peer(&store, &common, &name)?;
                 let merged = team_docs::open_document(&name, peer)?;
+                if remote.is_none() {
+                    store::claim_team_document(&store, &name, &trust_scope)?;
+                }
                 let mut skipped = Vec::new();
                 merge_local_updates(
                     path,
@@ -272,6 +277,7 @@ pub(crate) fn synchronise(
     let key = crate::team_identity::local_device_key(&store, vault, trust_scope)?;
     let trusted = crate::team_identity::trusted_device_set(&store, trust_scope)?;
     let document = team_docs::open_document(&request.document, peer_id)?;
+    store::claim_team_document(&store, &request.document, trust_scope)?;
     let mut skipped = Vec::new();
     git_engine::fetch_team_documents(path, &request.remote_name, credentials, environment)?;
     git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
@@ -360,6 +366,11 @@ impl PeerDocumentReplica {
         vault: &dyn team_docs::KeyVault,
     ) -> Result<Self, Error> {
         Self::open(scope, admission, scheduler, gate, crate::app_data::app_data_dir()?, vault)
+    }
+
+    pub fn claim(&self, document: &str) -> Result<(), Error> {
+        team_docs::open_document(document, store::fresh_team_document_peer()?)?;
+        store::claim_team_document(&self.store, document, &self.trust_scope)
     }
 
     pub fn key(&self) -> &DeviceKey {

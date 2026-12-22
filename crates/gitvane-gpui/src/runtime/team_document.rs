@@ -255,24 +255,21 @@ impl TeamDocumentRuntime {
         document: String,
     ) -> Result<()> {
         let mut current = session.replica.current.lock().await;
-        if let Some(active) = current.as_mut()
-            && active.repository == repository
-        {
-            active.document = document;
-            active.snapshot = None;
-            return Ok(());
-        }
-        let opening = repository.clone();
-        let replica = run_blocking(TEAM_DOCUMENT_OPERATION, move || {
-            dashboard.peer_document_replica(&opening, &local_key_vault())
-        })
-        .await?;
-        *current = Some(ActiveDocument {
-            repository,
-            document,
-            replica: Arc::new(replica),
-            snapshot: None,
-        });
+        let replica = match current.as_ref().filter(|active| active.repository == repository) {
+            Some(active) => Arc::clone(&active.replica),
+            None => {
+                let opening = repository.clone();
+                Arc::new(
+                    run_blocking(TEAM_DOCUMENT_OPERATION, move || {
+                        dashboard.peer_document_replica(&opening, &local_key_vault())
+                    })
+                    .await?,
+                )
+            }
+        };
+        let (claiming, claimed) = (Arc::clone(&replica), document.clone());
+        run_blocking(TEAM_DOCUMENT_OPERATION, move || claiming.claim(&claimed)).await?;
+        *current = Some(ActiveDocument { repository, document, replica, snapshot: None });
         Ok(())
     }
 

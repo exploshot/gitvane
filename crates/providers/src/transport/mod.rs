@@ -239,6 +239,7 @@ fn is_route_segment(route: &[&str], index: usize) -> bool {
         _ => false,
     }
 }
+const GITHUB_LIST_FIELDS: [&str; 3] = ["check_runs", "jobs", "workflow_runs"];
 const WRITE_REFUSAL_DETAIL_MAX_CHARS: usize = 512;
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
 const BACKGROUND_RESERVE_ACTIVE: &str =
@@ -1683,14 +1684,15 @@ impl ApiClient {
             }
         }
         let value = self.decode_response(response, url, Method::GET.as_str())?;
-        let items = match self.scope().instance().kind() {
-            ProviderKind::GitHub if value.is_object() && value.get("check_runs").is_some() => {
-                crate::wire::list(&value, "check_runs")?.clone()
+        let wrapped = match self.scope().instance().kind() {
+            ProviderKind::GitHub => {
+                GITHUB_LIST_FIELDS.into_iter().find(|field| value.get(*field).is_some())
             }
-            ProviderKind::GitHub if value.is_object() && value.get("jobs").is_some() => {
-                crate::wire::list(&value, "jobs")?.clone()
-            }
-            _ => crate::wire::root_list(&value, "items")?.clone(),
+            ProviderKind::GitLab => None,
+        };
+        let items = match wrapped {
+            Some(field) => crate::wire::list(&value, field)?.clone(),
+            None => crate::wire::root_list(&value, "items")?.clone(),
         };
         Ok(Page {
             items,

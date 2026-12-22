@@ -61,10 +61,11 @@ pub fn untrust_device(store: &SqlStore, repository: &str, device: &str) -> Resul
     let key = trusted_key(repository, device);
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let Some(record) = snapshot.get(&TEAM_TRUSTED_DEVICES, &key)? else {
-            return Ok((writes, false));
-        };
-        writes.delete_if(&TEAM_TRUSTED_DEVICES, &key, record.version)?;
+        let record = snapshot.get(&TEAM_TRUSTED_DEVICES, &key)?;
+        let removed = record.is_some();
+        if let Some(record) = record {
+            writes.delete_if(&TEAM_TRUSTED_DEVICES, &key, record.version)?;
+        }
         let mut trusted_elsewhere = false;
         for (other, _) in snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new())? {
             trusted_elsewhere |= other != key && trusted_device_of(&other)? == device;
@@ -72,7 +73,7 @@ pub fn untrust_device(store: &SqlStore, repository: &str, device: &str) -> Resul
         if !trusted_elsewhere {
             writes.delete_prefix(&TEAM_PEER_ADDRESSES, &RecordKey::new().text(device))?;
         }
-        Ok((writes, true))
+        Ok((writes, removed))
     })
 }
 

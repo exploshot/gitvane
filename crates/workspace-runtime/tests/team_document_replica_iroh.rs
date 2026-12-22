@@ -7,7 +7,7 @@ use std::sync::Arc;
 use agents::{LeaseService, SystemLeaseClock};
 use git_engine::{publish_team_document, read_team_document_updates};
 use providers::team_document_iroh::{Converged, TeamDocumentEndpoint, TeamDocumentReplica};
-use shared_errors::Result;
+use shared_errors::{Error, Result, TeamDocumentRejection};
 use team_docs::{DeviceId, DeviceKey, KeyVault, MultiplanDocument, SignedUpdate};
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -44,8 +44,13 @@ impl KeyVault for MemoryVault {
 struct IrohReplica(Arc<PeerDocumentReplica>);
 
 impl TeamDocumentReplica for IrohReplica {
-    async fn converge(&self, document: String, remote: Option<Vec<u8>>) -> Result<Converged> {
-        self.0.converge(document, remote).await
+    async fn converge(
+        &self,
+        document: String,
+        requester: DeviceId,
+        remote: Option<Vec<u8>>,
+    ) -> Result<Converged> {
+        self.0.converge(document, requester, remote).await
     }
 
     async fn trusted_devices(&self) -> Result<Vec<String>> {
@@ -177,6 +182,12 @@ async fn a_device_trusted_for_one_repository_is_refused_the_documents_of_another
     assert_ne!(trusted_scope, untrusted_scope);
     assert!(trusted_hex.contains(&client_device.to_hex()));
     assert!(!untrusted_replica.trusted_devices().unwrap().contains(&client_device.to_hex()));
+
+    let converged = untrusted_replica.converge(DOCUMENT.to_owned(), client_device, None).await;
+    assert!(matches!(
+        converged,
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer })
+    ));
 
     let outcomes = sync_against(&untrusted_replica, &client, server_device).await;
     assert_eq!(outcomes.len(), 1);

@@ -990,7 +990,7 @@ impl RunToolGrant {
             return Err(invalid("run tool grant"));
         }
         if mixes_retrieval_with_document_edge(&approved_tools) {
-            return Err(tooling_rejection(AgentToolingRejection::Denied));
+            return Err(tooling_rejection(AgentToolingRejection::RetrievalWithDocumentEdge));
         }
         Ok(Self { run_id, fence, configuration_digest, approved_tools, expires_at_ms })
     }

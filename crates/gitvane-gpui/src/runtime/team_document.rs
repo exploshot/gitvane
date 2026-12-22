@@ -7,7 +7,7 @@ use git_engine::Converged;
 use gitvane_core::team_document_endpoint::{
     bind_team_endpoint, local_key_vault, skipped_entry_text,
 };
-use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
+use providers::team_document_iroh::{DeviceId, TeamDocumentEndpoint, TeamDocumentReplica};
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
 use store::SqlStore;
 use tokio::runtime::Handle;
@@ -58,7 +58,12 @@ impl ActiveReplica {
 }
 
 impl TeamDocumentReplica for ActiveReplica {
-    async fn converge(&self, document: String, remote: Option<Vec<u8>>) -> Result<Converged> {
+    async fn converge(
+        &self,
+        document: String,
+        requester: DeviceId,
+        remote: Option<Vec<u8>>,
+    ) -> Result<Converged> {
         let replica = {
             let current = self.current.lock().await;
             let refused =
@@ -69,7 +74,7 @@ impl TeamDocumentReplica for ActiveReplica {
             }
             Arc::clone(&active.replica)
         };
-        let converged = replica.converge(document.clone(), remote).await?;
+        let converged = replica.converge(document.clone(), requester, remote).await?;
         let mut current = self.current.lock().await;
         if let Some(active) = current.as_mut()
             && active.document == document

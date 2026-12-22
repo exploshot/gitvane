@@ -303,19 +303,20 @@ fn bus_schema(tool: BusMcpTool) -> serde_json::Map<String, Value> {
 }
 
 fn schema(tool: GitVaneTool) -> serde_json::Map<String, Value> {
-    let fields: &[&str] = match tool {
-        GitVaneTool::RepositoryStatus => &[],
-        GitVaneTool::CommitDiff => &["path"],
-        GitVaneTool::ReviewSuggestionDraft => &["path", "expectedBaseOid", "body"],
-        GitVaneTool::CommitProposal => &["expectedBaseOid", "message"],
-        GitVaneTool::ConflictProposal => &["path", "expectedBaseOid", "resolution"],
-        GitVaneTool::TeamDocumentEdge => &["document", "from", "to", "edit"],
-        GitVaneTool::CodeGrep => &["pattern", "path"],
-        GitVaneTool::CodeTree => &["path"],
-        GitVaneTool::BlobRead => &["blobOid", "path", "lineRange"],
+    let (required, optional): (&[&str], &[&str]) = match tool {
+        GitVaneTool::RepositoryStatus => (&[], &[]),
+        GitVaneTool::CommitDiff => (&["path"], &[]),
+        GitVaneTool::ReviewSuggestionDraft => (&["path", "expectedBaseOid", "body"], &[]),
+        GitVaneTool::CommitProposal => (&["expectedBaseOid", "message"], &[]),
+        GitVaneTool::ConflictProposal => (&["path", "expectedBaseOid", "resolution"], &[]),
+        GitVaneTool::TeamDocumentEdge => (&["document", "from", "to", "edit"], &[]),
+        GitVaneTool::CodeGrep => (&["pattern"], &["path"]),
+        GitVaneTool::CodeTree => (&[], &["path"]),
+        GitVaneTool::BlobRead => (&["blobOid", "path"], &["lineRange"]),
     };
-    let properties = fields
+    let properties = required
         .iter()
+        .chain(optional)
         .map(|field| {
             let kind = if *field == "lineRange" { "object" } else { "string" };
             ((*field).to_owned(), json!({"type":kind}))
@@ -324,7 +325,7 @@ fn schema(tool: GitVaneTool) -> serde_json::Map<String, Value> {
     let mut schema = serde_json::Map::new();
     schema.insert("type".to_owned(), Value::String("object".to_owned()));
     schema.insert("properties".to_owned(), Value::Object(properties));
-    schema.insert("required".to_owned(), json!(fields));
+    schema.insert("required".to_owned(), json!(required));
     schema.insert("additionalProperties".to_owned(), Value::Bool(false));
     schema
 }

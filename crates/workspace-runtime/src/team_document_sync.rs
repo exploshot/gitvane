@@ -51,6 +51,7 @@ pub struct TeamDocumentReplica {
 struct ConvergeIdentity<'a> {
     document: &'a str,
     peer: u64,
+    requester: String,
     merges_remote: bool,
 }
 
@@ -58,11 +59,13 @@ impl TeamDocumentReplica {
     pub async fn converge(
         &self,
         document: String,
+        requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
         let identity = ConvergeIdentity {
             document: &document,
             peer: self.peer,
+            requester: requester.to_hex(),
             merges_remote: remote.is_some(),
         };
         let peer = self.peer;
@@ -82,6 +85,11 @@ impl TeamDocumentReplica {
                     &store::open_peer_sql_store(&data_dir)?,
                     &trust_scope,
                 )?;
+                if !trusted.contains(&requester) {
+                    return Err(Error::TeamDocument {
+                        reason: shared_errors::TeamDocumentRejection::UntrustedPeer,
+                    });
+                }
                 let merged = team_docs::open_document(&name, peer)?;
                 let mut skipped = Vec::new();
                 merge_local_updates(path, &name, peer, merged.as_ref(), &trusted, &mut skipped)?;
@@ -346,10 +354,13 @@ impl PeerDocumentReplica {
     pub async fn converge(
         &self,
         document: String,
+        requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
         let peer = self.store.team_document_peer(self.repository.clone(), document.clone()).await?;
-        TeamDocumentReplica { peer, ..self.template.clone() }.converge(document, remote).await
+        TeamDocumentReplica { peer, ..self.template.clone() }
+            .converge(document, requester, remote)
+            .await
     }
 
     pub fn trusted_devices(&self) -> Result<Vec<String>, Error> {

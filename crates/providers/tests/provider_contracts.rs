@@ -750,6 +750,46 @@ fn github_pull(instance: &ProviderInstance) -> Value {
 }
 
 #[tokio::test]
+async fn github_convert_to_draft_confirms_only_a_draft_receipt() {
+    let mut confirmed = 0;
+    for is_draft in [true, false] {
+        let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+        let mut pull = github_pull(scope.instance());
+        pull["node_id"] = json!("PR_test");
+        let transport = ScriptedTransport::new(vec![
+            response(github_repository(scope.instance())),
+            response(pull.clone()),
+            response(pull),
+            response(json!({"data":{"convertPullRequestToDraft":{
+                "pullRequest":{"id":"PR_test","isDraft":is_draft}}}})),
+        ]);
+        let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let outcome = adapter
+            .pull_request_action(
+                &identity(&scope),
+                7,
+                HEAD,
+                &shared_types::provider::ProviderPullRequestAction::ConvertToDraft,
+            )
+            .await
+            .unwrap();
+        if is_draft {
+            assert!(matches!(outcome, WriteOutcome::Confirmed(())));
+            confirmed += 1;
+        } else {
+            assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
+        }
+        transport.assert_exhausted(4);
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests[3].url().path(), "/graphql");
+        let body: Value =
+            serde_json::from_slice(requests[3].body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body["variables"]["pullRequestId"], "PR_test");
+    }
+    assert_eq!(confirmed, 1);
+}
+
+#[tokio::test]
 async fn github_created_pull_response_confirms_a_real_shaped_201() {
     const REPOSITORY_ID: u64 = 1_356_496_887;
     const PULL_NUMBER: u64 = 16;

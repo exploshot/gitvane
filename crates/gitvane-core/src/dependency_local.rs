@@ -1021,6 +1021,8 @@ impl ReleaseScan {
         aggregate.unchecked = aggregate.unchecked.saturating_sub(settled);
         aggregate.no_stable_release += batch.no_stable_release;
         aggregate.fetched_at_millis = batch.fetched_at_millis;
+        aggregate.first_failure = aggregate.first_failure.take().or(batch.first_failure);
+        aggregate.policy_failure = aggregate.policy_failure.take().or(batch.policy_failure);
         for (ecosystem, count) in batch.failed {
             *aggregate.failed.entry(ecosystem).or_default() += count;
         }
@@ -1051,7 +1053,7 @@ impl FetchedReleases {
     }
 
     pub fn incident(&self) -> Option<Error> {
-        self.first_failure.clone().or_else(|| {
+        self.first_failure.clone().or_else(|| self.policy_failure.clone()).or_else(|| {
             (self.no_stable_release > 0).then(|| Error::DependencyInsights {
                 reason: DependencyInsightsRejection::ReleaseRequestFailed {
                     ecosystem: RELEASE_INCIDENT_SCOPE.to_owned(),

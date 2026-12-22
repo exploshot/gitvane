@@ -10,8 +10,8 @@ use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
-pub use team_docs::PresenceExchange;
-use team_docs::{DeviceId, DeviceKey, MAX_PRESENCE_PAYLOAD_BYTES, rejected};
+pub use team_docs::{DeviceId, PresenceExchange};
+use team_docs::{DeviceKey, MAX_PRESENCE_PAYLOAD_BYTES, rejected};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc};
 
 const ALPN: &[u8] = b"gitvane/team-document/2";
@@ -41,6 +41,7 @@ pub trait TeamDocumentReplica: Send + Sync + 'static {
     fn converge(
         &self,
         document: String,
+        requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> impl Future<Output = Result<Converged>> + Send;
 
@@ -174,10 +175,11 @@ impl TeamDocumentEndpoint {
         addresses: &[SocketAddr],
     ) -> Result<Vec<SkippedTeamDocumentRef>> {
         validated_team_document_identifier(document)?;
+        let requester = *peer;
         let peer = EndpointId::from_bytes(peer.as_bytes())
             .map_err(|_| rejected(TeamDocumentRejection::UntrustedPeer))?;
         require_trusted(replica.trusted_devices(), &peer).await?;
-        let local = replica.converge(document.to_owned(), None).await?;
+        let local = replica.converge(document.to_owned(), requester, None).await?;
         let request = encode_request(document, &local.snapshot)?;
         let target = self.target(peer, addresses);
         let host = peer.to_string();
@@ -199,7 +201,8 @@ impl TeamDocumentEndpoint {
         let response = response.map_err(|_| transport(&host, TransportCause::TimedOut))??;
         let response = decode_response(response, &host)?;
         let mut skipped = local.skipped;
-        for entry in replica.converge(document.to_owned(), Some(response)).await?.skipped {
+        for entry in replica.converge(document.to_owned(), requester, Some(response)).await?.skipped
+        {
             if !skipped.contains(&entry) {
                 skipped.push(entry);
             }
@@ -310,7 +313,8 @@ async fn answer<R: TeamDocumentReplica, P: PresenceExchange>(
         }
         let request = recv.read_to_end(MAX_REQUEST_BYTES).await.map_err(|_| protocol())?;
         let (document, remote_bytes) = decode_request(&request)?;
-        let reply = match replica.converge(document, Some(remote_bytes)).await {
+        let requester = DeviceId::from_bytes(*connection.remote_id().as_bytes());
+        let reply = match replica.converge(document, requester, Some(remote_bytes)).await {
             Ok(merged) => {
                 for skipped in &merged.skipped {
                     tracing::warn!(

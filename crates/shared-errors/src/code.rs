@@ -308,6 +308,7 @@ define_error_codes! {
     Error::AgentHistory { reason: AgentHistoryRejection::ArtifactCapacity } => "agent_history_artifact_capacity", Busy,
     Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable } => "agent_history_storage_unavailable", Internal,
     Error::AgentTooling { reason: AgentToolingRejection::Denied } => "agent_tooling_denied", Refused,
+    Error::AgentTooling { reason: AgentToolingRejection::RetrievalWithDocumentEdge } => "agent_tooling_retrieval_with_document_edge", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::StaleGrant } => "agent_tooling_stale_grant", Conflict,
     Error::AgentTooling { reason: AgentToolingRejection::TimedOut } => "agent_tooling_timed_out", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::Cancelled } => "agent_tooling_cancelled", Refused,

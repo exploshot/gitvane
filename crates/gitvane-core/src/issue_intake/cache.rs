@@ -161,7 +161,13 @@ impl IssueIntake {
                 offset: 0,
                 version: self.cache_version(connection).await?,
             };
-            let stored = issue_cache::load::<StoredIssueOutcome>(&self.store, &key).await?;
+            let stored = match issue_cache::load::<StoredIssueOutcome>(&self.store, &key).await {
+                Ok(stored) => stored,
+                Err(error) => {
+                    issue_cache::invalidate(&self.store, &key).await?;
+                    return Err(error);
+                }
+            };
             let now = now_millis()?;
             if let Some(entry) = &stored
                 && (0..ttl).contains(&(now - entry.fetched_at_millis))
@@ -170,8 +176,8 @@ impl IssueIntake {
                 outcomes.push(entry.outcome.clone());
                 continue;
             }
-            let outcome = match self.preview(repo_path, &id, issue_id, configured.clone()).await {
-                Ok(outcome @ TrackerIssueOutcome::Found { .. }) => {
+            let outcome = match self.preview(repo_path, &id, issue_id, configured.clone()).await? {
+                outcome @ TrackerIssueOutcome::Found { .. } => {
                     let entry = StoredIssueOutcome {
                         outcome: outcome.clone(),
                         fetched_at_millis: now_millis()?,
@@ -179,19 +185,10 @@ impl IssueIntake {
                     issue_cache::save(&self.store, &key, &entry).await?;
                     outcome
                 }
-                Err(error @ Error::JobCancelled { .. }) => return Err(error),
-                Err(_)
-                    if stored.as_ref().is_some_and(|entry| {
-                        (0..ttl).contains(&(now - entry.fetched_at_millis))
-                    }) =>
-                {
-                    stored.map(|entry| entry.outcome).ok_or_else(|| invalid(INVALID_PAGE))?
-                }
-                Ok(outcome) => {
+                outcome => {
                     issue_cache::invalidate(&self.store, &key).await?;
                     outcome
                 }
-                Err(error) => return Err(error),
             };
             outcomes.push(outcome);
         }

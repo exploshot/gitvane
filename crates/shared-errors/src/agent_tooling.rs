@@ -7,6 +7,8 @@ use std::fmt;
 pub enum AgentToolingRejection {
     #[error("agent tool call was denied")]
     Denied,
+    #[error("retrieval tools cannot be granted with the team document edge tool")]
+    RetrievalWithDocumentEdge,
     #[error("agent tool grant is stale")]
     StaleGrant,
     #[error("agent tool call timed out")]

@@ -2,8 +2,9 @@ use loro::{ExportMode, LoroDoc, VersionVector};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use team_docs::{
-    MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS, ReadMarksDocument,
-    ReviewThreadDocument, ThreadAnchor,
+    DeviceKey, KeyVault, MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS,
+    ReadMarksDocument, ReviewThreadDocument, SignedUpdate, ThreadAnchor, ThreadComment,
+    ThreadDocument, ThreadRecord,
 };
 
 const LOCAL_PEER: u64 = 1;
@@ -12,6 +13,22 @@ const SEPARATOR: char = '\u{1f}';
 const POSITION_ONE: &str = "00000000000000000001";
 const OVERSIZE_CHUNK_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHUNKS: usize = 8;
+const OVERSIZE_THREAD_BODY_BYTES: usize = 65_537;
+const SEALED_DOCUMENT: &str = "read-marks-verification";
+
+#[derive(Default)]
+struct MemoryVault(std::cell::RefCell<Option<Vec<u8>>>);
+
+impl KeyVault for MemoryVault {
+    fn read(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.0.borrow().clone())
+    }
+
+    fn write(&self, secret: &[u8]) -> Result<()> {
+        *self.0.borrow_mut() = Some(secret.to_vec());
+        Ok(())
+    }
+}
 
 fn join(parts: &[&str]) -> String {
     parts.join(&SEPARATOR.to_string())
@@ -195,5 +212,34 @@ fn update_that_takes_the_snapshot_over_the_cap_is_refused() -> Result<()> {
         TeamDocumentRejection::TooLarge,
     );
     assert!(local.snapshot()?.len() <= MAX_TEAM_DOCUMENT_BYTES);
+    let key = DeviceKey::load_or_create_marked(&MemoryVault::default())?.0;
+    SignedUpdate::seal(&key, SEALED_DOCUMENT, &local.snapshot()?)?;
+    Ok(())
+}
+
+#[test]
+fn oversize_thread_value_is_refused_and_document_unchanged() -> Result<()> {
+    let local = ThreadDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let record = ThreadRecord {
+        origin: None,
+        path: Some("src/a.rs".to_owned()),
+        line: Some(1),
+        resolved: false,
+        comments: vec![ThreadComment {
+            external_id: None,
+            author: "ann".to_owned(),
+            body: "b".repeat(OVERSIZE_THREAD_BODY_BYTES),
+        }],
+    };
+    let encoded = serde_json::to_string(&record)
+        .map_err(|_| Error::Validation { reason: "encode".to_owned() })?;
+    let remote = remote_of(&before)?;
+    remote
+        .get_map("local_threads")
+        .insert("t1", encoded)
+        .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
+    refused_with(local.merge(&update_of(&remote)?), TeamDocumentRejection::ThreadTooLarge);
+    assert_eq!(local.snapshot()?, before);
     Ok(())
 }

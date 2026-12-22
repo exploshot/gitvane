@@ -189,9 +189,10 @@ impl TeamDocumentReplica for IrohReplica {
     async fn converge(
         &self,
         document: String,
+        requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
-        self.0.converge(document, remote).await
+        self.0.converge(document, requester, remote).await
     }
 
     async fn trusted_devices(&self) -> Result<Vec<String>, Error> {

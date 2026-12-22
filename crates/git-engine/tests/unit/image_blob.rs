@@ -138,3 +138,28 @@ fn concurrent_batch_cannot_evict_entries_pinned_by_another_batch() {
     contender.release().expect("release contender");
     assert!(store.lock().expect("store").pinned.is_empty());
 }
+
+#[test]
+fn listing_unstaged_uassets_writes_no_snapshots() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let path = directory.path().to_str().unwrap();
+    let asset = directory.path().join("asset.uasset");
+    std::fs::write(&asset, b"\0before").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("asset.uasset")).unwrap();
+    index.write().unwrap();
+    std::fs::write(&asset, b"\0after").unwrap();
+    let key = super::repository_key(&repo).unwrap();
+    let assert_no_snapshots = || {
+        let guard = super::snapshots().lock().unwrap();
+        assert_eq!(guard.entries.keys().filter(|(root, _)| root == &key).count(), 0);
+        assert_eq!(guard.locator_paths.keys().filter(|(root, _)| root == &key).count(), 0);
+    };
+    assert_no_snapshots();
+    let files = crate::diff::diff_workdir_to_index(path).unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(files[0].binary);
+    assert_eq!(files[0].new_blob.as_ref().unwrap().working_path.as_deref(), Some("asset.uasset"));
+    assert_no_snapshots();
+}

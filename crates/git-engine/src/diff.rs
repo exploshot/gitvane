@@ -1432,8 +1432,6 @@ fn attach_working_blobs(
         let mut size = metadata.len();
         let snapshot_limit = if crate::image_blob::is_image_path(path) {
             Some(crate::image_blob::MAX_IMAGE_BLOB_BYTES)
-        } else if crate::uasset::is_uasset_path(path) {
-            Some(crate::uasset::MAX_UASSET_BLOB_BYTES)
         } else {
             None
         };
@@ -1455,7 +1453,11 @@ fn attach_working_blobs(
             Some(_) => None,
             None => file.new_blob.as_ref().and_then(|blob| blob.oid.clone()),
         };
-        file.new_blob = Some(DiffBlob { oid, bytes: size });
+        file.new_blob = Some(DiffBlob {
+            working_path: file.new_path.clone().filter(|_| crate::uasset::is_uasset_path(path)),
+            oid,
+            bytes: size,
+        });
     }
     Ok(())
 }
@@ -1505,10 +1507,12 @@ impl DiffAccumulator {
             status,
             binary: false,
             old_blob: (status != DiffFileStatus::Added).then(|| DiffBlob {
+                working_path: None,
                 oid: (!delta.old_file().id().is_zero()).then(|| delta.old_file().id().to_string()),
                 bytes: delta.old_file().size(),
             }),
             new_blob: (status != DiffFileStatus::Deleted).then(|| DiffBlob {
+                working_path: None,
                 oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
                 bytes: delta.new_file().size(),
             }),

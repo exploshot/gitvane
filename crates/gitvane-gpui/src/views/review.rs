@@ -79,8 +79,7 @@ use crate::shortcuts::{
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_PREVIOUS_PULL_REQUEST_ID, ShortcutRegistry,
 };
 use crate::theme;
-use crate::views::diff_images::load_diff_images;
-use crate::views::diff_uassets::load_diff_uassets;
+use crate::views::diff_images::{load_diff_images, load_diff_uassets};
 use crate::views::{
     BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
     drive_hover_card, open_external, pull_request_command_work, spawn_ci_insights,
@@ -2147,7 +2146,9 @@ impl ReviewView {
                         .diff()
                         .pending_uassets()
                         .into_iter()
-                        .map(|oid| (oid.clone(), view.runtime.uasset_summary(path.clone(), oid)))
+                        .map(|(key, source)| {
+                            (key, view.runtime.uasset_summary(path.clone(), source))
+                        })
                         .collect();
                     load_diff_uassets(
                         &view.jobs,

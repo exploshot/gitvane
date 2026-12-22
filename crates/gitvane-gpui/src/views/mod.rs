@@ -4,7 +4,6 @@ mod blame_host;
 mod ci_insights;
 mod dashboard;
 mod diff_images;
-mod diff_uassets;
 mod external_browser;
 mod feedback;
 mod forge_clone;

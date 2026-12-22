@@ -134,8 +134,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::BlameHost;
-use crate::views::diff_images::load_diff_images;
-use crate::views::diff_uassets::load_diff_uassets;
+use crate::views::diff_images::{load_diff_images, load_diff_uassets};
 use crate::views::scoped_view::ScopedView;
 use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
@@ -2913,9 +2912,9 @@ impl RepositoryView {
             .slot_diff(slot)
             .pending_uassets()
             .into_iter()
-            .map(|oid| {
-                let loading = self.runtime.uasset_summary(self.path.clone(), oid.clone());
-                (oid, loading)
+            .map(|(key, source)| {
+                let loading = self.runtime.uasset_summary(self.path.clone(), source);
+                (key, loading)
             })
             .collect();
         load_diff_uassets(

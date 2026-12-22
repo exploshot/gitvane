@@ -67,6 +67,7 @@ impl Default for PackageOptions {
 struct BuiltPackage {
     bytes: Vec<u8>,
     name_count_at: usize,
+    export_offset: usize,
 }
 
 fn build_package(options: &PackageOptions) -> BuiltPackage {
@@ -188,7 +189,7 @@ fn build_package(options: &PackageOptions) -> BuiltPackage {
     patch_i32(&mut header, export_offset_at, export_offset);
     patch_i32(&mut header, import_offset_at, import_offset);
     patch_i32(&mut header, thumbnail_offset_at, thumbnail_offset);
-    BuiltPackage { bytes: header, name_count_at }
+    BuiltPackage { bytes: header, name_count_at, export_offset: export_offset as usize }
 }
 
 #[test]
@@ -298,4 +299,78 @@ fn out_of_range_name_index_is_malformed_not_a_placeholder() {
     };
     let bytes = build_package(&options).bytes;
     assert!(matches!(uasset_summary_from_bytes(&bytes), UassetSummaryRead::Malformed));
+}
+
+#[test]
+fn out_of_range_class_indices_are_malformed_with_or_without_thumbnail() {
+    for with_thumbnail in [false, true] {
+        let options = PackageOptions { with_thumbnail, ..PackageOptions::default() };
+        let package = build_package(&options);
+        for class_index in [-3, 2, i32::MIN] {
+            let mut bytes = package.bytes.clone();
+            patch_i32(&mut bytes, package.export_offset, class_index);
+            assert!(matches!(uasset_summary_from_bytes(&bytes), UassetSummaryRead::Malformed));
+        }
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn working_asset_preview_checks_diff_identity_and_refuses_symlinks() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    let path = directory.path().to_str().unwrap();
+    let bytes = build_package(&PackageOptions::default()).bytes;
+    let asset = directory.path().join("asset.uasset");
+    std::fs::write(&asset, &bytes).unwrap();
+    let source = shared_types::DiffBlob {
+        working_path: Some("asset.uasset".into()),
+        oid: Some(git2::Oid::hash_object(git2::ObjectType::Blob, &bytes).unwrap().to_string()),
+        bytes: bytes.len() as u64,
+    };
+    assert!(matches!(
+        super::read_uasset_summary(path, &source).unwrap(),
+        UassetSummaryRead::Ready { .. }
+    ));
+    let mut changed = bytes.clone();
+    changed[0] ^= 1;
+    std::fs::write(&asset, &changed).unwrap();
+    assert!(matches!(
+        super::read_uasset_summary(path, &source),
+        Err(shared_errors::Error::WorkingFileStale { .. })
+    ));
+    std::fs::remove_file(&asset).unwrap();
+    let outside = directory.path().join("outside");
+    std::fs::write(&outside, &bytes).unwrap();
+    std::os::unix::fs::symlink(&outside, &asset).unwrap();
+    assert!(matches!(
+        super::read_uasset_summary(path, &source).unwrap(),
+        UassetSummaryRead::Unavailable
+    ));
+    drop(repo);
+}
+
+#[test]
+fn oversized_added_working_asset_and_git_object_report_too_large() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    let path = directory.path().to_str().unwrap();
+    let bytes = build_package(&PackageOptions::default()).bytes;
+    let asset = directory.path().join("added.uasset");
+    std::fs::write(&asset, bytes).unwrap();
+    let size = super::MAX_UASSET_BLOB_BYTES as u64 + 1;
+    std::fs::OpenOptions::new().write(true).open(&asset).unwrap().set_len(size).unwrap();
+    let files = crate::diff::diff_workdir_to_index(path).unwrap();
+    assert_eq!(files.len(), 1);
+    let source = files[0].new_blob.as_ref().unwrap();
+    assert_eq!(source.working_path.as_deref(), Some("added.uasset"));
+    assert!(
+        matches!(super::read_uasset_summary(path, source).unwrap(), UassetSummaryRead::TooLarge { size: actual } if actual == size)
+    );
+    let oid = repo.blob(&vec![0; size as usize]).unwrap();
+    let source =
+        shared_types::DiffBlob { working_path: None, oid: Some(oid.to_string()), bytes: size };
+    assert!(
+        matches!(super::read_uasset_summary(path, &source).unwrap(), UassetSummaryRead::TooLarge { size: actual } if actual == size)
+    );
 }

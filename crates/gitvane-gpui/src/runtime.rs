@@ -4527,10 +4527,14 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn uasset_summary(&self, path: PathBuf, oid: String) -> RuntimeFuture<UassetSummaryRead> {
+    pub fn uasset_summary(
+        &self,
+        path: PathBuf,
+        source: shared_types::DiffBlob,
+    ) -> RuntimeFuture<UassetSummaryRead> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.load(path, ReadOperation::UassetSummary { oid }).await?.into_uasset_summary()
+            session.load(path, ReadOperation::UassetSummary { source }).await?.into_uasset_summary()
         })
     }
 

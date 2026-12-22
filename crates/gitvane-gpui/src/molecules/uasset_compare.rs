@@ -41,12 +41,13 @@ fn classify(preview: Option<&UassetPreview>) -> (Option<&UassetReady>, Option<&U
 }
 
 fn changed_text(before: Option<&str>, after: Option<&str>, empty: &'static str) -> String {
+    let safe = |value: &str| safe_row_text(value.to_owned());
     match (before, after) {
         (Some(before), Some(after)) if before != after => {
-            format!("{before}{}{after}", copy::SPACED_ARROW)
+            format!("{}{}{}", safe(before), copy::SPACED_ARROW, safe(after))
         }
-        (_, Some(after)) => after.to_owned(),
-        (Some(before), None) => before.to_owned(),
+        (_, Some(after)) => safe(after),
+        (Some(before), None) => safe(before),
         (None, None) => empty.to_owned(),
     }
 }
@@ -73,10 +74,7 @@ fn safe_row_text(value: String) -> String {
 }
 
 fn field_row(label: &'static str, value: String) -> Div {
-    v_flex()
-        .gap_1()
-        .child(muted_text(label))
-        .child(layout::flexible().truncate().child(safe_row_text(value)))
+    v_flex().gap_1().child(muted_text(label)).child(layout::flexible().child(value))
 }
 
 impl RenderOnce for UassetCompare {

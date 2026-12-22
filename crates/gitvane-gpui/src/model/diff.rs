@@ -536,17 +536,28 @@ fn blob_oids_matching(
         .filter_map(blob_oid)
 }
 
+fn uasset_blobs(file: &DiffFile) -> impl Iterator<Item = (&String, &DiffBlob)> {
+    [&file.old_blob, &file.new_blob]
+        .into_iter()
+        .flatten()
+        .filter(move |_| previewable_matching(file, is_uasset_path))
+        .filter_map(|blob| uasset_key(blob).map(|key| (key, blob)))
+}
+
+fn uasset_key(blob: &DiffBlob) -> Option<&String> {
+    blob.working_path.as_ref().or(blob.oid.as_ref())
+}
+
 fn apply_blob_preview<T, P>(
-    gate: &LoadGate,
+    gate: (&LoadGate, u64),
     store: &mut HashMap<String, P>,
-    generation: u64,
     oid: &str,
     outcome: Result<T>,
     convert: impl FnOnce(T) -> (P, Option<Error>),
     unavailable: P,
     is_unavailable: impl FnOnce(&P) -> bool,
 ) -> DiffEffect {
-    if !gate.admits(generation) {
+    if !gate.0.admits(gate.1) {
         return DiffEffect::Stale;
     }
     match outcome {
@@ -759,13 +770,11 @@ pub fn flatten(
                 before: blob_oid(&entry.old_blob).cloned(),
                 after: blob_oid(&entry.new_blob).cloned(),
             }));
-        } else if previewable_matching(entry, is_uasset_path)
-            && blob_oids_matching(entry, is_uasset_path).next().is_some()
-        {
+        } else if uasset_blobs(entry).next().is_some() {
             rows.extend((0..theme::DIFF_UASSET_BLOCK_ROWS).map(|slice| DiffRow::UassetSlice {
                 slice,
-                before: blob_oid(&entry.old_blob).cloned(),
-                after: blob_oid(&entry.new_blob).cloned(),
+                before: entry.old_blob.as_ref().and_then(uasset_key).cloned(),
+                after: entry.new_blob.as_ref().and_then(uasset_key).cloned(),
             }));
         } else if entry.binary {
             rows.push(DiffRow::Binary);
@@ -1129,8 +1138,8 @@ impl DiffModel {
                     .collect();
                 self.uassets = files
                     .iter()
-                    .flat_map(|file| blob_oids_matching(file, is_uasset_path))
-                    .map(|oid| (oid.clone(), UassetPreview::Loading))
+                    .flat_map(|file| uasset_blobs(file))
+                    .map(|(key, _)| (key.clone(), UassetPreview::Loading))
                     .collect();
                 self.contexts = files.iter().map(|file| initial_gaps(file)).collect();
                 self.folded.clear();
@@ -1160,6 +1169,7 @@ impl DiffModel {
             return DiffEffect::Stale;
         }
         if self.status == DiffStatus::Ready
+            && self.uassets.is_empty()
             && outcome
                 .as_ref()
                 .is_ok_and(|files| files.iter().eq(self.files.iter().map(Arc::as_ref)))
@@ -1182,9 +1192,8 @@ impl DiffModel {
         measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
     ) -> DiffEffect {
         apply_blob_preview(
-            &self.gate,
+            (&self.gate, generation),
             &mut self.images,
-            generation,
             oid,
             outcome,
             |read| image_preview(read, measure),
@@ -1205,9 +1214,8 @@ impl DiffModel {
         measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
     ) -> DiffEffect {
         apply_blob_preview(
-            &self.gate,
+            (&self.gate, generation),
             &mut self.uassets,
-            generation,
             oid,
             outcome,
             |read| uasset_preview(read, measure),
@@ -1216,8 +1224,12 @@ impl DiffModel {
         )
     }
 
-    pub fn pending_uassets(&self) -> Vec<String> {
-        self.uassets.keys().cloned().collect()
+    pub fn pending_uassets(&self) -> Vec<(String, DiffBlob)> {
+        self.files
+            .iter()
+            .flat_map(|file| uasset_blobs(file))
+            .map(|(key, blob)| (key.clone(), blob.clone()))
+            .collect()
     }
 
     pub fn generation(&self) -> u64 {

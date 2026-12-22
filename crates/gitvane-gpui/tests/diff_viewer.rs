@@ -255,3 +255,49 @@ fn chosen_lines_reach_every_hunk_mutation_as_a_line_selection() {
         assert_eq!(carried, selection);
     }
 }
+
+#[test]
+fn oversized_added_asset_has_notice_rows_and_rejects_an_older_preview() {
+    use gitvane_gpui::model::UassetPreview;
+    use shared_types::{DiffBlob, UassetSummaryRead};
+
+    let path = "added.uasset";
+    let size = git_engine::MAX_UASSET_BLOB_BYTES as u64 + 1;
+    let changed = DiffFile {
+        old_path: None,
+        new_path: Some(path.into()),
+        status: DiffFileStatus::Added,
+        binary: true,
+        new_blob: Some(DiffBlob { working_path: Some(path.into()), oid: None, bytes: size }),
+        ..file(Vec::new())
+    };
+    let mut model = DiffModel::default();
+    let first = model.begin("working");
+    assert_eq!(model.apply(first, Ok(vec![changed.clone()])), DiffEffect::Applied);
+    assert_eq!(model.pending_uassets().len(), 1);
+    let rows = model.visible(0..model.len());
+    assert_eq!(
+        rows.iter()
+            .filter(
+                |row| matches!(row, DiffRow::UassetSlice { after: Some(key), .. } if key == path)
+            )
+            .count(),
+        gitvane_gpui::theme::DIFF_UASSET_BLOCK_ROWS
+    );
+    assert_eq!(model.refresh(first, Ok(vec![changed])), DiffEffect::Applied);
+    let second = model.generation();
+    assert_ne!(first, second);
+    assert_eq!(
+        model.apply_uasset(second, path, Ok(UassetSummaryRead::TooLarge { size }), |_| Err(
+            failure()
+        )),
+        DiffEffect::Applied
+    );
+    assert_eq!(
+        model.apply_uasset(first, path, Ok(UassetSummaryRead::Malformed), |_| Err(failure())),
+        DiffEffect::Stale
+    );
+    assert!(
+        matches!(model.uasset_preview(Some(path)), Some(UassetPreview::Notice(UassetSummaryRead::TooLarge { size: actual })) if *actual == size)
+    );
+}

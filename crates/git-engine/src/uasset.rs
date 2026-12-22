@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use git2::{ErrorCode, ObjectType, Oid};
 use shared_errors::Error;
-use shared_types::{UassetPackageSummary, UassetSummaryRead, UassetThumbnail};
+use shared_types::{DiffBlob, UassetPackageSummary, UassetSummaryRead, UassetThumbnail};
 
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
@@ -54,21 +54,6 @@ struct Cursor<'a> {
 struct NameRef {
     index: i32,
     number: i32,
-}
-
-struct StringBudget {
-    remaining: usize,
-}
-
-impl StringBudget {
-    fn new(total: usize) -> Self {
-        Self { remaining: total }
-    }
-
-    fn charge(&mut self, bytes: usize) -> Option<()> {
-        self.remaining = self.remaining.checked_sub(bytes)?;
-        Some(())
-    }
 }
 
 impl<'a> Cursor<'a> {
@@ -135,9 +120,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn read_fname_ref(&mut self) -> Option<NameRef> {
-        let index = self.read_i32()?;
-        let number = self.read_i32()?;
-        Some(NameRef { index, number })
+        Some(NameRef { index: self.read_i32()?, number: self.read_i32()? })
     }
 
     fn skip_fname(&mut self) -> Option<()> {
@@ -147,7 +130,7 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn resolve_name(reference: NameRef, names: &[String], budget: &mut StringBudget) -> Option<String> {
+fn resolve_name(reference: NameRef, names: &[String], budget: &mut usize) -> Option<String> {
     let position = usize::try_from(reference.index).ok()?;
     let base = names.get(position)?;
     let resolved = if reference.number > 0 {
@@ -155,7 +138,7 @@ fn resolve_name(reference: NameRef, names: &[String], budget: &mut StringBudget)
     } else {
         base.clone()
     };
-    budget.charge(resolved.len())?;
+    *budget = budget.checked_sub(resolved.len())?;
     Some(resolved)
 }
 
@@ -304,24 +287,26 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
         object_version_ue5,
         filter_editor_only,
     )?;
-    let mut budget = StringBudget::new(MAX_SUMMARY_STRING_BYTES);
+    let mut budget = MAX_SUMMARY_STRING_BYTES;
     let mut imported_packages = BTreeSet::new();
     for entry in imports.iter().filter(|entry| entry.is_top_level) {
         imported_packages.insert(resolve_name(entry.object_name, &name_table, &mut budget)?);
     }
     let imported_packages = imported_packages.into_iter().collect::<Vec<_>>();
     let (thumbnail_class, thumbnail) = read_thumbnail(bytes, thumbnail_table_offset)?;
-    let asset_class = match thumbnail_class {
-        Some(class) => Some(class),
-        None if export_count > 0 => resolve_export_class(
+    let export_class = if export_count > 0 {
+        resolve_export_class(
             bytes,
             usize::try_from(export_offset).ok()?,
+            export_count,
             &imports,
             &name_table,
             &mut budget,
-        )?,
-        None => None,
+        )?
+    } else {
+        None
     };
+    let asset_class = thumbnail_class.or(export_class);
 
     Some(UassetSummaryRead::Ready {
         summary: UassetPackageSummary { asset_class, engine_version, imported_packages, thumbnail },
@@ -372,21 +357,19 @@ fn read_import_table(
 fn resolve_export_class(
     bytes: &[u8],
     export_offset: usize,
+    export_count: i32,
     imports: &[ImportEntry],
     names: &[String],
-    budget: &mut StringBudget,
+    budget: &mut usize,
 ) -> Option<Option<String>> {
     let mut cursor = Cursor::new(bytes);
     cursor.seek(export_offset)?;
     let class_index = cursor.read_i32()?;
     if class_index >= 0 {
-        return Some(None);
+        return (class_index <= export_count).then_some(None);
     }
     let import_index = usize::try_from(class_index.checked_neg()?.checked_sub(1)?).ok()?;
-    match imports.get(import_index) {
-        Some(entry) => Some(Some(resolve_name(entry.object_name, names, budget)?)),
-        None => Some(None),
-    }
+    Some(Some(resolve_name(imports.get(import_index)?.object_name, names, budget)?))
 }
 
 fn read_thumbnail(
@@ -434,36 +417,37 @@ pub(crate) fn is_uasset_path(path: &[u8]) -> bool {
     crate::image_blob::path_has_extension(path, &[b"uasset"])
 }
 
-pub fn read_uasset_summary(repo_path: &str, oid: &str) -> Result<UassetSummaryRead, Error> {
-    let oid = validated_oid(oid)?;
+pub fn read_uasset_summary(repo_path: &str, source: &DiffBlob) -> Result<UassetSummaryRead, Error> {
     let repo = open_repository(repo_path)?;
-    match crate::image_blob::read_snapshot(crate::image_blob::snapshots(), &repo, oid)? {
-        crate::image_blob::SnapshotRead::Bytes(bytes) => {
-            return Ok(uasset_summary_from_bytes(&bytes));
-        }
-        crate::image_blob::SnapshotRead::Path(path) => {
-            match crate::working_file::inspect_working_blob_at(
-                &crate::working_file::working_root(&repo)?,
-                &path,
-                MAX_UASSET_BLOB_BYTES,
-            )? {
-                crate::working_file::WorkingImageInspection::Ready(inspection) => {
-                    let current = Oid::hash_object_ext(
-                        ObjectType::Blob,
-                        &inspection.bytes,
-                        repo.object_format(),
-                    )
-                    .map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
-                    if current == oid {
-                        return Ok(uasset_summary_from_bytes(&inspection.bytes));
-                    }
+    if let Some(path) = &source.working_path {
+        return match crate::working_file::inspect_working_blob_at(
+            &crate::working_file::working_root(&repo)?,
+            path,
+            MAX_UASSET_BLOB_BYTES,
+        )? {
+            crate::working_file::WorkingImageInspection::Ready(inspection) => {
+                let current =
+                    Oid::hash_object_ext(ObjectType::Blob, &inspection.bytes, repo.object_format())
+                        .map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
+                if inspection.bytes.len() as u64 != source.bytes
+                    || source.oid.as_ref().is_some_and(|oid| *oid != current.to_string())
+                {
+                    return Err(Error::WorkingFileStale { path: path.clone() });
                 }
-                crate::working_file::WorkingImageInspection::TooLarge { .. }
-                | crate::working_file::WorkingImageInspection::Unavailable(_) => {}
+                Ok(uasset_summary_from_bytes(&inspection.bytes))
             }
-        }
-        crate::image_blob::SnapshotRead::Missing => {}
+            crate::working_file::WorkingImageInspection::TooLarge { size } => {
+                Ok(UassetSummaryRead::TooLarge { size })
+            }
+            crate::working_file::WorkingImageInspection::Unavailable(_) => {
+                Ok(UassetSummaryRead::Unavailable)
+            }
+        };
     }
+    let Some(oid) = &source.oid else {
+        return Ok(UassetSummaryRead::Unavailable);
+    };
+    let oid = validated_oid(oid)?;
     let odb = repo.odb().map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
     let (size, kind) = match odb.read_header(oid) {
         Ok(header) => header,

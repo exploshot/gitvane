@@ -147,7 +147,9 @@ fn a_hunk_inside_a_template_literal_is_colored_from_the_full_file() {
         text_line(DiffLineOrigin::Context, 5, "const r = `"),
     ];
     let mut changed = file("src/a.ts", vec![hunk(false, lines)]);
-    let blob = |oid: &str| Some(DiffBlob { oid: Some(oid.to_owned()), bytes: SOURCE.len() as u64 });
+    let blob = |oid: &str| {
+        Some(DiffBlob { working_path: None, oid: Some(oid.to_owned()), bytes: SOURCE.len() as u64 })
+    };
     changed.old_blob = blob("old");
     changed.new_blob = blob("new");
     changed.context = Some(DiffContext {

@@ -187,12 +187,14 @@ pub fn checked_review_file_diff(
         .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
     if projected.status != shared_types::DiffFileStatus::Added {
         projected.old_blob = Some(shared_types::DiffBlob {
+            working_path: None,
             oid: Some(delta.old_file().id().to_string()),
             bytes: delta.old_file().size(),
         });
     }
     if projected.status != shared_types::DiffFileStatus::Deleted {
         projected.new_blob = Some(shared_types::DiffBlob {
+            working_path: None,
             oid: Some(delta.new_file().id().to_string()),
             bytes: delta.new_file().size(),
         });

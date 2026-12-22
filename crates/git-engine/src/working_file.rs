@@ -66,14 +66,6 @@ pub(crate) fn inspect_working_image(
     inspect_working_image_at(&workdir(repo)?, path)
 }
 
-pub(crate) fn snapshot_working_image(
-    repo: &Repository,
-    path: &str,
-    batch: &mut crate::image_blob::SnapshotBatch<'_>,
-) -> Result<WorkingImageHash, Error> {
-    snapshot_working_blob(repo, path, batch, MAX_EDIT_BYTES)
-}
-
 pub(crate) fn snapshot_working_blob(
     repo: &Repository,
     path: &str,

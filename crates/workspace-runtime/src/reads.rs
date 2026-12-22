@@ -372,7 +372,7 @@ pub enum ReadOperation {
         oid: String,
     },
     UassetSummary {
-        oid: String,
+        source: shared_types::DiffBlob,
     },
     ReviewFileDiff {
         base_oid: String,
@@ -2109,8 +2109,8 @@ fn dispatch_read(
         ReadOperation::ImageBlob { oid } => {
             Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
         }
-        ReadOperation::UassetSummary { oid } => {
-            Ok(ReadResult::UassetSummary(git_engine::read_uasset_summary(path, &oid)?))
+        ReadOperation::UassetSummary { source } => {
+            Ok(ReadResult::UassetSummary(git_engine::read_uasset_summary(path, &source)?))
         }
         ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path } => {
             let fork_point = git_engine::resolve_merge_base(path, &base_oid, &head_oid)?;

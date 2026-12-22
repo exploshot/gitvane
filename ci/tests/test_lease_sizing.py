@@ -295,3 +295,31 @@ class LeaseSizingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.module_command_slots([*command, '--engine-leased=false'], {'DAGGER_ENGINE_SLOTS': '3'})
         self.assertIn('DAGGER_ENGINE_MEMORY_BYTES is required on a leased engine', source)
+
+    def test_git_entry_at_or_above_the_temp_root_is_rejected(self):
+        gate = load('temp_root_gate', 'tools/ci/gate.py')
+        real = os.path.lexists
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            temp = base / 'a' / 'tmp'
+            temp.mkdir(parents=True)
+            # only the fixture tree counts: a .git above it on a development machine must not matter
+            inside = lambda path: real(path) and Path(path).is_relative_to(base)
+            with mock.patch.object(gate.tempfile, 'gettempdir', return_value=str(temp)), \
+                    mock.patch.object(gate.os.path, 'lexists', inside):
+                gate.reject_git_above_temp_root()
+                for kind in ('dir', 'file'):
+                    for where in (temp, base / 'a', base):
+                        marker = where / '.git'
+                        marker.mkdir() if kind == 'dir' else marker.write_text('')
+                        try:
+                            with self.assertRaisesRegex(ValueError, re.escape(str(marker)) + '.*TMPDIR'):
+                                gate.reject_git_above_temp_root()
+                        finally:
+                            marker.rmdir() if kind == 'dir' else marker.unlink()
+                gate.reject_git_above_temp_root()
+
+    def test_verify_stops_before_creating_the_source_directory_when_the_temp_root_is_in_a_repository(self):
+        source = (ROOT / 'tools/ci/gate.py').read_text()
+        body = source[source.index('def verify_revision'):]
+        self.assertLess(body.index('reject_git_above_temp_root()'), body.index("TemporaryDirectory(prefix='gitvane-gate-source-')"))

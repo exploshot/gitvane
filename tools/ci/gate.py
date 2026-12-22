@@ -1798,6 +1798,14 @@ def record_cache_state(raw, status):
         print(f'verify: cache state not recorded ({error})', file=sys.stderr)
 
 
+def reject_git_above_temp_root():
+    root = Path(tempfile.gettempdir()).resolve()
+    for candidate in (root, *root.parents):
+        marker = candidate / '.git'
+        if os.path.lexists(marker):
+            raise ValueError(f'{marker} exists: Dagger would take {candidate} as the module context and the random gate source directory name would enter the cache volume namespace, so every gate would start with empty caches; remove it or set TMPDIR to a directory outside any repository')
+
+
 def verify_revision(args, finish_preparation):
     stamp = Path(args.stamp)
     log = Path(args.log)
@@ -1829,6 +1837,12 @@ def verify_revision(args, finish_preparation):
         print(f'verify: {error}', file=sys.stderr)
         return 1
 
+    try:
+        reject_git_above_temp_root()
+    except ValueError as error:
+        verdict(log, RED, str(error))
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
     raw_cleared = False
     try:
         with tempfile.TemporaryDirectory(prefix='gitvane-gate-source-') as temporary:

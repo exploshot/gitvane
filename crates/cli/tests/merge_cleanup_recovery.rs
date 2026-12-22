@@ -23,6 +23,12 @@ const JSON_DECODE_CHECK: &str = "cleanup record JSON decoding";
 const UNSUPPORTED_JOURNAL_VERSION: u8 = u8::MAX;
 const JOURNAL_VERSION_CHECK: &str = "record version matches the cleanup schema";
 
+const VANISHED_BRANCH: &str = "vanished-quarantine";
+const VANISHED_CHECKOUT: &str = "vanished-checkout";
+const RECOVERY_DIRECTORY: &str = "recovery";
+const FINDER_METADATA: &str = ".DS_Store";
+const RECORDED_FINDER_BYTES: &[u8] = b"recorded finder metadata";
+const REWRITTEN_FINDER_BYTES: &[u8] = b"finder rewrote this metadata file after the snapshot";
 const SUBMODULE_BRANCH: &str = "submodule-topic";
 const DIRTY_REASON: &str = "contains modified or untracked files";
 const UNPUSHED_BRANCH: &str = "unpushed-work";
@@ -367,4 +373,116 @@ fn worktree_prune_keeps_and_reports_a_leftover_snapshot_without_a_matching_admin
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains(ATTENTION_LABEL), "{text}");
     assert!(snapshot.join(ADMIN_COPY).join(DIVERGED_FILE).is_file());
+}
+
+struct VanishedQuarantine {
+    staging: PathBuf,
+    recovery: PathBuf,
+    journal: PathBuf,
+}
+
+fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
+    use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};
+    use std::os::unix::fs::MetadataExt;
+
+    let checkout = fixture.temp.path().join(VANISHED_CHECKOUT);
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::write(checkout.join(common::TRACKED), b"tracked").unwrap();
+    std::fs::write(checkout.join(FINDER_METADATA), RECORDED_FINDER_BYTES).unwrap();
+    let staged = git_engine::stage_merge_cleanup_worktree_with(
+        &fixture.repo,
+        checkout.to_str().unwrap(),
+        VANISHED_BRANCH,
+        &format!("refs/heads/{VANISHED_BRANCH}"),
+    )
+    .unwrap();
+    let staging = staged.parent().unwrap().to_path_buf();
+    let recovery = staging.join(RECOVERY_DIRECTORY);
+    std::fs::rename(&staged, &recovery).unwrap();
+    let mut entries = vec![
+        SnapshotEntry::new(common::TRACKED.into(), SnapshotKind::File),
+        SnapshotEntry::new(FINDER_METADATA.into(), SnapshotKind::File),
+    ];
+    for entry in &mut entries {
+        entry.record(&recovery).unwrap();
+    }
+    let journal = git_engine::merge_cleanup_journal_path(&staging).unwrap();
+    let quarantine = staging.join("gitvane-staged-prune-0123456789abcdef0123456789abcdef");
+    std::fs::create_dir(&quarantine).unwrap();
+    let staged_identity = std::fs::symlink_metadata(&recovery).unwrap();
+    let quarantine_identity = std::fs::symlink_metadata(&quarantine).unwrap();
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
+    record["snapshot"] = serde_json::to_value(&entries).unwrap();
+    record["quarantine"] = serde_json::json!({
+        "path": quarantine,
+        "staged": [staged_identity.dev(), staged_identity.ino()],
+        "quarantine": [quarantine_identity.dev(), quarantine_identity.ino()],
+    });
+    std::fs::write(&journal, serde_json::to_vec(&record).unwrap()).unwrap();
+    std::fs::remove_dir(&quarantine).unwrap();
+    std::fs::write(recovery.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
+    std::fs::write(staging.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
+    assert!(journal.is_file());
+    VanishedQuarantine { staging, recovery, journal }
+}
+
+#[test]
+fn worktree_prune_completes_recovery_of_an_already_removed_quarantine() {
+    let fixture = common::repository();
+    let stale = vanished_quarantine(&fixture);
+    let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!stale.journal.exists());
+    assert!(!stale.recovery.exists());
+    assert!(!stale.staging.exists());
+    let second = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(second.status.success(), "{second:?}");
+}
+
+#[test]
+fn worktree_prune_discards_a_cleanup_record_whose_checkout_registration_and_staging_are_gone() {
+    let fixture = common::repository();
+    let stale = vanished_quarantine(&fixture);
+    std::fs::remove_dir_all(&stale.recovery).unwrap();
+    let output = run(&fixture, &fixture.path, &["worktree", "prune"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!stale.journal.exists());
+    assert!(std::fs::read_dir(fixture.repo.path()).unwrap().count() > 0);
+    let leftovers = std::fs::read_dir(fixture.repo.path())
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("gitvane-merge-cleanup-")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn worktree_prune_suggested_abandonment_keeps_recovery_and_unblocks_unrelated_branch() {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, VANISHED_BRANCH);
+    let stale = vanished_quarantine(&fixture);
+    std::fs::write(stale.recovery.join("foreign-file"), FOREIGN_BYTES).unwrap();
+    let pending = json(&fixture, &fixture.path, &["worktree", "prune"]);
+    let outcomes = pending["result"]["data"]["cleanupRecovery"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 1, "{pending}");
+    let command = outcomes[0]["recoveryCommand"].as_array().unwrap();
+    assert_eq!(command.len(), 7);
+    assert_eq!(command[5], "--abandon-cleanup");
+    let pointer = command[6].as_str().unwrap();
+    let reply = json(&fixture, &fixture.path, &["worktree", "prune", "--abandon-cleanup", pointer]);
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    assert!(!stale.journal.exists());
+    assert!(!Path::new(pointer).exists());
+    assert_eq!(std::fs::read(stale.recovery.join("foreign-file")).unwrap(), FOREIGN_BYTES);
+    fixture.repo.find_branch(VANISHED_BRANCH, BranchType::Local).unwrap().delete().unwrap();
+    create_contained_branch(&fixture, LANDED_BRANCH);
+    let cleanup = hygiene_cleanup(&fixture);
+    assert_eq!(cleanup["result"]["counts"]["removed"], 1, "{cleanup}");
+    assert!(fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_err());
 }

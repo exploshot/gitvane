@@ -117,3 +117,32 @@ fn clean_linked_checkout_removes_tracked_path_missing_from_new_head() {
     assert!(!linked.workdir().expect("workdir").join(TRACKED_FILE).exists());
     assert!(linked.statuses(None).expect("clean status").is_empty());
 }
+
+#[test]
+fn worktree_swap_before_checkout_never_writes_replacement() {
+    const REPLACEMENT_CONTENT: &str = "replacement content\n";
+    let (root, linked) = linked_checkout();
+    advance_linked_branch(&root, Some(UPDATED_CONTENT));
+    let guard = LinkedWorktreeWriteGuard::new(&linked).expect("guard");
+    let workdir = linked.workdir().expect("workdir").to_path_buf();
+    let displaced = root.path().join("displaced");
+    std::fs::rename(&workdir, &displaced).expect("move admitted worktree");
+    std::fs::create_dir(&workdir).expect("replacement worktree");
+    std::fs::write(workdir.join(TRACKED_FILE), REPLACEMENT_CONTENT).expect("replacement marker");
+
+    let error = force_checkout_head(&linked, &guard).expect_err("replaced worktree must fail");
+
+    assert!(matches!(
+        &error,
+        Error::RepositoryMetadataChanged { role: "worktree", path } if path == &workdir
+    ));
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(TRACKED_FILE)).expect("replacement marker"),
+        REPLACEMENT_CONTENT
+    );
+    assert_eq!(
+        std::fs::read_to_string(displaced.join(TRACKED_FILE)).expect("admitted bytes"),
+        ORIGINAL_CONTENT
+    );
+    assert_eq!(std::fs::read_dir(&workdir).expect("replacement entries").count(), 1);
+}

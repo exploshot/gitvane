@@ -30,6 +30,7 @@ use crate::organisms::{
 };
 use crate::runtime::{DependencyDetailRequest, ReleaseSource};
 use crate::theme;
+use crate::views::open_external;
 use gitvane_core::dependency_policy::{PolicyChange, PolicyOutcome};
 
 const DEPENDENCY_NOTICE_GROUP: &str = "repository-dependency-notice";
@@ -621,6 +622,14 @@ impl RepositoryView {
                 let target = self.history_deps().explore().usage(index);
                 self.open_dependency_file(target, cx);
             }
+            DependencyAction::OpenAdvisory(index) => open_external(
+                Ok(self.history_deps().advisory_link(index)),
+                copy::DEPENDENCY_ADVISORY_OPEN_FAILED,
+                &self.messages,
+                None,
+                cx,
+            ),
+            DependencyAction::ShowManifests => self.history_deps_mut().show_manifests(),
             DependencyAction::PlanBump => self.plan_dependency_bump(BumpTarget::Latest, cx),
             DependencyAction::PlanWantedBump => self.plan_dependency_bump(BumpTarget::Wanted, cx),
             DependencyAction::ConfirmBump => self.confirm_dependency_bump(cx),

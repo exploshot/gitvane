@@ -9,10 +9,11 @@ use gpui::{
 };
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, CountStyle, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
-    TooltipExt, action_click, badge, button, count_pill, highlight_card, icon, icon_badge,
-    icon_button, measured_list, meta_text, muted_text, order_circle, press, press_if, pressable,
-    resize_list, section_title, side_card, surface, text_action, toned_bar, underline_tab,
+    ActionHandler, BadgeTone, ButtonKind, CountStyle, IconButtonKind, IconName, ScrollRegion,
+    SurfaceVariant, TooltipExt, action_click, badge, button, count_pill, highlight_card, icon,
+    icon_badge, icon_button, measured_list, meta_text, muted_text, order_circle, press, press_if,
+    pressable, resize_list, section_title, side_card, surface, text_action, toned_bar,
+    underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -35,13 +36,14 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
-    ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
-    ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
+    ReviewGroupRow, ReviewIntent, ReviewRuns, ReviewRunsIntent, ReviewSideTab, ReviewStackLayer,
+    ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadUi,
+    grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, ThreadAction, ThreadFace, ThreadIntent, changed_file_row,
-    dismissable_overlay, draft_editor, empty_state, icon_empty_state, ownership_section,
-    plain_comment_body, section_caption, thread_header,
+    dismissable_overlay, draft_editor, empty_state, icon_empty_state, open_run_control,
+    ownership_section, plain_comment_body, section_caption, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{ci_insights_content, danger_tint_panel};
@@ -72,6 +74,7 @@ pub struct ReviewSide<'a> {
     pub pending_review: Option<&'a ProviderPendingReview>,
     pub confirming_pending_delete: bool,
     pub pending_busy: bool,
+    pub pending_stale: bool,
     pub checks: &'a [ReviewCheck],
     pub check_runs: &'a [CheckRun],
     pub now_seconds: i64,
@@ -85,6 +88,7 @@ pub struct ReviewSide<'a> {
     pub selected_file: Option<usize>,
     pub analysis_state: &'a AnalysisState,
     pub ownership: &'a OwnershipRows,
+    pub runs: &'a ReviewRuns,
 }
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
@@ -115,18 +119,26 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
     CentreTabView { id, label, count, tone, selected: props.tab == tab }
 }
 
-fn side_tab(tab: &CentreTabView, on_action: &ReviewHandler, side_tab: ReviewSideTab) -> AnyElement {
+fn side_tab(
+    tab: &CentreTabView,
+    on_action: &ReviewHandler,
+    side_tab: ReviewSideTab,
+    more_loading: bool,
+) -> AnyElement {
     let id: ElementId = tab.id.into();
     let selector = tab.id;
-    let hint = match tab.count {
-        Some(count) => copy::group_count(tab.label, count),
+    let count = tab.count.map(|count| {
+        if more_loading { copy::review_count_loading_more(count) } else { count.to_string() }
+    });
+    let hint = match &count {
+        Some(count) => copy::review_tab_hint(tab.label, count),
         None => tab.label.to_owned(),
     };
     pressable(
         underline_tab(div().debug_selector(move || selector.to_owned()), tab.selected)
             .child(SharedString::from(tab.label))
-            .children(tab.count.map(|count| {
-                count_pill(count.to_string(), tab.tone.map_or(CountStyle::Pill, CountStyle::Tone))
+            .children(count.map(|count| {
+                count_pill(count, tab.tone.map_or(CountStyle::Pill, CountStyle::Tone))
             })),
         id,
         press(action_click(on_action, ReviewAction::SelectSideTab(side_tab))),
@@ -150,11 +162,11 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl IntoElemen
         .scroll_x(REVIEW_SIDE_TABS_ID)
         .border_b_1()
         .border_color(rgb(theme::palette().panel_border))
-        .children(
-            ReviewSideTab::ORDERED
-                .iter()
-                .map(|tab| side_tab(&tab_view(*tab, props), on_action, *tab)),
-        )
+        .children(ReviewSideTab::ORDERED.iter().map(|tab| {
+            let more_loading = *tab == ReviewSideTab::Threads
+                && props.threads_status == ReviewThreadsStatus::Loading;
+            side_tab(&tab_view(*tab, props), on_action, *tab, more_loading)
+        }))
 }
 
 fn thread_group_header(state: ReviewThreadState, count: usize) -> Div {
@@ -235,6 +247,7 @@ fn provider_pending_card(
     pending: &ProviderPendingReview,
     confirming_delete: bool,
     busy: bool,
+    stale: bool,
     on_action: &ReviewHandler,
 ) -> AnyElement {
     let body = if pending.body.trim().is_empty() {
@@ -248,7 +261,10 @@ fn provider_pending_card(
             *kind,
             *id,
             *label,
-            press_if(!busy, action_click(on_action, ReviewAction::SubmitProviderPending(*action))),
+            press_if(
+                !busy && !stale,
+                action_click(on_action, ReviewAction::SubmitProviderPending(*action)),
+            ),
         )
     });
     let danger = if confirming_delete {
@@ -293,6 +309,7 @@ fn provider_pending_card(
         .p_2()
         .child(section_title(copy::PENDING_REVIEW_TITLE))
         .child(body)
+        .children(stale.then(|| muted_text(copy::REVIEW_PENDING_HEAD_MOVED)))
         .child(layout::wrap(layout::NORMAL).children(submits))
         .child(danger)
         .into_any_element()
@@ -338,6 +355,7 @@ struct ThreadRows {
     thread_ui: ThreadUi,
     confirming_pending_delete: bool,
     pending_busy: bool,
+    pending_stale: bool,
     on_action: ReviewHandler,
 }
 
@@ -349,6 +367,7 @@ impl ThreadRows {
                 pending,
                 self.confirming_pending_delete,
                 self.pending_busy,
+                self.pending_stale,
                 on_action,
             ),
             ThreadEntry::Skeleton => {
@@ -390,6 +409,7 @@ fn threads_list(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Stateful<D
         thread_ui: props.thread_ui.clone(),
         confirming_pending_delete: props.confirming_pending_delete,
         pending_busy: props.pending_busy,
+        pending_stale: props.pending_stale,
         on_action: on_action.clone(),
     };
     resize_list(props.list, rows.entries.len(), theme::REVIEW_THREAD_MIN_HEIGHT_PX);
@@ -971,8 +991,15 @@ pub fn review_side_pane(
             scroller().child(analysis_body(props, on_action)).into_any_element()
         }
     };
+    let on_runs: ActionHandler<ReviewRunsIntent> = {
+        let handler = on_action.clone();
+        Rc::new(move |intent, cx| handler(ReviewAction::Runs(intent), cx))
+    };
+    let open_run = open_run_control(props.runs, &on_runs)
+        .map(|control| div().flex().flex_none().justify_end().px_3().py_1().child(control));
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
+        .children(open_run)
         .child(tab_bar(props, on_action))
         .child(content)
         .children((props.tab == ReviewSideTab::Pending).then(|| pending_footer(props, on_action)))

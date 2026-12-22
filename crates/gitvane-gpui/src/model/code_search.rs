@@ -1,8 +1,11 @@
+use std::ops::Range;
+
 use git_engine::MIN_OID_PREFIX_CHARS;
 use shared_errors::Result;
 use shared_types::{
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, HistorySearchRequest,
 };
+use workspace_runtime::code_index::{CodeSearchHit, CodeSearchReport};
 
 use crate::copy;
 use crate::model::LoadGate;
@@ -24,6 +27,22 @@ super::enum_metadata! {
     line: Option<&'static str> = 0;
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FindScope {
+    #[default]
+    Commits,
+    Files,
+    History,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeFileMatch {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+    pub highlight: Option<Range<usize>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeSearchEffect {
     Stale,
@@ -33,18 +52,26 @@ pub enum CodeSearchEffect {
 
 #[derive(Debug)]
 pub struct CodeSearchModel {
-    scoped: bool,
+    scope: FindScope,
     status: CodeSearchStatus,
     hits: Vec<HistorySearchHit>,
+    files: Vec<CodeFileMatch>,
+    selected: usize,
+    answered: Option<String>,
+    complete: bool,
     gate: LoadGate,
 }
 
 impl Default for CodeSearchModel {
     fn default() -> Self {
         Self {
-            scoped: false,
+            scope: FindScope::default(),
             status: CodeSearchStatus::Idle,
             hits: Vec::new(),
+            files: Vec::new(),
+            selected: 0,
+            answered: None,
+            complete: true,
             gate: LoadGate::default(),
         }
     }
@@ -65,29 +92,214 @@ pub fn commit_range(pattern: &str) -> Option<(&str, &str)> {
     (revision_like(base) && revision_like(head)).then_some((base, head))
 }
 
+fn query_terms(pattern: &str) -> Vec<String> {
+    let mut terms: Vec<String> = pattern
+        .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+        .filter(|term| !term.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    terms.sort_by_key(|term| std::cmp::Reverse(term.len()));
+    terms
+}
+
+fn matched_line(hit: CodeSearchHit, terms: &[String]) -> Option<CodeFileMatch> {
+    let (_, offset, line) = (0_u32..)
+        .zip(hit.text.lines())
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(offset, line)| {
+            let lower = line.to_ascii_lowercase();
+            (terms.iter().filter(|term| lower.contains(term.as_str())).count(), offset, line)
+        })
+        .max_by_key(|(found, offset, _)| (*found, std::cmp::Reverse(*offset)))?;
+    let text = line.trim().to_owned();
+    let lower = text.to_ascii_lowercase();
+    let highlight = terms
+        .iter()
+        .find_map(|term| lower.find(term.as_str()).map(|start| start..start + term.len()));
+    Some(CodeFileMatch {
+        line: hit.first_line.saturating_add(offset),
+        path: hit.path,
+        text,
+        highlight,
+    })
+}
+
+fn file_matches(hits: Vec<CodeSearchHit>, pattern: &str) -> Vec<CodeFileMatch> {
+    let terms = query_terms(pattern);
+    let mut paths: Vec<String> = Vec::new();
+    let mut ranked = Vec::with_capacity(hits.len());
+    for found in hits.into_iter().filter_map(|hit| matched_line(hit, &terms)) {
+        let group = match paths.iter().position(|path| *path == found.path) {
+            Some(group) => group,
+            None => {
+                paths.push(found.path.clone());
+                paths.len() - 1
+            }
+        };
+        ranked.push((group, found));
+    }
+    ranked.sort_by_key(|(group, found)| (*group, found.line));
+    ranked.dedup_by_key(|(group, found)| (*group, found.line));
+    ranked.into_iter().map(|(_, found)| found).collect()
+}
+
 impl CodeSearchModel {
+    pub fn scope(&self) -> FindScope {
+        self.scope
+    }
+
     pub fn is_scoped(&self) -> bool {
-        self.scoped
+        self.scope != FindScope::Commits
     }
 
     pub fn has_output(&self) -> bool {
-        self.scoped && (self.status.line().is_some() || !self.hits.is_empty())
+        self.is_scoped()
+            && (self.line().is_some() || !self.hits.is_empty() || !self.files.is_empty())
     }
 
-    pub fn toggle_scope(&mut self) {
-        self.scoped = !self.scoped;
+    pub fn line(&self) -> Option<&'static str> {
+        if self.scope != FindScope::Files {
+            return self.status.line();
+        }
+        match self.status {
+            CodeSearchStatus::Empty | CodeSearchStatus::Found | CodeSearchStatus::Truncated
+                if !self.complete =>
+            {
+                Some(copy::CODE_SEARCH_INCOMPLETE)
+            }
+            CodeSearchStatus::Empty => Some(copy::CODE_SEARCH_NO_LINES),
+            CodeSearchStatus::Truncated => Some(copy::CODE_SEARCH_FILES_TRUNCATED),
+            CodeSearchStatus::Found
+            | CodeSearchStatus::Idle
+            | CodeSearchStatus::Searching
+            | CodeSearchStatus::Failed => None,
+        }
+    }
+
+    pub fn set_scope(&mut self, scope: FindScope) {
+        self.scope = scope;
         self.clear();
     }
 
     pub fn close(&mut self) {
-        self.scoped = false;
-        self.clear();
+        self.set_scope(FindScope::Commits);
     }
 
     pub fn clear(&mut self) {
         self.hits.clear();
+        self.files.clear();
+        self.selected = 0;
+        self.answered = None;
+        self.complete = true;
         self.status = CodeSearchStatus::Idle;
         self.gate.begin();
+    }
+
+    pub fn edit_files(&mut self, pattern: &str) -> bool {
+        if pattern.trim().is_empty() {
+            self.clear();
+            return false;
+        }
+        self.status = CodeSearchStatus::Searching;
+        self.gate.begin();
+        true
+    }
+
+    pub fn begin_files(&mut self, pattern: &str) -> Option<u64> {
+        if pattern.trim().is_empty() || pattern.len() > theme::CODE_SEARCH_MAX_PATTERN_BYTES {
+            return None;
+        }
+        self.status = CodeSearchStatus::Searching;
+        Some(self.gate.begin())
+    }
+
+    pub fn apply_files(
+        &mut self,
+        generation: u64,
+        pattern: &str,
+        outcome: Result<CodeSearchReport>,
+    ) -> CodeSearchEffect {
+        if !self.gate.admits(generation) {
+            return CodeSearchEffect::Stale;
+        }
+        let kept = self.selected_match().filter(|_| self.answers(pattern)).cloned();
+        match outcome {
+            Ok(report) => {
+                self.files = file_matches(report.hits, pattern);
+                self.selected = 0;
+                if let Some(position) =
+                    kept.and_then(|kept| self.files.iter().position(|found| *found == kept))
+                {
+                    self.selected = position;
+                }
+                self.answered = Some(pattern.to_owned());
+                self.complete = report.complete;
+                self.status = if self.files.is_empty() {
+                    CodeSearchStatus::Empty
+                } else if report.truncated {
+                    CodeSearchStatus::Truncated
+                } else {
+                    CodeSearchStatus::Found
+                };
+                CodeSearchEffect::Applied
+            }
+            Err(error) => {
+                self.files.clear();
+                self.selected = 0;
+                self.answered = None;
+                self.status = CodeSearchStatus::Failed;
+                CodeSearchEffect::Failed(error.to_string())
+            }
+        }
+    }
+
+    pub fn answers(&self, pattern: &str) -> bool {
+        self.answered.as_deref() == Some(pattern)
+    }
+
+    pub fn incomplete(&self) -> bool {
+        self.scope == FindScope::Files && self.answered.is_some() && !self.complete
+    }
+
+    pub fn files(&self) -> &[CodeFileMatch] {
+        &self.files
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub fn selected_match(&self) -> Option<&CodeFileMatch> {
+        self.files.get(self.selected)
+    }
+
+    pub fn select(&mut self, position: usize) {
+        if position < self.files.len() {
+            self.selected = position;
+        }
+    }
+
+    pub fn step(&mut self, forward: bool) {
+        let count = self.files.len();
+        if count == 0 {
+            return;
+        }
+        let step = if forward { 1 } else { count - 1 };
+        self.selected = (self.selected + step) % count;
+    }
+
+    pub fn selected_child(&self) -> usize {
+        let headers = self
+            .files
+            .chunk_by(|left, right| left.path == right.path)
+            .scan(0, |start, group| {
+                let first = *start;
+                *start += group.len();
+                Some(first)
+            })
+            .take_while(|first| *first <= self.selected)
+            .count();
+        self.selected + headers
     }
 
     pub fn oid_hit(&self, pattern: &str) -> Option<&str> {

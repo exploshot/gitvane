@@ -337,6 +337,7 @@ impl RepositoryView {
                         let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
                             view.load_stacks(retry_target.clone(), cx)
                         });
+                        let retry = retry.tracked(view.jobs.clone(), copy::JOB_LOADING_STACKS);
                         view.report_operation_error_with_action(
                             copy::STACK_LOAD_FAILED,
                             &error,

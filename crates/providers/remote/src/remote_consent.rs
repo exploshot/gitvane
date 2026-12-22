@@ -53,6 +53,22 @@ impl DeploymentConsentToken {
 pub trait DaemonDeploymentConsent: Send + Sync {
     fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<()>;
 
+    fn still_granted(&self, request: &RemoteDeploymentConsentRequest) -> Result<()> {
+        self.evaluate(request)
+    }
+
+    fn consume_one_connection(&self, _request: &RemoteDeploymentConsentRequest) -> Result<()> {
+        Ok(())
+    }
+
+    fn authorize_again(
+        &self,
+        request: &RemoteDeploymentConsentRequest,
+    ) -> Result<DeploymentConsentToken> {
+        self.still_granted(request)?;
+        Ok(DeploymentConsentToken { request: request.clone() })
+    }
+
     fn authorize(
         &self,
         request: &RemoteDeploymentConsentRequest,

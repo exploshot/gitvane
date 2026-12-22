@@ -219,7 +219,8 @@ const DEV_GUEST_PINS_PATH = '/opt/gitvane-dev-guest-pins.txt'
 const DAEMON_EXPECTED_GUEST_PINS_PATH = '/expected-guest-pins.txt'
 const DAEMON_RELEASE_GUEST_PINS_SOURCE = 'crates/workspace-runtime/src/guest_image_pins.txt'
 const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
-const DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
+const DEV_STRIPPED_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
+const DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ...DEV_STRIPPED_OVERRIDES]
 const GUEST_PINS_RELEASE_LTO_VARIABLE = 'CARGO_PROFILE_RELEASE_LTO'
 const GUEST_PINS_RELEASE_LTO = 'off'
 const GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE = 'CARGO_PROFILE_RELEASE_OPT_LEVEL'
@@ -297,10 +298,15 @@ function withAccountRelayUrl(url: string): (container: Container) => Container {
   return container => url === '' ? container : container.withEnvVariable(ACCOUNT_RELAY_URL_BUILD_VARIABLE, url)
 }
 
+function withProfileOverrides(overrides: [string, string][]): (container: Container) => Container {
+  return container => overrides.reduce((current, [name, value]) => current.withEnvVariable(name, value), container)
+}
+
 function withDevGuestPins(devGuestPins?: File): (container: Container) => Container {
-  return container => devGuestPins === undefined ? container : DEV_PROFILE_OVERRIDES.reduce(
-    (current, [name, value]) => current.withEnvVariable(name, value),
-    container.withMountedFile(DEV_GUEST_PINS_PATH, devGuestPins).withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DEV_GUEST_PINS_PATH))
+  return container => devGuestPins === undefined ? container : container
+    .withMountedFile(DEV_GUEST_PINS_PATH, devGuestPins)
+    .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DEV_GUEST_PINS_PATH)
+    .with(withProfileOverrides(DEV_PROFILE_OVERRIDES))
 }
 
 async function timedStep<T>(step: string, work: () => Promise<T>): Promise<T> {
@@ -1650,6 +1656,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .with(withBuildCommit(buildCommit))
       .with(withAccountRelayUrl(accountRelayUrl))
+      .with(withProfileOverrides(DEV_STRIPPED_OVERRIDES))
       .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
       .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', CLI_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
@@ -1705,6 +1712,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const builder = (cross ? this.muslCrossContainer(container, nativeTarget, target) : container)
         .with(withBuildCommit(buildCommit))
         .with(withAccountRelayUrl(accountRelayUrl))
+        .with(withProfileOverrides(DEV_STRIPPED_OVERRIDES))
         .with(withDevGuestPins(devGuestPins))
         .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
         .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
@@ -1723,6 +1731,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
       .with(withBuildCommit(buildCommit))
       .with(withAccountRelayUrl(accountRelayUrl))
+      .with(withProfileOverrides(DEV_STRIPPED_OVERRIDES))
       .with(withDevGuestPins(devGuestPins))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', target])

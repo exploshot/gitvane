@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
-use providers::contract::dto::visible_text;
+use providers::contract::dto::{MAX_JOB_LOG_SEARCH_QUERY_BYTES, visible_text};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderJobLog;
 
@@ -303,9 +303,14 @@ impl CheckLog {
         self.searched.as_deref() != (!query.is_empty()).then_some(query)
     }
 
+    pub fn find_refusal(&self) -> Option<&'static str> {
+        (self.find.query().len() > MAX_JOB_LOG_SEARCH_QUERY_BYTES)
+            .then_some(copy::REVIEW_CHECK_LOG_QUERY_TOO_LONG)
+    }
+
     pub fn search_query(&self) -> Option<String> {
         let query = self.find.query();
-        (!query.is_empty()).then(|| query.to_owned())
+        (!query.is_empty() && self.find_refusal().is_none()).then(|| query.to_owned())
     }
 
     pub fn find_counter(&self) -> String {

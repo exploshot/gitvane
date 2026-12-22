@@ -7,8 +7,8 @@ use gitvane_core::agent_run_setup::resolve_daemon_resource_directory;
 use gitvane_core::live_jobs::connection_failure;
 use gitvane_core::remote_connections::{
     ReleaseTransportInputs, SshConfigListingFailure, SshProbeFailure, consented_release_transport,
-    discover_ssh_binary, list_remote_directory_impl, list_ssh_config_hosts_impl,
-    load_packaged_daemon_catalog, remote_host_specs_impl,
+    discover_ssh_binary, effective_ssh_user_impl, list_remote_directory_impl,
+    list_ssh_config_hosts_impl, load_packaged_daemon_catalog, remote_host_specs_impl,
 };
 use gitvane_core::remote_consent::{
     ConsentEnvironment, ConsentPreviewFailure, DeploymentConsentService,
@@ -198,6 +198,19 @@ impl RemoteRuntime {
                     SshConfigListingFailure::Config(error) => error.to_string(),
                 };
                 Error::RemoteConnection { message }
+            })
+        })
+    }
+
+    pub fn effective_ssh_user(&self, target: RemoteDeploymentTarget) -> RuntimeFuture<String> {
+        run_on(&self.handle, async move {
+            effective_ssh_user_impl(target, discover_ssh_binary).await.map_err(|failure| {
+                match failure {
+                    SshProbeFailure::Setup(error) => error,
+                    SshProbeFailure::Probe(error) => {
+                        Error::RemoteConnection { message: error.to_string() }
+                    }
+                }
             })
         })
     }

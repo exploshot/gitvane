@@ -67,6 +67,13 @@ pub fn focus_ring(button: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
     button.track_focus(focus).focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
 }
 
+pub fn tab_reachable(button: Stateful<Div>) -> Stateful<Div> {
+    button
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
+}
+
 pub type FocusWire<'a> = (&'a FocusRing, &'a App);
 
 #[derive(Default)]

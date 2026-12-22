@@ -11,6 +11,7 @@ use shared_types::remote_connect::{
     REMOTE_HOME_ALIAS, RemoteDirectoryEntry, RemoteDirectoryListing, RemoteDirectoryRequest,
     RemoteEntryKind, SSH_CONFIG_PORT, SshConfigHost, USER_BYTES, ssh_label, valid_ssh_host,
 };
+use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use shared_types::remote_protocol::ProtocolText;
 
@@ -141,6 +142,7 @@ pub struct SourceForm {
     texts: [String; FIELD_COUNT],
     hosts: Option<Vec<SshConfigHost>>,
     listing: Option<RemoteDirectoryListing>,
+    effective_user: Option<String>,
     listing_generation: u64,
     completion_parent: Option<String>,
     completing: Option<u64>,
@@ -234,6 +236,7 @@ impl SourceForm {
             texts: Default::default(),
             hosts: None,
             listing: None,
+            effective_user: None,
             listing_generation: 0,
             completion_parent: None,
             completing: None,
@@ -395,6 +398,7 @@ impl SourceForm {
 
     fn enter(&mut self, step: RemoteStep) {
         self.step = step;
+        self.effective_user = None;
         self.dismiss_completion();
     }
 
@@ -462,19 +466,37 @@ impl SourceForm {
         }
     }
 
-    pub fn directory_request(&self, path: &str) -> Result<RemoteDirectoryRequest> {
+    fn ssh_login(&self) -> Result<(String, Option<String>, u16)> {
         let user = self.text(SourceField::User).trim();
         let port = match self.text(SourceField::Port).trim() {
             EMPTY => SSH_CONFIG_PORT,
             text => text.parse::<u16>().map_err(|_| super::invalid(copy::REMOTE_PORT_INVALID))?,
         };
-        RemoteDirectoryRequest::new(
-            self.text(SourceField::Host).trim().to_owned(),
-            (!user.is_empty()).then(|| user.to_owned()),
-            port,
-            path.to_owned(),
-        )
-        .map_err(|error| Error::RemoteConnection { message: error.to_string() })
+        let host = self.text(SourceField::Host).trim().to_owned();
+        Ok((host, (!user.is_empty()).then(|| user.to_owned()), port))
+    }
+
+    pub fn directory_request(&self, path: &str) -> Result<RemoteDirectoryRequest> {
+        let (host, user, port) = self.ssh_login()?;
+        RemoteDirectoryRequest::new(host, user, port, path.to_owned())
+            .map_err(|error| Error::RemoteConnection { message: error.to_string() })
+    }
+
+    pub fn ssh_target(&self) -> Result<RemoteDeploymentTarget> {
+        let (host, user, port) = self.ssh_login()?;
+        RemoteDeploymentTarget::new(host, user, port)
+            .map_err(|error| Error::RemoteConnection { message: error.to_string() })
+    }
+
+    pub fn resolved_user(&mut self, target: &RemoteDeploymentTarget, user: String) {
+        let current = self.ssh_target();
+        if current.is_ok_and(|current| current == *target) {
+            self.effective_user = Some(user);
+        }
+    }
+
+    pub fn effective_user(&self) -> Option<&str> {
+        self.effective_user.as_deref()
     }
 
     pub fn begin_listing(&mut self) -> u64 {
@@ -549,10 +571,11 @@ impl SourceForm {
         if self.invalid == Some(field) {
             self.invalid = None;
         }
-        if matches!(field, SourceField::Host | SourceField::User | SourceField::Port)
-            && self.completion_parent.is_some()
-        {
-            self.dismiss_completion();
+        if matches!(field, SourceField::Host | SourceField::User | SourceField::Port) {
+            self.effective_user = None;
+            if self.completion_parent.is_some() {
+                self.dismiss_completion();
+            }
         }
     }
 

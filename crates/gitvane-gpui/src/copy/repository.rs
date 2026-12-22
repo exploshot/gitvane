@@ -161,6 +161,14 @@ pub const CODE_SEARCH_TRUNCATED: &str = "Search stopped at its commit or result 
 pub const CODE_SEARCH_TOO_LONG: &str = "Search text is too long";
 pub const CODE_SEARCH_FAILED: &str = "Code history search is unavailable";
 pub const JOB_CODE_SEARCH: &str = "Searching code history";
+pub const CODE_SEARCH_FILES_SCOPE: &str = "Current files (last commit)";
+pub const CODE_SEARCH_FILES_PLACEHOLDER: &str = "Search the code of the last commit";
+pub const CODE_SEARCH_NO_LINES: &str = "No matches in the last commit";
+pub const CODE_SEARCH_INCOMPLETE: &str =
+    "The code index is not complete yet; showing what is found so far";
+pub const CODE_SEARCH_FILES_TRUNCATED: &str = "Showing the best matches only";
+pub const CODE_SEARCH_FILES_FAILED: &str = "Code search is unavailable";
+pub const JOB_FILE_SEARCH: &str = "Searching current files";
 pub const GRAPH_COLUMN_REFS: &str = "Branch / tag";
 pub const GRAPH_COLUMN_GRAPH: &str = "Graph";
 pub const GRAPH_COLUMN_MESSAGE: &str = "Commit message";

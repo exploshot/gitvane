@@ -70,7 +70,7 @@ pub fn parse_remote_repository_identity(url: &str) -> Result<RemoteRepositoryIde
         .pop()
         .ok_or_else(|| Error::Validation { reason: MALFORMED_REMOTE_PATH.to_string() })?;
     Ok(RemoteRepositoryIdentity {
-        host: identity.host().to_string(),
+        host: shared_types::canonical_forge_host(identity.host()).to_string(),
         port: identity.port(),
         scheme: identity.scheme(),
         // see NGG-347: multi-segment owners fold into one joined string, so a

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::stack_journal::block_on;
 use shared_errors::{Error, Result};
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
     LocalAgentReviewReport, LocalAgentSuggestionOutcome, LocalAgentSuggestionState,
@@ -18,6 +19,9 @@ use shared_types::{
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
     ReadLocalPullRequestDiffOutcome, ReplyLocalReviewThreadRequest,
     ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
+};
+use workspace_runtime::agent_author::{
+    PullRequestRef, PullRequestRuns, PullRequestRunsStamp, runs_behind_pull_request,
 };
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
@@ -201,6 +205,22 @@ fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Result<Option<S
 }
 
 impl RepositoryRuntime {
+    pub fn pull_request_runs(
+        &self,
+        path: PathBuf,
+        pull_request: PullRequestRef,
+        known: Option<PullRequestRunsStamp>,
+    ) -> RuntimeFuture<Option<PullRequestRuns>> {
+        let store = self.session.store();
+        run_on(&self.handle, async move {
+            let repository = repository_text(&path)?.to_owned();
+            if is_remote_endpoint(&repository) {
+                return Ok(None);
+            }
+            runs_behind_pull_request(&store, repository, pull_request, known).await
+        })
+    }
+
     pub fn open_local_review(
         &self,
         path: PathBuf,

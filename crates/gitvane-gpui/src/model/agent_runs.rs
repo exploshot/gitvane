@@ -521,6 +521,7 @@ pub struct AgentRunsModel {
     mode: AgentsMode,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
+    pinned: Option<AgentRunId>,
     detail: Option<AgentRunDetail>,
     last_sequence: u64,
     reload_cursor: Option<u64>,
@@ -548,6 +549,7 @@ impl Default for AgentRunsModel {
             mode: AgentsMode::default(),
             runs: Vec::new(),
             selected: None,
+            pinned: None,
             detail: None,
             last_sequence: 0,
             reload_cursor: None,
@@ -838,6 +840,12 @@ impl AgentRunsModel {
 
     pub fn apply_page(&mut self, page: AgentRunPage) {
         self.runs = page.into_parts().0;
+        let kept = self
+            .detail
+            .as_ref()
+            .map(|detail| detail.run.clone())
+            .filter(|run| self.pinned == Some(run.run_id) && self.run(run.run_id).is_none());
+        self.runs.extend(kept);
         self.sort();
         self.loaded = true;
         self.unavailable = None;
@@ -847,7 +855,11 @@ impl AgentRunsModel {
             .into_iter()
             .find(|(group, _)| !self.is_folded(*group))
             .and_then(|(_, runs)| runs.first().map(|run| run.run_id));
-        if !listed && let Some(first) = first {
+        let awaited = self.selected.is_some() && self.selected == self.pinned;
+        if !listed
+            && !awaited
+            && let Some(first) = first
+        {
             self.select(first);
         }
         if let Some(cursor) = self.reload_cursor.take() {
@@ -938,6 +950,11 @@ impl AgentRunsModel {
             self.confirm = None;
         }
         self.selected = Some(run_id);
+    }
+
+    pub fn pin(&mut self, run_id: AgentRunId) {
+        self.pinned = Some(run_id);
+        self.select(run_id);
     }
 
     pub fn toggle_group(&mut self, group: RunGroup) {

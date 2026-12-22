@@ -75,6 +75,7 @@ pub struct DeploymentConsentService {
     grantee: store::DurableGrantee,
     previews: Mutex<HashMap<String, PendingPreview>>,
     consent_mutations: Mutex<()>,
+    connection_grants: Mutex<HashMap<String, RemoteDeploymentConsentGrant>>,
     preview_capacity: Arc<Semaphore>,
 }
 
@@ -94,6 +95,7 @@ impl DeploymentConsentService {
             grantee,
             previews: Mutex::new(HashMap::new()),
             consent_mutations: Mutex::new(()),
+            connection_grants: Mutex::new(HashMap::new()),
             preview_capacity: Arc::new(Semaphore::new(MAX_PENDING_PREVIEWS)),
         }
     }
@@ -199,6 +201,7 @@ impl DeploymentConsentService {
             .map_err(ConsentPreviewFailure::Discovery)?;
         let request = request
             .for_discovered_host(host.target(), host.uid(), host.runtime_base())
+            .and_then(|request| request.with_host_keys(host.host_keys().to_vec()))
             .map_err(ConsentPreviewFailure::Discovery)?;
         let (status, resources) = if let Some(directory) = &self.resource_dir {
             let directory = directory.clone();
@@ -338,16 +341,58 @@ impl DeploymentConsentService {
         Ok(pending)
     }
 
+    pub async fn standing_consent(
+        &self,
+        target: RemoteDeploymentTarget,
+        daemon_version: &str,
+        environment: &ConsentEnvironment,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        let ssh_binary = environment.ssh_binary.clone();
+        let resolution_target = target.clone();
+        let resolved = tokio::task::spawn_blocking(move || {
+            resolve_ssh_deployment_target(&ssh_binary, &resolution_target)
+        })
+        .await
+        .map_err(|_| RemoteConnectError::ConsentUnreadable)??;
+        let grant = store::get_remote_deployment_consent(
+            self.database.as_ref(),
+            self.grantee,
+            &resolved.consent_key(),
+        )
+        .map_err(|_| RemoteConnectError::ConsentUnreadable)?
+        .ok_or(RemoteConnectError::ConsentMissing)?;
+        let host = discover_ssh_host_for_consent(
+            &target,
+            &resolved,
+            environment.ssh_binary.clone(),
+            environment.known_hosts.clone(),
+            &[],
+        )
+        .await?;
+        let same_computer = !grant.host_keys.is_empty() && grant.host_keys == host.host_keys();
+        let same_daemon =
+            grant.artifacts.iter().any(|artifact| artifact.binary_version == daemon_version);
+        if !same_computer || !same_daemon {
+            return Err(RemoteConnectError::ConsentArtifactUnapproved);
+        }
+        Ok(())
+    }
+
     pub fn revoke(&self, target: &RemoteDeploymentTarget) -> Result<bool> {
         let _mutation = self
             .consent_mutations
             .lock()
             .map_err(|_| Error::Ipc { detail: CONSENT_MUTATION_STATE_UNAVAILABLE.to_owned() })?;
-        store::remove_remote_deployment_consent(
-            self.database.as_ref(),
-            self.grantee,
-            &target.consent_key(),
-        )
+        let key = target.consent_key();
+        let connected = self
+            .connection_grants
+            .lock()
+            .map_err(|_| Error::Ipc { detail: CONSENT_MUTATION_STATE_UNAVAILABLE.to_owned() })?
+            .remove(&key)
+            .is_some();
+        let stored =
+            store::remove_remote_deployment_consent(self.database.as_ref(), self.grantee, &key)?;
+        Ok(stored || connected)
     }
 
     pub fn list(&self) -> Result<RemoteDeploymentConsentList> {
@@ -356,21 +401,74 @@ impl DeploymentConsentService {
     }
 }
 
+impl DeploymentConsentService {
+    fn stored_grant(
+        &self,
+        request: &RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<Option<RemoteDeploymentConsentGrant>, RemoteConnectError> {
+        store::get_remote_deployment_consent(
+            self.database.as_ref(),
+            self.grantee,
+            &request.consent_key(),
+        )
+        .map_err(|_| RemoteConnectError::ConsentUnreadable)
+    }
+}
+
+fn authorized(
+    grant: Option<RemoteDeploymentConsentGrant>,
+    request: &RemoteDeploymentConsentRequest,
+) -> std::result::Result<(), RemoteConnectError> {
+    if !grant.ok_or(RemoteConnectError::ConsentMissing)?.authorizes(request) {
+        return Err(RemoteConnectError::ConsentArtifactUnapproved);
+    }
+    Ok(())
+}
+
 impl DaemonDeploymentConsent for DeploymentConsentService {
     fn evaluate(
         &self,
         request: &RemoteDeploymentConsentRequest,
     ) -> std::result::Result<(), RemoteConnectError> {
-        let grant = store::get_remote_deployment_consent(
-            self.database.as_ref(),
-            self.grantee,
-            &request.consent_key(),
-        )
-        .map_err(|_| RemoteConnectError::ConsentUnreadable)?
-        .ok_or(RemoteConnectError::ConsentMissing)?;
-        if !grant.authorizes(request) {
-            return Err(RemoteConnectError::ConsentArtifactUnapproved);
+        authorized(self.stored_grant(request)?, request)
+    }
+
+    fn still_granted(
+        &self,
+        request: &RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        let grant = match self.stored_grant(request)? {
+            Some(grant) => Some(grant),
+            None => self
+                .connection_grants
+                .lock()
+                .map_err(|_| RemoteConnectError::ConsentUnreadable)?
+                .get(&request.consent_key())
+                .cloned(),
+        };
+        authorized(grant, request)
+    }
+
+    fn consume_one_connection(
+        &self,
+        request: &RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        if !request.host_keys().is_empty() {
+            return Ok(());
         }
+        let _mutation =
+            self.consent_mutations.lock().map_err(|_| RemoteConnectError::ConsentUnreadable)?;
+        let grant = self.stored_grant(request)?.ok_or(RemoteConnectError::ConsentMissing)?;
+        let key = request.consent_key();
+        if !store::remove_remote_deployment_consent(self.database.as_ref(), self.grantee, &key)
+            .map_err(|_| RemoteConnectError::ConsentUnreadable)?
+        {
+            return Err(RemoteConnectError::ConsentMissing);
+        }
+        self.connection_grants
+            .lock()
+            .map_err(|_| RemoteConnectError::ConsentUnreadable)?
+            .insert(key, grant);
         Ok(())
     }
 }

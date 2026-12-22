@@ -193,7 +193,7 @@ pub fn uncommitted_row(
         .child(
             faded(graph_cell(columns, GraphColumn::Refs, true), dim)
                 .id(REFS_TOOLTIP_ID)
-                .hint(SharedString::from(worktree.path.clone()))
+                .hint(SharedString::from(copy::home_relative(&worktree.path)))
                 .flex()
                 .items_center()
                 .gap_1()

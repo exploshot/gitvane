@@ -7,7 +7,7 @@ use agents::{
 };
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
-use shared_types::flow::{FlowExecution, FlowNode};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode};
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
@@ -344,6 +344,10 @@ impl FlowNodeRunner for DaemonFlowRunner {
             return Err(grant_unavailable());
         }
         self.inner.admit_repository(repository_path)
+    }
+
+    fn admit_agents(&self, definition: &FlowDefinition) -> Result<()> {
+        self.inner.admit_agents(definition)
     }
 
     fn cancel_requested(&self) -> bool {
@@ -1505,7 +1509,10 @@ impl DaemonReadBinding {
         }
     }
 
-    pub async fn run_due_builds(&self, now: jiff::Timestamp) -> Result<DueBuildReport> {
+    pub async fn run_due_builds(
+        &self,
+        clock: &(dyn Fn() -> jiff::Timestamp + Sync),
+    ) -> Result<DueBuildReport> {
         let _registration = WorkerRegistration::new(Arc::clone(&self.lifecycle));
         if self.lifecycle.closed.load(Ordering::Acquire) {
             return Err(session_unavailable());
@@ -1531,7 +1538,7 @@ impl DaemonReadBinding {
             let (runner, _) = self.flow_runner(grant)?;
             Ok(runner)
         };
-        run_all_due_builds(store, &runner_for, &self.scope, now).await
+        run_all_due_builds(store, &runner_for, &self.scope, clock).await
     }
 
     pub fn host_grant(&self, session_id: &RemoteSessionId) -> Result<RemoteGrantId> {

@@ -5,9 +5,9 @@ use crate::support;
 
 use gitvane_gpui::element_ids::review_thread_id;
 use gitvane_gpui::model::{
-    AnalysisState, DiffLayout, DraftPhase, OwnershipRows, PendingControls, ReviewSideTab,
-    ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadAnchor, ThreadBlock, ThreadColumn,
-    ThreadDisplay, ThreadSlot, ThreadUi,
+    AnalysisState, DiffLayout, DraftPhase, OwnershipRows, PendingControls, ReviewRuns,
+    ReviewSideTab, ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadAnchor, ThreadBlock,
+    ThreadColumn, ThreadDisplay, ThreadSlot, ThreadUi,
 };
 use gitvane_gpui::organisms::{ReviewSide, review_side_pane};
 use gitvane_gpui::theme;
@@ -75,6 +75,7 @@ impl Render for ThreadsHost {
             pending_review: None,
             confirming_pending_delete: false,
             pending_busy: false,
+            pending_stale: false,
             checks: &[],
             check_runs: &[],
             now_seconds: 0,
@@ -93,6 +94,7 @@ impl Render for ThreadsHost {
             selected_file: None,
             analysis_state: &AnalysisState::Idle,
             ownership: &self.ownership,
+            runs: &ReviewRuns::default(),
         };
         div().flex().size_full().child(review_side_pane(
             theme::REVIEW_SIDE_DEFAULT_WIDTH_PX,

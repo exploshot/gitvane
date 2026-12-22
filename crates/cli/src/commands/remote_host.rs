@@ -390,7 +390,8 @@ async fn consent(command: ConsentCommand) -> Result<Output, Failure> {
             let list = service.list()?;
             let mut text = String::new();
             for grant in &list.grants {
-                text.push_str(&format!("{}\t{}\n", grant.host, grant.port));
+                let host_keys = grant.host_keys.join(",");
+                text.push_str(&format!("{}\t{host_keys}\n", grant.consent_key()));
             }
             Output::new(CONSENT_LIST_COMMAND, &list, text)
         }

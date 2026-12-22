@@ -61,7 +61,9 @@ use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::{DiffSide, ViewerTeamsOutcome};
 
-use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
+use crate::provider_commands::{
+    CommentPageReport, mapped_repository, profile_scope, repository_identity,
+};
 use crate::pull_request_sync::{
     self, IncrementalSyncPasses, PullRequestPageSource, SyncProgress, SyncProgressSender,
 };
@@ -331,9 +333,8 @@ impl Adapter {
         remote_id: &identity::RemoteRepositoryId,
     ) -> Result<domain::RepositorySummary, Error> {
         match self {
-            Self::GitHub(_) | Self::Forgejo(_) => {
-                Err(invalid("this provider's repositories are looked up by path"))
-            }
+            Self::GitHub(adapter) => adapter.repository_by_remote_id(remote_id).await,
+            Self::Forgejo(_) => Err(invalid("this provider's repositories are looked up by path")),
             Self::GitLab(adapter) => {
                 adapter.repository_by_remote_id_within_token_scope(remote_id).await
             }
@@ -737,6 +738,21 @@ impl Adapter {
         }
     }
 
+    pub async fn comments_reporting(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        pages: &CommentPageReport,
+    ) -> Result<ProviderCommentPage, Error> {
+        let Self::GitHub(adapter) = self else {
+            return self.comments(repository, number, cursor).await;
+        };
+        require_single_page(&cursor)?;
+        let report = |threads: &[GithubReviewThread]| pages(thread_dtos(threads)?);
+        github_page(adapter.conversation_reporting(repository, number, &report).await?)
+    }
+
     async fn conversation(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -1001,6 +1017,15 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
         patch: value.patch,
         blob_oid: value.blob_oid,
     }
+}
+
+fn thread_dtos(threads: &[GithubReviewThread]) -> Result<Vec<ProviderReviewComment>, Error> {
+    conversation_dtos(GithubConversation {
+        threads: threads.to_vec(),
+        reviews: Vec::new(),
+        pending_review: None,
+        issue_comments: Vec::new(),
+    })
 }
 
 fn conversation_dtos(

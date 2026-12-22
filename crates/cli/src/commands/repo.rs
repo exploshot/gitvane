@@ -2,7 +2,7 @@ use crate::GlobalArgs;
 use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
-use crate::target::Target;
+use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -113,9 +113,7 @@ const WATCH_ERROR: &str = "error";
 const WATCH_MISSING: &str = "unavailable (missing repository)";
 const WATCH_INVALID: &str = "unavailable (invalid repository)";
 const WATCH_PERMISSION: &str = "unavailable (permission denied)";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GRANT_REQUIRED: &str = "a remote repository open needs a grant label";
-const REMOTE_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for remote targets";
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
 
@@ -1069,7 +1067,7 @@ async fn open_remote(path: PathBuf, global: &GlobalArgs) -> Result<Output, Failu
         .ok_or_else(|| Error::Validation { reason: REMOTE_GRANT_REQUIRED.to_owned() })?;
     let repository_path = path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REMOTE_PATH_NOT_UTF8.to_owned() })?
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
         .to_owned();
     let operation = LiveOperation::RegisterRepository {
         label: ProtocolText::try_from(label)?,

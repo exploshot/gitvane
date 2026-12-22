@@ -1,5 +1,5 @@
 use crate::reply::{Failure, Output, expect_mutation, expect_read, result_mismatch};
-use crate::target::Target;
+use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
 use clap::Subcommand;
 use shared_errors::Error;
@@ -37,7 +37,6 @@ const PATH_HAS_NO_NAME: &str = "worktree path has no final path component to der
 const NO_BRANCH_TO_REMOVE: &str = "worktree has no branch recorded to remove alongside it";
 const DEFAULT_START: &str = "HEAD";
 const UNEXPECTED_START: &str = "a worktree start point requires a new branch";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum WorktreeCommand {

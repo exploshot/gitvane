@@ -11,7 +11,8 @@ use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TextInput, action_click, badge, chevron_action,
-    muted_text, press, press_if, scrolled_rows, section_title, text_action, virtual_list,
+    muted_text, press, press_if, scrolled_rows, section_title, tab_reachable, text_action,
+    virtual_list,
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -133,12 +134,12 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
             .skip(visible.start)
             .take(visible.len())
             .map(|(index, (text, action))| {
-                menu_row(
+                tab_reachable(menu_row(
                     choice_id(self.selector, index),
                     text,
                     false,
                     press(action_click(&self.on_action, action)),
-                )
+                ))
                 .into_any_element()
             })
             .collect();
@@ -146,6 +147,14 @@ impl<A: Clone + 'static> RenderOnce for SelectChoices<A> {
             .h(px((total as f32 * theme::GRAPH_MENU_ROW_HEIGHT_PX)
                 .min(theme::GRAPH_MENU_MAX_HEIGHT_PX)))
     }
+}
+
+pub fn choice_list<A: Clone + 'static>(
+    selector: &'static str,
+    choices: Vec<(SharedString, A)>,
+    on_action: &ActionHandler<A>,
+) -> AnyElement {
+    SelectChoices { selector, choices, on_action: Rc::clone(on_action) }.into_any_element()
 }
 
 pub fn select_row<A: Clone + 'static>(
@@ -159,12 +168,8 @@ pub fn select_row<A: Clone + 'static>(
 ) -> Div {
     let SelectState { open, enabled } = state;
     let panel = (open && enabled).then(|| {
-        SelectChoices {
-            selector,
-            choices: choices.into_iter().map(|(text, action)| (text.into(), action)).collect(),
-            on_action: Rc::clone(on_action),
-        }
-        .into_any_element()
+        let choices = choices.into_iter().map(|(text, action)| (text.into(), action)).collect();
+        choice_list(selector, choices, on_action)
     });
     let dismiss = Rc::clone(on_action);
     let close = set_open(false);

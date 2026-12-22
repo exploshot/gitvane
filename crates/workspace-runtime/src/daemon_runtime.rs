@@ -155,6 +155,21 @@ pub fn private_runtime_directory(path: &Path) -> Result<bool, RuntimeFault> {
     Ok(true)
 }
 
+pub fn held_by_local_daemon(runtime: &Path) -> Result<bool, RuntimeFault> {
+    let token = runtime.join(TOKEN_NAME);
+    let fault = |error| RuntimeFault::RuntimeIo {
+        operation: RUNTIME_INSPECTION_OPERATION,
+        path: token.clone(),
+        error,
+    };
+    let file = std::fs::File::open(&token).map_err(fault)?;
+    match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared) {
+        Ok(()) => Ok(false),
+        Err(error) if error == rustix::io::Errno::WOULDBLOCK => Ok(true),
+        Err(error) => Err(fault(error.into())),
+    }
+}
+
 pub fn runtime_candidates(base: &Path) -> Result<RuntimeBase, RuntimeFault> {
     let entries = match std::fs::read_dir(base) {
         Ok(entries) => entries,

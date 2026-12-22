@@ -30,11 +30,11 @@ use crate::element_ids::{
     MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
     MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
     MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID,
-    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
-    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
-    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
-    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_TAKE_OFFLINE_ID,
+    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
+    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
+    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
+    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
@@ -44,6 +44,9 @@ use crate::model::{
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
     offline_actions, panel_header, queue_row, section_caption, selectable_tab, step_circle,
+};
+use crate::organisms::multiplan_edit::{
+    WaitLinks, card_editor, new_pr_form, programme_editor, repository_chooser,
 };
 use crate::organisms::{
     CanvasHandler, CanvasLight, LayerFocus, canvas_layers, discard_confirmation, framed_canvas,
@@ -188,6 +191,7 @@ fn programme_page(
                 .truncate()
                 .child(heading(view.title.clone())),
         )
+        .children(editable.then(|| programme_editor(tab, on)))
         .child(
             div()
                 .flex_none()
@@ -355,6 +359,7 @@ fn focus_links(
 
 fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Option<Div> {
     let node = graph.node(tab.graph_focus()?)?;
+    let card = tab.plan_card(&node.id).filter(|card| tab.approval_plan() != Some(card.id.as_str()));
     let report = tab.plan_report(&node.id);
     let open = |id: &'static str, label: &'static str, action: MultiplanAction| {
         secondary_button(id, label, tap(on, action))
@@ -397,12 +402,23 @@ fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Opti
             .child(div().child(SharedString::from(node.title.clone())))
             .children((!node.facts.is_empty()).then(|| muted_text(node.facts.clone())))
             .children(report.map(muted_text))
-            .children(focus_links(
-                copy::MULTIPLAN_FOCUS_WAITS_ON,
-                MULTIPLAN_FOCUS_WAITS_PREFIX,
-                &node.waits_on,
-                on,
-            ))
+            .children(
+                focus_links(
+                    copy::MULTIPLAN_FOCUS_WAITS_ON,
+                    MULTIPLAN_FOCUS_WAITS_PREFIX,
+                    &node.waits_on,
+                    on,
+                )
+                .filter(|_| card.is_none()),
+            )
+            .children(card.as_ref().map(|card| {
+                let links = WaitLinks {
+                    prefix: MULTIPLAN_FOCUS_WAITS_PREFIX,
+                    open: MultiplanAction::QueueFocus,
+                };
+                card_editor(tab, card, &links, on)
+            }))
+            .children(tab.is_building(&node.id).then(|| muted_text(copy::MULTIPLAN_BUILDING)))
             .children(focus_links(
                 copy::MULTIPLAN_UNBLOCKS,
                 MULTIPLAN_FOCUS_UNBLOCKS_PREFIX,
@@ -592,7 +608,7 @@ fn lens_tabs(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> impl I
             .children(
                 count.map(|(tone, held)| count_pill(held.to_string(), CountStyle::Tone(tone))),
             )
-            .when_some(path, |item, path| item.hint(path))
+            .when_some(path, |item, path| item.hint(copy::home_relative(path)))
         }),
     )
 }
@@ -674,19 +690,10 @@ fn guide() -> Div {
 }
 
 fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
-    let repositories = tab.stack_repositories();
+    let repository = tab.stack_repository();
     let choices = tab.stack_choices();
-    section(copy::MULTIPLAN_STACK_ACTION, Some(repositories.len().to_string()))
-        .children(
-            repositories.is_empty().then(|| muted_text(copy::MULTIPLAN_STACK_NO_REPOSITORIES)),
-        )
-        .children(repositories.iter().map(|path| {
-            secondary_button(
-                prefixed_id(MULTIPLAN_STACK_REPOSITORY_PREFIX, path),
-                path.clone(),
-                tap(on, MultiplanAction::StackRepository(path.clone())),
-            )
-        }))
+    section(copy::MULTIPLAN_STACK_ACTION, Some(repository.paths.len().to_string()))
+        .child(repository_chooser(repository, MultiplanAction::StackRepository, on))
         .children(
             choices
                 .is_some_and(|stacks| stacks.is_empty())
@@ -761,6 +768,7 @@ fn window_editor(tab: &MultiplanTab, on: &Act) -> Div {
                 ))
                 .child(muted_text(copy::MULTIPLAN_WINDOW_ENABLED)),
         )
+        .child(muted_text(copy::MULTIPLAN_WINDOW_KEEP_OPEN))
         .child(button(
             ButtonKind::Secondary,
             MULTIPLAN_WINDOW_APPLY_ID,
@@ -851,7 +859,9 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
                                     .child(SharedString::from(pr.title.clone())),
                             )
                             .child(meta_text(repository.name.clone()).flex_none())
-                            .when_some(repository.path.clone(), |row, path| row.hint(path))
+                            .when_some(repository.path.as_ref(), |row, path| {
+                                row.hint(copy::home_relative(path))
+                            })
                     })),
             )
             .child(button(
@@ -863,6 +873,7 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
                     tap(on, MultiplanAction::AddSelected),
                 ),
             ))
+            .child(new_pr_form(tab, on))
             .into_any_element()
     });
     dropdown_host(

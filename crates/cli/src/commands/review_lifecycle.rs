@@ -23,13 +23,12 @@ use crate::commands::pr::linked_account;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::Target;
+use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
 
 use super::review::parse_payload;
 
 const INVALID_ANCHOR_HASH: &str = "review anchor hash request is invalid";
-const INVALID_REVIEW_PATH: &str = "repository path is not UTF-8";
 const INVALID_RECONCILIATION: &str = "review reconciliation payload is invalid";
 const RECONCILE_SUBMISSION_COMMAND: &str = "review.draft.reconcile-submission";
 
@@ -173,7 +172,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
             request.repo_path = local
                 .path()
                 .to_str()
-                .ok_or_else(|| Error::Validation { reason: INVALID_REVIEW_PATH.to_owned() })?
+                .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
                 .to_owned();
             let hash = compute_anchor_context_hash_in_repository(&request)?;
             Output::new("review.draft.anchor-hash", &hash, format!("{}\n", views::sanitize(&hash)))
@@ -215,7 +214,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
                     let workdir = canonical.to_str().ok_or_else(|| Error::Validation {
-                        reason: INVALID_REVIEW_PATH.to_owned(),
+                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?;
                     gitvane_core::stack_journal::block_on(async {
                         require_draft_for_checkout_impl(&sql, &common, &review_draft_id).await?;

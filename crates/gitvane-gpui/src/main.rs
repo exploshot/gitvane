@@ -13,6 +13,7 @@ use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
     WINDOW_TITLE,
 };
+use gitvane_gpui::due_builds::follow_due_builds;
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{
@@ -371,6 +372,7 @@ fn main() {
             let probe = FirstFrameProbe::new(clock, tracing_sink());
             let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
             let (quit_remote, quit_runtime) = (Arc::clone(&remote), runtime.clone());
+            let due_builds = repository_runtime.clone();
             let quit_gate = Rc::clone(&gate);
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
@@ -378,6 +380,7 @@ fn main() {
                     .with_remote(remote)
             });
             let jobs = dashboard.read(cx).jobs().clone();
+            follow_due_builds(due_builds, jobs.clone(), messages.clone(), cx);
             settler.clone().compact_when_idle(
                 handle.clone(),
                 scheduler.clone(),

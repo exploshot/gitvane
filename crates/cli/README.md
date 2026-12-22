@@ -102,8 +102,10 @@ Run `gv --help` for the current command surface.
 tooling decisions, and conflict proposals through the same shared services as
 the GUI. Standalone conflict dispatch discovers a running daemon for the selected
 repository and returns the daemon-hosted run's typed state. `--remote` and
-`--grant` select a daemon explicitly. An authorized `gv mcp` session
-keeps a shared run host alive for conflict availability and dispatch.
+`--grant` select a daemon explicitly. Issue tracker bindings of a `--remote`
+repository also need `--ssh-host [USER@]HOST[:PORT]`, the host as the app names it. An
+authorized `gv mcp` session keeps a shared run host alive for conflict
+availability and dispatch.
 Automatic VM resource discovery uses only the bundle adjacent to `gv`. Local
 review commands accept an explicit `--resource-dir`. The daemon accepts
 `GITVANE_RESOURCE_DIR` for an explicitly configured guest bundle.

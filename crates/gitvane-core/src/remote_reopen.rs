@@ -626,7 +626,7 @@ impl RemoteSession for HeadlessSession {
 
     fn add_repository(&self, label: ProtocolText, path: String) -> SessionFuture<'_, String> {
         Box::pin(async move {
-            self.consent.evaluate(&self.consent_request)?;
+            self.consent.still_granted(&self.consent_request)?;
             let connection = self.connection.read().await;
             let connection = connection.as_ref().ok_or(Error::RemotePeerClosed)?;
             let operation = RepositoryOperation::LiveControl(LiveOperation::RegisterRepository {

@@ -630,6 +630,10 @@ impl WorkingTreeModel {
         &self.sections
     }
 
+    pub fn first_shown(&self) -> Option<usize> {
+        self.visible_files().next().map(|(index, _)| *index)
+    }
+
     pub fn index_of(&self, path: &str, group: WorkingGroup) -> Option<usize> {
         self.visible_files()
             .find_map(|(index, row)| (row.path == path && row.group == group).then_some(*index))

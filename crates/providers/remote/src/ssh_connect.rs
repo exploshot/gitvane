@@ -270,8 +270,13 @@ where
             capabilities.uid(),
             capabilities.runtime_base(),
         )?
+        .with_host_keys(capabilities.host_keys().to_vec())?
         .with_resource_bundle_status(resource_bundle_status);
     let consent_token = config.consent.authorize(&request)?;
+    let (consent, used) = (Arc::clone(&config.consent), request.clone());
+    tokio::task::spawn_blocking(move || consent.consume_one_connection(&used))
+        .await
+        .map_err(|_| Error::ConsentUnreadable)??;
     let staged = trace
         .step(Phase::Upload, stage_daemon(staging, capabilities, artifact, &consent_token))
         .await?;

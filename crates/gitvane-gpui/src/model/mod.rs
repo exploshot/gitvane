@@ -126,6 +126,7 @@ mod message_rows;
 mod model_form;
 mod multiplan;
 mod multiplan_approval;
+mod multiplan_edit;
 mod multiplan_panel;
 mod multiplan_scene;
 mod node_canvas;
@@ -164,6 +165,7 @@ mod review_drafts;
 mod review_insight;
 mod review_marks;
 mod review_panes;
+mod review_runs;
 mod reviewer_suggestions;
 mod revised;
 mod revision_browser;
@@ -251,7 +253,9 @@ pub use ci_insights::{
     CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
     ci_seconds, ci_unavailable_line,
 };
-pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus, commit_range};
+pub use code_search::{
+    CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,
+};
 pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, palette_entries,
@@ -460,6 +464,10 @@ pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
     ensure_build_started, ensure_pull_request_created,
 };
+pub use multiplan_edit::{
+    EditRequest, PlanAction, PlanCardView, PlanChoice, PlanField, PlanInput, PlanMenu, PlanOpen,
+    RepositoryPick, unorder,
+};
 pub use multiplan_panel::{
     AskAction, AskDraft, AskField, MultiplanCheckView, MultiplanDetailState, MultiplanOptionView,
     MultiplanPanelInput, MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice,
@@ -583,6 +591,7 @@ pub use review_insight::{
 };
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
 pub use review_panes::ReviewPanes;
+pub use review_runs::{ReviewRunEntry, ReviewRuns, ReviewRunsIntent};
 pub use reviewer_suggestions::{
     REVIEWER_QUERY_MIN_CHARS, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
     rank_reviewer_suggestions,

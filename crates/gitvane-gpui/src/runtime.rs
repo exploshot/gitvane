@@ -39,7 +39,7 @@ use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueMarks, IssueScope, cached_provider_issue_page,
     read_tracker_bindings, refresh_provider_issue_page,
 };
-use gitvane_core::issue_trackers::{JiraIssueAction, PREFIX_UNBOUND};
+use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
@@ -163,8 +163,9 @@ use workspace_runtime::agent_leases::parse_agent_lease_id;
 use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::build_window::{DueBuildReport, run_all_due_builds};
 use workspace_runtime::clone_operation::CloneProgressPublisher;
-use workspace_runtime::code_index::CodeIndexReport;
+use workspace_runtime::code_index::{CodeIndexReport, CodeSearchReport, MAX_CODE_SEARCH_LIMIT};
 use workspace_runtime::commit_diff::{commit_diff_target, diff_path_matches};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
@@ -252,6 +253,8 @@ const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
 const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
 const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
+const COMMENT_PAGES_QUERY_KEY: &str = "review-comment-pages";
+const COMMENT_PAGES_CLOSED: &str = "review comment pages are no longer awaited";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
@@ -266,7 +269,6 @@ const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configu
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const GRAPH_POSITION_UNRESOLVED: &str =
     "the selected date range has no commit at its first position";
-const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
 const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
@@ -329,26 +331,20 @@ async fn open_tracked_issue(
     issues: Result<Arc<IssueIntake>>,
     path: PathBuf,
     issue_id: String,
-    connection: Option<String>,
+    connection_id: String,
 ) -> Result<()> {
     let issues = issues?;
     let repository = path_text(&path)?;
     let configured = tracker_bindings(&session, &issues, &path).await?;
-    let connection_id = match connection {
-        Some(connection_id) => connection_id,
-        None => key_connection(&configured, &issue_id)?,
-    };
     issues.open(repository, &connection_id, &issue_id, configured).await
 }
 
-fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Result<String> {
-    let prefix = gitvane_core::issue_trackers::issue_prefix(issue_id)?;
-    let mut linked =
-        bindings.iter().filter(|binding| binding.prefixes.iter().any(|known| known == prefix));
-    match (linked.next(), linked.next()) {
-        (Some(binding), None) => Ok(binding.connection_id.clone()),
-        (Some(_), Some(_)) => Err(Error::Validation { reason: ISSUE_PREFIX_AMBIGUOUS.to_owned() }),
-        (None, _) => Err(Error::Validation { reason: PREFIX_UNBOUND.to_owned() }),
+fn comment_pages_closed() -> Error {
+    Error::JobCancelled {
+        query_key: COMMENT_PAGES_QUERY_KEY.to_owned(),
+        sequence: 0,
+        reason: COMMENT_PAGES_CLOSED.to_owned(),
+        cause: JobCancellationCause::RequestedByUser,
     }
 }
 
@@ -1248,6 +1244,14 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn code_search(&self, path: PathBuf, query: String) -> RuntimeFuture<CodeSearchReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = ReadOperation::CodeSearch { query, limit: MAX_CODE_SEARCH_LIMIT };
+            session.load(path, read).await?.into_code_search()
+        })
+    }
+
     pub fn agent_tooling(&self) -> gitvane_core::agent_tooling::SharedToolingService {
         gitvane_core::agent_tooling::tooling_service(
             self.session.repository_scope(),
@@ -1322,6 +1326,21 @@ impl RepositoryRuntime {
                 &pr_key,
                 &repository_id,
                 Some(&target_branch),
+            )
+            .await
+        })
+    }
+
+    pub fn run_due_builds(&self) -> RuntimeFuture<DueBuildReport> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let runner_for = |_: &str| live_runner(&cell, &session);
+            run_all_due_builds(
+                session.store(),
+                &runner_for,
+                &session.repository_scope(),
+                &jiff::Timestamp::now,
             )
             .await
         })
@@ -1804,6 +1823,7 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
+        pages: Option<mpsc::UnboundedSender<Vec<ProviderReviewComment>>>,
     ) -> RuntimeFuture<ProviderCommentPage> {
         let providers = self.providers();
         run_on(&self.handle, async move {
@@ -1811,6 +1831,10 @@ impl RepositoryRuntime {
                 providers?.environment.provider().as_ref(),
                 repository,
                 number,
+                &move |items| match &pages {
+                    Some(pages) => pages.send(items).map_err(|_| comment_pages_closed()),
+                    None => Ok(()),
+                },
             )
             .await
         })
@@ -1848,7 +1872,7 @@ impl RepositoryRuntime {
         number: u64,
     ) -> ConversationReads {
         let stored = self.stored_review_comments(repository.clone(), number);
-        let live = self.provider_review_comments(repository, number);
+        let live = self.provider_review_comments(repository, number, None);
         ConversationReads {
             stored: Box::pin(async move { conversation_comments(stored.await?) }),
             live: Box::pin(async move { conversation_comments(live.await?.items) }),
@@ -2517,16 +2541,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
         let session = Arc::clone(&self.session);
-        run_on(
-            &self.handle,
-            open_tracked_issue(session, issues, path, issue_id, Some(connection_id)),
-        )
-    }
-
-    pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
-        let issues = self.issue_intake();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, open_tracked_issue(session, issues, path, issue_id, None))
+        run_on(&self.handle, open_tracked_issue(session, issues, path, issue_id, connection_id))
     }
 
     pub fn issue_preview(

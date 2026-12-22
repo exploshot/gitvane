@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
@@ -18,6 +19,7 @@ use gpui::{
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use workspace_runtime::agent_author::PullRequestRef;
 use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
@@ -49,7 +51,7 @@ use crate::model::{
     OwnershipGapsModel, PreviewFile, PreviewRuntimeState, ProviderReviewModel,
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups,
-    ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab, ReviewStackNav, ReviewTarget,
     ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
     ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
     files_failure_reportable, node_file, ownership_window_start, patch_download_name,
@@ -57,7 +59,7 @@ use crate::model::{
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
-    ReviewThreadsStatus,
+    ReviewThread, ReviewThreadsStatus,
 };
 use crate::molecules::{
     CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
@@ -94,7 +96,8 @@ use shared_types::provider::{
     ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::{
-    DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
+    AgentRunId, DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId,
+    ReviewRepositoryProgress,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -133,6 +136,7 @@ pub enum ReviewEvent {
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
+    OpenAgentRun { common: PathBuf, run: AgentRunId },
     Submitted { target: ReviewTarget, verdict: ReviewVerdict },
     OfflineStateChanged,
     ShowRepository(Entity<RepositoryView>),
@@ -151,6 +155,11 @@ fn requires_linked_repository(error: &Error) -> bool {
     )
 }
 
+enum PendingJump {
+    Line(String, u32),
+    Thread(Arc<ReviewThread>),
+}
+
 pub struct ReviewView {
     runtime: RepositoryRuntime,
     messages: Entity<MessageCentre>,
@@ -161,7 +170,7 @@ pub struct ReviewView {
     confirming_pending_delete: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
-    pending_jump: Option<(String, u32)>,
+    pending_jump: Option<PendingJump>,
     tree_scroll: ScrollHandle,
     side_list: ListState,
     close_focus: FocusHandle,
@@ -192,6 +201,7 @@ pub struct ReviewView {
     analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
     stack_open: bool,
+    agent_runs: ReviewRuns,
     ownership: OwnershipGapsModel,
     ownership_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
     saving_marks: bool,
@@ -321,6 +331,7 @@ impl ReviewView {
             analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
             stack_open: false,
+            agent_runs: ReviewRuns::default(),
             ownership: OwnershipGapsModel::default(),
             ownership_subscription: None,
             saving_marks: false,
@@ -1318,6 +1329,7 @@ impl ReviewView {
                         view.linked = Some(linked);
                         view.load_review_hotspots(path.clone(), cx);
                         view.load_review_stack(path.clone(), cx);
+                        view.load_agent_runs(path.clone(), cx);
                         view.load_ownership_gaps(path, cx);
                         view.load_dependencies(cx);
                     }
@@ -1325,12 +1337,14 @@ impl ReviewView {
                         view.reset_blame();
                         view.linked = None;
                         view.stack = ReviewStackNav::Unlinked;
+                        view.agent_runs.clear();
                         view.ownership.reset();
                     }
                     Err(error) => {
                         view.reset_blame();
                         view.linked = None;
                         view.stack = ReviewStackNav::Failed;
+                        view.agent_runs.clear();
                         view.ownership.reset();
                         view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
                     }
@@ -1368,6 +1382,39 @@ impl ReviewView {
                 }
             },
         );
+    }
+
+    fn load_agent_runs(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(head) = self.current_head() else {
+            return;
+        };
+        let generation = self.model.generation();
+        let loading = self.runtime.pull_request_runs(
+            path,
+            PullRequestRef::Head(head),
+            self.agent_runs.stamp(),
+        );
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW_RUNS, loading, cx, move |view, outcome, cx| {
+            if !view.model.admits(generation) {
+                return;
+            }
+            match outcome {
+                Ok(None) => {}
+                Ok(Some(found)) => {
+                    if let Some(count) = view.agent_runs.settle(found) {
+                        view.messages.update(cx, |messages, cx| {
+                            let text = copy::review_runs_unreadable(count);
+                            messages.push_severity(MessageSeverity::Warning, text, None, None, cx)
+                        });
+                    }
+                }
+                Err(error) => {
+                    view.agent_runs.clear();
+                    view.report(copy::REVIEW_RUNS_LOAD_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
     }
 
     fn load_join_gate(&self, cx: &mut Context<Self>) {
@@ -1471,7 +1518,20 @@ impl ReviewView {
                 }
             });
         }
-        let loading = self.runtime.provider_review_comments(repository, number);
+        let (pages, mut arrivals) = mpsc::unbounded_channel();
+        let loading = self.runtime.provider_review_comments(repository, number, Some(pages));
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(comments) = arrivals.recv().await {
+                let Some(view) = this.upgrade() else { break };
+                view.update(cx, |view, cx| {
+                    if let Err(error) = view.model.apply_comment_page(generation, &comments) {
+                        view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_COMMENTS,
             loading,
@@ -2106,6 +2166,10 @@ impl ReviewView {
             Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
         }
+        self.follow_selection(cx);
+    }
+
+    fn follow_selection(&mut self, cx: &mut Context<Self>) {
         self.share_reviewed_files(cx);
         if let Some(key) = &self.snapshot_key
             && let Err(error) = self.runtime.update_review_priority(key, self.snapshot_priority())
@@ -2341,7 +2405,7 @@ impl ReviewView {
     }
 
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.pending_jump = None;
+        let waiting = matches!(self.pending_jump.take(), Some(PendingJump::Thread(_)));
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
         }
@@ -2358,11 +2422,22 @@ impl ReviewView {
             self.discard_draft_composer(cx);
         }
         self.scroll.set_offset(point(px(0.0), px(0.0)));
+        let selected = self.model.selected();
         match self.model.reveal_thread(index) {
             Ok(row) => {
                 if let Some(row) = row {
                     let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
                     jump_to_row(&self.scroll, &heights, row);
+                }
+                let moved = self.model.selected() != selected;
+                if moved {
+                    self.dismiss_ticket(cx);
+                    self.load_local_diff(cx);
+                    self.follow_selection(cx);
+                }
+                if (moved || waiting) && self.model.local_diff_request().is_some() {
+                    self.pending_jump =
+                        self.model.threads().get(index).cloned().map(PendingJump::Thread);
                 }
                 self.show_thread_in_side_pane(index);
             }
@@ -2418,16 +2493,23 @@ impl ReviewView {
         };
         self.set_mode(ReviewMode::Files, cx);
         self.select(index, cx);
-        self.pending_jump = line.map(|line| (path.to_owned(), line));
+        self.pending_jump = line.map(|line| PendingJump::Line(path.to_owned(), line));
         self.apply_pending_jump();
         cx.notify();
     }
 
     fn apply_pending_jump(&mut self) {
-        let Some((path, line)) = self.pending_jump.as_ref() else {
-            return;
+        let row = match &self.pending_jump {
+            Some(PendingJump::Line(path, line)) => {
+                self.model.diff_mut().reveal_new_line(path, *line)
+            }
+            Some(PendingJump::Thread(thread)) => {
+                let index = self.model.threads().iter().position(|known| known.same_thread(thread));
+                index.and_then(|index| self.model.diff().thread_row(index))
+            }
+            None => return,
         };
-        if let Some(row) = self.model.diff_mut().reveal_new_line(path, *line) {
+        if let Some(row) = row {
             let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
             jump_to_row(&self.scroll, &heights, row);
             self.pending_jump = None;
@@ -2960,6 +3042,9 @@ impl ReviewView {
             self.step_check_log_find(forward);
             return;
         }
+        if let Some(reason) = self.check_detail.log().and_then(CheckLog::find_refusal) {
+            return self.report(copy::REVIEW_CHECK_LOG_FAILED, &refused(reason), cx);
+        }
         self.refresh_check_log(cx);
     }
 
@@ -3299,6 +3384,14 @@ impl ReviewView {
         }
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
+            ReviewAction::Runs(intent) => {
+                if let Some(run) = self.agent_runs.apply(intent)
+                    && let Some(linked) = &self.linked
+                {
+                    cx.emit(ReviewEvent::OpenAgentRun { common: linked.common.clone(), run });
+                }
+                cx.notify();
+            }
             ReviewAction::Refresh => {
                 self.refresh(cx);
             }
@@ -4096,6 +4189,7 @@ impl Render for ReviewView {
                     pending_review: self.model.pending_review(),
                     confirming_pending_delete: self.confirming_pending_delete,
                     pending_busy: self.threads_writing.contains(&WriteKey::Pending),
+                    pending_stale: self.model.pending_review_stale(),
                     checks: self.model.checks(),
                     check_runs: self.model.check_runs(),
                     now_seconds: chrono::Utc::now().timestamp(),
@@ -4109,6 +4203,7 @@ impl Render for ReviewView {
                     selected_file: self.model.selected(),
                     analysis_state: self.constellation.state(),
                     ownership: self.ownership.rows(),
+                    runs: &self.agent_runs,
                 },
             },
             diff,

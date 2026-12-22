@@ -9,6 +9,7 @@ use super::detail::FileEntry;
 use super::provider_review::ReviewAvailability;
 use super::rebase::short_oid;
 use super::repository::LoadGate;
+use super::review_runs::{ReviewRuns, ReviewRunsIntent};
 use crate::copy;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +87,7 @@ pub enum LocalReviewAction {
     ReviseWithAgent,
     CancelAgentRun,
     SettleSuggestion(String, bool),
+    Runs(ReviewRunsIntent),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,10 +144,12 @@ pub struct LocalReviewView<'a> {
     pub history: &'a [String],
     pub busy: bool,
     pub agent_running: bool,
+    pub runs: &'a ReviewRuns,
 }
 
 #[derive(Debug, Default)]
 pub struct LocalReviewModel {
+    runs: ReviewRuns,
     gate: LoadGate,
     id: Option<String>,
     snapshot: Option<LocalReviewSnapshot>,
@@ -284,6 +288,10 @@ impl LocalReviewModel {
 
     pub fn is_open(&self) -> bool {
         self.id.is_some()
+    }
+
+    pub fn runs_mut(&mut self) -> &mut ReviewRuns {
+        &mut self.runs
     }
 
     pub fn begin_reload(&mut self) -> Option<(u64, String)> {
@@ -466,6 +474,7 @@ impl LocalReviewModel {
     pub fn view(&self, files: Option<Vec<FileEntry>>) -> Option<LocalReviewView<'_>> {
         let snapshot = self.snapshot.as_ref()?;
         Some(LocalReviewView {
+            runs: &self.runs,
             header: format!(
                 "{}{}{}",
                 snapshot.record.title,

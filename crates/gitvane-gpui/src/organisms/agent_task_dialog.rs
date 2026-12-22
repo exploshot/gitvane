@@ -136,7 +136,7 @@ fn task_panel(
         .child(section_title(copy::AGENT_TASK_TITLE))
         .child(inspector_field_row(
             copy::AGENT_RUN_FACT_REPOSITORY,
-            repository.display().to_string(),
+            copy::home_relative(repository),
             None,
         ))
         .children(draft.base().map(|base| {

@@ -9,13 +9,15 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 use shared_errors::{Error, FlowRejection};
+use shared_types::AgentCli;
+use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{FlowEdge, FlowNode, FlowNodeType};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeState, FlowPackage};
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows::{
-    MAX_FLOW_AGENTS, MAX_FLOW_NODES, MAX_FLOW_YAML_BYTES, built_in_definition, ensure_builtin,
-    export_yaml, import_yaml, simulate, validate,
+    FLOW_AGENT_CHOICES, FlowAgent, MAX_FLOW_AGENTS, MAX_FLOW_NODES, MAX_FLOW_YAML_BYTES,
+    built_in_definition, ensure_builtin, export_yaml, import_yaml, simulate, validate,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -1245,4 +1247,31 @@ async fn remote_execution_admission_rolls_back_import_when_execution_insert_fail
     assert!(store.admit_flow_execution(conflicting, true, validate).await.is_err());
     assert_flow_rejection(store.get_flow(definition.id).await, FlowRejection::NotFound);
     assert_eq!(store.get_flow_execution(id).await.expect("original retained"), existing);
+}
+
+#[test]
+fn each_flow_agent_choice_selects_its_agent() -> Result<(), Error> {
+    let chosen = |cli, model: Option<&str>| -> Result<FlowAgent, Error> {
+        let model = model.map(|model| ModelField::new(model.to_owned())).transpose()?;
+        Ok(FlowAgent::Chosen { cli, model })
+    };
+    let [automatic, codex, claude] = FLOW_AGENT_CHOICES;
+    assert_eq!(FlowAgent::parse(automatic)?, FlowAgent::Automatic);
+    assert_eq!(FlowAgent::parse(codex)?, chosen(AgentCli::Codex, None)?);
+    assert_eq!(FlowAgent::parse(claude)?, chosen(AgentCli::ClaudeCode, None)?);
+    assert_eq!(FlowAgent::parse("gpt-5")?, chosen(AgentCli::Codex, Some("gpt-5"))?);
+    assert_eq!(
+        FlowAgent::parse("claude-opus-4")?,
+        chosen(AgentCli::ClaudeCode, Some("claude-opus-4"))?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_flow_file_with_an_unknown_agent_is_refused_when_loaded() -> Result<(), Error> {
+    let yaml = export_yaml(&built_in_definition())?;
+    let unknown = yaml.replace("provider: auto", "provider: antigravity");
+    assert_ne!(unknown, yaml);
+    assert_flow_rejection(import_yaml(&unknown), FlowRejection::UnknownAgent);
+    Ok(())
 }

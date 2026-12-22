@@ -17,6 +17,7 @@ use shared_types::multiplan::{
 use workspace_runtime::build_window;
 use workspace_runtime::multiplan::{self, rejected};
 use workspace_runtime::multiplan_actions;
+use workspace_runtime::multiplan_edit;
 use workspace_runtime::multiplan_patch;
 use workspace_runtime::multiplan_questions::{self, LOCAL_DECISION_ACTOR};
 use workspace_runtime::multiplan_selectors;
@@ -24,6 +25,7 @@ use workspace_runtime::space_programmes::{
     ProgrammeAuthor, SharedProgramme, find_shared_programme, is_shared_programme, shared_programmes,
 };
 
+use crate::commands::multiplan_edit::{EDIT_ABOUT, MultiplanEditCommand, run_edit};
 use crate::commands::pr_create::{PullRequestCreateWriteArgs, preview_or_create};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -46,8 +48,8 @@ const QUESTION_AGENT_TOGGLE: &str = "multiplan.agent-questions";
 const QUESTION_ANSWER: &str = "multiplan.answer";
 const QUESTION_REOPEN: &str = "multiplan.reopen";
 const QUESTION_SUGGESTION: &str = "multiplan.suggestion";
-const MULTIPLAN_ID_HELP: &str = "Multiplan identifier";
-const PR_KEY_HELP: &str = "Pull request key within the multiplan";
+pub(super) const MULTIPLAN_ID_HELP: &str = "Multiplan identifier";
+pub(super) const PR_KEY_HELP: &str = "Pull request key within the multiplan";
 const PR_CONTENT_HASH_HELP: &str = "Current PR content SHA-256";
 const QUESTION_ID_HELP: &str = "Question identifier";
 const REVISION_HELP: &str = "Expected multiplan revision";
@@ -93,7 +95,6 @@ const WINDOW_CLEAR_END_HELP: &str = "Remove the build window end time";
 const WINDOW_ENABLE_HELP: &str = "Enable the build window";
 const WINDOW_DISABLE_HELP: &str = "Disable the build window";
 const WINDOW_REVISION_HELP: &str = "Expected multiplan revision, required when updating the window";
-const REPOSITORY_NOT_REGISTERED: &str = "selected repository is not registered";
 
 const QUESTION_LIST_HELP: &str = "List questions and open counts";
 const QUESTION_ASK_HELP: &str = "Ask a manual question, or propose one as an agent";
@@ -131,6 +132,11 @@ pub enum MultiplanCommand {
         ops: String,
         #[arg(long = "expected-revision", help = PATCH_REVISION_HELP)]
         revision: i64,
+    },
+    #[command(about = EDIT_ABOUT)]
+    Edit {
+        #[command(subcommand)]
+        command: MultiplanEditCommand,
     },
     #[command(about = REFRESH_ABOUT)]
     Refresh {
@@ -236,6 +242,12 @@ pub enum MultiplanCommand {
         #[arg(long, help = WINDOW_REVISION_HELP)]
         revision: Option<i64>,
     },
+    #[command(flatten)]
+    Question(MultiplanQuestionCommand),
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum MultiplanQuestionCommand {
     #[command(about = QUESTION_LIST_HELP)]
     Questions {
         #[arg(help = MULTIPLAN_ID_HELP)]
@@ -450,6 +462,9 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             let text = format!("{}\n", analysis.snapshot.multiplan.revision);
             Output::new(MULTIPLAN_PATCH, &analysis, text)
         }
+        MultiplanCommand::Edit { command } => {
+            run_edit(command, global.repo.as_deref(), &store, now_ms()?).await
+        }
         MultiplanCommand::Refresh { multiplan_id } => {
             let analysis = multiplan_selectors::refresh(&store, &multiplan_id, now_ms()?).await?;
             let text = format!("{}\n", analysis.snapshot.multiplan.revision);
@@ -471,25 +486,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
         }
         MultiplanCommand::List => {
             let repository_id = match global.repo.as_ref() {
-                Some(path) => {
-                    let root = git_engine::discover_repository_root(path, false)?;
-                    let root =
-                        root.to_str().ok_or_else(|| rejected(MultiplanRejection::InvalidState))?;
-                    let identity = git_engine::repository_identity(root)?;
-                    let identity = identity
-                        .to_str()
-                        .ok_or_else(|| rejected(MultiplanRejection::InvalidState))?;
-                    let repository = store
-                        .find_repository_by_canonical_git_dir(store::LocalDirectoryPath::parse(
-                            identity,
-                        )?)
-                        .await?
-                        .ok_or_else(|| Error::RecordNotFound {
-                            table: store::REPOSITORY_TABLE,
-                            detail: REPOSITORY_NOT_REGISTERED.to_owned(),
-                        })?;
-                    Some(repository.id)
-                }
+                Some(path) => Some(multiplan_edit::registered_repository(&store, path).await?),
                 None => None,
             };
             let mut multiplans = multiplan_actions::list(
@@ -720,13 +717,22 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 format!("{}\n", analysis.snapshot.multiplan.revision),
             )
         }
-        MultiplanCommand::Questions { multiplan_id, pr_key } => {
-            let pr_id = scope_id(&store, &multiplan_id, pr_key.as_deref())?;
+        MultiplanCommand::Question(command) => run_question(command, &store),
+    }
+}
+
+fn run_question(
+    command: MultiplanQuestionCommand,
+    store: &store::SqlStore,
+) -> Result<Output, Failure> {
+    match command {
+        MultiplanQuestionCommand::Questions { multiplan_id, pr_key } => {
+            let pr_id = scope_id(store, &multiplan_id, pr_key.as_deref())?;
             let listed =
-                multiplan_questions::list_questions(&store, &multiplan_id, pr_id.as_deref())?;
+                multiplan_questions::list_questions(store, &multiplan_id, pr_id.as_deref())?;
             Output::new(QUESTION_LIST, &listed, format!("{} questions\n", listed.questions.len()))
         }
-        MultiplanCommand::Ask {
+        MultiplanQuestionCommand::Ask {
             multiplan_id,
             pr_key,
             prompt,
@@ -737,7 +743,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             agent,
             revision,
         } => {
-            let pr_id = scope_id(&store, &multiplan_id, pr_key.as_deref())?;
+            let pr_id = scope_id(store, &multiplan_id, pr_key.as_deref())?;
             let recommended_option_index = recommend
                 .map(|number| {
                     number.checked_sub(1).ok_or_else(|| rejected(MultiplanRejection::InvalidOption))
@@ -754,15 +760,15 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 expected_revision: revision,
             };
             let outcome = if agent {
-                multiplan_questions::propose_agent_question(&store, request, now_ms()?)?
+                multiplan_questions::propose_agent_question(store, request, now_ms()?)?
             } else {
-                multiplan_questions::ask_question(&store, request, now_ms()?)?
+                multiplan_questions::ask_question(store, request, now_ms()?)?
             };
             Output::new(QUESTION_ASK, &outcome, format!("{}\n", outcome.question.id))
         }
-        MultiplanCommand::AgentQuestions { multiplan_id, enable, disable: _, revision } => {
+        MultiplanQuestionCommand::AgentQuestions { multiplan_id, enable, disable: _, revision } => {
             let listed = multiplan_questions::set_agent_questions_enabled(
-                &store,
+                store,
                 MultiplanAgentQuestionsRequest {
                     multiplan_id,
                     enabled: enable,
@@ -776,7 +782,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 format!("{} questions\n", listed.questions.len()),
             )
         }
-        MultiplanCommand::Answer {
+        MultiplanQuestionCommand::Answer {
             multiplan_id,
             pr_key,
             question_id,
@@ -785,9 +791,9 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             revision,
             question_hash,
         } => {
-            let pr_id = Some(multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?);
+            let pr_id = Some(multiplan_questions::resolve_pr_key(store, &multiplan_id, &pr_key)?);
             let outcome = multiplan_questions::answer_question(
-                &store,
+                store,
                 MultiplanAnswerRequest {
                     multiplan_id,
                     pr_id,
@@ -802,10 +808,16 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             )?;
             Output::new(QUESTION_ANSWER, &outcome, format!("{}\n", outcome.question.id))
         }
-        MultiplanCommand::Reopen { multiplan_id, pr_key, question_id, revision, question_hash } => {
-            let pr_id = Some(multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?);
+        MultiplanQuestionCommand::Reopen {
+            multiplan_id,
+            pr_key,
+            question_id,
+            revision,
+            question_hash,
+        } => {
+            let pr_id = Some(multiplan_questions::resolve_pr_key(store, &multiplan_id, &pr_key)?);
             let outcome = multiplan_questions::reopen_question(
-                &store,
+                store,
                 MultiplanQuestionTransitionRequest {
                     multiplan_id,
                     pr_id,
@@ -817,7 +829,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             )?;
             Output::new(QUESTION_REOPEN, &outcome, format!("{}\n", outcome.question.id))
         }
-        MultiplanCommand::Suggestion {
+        MultiplanQuestionCommand::Suggestion {
             multiplan_id,
             pr_key,
             question_id,
@@ -829,9 +841,9 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             if accept == dismiss {
                 return Err(rejected(MultiplanRejection::InvalidState).into());
             }
-            let pr_id = Some(multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?);
+            let pr_id = Some(multiplan_questions::resolve_pr_key(store, &multiplan_id, &pr_key)?);
             let outcome = multiplan_questions::resolve_suggestion(
-                &store,
+                store,
                 MultiplanSuggestionResolutionRequest {
                     transition: MultiplanQuestionTransitionRequest {
                         multiplan_id,

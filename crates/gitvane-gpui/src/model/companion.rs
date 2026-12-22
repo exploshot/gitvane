@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gitvane_core::companion::{PairingStage, pairing_code};
 use providers::team_document_iroh::{EndpointStatus, RelayMissing};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::companion::{
     CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
 };
@@ -11,6 +11,7 @@ use super::managed::{action, row};
 use super::times::absolute_label;
 use super::{ManagedAction, ManagedCommand, ManagedRow};
 use crate::copy;
+use crate::messages::failure_detail;
 
 const PAIR_ROW_ID: &str = "companion-pair";
 const ENDPOINT_ROW_ID: &str = "companion-endpoint";
@@ -22,6 +23,7 @@ pub struct CompanionReadout {
     pub pairing: Option<PairingStage>,
     pub devices: Vec<CompanionDevice>,
     pub endpoint: Option<EndpointStatus>,
+    pub registration_failure: Option<Arc<Error>>,
     pub actions: Vec<CompanionActionRecord>,
 }
 
@@ -106,7 +108,7 @@ fn pairing_row(pairing: Option<&PairingStage>) -> Result<ManagedRow> {
     })
 }
 
-fn endpoint_row(endpoint: Option<&EndpointStatus>) -> ManagedRow {
+fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> ManagedRow {
     let Some(endpoint) = endpoint else {
         return row(
             ENDPOINT_ROW_ID,
@@ -134,10 +136,12 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>) -> ManagedRow {
         copy::labelled(copy::COMPANION_ADDRESSES, addresses.join(copy::COMPANION_LIST_SEPARATOR)),
         copy::labelled(copy::COMPANION_RELAY, relays),
     ];
+    let failure =
+        failure.map(|error| copy::labelled(copy::COMPANION_NOT_REGISTERED, failure_detail(error)));
     row(
         ENDPOINT_ROW_ID,
         copy::COMPANION_ENDPOINT_TITLE,
-        lines.join(copy::ENGINE_DETAIL_SEPARATOR),
+        lines.into_iter().chain(failure).collect::<Vec<_>>().join(copy::ENGINE_DETAIL_SEPARATOR),
         Vec::new(),
     )
 }
@@ -167,7 +171,7 @@ fn action_row(action: &CompanionActionRecord) -> ManagedRow {
 pub fn companion_rows(readout: &CompanionReadout) -> Result<Vec<ManagedRow>> {
     Ok(std::iter::once(pairing_row(readout.pairing.as_ref())?)
         .chain(readout.devices.iter().map(device_row))
-        .chain([endpoint_row(readout.endpoint.as_ref())])
+        .chain([endpoint_row(readout.endpoint.as_ref(), readout.registration_failure.as_deref())])
         .chain(readout.actions.iter().take(SHOWN_ACTIONS).map(action_row))
         .collect())
 }

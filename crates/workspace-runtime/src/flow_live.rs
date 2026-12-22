@@ -13,9 +13,10 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES,
     RunFailure, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
 };
-use shared_types::agent_tooling::{ModelField, redact_tool_text_credentials};
+use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::flow::{
-    FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState, FlowNodeType,
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState,
+    FlowNodeType,
 };
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
 use shared_types::{
@@ -34,7 +35,7 @@ use crate::flow_execution::{
     FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED,
     OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED, OUTCOME_TASK_COMPLETED,
 };
-use crate::flows::MAX_FLOW_AGENTS;
+use crate::flows::{FlowAgent, MAX_FLOW_AGENTS};
 use crate::local_agent_review::{
     LocalReviewer, complete_local_agent_review, complete_local_agent_review_with_repository_scope,
     prepare_local_agent_review,
@@ -50,10 +51,9 @@ const AUTHOR_PROMPT: &str = "Implement the task in your isolated worktree and co
 const ROLE_LABEL: &str = "\nRole: ";
 const TASK_LABEL: &str = "\nTask: ";
 const FEEDBACK_LABEL: &str = "\nReview feedback: ";
-const DEFAULT_PROVIDER: &str = "auto";
 const MULTIPLAN_FLOW_TASK_COUNT: usize = 1;
 const RUN_POLL: Duration = Duration::from_millis(500);
-const RUN_WAIT: Duration = Duration::from_secs(3600);
+pub(crate) const RUN_WAIT: Duration = Duration::from_secs(3600);
 const RUN_CANCEL_WAIT: Duration = Duration::from_secs(30);
 const AUTHOR_IDLE_WITHOUT_RESULT: &str = "idleWithoutResult";
 const GUEST_SERIAL_ARTIFACT_PREFIX: &str = "guest-serial-tail-";
@@ -761,16 +761,16 @@ impl LiveFlowRunner {
         kind: RunKind,
         task_ref: String,
         prompt: String,
-        provider: &str,
+        agent: &FlowAgent,
     ) -> Result<AgentRunRequest> {
         if prompt.len() > MAX_AGENT_RUN_TEXT_BYTES {
             return Err(unavailable());
         }
-        let mut input = AgentRunInput::new(BoundedText::new(prompt)?, Vec::new())?;
-        if provider != DEFAULT_PROVIDER {
-            input = input.with_provider_model(ModelField::new(provider.to_owned())?);
-        }
-        input = self.runs.pin_run_cli(kind, input)?;
+        let input = AgentRunInput::new(BoundedText::new(prompt)?, Vec::new())?;
+        let input = match agent {
+            FlowAgent::Automatic => self.runs.pin_run_cli(kind, input)?,
+            FlowAgent::Chosen { .. } => agent.select(input),
+        };
         AgentRunRequest::new(
             AgentRunId::generate()?,
             execution.package.repository_path.clone(),
@@ -796,7 +796,7 @@ impl LiveFlowRunner {
             RunKind::LocalTask,
             format!("flow-plan:{}", execution.id),
             flow_plan_prompt(&execution.package.brief),
-            DEFAULT_PROVIDER,
+            &FlowAgent::Automatic,
         )?;
         let run_id = request.run_id;
         progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Planner).await?;
@@ -915,7 +915,7 @@ impl LiveFlowRunner {
         progress: &dyn FlowProgress,
     ) -> Result<FlowNodeResult> {
         let role = node.settings.role.as_deref().ok_or_else(unavailable)?;
-        let provider = node.settings.provider.as_deref().ok_or_else(unavailable)?;
+        let agent = FlowAgent::parse(node.settings.provider.as_deref().ok_or_else(unavailable)?)?;
         let configured = crate::operational_settings::app_settings(self.store.as_ref())?
             .agents
             .max_concurrent_agents;
@@ -980,8 +980,7 @@ impl LiveFlowRunner {
             };
             let prompt =
                 flow_author_prompt(&execution.package.brief, role, task, feedback.as_deref());
-            let request =
-                self.run_request(execution, RunKind::Author, task_ref, prompt, provider)?;
+            let request = self.run_request(execution, RunKind::Author, task_ref, prompt, &agent)?;
             let run_id = request.run_id;
             progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Author).await?;
             let (submitted, submission) = watch::channel(false);
@@ -1507,6 +1506,10 @@ impl FlowNodeRunner for LiveFlowRunner {
 
     fn admit_repository(&self, repository_path: &str) -> Result<()> {
         self.with_repository_path(repository_path, || Ok(()))
+    }
+
+    fn admit_agents(&self, definition: &FlowDefinition) -> Result<()> {
+        self.runs.admit_chosen_agents(definition)
     }
 
     fn execute<'a>(

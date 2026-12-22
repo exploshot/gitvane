@@ -3,15 +3,16 @@ use std::sync::Arc;
 
 use clap::{Subcommand, ValueEnum};
 use gitvane_core::companion::{
-    CompanionHost, PairingStage, allow_companion, pairing_code, revoke_companion,
+    CompanionHost, PairingStage, PhoneRegistration, allow_companion, pairing_code, revoke_companion,
 };
+use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::team_document_endpoint::{bind_team_endpoint, local_key_vault};
 use providers::companion_iroh::CompanionService;
 use providers::team_document_iroh::{EndpointStatus, RelayMissing};
 use providers::transport::SpendCaller;
 use serde::Serialize;
-use shared_errors::Error;
+use shared_errors::{CompanionRejection, Error};
 use shared_types::companion::{
     CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome, PairingLink,
 };
@@ -47,6 +48,9 @@ const PAIR_CONFIRM: &str = "y";
 const PAIR_CONFIRMED: &str = "phone paired";
 const PAIR_DECLINED: &str = "phone rejected";
 const PAIR_ENDED: &str = "the pairing code expired or the phone left";
+const RELAY_KEEPS_PHONE: &str = "the relay may still let the phone connect; a running GitVane removes it, otherwise run this command again or sign out and in again: ";
+const PHONE_NOT_PAIRED: &str =
+    "the phone is not paired with this computer; only its removal at the relay is tried again";
 const ACTIONS_NOT_SHOWN: &str = "phone actions were not shown here";
 const QUIET_MODULES: usize = 2;
 
@@ -126,7 +130,16 @@ pub async fn run(command: CompanionCommand, global: &GlobalArgs) -> Result<Outpu
             Output::new(DENY_COMMAND, &device, device_line(&device))
         }
         CompanionCommand::Revoke { device } => {
-            revoke_companion(&local_store()?, &device)?;
+            let store = Arc::new(local_store()?);
+            match revoke_companion(&store, &device) {
+                Err(Error::Companion { reason: CompanionRejection::NotPaired }) => {
+                    eprintln!("{PHONE_NOT_PAIRED}");
+                }
+                revoked => revoked?,
+            }
+            if let Err(error) = unregister_phone(store).await {
+                eprintln!("{RELAY_KEEPS_PHONE}{error}");
+            }
             Output::new(REVOKE_COMMAND, &device, format!("{device}\n"))
         }
         CompanionCommand::Serve { pair } => {
@@ -138,6 +151,13 @@ pub async fn run(command: CompanionCommand, global: &GlobalArgs) -> Result<Outpu
             Failure::settle(served, target.close().await)
         }
     }
+}
+
+async fn unregister_phone(store: Arc<store::SqlStore>) -> Result<(), Error> {
+    let account = GitVaneAccountRelay::from_environment(crate::BUILD_ACCOUNT_RELAY_URL)?;
+    let mut registration = PhoneRegistration::new(store, Arc::new(account));
+    registration.phone_revoked();
+    registration.refresh().await
 }
 
 fn local_store() -> Result<store::SqlStore, Failure> {
@@ -265,6 +285,7 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
         DashboardSession::open_admitted(Arc::clone(&store), local.scope(), local.mutation_gate())?;
     let runs = Arc::new(move || services.clone());
     let host = Arc::new(CompanionHost::new(Arc::new(session), runs, providers));
+    let account = Arc::new(GitVaneAccountRelay::from_environment(crate::BUILD_ACCOUNT_RELAY_URL)?);
     let key = local_device(&local_key_vault())?;
     let (endpoint, _) =
         bind_team_endpoint(&key, || Ok(Vec::new()), None, store, crate::BUILD_ACCOUNT_RELAY_URL)
@@ -288,6 +309,7 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
         };
         tokio::select! {
             () = print_actions(host.acted()) => Ok(()),
+            () = host.keep_phones_registered(account) => Ok(()),
             served = endpoint.serve_companions(service) => served,
             asked = asked => asked,
             interrupt = tokio::signal::ctrl_c() => {

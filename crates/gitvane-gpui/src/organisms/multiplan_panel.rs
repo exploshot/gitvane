@@ -3,9 +3,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Div, SharedString, Window, div, px};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconButtonKind, IconName, TextEditHandler, badge, button,
-    icon_button, inline_row, meta_text, mono_text, muted_text, press, press_if, secondary_button,
-    section_title, text_input, toggle,
+    ActionHandler, ButtonKind, ClickHandler, IconButtonKind, IconName, TextEditHandler, badge,
+    button, icon_button, inline_row, meta_text, mono_text, muted_text, press, press_if,
+    secondary_button, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,10 +19,12 @@ use crate::element_ids::{
     multiplan_question_button_id, prefixed_id,
 };
 use crate::model::{
-    AskAction, AskDraft, AskField, MultiplanApprovalView, MultiplanCheckView, MultiplanDetailState,
-    MultiplanPanelView, MultiplanQuestionView, MultiplanSummaryView, MultiplanTab, QuestionAction,
+    AskAction, AskDraft, AskField, MultiplanAction, MultiplanApprovalView, MultiplanCheckView,
+    MultiplanDetailState, MultiplanPanelView, MultiplanQuestionView, MultiplanSummaryView,
+    MultiplanTab, QuestionAction,
 };
 use crate::molecules::{copy_button, identified_branch_chip, radio_row};
+use crate::organisms::multiplan_edit::{WaitLinks, card_editor, step_editor};
 use crate::organisms::{detail_frame, pull_request_detail_empty};
 use crate::theme;
 use gpui_base::v_flex;
@@ -43,6 +45,7 @@ pub struct MultiplanDetailHandlers<'a> {
     pub on_pick: &'a dyn Fn(&str) -> ClickHandler,
     pub on_close: ClickHandler,
     pub on_repository: ClickHandler,
+    pub on_action: &'a ActionHandler<MultiplanAction>,
     pub panel: PanelHandlers<'a>,
 }
 
@@ -314,12 +317,16 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
     else {
         return pull_request_detail_empty();
     };
-    let MultiplanDetailHandlers { on_pick, on_close, on_repository, panel: actions } = handlers;
-    let (on_action, on_note) = (actions.on_action, actions.on_note);
+    let MultiplanDetailHandlers { on_pick, on_close, on_repository, on_action, panel: actions } =
+        handlers;
+    let (on_question, on_note) = (actions.on_action, actions.on_note);
+    let card = tab.approval_plan().and_then(|id| tab.plan_card(id));
+    let waits =
+        WaitLinks { prefix: MULTIPLAN_DEPENDS_LINK_PREFIX, open: MultiplanAction::QueueDecide };
     let nav = |id, icon, label, (target, enabled): (String, bool)| {
         icon_button(id, icon, label, IconButtonKind::Compact, press_if(enabled, on_pick(&target)))
     };
-    let render_question = |item: &MultiplanQuestionView| question(item, on_action, on_note);
+    let render_question = |item: &MultiplanQuestionView| question(item, on_question, on_note);
     let toolbar = inline_row()
         .child(layout::flexible().child(section_title(panel.heading.clone())))
         .child(badge(panel.read.label.clone(), panel.read.tone))
@@ -353,17 +360,29 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
                 ),
             )
         }))
-        .children(group(copy::MULTIPLAN_STEPS, &panel.steps, check_row))
+        .children(card.as_ref().map(|card| card_editor(tab, card, &waits, on_action)))
+        .children(
+            tab.approval_plan()
+                .filter(|id| tab.is_building(id))
+                .map(|_| muted_text(copy::MULTIPLAN_BUILDING)),
+        )
+        .child(match &card {
+            Some(card) => step_editor(tab, card, on_action),
+            None => div().children(group(copy::MULTIPLAN_STEPS, &panel.steps, check_row)),
+        })
         .children(group(copy::MULTIPLAN_VERIFICATION, &panel.checks, check_row))
         .child(state_body(&panel, approval, actions))
         .children(group(copy::MULTIPLAN_PANEL_ANSWERED, &panel.answered, render_question))
         .children(group(copy::MULTIPLAN_PANEL_SUGGESTIONS, &panel.suggested, render_question))
-        .children(links(
-            copy::MULTIPLAN_DEPENDS_ON,
-            MULTIPLAN_DEPENDS_LINK_PREFIX,
-            &panel.depends_on,
-            on_pick,
-        ))
+        .children(
+            links(
+                copy::MULTIPLAN_DEPENDS_ON,
+                MULTIPLAN_DEPENDS_LINK_PREFIX,
+                &panel.depends_on,
+                on_pick,
+            )
+            .filter(|_| card.is_none()),
+        )
         .children(links(
             copy::MULTIPLAN_UNBLOCKS,
             MULTIPLAN_UNBLOCKS_LINK_PREFIX,

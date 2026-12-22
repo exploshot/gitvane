@@ -109,6 +109,10 @@ impl BackgroundJobs {
         &self.finished
     }
 
+    pub fn started_count(&self) -> u64 {
+        self.next_id
+    }
+
     pub fn active_count(&self) -> usize {
         self.active.len()
     }
@@ -553,7 +557,7 @@ pub async fn track_cancellable_classified<T>(
     settle_work(jobs, messages, id, work, classify, cx).await
 }
 
-async fn settle_work<T>(
+pub async fn settle_work<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
     id: u64,

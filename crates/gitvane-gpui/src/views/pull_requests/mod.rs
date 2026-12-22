@@ -50,11 +50,11 @@ use crate::model::{
 use crate::organisms::{
     BrowserGroup, CanvasHandler, ContextHost, MultiplanDetailHandlers, MultiplanHandlers,
     OutboxConflicts, PanelHandlers, PullRequestCentreHandlers, PullRequestDetail,
-    PullRequestNavHandlers, PullRequestNavView, RepositoryPullRequestsHandler, SavedHandler,
-    SavedMenuHandler, filter_popover, local_pull_requests_list, multiplan_detail, multiplan_view,
-    pull_request_centre, pull_request_detail, pull_request_detail_empty,
-    pull_request_detail_loading, pull_request_detail_pane, pull_request_loading_card,
-    pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
+    PullRequestNavHandlers, PullRequestNavView, PullRequestRows, RepositoryPullRequestsHandler,
+    SavedHandler, SavedMenuHandler, filter_popover, local_pull_requests_list, multiplan_detail,
+    multiplan_view, pull_request_centre, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_loading, pull_request_detail_pane, pull_request_list,
+    pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;

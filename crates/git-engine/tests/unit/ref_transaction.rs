@@ -297,6 +297,32 @@ fn a_branch_held_by_a_rebase_or_bisect_in_a_linked_worktree_is_not_deleted() {
         );
         std::fs::remove_file(&state).unwrap();
     }
+    for path in ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"] {
+        let state = admin.join(path);
+        std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+        std::fs::write(&state, b"unrelated-\xff\n").unwrap();
+        super::refuse_checked_out_branch(&repo, "held").unwrap();
+        std::fs::remove_file(state).unwrap();
+    }
+    let state = admin.join("rebase-merge/update-refs");
+    let mut large = b"refs/heads/unrelated\n0\n0\n".repeat(4096);
+    assert!(large.len() > 64 * 1024);
+    std::fs::write(&state, &large).unwrap();
+    super::refuse_checked_out_branch(&repo, "held").unwrap();
+    large.extend_from_slice(b"refs/heads/held\n0\n0\n");
+    std::fs::write(&state, large).unwrap();
+    assert!(matches!(delete(), Err(shared_errors::Error::WorktreeBranchCheckedOut { .. })));
+    std::fs::remove_file(state).unwrap();
+    repo.refdb().unwrap().compress().unwrap();
+    assert!(!repo.path().join("refs/heads/held").exists());
+    let head = admin.join("HEAD");
+    let original_head = std::fs::read(&head).unwrap();
+    std::fs::remove_file(&head).unwrap();
+    std::os::unix::fs::symlink("refs/heads/held", &head).unwrap();
+    assert_eq!(std::fs::read(&head).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    assert!(matches!(delete(), Err(shared_errors::Error::WorktreeBranchCheckedOut { .. })));
+    std::fs::remove_file(&head).unwrap();
+    std::fs::write(head, original_head).unwrap();
     delete().unwrap();
     assert!(repo.find_branch("held", git2::BranchType::Local).is_err());
 }

@@ -1,4 +1,4 @@
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
 use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState, WorktreeLockStatus};
@@ -52,8 +52,7 @@ const OPERATION_ACTIVE: &str = "another worktree has an operation in progress";
 const REBASE_BRANCH_FILES: [&str; 3] =
     ["rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name"];
 const BISECT_START: &str = "BISECT_START";
-const MAX_OPERATION_FILE_BYTES: u64 = 64 * 1024;
-const OPERATION_FILE_TOO_LARGE: &str = "operation state file exceeds its bound";
+const REF_OPERATION: &str = "find checked out branches";
 const STATUS: &str = "status";
 const PORCELAIN: &str = "--porcelain=v1";
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -788,45 +787,36 @@ fn operation_holds_branch(
             .map_err(|error| git_err(OPERATION, error))?;
             let tip = crate::validation::parse_repository_oid(repo, &candidate.tip_oid)
                 .map_err(|error| git_err(OPERATION, error))?;
-            Ok(merge_heads.contains(&tip))
+            Ok(merge_heads.contains(&tip)
+                || operation_claims_branch(repo.path(), &candidate.branch_name)?)
         }
         _ => operation_claims_branch(repo.path(), &candidate.branch_name),
     }
 }
 
 pub(crate) fn operation_claims_branch(admin: &Path, branch_name: &str) -> Result<bool, Error> {
-    Ok(rebase_claims_branch(admin, branch_name)?
-        || read_operation_file(&admin.join(BISECT_START))?
-            .is_some_and(|name| name.trim_end() == branch_name))
-}
-
-fn rebase_claims_branch(admin: &Path, branch_name: &str) -> Result<bool, Error> {
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    for path in REBASE_BRANCH_FILES {
-        if read_operation_file(&admin.join(path))?
-            .is_some_and(|content| content.lines().any(|line| line.trim_end() == branch_ref))
-        {
-            return Ok(true);
+    for (path, expected) in REBASE_BRANCH_FILES
+        .iter()
+        .map(|path| (*path, branch_ref.as_bytes()))
+        .chain(std::iter::once((BISECT_START, branch_name.as_bytes())))
+    {
+        let file = match std::fs::File::open(admin.join(path)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(operation_file_error(error)),
+        };
+        for line in io::BufReader::new(file).split(b'\n') {
+            if line.map_err(operation_file_error)?.trim_ascii_end() == expected {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
 }
 
-fn read_operation_file(path: &Path) -> Result<Option<String>, Error> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
-    };
-    let mut bytes = Vec::new();
-    file.take(MAX_OPERATION_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(cleanup_git_error)?;
-    if bytes.len() as u64 > MAX_OPERATION_FILE_BYTES {
-        return Err(Error::Git {
-            operation: OPERATION,
-            detail: OPERATION_FILE_TOO_LARGE.to_owned(),
-        });
-    }
-    String::from_utf8(bytes).map(Some).map_err(cleanup_git_error)
+fn operation_file_error(error: io::Error) -> Error {
+    Error::Git { operation: REF_OPERATION, detail: error.to_string() }
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {

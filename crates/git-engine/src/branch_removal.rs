@@ -189,7 +189,7 @@ pub fn remove_branch_and_worktree_with(
         None => None,
     };
 
-    delete_locked_branch(&repository, repo_path, branch_name, transaction).map_err(|err| {
+    delete_locked_branch(&repository, branch_name, transaction).map_err(|err| {
         match &removed_worktree_path {
             Some(worktree_path) => Error::WorktreeRemovalPartiallySucceeded {
                 worktree_path: worktree_path.clone(),
@@ -222,7 +222,7 @@ pub fn delete_branch_if_tip(
     let repository = open_repository(repo_path)?;
     let transaction = transaction(&repository, environment, REMOVE_OPERATION)?;
     let transaction = lock_branch_if_tip(&repository, branch_name, backed_up_tip, transaction)?;
-    delete_locked_branch(&repository, repo_path, branch_name, transaction)
+    delete_locked_branch(&repository, branch_name, transaction)
 }
 
 fn lock_branch_if_tip<'repo>(
@@ -258,36 +258,19 @@ fn lock_branch_if_tip<'repo>(
 
 fn delete_locked_branch(
     repository: &Repository,
-    repo_path: &str,
     branch_name: &str,
     mut transaction: Transaction<'_>,
 ) -> Result<(), Error> {
     require_clean_operation(repository)?;
     let full_branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    let branch = repository.find_branch(branch_name, BranchType::Local).map_err(|err| {
-        if err.code() == ErrorCode::NotFound {
-            rejected(BranchRemovalRejection::BranchNotFound {
-                branch_name: branch_name.to_string(),
-            })
-        } else {
-            git_err(REMOVE_OPERATION, err)
-        }
-    })?;
-    if branch.is_head() {
-        return Err(rejected(BranchRemovalRejection::BranchCheckedOut {
-            branch_name: branch_name.to_string(),
-            worktree_path: repo_path.to_string(),
-        }));
-    }
-    if let Some(worktree) = list_worktrees(repo_path)?
-        .into_iter()
-        .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name))
-    {
-        return Err(rejected(BranchRemovalRejection::BranchCheckedOut {
-            branch_name: branch_name.to_string(),
-            worktree_path: worktree.path,
-        }));
-    }
+    crate::ref_transaction::refuse_checked_out_branch(repository, branch_name).map_err(
+        |error| match error {
+            Error::WorktreeBranchCheckedOut { branch_name, worktree_path } => {
+                rejected(BranchRemovalRejection::BranchCheckedOut { branch_name, worktree_path })
+            }
+            error => error,
+        },
+    )?;
 
     transaction.remove(&full_branch_ref)?;
     transaction.finish()

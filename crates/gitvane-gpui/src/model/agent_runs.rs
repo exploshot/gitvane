@@ -250,9 +250,10 @@ fn worktree_availability_label(availability: AgentHistoryWorktreeAvailability) -
 pub fn failure_line(failure: &RunFailure) -> String {
     let label = match failure {
         RunFailure::Admission => copy::AGENT_RUN_FAILURE_ADMISSION,
-        RunFailure::ModelRequired
-        | RunFailure::SubscriptionRefreshFailed
-        | RunFailure::ModelUnavailable => copy::AGENT_RUN_FAILURE_MODEL_UNAVAILABLE,
+        RunFailure::ModelRequired | RunFailure::ModelUnavailable => {
+            copy::AGENT_RUN_FAILURE_MODEL_UNAVAILABLE
+        }
+        RunFailure::SubscriptionRefreshFailed => copy::AGENT_RUN_FAILURE_SIGN_IN_EXPIRED,
         RunFailure::ModelRejected => copy::AGENT_RUN_FAILURE_MODEL_REJECTED,
         RunFailure::ToolDenied | RunFailure::ToolStaleGrant => copy::AGENT_RUN_FAILURE_TOOL_DENIED,
         RunFailure::ToolTimedOut | RunFailure::ToolCancelled | RunFailure::ToolLimitExceeded => {

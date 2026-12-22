@@ -372,6 +372,10 @@ pub enum Error {
     ModelProviderLoginSocketPathTooLong,
     #[error("model provider login credential is not yet complete")]
     ModelProviderLoginCredentialPending,
+    #[error("another GitVane process is renewing this model account sign-in; try again")]
+    SubscriptionRefreshBusy,
+    #[error("the model account sign-in could not be renewed; check the connection and try again")]
+    SubscriptionRefreshInterrupted,
     #[error("a GitVane account connection is already in progress")]
     GitVaneAccountBusy,
     #[error("this installation is already connected to a GitVane account; disconnect first")]

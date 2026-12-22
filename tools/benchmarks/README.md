@@ -92,7 +92,7 @@ from older run scripts; the test no longer installs a credential payload.
 On Linux, also set `NGG_MICROVM_BENCH_SIDECAR_DIR` and
 `NGG_MICROVM_BENCH_SIDECAR_SHA256` to the absolute bundle directory and its
 manifest digest. Run from the repository root. The runner writes
-`tools/benchmarks/microvm/records/<run>.json` only after all requested cycles finish
+`dist/microvm/records/<run>.json` only after all requested cycles finish
 with clean teardown. It refuses before starting a cycle when KVM or the macOS
 virtualization entitlement is unavailable. A guest that never emits stdout or
 stderr fails the run rather than receiving a fabricated first-output time. The

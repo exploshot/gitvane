@@ -5,7 +5,7 @@ use git2::{
     Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorClass, ErrorCode, Oid,
     ReferenceType, Repository, build::CheckoutBuilder,
 };
-use shared_errors::Error;
+use shared_errors::{CheckoutFilterRefusal::Libgit2Checkout, Error};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest, ContextTargetState,
     WorktreeUnavailableReason,
@@ -655,15 +655,12 @@ fn require_available_worktree_branch(
     Ok(())
 }
 
-fn safe_checkout(
+pub(crate) fn safe_checkout(
     repo: &Repository,
     object: &git2::Object<'_>,
     target: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    if crate::checkout_filters::materialize(repo, object, environment)? {
-        return Ok(());
-    }
     let mut paths = Vec::new();
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().overwrite_ignored(false).notify_on(CheckoutNotificationType::CONFLICT);
@@ -673,8 +670,13 @@ fn safe_checkout(
         }
         true
     });
-    let result = require_unfiltered_checkout(repo, Some(object), None, &checkout)?
-        .checkout_tree(object, Some(&mut checkout));
+    let result = match require_unfiltered_checkout(repo, Some(object), None, &checkout) {
+        Err(Error::CheckoutFilterUnavailable { reason: Libgit2Checkout, .. }) => {
+            return crate::checkout_filters::materialize(repo, object, environment);
+        }
+        result => result?,
+    }
+    .checkout_tree(object, Some(&mut checkout));
     drop(checkout);
     result.map_err(|err| {
         if err.code() == ErrorCode::Conflict || !paths.is_empty() {

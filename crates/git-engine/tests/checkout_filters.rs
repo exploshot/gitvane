@@ -63,6 +63,31 @@ impl Fixture {
         Self { directory, repository, target }
     }
 
+    fn add_removed_paths(&self) {
+        let parent = self.repository.head().unwrap().peel_to_commit().unwrap();
+        let mut docs = self.repository.treebuilder(None).unwrap();
+        let blob = self.repository.blob(b"original\n").unwrap();
+        for name in ["x", "y"] {
+            docs.insert(name, blob, FileMode::Blob.into()).unwrap();
+        }
+        let mut root = self.repository.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+        root.insert("docs", docs.write().unwrap(), FileMode::Tree.into()).unwrap();
+        root.insert("z", blob, FileMode::Blob.into()).unwrap();
+        let tree = self.repository.find_tree(root.write().unwrap()).unwrap();
+        let signature = Signature::now("Checkout filter", "checkout@example.test").unwrap();
+        self.repository
+            .commit(Some("HEAD"), &signature, &signature, "removed paths", &tree, &[&parent])
+            .unwrap();
+        let mut index = self.repository.index().unwrap();
+        index.read_tree(&tree).unwrap();
+        index.write().unwrap();
+        fs::create_dir(self.directory.path().join("docs")).unwrap();
+        for path in ["docs/x", "docs/y", "z"] {
+            fs::write(self.directory.path().join(path), b"original\n").unwrap();
+        }
+        assert!(index.iter().count() >= 5);
+    }
+
     fn path(&self) -> &str {
         self.directory.path().to_str().unwrap()
     }
@@ -100,7 +125,10 @@ fn filtered_checkout_refuses_staged_changes_without_overwriting_them() {
     entry.id = staged;
     index.add(&entry).unwrap();
     index.write().unwrap();
-    assert!(matches!(fixture.checkout(), Err(shared_errors::Error::CheckoutFilterFailed { .. })));
+    assert!(matches!(
+        fixture.checkout(),
+        Err(shared_errors::Error::Git { operation: "checkout_refused", .. })
+    ));
     index.read(true).unwrap();
     assert_eq!(index.get_path(Path::new("file.txt"), 0).unwrap().id, staged);
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
@@ -122,7 +150,10 @@ fn filtered_checkout_refuses_ignored_untracked_collisions() {
     index.read_tree(&tree).unwrap();
     index.write().unwrap();
     fs::write(fixture.directory.path().join(".gitignore"), b"file.txt\n").unwrap();
-    assert!(matches!(fixture.checkout(), Err(shared_errors::Error::CheckoutFilterFailed { .. })));
+    assert!(matches!(
+        fixture.checkout(),
+        Err(shared_errors::Error::Git { operation: "checkout_refused", .. })
+    ));
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
 }
 
@@ -150,18 +181,52 @@ fn filtered_checkout_streams_files_larger_than_diagnostic_limits() {
 #[test]
 fn checkout_branch_required_filter_failure_never_writes_raw_target() {
     let fixture = Fixture::new("file.txt", true);
+    fixture.add_removed_paths();
     let previous = fixture.repository.head().unwrap().target();
     let mut config = fixture.repository.config().unwrap();
-    config.set_str("filter.upper.smudge", "false").unwrap();
+    config.set_str("filter.upper.smudge", "rm -rf docs; false").unwrap();
     config.set_bool("filter.upper.required", true).unwrap();
     let error = fixture.checkout().unwrap_err();
     assert!(matches!(error, shared_errors::Error::CheckoutFilterFailed { .. }));
     assert_eq!(fixture.repository.head().unwrap().target(), previous);
+    for path in ["docs/x", "docs/y", "z"] {
+        assert_eq!(fs::read(fixture.directory.path().join(path)).unwrap(), b"original\n");
+    }
     assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
     assert_eq!(
         fixture.repository.index().unwrap().write_tree().unwrap(),
         fixture.repository.head().unwrap().peel_to_tree().unwrap().id()
     );
+}
+
+#[test]
+fn rollback_reports_every_blocked_path_and_restores_the_remaining_entries() {
+    let fixture = Fixture::new("file.txt", true);
+    fixture.add_removed_paths();
+    let outside = fixture.directory.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    for path in ["x", "y"] {
+        fs::write(outside.join(path), b"untouched\n").unwrap();
+    }
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("filter.upper.smudge", "rm -rf docs; ln -s outside docs; false").unwrap();
+    config.set_bool("filter.upper.required", true).unwrap();
+    let shared_errors::Error::CheckoutFilterPartial { detail } = fixture.checkout().unwrap_err()
+    else {
+        panic!("expected partial recovery");
+    };
+    assert!(detail.contains("docs/x:"), "{detail}");
+    assert!(detail.contains("docs/y:"), "{detail}");
+    assert_eq!(fs::read(fixture.directory.path().join("z")).unwrap(), b"original\n");
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
+    for path in ["x", "y"] {
+        assert_eq!(fs::read(outside.join(path)).unwrap(), b"untouched\n");
+    }
+    let (_, saved) = detail.rsplit_once("; backup: ").unwrap();
+    let saved = fs::read_dir(saved).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
+    assert!(saved.len() >= 2);
+    let originals = saved.iter().filter(|path| fs::read(path).unwrap() == b"original\n").count();
+    assert_eq!(originals, 2);
 }
 
 #[test]
@@ -317,20 +382,7 @@ impl<'ast> Visit<'ast> for CheckoutCalls {
         let name = call.method.to_string();
         if ["checkout_tree", "checkout_index", "checkout_head"].contains(&name.as_str()) {
             self.population += 1;
-            let checked = match call.receiver.as_ref() {
-                syn::Expr::Try(checked) => match checked.expr.as_ref() {
-                    syn::Expr::Call(checked) => match checked.func.as_ref() {
-                        syn::Expr::Path(checked) => checked
-                            .path
-                            .segments
-                            .last()
-                            .is_some_and(|part| part.ident == "require_unfiltered_checkout"),
-                        _ => false,
-                    },
-                    _ => false,
-                },
-                _ => false,
-            };
+            let checked = gated_checkout_receiver(&call.receiver);
             if !checked {
                 let receiver = match call.receiver.as_ref() {
                     syn::Expr::Path(path) => quote_path(&path.path),
@@ -340,6 +392,22 @@ impl<'ast> Visit<'ast> for CheckoutCalls {
             }
         }
         syn::visit::visit_expr_method_call(self, call);
+    }
+}
+
+fn gated_checkout_receiver(expression: &syn::Expr) -> bool {
+    match expression {
+        syn::Expr::Try(expression) => gated_checkout_receiver(&expression.expr),
+        syn::Expr::Match(expression) => gated_checkout_receiver(&expression.expr),
+        syn::Expr::Call(call) => match call.func.as_ref() {
+            syn::Expr::Path(path) => path
+                .path
+                .segments
+                .last()
+                .is_some_and(|part| part.ident == "require_unfiltered_checkout"),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -387,9 +455,9 @@ fn every_libgit2_checkout_requires_the_shared_filter_gate() {
             offenders.push(path);
         }
     }
-    assert_eq!(calls.population, 18);
-    assert_eq!(calls.unchecked, ["repo::checkout_tree"]);
-    assert_eq!(offenders, [root.join("pull.rs")]);
+    assert_eq!(calls.population, 17);
+    assert!(calls.unchecked.is_empty());
+    assert!(offenders.is_empty());
 }
 
 #[test]
@@ -651,9 +719,13 @@ fn unchanged_filtered_paths_do_not_change_plain_checkout() {
         .unwrap();
     let tree = fixture.repository.find_tree(builder.write().unwrap()).unwrap();
     let signature = Signature::now("Checkout filter", "checkout@example.test").unwrap();
+    let target =
+        fixture.repository.commit(None, &signature, &signature, "plain", &tree, &[&base]).unwrap();
     fixture
         .repository
-        .commit(Some("refs/heads/topic"), &signature, &signature, "plain", &tree, &[&base])
+        .find_reference("refs/heads/topic")
+        .unwrap()
+        .set_target(target, "plain")
         .unwrap();
     let mut config = fixture.repository.config().unwrap();
     config.set_str("filter.upper.smudge", "false").unwrap();

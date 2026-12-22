@@ -12,9 +12,9 @@ use crate::element_ids::{
     flow_action_id, flow_decision_id, flow_run_step_id,
 };
 use crate::model::{
-    FlowAction, FlowDecision, FlowDetailRow, FlowLibraryModel, FlowTab, allowed_flow_decisions,
-    execution_detail_rows, execution_output_lines, execution_run_links, execution_state_label,
-    execution_step_rows, execution_tone, flow_detail_rows,
+    DecisionRequest, FlowAction, FlowDecision, FlowDetailRow, FlowLibraryModel, FlowTab,
+    allowed_flow_decisions, execution_detail_rows, execution_output_lines, execution_run_links,
+    execution_state_label, execution_step_rows, execution_tone, flow_detail_rows,
 };
 use crate::molecules::{inspector_field_row, timeline_rows_with};
 use crate::organisms::{
@@ -45,11 +45,15 @@ fn run_links(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -
 
 pub(crate) fn flow_decision_button(
     target: &str,
-    execution_id: &str,
+    execution: &FlowExecution,
     decision: FlowDecision,
     on_action: &ActionHandler<FlowAction>,
 ) -> Stateful<Div> {
-    let action = FlowAction::DecideRun { execution: execution_id.to_owned(), decision };
+    let action = FlowAction::DecideRun(DecisionRequest {
+        execution_id: execution.id.clone(),
+        revision: execution.revision,
+        decision,
+    });
     button(
         if decision.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
         flow_decision_id(target, decision),
@@ -85,7 +89,7 @@ fn run_body(
 ) -> Div {
     let decisions = allowed_flow_decisions(execution.state)
         .into_iter()
-        .map(|decision| flow_decision_button(&execution.id, &execution.id, decision, on_action));
+        .map(|decision| flow_decision_button(&execution.id, execution, decision, on_action));
     v_flex()
         .debug_selector(|| FLOW_RUNS_DETAILS_SELECTOR.to_owned())
         .gap_3()

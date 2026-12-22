@@ -3074,6 +3074,25 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
 }
 
 #[tokio::test]
+async fn a_refusing_microvm_runner_never_falls_back_to_the_os_sandbox() {
+    let fixture = fixture_with_launch(process_config(PROCESS_ARGUMENT)).await;
+    let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
+    services.attach_micro_vm_runner_for_test(Arc::new(SetupFailureRunner {
+        reason: AgentRunError::EnvironmentOverlayUnavailable,
+        cleanup_fails: false,
+    }));
+    assert!(matches!(
+        services.effective_isolation_for(RunKind::LocalTask, None),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+    ));
+    let preflight = services
+        .flow_isolation_preflight(&fixture.path, &workspace_runtime::flows::built_in_definition())
+        .expect("preflight");
+    assert_eq!(preflight.backend, None);
+    assert_eq!(preflight.refusal, Some(MicroVmRefusal::MissingLaunchProfile));
+}
+
+#[tokio::test]
 async fn micro_vm_run_resolves_guest_launch_without_host_cli() {
     let launch = launch_without_explicit_profile().with_installed_guest_image();
     let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];

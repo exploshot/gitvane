@@ -317,6 +317,13 @@ pub fn execution_event_lines(execution: &FlowExecution, now_seconds: i64) -> Vec
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecisionGate {
+    Send(DecisionRequest),
+    Stale,
+    Ignored,
+}
+
 #[derive(Default)]
 pub struct FlowRunsModel {
     tab: FlowTab,
@@ -325,7 +332,7 @@ pub struct FlowRunsModel {
     selected: Option<String>,
     step: Option<String>,
     loaded: bool,
-    pending_decision: Option<(String, FlowDecision)>,
+    pending_decision: Option<DecisionRequest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -424,27 +431,30 @@ impl FlowRunsModel {
         }
     }
 
-    fn decision_request(&self, decision: FlowDecision) -> Option<DecisionRequest> {
-        let execution = self.selected()?;
-        allowed_flow_decisions(execution.state).contains(&decision).then(|| DecisionRequest {
-            execution_id: execution.id.clone(),
-            revision: execution.revision,
-            decision,
-        })
+    fn gate(&self, shown: DecisionRequest) -> DecisionGate {
+        let current = self.selected().is_some_and(|execution| {
+            execution.id == shown.execution_id
+                && execution.revision == shown.revision
+                && allowed_flow_decisions(execution.state).contains(&shown.decision)
+        });
+        if current { DecisionGate::Send(shown) } else { DecisionGate::Stale }
     }
 
-    pub fn request_decision(&mut self, decision: FlowDecision) -> Option<DecisionRequest> {
-        let request = self.decision_request(decision)?;
-        if decision.destructive() {
-            self.pending_decision = Some((request.execution_id, decision));
-            return None;
+    pub fn request_decision(&mut self, shown: DecisionRequest) -> DecisionGate {
+        match self.gate(shown) {
+            DecisionGate::Send(request) if request.decision.destructive() => {
+                self.pending_decision = Some(request);
+                DecisionGate::Ignored
+            }
+            gate => gate,
         }
-        Some(request)
     }
 
-    pub fn confirm_decision(&mut self) -> Option<DecisionRequest> {
-        let (id, decision) = self.pending_decision.take()?;
-        self.decision_request(decision).filter(|request| request.execution_id == id)
+    pub fn confirm_decision(&mut self) -> DecisionGate {
+        match self.pending_decision.take() {
+            Some(shown) => self.gate(shown),
+            None => DecisionGate::Ignored,
+        }
     }
 
     pub fn cancel_decision(&mut self) {
@@ -452,10 +462,10 @@ impl FlowRunsModel {
     }
 
     pub fn pending_decision(&self) -> Option<(&FlowExecution, FlowDecision)> {
-        let (id, decision) = self.pending_decision.as_ref()?;
+        let pending = self.pending_decision.as_ref()?;
         self.selected()
-            .filter(|execution| &execution.id == id)
-            .map(|execution| (execution, *decision))
+            .filter(|execution| execution.id == pending.execution_id)
+            .map(|execution| (execution, pending.decision))
     }
 
     pub fn show_started(&mut self, execution: FlowExecution) {

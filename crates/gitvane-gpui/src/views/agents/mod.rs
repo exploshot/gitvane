@@ -30,11 +30,11 @@ use crate::messages::{
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
-    AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest,
-    DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
-    IsolationFix, ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow,
-    Selection, SourceState, SplitSide, TaskBase, canvas_centre, metrics_view, publish_notice,
-    step_target,
+    AgentSetupModel, AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionGate,
+    DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
+    FlowListing, FlowTab, IsolationFix, ManagedPage, Rect, ReplayOutcome, RepositoryChoice,
+    RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase, canvas_centre,
+    metrics_view, publish_notice, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -239,6 +239,18 @@ impl AgentsView {
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.runs_job_settling(job, tracking, work, |_| {}, apply, cx);
+    }
+
+    fn runs_job_settling<T: 'static>(
+        &mut self,
+        job: RunsJob,
+        tracking: JobTracking<T>,
+        work: RuntimeFuture<T>,
+        settle: impl FnOnce(&mut Self) + 'static,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if job.reload {
             self.reload.begin();
         }
@@ -258,6 +270,7 @@ impl AgentsView {
                 if job.pending {
                     view.model.set_pending(false);
                 }
+                settle(view);
                 if !job.flow && view.epoch != epoch {
                     return;
                 }
@@ -547,15 +560,26 @@ impl AgentsView {
         );
     }
 
+    fn pass_decision(&mut self, gate: DecisionGate, cx: &mut Context<Self>) {
+        match gate {
+            DecisionGate::Send(request) => self.decide(request, cx),
+            DecisionGate::Stale => self.warn(copy::FLOW_DECISION_STALE.to_owned(), cx),
+            DecisionGate::Ignored => {}
+        }
+    }
+
     fn decide(&mut self, request: DecisionRequest, cx: &mut Context<Self>) {
+        let decided = request.execution_id.clone();
         let work = self.backend.decide(request.execution_id, request.revision, request.decision);
-        self.runs_job(
+        self.runs_job_settling(
             RunsJob::new(
                 Some(copy::JOB_DECIDING_FLOW),
                 copy::AGENT_RUNS_FLOW_DECISION_FAILED,
                 copy::AGENT_RUNS_DECIDE_GROUP,
             ),
+            JobTracking::finished(),
             work,
+            move |view| view.model.settle_decision(&decided),
             |view, execution, _| view.model.apply_execution(execution),
             cx,
         );
@@ -1095,11 +1119,9 @@ impl AgentsView {
             },
             FlowAction::ShowRun(id) => self.model.show_run(&id),
             FlowAction::FixIsolation(fix) => self.fix_isolation(fix, cx),
-            FlowAction::DecideRun { execution, decision } => {
-                self.model.select_execution(&execution);
-                if let Some(request) = self.model.request_decision(decision) {
-                    self.decide(request, cx);
-                }
+            FlowAction::DecideRun(shown) => {
+                let gate = self.model.request_decision(shown);
+                self.pass_decision(gate, cx);
             }
             FlowAction::ToggleInspector => self.model.panes_mut().toggle_inspector(),
             FlowAction::ToggleMore => self.model.toggle_more(),
@@ -1117,9 +1139,8 @@ impl AgentsView {
                 }
             }
             FlowAction::ConfirmDecision => {
-                if let Some(request) = self.model.confirm_decision() {
-                    self.decide(request, cx);
-                }
+                let gate = self.model.confirm_decision();
+                self.pass_decision(gate, cx);
             }
             FlowAction::DismissDecision => self.model.cancel_decision(),
             FlowAction::SelectExecution(id) => self.model.select_execution(&id),

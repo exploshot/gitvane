@@ -54,7 +54,7 @@ fn node_decisions(
                     .flex()
                     .gap(px(theme::SPACE_4_PX))
                     .children(decisions.iter().map(|decision| {
-                        flow_decision_button(&target, &execution.id, *decision, on_action)
+                        flow_decision_button(&target, execution, *decision, on_action)
                     })),
             )
         })

@@ -33,6 +33,15 @@ fn agent_kind(node: FlowNodeType) -> Option<RunKind> {
     }
 }
 
+type Selection = (Result<IsolationClass>, Option<MicroVmRefusal>);
+
+fn refused(error: Error) -> Result<Selection> {
+    match error {
+        Error::MicroVmRefused { reason, .. } => Ok((Err(error), Some(reason))),
+        other => Err(other),
+    }
+}
+
 impl RunServices {
     pub fn flow_isolation_preflight(
         &self,
@@ -45,7 +54,8 @@ impl RunServices {
             sandbox_opt_in: false,
         };
         for kind in definition.nodes.iter().filter_map(|node| agent_kind(node.kind)) {
-            let (backend, refusal) = self.isolation_status_for(kind, None)?;
+            let (selected, refusal) = self.admit_isolation(kind, None)?;
+            let backend = selected.ok();
             if backend == Some(IsolationClass::MicroVm) {
                 continue;
             }
@@ -179,29 +189,62 @@ impl RunServices {
         }
     }
 
+    fn select_isolation(&self, kind: RunKind, input: Option<&AgentRunInput>) -> Result<Selection> {
+        let cli = self.cli_for_run(kind, input)?;
+        let (unavailable, fallback_reason) = match self.select_runner(IsolationClass::MicroVm) {
+            Ok(_) => {
+                return match self.current_launch()?.resolve_guest_run(cli) {
+                    Ok(_) => Ok((Ok(IsolationClass::MicroVm), None)),
+                    Err(error) => refused(error),
+                };
+            }
+            Err(error) => match &error {
+                Error::AgentRun {
+                    reason: AgentRunError::IsolationUnavailable { micro_vm_refusal, .. },
+                } => {
+                    let reason = match micro_vm_refusal {
+                        Some(reason) => *reason,
+                        None => MicroVmRefusal::RunnerUnavailable,
+                    };
+                    (error, Some(reason))
+                }
+                _ => return Err(error),
+            },
+        };
+        match self.current_launch()?.resolve_configured_local_task() {
+            Ok(_) => {}
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
+                return Ok((Err(unavailable), fallback_reason));
+            }
+            Err(error) => return refused(error),
+        }
+        match self.select_runner(IsolationClass::OsSandbox) {
+            Ok(_) => Ok((Ok(IsolationClass::OsSandbox), fallback_reason)),
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                Ok((Err(unavailable), fallback_reason))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn admit_isolation(&self, kind: RunKind, input: Option<&AgentRunInput>) -> Result<Selection> {
+        let selection = self.select_isolation(kind, input)?;
+        if !matches!(selection.0, Ok(IsolationClass::MicroVm)) {
+            return Ok(selection);
+        }
+        match self.validate_micro_vm_model(self.cli_for_run(kind, input)?, input) {
+            Ok(()) => Ok(selection),
+            Err(error) => refused(error),
+        }
+    }
+
     pub fn isolation_status_for(
         &self,
         kind: RunKind,
         input: Option<&AgentRunInput>,
     ) -> Result<(Option<IsolationClass>, Option<MicroVmRefusal>)> {
-        let fallback_reason = self.micro_vm_refusal_for(kind, input)?;
-        if fallback_reason.is_none() {
-            return Ok((Some(IsolationClass::MicroVm), None));
-        }
-        match self.current_launch()?.resolve_configured_local_task() {
-            Ok(_) => {}
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
-                return Ok((None, fallback_reason));
-            }
-            Err(Error::MicroVmRefused { reason, .. }) => return Ok((None, Some(reason))),
-            Err(error) => return Err(error),
-        }
-        let effective_backend = match self.select_runner(IsolationClass::OsSandbox) {
-            Ok(_) => Some(IsolationClass::OsSandbox),
-            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
-            Err(error) => return Err(error),
-        };
-        Ok((effective_backend, fallback_reason))
+        let (selected, refusal) = self.select_isolation(kind, input)?;
+        Ok((selected.ok(), refusal))
     }
 
     pub fn effective_isolation(&self) -> Result<IsolationClass> {
@@ -213,32 +256,7 @@ impl RunServices {
         kind: RunKind,
         input: Option<&AgentRunInput>,
     ) -> Result<IsolationClass> {
-        let cli = self.cli_for_run(kind, input)?;
-        let micro_vm_refusal = match self.select_runner(IsolationClass::MicroVm) {
-            Ok(_) => {
-                self.current_launch()?.resolve_guest_run(cli)?;
-                self.validate_micro_vm_model(cli, input)?;
-                return Ok(IsolationClass::MicroVm);
-            }
-            Err(error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
-                error
-            }
-            Err(error) => return Err(error),
-        };
-        match self.current_launch()?.resolve_configured_local_task() {
-            Ok(_) => {}
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
-                return Err(micro_vm_refusal);
-            }
-            Err(error) => return Err(error),
-        }
-        match self.select_runner(IsolationClass::OsSandbox) {
-            Ok(_) => Ok(IsolationClass::OsSandbox),
-            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
-                Err(micro_vm_refusal)
-            }
-            Err(error) => Err(error),
-        }
+        self.admit_isolation(kind, input)?.0
     }
 
     pub fn local_reviewer_available(&self) -> Result<bool> {

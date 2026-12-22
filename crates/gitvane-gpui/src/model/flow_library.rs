@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, FlowRejection, Result};
@@ -10,7 +11,7 @@ use workspace_runtime::{flow_edit, flows};
 
 use super::flow_edits::{self, FlowStepper};
 use super::flow_panes::{FlowPanes, FlowSection};
-use super::flow_runs::{DecisionRequest, FlowDecision, FlowRunsModel, FlowTab, RunFilter};
+use super::flow_runs::{DecisionGate, DecisionRequest, FlowRunsModel, FlowTab, RunFilter};
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
 use super::node_canvas::Point2;
 use crate::copy;
@@ -103,7 +104,7 @@ pub enum FlowAction {
     CopyVersion(u32),
     OpenAgentRun(String),
     FixIsolation(IsolationFix),
-    DecideRun { execution: String, decision: FlowDecision },
+    DecideRun(DecisionRequest),
     ConfirmDecision,
     DismissDecision,
 }
@@ -174,6 +175,7 @@ pub struct FlowLibraryModel {
     yaml: String,
     yaml_base: Option<String>,
     isolation: Option<(PathBuf, IsolationGate)>,
+    deciding: HashSet<String>,
 }
 
 impl FlowLibraryModel {
@@ -295,12 +297,30 @@ impl FlowLibraryModel {
         self.runs.select_tab(tab);
     }
 
-    pub fn request_decision(&mut self, decision: FlowDecision) -> Option<DecisionRequest> {
-        self.runs.request_decision(decision)
+    pub fn request_decision(&mut self, shown: DecisionRequest) -> DecisionGate {
+        if self.deciding.contains(&shown.execution_id) {
+            return DecisionGate::Ignored;
+        }
+        let gate = self.runs.request_decision(shown);
+        self.hold_decision(gate)
     }
 
-    pub fn confirm_decision(&mut self) -> Option<DecisionRequest> {
-        self.runs.confirm_decision()
+    pub fn confirm_decision(&mut self) -> DecisionGate {
+        let gate = self.runs.confirm_decision();
+        self.hold_decision(gate)
+    }
+
+    fn hold_decision(&mut self, gate: DecisionGate) -> DecisionGate {
+        match &gate {
+            DecisionGate::Send(request) if !self.deciding.insert(request.execution_id.clone()) => {
+                DecisionGate::Ignored
+            }
+            DecisionGate::Send(_) | DecisionGate::Stale | DecisionGate::Ignored => gate,
+        }
+    }
+
+    pub fn settle_decision(&mut self, execution_id: &str) {
+        self.deciding.remove(execution_id);
     }
 
     pub fn cancel_decision(&mut self) {

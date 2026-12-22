@@ -202,6 +202,8 @@ pub const FLOW_YAML_SHOW: &str = "Edit YAML";
 pub const FLOW_YAML_HIDE: &str = "Show canvas";
 pub const FLOW_YAML_APPLY: &str = "Apply YAML";
 pub const FLOW_YAML_UNAPPLIED: &str = "Apply the YAML or press Discard first";
+pub const FLOW_DECISION_STALE: &str =
+    "The run changed since it was shown, so the decision was not sent";
 pub const FLOW_CREATED_NOT_OPENED: &str =
     "The new flow is in the list; it was not opened over your unsaved edits";
 pub const FLOW_ISOLATION_CHECKING: &str = "Checking agent isolation";

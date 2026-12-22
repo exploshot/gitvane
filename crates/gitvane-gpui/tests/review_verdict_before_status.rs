@@ -104,6 +104,7 @@ fn a_status_for_a_moved_head_is_reported_not_dropped() {
     assert_eq!(model.apply_status(stale, status(HEAD, Vec::new())), StatusEffect::Superseded);
 }
 
+#[test]
 fn pending_review_submission_refuses_a_moved_head() {
     use gitvane_gpui::model::ThreadWrite;
     use shared_types::provider::{ProviderPendingReview, ProviderRepository};

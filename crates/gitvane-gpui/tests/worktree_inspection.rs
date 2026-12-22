@@ -388,11 +388,10 @@ fn a_vanished_inspected_worktree_clears_its_file_rows() {
     assert_eq!(mounted.file_rows(), TRACKED_FILES.len());
     let displaced = fixture.root.path().join("vanished");
     fs::rename(&fixture.linked, &displaced).expect("move worktree");
-    let view = mounted
-        .shell
-        .read_with(&*mounted.cx, |shell, _| shell.repository_view().cloned())
-        .expect("repository");
-    view.update(mounted.cx, |view, cx| view.refresh(cx));
+    mounted.click(
+        &gitvane_gpui::element_ids::toolbar_action_id(gitvane_gpui::element_ids::SLUG_REFRESH)
+            .to_string(),
+    );
     for _ in 0..POLLS {
         mounted.redraw();
         if mounted.file_rows() == 0 {

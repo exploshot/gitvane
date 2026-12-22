@@ -111,3 +111,5 @@ fn forwarded_refused_socket_is_retried_before_it_is_unavailable() {
     assert_eq!(remote_status_code(runtime.path()), UNAVAILABLE_CODE);
     assert!(started.elapsed() >= Duration::from_secs(3));
 }
+
+const UNAVAILABLE_CODE: &str = "remote_session_unavailable";

@@ -15,6 +15,7 @@ use pull_request_support::{FULL_PATH, NOW, pull_request};
 
 use crate::pull_request_support;
 use crate::support;
+use gitvane_gpui::model::PullRequestStateFilter;
 use shared_types::StaleRemoteUrl;
 use shared_types::pr_query::{PrQuery, PrQueryRange, PrQueryReview, PrQueryState};
 use shared_types::pull_request_ipc::{

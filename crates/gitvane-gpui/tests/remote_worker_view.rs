@@ -17,12 +17,12 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    GRAPH_BRANCH_NAME_ID, SLUG_BRANCHES, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
-    commit_row_selector, toolbar_action_id, uncommitted_row_selector,
+    GRAPH_BRANCH_NAME_ID, REPOSITORY_SIDEBAR_SELECTOR, SLUG_BRANCHES, WORKER_INPUT_SELECTOR,
+    WORKER_LAUNCH_SELECTOR, commit_row_selector, toolbar_action_id, uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::CommitDrafts;
+use gitvane_gpui::model::{CommitDrafts, RowBody, RowView, StatusTone};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::APP_SHELL_CONTEXT;
@@ -44,6 +44,7 @@ use shared_types::remote_workers::{
     WorkerProfileLabel, WorkerProfileList, WorkerTaskId,
 };
 use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_actions::{RecentAction, RecentActions};
 use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
@@ -260,6 +261,7 @@ fn fixture() -> Fixture {
 
 struct Mounted {
     view: Entity<RepositoryView>,
+    jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
 }
 
@@ -308,14 +310,14 @@ fn mount(
                     recents: Vec::new(),
                 },
                 shared_messages,
-                jobs,
+                jobs.clone(),
                 drafts,
                 cx,
             )
         }),
     });
     let view = frame.read_with(window, |frame, _| frame.child.clone());
-    (Mounted { view, messages }, window)
+    (Mounted { view, messages, jobs }, window)
 }
 
 #[track_caller]
@@ -526,7 +528,7 @@ fn identical_recents_do_not_notify_the_repository_view() {
 fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
-    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    let (mounted, window) = mount(&mut cx, fixture.runtime.clone(), ENDPOINT.into());
     mounted.view.update(window, |view, cx| view.open_workers(cx));
     settle(window, |cx| {
         support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
@@ -546,4 +548,27 @@ fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
     });
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
     assert_eq!(*fixture.session.tasks.lock().unwrap(), vec![TYPED_INPUT.to_owned()]);
+}
+
+fn recent_row(path: &str, title: &str) -> RowView {
+    RowView {
+        path: path.to_owned(),
+        title: title.to_owned(),
+        display_path: path.to_owned(),
+        host: None,
+        status: StatusTone::Clean,
+        body: RowBody::Loading,
+        actions: RecentActions {
+            primary: RecentAction::Open,
+            secondary: [RecentAction::Remove],
+            current: false,
+        },
+        failure: None,
+        last_opened: None,
+        open_tab: false,
+    }
+}
+
+fn wait_local_ready(window: &mut VisualTestContext) {
+    settle(window, |cx| support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some());
 }

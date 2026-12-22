@@ -37,9 +37,7 @@ use workspace_runtime::dashboard_reopen::{
     ConsentRequirement, RemoteReopen, RemoteReopener, ReopenOutcome,
 };
 use workspace_runtime::jobs::JobLane;
-
 use workspace_runtime::mutations::MutationOperation;
-
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::recent_repositories::{
     RemoteRecentLocation, RemoteRecentTarget, remote_recent_target,
@@ -65,7 +63,6 @@ const SECOND_BODY: &str = "second daemon build";
 
 #[derive(Clone, Copy)]
 enum Probe {
-    Attach,
     ChangeToken,
     PeerClosed,
     OutcomeUnknownOnTransport,
@@ -76,7 +73,7 @@ type Gate = Box<dyn Fn(usize) -> Result<(), RemoteConnectError> + Send + Sync>;
 const DAEMON_REPORT: &str = "daemon running: false, exit code: Some(1), stderr: boom";
 
 struct FakeSession {
-    endpoints: Mutex<Vec<String>>,
+    endpoints: Vec<String>,
     probe: Probe,
     shutdowns: Arc<AtomicUsize>,
     index: usize,
@@ -121,19 +118,7 @@ const DAEMON_VERSION: &str = "test-daemon";
 
 impl RemoteSession for FakeSession {
     fn endpoints(&self) -> Result<Vec<String>, Error> {
-        Ok(self.endpoints.lock().unwrap().clone())
-    }
-
-    fn add_repository(&self, _label: ProtocolText, _path: String) -> SessionFuture<'_, String> {
-        Box::pin(async move {
-            if !matches!(self.probe, Probe::Attach) {
-                return Err(RemoteConnectError::InvalidCatalog);
-            }
-            let mut endpoints = self.endpoints.lock().unwrap();
-            let endpoint = format!("{}-attached-{}", endpoints[0], endpoints.len());
-            endpoints.push(endpoint.clone());
-            Ok(endpoint)
-        })
+        Ok(self.endpoints.clone())
     }
 
     fn daemon_version(&self) -> String {
@@ -148,7 +133,7 @@ impl RemoteSession for FakeSession {
     ) -> RequestFuture<'_> {
         let probe = self.probe;
         Box::pin(async move {
-            assert!(self.endpoints.lock().unwrap().contains(&endpoint));
+            assert!(self.endpoints.contains(&endpoint));
             assert!(matches!(
                 operation,
                 RepositoryOperation::Read(_) | RepositoryOperation::Transport(_)

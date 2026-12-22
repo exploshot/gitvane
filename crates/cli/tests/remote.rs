@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{assert_success, gv_in, json_in};
+use common::{assert_failure, assert_success, gv_in, json_in};
 use std::process::Command;
 
 fn git_in(repository: &std::path::Path, arguments: &[&str]) -> std::process::Output {

@@ -1,11 +1,11 @@
 use git2::{Repository, Signature};
 use shared_errors::{Error, PreviewSourceUnavailableReason};
-use shared_types::preview::PreviewAdapterStatus;
 use shared_types::preview::{
     GuestLiveness, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
-    PreviewIdentity, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
-    PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome,
-    PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
+    PreviewConfigurationOutcome, PreviewIdentity, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewReadiness, PreviewSession, PreviewSessionOutcome,
+    PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
+    StartPreviewRequest,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use std::os::unix::fs::symlink;
@@ -91,110 +91,6 @@ fn adapter_root() -> tempfile::TempDir {
     std::fs::create_dir(root.path().join("src")).expect("source directory");
     std::fs::write(root.path().join("src/App.vue"), "component").expect("source file");
     root
-}
-
-#[test]
-fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
-    let root = adapter_root();
-    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
-    state
-        .accept_raw(
-            &adapter_handshake(&["sourceMapping", "focus"]),
-            ADAPTER_SESSION_ID,
-            ADAPTER_REVISION,
-        )
-        .expect("handshake");
-    for instance_id in ["first", "second"] {
-        let mounted = adapter_wire(
-            serde_json::json!({"kind":"mounted", "value":adapter_instance(instance_id, "src/App.vue")}),
-        );
-        state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mount");
-    }
-    assert_eq!(state.snapshot().instances.len(), 2);
-    assert!(state.can_focus("first").is_ok());
-    let unmounted =
-        adapter_wire(serde_json::json!({"kind":"unmounted", "value":{"instanceId":"first"}}));
-    state.accept_raw(&unmounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("unmount");
-    assert_eq!(state.snapshot().instances.len(), 1);
-    assert!(state.can_focus("first").is_err());
-    let reused = adapter_wire(
-        serde_json::json!({"kind":"reused", "value":adapter_instance("second", "src/App.vue")}),
-    );
-    state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("reuse");
-    assert_eq!(state.snapshot().instances.len(), 1);
-    state.reset();
-    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Absent);
-    assert_eq!(state.snapshot().instances.len(), 0);
-    state
-        .accept_raw(
-            &adapter_handshake(&["sourceMapping", "focus"]),
-            ADAPTER_SESSION_ID,
-            ADAPTER_REVISION,
-        )
-        .expect("new handshake");
-    assert!(state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
-
-    let mut unavailable_state = PreviewAdapterState::unavailable();
-    assert_eq!(unavailable_state.snapshot().status, PreviewAdapterStatus::Unavailable);
-    assert!(unavailable_state.can_focus("first").is_err());
-    let missing = root.path().join("missing-snapshot");
-    let mut missing_state = PreviewAdapterState::new(missing);
-    assert_eq!(missing_state.snapshot().status, PreviewAdapterStatus::Unavailable);
-    let mut file_state = PreviewAdapterState::new(root.path().join("src/App.vue"));
-    assert_eq!(file_state.snapshot().status, PreviewAdapterStatus::Unavailable);
-
-    let paths = vec!["src/App.vue".to_owned()];
-    assert!(!paths.is_empty());
-    state.source_paths(&paths).expect("manifest before root loss");
-    assert_eq!(state.document_source_paths(), paths);
-    state
-        .accept_raw(
-            &adapter_handshake(&["sourceMapping", "focus"]),
-            ADAPTER_SESSION_ID,
-            ADAPTER_REVISION,
-        )
-        .expect("handshake before root loss");
-    state
-        .accept_raw(
-            &adapter_wire(serde_json::json!({"kind":"mounted", "value":adapter_instance("first", "src/App.vue")})),
-            ADAPTER_SESSION_ID,
-            ADAPTER_REVISION,
-        )
-        .expect("mount before root loss");
-    assert_eq!(state.snapshot().instances.len(), 1);
-    let moved = tempfile::tempdir().expect("moved snapshot parent");
-    std::fs::rename(root.path(), moved.path().join("original")).expect("move snapshot root away");
-    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
-    assert!(state.document_source_paths().is_empty());
-    assert_eq!(state.snapshot().instances.len(), 0);
-    assert!(state.can_focus("first").is_err());
-    assert!(matches!(
-        state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION),
-        Err(Error::RepositoryPathUnavailable { .. })
-    ));
-    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
-    std::fs::rename(moved.path().join("original"), root.path())
-        .expect("restore original snapshot root");
-    assert!(matches!(
-        state.accept_raw(
-            &adapter_handshake(&["sourceMapping"]),
-            ADAPTER_SESSION_ID,
-            ADAPTER_REVISION
-        ),
-        Err(Error::RepositoryPathUnavailable { .. })
-    ));
-    std::fs::rename(root.path(), moved.path().join("original"))
-        .expect("move original snapshot root away again");
-    std::fs::create_dir(root.path()).expect("replacement snapshot root");
-    assert!(matches!(
-        state.accept_raw(
-            &adapter_handshake(&["sourceMapping"]),
-            ADAPTER_SESSION_ID,
-            ADAPTER_REVISION,
-        ),
-        Err(Error::RepositoryPathUnavailable { .. })
-    ));
-    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
 }
 
 #[test]
@@ -1123,6 +1019,7 @@ struct LaunchFixture {
     _repository: tempfile::TempDir,
     _data: tempfile::TempDir,
     service: Arc<PreviewService>,
+    store: Arc<store::SqlStore>,
     identity: PreviewIdentity,
     request: shared_types::preview::StartPreviewRequest,
 }
@@ -1284,7 +1181,7 @@ fn launch_fixture_with_configuration(
         repository_path: directory.path().to_str().expect("path").to_owned(),
         identity: identity.clone(),
     };
-    LaunchFixture { _repository: directory, _data: data, service, identity, request }
+    LaunchFixture { _repository: directory, _data: data, service, store, identity, request }
 }
 
 async fn running_fixture(

@@ -2,6 +2,7 @@ use crate::common;
 
 use std::{
     fs,
+    io::Write,
     path::Path,
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
@@ -943,3 +944,7 @@ fn delete_remote_branch_checkpoint_refusal_preserves_remote_branch() {
     );
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
+
+const FETCH_CONFIG_REPETITIONS: usize = 8_000;
+
+const FETCH_CONFIG_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;

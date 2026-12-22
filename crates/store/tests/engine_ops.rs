@@ -117,3 +117,5 @@ fn fallible_existence_query_stops_on_a_match_and_propagates_errors() {
     drop(snapshot);
     engine.close().unwrap();
 }
+
+const PROBE_COUNT: u32 = 3;

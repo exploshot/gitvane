@@ -17,6 +17,7 @@ use std::time::Duration;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, oneshot};
 use tokio::time::timeout;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -1223,4 +1224,50 @@ async fn parked_admission_after_overflow_resyncs_and_keeps_sequence_contiguous()
     finish_tx.send(()).expect("finish");
     timeout(WAIT, task).await?.expect("server task").expect("script");
     Ok(())
+}
+
+type Fixture<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+const SCRIPTED_SESSION: &str = "scripted-session";
+
+const SCRIPTED_INCARNATION: &str = "scripted-incarnation";
+
+const SCRIPTED_VERSION: &str = "scripted-version";
+
+async fn scripted_handshake(
+    stream: UnixStream,
+) -> Fixture<(WebSocketStream<UnixStream>, ServerWelcome)> {
+    use shared_types::remote_codec::{decode_hello, encode_welcome};
+    let mut socket = tokio_tungstenite::accept_async(stream).await?;
+    let hello_frame = socket.next().await.ok_or("missing client hello")??;
+    let hello_text = hello_frame.into_text()?;
+    let client_hello = decode_hello(hello_text.as_bytes())?;
+    let welcome = ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: client_hello.client_nonce.clone(),
+        session_id: RemoteSessionId::try_from(SCRIPTED_SESSION.to_owned())?,
+        incarnation: RemoteIncarnationId::try_from(SCRIPTED_INCARNATION.to_owned())?,
+        daemon_version: ProtocolText::try_from(SCRIPTED_VERSION.to_owned())?,
+        request_bytes: limits().request_bytes,
+        response_bytes: limits().response_bytes,
+    };
+    let catalog = RepositoryGrants {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        method: CatalogMethod::RepositoryGrants,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        host_grant_id: host_grant()?,
+        repositories: vec![GrantedRepository {
+            grant_id: grant()?,
+            label: ProtocolText::try_from("Scripted repository".to_owned())?,
+            repository_path: HOST_REPOSITORY_ROOT.to_owned(),
+        }],
+    };
+    catalog.validate()?;
+    socket
+        .send(Message::Text(String::from_utf8(encode_welcome(&welcome, &client_hello)?)?.into()))
+        .await?;
+    socket.send(Message::Text(serde_json::to_string(&catalog)?.into())).await?;
+    Ok((socket, welcome))
 }

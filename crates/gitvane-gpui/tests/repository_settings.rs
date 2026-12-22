@@ -1,3 +1,4 @@
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CardTarget, PendingChange, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,
     RepositorySettingsBody, RepositorySettingsContext, RepositorySettingsModel,

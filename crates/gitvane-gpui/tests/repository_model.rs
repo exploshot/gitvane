@@ -1,4 +1,5 @@
 use gitvane_gpui::copy;
+use std::path::Path;
 
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{

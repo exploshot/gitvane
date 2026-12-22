@@ -1,5 +1,6 @@
 #[cfg(unix)]
 use std::future::Future;
+use std::path::PathBuf;
 #[cfg(unix)]
 use std::sync::Arc;
 use std::task::Poll;
@@ -12,7 +13,7 @@ use shared_types::flow::{
     FlowPosition,
 };
 use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
-use store::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, SqlStore};
+use store::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, SqlStore, durable_engine_path};
 
 use crate::sql_support::scratch;
 

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use ed25519_dalek::{Signer, SigningKey};
-use team_docs::DeviceKey;
+use team_docs::{DeviceKey, encode_hex};
 use uuid::Uuid;
 
 use reqwest::{
@@ -134,11 +133,7 @@ impl EndpointProof {
             public.as_bytes(),
         ]
         .concat();
-        let signature = SigningKey::from_bytes(key.secret_bytes()).sign(&message);
-        Self {
-            endpoint_key: public.to_hex(),
-            endpoint_proof: signature.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect(),
-        }
+        Self { endpoint_key: public.to_hex(), endpoint_proof: encode_hex(&key.sign(&message)) }
     }
 }
 
@@ -189,9 +184,13 @@ fn malformed() -> Error {
     Error::Validation { reason: MALFORMED_REPLY.to_owned() }
 }
 
-fn checked_device_id(id: String) -> Result<String> {
-    Uuid::parse_str(&id).map_err(|_| Error::Validation { reason: INVALID_DEVICE_ID.to_owned() })?;
-    Ok(id)
+fn checked_device_id(id: &str) -> Result<Uuid> {
+    let invalid = || Error::Validation { reason: INVALID_DEVICE_ID.to_owned() };
+    let uuid = Uuid::parse_str(id).map_err(|_| invalid())?;
+    if id != uuid.hyphenated().to_string() {
+        return Err(invalid());
+    }
+    Ok(uuid)
 }
 
 pub struct RelayClient {
@@ -280,8 +279,9 @@ impl RelayClient {
         match reply.status {
             StatusCode::OK => {
                 let wire: TokenResponse = reply.decode()?;
+                checked_device_id(&wire.device_id)?;
                 Ok(RelayPoll::Approved {
-                    device_id: checked_device_id(wire.device_id)?,
+                    device_id: wire.device_id,
                     token: OAuthSecret::new(&wire.device_token)?,
                 })
             }
@@ -303,8 +303,7 @@ impl RelayClient {
         device_id: &str,
         key: &DeviceKey,
     ) -> Result<()> {
-        let device = Uuid::parse_str(device_id)
-            .map_err(|_| Error::Validation { reason: INVALID_DEVICE_ID.to_owned() })?;
+        let device = checked_device_id(device_id)?;
         let body = serde_json::to_vec(&EndpointProof::new(
             key,
             &self.origin,
@@ -314,9 +313,7 @@ impl RelayClient {
         .map_err(|_| malformed())?;
         let reply = self.send(Method::PUT, ENDPOINT_KEY_PATH, Some(token), Some(body)).await?;
         match reply.status {
-            StatusCode::NO_CONTENT | StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
-                Ok(())
-            }
+            StatusCode::NO_CONTENT => Ok(()),
             _ => Err(reply.rejected()),
         }
     }
@@ -330,7 +327,7 @@ impl RelayClient {
     }
 
     pub async fn revoke(&self, token: &OAuthSecret, device_id: &str) -> Result<()> {
-        let device_id = checked_device_id(device_id.to_owned())?;
+        checked_device_id(device_id)?;
         let reply = self
             .send(Method::DELETE, &format!("{DEVICES_PATH}/{device_id}"), Some(token), None)
             .await?;
@@ -355,10 +352,8 @@ pub enum StoredAccount {
 fn parse_credential(bytes: Vec<u8>) -> Option<DeviceCredential> {
     let text = String::from_utf8(bytes).ok()?;
     let (device_id, token) = text.split_once(CREDENTIAL_SEPARATOR)?;
-    Some(DeviceCredential {
-        device_id: checked_device_id(device_id.to_owned()).ok()?,
-        token: OAuthSecret::new(token).ok()?,
-    })
+    checked_device_id(device_id).ok()?;
+    Some(DeviceCredential { device_id: device_id.to_owned(), token: OAuthSecret::new(token).ok()? })
 }
 
 pub struct OsGitVaneAccountStore {

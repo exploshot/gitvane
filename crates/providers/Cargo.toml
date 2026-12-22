@@ -13,7 +13,6 @@ name = "providers"
 path = "src/lib.rs"
 
 [dependencies]
-ed25519-dalek = { workspace = true }
 uuid = { workspace = true }
 agents = { workspace = true }
 node-semver = { workspace = true }
@@ -46,6 +45,7 @@ tracing = { workspace = true }
 tokio = { workspace = true, features = ["sync", "macros", "rt", "time", "process", "io-util"] }
 
 [dev-dependencies]
+ed25519-dalek = { workspace = true }
 git2 = { workspace = true }
 openssl = { workspace = true }
 syn = { workspace = true }

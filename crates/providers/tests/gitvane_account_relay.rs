@@ -203,7 +203,7 @@ async fn denied_and_expired_codes_decide_the_poll() {
 }
 
 #[tokio::test]
-async fn endpoint_binding_signs_raw_uuid_and_handles_only_missing_routes() {
+async fn endpoint_binding_signs_raw_uuid_and_rejects_missing_routes() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());
     let server = serve(
@@ -218,10 +218,8 @@ async fn endpoint_binding_signs_raw_uuid_and_handles_only_missing_routes() {
     );
     let relay = client(&origin);
     let token = OAuthSecret::new(DEVICE_TOKEN).unwrap();
-    for _ in 0..3 {
-        relay.bind_endpoint_key(&token, DEVICE_ID, &identity()).await.unwrap();
-    }
-    for expected in [401, 429] {
+    relay.bind_endpoint_key(&token, DEVICE_ID, &identity()).await.unwrap();
+    for expected in [404, 405, 401, 429] {
         assert!(
             matches!(relay.bind_endpoint_key(&token, DEVICE_ID, &identity()).await, Err(Error::GitVaneRelayRejected { status_code, .. }) if status_code == expected)
         );
@@ -262,6 +260,7 @@ async fn endpoint_errors_are_typed_on_poll_and_binding() {
             } else {
                 relay.poll(&secret, &identity()).await.unwrap_err()
             };
+            assert_eq!(error.code(), format!("gitvane_{}", codes[expected].1));
             assert!(matches!(
                 (expected, error),
                 (0, Error::GitVaneInvalidEndpointKey)
@@ -270,17 +269,21 @@ async fn endpoint_errors_are_typed_on_poll_and_binding() {
             ));
         }
     }
-    assert_eq!(server.join().unwrap().len(), codes.len() * 2);
+    assert_eq!(server.join().unwrap().len(), 6);
 }
 
 struct ProofTransport {
-    messages: std::sync::Mutex<std::collections::VecDeque<Vec<u8>>>,
+    messages: std::sync::Mutex<std::collections::VecDeque<(Vec<u8>, &'static str)>>,
 }
 
 impl providers::transport::HttpTransport for ProofTransport {
     fn send(&self, request: reqwest::Request) -> providers::transport::ResponseFuture<'_> {
         Box::pin(async move {
-            let message = self.messages.lock().unwrap().pop_front().expect("expected request");
+            let (message, proof) =
+                self.messages.lock().unwrap().pop_front().expect("expected request");
+            let body: serde_json::Value =
+                serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+            assert_eq!(body["endpoint_proof"], proof);
             verify_message(
                 std::str::from_utf8(request.body().unwrap().as_bytes().unwrap()).unwrap(),
                 &message,
@@ -322,7 +325,18 @@ async fn enrollment_proof_matches_known_bytes_with_canonical_default_origin() {
     message.extend_from_slice(b"https://relay.example");
     message.extend_from_slice(b"fixture-device-code");
     message.extend_from_slice(&EXPECTED_KEY);
-    let transport = Arc::new(ProofTransport { messages: std::sync::Mutex::new([message].into()) });
+    let transport = Arc::new(ProofTransport {
+        messages: std::sync::Mutex::new(
+            [(
+                message,
+                concat!(
+                    "e2be6df0b94e571067f766520ba453474ef3b46fe7d6eaf859b3eaa5d666f49fe",
+                    "8ea31c9c6c7cabb493fe20a2503e0db201fb1ec86b4a8d30005da8372341703"
+                ),
+            )]
+            .into(),
+        ),
+    });
     let relay = RelayClient::new(
         transport.clone(),
         RelayOrigin::parse("https://RELAY.example:443/").unwrap(),
@@ -349,8 +363,27 @@ async fn binding_proof_matches_known_bytes_with_nondefault_port_despite_response
         0xff,
     ]);
     binding.extend_from_slice(&EXPECTED_KEY);
-    let transport =
-        Arc::new(ProofTransport { messages: std::sync::Mutex::new([enrollment, binding].into()) });
+    let transport = Arc::new(ProofTransport {
+        messages: std::sync::Mutex::new(
+            [
+                (
+                    enrollment,
+                    concat!(
+                        "9479569bbb0b95bba57373c59776051648ce5cbf96dfef5a78c15c881466b600c",
+                        "c4ffccb1ed97b3e429e8bab67db35a0ae89fbfef52320518a7e212169743e03"
+                    ),
+                ),
+                (
+                    binding,
+                    concat!(
+                        "2ce02f2dea33c448c8066932a21e4bdd26febd2d6209d8fbe4e8a3b6fb2ecc6fc",
+                        "0e21c79662f8a796908b95b108fa1b3bb61ce75587d900ad14af0e6cfef6a05"
+                    ),
+                ),
+            ]
+            .into(),
+        ),
+    });
     let relay = RelayClient::new(
         transport.clone(),
         RelayOrigin::parse("https://RELAY.example:8443/").unwrap(),
@@ -362,4 +395,32 @@ async fn binding_proof_matches_known_bytes_with_nondefault_port_despite_response
         panic!("expected approval")
     };
     relay.bind_endpoint_key(&token, &device_id, &identity()).await.unwrap();
+}
+
+#[tokio::test]
+async fn device_ids_must_be_canonical_on_poll_bind_and_revoke() {
+    for id in [
+        "{00112233-4455-6677-8899-aabbccddeeff}",
+        "urn:uuid:00112233-4455-6677-8899-aabbccddeeff",
+        "00112233445566778899aabbccddeeff",
+        "00112233-4455-6677-8899-AABBCCDDEEFF",
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}/", listener.local_addr().unwrap());
+        let approved =
+            serde_json::json!({"device_id": id, "device_token": DEVICE_TOKEN}).to_string();
+        let server = serve(listener, vec![scripted("200 OK", &approved)]);
+        let relay = client(&origin);
+        assert!(matches!(
+            relay.poll(&OAuthSecret::new("fixture-device-code").unwrap(), &identity()).await,
+            Err(Error::Validation { .. })
+        ));
+        let token = OAuthSecret::new(DEVICE_TOKEN).unwrap();
+        assert!(matches!(
+            relay.bind_endpoint_key(&token, id, &identity()).await,
+            Err(Error::Validation { .. })
+        ));
+        assert!(matches!(relay.revoke(&token, id).await, Err(Error::Validation { .. })));
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
 }

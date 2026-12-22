@@ -341,7 +341,9 @@ pub enum Error {
     GitVaneInvalidEndpointKey,
     #[error("the GitVane endpoint proof is invalid")]
     GitVaneInvalidEndpointProof,
-    #[error("the GitVane endpoint key is already in use")]
+    #[error(
+        "the GitVane endpoint key is already in use; revoke the old device on the web, then connect again"
+    )]
     GitVaneEndpointKeyInUse,
     #[error("the GitVane relay refused HTTP {status_code}: {code}")]
     GitVaneRelayRejected { status_code: u16, code: String },

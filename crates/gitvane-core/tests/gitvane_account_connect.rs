@@ -9,7 +9,9 @@ use providers::credential_store::Keychain;
 use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin};
 use providers::transport::ReqwestTransport;
 use shared_errors::Error;
-use shared_types::gitvane_account::{GitVaneConnectionState, GitVaneEnrollmentPoll};
+use shared_types::gitvane_account::{
+    GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollmentPoll,
+};
 use workspace_runtime::gitvane_account::AccountRelay;
 
 const MAX_REQUEST_BYTES: usize = 16_384;
@@ -79,6 +81,9 @@ fn serve(
         for (status_line, body) in script {
             let (mut stream, _) = listener.accept().unwrap();
             requests.push(read_request(&mut stream));
+            if status_line.is_empty() {
+                continue;
+            }
             let response = format!(
                 "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -162,36 +167,33 @@ impl team_docs::KeyVault for Identity {
 }
 
 #[tokio::test]
-async fn existing_device_binds_once_and_old_relays_remain_connected() {
-    for status in ["204 No Content", "404 Not Found", "405 Method Not Allowed"] {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let origin =
-            RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-        let devices = format!(r#"[{{"id":"{DEVICE_ID}","revoked":false}}]"#);
-        let server = serve(
-            listener,
-            vec![("200 OK", devices.clone()), (status, String::new()), ("200 OK", devices)],
-        );
-        let store =
-            OsGitVaneAccountStore::with_keychain(&origin, Arc::new(MemoryKeychain::default()));
-        store
-            .save(&providers::gitvane_account::DeviceCredential {
-                device_id: DEVICE_ID.to_owned(),
-                token: providers::oauth::secret::OAuthSecret::new(DEVICE_TOKEN).unwrap(),
-            })
-            .unwrap();
-        let relay = GitVaneAccountRelay::with_key_vault(
-            RelayClient::new(Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap()), origin),
-            store,
-            Arc::new(Identity),
-        );
-        for _ in 0..2 {
-            assert_eq!(relay.status().await.unwrap().state, GitVaneConnectionState::Connected);
-        }
-        let requests = server.join().unwrap();
-        assert_eq!(requests.len(), 3);
-        assert!(requests[1].starts_with("PUT /v1/devices/endpoint-key "));
+async fn existing_device_binds_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin =
+        RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let devices = format!(r#"[{{"id":"{DEVICE_ID}","revoked":false}}]"#);
+    let server = serve(
+        listener,
+        vec![("200 OK", devices.clone()), ("204 No Content", String::new()), ("200 OK", devices)],
+    );
+    let store = OsGitVaneAccountStore::with_keychain(&origin, Arc::new(MemoryKeychain::default()));
+    store
+        .save(&providers::gitvane_account::DeviceCredential {
+            device_id: DEVICE_ID.to_owned(),
+            token: providers::oauth::secret::OAuthSecret::new(DEVICE_TOKEN).unwrap(),
+        })
+        .unwrap();
+    let relay = GitVaneAccountRelay::with_key_vault(
+        RelayClient::new(Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap()), origin),
+        store,
+        Arc::new(Identity),
+    );
+    for _ in 0..2 {
+        assert_eq!(relay.status().await.unwrap().state, GitVaneConnectionState::Connected);
     }
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].starts_with("PUT /v1/devices/endpoint-key "));
 }
 
 #[tokio::test]
@@ -199,6 +201,11 @@ async fn failed_binding_is_not_cached_and_unauthorized_devices_are_revoked() {
     for (status, code) in [
         ("401 Unauthorized", "unauthorized"),
         ("409 Conflict", "endpoint_key_in_use"),
+        ("400 Bad Request", "invalid_endpoint_proof"),
+        ("404 Not Found", ""),
+        ("405 Method Not Allowed", ""),
+        ("503 Service Unavailable", "unavailable"),
+        ("", "connection_closed"),
         ("429 Too Many Requests", "slow_down"),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -227,18 +234,79 @@ async fn failed_binding_is_not_cached_and_unauthorized_devices_are_revoked() {
             store,
             Arc::new(Identity),
         );
-        let result = relay.status().await;
-        match code {
-            "unauthorized" => assert_eq!(result.unwrap().state, GitVaneConnectionState::Revoked),
-            "endpoint_key_in_use" => assert!(matches!(result, Err(Error::GitVaneEndpointKeyInUse))),
-            _ => {
-                assert!(matches!(result, Err(Error::GitVaneRelayRejected { status_code: 429, .. })))
+        let result = relay.status().await.unwrap();
+        assert_eq!(result.device_id.as_deref(), Some(DEVICE_ID));
+        if code == "unauthorized" {
+            assert_eq!(result.state, GitVaneConnectionState::Revoked);
+        } else {
+            assert_eq!(result.state, GitVaneConnectionState::Connected);
+            if code == "connection_closed" {
+                assert!(matches!(result.endpoint, Some(GitVaneEndpointStatus::Unbound { .. })));
+            } else {
+                let expected = match code {
+                    "endpoint_key_in_use" => "gitvane_endpoint_key_in_use",
+                    "invalid_endpoint_proof" => "gitvane_invalid_endpoint_proof",
+                    _ => "gitvane_relay_rejected",
+                };
+                assert_eq!(
+                    result.endpoint,
+                    Some(GitVaneEndpointStatus::Unbound { code: expected.to_owned() })
+                );
             }
         }
-        assert_eq!(relay.status().await.unwrap().state, GitVaneConnectionState::Connected);
+        let retried = relay.status().await.unwrap();
+        assert_eq!(retried.state, GitVaneConnectionState::Connected);
+        assert_eq!(retried.endpoint, Some(GitVaneEndpointStatus::Bound));
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 4);
         assert!(requests[1].starts_with("PUT /v1/devices/endpoint-key "));
         assert!(requests[3].starts_with("PUT /v1/devices/endpoint-key "));
     }
+}
+
+#[tokio::test]
+async fn poll_conflict_through_service_explains_how_to_release_the_old_device() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin_text = format!("http://{}/", listener.local_addr().unwrap());
+    let enrolled = format!(
+        r#"{{"device_code":"fixture-device-code","user_code":"ABCD-EFGH","verification_uri":"{origin_text}link","expires_in":600,"interval":5}}"#
+    );
+    let server = serve(
+        listener,
+        vec![
+            ("201 Created", enrolled),
+            ("409 Conflict", "endpoint_key_in_use".to_owned()),
+            ("409 Conflict", "endpoint_key_in_use".to_owned()),
+            ("409 Conflict", "endpoint_key_in_use".to_owned()),
+        ],
+    );
+    let origin = RelayOrigin::parse(&origin_text).unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let relay = GitVaneAccountRelay::with_key_vault(
+        RelayClient::new(
+            Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap()),
+            origin.clone(),
+        ),
+        OsGitVaneAccountStore::with_keychain(&origin, keychain.clone()),
+        Arc::new(Identity),
+    );
+    let service = workspace_runtime::gitvane_account::GitVaneAccountService::new(Arc::new(relay));
+    service.begin().await.unwrap();
+    let error = tokio::time::timeout(std::time::Duration::from_secs(25), async {
+        loop {
+            match service.status().await {
+                Err(error) => break error,
+                Ok(status) => assert_eq!(status.state, GitVaneConnectionState::Pending),
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(error, Error::GitVaneEndpointKeyInUse));
+    assert_eq!(error.code(), "gitvane_endpoint_key_in_use");
+    assert!(error.to_string().contains("revoke the old device on the web"));
+    assert_eq!(service.status().await.unwrap().state, GitVaneConnectionState::Disconnected);
+    assert!(OsGitVaneAccountStore::with_keychain(&origin, keychain).load().unwrap().is_none());
+    assert_eq!(server.join().unwrap().len(), 4);
 }

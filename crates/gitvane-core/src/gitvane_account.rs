@@ -14,7 +14,7 @@ use providers::oauth::secret::OAuthSecret;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_errors::{Error, Result};
 use shared_types::gitvane_account::{
-    GitVaneAccountStatus, GitVaneConnectionState, GitVaneEnrollmentPoll,
+    GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollmentPoll,
 };
 use workspace_runtime::gitvane_account::{
     AccountRelay, AttemptCredential, EnrolledAttempt, GitVaneAccountService, RelayFuture,
@@ -88,7 +88,7 @@ fn account_status(
     state: GitVaneConnectionState,
     device_id: Option<String>,
 ) -> GitVaneAccountStatus {
-    GitVaneAccountStatus { state, device_id, enrollment: None }
+    GitVaneAccountStatus { state, device_id, enrollment: None, endpoint: None }
 }
 
 fn is_unauthorized(error: &Error) -> bool {
@@ -144,32 +144,47 @@ impl AccountRelay for GitVaneAccountRelay {
             let Some(credential) = relay.store.load()? else {
                 return Ok(account_status(GitVaneConnectionState::Disconnected, None));
             };
-            let state = match async {
+            let (state, endpoint) = match async {
                 let devices = relay.client.list_devices(&credential.token).await?;
                 if !devices
                     .iter()
                     .any(|device| device.id == credential.device_id && !device.revoked)
                 {
-                    return Ok(GitVaneConnectionState::Revoked);
+                    return Ok((GitVaneConnectionState::Revoked, None));
                 }
                 let mut bound = relay.bound.lock().await;
                 if bound.as_ref() != Some(&credential.device_id) {
-                    let key = local_device(relay.vault.as_ref())?;
-                    relay
-                        .client
-                        .bind_endpoint_key(&credential.token, &credential.device_id, &key)
-                        .await?;
+                    let binding = async {
+                        let key = local_device(relay.vault.as_ref())?;
+                        relay
+                            .client
+                            .bind_endpoint_key(&credential.token, &credential.device_id, &key)
+                            .await
+                    }
+                    .await;
+                    if let Err(error) = binding {
+                        if is_unauthorized(&error) {
+                            return Err(error);
+                        }
+                        return Ok((
+                            GitVaneConnectionState::Connected,
+                            Some(GitVaneEndpointStatus::Unbound { code: error.code().to_owned() }),
+                        ));
+                    }
                     *bound = Some(credential.device_id.clone());
                 }
-                Ok(GitVaneConnectionState::Connected)
+                Ok((GitVaneConnectionState::Connected, Some(GitVaneEndpointStatus::Bound)))
             }
             .await
             {
                 Ok(state) => state,
-                Err(error) if is_unauthorized(&error) => GitVaneConnectionState::Revoked,
+                Err(error) if is_unauthorized(&error) => (GitVaneConnectionState::Revoked, None),
                 Err(error) => return Err(error),
             };
-            Ok(account_status(state, Some(credential.device_id)))
+            Ok(GitVaneAccountStatus {
+                endpoint,
+                ..account_status(state, Some(credential.device_id))
+            })
         })
     }
 

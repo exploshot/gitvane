@@ -30,6 +30,7 @@ pub const PR_HIDDEN_COUNT_GROUP: &str = "pull-request-hidden-count";
 pub const PR_HIDDEN_COUNT_FAILED: &str = "Could not count pull requests hidden by the filter";
 pub const PR_NOTICE_GROUP: &str = "pull-request-notice";
 pub const PR_CI_GROUP: &str = "pull-request-ci";
+pub const PR_ISSUES_GROUP: &str = "pull-request-issues";
 pub const PR_CONVERSATION_GROUP: &str = "pull-request-conversation";
 pub const PR_LOAD_GROUP: &str = "pull-request-load";
 pub const JOB_SYNCING_PULL_REQUESTS: &str = "Syncing pull requests";
@@ -280,6 +281,9 @@ pub const PR_LOCAL_EMPTY: &str = "No local pull requests in the open repositorie
 pub const PR_LOCAL_LOAD_FAILED: &str = "Could not load local pull requests";
 pub const PR_LOCAL_REPOSITORY_CLOSED: &str =
     "The repository of this local pull request is no longer open";
+pub const PR_ISSUE_OPEN_FAILED: &str = "Could not open this issue";
+pub const PR_ISSUE_REPOSITORY_CLOSED: &str =
+    "Open the repository of this pull request to see its issues";
 pub const JOB_LOADING_LOCAL_PRS: &str = "Loading local pull requests";
 pub const PR_LOCAL_PANEL_MISSING: &str = "The pull requests view is not available";
 

@@ -9,7 +9,6 @@ use chrono::{DateTime, FixedOffset};
 use gitvane_core::ci_finished::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
 };
-use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::ReferenceUrls;
 use gpui::SharedString;
@@ -44,6 +43,7 @@ use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
+use crate::model::issue_ranges::{merged_issue_keys, referenced_issue_keys};
 use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
 use crate::model::pull_requests::checks_ci;
@@ -58,8 +58,7 @@ use crate::model::{
     LineCounts, LoadGate, MarkChange, PillView, PullRequestHead, PullRequestRowDetail,
     PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor,
     ThreadComposeKind, ThreadSlot, ThreadWrite, ViewerSignals, WriteKey, anchored_original,
-    card_thread_block, is_image_path, issue_key_texts, parse_hunk, place, state_pill,
-    wrapping_step,
+    card_thread_block, is_image_path, parse_hunk, place, state_pill, wrapping_step,
 };
 use crate::model::{Before, Emphasis, SyntaxLanguage, syntax_emphases, syntax_language};
 use crate::theme;
@@ -69,7 +68,6 @@ fn thread_write_unavailable() -> Error {
 }
 
 const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
-const REVIEW_ISSUE_KEY_LIMIT: usize = 5;
 const REVIEW_ISSUE_MENU_LIMIT: usize = 50;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1002,14 +1000,7 @@ impl ProviderReviewModel {
     }
 
     pub fn issue_keys(&self) -> Vec<SharedString> {
-        let mut keys = self.stored_issue_keys.clone();
-        for key in &self.parsed_issue_keys {
-            if !keys.contains(key) {
-                keys.push(key.clone());
-            }
-        }
-        keys.truncate(REVIEW_ISSUE_KEY_LIMIT);
-        keys
+        merged_issue_keys(self.stored_issue_keys.clone(), &self.parsed_issue_keys)
     }
 
     pub fn issue_menu_entries(&self) -> Vec<IssueMenuEntry> {
@@ -1038,20 +1029,6 @@ impl ProviderReviewModel {
                 linked: false,
             });
         linked.chain(offered).take(REVIEW_ISSUE_MENU_LIMIT).collect()
-    }
-
-    fn collect_issue_keys(&self, body: &str) -> Vec<SharedString> {
-        let binding =
-            ReferenceBinding { prefixes: &[], provider_path: Some(self.target.full_path.as_str()) };
-        let mut keys: Vec<SharedString> = Vec::new();
-        for text in [self.target.title.as_str(), body] {
-            for key in issue_key_texts(text, binding) {
-                if !keys.iter().any(|known| known.as_str() == key) {
-                    keys.push(SharedString::from(key.to_owned()));
-                }
-            }
-        }
-        keys
     }
 
     pub fn target(&self) -> &ReviewTarget {
@@ -1427,7 +1404,10 @@ impl ProviderReviewModel {
         self.local_from = None;
         self.files = detail.files.items;
         self.offered = None;
-        self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
+        self.parsed_issue_keys = referenced_issue_keys(
+            &self.target.full_path,
+            [self.target.title.as_str(), detail.request.body.as_str()],
+        );
         self.request = Some(detail.request);
         self.row = self.build_pull_request_row();
         self.collapsed = collapsed;
@@ -2129,7 +2109,7 @@ fn review_rows(
         .collect()
 }
 
-fn query_state(state: ProviderRequestState) -> PrQueryState {
+pub(super) fn query_state(state: ProviderRequestState) -> PrQueryState {
     match state {
         ProviderRequestState::Open => PrQueryState::Open,
         ProviderRequestState::Closed => PrQueryState::Closed,

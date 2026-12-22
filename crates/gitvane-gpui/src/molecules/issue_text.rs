@@ -5,13 +5,15 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    App, ElementId, HighlightStyle, InteractiveText, MouseButton, Pixels, Point, SharedString,
-    StyledText, Window, div, rgb,
+    AnyElement, App, ElementId, HighlightStyle, InteractiveText, MouseButton, Pixels, Point,
+    SharedString, StyledText, Window, div, px, rgb,
 };
 
-use crate::atoms::TextWrap;
-use crate::element_ids::DIFF_TICKET_TEXT_ID;
+use crate::atoms::{TextWrap, TooltipExt, meta_text, press, pressable};
+use crate::copy;
+use crate::element_ids::{DIFF_TICKET_TEXT_ID, choice_id};
 use crate::model::{Emphasis, WrappedText, comment_issue_ranges, issue_ranges};
+use crate::molecules::content_layout as layout;
 use crate::theme;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -38,6 +40,36 @@ pub fn issue_text(text: impl Into<SharedString>, binding: ReferenceBinding) -> S
     };
     let marks = issue_ranges(&text, binding).map(|range| (range, highlight));
     StyledText::new(text.clone()).with_highlights(marks)
+}
+
+pub fn issue_key_links(
+    id: &'static str,
+    keys: &[SharedString],
+    on_open: Option<&IssueOpen>,
+) -> Option<AnyElement> {
+    let key_link = |(index, key): (usize, &SharedString)| {
+        let label = meta_text(key.clone());
+        let Some(on_open) = on_open else {
+            return label.into_any_element();
+        };
+        let (key, on_open) = (key.clone(), Rc::clone(on_open));
+        pressable(
+            label.text_color(rgb(theme::palette().accent)),
+            choice_id(id, index),
+            press(move |_, window, cx| {
+                on_open(&key, issue_click(window, cx), window.mouse_position(), cx)
+            }),
+        )
+        .into_any_element()
+    };
+    (!keys.is_empty()).then(|| {
+        layout::inline(px(theme::SPACE_8_PX))
+            .id(id)
+            .hint(copy::REVIEW_REFERENCED_ISSUE)
+            .debug_selector(move || id.to_owned())
+            .children(keys.iter().enumerate().map(key_link))
+            .into_any_element()
+    })
 }
 
 fn keyed(

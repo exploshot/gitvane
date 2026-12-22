@@ -7,7 +7,8 @@ use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gitvane_core::remote_stacks::pull_request_parents;
 use gitvane_core::repository_pull_requests::{
-    LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
+    LinkedPullRequests, LocalListing, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE,
+    RepositoryPullRequests,
 };
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{Error, Result};
@@ -20,11 +21,12 @@ use shared_types::pull_request_ipc::{
     PrSyncSummary,
 };
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
-use shared_types::{PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl, ViewerTeams};
+use shared_types::{StaleRemoteUrl, ViewerTeams};
 
 use super::ci_insights::CiInsightsBody;
 use super::commit_card::{CardMove, cursor_target};
 use super::conversation::ConversationComment;
+use super::issue_ranges::LinkedIssueKeys;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::menu_highlight::HighlightStep;
 use super::pr_list_query::{
@@ -79,6 +81,16 @@ pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
     }
 }
 
+pub fn local_listing_error(loaded: &RepositoryPullRequests) -> Option<Error> {
+    match loaded.local_listing_problem()? {
+        LocalListing::Refused(reason) => Some(Error::LocalReviewRefused { reason: reason.clone() }),
+        LocalListing::Unavailable(reason) => {
+            Some(Error::Validation { reason: not_linked_line(*reason).to_owned() })
+        }
+        LocalListing::Listed(_) | LocalListing::RemoteEndpoint => None,
+    }
+}
+
 fn stale_remote_line(stale: &StaleRemoteUrl) -> String {
     format!(
         "{}{}{}{}{}",
@@ -115,7 +127,7 @@ fn segment_counts(
     PullRequestStateFilter::ORDERED.map(|option| {
         loaded.iter().find(|(state, _)| *state == option).map(|(_, source)| {
             let count = source.rows.iter().filter(|row| segment_query.admits(row)).count();
-            count_text(count, source.has_more)
+            count_text(count, source.is_partial())
         })
     })
 }
@@ -199,8 +211,7 @@ impl RowContext<'_> {
             .filter(|number| *number > 0)
             .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
         let signals = ViewerSignals::of(pull_request, *viewer, scope);
-        let requested = signals
-            .review_requested
+        let requested = (signals.review_requested && pull_request.state == PrQueryState::Open)
             .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
         let reference_urls =
             kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
@@ -374,16 +385,22 @@ fn freshness_view(freshness: &PrCacheFreshness) -> FreshnessView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedView {
     pub rows: Vec<PullRequestRowView>,
+    pub local: Vec<LocalRowView>,
     pub freshness: FreshnessView,
     pub stale_remote: Option<String>,
     pub loading: bool,
     pub page: u32,
     pub has_more: bool,
+    pub truncated: bool,
     pub paging: bool,
     pub counts: StateCounts,
 }
 
 impl LinkedView {
+    pub fn is_partial(&self) -> bool {
+        self.has_more || self.truncated
+    }
+
     pub fn row(&self, number: u64) -> Option<&PullRequestRowView> {
         self.rows.iter().find(|row| row.number == number)
     }
@@ -408,11 +425,6 @@ impl LinkedView {
         });
         rows
     }
-}
-
-fn has_more(page: &PrPageResponse) -> bool {
-    u32::try_from(page.returned) == Ok(page.limit)
-        && u64::from(page.page + 1) * u64::from(page.limit) < u64::from(PULL_REQUEST_LIST_LIMIT)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -540,6 +552,7 @@ pub struct RepositoryPullRequestsModel {
     collapsed_stacks: HashSet<String>,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
+    linked_issues: LinkedIssueKeys,
     bar: PullRequestBarState,
     local_form: LocalPullRequestForm,
     preview: PreviewModel,
@@ -793,16 +806,17 @@ impl RepositoryPullRequestsModel {
                 Some(cached) => cached,
                 None => LinkedView {
                     rows: Vec::new(),
+                    local: view.local.clone(),
                     freshness: view.freshness.clone(),
                     stale_remote: view.stale_remote.clone(),
                     loading: true,
                     page: 0,
                     has_more: false,
+                    truncated: false,
                     paging: false,
                     counts: NO_COUNTS,
                 },
             };
-            next.loading = true;
             next.paging = false;
             let previous = std::mem::replace(view, next);
             self.state_views.insert(previous_state, previous);
@@ -855,7 +869,7 @@ impl RepositoryPullRequestsModel {
                 let open = |row: &&PullRequestRowView| row.detail.state == Some(PrQueryState::Open);
                 OpenCount::Known(count_text(
                     source.rows.iter().filter(open).count(),
-                    source.has_more,
+                    source.is_partial(),
                 ))
             }
             None if self.open_backfill => OpenCount::Loading,
@@ -1259,7 +1273,7 @@ impl RepositoryPullRequestsModel {
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
         if let (Some(held), Some(RepositoryPullRequestsBody::Linked(view))) = (held, &mut self.body)
-            && view.has_more
+            && view.is_partial()
             && view.row(held.number).is_none()
         {
             view.rows.push(held);
@@ -1359,13 +1373,21 @@ impl RepositoryPullRequestsModel {
             .accounts
             .context(&linked.repository, &linked.open_pull_requests, now_seconds)
             .rows(&linked.page.items)?;
+        let local = match &linked.local {
+            LocalListing::Listed(records) => records.iter().map(local_row).collect(),
+            LocalListing::RemoteEndpoint
+            | LocalListing::Unavailable(_)
+            | LocalListing::Refused(_) => Vec::new(),
+        };
         Ok(LinkedView {
             rows,
+            local,
             freshness: freshness_view(&linked.page.freshness),
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
             loading: false,
             page: linked.page.page,
-            has_more: has_more(&linked.page),
+            has_more: linked.page.has_more,
+            truncated: linked.page.truncated,
             paging: false,
             counts: NO_COUNTS,
         })
@@ -1510,7 +1532,7 @@ impl RepositoryPullRequestsModel {
         self.comparison.bases.extend(bases);
         view.rows.extend(rows);
         view.page = page.page;
-        view.has_more = has_more(page);
+        view.has_more = page.has_more;
         self.refresh_counts();
         Ok(())
     }
@@ -1567,6 +1589,14 @@ impl RepositoryPullRequestsModel {
         if self.selected == Some(number) {
             self.ci = Some(body);
         }
+    }
+
+    pub fn linked_issues_mut(&mut self) -> &mut LinkedIssueKeys {
+        &mut self.linked_issues
+    }
+
+    pub fn linked_issues(&self) -> &LinkedIssueKeys {
+        &self.linked_issues
     }
 
     pub fn conversation(&self) -> Option<&[ConversationComment]> {

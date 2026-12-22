@@ -1,6 +1,0 @@
-query RepositoryViewerPermission($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) {
-    viewerPermission
-  }
-  rateLimit { cost }
-}

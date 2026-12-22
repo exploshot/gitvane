@@ -607,7 +607,8 @@ impl PullRequestRowDetail {
             || self.checks_unknown
             || self.ci.as_ref().is_some_and(|ci| ci.tone == BadgeTone::Danger)
             || self.decision.as_ref().is_some_and(|decision| decision.tone == BadgeTone::Danger);
-        self.mergeability = Some(mergeability_pill(self.conflicts, blocked));
+        self.mergeability = (self.state == Some(PrQueryState::Open))
+            .then(|| mergeability_pill(self.conflicts, blocked));
     }
 
     pub fn is_inline_pill(&self, pill: &PillView) -> bool {
@@ -782,6 +783,9 @@ pub(super) fn row_detail(
         .ci_success_count
         .zip(display.ci_failure_count)
         .zip(display.ci_pending_count)
+        .filter(|((passed, failed), pending)| {
+            [passed, failed, pending].iter().any(|count| **count > 0)
+        })
         .map(|((passed, failed), pending)| CiCounts::new(passed, failed, pending));
     let checks =
         counts.map(|counts| copy::repo_pr_checks(counts.passed, counts.failed, counts.pending));

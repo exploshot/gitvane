@@ -91,6 +91,10 @@ pub fn review_section_title(title: &str, line: Option<u32>) -> String {
 }
 pub const REVIEW_STACK_TITLE: &str = "Stack";
 pub const REVIEW_STACK_CURRENT: &str = "This review";
+pub const REVIEW_STACK_PARENT: &str = "Parent";
+pub const REVIEW_STACK_JOIN_PARENT: &str = "Join parent";
+pub const REVIEW_STACK_CHILD: &str = "Child";
+pub const REVIEW_STACK_CHOICE: &str = "This pull request is in more than one stack";
 pub const REVIEW_STACK_UNBOUND: &str = "No pull request";
 pub const REVIEW_STACK_CLOSE: &str = "Close";
 pub const REVIEW_LIST_PREVIOUS_HINT: &str = "Previous pull request in the list";

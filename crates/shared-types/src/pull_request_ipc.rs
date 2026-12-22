@@ -176,6 +176,7 @@ pub struct PrPageResponse {
     pub page: u32,
     pub limit: u32,
     pub returned: usize,
+    pub has_more: bool,
     // see NGG-320: store cache window exceeded PULL_REQUEST_LIST_LIMIT
     pub truncated: bool,
     pub freshness: PrCacheFreshness,

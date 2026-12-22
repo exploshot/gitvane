@@ -3,20 +3,20 @@ use gpui::prelude::*;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div};
+use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, mono_text,
-    muted_text, press, press_if, scrolled_rows, section_title, status_dot, text_action, text_input,
-    virtual_list,
+    ActionHandler, ButtonKind, ScrollRegion, TooltipExt, action_click, button, edit_action,
+    mono_text, muted_text, press, press_if, scrolled_rows, section_title, status_dot, text_action,
+    text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_BROWSER_LIST_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
-    REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_ALL_STATES_ID, REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID,
-    local_pull_request_row_id,
+    REPO_PR_LOCAL_SCROLL_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID,
+    REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_ALL_STATES_ID,
+    REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -133,6 +133,11 @@ fn local_row(
     )
 }
 
+fn local_rows(rows: &[LocalRowView], on_action: &RepositoryPullRequestsHandler) -> Div {
+    layout::column(layout::COMPACT)
+        .children(rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)))
+}
+
 fn branch_select(
     selector: &'static str,
     label: &'static str,
@@ -243,9 +248,7 @@ fn local_list(
         .child(if rows.is_empty() {
             empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
         } else {
-            layout::column(layout::COMPACT).children(
-                rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)),
-            )
+            local_rows(rows, on_action)
         })
         .child(local_form(form, branches, on_action))
 }
@@ -299,7 +302,20 @@ fn linked(
 ) -> Div {
     let filter = panel.filter;
     let visible = &panel.shown;
-    v_flex().flex_1().min_h_0().gap_1().child(
+    let local = matches!(filter.state, PullRequestStateFilter::Open | PullRequestStateFilter::All)
+        && !view.local.is_empty();
+    let local = local.then(|| {
+        div()
+            .debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned())
+            .flex_none()
+            .child(section_title(copy::REPO_PR_LOCAL_TITLE))
+            .child(
+                local_rows(&view.local, on_action)
+                    .max_h(px(theme::REPO_PR_LOCAL_MAX_HEIGHT_PX))
+                    .scroll_y_fit(REPO_PR_LOCAL_SCROLL_ID),
+            )
+    });
+    v_flex().flex_1().min_h_0().gap_1().children(local).child(
         if (view.loading || view.paging) && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {

@@ -1191,8 +1191,16 @@ fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
         .collect()
 }
 
-fn join_gate(stack: &Stack, branch: &str, outcome: Option<&StackNodeOutcome>) -> Option<StackChip> {
-    if !stack.edges.iter().any(|edge| edge.child_branch == branch && !edge.primary) {
+pub(super) fn is_join(stack: &Stack, branch: &str) -> bool {
+    stack.edges.iter().any(|edge| edge.child_branch == branch && !edge.primary)
+}
+
+pub(super) fn join_gate(
+    stack: &Stack,
+    branch: &str,
+    outcome: Option<&StackNodeOutcome>,
+) -> Option<StackChip> {
+    if !is_join(stack, branch) {
         return None;
     }
     match outcome? {

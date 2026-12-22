@@ -1300,13 +1300,40 @@ impl ReviewView {
                 }
                 match outcome {
                     Ok(listing) => {
-                        view.stack =
-                            ReviewStackNav::from_stacks(&listing.stacks, view.model.target());
+                        view.stack = ReviewStackNav::from_stacks(
+                            &listing.stacks,
+                            view.model.target(),
+                            &view.stack,
+                        );
+                        view.load_join_gate(cx);
                     }
                     Err(error) => {
                         view.stack = ReviewStackNav::Failed;
                         view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
                     }
+                }
+            },
+        );
+    }
+
+    fn load_join_gate(&self, cx: &mut Context<Self>) {
+        let (Some(linked), Some(stack)) = (&self.linked, self.stack.awaited_gate()) else {
+            return;
+        };
+        let generation = self.model.generation();
+        let wanted = Some(stack.as_str().to_owned());
+        let loading = self.runtime.read_stacks(linked.path.clone(), wanted);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_STACK,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(read) => view.stack.apply_gate(&stack, &read, view.model.target()),
+                    Err(error) => view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx),
                 }
             },
         );
@@ -3191,6 +3218,10 @@ impl ReviewView {
                 self.pull_request_bar_action(PullRequestBarAction::AutoMergeShortcut, cx)
             }
             ReviewAction::SetStackModal(open) => self.stack_open = open,
+            ReviewAction::ChooseStack(index) => {
+                self.stack.choose(index);
+                self.load_join_gate(cx);
+            }
             ReviewAction::ToggleIssue { key, link } => self.toggle_issue(key, link, cx),
             ReviewAction::SelectFile(index) => self.select(index, cx),
             ReviewAction::ToggleDirectory(path) => {
@@ -3767,6 +3798,8 @@ impl Render for ReviewView {
                     preview: None,
                     comparison: comparison.as_ref(),
                     conversation: None,
+                    issues: &[],
+                    on_issue: None,
                     bar: PullRequestBarView {
                         review_open: true,
                         ..self.bar.view_for(row, self.linked.is_some())
@@ -3928,6 +3961,7 @@ impl Render for ReviewView {
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
                 issues: &issue_keys,
+                on_issue: ticketed.as_ref().map(|(_, _, _, on_open, _)| on_open),
                 link_available: self.repository_unlinked(),
                 analysis_busy: self.constellation.loading(),
                 verdicts: &verdicts,
@@ -3973,7 +4007,7 @@ impl Render for ReviewView {
         .children(self.range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
-        .children(self.stack_open.then(|| stack_modal(self.stack.layers(), &on_action)))
+        .children(self.stack_open.then(|| stack_modal(&self.stack, &on_action)))
         .children(preview_card)
         .children(dependency_card)
         .children(blame_card)

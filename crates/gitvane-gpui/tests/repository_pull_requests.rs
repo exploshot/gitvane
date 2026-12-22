@@ -3,9 +3,9 @@ use gitvane_gpui::atoms::ClickHandler;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::SCROLLBAR_OVERLAY_SELECTOR;
 use gitvane_gpui::model::{
-    AccountViews, CiInsightsBody, PullRequestRowView, RepositoryOfflineMarks,
-    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket, ReviewVerdict,
-    qualifier_names,
+    AccountViews, CiInsightsBody, PullRequestRowView, PullRequestStateFilter,
+    RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
+    ReviewVerdict, qualifier_names,
 };
 use gitvane_gpui::organisms::pull_request_browser;
 use gpui::{
@@ -79,7 +79,7 @@ fn a_paged_reload_without_the_selected_row_keeps_the_selection_and_its_detail() 
     };
     reloaded.page.items = vec![pull_request(NUMBER_SECOND, false)];
     reloaded.page.returned = reloaded.page.items.len();
-    reloaded.page.limit = u32::try_from(reloaded.page.returned).expect("one-row page");
+    reloaded.page.has_more = true;
     let generation = model.begin_reload();
     model
         .apply_loaded(generation, &RepositoryPullRequests::Linked(reloaded), NOW)
@@ -89,12 +89,42 @@ fn a_paged_reload_without_the_selected_row_keeps_the_selection_and_its_detail() 
 }
 
 #[test]
+fn a_cached_state_tab_keeps_its_count_while_it_reloads() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    let first = model.filter().state;
+    assert!(model.set_state_filter(PullRequestStateFilter::All));
+    let generation = model.begin_reload();
+    model.apply_loaded(generation, &linked(false, false), NOW).expect("second tab applies");
+    assert!(model.set_state_filter(first));
+    model.begin_reload();
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    assert_eq!(view.counts.iter().flatten().count(), 2);
+}
+
+#[test]
+fn a_merged_pull_request_shows_no_merge_status_and_no_empty_check_counts() {
+    let mut merged = pull_request(NUMBER_FIRST, false);
+    merged.state = PrQueryState::Merged;
+    merged.display.ci_success_count = Some(0);
+    merged.display.ci_failure_count = Some(0);
+    merged.display.ci_pending_count = Some(0);
+    let rows = pull_request_support::listed_rows(vec![merged, pull_request(NUMBER_SECOND, false)]);
+    assert_eq!(rows.len(), EXPECTED_ROWS);
+    assert!(rows[0].detail.mergeability.is_none());
+    assert!(rows[0].detail.checks.is_none());
+    assert!(rows[1].detail.mergeability.is_some());
+}
+
+#[test]
 fn load_more_rejects_a_page_that_is_not_the_next_one() {
     let mut model = RepositoryPullRequestsModel::default();
     let RepositoryPullRequests::Linked(mut full) = linked(false, false) else {
         panic!("linked fixture");
     };
-    full.page.limit = EXPECTED_ROWS as u32;
+    full.page.has_more = true;
     load(&mut model, &RepositoryPullRequests::Linked(full.clone()));
     let (generation, _, next) = model.begin_load_more().expect("more pages");
     assert_eq!(next, 1);

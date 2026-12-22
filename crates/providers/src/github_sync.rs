@@ -411,15 +411,15 @@ fn check_run_bucket(raw: pull_request_sync_page::CheckRunState) -> Result<CiBuck
     use pull_request_sync_page::CheckRunState as State;
     match raw {
         State::SUCCESS => Ok(CiBucket::Success),
-        State::FAILURE | State::ACTION_REQUIRED | State::STARTUP_FAILURE | State::TIMED_OUT => {
-            Ok(CiBucket::Failure)
-        }
+        State::FAILURE
+        | State::ACTION_REQUIRED
+        | State::CANCELLED
+        | State::STARTUP_FAILURE
+        | State::TIMED_OUT => Ok(CiBucket::Failure),
         State::PENDING | State::IN_PROGRESS | State::QUEUED | State::WAITING => {
             Ok(CiBucket::Pending)
         }
-        State::CANCELLED | State::COMPLETED | State::NEUTRAL | State::SKIPPED | State::STALE => {
-            Ok(CiBucket::Ignored)
-        }
+        State::COMPLETED | State::NEUTRAL | State::SKIPPED | State::STALE => Ok(CiBucket::Ignored),
         State::Other(_) => Err(wire::rejected("statusCheckRollup.contexts.state")),
     }
 }

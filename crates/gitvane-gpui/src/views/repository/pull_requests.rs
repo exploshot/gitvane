@@ -23,14 +23,14 @@ use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
 };
 use crate::jobs::retry_superseded;
-use crate::messages::{MessageKey, MessageKind, MessageSeverity};
+use crate::messages::{MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet, PreviewAction,
-    PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
-    PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
+    ComparisonView, EscapeStep, HighlightStep, LinkedIssueKeys, OutboxKey, PrDensity, PrFacet,
+    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    PullRequestKey, PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
-    ReviewVerdict, ReviewerPool, escape_step, near_end, sync_outcome,
+    ReviewVerdict, ReviewerPool, escape_step, local_listing_error, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -445,7 +445,7 @@ impl RepositoryView {
                     }
                 }
                 view.repository_pull_requests.apply_loaded(generation, &loaded, now)?;
-                Ok(())
+                Ok(local_listing_error(&loaded))
             });
             match applied {
                 Err(error) => {
@@ -454,8 +454,9 @@ impl RepositoryView {
                         view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
                 }
-                Ok(()) if !view.repository_pull_requests.admits(generation) => {}
-                Ok(()) => {
+                Ok(_) if !view.repository_pull_requests.admits(generation) => {}
+                Ok(local_failure) => {
+                    view.announce_local_listing(local_failure.as_ref(), cx);
                     view.refresh_merge_options(true, cx);
                     view.refresh_offline_marks(cx);
                     view.announce_pull_request_notices(cx);
@@ -483,6 +484,22 @@ impl RepositoryView {
                     view.walk_repository_pull_request_search(cx);
                 }
             }
+        });
+    }
+
+    fn announce_local_listing(&self, failure: Option<&Error>, cx: &mut Context<Self>) {
+        let key = MessageKey {
+            code: Some(copy::REPO_PR_LOCAL_LISTING_CODE.to_owned()),
+            ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
+        };
+        self.messages.update(cx, |messages, cx| match failure {
+            Some(error) => messages.push_keyed(
+                key,
+                copy::PR_LOCAL_LOAD_FAILED,
+                Some(failure_detail(error)),
+                cx,
+            ),
+            None => messages.dismiss_key(&key, cx),
         });
     }
 
@@ -1093,6 +1110,25 @@ impl RepositoryView {
         );
     }
 
+    fn load_linked_issues(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.repository_pull_requests.selected_row().cloned() else { return };
+        *self.repository_pull_requests.linked_issues_mut() = LinkedIssueKeys::of(&row);
+        let loading = self.runtime.pull_request_issues(ReviewTarget::from_row(&row));
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_ISSUES,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(stored) => {
+                    view.repository_pull_requests.linked_issues_mut().add_stored(&row.key, stored)
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::REVIEW_ISSUES_LOAD_FAILED, &error, cx)
+                }
+            },
+        );
+    }
+
     pub(super) fn load_ci_insights(
         &mut self,
         repository: ProviderRepository,
@@ -1101,6 +1137,7 @@ impl RepositoryView {
     ) {
         self.refresh_merge_options(false, cx);
         self.load_conversation(repository.clone(), number, cx);
+        self.load_linked_issues(cx);
         let loading = self.runtime.repository_ci_insights(repository, number);
         spawn_ci_insights(
             self.jobs.clone(),
@@ -1282,6 +1319,7 @@ impl RepositoryView {
         let model = &self.repository_pull_requests;
         let preview = model.preview_panel();
         let comparison = model.comparison_view();
+        let (_, on_issue, _) = self.card_actions(&cx.entity());
         match model.selected_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
@@ -1290,6 +1328,8 @@ impl RepositoryView {
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),
                     conversation: model.conversation(),
+                    issues: model.linked_issues().keys_of(row),
+                    on_issue: Some(&on_issue),
                     bar: model.bar().view_for(row, true),
                     confirmation: model.bar().confirmation(row),
                     outbox: Some(OutboxConflicts {

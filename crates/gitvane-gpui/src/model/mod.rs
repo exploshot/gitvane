@@ -364,7 +364,7 @@ pub use inspection::{
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;
-pub use issue_ranges::{comment_issue_ranges, issue_key_texts, issue_ranges};
+pub use issue_ranges::{LinkedIssueKeys, comment_issue_ranges, issue_ranges};
 pub use issues::{
     IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
     IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
@@ -521,7 +521,7 @@ pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PrDensity, PullRequestFilter,
     PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
     RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
-    needs_sync, not_linked_line, replay_held, sync_outcome,
+    local_listing_error, needs_sync, not_linked_line, replay_held, sync_outcome,
 };
 pub use repository_settings::{
     DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,
@@ -536,7 +536,7 @@ pub use review_drafts::{
     PendingControls, PendingRow, ReviewDrafts, SubmitRoute, snapshot_route,
 };
 pub use review_insight::{
-    ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,
+    ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStack, ReviewStackLayer, ReviewStackNav,
 };
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
 pub use review_panes::ReviewPanes;

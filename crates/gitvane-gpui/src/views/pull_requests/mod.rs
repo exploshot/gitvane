@@ -14,7 +14,8 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Empty, Entity, EventEmitter,
     FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, div,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, StyleRefinement, WeakEntity,
+    Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
@@ -36,9 +37,9 @@ use crate::messages::{
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ConversationComment,
-    DeferPrompt, Deferrals, EscapeStep, LocalPullRequestGroup, MergeShortcutKind, MultiplanAction,
-    MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListQuery,
-    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    DeferPrompt, Deferrals, EscapeStep, LinkedIssueKeys, LocalPullRequestGroup, MergeShortcutKind,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
+    PrListQuery, PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
     PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
     PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
@@ -47,6 +48,7 @@ use crate::model::{
     local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
     sync_failure_detail, unix_millis,
 };
+use crate::molecules::{IssueClick, IssueOpen};
 use crate::organisms::{
     BrowserGroup, CanvasHandler, ContextHost, MultiplanDetailHandlers, MultiplanHandlers,
     OutboxConflicts, PanelHandlers, PullRequestCentreHandlers, PullRequestDetail,
@@ -186,6 +188,7 @@ pub struct PullRequestPanel {
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
+    linked_issues: LinkedIssueKeys,
     offline: RepositoryOfflineMarks,
     offline_generation: u64,
     outbox: OutboxList,
@@ -252,6 +255,7 @@ impl PullRequestPanel {
             bar: PullRequestBarState::default(),
             ci: None,
             conversation: None,
+            linked_issues: LinkedIssueKeys::default(),
             offline: RepositoryOfflineMarks::new(),
             offline_generation: 0,
             outbox: OutboxList::default(),
@@ -790,6 +794,43 @@ impl PullRequestPanel {
         );
     }
 
+    fn load_linked_issues(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
+        self.linked_issues = LinkedIssueKeys::of(row);
+        let loading = match self.runtime.repositories() {
+            Ok(runtime) => runtime.pull_request_issues(ReviewTarget::from_row(row)),
+            Err(error) => return self.report_linked_issues_failure(&error, cx),
+        };
+        let key = row.key.clone();
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_ISSUES,
+            loading,
+            cx,
+            move |panel, outcome, cx| match outcome {
+                Ok(stored) => panel.linked_issues.add_stored(&key, stored),
+                Err(error) => panel.report_linked_issues_failure(&error, cx),
+            },
+        );
+    }
+
+    fn report_linked_issues_failure(&self, error: &Error, cx: &mut Context<Self>) {
+        let key = MessageKey::bare(copy::PR_ISSUES_GROUP, MessageKind::PullRequestNotice);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(
+                key,
+                copy::REVIEW_ISSUES_LOAD_FAILED,
+                Some(failure_detail(error)),
+                cx,
+            )
+        });
+    }
+
+    fn issue_open(entity: Entity<Self>, target: ReviewTarget) -> IssueOpen {
+        Rc::new(move |key: &str, _: IssueClick, _: Point<Pixels>, cx: &mut App| {
+            let requested = IssueRequested { target: target.clone(), key: key.to_owned() };
+            entity.update(cx, |_, cx| cx.emit(requested));
+        })
+    }
+
     fn report_conversation_failure(&self, error: &Error, cx: &mut Context<Self>) {
         let key = MessageKey::bare(copy::PR_CONVERSATION_GROUP, MessageKind::PullRequestNotice);
         self.messages.update(cx, |messages, cx| {
@@ -809,6 +850,7 @@ impl PullRequestPanel {
             return;
         };
         self.load_conversation(&row, cx);
+        self.load_linked_issues(&row, cx);
         let key = row.key.clone();
         let loading = self.ci_loading(&row);
         let loading = match loading {
@@ -1090,6 +1132,13 @@ pub struct ReviewRequested(pub ReviewTarget);
 
 impl EventEmitter<ReviewRequested> for PullRequestPanel {}
 
+pub struct IssueRequested {
+    pub target: ReviewTarget,
+    pub key: String,
+}
+
+impl EventEmitter<IssueRequested> for PullRequestPanel {}
+
 pub struct MultiplanReviewRequested(pub ReviewTarget);
 
 impl EventEmitter<MultiplanReviewRequested> for PullRequestPanel {}
@@ -1180,6 +1229,8 @@ impl PullRequestPanel {
         let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
             forward(cx.entity(), Self::resolve_outbox);
         let selected = self.selected_row();
+        let on_issue =
+            selected.as_ref().map(|row| Self::issue_open(cx.entity(), ReviewTarget::from_row(row)));
         let loading = matches!(self.state, PullRequestCardState::Loading);
         let body = match (multiplan_detail_body, &selected) {
             (Some(body), _) => body,
@@ -1190,6 +1241,8 @@ impl PullRequestPanel {
                     preview: None,
                     comparison: None,
                     conversation: self.conversation.as_deref(),
+                    issues: self.linked_issues.keys_of(row),
+                    on_issue: on_issue.as_ref(),
                     bar: self.bar.view_for(row, false),
                     confirmation: self.bar.confirmation(row),
                     outbox: Some(OutboxConflicts {

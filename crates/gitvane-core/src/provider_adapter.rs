@@ -221,7 +221,7 @@ impl Adapter {
     ) -> Result<ProviderIssue, Error> {
         match self {
             Self::GitHub(adapter) => adapter.issue(repository, number).await,
-            Self::GitLab(adapter) => adapter.reference_issue(repository, number).await,
+            Self::GitLab(adapter) => adapter.issue(repository, number).await,
         }
     }
 

@@ -14,8 +14,7 @@ pub struct ReviewGroupRow {
     pub order: u32,
     pub title: String,
     pub why: String,
-    pub paths: Vec<String>,
-    pub notes: BTreeMap<String, ReviewFile>,
+    pub files: Vec<ReviewFile>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,8 +28,7 @@ impl ReviewGroups {
             order: page.ordinal.saturating_add(1),
             title: page.stack.title.clone(),
             why: page.stack.explanation.clone(),
-            paths: page.files.iter().map(|file| file.path.clone()).collect(),
-            notes: page.files.iter().map(|file| (file.path.clone(), file.clone())).collect(),
+            files: page.files.clone(),
         });
     }
 }
@@ -89,7 +87,7 @@ impl ReviewIntent {
     }
 
     pub fn notes(&self, path: &str) -> Option<&ReviewFile> {
-        self.groups.get(self.selected_group?)?.notes.get(path)
+        self.groups.get(self.selected_group?)?.files.iter().find(|file| file.path == path)
     }
 
     pub fn file_open(&self, path: &str) -> bool {
@@ -106,8 +104,8 @@ impl ReviewIntent {
         self.selected_group
             .and_then(|index| self.groups.get(index))
             .into_iter()
-            .flat_map(|group| group.paths.iter())
-            .map(String::as_str)
+            .flat_map(|group| group.files.iter())
+            .map(|file| file.path.as_str())
     }
 }
 

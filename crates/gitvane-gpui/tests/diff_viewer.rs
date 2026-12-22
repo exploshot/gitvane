@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
-    Anchoring, DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, HunkAction,
-    ImageNotice, ImagePreview, LineAnchor, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitSide, TokenCache, WorkingMutation, flatten, image_preview,
+    Anchoring, ContextIntent, DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus,
+    HunkAction, ImageNotice, ImagePreview, LineAnchor, SourceEditModel, SourceEffect, SourcePhase,
+    SplitDrag, SplitSide, TokenCache, WorkingMutation, flatten, image_preview,
 };
 use gitvane_gpui::{copy, theme};
 use shared_errors::Error;
@@ -136,15 +136,15 @@ fn folded_hunks_hide_their_lines_until_reopened_or_reloaded() {
     let generation = model.begin(SHORT);
     model.apply(generation, Ok(vec![file(vec![mixed_hunk(), mixed_hunk()])]));
     let open = model.len();
-    model.toggle_hunk_fold(0, 0);
+    model.fold(0, 0, ContextIntent::Fold);
     assert_eq!(model.len(), open - 5);
     assert!(!model.all_folded());
-    model.toggle_all_folds();
+    model.fold(0, 0, ContextIntent::FoldAll);
     assert!(model.all_folded());
     assert_eq!(model.len(), 3, "file + two hunk headers");
-    model.toggle_all_folds();
+    model.fold(0, 0, ContextIntent::FoldAll);
     assert_eq!(model.len(), open);
-    model.toggle_all_folds();
+    model.fold(0, 0, ContextIntent::FoldAll);
     let generation = model.begin(SHORT);
     model.apply(generation, Ok(vec![file(vec![mixed_hunk(), mixed_hunk()])]));
     assert_eq!(model.len(), open);
@@ -156,7 +156,7 @@ fn a_jump_into_a_folded_hunk_of_the_open_file_unfolds_it() {
     let generation = model.begin(SHORT);
     model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
     let open = model.len();
-    model.toggle_all_folds();
+    model.fold(0, 0, ContextIntent::FoldAll);
     let row = model.reveal_new_line("a.rs", 4);
     assert_eq!((model.len(), row), (open, Some(open - 1)));
 }

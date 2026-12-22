@@ -2207,6 +2207,7 @@ impl ReviewView {
     }
 
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.pending_jump = None;
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
         }

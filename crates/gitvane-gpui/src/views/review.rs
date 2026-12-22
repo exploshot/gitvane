@@ -3881,5 +3881,5 @@ fn first_note_row(lines: &[DiffLine], anchors: &[i64]) -> usize {
 }
 
 #[cfg(test)]
-#[path = "../../tests/review_state.rs"]
+#[path = "../../tests/unit/review_state.rs"]
 mod review_state;

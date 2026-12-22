@@ -5,7 +5,7 @@ use git_engine::{
     LocalPullRequest, LocalPullRequestId, LocalPullRequestState, OpenLocalPullRequestOutcome,
     RangeCommit, RevisionBlobSource,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use store::{
     ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
     SqlStore, StoredAgentRunDelivery, StoredDeliveredPullRequest, StoredDeliveryMerge,
@@ -90,8 +90,16 @@ pub(crate) async fn is_checkout_of(
     };
     let path = repository.canonical_git_dir.as_str().to_owned();
     let url = format!("https://{}/{}", account.host.as_str(), remote.full_path);
-    let remote_name = run_blocking(OPERATION, move || matching_remote_name(&path, &url)).await?;
+    let remote_name =
+        run_blocking(OPERATION, move || matching_remote_name(&checkout_path(&path)?, &url)).await?;
     Ok(remote_name.is_some())
+}
+
+fn checkout_path(git_dir: &str) -> Result<String> {
+    git_engine::checkout_of_git_directory(git_dir)?
+        .into_os_string()
+        .into_string()
+        .map_err(|path| Error::RepositoryPathUnavailable { path: path.into() })
 }
 
 async fn settle_checkout(
@@ -106,6 +114,7 @@ async fn settle_checkout(
         let Some(oldest) = open.map(delivered_at).min() else {
             return Ok(Vec::new());
         };
+        let path = checkout_path(&path)?;
         let source = RevisionBlobSource::open(&path)?;
         let mut settled = known.clone();
         settle_local_merges(&path, &source, since, &mut settled)?;

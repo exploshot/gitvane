@@ -234,6 +234,11 @@ impl RecordKey {
         self
     }
 
+    pub fn fixed<const BYTES: usize>(mut self, value: &[u8; BYTES]) -> Self {
+        self.0.extend_from_slice(value);
+        self
+    }
+
     pub fn text(mut self, value: &str) -> Self {
         for byte in value.bytes() {
             match byte {

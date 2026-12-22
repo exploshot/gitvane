@@ -42,9 +42,14 @@ use crate::{
         RepositoryRecord, StackImportRecord, StackOperationRecord, StackPlanDraft, StackRecord,
         StoredDraftComment, StoredPullRequest, StoredPullRequestInboxEntry,
         StoredPullRequestSyncState, StoredReviewDraft, StoredSavedPrView, WorktreeRecord,
-        conditional_validators::StoredConditionalValidator, flow_executions::StoredFlowExecution,
-        flows::StoredFlow, local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
-        recent_repositories::StoredRecentRepository, stack_group::StoredDroppedChange,
+        conditional_validators::StoredConditionalValidator,
+        flow_executions::StoredFlowExecution,
+        flows::StoredFlow,
+        local_agent_reviews::StoredLocalAgentReport,
+        multiplan::StoredMultiplan,
+        recent_repositories::StoredRecentRepository,
+        stack_group::StoredDroppedChange,
+        team_spaces::{StoredSpaceEntry, StoredSpaceLink, StoredSpaceRecord},
     },
 };
 
@@ -255,6 +260,18 @@ pub const TEAM_PEER_ADDRESSES: Keyspace<()> =
 
 pub const TEAM_DOCUMENT_BINDINGS: Keyspace<String> =
     Keyspace::new("durable.team_document_bindings", &[0x3E, 0x04], 1, DurabilityClass::Synced);
+
+pub const TEAM_SPACES: Keyspace<StoredSpaceRecord> =
+    Keyspace::new("durable.team_spaces", &[0x3E, 0x05], 1, DurabilityClass::Synced);
+
+pub const TEAM_SPACE_ENTRIES: Keyspace<StoredSpaceEntry> =
+    Keyspace::new("durable.team_space_entries", &[0x3E, 0x06], 1, DurabilityClass::Synced);
+
+pub const TEAM_SPACE_DOCUMENTS: Keyspace<Vec<u8>> =
+    Keyspace::new("durable.team_space_documents", &[0x3E, 0x07], 1, DurabilityClass::Synced);
+
+pub const TEAM_SPACE_LINKS: Keyspace<StoredSpaceLink> =
+    Keyspace::new("durable.team_space_links", &[0x3E, 0x08], 1, DurabilityClass::Synced);
 
 pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =
     Keyspace::new("durable.local_task_launch_profile", &[0x4A, 0x01], 1, DurabilityClass::Synced);
@@ -850,6 +867,10 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         TEAM_CHANGE_LOG.descriptor(),
         TEAM_PEER_ADDRESSES.descriptor(),
         TEAM_DOCUMENT_BINDINGS.descriptor(),
+        TEAM_SPACES.descriptor(),
+        TEAM_SPACE_ENTRIES.descriptor(),
+        TEAM_SPACE_DOCUMENTS.descriptor(),
+        TEAM_SPACE_LINKS.descriptor(),
         LOCAL_TASK_LAUNCH_PROFILE.descriptor(),
         CONFLICT_AGENT_DRAFTS.descriptor(),
         CONFLICT_AGENT_DRAFT_BY_OPERATION.descriptor(),
@@ -1063,6 +1084,10 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     TEAM_CHANGE_LOG.prefix(),
     TEAM_PEER_ADDRESSES.prefix(),
     TEAM_DOCUMENT_BINDINGS.prefix(),
+    TEAM_SPACES.prefix(),
+    TEAM_SPACE_ENTRIES.prefix(),
+    TEAM_SPACE_DOCUMENTS.prefix(),
+    TEAM_SPACE_LINKS.prefix(),
     LOCAL_TASK_LAUNCH_PROFILE.prefix(),
     CONFLICT_AGENT_DRAFTS.prefix(),
     CONFLICT_AGENT_DRAFT_BY_OPERATION.prefix(),

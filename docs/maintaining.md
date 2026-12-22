@@ -4,7 +4,7 @@
 
 Nothing runs by itself on a pull request. A maintainer starts the verification for one exact commit:
 
-1. Read the whole change. Read `ci/`, `tools/`, `Makefile`, `flake.nix`, `nix/`, `.cargo/`, `.gitmodules`, every `build.rs`, every `Cargo.toml` and `.github/` first: from the next step on they run with our secrets.
+1. Read the whole change before you start anything. The commit brings its own `ci/` and `tools/ci/`, and the run gives them our secrets; only the workflow file comes from `main`. So read `ci/`, `tools/`, `Makefile`, `flake.nix`, `nix/`, `.cargo/`, `.gitmodules`, every `build.rs`, every `Cargo.toml` and `.github/` first.
 2. Copy the full id of the commit you have read. Starting the run is your approval of this commit and no other:
 
    ```sh
@@ -14,9 +14,9 @@ Nothing runs by itself on a pull request. A maintainer starts the verification f
    The run stops if the pull request ends at another commit by then. If a commit lacks the sign-off of its author, the run stops and tells the contributor in a comment.
 3. Land the verified commit itself: `git push origin <full commit id>:main`. Do not use the merge button, it makes a new commit that nobody verified.
 
-The workflow always comes from `main`, so a commit cannot change how it is verified. Changes to a workflow take effect, and are tried, only after they are on `main`. For our own branches leave `pull_request` out.
+The workflow file always comes from `main`, so a commit cannot start itself or skip the approval. It can change what the checks do, through its own `ci/` and `tools/ci/`: a green run is worth only as much as your reading of them. Changes to a workflow take effect, and are tried, only after they are on `main`. For our own branches leave `pull_request` out.
 
-A green "Dagger verification" on a pull request proves nothing: anyone can add a job with that name. What counts is the deployment to the environment `verified`, which only a workflow on `main` can record.
+A green "Dagger verification" on a pull request proves nothing: anyone can add a job with that name. What counts is the deployment to the environment `verified`. A fork cannot record one. Anyone with write access can, through the GitHub API, so the record protects against outsiders and mistakes, not against a person with write access.
 
 ## Settings of the public repository
 
@@ -28,7 +28,8 @@ A green "Dagger verification" on a pull request proves nothing: anyone can add a
 | Environment `release` | Deployment tags: `v*`, a required reviewer. Secrets: `TS_OAUTH_SECRET`, `GUEST_IMAGE_DEV_REGISTRY` |
 | Environment `verified` | Deployment branches: `main`. No secrets |
 | Secrets, Actions | No repository secrets. They would reach every branch |
-| Rules | Apply `.github/rulesets/verified-protected-branches.json` |
+| Rules, branches | Apply `.github/rulesets/verified-protected-branches.json` |
+| Rules, tags | Before the repository is public: restrict creating, updating and deleting tags `v*` to the owner. A `v*` tag starts a job on our runner with the secrets of `ci`, and anyone with write access could push one |
 
 ## The guard on our runners
 

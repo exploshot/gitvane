@@ -46,10 +46,6 @@ impl CompanionService for Phones {
         })
     }
 
-    fn idle(&self) -> Result<bool> {
-        Ok(!*self.offered.lock().unwrap() && self.paired.lock().unwrap().is_empty())
-    }
-
     fn answer(
         &self,
         device: DeviceId,

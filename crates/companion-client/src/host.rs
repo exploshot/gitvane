@@ -3,14 +3,16 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use iroh::endpoint::{
-    ConnectError, ConnectingError, Connection, ConnectionError, IdleTimeout, QuicTransportConfig,
-    VarInt, presets::Minimal,
+    ConnectError, ConnectingError, Connection, IdleTimeout, QuicTransportConfig, VarInt,
+    presets::Minimal,
 };
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey};
 use serde::{Deserialize, Serialize};
 use shared_errors::{CompanionRejection, Error, Result, TransportCause};
 use shared_types::companion::COMPANION_ALPN;
 use team_docs::DeviceId;
+
+use crate::wire::connection_failure;
 
 const LOST_AFTER_MS: u32 = 5_000;
 const KEEP_ALIVE_MS: u32 = 1_000;
@@ -78,7 +80,14 @@ impl Route {
         let connection = tokio::time::timeout(LOST_AFTER, dialing)
             .await
             .map_err(|_| self.lost(TransportCause::TimedOut))?
-            .map_err(|error| self.lost(dial_cause(&error)))?;
+            .map_err(|error| match &error {
+                ConnectError::Connection { source, .. }
+                | ConnectError::Connecting {
+                    source: ConnectingError::ConnectionError { source, .. },
+                    ..
+                } => connection_failure(source, &self.fingerprint),
+                _ => self.lost(TransportCause::Unreachable),
+            })?;
         if connection.remote_id() != self.address.id {
             connection.close(VarInt::from_u32(CLOSE_DONE), &[]);
             return Err(self.lost(TransportCause::HostKey));
@@ -88,21 +97,6 @@ impl Route {
 
     pub(crate) fn lost(&self, cause: TransportCause) -> Error {
         lost(&self.fingerprint, cause)
-    }
-}
-
-fn dial_cause(error: &ConnectError) -> TransportCause {
-    match error {
-        ConnectError::Connection { source, .. }
-        | ConnectError::Connecting {
-            source: ConnectingError::ConnectionError { source, .. },
-            ..
-        } => match source {
-            ConnectionError::TransportError(_) => TransportCause::HostKey,
-            ConnectionError::TimedOut => TransportCause::TimedOut,
-            _ => TransportCause::Unreachable,
-        },
-        _ => TransportCause::Unreachable,
     }
 }
 

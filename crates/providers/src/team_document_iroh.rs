@@ -180,23 +180,15 @@ impl TeamDocumentEndpoint {
         })
     }
 
-    pub async fn accept_companions(&self, service: Arc<dyn CompanionService>) {
-        let resting = RESTING_ALPNS.map(<[u8]>::to_vec).into();
-        let gate = self.companion.get_or_init(|| CompanionGate::new(service, resting));
-        gate.listen(&self.endpoint).await;
-    }
-
-    pub async fn rest_companions(&self) -> Result<()> {
-        match self.companion.get() {
-            Some(gate) => gate.rest(&self.endpoint).await,
-            None => Ok(()),
-        }
+    pub fn accept_companions(&self, service: Arc<dyn CompanionService>) {
+        self.companion.get_or_init(|| CompanionGate::new(service));
+        let alpns = RESTING_ALPNS.into_iter().chain([COMPANION_ALPN]);
+        self.endpoint.set_alpns(alpns.map(<[u8]>::to_vec).collect());
     }
 
     pub async fn serve_companions(&self, service: Arc<dyn CompanionService>) -> Result<()> {
-        let resting = vec![COMPANION_ALPN.to_vec()];
-        let gate = self.companion.get_or_init(|| CompanionGate::new(service, resting));
-        gate.listen(&self.endpoint).await;
+        self.companion.get_or_init(|| CompanionGate::new(service));
+        self.endpoint.set_alpns(vec![COMPANION_ALPN.to_vec()]);
         self.accept_loop(|incoming, _, handshake| async move {
             let connected = tokio::time::timeout(HANDSHAKE_TIMEOUT, connect(incoming)).await;
             drop(handshake);
@@ -461,17 +453,11 @@ impl TeamDocumentEndpoint {
             let exchange = handler(incoming, Arc::clone(&permits), handshake);
             let failures = failures.clone();
             let companion = Arc::clone(&self.companion);
-            let endpoint = self.endpoint.clone();
             tokio::spawn(async move {
                 match exchange.await {
                     Ok(None) => {}
                     Ok(Some(connection)) => match companion.get() {
-                        Some(gate) => {
-                            gate.serve(connection).await;
-                            if let Err(error) = gate.rest(&endpoint).await {
-                                tracing::warn!(code = error.code(), "companion listener failed");
-                            }
-                        }
+                        Some(gate) => gate.serve(connection).await,
                         None => close_internal(&connection),
                     },
                     Err(error) => {

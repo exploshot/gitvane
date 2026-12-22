@@ -23,7 +23,7 @@ use shared_types::{
     PrReviewDecision as CoreReviewDecision, RunKind as CoreRunKind, RunState as CoreRunState,
     RunStepKind as CoreRunStepKind, RunStepState as CoreRunStepState,
 };
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 uniffi::setup_scaffolding!();
 
@@ -749,13 +749,10 @@ pub struct CompanionClient {
 #[uniffi::export(async_runtime = "tokio")]
 impl CompanionClient {
     #[uniffi::constructor]
-    pub fn new(
-        mut phone_key: Vec<u8>,
-        address: ComputerAddress,
-    ) -> Result<Arc<Self>, CompanionError> {
-        let key: Result<[u8; 32], _> = phone_key.as_slice().try_into();
-        phone_key.zeroize();
-        let key = key.map_err(|_| CompanionError::InvalidKey)?;
+    pub fn new(phone_key: Vec<u8>, address: ComputerAddress) -> Result<Arc<Self>, CompanionError> {
+        let phone_key = Zeroizing::new(phone_key);
+        let key: &[u8; 32] =
+            phone_key.as_slice().try_into().map_err(|_| CompanionError::InvalidKey)?;
         let host = to_paired_host(address)?;
         let core = CoreClient::new(key, host).map_err(map_error)?;
         Ok(Arc::new(Self { core }))

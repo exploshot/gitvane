@@ -14,6 +14,7 @@ use shared_types::companion::{
     CompanionReviewSummary, CompanionRun, CompanionStatus, CompanionToolCall, CompanionWorktree,
     MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
 };
+use tokio::runtime::Handle;
 use tokio::sync::{Mutex, Notify, watch};
 use zeroize::Zeroize;
 
@@ -70,7 +71,10 @@ impl Phase {
 fn after_dial_failure(error: &Error) -> Phase {
     match error {
         Error::Companion { reason: CompanionRejection::Busy } => Phase::Busy,
-        Error::Companion { reason: CompanionRejection::HostUnavailable } => Phase::HostFailed,
+        Error::Companion {
+            reason: CompanionRejection::HostUnavailable | CompanionRejection::HostRefused,
+        }
+        | Error::RemoteCall { .. } => Phase::HostFailed,
         Error::Companion { reason: CompanionRejection::NotPaired } => Phase::NotPaired,
         _ => Phase::Unreachable,
     }
@@ -78,12 +82,14 @@ fn after_dial_failure(error: &Error) -> Phase {
 
 fn after_hold_loss(error: &Error) -> Phase {
     match error {
-        Error::Companion { reason: CompanionRejection::Busy } => Phase::Busy,
-        Error::Companion { reason: CompanionRejection::HostUnavailable } => Phase::HostFailed,
-        Error::Companion { reason: CompanionRejection::NotPaired } => Phase::NotPaired,
         Error::Transport { cause: TransportCause::TimedOut, .. } => Phase::Silent,
-        _ => Phase::Unreachable,
+        error => after_dial_failure(error),
     }
+}
+
+fn request_unknown_to_older_computer(error: &Error) -> bool {
+    let malformed = rejected(CompanionRejection::MalformedRequest);
+    matches!(error, Error::RemoteCall { code, .. } if *code == malformed.code())
 }
 
 fn unanswered(fingerprint: &str) -> Error {
@@ -91,7 +97,7 @@ fn unanswered(fingerprint: &str) -> Error {
 }
 
 struct Link {
-    phone_key: [u8; 32],
+    secret: SecretKey,
     host: Mutex<PairedHost>,
     fingerprint: String,
     phase: watch::Sender<Phase>,
@@ -100,12 +106,6 @@ struct Link {
     running: AtomicBool,
     closed: AtomicBool,
     driver_started: AtomicBool,
-}
-
-impl Drop for Link {
-    fn drop(&mut self) {
-        self.phone_key.zeroize();
-    }
 }
 
 enum DialOutcome {
@@ -123,6 +123,16 @@ impl Link {
         self.closed.load(Ordering::Acquire) || !self.running.load(Ordering::Acquire)
     }
 
+    fn publish(&self, next: Phase) -> bool {
+        self.phase.send_if_modified(|phase| {
+            let active = !self.resting();
+            if active {
+                *phase = next;
+            }
+            active
+        })
+    }
+
     fn ensure_driver(self: &Arc<Self>) {
         if !self.driver_started.swap(true, Ordering::AcqRel) {
             let driver = Arc::clone(self);
@@ -133,25 +143,25 @@ impl Link {
     async fn apply_device(&self, mut device: CompanionDeviceInfo) {
         device.relay = device.relay.filter(|relay| valid_relay_scheme(relay));
         device.addresses = bounded_host_addresses(device.addresses);
-        if device.relay.is_some() || !device.addresses.is_empty() {
-            let mut host = self.host.lock().await;
-            host.relay = device.relay.clone();
-            host.addresses = device.addresses.clone();
+        let mut host = self.host.lock().await;
+        if device.relay.is_some() {
+            host.relay.clone_from(&device.relay);
         }
+        if !device.addresses.is_empty() {
+            host.addresses.clone_from(&device.addresses);
+        }
+        drop(host);
         if self.address.borrow().as_ref() != Some(&device) {
             self.address.send_replace(Some(device));
         }
     }
 
-    async fn dial(
-        &self,
-        secret: &SecretKey,
-    ) -> std::result::Result<(Endpoint, Connection), DialOutcome> {
+    async fn dial(&self) -> std::result::Result<(Endpoint, Connection), DialOutcome> {
         let host = self.host.lock().await.clone();
         let route =
             Route::new(&host).map_err(|error| DialOutcome::Failed(after_dial_failure(&error)))?;
         let endpoint = route
-            .bind(secret)
+            .bind(&self.secret)
             .await
             .map_err(|error| DialOutcome::Failed(after_dial_failure(&error)))?;
         if self.resting() {
@@ -165,56 +175,62 @@ impl Link {
                 return Err(DialOutcome::Failed(after_dial_failure(&error)));
             }
         };
-        if let Err(error) = self.admit(&connection, &route.fingerprint).await {
+        if let Err(error) =
+            self.exchange(&connection, &CompanionRequest::Repositories, LOST_AFTER).await
+        {
             endpoint.close().await;
             return Err(DialOutcome::Failed(after_dial_failure(&error)));
-        }
-        if let Ok(device) = self.device_facts(&connection, &route.fingerprint).await {
-            self.apply_device(device).await;
         }
         Ok((endpoint, connection))
     }
 
-    async fn admit(&self, connection: &Connection, fingerprint: &str) -> Result<()> {
-        let frame = encode(&CompanionRequest::Repositories)?;
-        let admission = async {
-            let answers = Answers::ask(connection, fingerprint, &frame).await?;
-            answers.one().await
-        };
-        let reply = tokio::time::timeout(LOST_AFTER, admission)
-            .await
-            .map_err(|_| lost(fingerprint, TransportCause::TimedOut))??;
-        accepted(reply)?;
-        Ok(())
-    }
-
-    async fn device_facts(
+    async fn exchange(
         &self,
         connection: &Connection,
-        fingerprint: &str,
-    ) -> Result<CompanionDeviceInfo> {
-        let frame = encode(&CompanionRequest::Device)?;
-        let request = async {
-            let answers = Answers::ask(connection, fingerprint, &frame).await?;
+        request: &CompanionRequest,
+        limit: Duration,
+    ) -> Result<CompanionReply> {
+        let frame = encode(request)?;
+        let answered = async {
+            let answers = Answers::ask(connection, &self.fingerprint, &frame).await?;
             answers.one().await
         };
-        let reply = tokio::time::timeout(LOST_AFTER, request)
+        let reply = tokio::time::timeout(limit, answered)
             .await
-            .map_err(|_| lost(fingerprint, TransportCause::TimedOut))??;
-        match accepted(reply)? {
-            CompanionReply::Device { device } => Ok(device),
-            _ => Err(lost(fingerprint, TransportCause::Protocol)),
+            .map_err(|_| lost(&self.fingerprint, TransportCause::TimedOut))??;
+        accepted(reply)
+    }
+
+    async fn learn_device(&self, connection: &Connection) -> Result<()> {
+        match self.exchange(connection, &CompanionRequest::Device, REPLY_LIMIT).await {
+            Ok(CompanionReply::Device { device }) => {
+                self.apply_device(device).await;
+                Ok(())
+            }
+            Ok(_) => Err(lost(&self.fingerprint, TransportCause::Protocol)),
+            Err(error) if request_unknown_to_older_computer(&error) => Ok(()),
+            Err(error) => Err(error),
         }
     }
 
     async fn hold(&self, connection: &Connection) -> HoldOutcome {
-        self.phase.send_replace(Phase::Connected(connection.clone()));
+        if !self.publish(Phase::Connected(connection.clone())) {
+            connection.close(VarInt::from_u32(CLIENT_CLOSE), &[]);
+            return HoldOutcome::Suspended;
+        }
+        let learning = self.learn_device(connection);
+        tokio::pin!(learning);
+        let mut learned = false;
         loop {
             tokio::select! {
                 _ = connection.closed() => {
                     let error = failure(connection, &self.fingerprint);
                     return HoldOutcome::Lost(after_hold_loss(&error));
                 }
+                answer = &mut learning, if !learned => match answer {
+                    Ok(()) => learned = true,
+                    Err(error) => return HoldOutcome::Lost(after_hold_loss(&error)),
+                },
                 () = self.wake.notified() => {
                     if self.resting() {
                         connection.close(VarInt::from_u32(CLIENT_CLOSE), &[]);
@@ -226,15 +242,13 @@ impl Link {
     }
 
     fn settle(&self, phase: Phase) {
-        let stop = matches!(phase, Phase::NotPaired);
-        self.phase.send_replace(phase);
-        if stop {
+        if matches!(phase, Phase::NotPaired) {
             self.running.store(false, Ordering::Release);
         }
+        self.phase.send_replace(phase);
     }
 
     async fn run(self: Arc<Self>) {
-        let secret = SecretKey::from_bytes(&self.phone_key);
         let mut retry = FIRST_RETRY;
         loop {
             if self.closed.load(Ordering::Acquire) {
@@ -244,8 +258,10 @@ impl Link {
                 self.wake.notified().await;
                 continue;
             }
-            self.phase.send_replace(Phase::Connecting);
-            match self.dial(&secret).await {
+            if !self.publish(Phase::Connecting) {
+                continue;
+            }
+            match self.dial().await {
                 Ok((endpoint, connection)) => {
                     retry = FIRST_RETRY;
                     let outcome = self.hold(&connection).await;
@@ -281,6 +297,7 @@ impl Link {
 struct Announcement {
     endpoint: Endpoint,
     answers: Answers,
+    runtime: Handle,
 }
 
 struct WatchSlot {
@@ -299,10 +316,10 @@ pub struct CompanionClient {
 }
 
 impl CompanionClient {
-    pub fn new(phone_key: [u8; 32], host: PairedHost) -> Result<Self> {
+    pub fn new(phone_key: &[u8; 32], host: PairedHost) -> Result<Self> {
         let route = Route::new(&host)?;
         let link = Arc::new(Link {
-            phone_key,
+            secret: SecretKey::from_bytes(phone_key),
             host: Mutex::new(host),
             fingerprint: route.fingerprint,
             phase: watch::Sender::new(Phase::Connecting),
@@ -336,8 +353,7 @@ impl CompanionClient {
         let frame = encoded?;
         let host = self.link.host.lock().await.clone();
         let route = Route::new(&host)?;
-        let secret_key = SecretKey::from_bytes(&self.link.phone_key);
-        let endpoint = route.bind(&secret_key).await?;
+        let endpoint = route.bind(&self.link.secret).await?;
         let announced = async {
             let connection = route.dial(&endpoint).await?;
             let answers = Answers::ask(&connection, &route.fingerprint, &frame).await?;
@@ -355,7 +371,8 @@ impl CompanionClient {
         };
         match outcome {
             Ok(answers) => {
-                *self.pairing.lock() = Some(Arc::new(Announcement { endpoint, answers }));
+                *self.pairing.lock() =
+                    Some(Arc::new(Announcement { endpoint, answers, runtime: Handle::current() }));
                 Ok(())
             }
             Err(error) => {
@@ -411,7 +428,10 @@ impl CompanionClient {
         self.link.phase.send_modify(|_| {});
         self.link.address.send_modify(|_| {});
         self.pairing_cancel.notify_one();
-        self.pairing.lock().take();
+        if let Some(announcement) = self.pairing.lock().take() {
+            let runtime = announcement.runtime.clone();
+            runtime.spawn(async move { announcement.endpoint.close().await });
+        }
         for (_, slot) in self.watches.lock().drain() {
             slot.cancel.notify_one();
         }
@@ -472,12 +492,7 @@ impl CompanionClient {
     async fn request(&self, request: CompanionRequest) -> Result<CompanionReply> {
         self.link.ensure_driver();
         let connection = self.live_connection()?;
-        let frame = encode(&request)?;
-        let answers = Answers::ask(&connection, &self.link.fingerprint, &frame).await?;
-        let reply = tokio::time::timeout(REPLY_LIMIT, answers.one())
-            .await
-            .map_err(|_| lost(&self.link.fingerprint, TransportCause::TimedOut))??;
-        accepted(reply)
+        self.link.exchange(&connection, &request, REPLY_LIMIT).await
     }
 
     fn unexpected<T>(&self) -> Result<T> {

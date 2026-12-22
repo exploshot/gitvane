@@ -1,7 +1,7 @@
 import Foundation
 
 struct Computer: Codable, Hashable, Identifiable {
-    let address: ComputerAddress
+    private(set) var address: ComputerAddress
     var name: String
     let pairedAt: Date
     let capabilities: Set<CompanionCapability>
@@ -14,6 +14,11 @@ struct Computer: Codable, Hashable, Identifiable {
         name = HostText.line(paired.host)
         pairedAt = .now
         capabilities = Set(paired.capabilities)
+    }
+
+    mutating func move(to device: CompanionDeviceInfo) {
+        if let relay = device.relay { address.relay = relay }
+        if !device.addresses.isEmpty { address.addresses = device.addresses }
     }
 }
 

@@ -38,10 +38,6 @@ fn device_key() -> DeviceKey {
     DeviceKey::load_or_create_marked(&MemoryVault(Mutex::new(None))).unwrap().0
 }
 
-fn phone_bytes(key: &DeviceKey) -> [u8; 32] {
-    *key.secret_bytes()
-}
-
 struct Desktop {
     _directory: tempfile::TempDir,
     repository: tempfile::TempDir,
@@ -82,7 +78,7 @@ async fn desktop() -> Desktop {
         routes,
     ));
     let service: Arc<dyn CompanionService> = Arc::<CompanionHost>::clone(&host);
-    endpoint.accept_companions(Arc::clone(&service)).await;
+    endpoint.accept_companions(Arc::clone(&service));
     let served = Arc::clone(&endpoint);
     tokio::spawn(async move { served.serve_companions(service).await });
     Desktop { _directory: directory, repository, store, host, endpoint, node, address }
@@ -117,7 +113,7 @@ impl Computer {
     async fn offer(&self) -> (PairingLink, PairingStage) {
         let Desktop { host, endpoint, node, address, .. } = &self.desktop;
         let shown = host.open_pairing(node, None, vec![SocketAddr::from(LAN_ADDRESS)]).unwrap();
-        endpoint.accept_companions(Arc::<CompanionHost>::clone(host)).await;
+        endpoint.accept_companions(Arc::<CompanionHost>::clone(host));
         let mut scanned = PairingLink::parse(&shown.url().unwrap()).unwrap();
         assert!(scanned == shown);
         scanned.addresses = vec![*address];
@@ -182,7 +178,7 @@ async fn a_confirmed_phone_reads_and_acts_until_it_is_revoked() {
     let key = device_key();
 
     let (link, shown) = computer.offer().await;
-    let client = CompanionClient::new(phone_bytes(&key), link_host(&link)).unwrap();
+    let client = CompanionClient::new(key.secret_bytes(), link_host(&link)).unwrap();
     client.pair(link.secret.clone(), PHONE.to_owned()).await.unwrap();
     let phone = computer.waiting(&shown).await;
     assert_eq!(phone.fingerprint, key.device_id().fingerprint());
@@ -231,6 +227,8 @@ async fn a_confirmed_phone_reads_and_acts_until_it_is_revoked() {
     revoke_companion(store, &phone.id).unwrap();
     reach(&client, ConnectionState::NotPaired).await;
     refused(client.repositories().await, CompanionRejection::NotPaired);
+    client.resume();
+    reach(&client, ConnectionState::NotPaired).await;
 }
 
 #[tokio::test]
@@ -239,7 +237,7 @@ async fn a_declined_phone_a_false_computer_and_an_unknown_phone_are_refused() {
     let key = device_key();
 
     let (link, shown) = computer.offer().await;
-    let declined = CompanionClient::new(phone_bytes(&key), link_host(&link)).unwrap();
+    let declined = CompanionClient::new(key.secret_bytes(), link_host(&link)).unwrap();
     declined.pair(link.secret.clone(), PHONE.to_owned()).await.unwrap();
     let phone = computer.waiting(&shown).await;
     computer.desktop.host.decline_pairing(&phone.id).unwrap();
@@ -247,12 +245,12 @@ async fn a_declined_phone_a_false_computer_and_an_unknown_phone_are_refused() {
 
     let (mut elsewhere_link, _shown) = computer.offer().await;
     elsewhere_link.node = device_key().device_id().to_hex();
-    let elsewhere = CompanionClient::new(phone_bytes(&key), link_host(&elsewhere_link)).unwrap();
+    let elsewhere = CompanionClient::new(key.secret_bytes(), link_host(&elsewhere_link)).unwrap();
     let error =
         elsewhere.pair(elsewhere_link.secret.clone(), PHONE.to_owned()).await.err().unwrap();
     assert!(matches!(error, Error::Transport { cause: TransportCause::HostKey, .. }));
 
-    let unknown = CompanionClient::new(phone_bytes(&key), computer.stored_host()).unwrap();
+    let unknown = CompanionClient::new(key.secret_bytes(), computer.stored_host()).unwrap();
     unknown.start();
     reach(&unknown, ConnectionState::NotPaired).await;
     assert!(store::list_companion_devices(&computer.desktop.store).unwrap().is_empty());
@@ -263,7 +261,7 @@ async fn a_computer_that_stops_answering_is_noticed_and_reached_again() {
     let computer = Computer::start().await;
     let key = device_key();
     let stored = computer.remember(&key);
-    let client = CompanionClient::new(phone_bytes(&key), stored).unwrap();
+    let client = CompanionClient::new(key.secret_bytes(), stored).unwrap();
     client.start();
     reach(&client, ConnectionState::Connected).await;
 
@@ -290,7 +288,7 @@ async fn a_computer_whose_store_closes_is_marked_host_failed() {
     let computer = Computer::start().await;
     let key = device_key();
     let stored = computer.remember(&key);
-    let client = CompanionClient::new(phone_bytes(&key), stored).unwrap();
+    let client = CompanionClient::new(key.secret_bytes(), stored).unwrap();
     client.start();
     reach(&client, ConnectionState::Connected).await;
 

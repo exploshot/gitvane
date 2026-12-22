@@ -1170,11 +1170,6 @@ impl CompanionService for CompanionHost {
         })
     }
 
-    fn idle(&self) -> Result<bool> {
-        Ok(self.pairing().is_none()
-            && store::list_companion_devices(&self.session.store())?.is_empty())
-    }
-
     fn answer(
         &self,
         device: DeviceId,

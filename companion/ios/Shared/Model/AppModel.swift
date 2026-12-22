@@ -89,6 +89,7 @@ final class AppModel {
         let next = HostModel(
             computer, connection: connection, owner: owner, sequences: sequences, files: files)
         next.onAnswer = { [weak self] accepts in self?.mark(computer.id, revoked: !accepts) }
+        next.onAddress = { [weak self] device in self?.move(computer.id, to: device) }
         host = next
         next.start()
         if computers.first?.id != computer.id { moveToFront(computer.id) }
@@ -118,6 +119,12 @@ final class AppModel {
 
     private func mark(_ id: Computer.ID, revoked: Bool) {
         if computer(id)?.revoked != revoked { change(id) { $0.revoked = revoked } }
+    }
+
+    private func move(_ id: Computer.ID, to device: CompanionDeviceInfo) {
+        guard var moved = computer(id) else { return }
+        moved.move(to: device)
+        if computer(id) != moved { change(id) { $0 = moved } }
     }
 
     func forget(_ id: Computer.ID) {

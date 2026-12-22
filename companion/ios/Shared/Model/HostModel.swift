@@ -48,6 +48,7 @@ final class HostModel {
 
     @ObservationIgnored let connection: (any CompanionConnection)?
     @ObservationIgnored var onAnswer: (_ accepts: Bool) -> Void = { _ in }
+    @ObservationIgnored var onAddress: (CompanionDeviceInfo) -> Void = { _ in }
     @ObservationIgnored private let owner: any OwnerCheck
     @ObservationIgnored private let sequences: SequenceBook
     @ObservationIgnored private let files: SnapshotFiles
@@ -101,6 +102,11 @@ final class HostModel {
         Task { [weak self] in
             while let state = await connection.nextState() {
                 await self?.receive(state)
+            }
+        }
+        Task { [weak self] in
+            while let device = await connection.nextAddress() {
+                self?.onAddress(device)
             }
         }
     }

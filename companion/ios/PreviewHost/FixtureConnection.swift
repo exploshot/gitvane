@@ -48,6 +48,11 @@ actor FixtureConnection: CompanionConnection {
         return nil
     }
 
+    func nextAddress() async -> CompanionDeviceInfo? {
+        await untilClosed()
+        return nil
+    }
+
     private func untilClosed() async {
         guard !closed else { return }
         await withCheckedContinuation { waiting.append($0) }

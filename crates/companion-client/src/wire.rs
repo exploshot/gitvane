@@ -1,4 +1,6 @@
-use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
+use iroh::endpoint::{
+    Connection, ConnectionError, RecvStream, SendStream, TransportErrorCode, VarInt,
+};
 use shared_errors::{
     CompanionRejection, Error, Result, TransportCause, canonical_error_code, error_class_for_code,
 };
@@ -13,6 +15,8 @@ use tokio::sync::Mutex;
 
 use crate::host::{LOST_AFTER, lost, rejected};
 
+const TLS_UNKNOWN_CA: u8 = 48;
+const TLS_DECRYPT_ERROR: u8 = 51;
 const HOST_REFUSED: &str = "the computer refused the request";
 
 pub(crate) type Frame = Zeroizing<Vec<u8>>;
@@ -25,24 +29,37 @@ pub(crate) fn encode(request: &CompanionRequest) -> Result<Frame> {
 
 pub(crate) fn failure(connection: &Connection, host: &str) -> Error {
     match connection.close_reason() {
-        Some(ConnectionError::ApplicationClosed(close))
+        Some(reason) => connection_failure(&reason, host),
+        None => lost(host, TransportCause::Protocol),
+    }
+}
+
+fn host_key_rejected(code: TransportErrorCode) -> bool {
+    [TLS_UNKNOWN_CA, TLS_DECRYPT_ERROR].map(TransportErrorCode::crypto).contains(&code)
+}
+
+pub(crate) fn connection_failure(reason: &ConnectionError, host: &str) -> Error {
+    match reason {
+        ConnectionError::ApplicationClosed(close)
             if close.error_code == VarInt::from_u32(COMPANION_CLOSE_REFUSED) =>
         {
             rejected(CompanionRejection::NotPaired)
         }
-        Some(ConnectionError::ApplicationClosed(close))
+        ConnectionError::ApplicationClosed(close)
             if close.error_code == VarInt::from_u32(COMPANION_CLOSE_BUSY) =>
         {
             rejected(CompanionRejection::Busy)
         }
-        Some(ConnectionError::ApplicationClosed(close))
+        ConnectionError::ApplicationClosed(close)
             if close.error_code == VarInt::from_u32(COMPANION_CLOSE_INTERNAL) =>
         {
             rejected(CompanionRejection::HostUnavailable)
         }
-        Some(ConnectionError::TimedOut) => lost(host, TransportCause::TimedOut),
-        Some(_) => lost(host, TransportCause::Unreachable),
-        None => lost(host, TransportCause::Protocol),
+        ConnectionError::TransportError(error) if host_key_rejected(error.code) => {
+            lost(host, TransportCause::HostKey)
+        }
+        ConnectionError::TimedOut => lost(host, TransportCause::TimedOut),
+        _ => lost(host, TransportCause::Unreachable),
     }
 }
 

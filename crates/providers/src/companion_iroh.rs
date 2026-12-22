@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use iroh::Endpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use shared_errors::{CompanionRejection, Error, Result, TransportCause};
 pub use shared_types::companion::{
@@ -14,7 +13,7 @@ use shared_types::companion::{
     companion_frame_length,
 };
 use team_docs::DeviceId;
-use tokio::sync::{Mutex, Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 
 use crate::team_document_iroh::HANDSHAKE_TIMEOUT;
@@ -42,8 +41,6 @@ pub enum CompanionAdmission {
 pub trait CompanionService: Send + Sync + 'static {
     fn admission(&self, device: &DeviceId) -> Result<CompanionAdmission>;
 
-    fn idle(&self) -> Result<bool>;
-
     fn answer(
         &self,
         device: DeviceId,
@@ -56,36 +53,15 @@ pub(crate) struct CompanionGate {
     service: Arc<dyn CompanionService>,
     sessions: Semaphore,
     pairings: Semaphore,
-    listening: Mutex<()>,
-    resting: Vec<Vec<u8>>,
 }
 
 impl CompanionGate {
-    pub(crate) fn new(service: Arc<dyn CompanionService>, resting: Vec<Vec<u8>>) -> Self {
+    pub(crate) fn new(service: Arc<dyn CompanionService>) -> Self {
         Self {
             service,
             sessions: Semaphore::new(MAX_COMPANION_SESSIONS),
             pairings: Semaphore::new(MAX_PAIRING_SESSIONS),
-            listening: Mutex::new(()),
-            resting,
         }
-    }
-
-    pub(crate) async fn listen(&self, endpoint: &Endpoint) {
-        let _listening = self.listening.lock().await;
-        let mut alpns = self.resting.clone();
-        if !alpns.iter().any(|alpn| alpn == COMPANION_ALPN) {
-            alpns.push(COMPANION_ALPN.to_vec());
-        }
-        endpoint.set_alpns(alpns);
-    }
-
-    pub(crate) async fn rest(&self, endpoint: &Endpoint) -> Result<()> {
-        let _listening = self.listening.lock().await;
-        if self.service.idle()? {
-            endpoint.set_alpns(self.resting.clone());
-        }
-        Ok(())
     }
 
     pub(crate) async fn serve(&self, connection: Connection) {

@@ -148,7 +148,6 @@ async fn a_phone_reads_only_after_confirmation_until_it_is_revoked() {
         let seen = PairingStage::Confirm(phone.clone());
         let (confirmed, ()) = tokio::join!(host.confirm_pairing(&phone.id), async {
             assert_eq!(host.next_pairing(Some(&seen)).await, None);
-            assert!(!host.idle().unwrap());
         });
         confirmed.unwrap();
     });
@@ -180,7 +179,6 @@ async fn a_phone_that_is_rejected_or_left_before_confirmation_is_never_stored() 
     let confirmed = host.confirm_pairing(&waited.id).await.map(drop);
     refused(confirmed, CompanionRejection::PairingRefused);
     assert!(store::list_companion_devices(&store).unwrap().is_empty());
-    assert!(host.idle().unwrap());
 }
 
 fn queued_run(run_id: AgentRunId, repository_id: String) -> AgentRunRecord {

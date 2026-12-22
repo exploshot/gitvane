@@ -776,6 +776,16 @@ impl RepositoryView {
                     "jira-open",
                     issue.issue_id.clone(),
                     cx.listener(|this, _, _, cx| {
+                        let Some(issue) = this.triage.inbox.current() else { return };
+                        let key = issue.issue_id.clone();
+                        let connection = issue.connection_id.clone();
+                        this.open_issue_in_list(&key, Some(&connection), cx);
+                    }),
+                ))
+                .child(secondary_button(
+                    "jira-browser",
+                    copy::REPO_PR_OPEN_BROWSER,
+                    cx.listener(|this, _, _, cx| {
                         let Some(connection) = this.triage.connections.first() else { return };
                         let Some(issue) = this.triage.inbox.current() else { return };
                         let url =

@@ -1,0 +1,421 @@
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use git_engine::network_timeouts::NetworkTimeouts;
+use serde::{Deserialize, Serialize};
+use shared_errors::{Error, RelayRefusal, RelaySpaceError, RelayWatchError, Result};
+use shared_types::gitvane_account::RelayWatchEvent;
+use team_docs::{MAX_ENTRY_BYTES, SpaceId};
+use tokio::sync::Mutex;
+use tokio::time::{Instant, sleep_until, timeout};
+
+use crate::gitvane_account::RelayOrigin;
+use crate::oauth::secret::OAuthSecret;
+use crate::relay_socket::{RelaySocket, failure};
+use crate::relay_spaces::{malformed, space_field, space_uuid};
+use crate::relay_watch::{refusal, repository_hint};
+
+pub const MAX_SESSION_MESSAGE_BYTES: usize = MAX_ENTRY_BYTES.div_ceil(3) * 4 + 4096;
+pub const MAX_REPLACE_SEQS: usize = 1_000;
+pub const LOG_PAGE_LIMIT: usize = 500;
+pub const MAX_QUEUED_EVENTS: usize = 256;
+pub const SPACE_MESSAGE_PACE: MessagePace =
+    MessagePace { messages: 300, window: Duration::from_secs(60) };
+const REPLY_LIMIT_MULTIPLE: u32 = 4;
+const BLOB_HASH_LENGTH: usize = 64;
+
+#[derive(Debug, Clone, Copy)]
+pub struct MessagePace {
+    pub messages: usize,
+    pub window: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct BlobHash(String);
+
+impl BlobHash {
+    pub fn parse(text: &str) -> Result<Self> {
+        let valid = text.len() == BLOB_HASH_LENGTH
+            && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        if !valid {
+            return Err(malformed());
+        }
+        Ok(Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for BlobHash {
+    type Error = Error;
+
+    fn try_from(text: String) -> Result<Self> {
+        Self::parse(&text)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuotaClaim {
+    Normal,
+    OwnerReserve,
+}
+
+impl QuotaClaim {
+    fn reserve(self) -> bool {
+        self == Self::OwnerReserve
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LogEntry {
+    pub seq: i64,
+    pub blob: BlobHash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelaySessionEvent {
+    Watch(RelayWatchEvent),
+    Log { space: SpaceId },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Request<'a> {
+    Put {
+        space: String,
+        data: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        reserve: bool,
+    },
+    Get {
+        space: String,
+        hash: &'a str,
+    },
+    Append {
+        space: String,
+        blob: &'a str,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        reserve: bool,
+    },
+    Subscribe {
+        space: String,
+        after: i64,
+    },
+    Replace {
+        space: String,
+        data: String,
+        seqs: &'a [i64],
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        reserve: bool,
+    },
+    Watch,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "ev", rename_all = "snake_case")]
+enum Wire {
+    Watching,
+    PutOk {
+        hash: BlobHash,
+    },
+    Blob {
+        hash: BlobHash,
+        data: String,
+    },
+    Appended {
+        seq: i64,
+    },
+    Entries {
+        #[serde(deserialize_with = "space_field")]
+        space: SpaceId,
+        entries: Vec<LogEntry>,
+    },
+    Log {
+        #[serde(deserialize_with = "space_field")]
+        space: SpaceId,
+    },
+    Hint {
+        provider: String,
+        repo: i64,
+    },
+    Error {
+        code: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+enum Incoming {
+    Answer(Wire),
+    Event(RelaySessionEvent),
+    Refused(String),
+    Ignored,
+}
+
+#[derive(Clone)]
+pub(crate) struct MessagePacer {
+    pace: MessagePace,
+    sent: Arc<Mutex<VecDeque<Instant>>>,
+}
+
+impl MessagePacer {
+    pub(crate) fn new(pace: MessagePace) -> Self {
+        Self { pace, sent: Arc::default() }
+    }
+
+    async fn admit(&self) {
+        let mut sent = self.sent.lock().await;
+        if sent.len() >= self.pace.messages
+            && let Some(oldest) = sent.front()
+        {
+            sleep_until(*oldest + self.pace.window).await;
+            sent.pop_front();
+        }
+        sent.push_back(Instant::now());
+    }
+}
+
+pub struct RelaySession {
+    socket: Option<RelaySocket>,
+    events: VecDeque<RelaySessionEvent>,
+    pacer: MessagePacer,
+}
+
+impl RelaySession {
+    pub(crate) async fn connect(
+        origin: &RelayOrigin,
+        token: &OAuthSecret,
+        limits: &NetworkTimeouts,
+        pacer: MessagePacer,
+    ) -> Result<Self> {
+        if pacer.pace.messages == 0 {
+            return Err(failure(RelayWatchError::InvalidConfiguration));
+        }
+        let socket =
+            RelaySocket::connect(origin, token, limits, MAX_SESSION_MESSAGE_BYTES, None).await?;
+        let mut session = Self { socket: Some(socket), events: VecDeque::new(), pacer };
+        session
+            .request(&Request::Watch, watch_refusal, |answer| {
+                matches!(answer, Wire::Watching).then_some(())
+            })
+            .await?;
+        queue(&mut session.events, RelaySessionEvent::Watch(RelayWatchEvent::Watching));
+        Ok(session)
+    }
+
+    pub async fn put(
+        &mut self,
+        space: SpaceId,
+        data: &[u8],
+        claim: QuotaClaim,
+    ) -> Result<BlobHash> {
+        let request = Request::Put {
+            space: space_uuid(space),
+            data: encode_blob(data)?,
+            reserve: claim.reserve(),
+        };
+        self.request(&request, space_refusal, |answer| match answer {
+            Wire::PutOk { hash } => Some(hash),
+            _ => None,
+        })
+        .await
+    }
+
+    pub async fn append(
+        &mut self,
+        space: SpaceId,
+        blob: &BlobHash,
+        claim: QuotaClaim,
+    ) -> Result<i64> {
+        let request = Request::Append {
+            space: space_uuid(space),
+            blob: blob.as_str(),
+            reserve: claim.reserve(),
+        };
+        self.request(&request, space_refusal, appended).await
+    }
+
+    pub async fn get(&mut self, space: SpaceId, hash: &BlobHash) -> Result<Vec<u8>> {
+        let request = Request::Get { space: space_uuid(space), hash: hash.as_str() };
+        self.request(&request, space_refusal, |answer| match answer {
+            Wire::Blob { hash: answered, data } if answered == *hash => {
+                STANDARD.decode(data).ok().filter(|bytes| bytes.len() <= MAX_ENTRY_BYTES)
+            }
+            _ => None,
+        })
+        .await
+    }
+
+    pub async fn entries_after(&mut self, space: SpaceId, after: i64) -> Result<Vec<LogEntry>> {
+        if after < 0 {
+            return Err(malformed());
+        }
+        let request = Request::Subscribe { space: space_uuid(space), after };
+        self.request(&request, space_refusal, |answer| match answer {
+            Wire::Entries { space: answered, entries } if answered == space => {
+                ascending_after(&entries, after).then_some(entries)
+            }
+            _ => None,
+        })
+        .await
+    }
+
+    pub async fn replace(
+        &mut self,
+        space: SpaceId,
+        data: &[u8],
+        seqs: &[i64],
+        claim: QuotaClaim,
+    ) -> Result<i64> {
+        if seqs.len() > MAX_REPLACE_SEQS {
+            return Err(Error::RelaySpace { reason: RelaySpaceError::TooLarge });
+        }
+        if seqs.is_empty() || seqs.iter().collect::<BTreeSet<_>>().len() != seqs.len() {
+            return Err(malformed());
+        }
+        let request = Request::Replace {
+            space: space_uuid(space),
+            data: encode_blob(data)?,
+            seqs,
+            reserve: claim.reserve(),
+        };
+        self.request(&request, space_refusal, appended).await
+    }
+
+    pub async fn next_event(&mut self) -> Result<Option<RelaySessionEvent>> {
+        if let Some(event) = self.events.pop_front() {
+            return Ok(Some(event));
+        }
+        let result = self.receive_event().await;
+        if !matches!(&result, Ok(Some(_))) {
+            self.socket = None;
+        }
+        result
+    }
+
+    async fn receive_event(&mut self) -> Result<Option<RelaySessionEvent>> {
+        let Some(socket) = self.socket.as_mut() else { return Ok(None) };
+        while let Some(text) = socket.receive().await? {
+            match decode(&text)? {
+                Incoming::Event(event) => return Ok(Some(event)),
+                Incoming::Refused(code) => return Err(failure(refusal(&code, true))),
+                Incoming::Answer(_) => return Err(malformed()),
+                Incoming::Ignored => {}
+            }
+        }
+        Ok(None)
+    }
+
+    async fn request<T>(
+        &mut self,
+        request: &Request<'_>,
+        refused: fn(&str) -> Error,
+        accept: impl FnOnce(Wire) -> Option<T>,
+    ) -> Result<T> {
+        if self.socket.is_none() {
+            return Err(failure(RelayWatchError::Transport));
+        }
+        let text = serde_json::to_string(request).map_err(|_| malformed())?;
+        self.pacer.admit().await;
+        let mut socket = self.socket.take().ok_or_else(|| failure(RelayWatchError::Transport))?;
+        let limit = socket.idle_limit().saturating_mul(REPLY_LIMIT_MULTIPLE);
+        let exchanged = exchange(&mut socket, &mut self.events, text, limit, refused);
+        let answer = timeout(limit, exchanged)
+            .await
+            .map_err(|_| failure(RelayWatchError::IdleTimeout))??;
+        let value = accept(answer).ok_or_else(malformed)?;
+        self.socket = Some(socket);
+        Ok(value)
+    }
+}
+
+async fn exchange(
+    socket: &mut RelaySocket,
+    events: &mut VecDeque<RelaySessionEvent>,
+    text: String,
+    limit: Duration,
+    refused: fn(&str) -> Error,
+) -> Result<Wire> {
+    socket.send(text, limit).await?;
+    while let Some(text) = socket.next_message().await? {
+        match decode(&text)? {
+            Incoming::Answer(answer) => return Ok(answer),
+            Incoming::Event(event) => queue(events, event),
+            Incoming::Refused(code) => return Err(refused(&code)),
+            Incoming::Ignored => {}
+        }
+    }
+    Err(failure(RelayWatchError::Transport))
+}
+
+fn space_refusal(code: &str) -> Error {
+    match RelaySpaceError::from_relay_code(code) {
+        Ok(reason) => Error::RelaySpace { reason },
+        Err(unknown) => unknown,
+    }
+}
+
+fn watch_refusal(code: &str) -> Error {
+    failure(refusal(code, false))
+}
+
+fn queue(events: &mut VecDeque<RelaySessionEvent>, event: RelaySessionEvent) {
+    if events.contains(&event) {
+        return;
+    }
+    if events.len() < MAX_QUEUED_EVENTS {
+        events.push_back(event);
+        return;
+    }
+    let watching = RelaySessionEvent::Watch(RelayWatchEvent::Watching);
+    events.retain(|queued| *queued == watching);
+    events.push_back(RelaySessionEvent::Watch(RelayWatchEvent::Lagged));
+}
+
+fn appended(answer: Wire) -> Option<i64> {
+    match answer {
+        Wire::Appended { seq } if seq > 0 => Some(seq),
+        _ => None,
+    }
+}
+
+fn ascending_after(entries: &[LogEntry], after: i64) -> bool {
+    entries.len() <= LOG_PAGE_LIMIT
+        && entries
+            .iter()
+            .try_fold(after, |last, entry| (entry.seq > last).then_some(entry.seq))
+            .is_some()
+}
+
+fn encode_blob(data: &[u8]) -> Result<String> {
+    if data.len() > MAX_ENTRY_BYTES {
+        return Err(Error::RelaySpace { reason: RelaySpaceError::TooLarge });
+    }
+    Ok(STANDARD.encode(data))
+}
+
+fn decode(text: &str) -> Result<Incoming> {
+    Ok(match serde_json::from_str::<Wire>(text).map_err(|_| malformed())? {
+        Wire::Log { space } => Incoming::Event(RelaySessionEvent::Log { space }),
+        Wire::Hint { provider, repo } => repository_hint(&provider, repo)
+            .map_or(Incoming::Ignored, |hint| {
+                Incoming::Event(RelaySessionEvent::Watch(RelayWatchEvent::Hint(hint)))
+            }),
+        Wire::Error { code }
+            if matches!(
+                RelaySpaceError::from_relay_code(&code),
+                Ok(RelaySpaceError::Relay(RelayRefusal::Lagged | RelayRefusal::WatchLagged))
+            ) =>
+        {
+            Incoming::Event(RelaySessionEvent::Watch(RelayWatchEvent::Lagged))
+        }
+        Wire::Error { code } => Incoming::Refused(code),
+        Wire::Other => Incoming::Ignored,
+        answer => Incoming::Answer(answer),
+    })
+}

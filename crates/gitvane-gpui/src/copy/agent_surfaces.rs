@@ -13,6 +13,12 @@ pub const AGENT_MAP_FLOW_FRAME: &str = "Flow runs";
 pub const AGENT_MAP_WORKTREE_KIND: &str = "Worktree";
 pub const AGENT_MAP_WORKTREE_FRAME: &str = "Worktrees";
 pub const AGENT_MAP_WORKTREE_UNAVAILABLE: &str = "Unavailable";
+pub const AGENT_MAP_TARGET_KIND: &str = "Target branch";
+pub const AGENT_MAP_TARGET_FRAME: &str = "Target branches";
+pub const AGENT_MAP_OPEN_RUN: &str = "Open run";
+pub const AGENT_OWNERSHIP_TITLE: &str = "Worktree ownership";
+pub const AGENT_OWNERSHIP_EMPTY: &str = "No agent worktrees.";
+pub const AGENT_OWNERSHIP_NO_OWNER: &str = "No owning run";
 pub const AGENT_METRICS_RUNS: &str = "Runs";
 pub const AGENT_METRICS_SUCCESS: &str = "Success";
 pub const AGENT_METRICS_TOKENS: &str = "Tokens";
@@ -29,6 +35,11 @@ pub const AGENT_METRICS_COLUMN_DURATION: &str = "Avg time";
 pub const AGENT_METRICS_DAY_FORMAT: &str = "%b %d";
 pub const AGENT_METRICS_OUT_OF_RANGE: &str = "Out of range";
 pub const AGENT_METRICS_UNDATED: &str = "Date unknown";
+pub const AGENT_METRICS_SELECTED_RUN: &str = "Selected run";
+pub const AGENT_METRICS_LIFECYCLE: &str = "Lifecycle";
+pub const AGENT_METRICS_STEPS_SUCCEEDED: &str = "Succeeded steps";
+pub const AGENT_METRICS_ARTIFACT_BYTES: &str = "Artifact bytes";
+pub const AGENT_METRICS_SPAN: &str = "Recorded span";
 
 pub fn agent_metrics_window_range(days: usize) -> String {
     format!("Last {days} days")

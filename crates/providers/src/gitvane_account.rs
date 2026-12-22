@@ -18,6 +18,7 @@ use crate::oauth::device::{
 };
 use crate::oauth::form::{JSON_CONTENT_TYPE, MAX_OAUTH_RESPONSE_BYTES, insert_json_client_headers};
 use crate::oauth::secret::OAuthSecret;
+use crate::relay_session::{MessagePace, MessagePacer, RelaySession, SPACE_MESSAGE_PACE};
 use crate::transport::HttpTransport;
 
 pub const ACCOUNT_RELAY_URL_ENV: &str = "GITVANE_ACCOUNT_RELAY_URL";
@@ -156,13 +157,13 @@ struct TokenResponse {
     device_id: String,
 }
 
-struct Reply {
-    status: StatusCode,
-    body: Vec<u8>,
+pub(crate) struct Reply {
+    pub(crate) status: StatusCode,
+    pub(crate) body: Vec<u8>,
 }
 
 impl Reply {
-    fn code(&self) -> String {
+    pub(crate) fn code(&self) -> String {
         sanitized(&String::from_utf8_lossy(&self.body))
     }
 
@@ -200,11 +201,17 @@ fn checked_device_id(id: &str) -> Result<Uuid> {
 pub struct RelayClient {
     transport: Arc<dyn HttpTransport>,
     origin: RelayOrigin,
+    pacer: MessagePacer,
 }
 
 impl RelayClient {
     pub fn new(transport: Arc<dyn HttpTransport>, origin: RelayOrigin) -> Self {
-        Self { transport, origin }
+        Self { transport, origin, pacer: MessagePacer::new(SPACE_MESSAGE_PACE) }
+    }
+
+    pub fn paced(mut self, pace: MessagePace) -> Self {
+        self.pacer = MessagePacer::new(pace);
+        self
     }
 
     pub async fn watch(
@@ -215,12 +222,21 @@ impl RelayClient {
         crate::relay_watch::RelayWatch::connect(&self.origin, token, limits).await
     }
 
-    async fn send(
+    pub async fn session(
+        &self,
+        token: &OAuthSecret,
+        limits: &git_engine::network_timeouts::NetworkTimeouts,
+    ) -> Result<RelaySession> {
+        RelaySession::connect(&self.origin, token, limits, self.pacer.clone()).await
+    }
+
+    pub(crate) async fn send(
         &self,
         method: Method,
         path: &str,
         bearer: Option<&OAuthSecret>,
         body: Option<Vec<u8>>,
+        max_reply_bytes: usize,
     ) -> Result<Reply> {
         let url = self.origin.url.join(path).map_err(|_| malformed())?;
         let mut request = Request::new(method, url);
@@ -237,7 +253,7 @@ impl RelayClient {
             *request.body_mut() = Some(body.into());
         }
         let response = self.transport.send(request).await.map_err(|fault| fault.error)?;
-        if response.body.len() > MAX_OAUTH_RESPONSE_BYTES {
+        if response.body.len() > max_reply_bytes {
             return Err(Error::Validation { reason: OVERSIZED_REPLY.to_owned() });
         }
         Ok(Reply { status: response.status, body: response.body })
@@ -246,7 +262,9 @@ impl RelayClient {
     pub async fn enroll(&self, device_name: &str, platform: &str) -> Result<RelayEnrollment> {
         let body = serde_json::to_vec(&EnrollRequest { device_name, platform })
             .map_err(|_| malformed())?;
-        let reply = self.send(Method::POST, ENROLL_PATH, None, Some(body)).await?;
+        let reply = self
+            .send(Method::POST, ENROLL_PATH, None, Some(body), MAX_OAUTH_RESPONSE_BYTES)
+            .await?;
         if reply.status != StatusCode::CREATED {
             return Err(reply.rejected());
         }
@@ -287,7 +305,8 @@ impl RelayClient {
             ),
         })
         .map_err(|_| malformed())?;
-        let reply = self.send(Method::POST, TOKEN_PATH, None, Some(body)).await?;
+        let reply =
+            self.send(Method::POST, TOKEN_PATH, None, Some(body), MAX_OAUTH_RESPONSE_BYTES).await?;
         match reply.status {
             StatusCode::OK => {
                 let wire: TokenResponse = reply.decode()?;
@@ -323,7 +342,9 @@ impl RelayClient {
             device.as_bytes(),
         ))
         .map_err(|_| malformed())?;
-        let reply = self.send(Method::PUT, ENDPOINT_KEY_PATH, Some(token), Some(body)).await?;
+        let reply = self
+            .send(Method::PUT, ENDPOINT_KEY_PATH, Some(token), Some(body), MAX_OAUTH_RESPONSE_BYTES)
+            .await?;
         match reply.status {
             StatusCode::NO_CONTENT => Ok(()),
             _ => Err(reply.rejected()),
@@ -331,7 +352,9 @@ impl RelayClient {
     }
 
     pub async fn list_devices(&self, token: &OAuthSecret) -> Result<Vec<RelayDevice>> {
-        let reply = self.send(Method::GET, DEVICES_PATH, Some(token), None).await?;
+        let reply = self
+            .send(Method::GET, DEVICES_PATH, Some(token), None, MAX_OAUTH_RESPONSE_BYTES)
+            .await?;
         if reply.status != StatusCode::OK {
             return Err(reply.rejected());
         }
@@ -341,7 +364,13 @@ impl RelayClient {
     pub async fn revoke(&self, token: &OAuthSecret, device_id: &str) -> Result<()> {
         checked_device_id(device_id)?;
         let reply = self
-            .send(Method::DELETE, &format!("{DEVICES_PATH}/{device_id}"), Some(token), None)
+            .send(
+                Method::DELETE,
+                &format!("{DEVICES_PATH}/{device_id}"),
+                Some(token),
+                None,
+                MAX_OAUTH_RESPONSE_BYTES,
+            )
             .await?;
         if reply.status != StatusCode::NO_CONTENT {
             return Err(reply.rejected());

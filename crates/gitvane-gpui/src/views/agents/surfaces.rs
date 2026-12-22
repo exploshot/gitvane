@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, div};
+use gpui::{App, Context, Div, Entity, div};
+use gpui_base::v_flex;
+use gpui_component::input::InputState;
 use shared_types::AgentRunId;
 use shared_types::flow::FlowExecution;
 
@@ -12,11 +14,17 @@ use crate::copy;
 use crate::element_ids::AGENT_MAP_SELECTOR;
 use crate::model::{AgentRunAction, AgentsMode, FlowAction, MapTarget};
 use crate::molecules::agent_no_repository;
-use crate::organisms::{CanvasAction, CanvasHandler, agent_map, pan_zoom_action};
+use crate::organisms::{
+    CanvasAction, CanvasHandler, agent_map, agent_map_console, pan_zoom_action,
+};
 use crate::runtime::RuntimeFuture;
 
 impl AgentsView {
     pub(super) fn reload_map(&mut self, cx: &mut Context<Self>) {
+        self.load_map(Some(copy::JOB_LOADING_AGENT_MAP), cx);
+    }
+
+    pub(super) fn load_map(&mut self, label: Option<&'static str>, cx: &mut Context<Self>) {
         let Some(key) = self.repository_key() else {
             return;
         };
@@ -27,11 +35,8 @@ impl AgentsView {
             Ok((flows.live_executions().await?, ownership))
         });
         self.runs_job(
-            RunsJob::new(
-                Some(copy::JOB_LOADING_AGENT_MAP),
-                copy::AGENT_MAP_LOAD_FAILED,
-                copy::AGENT_MAP_LOAD_GROUP,
-            ),
+            RunsJob::new(label, copy::AGENT_MAP_LOAD_FAILED, copy::AGENT_MAP_LOAD_GROUP)
+                .failing(|view| view.map.load_failed()),
             work,
             |view, (executions, ownership), _| view.map.apply(executions, ownership),
             cx,
@@ -62,17 +67,22 @@ impl AgentsView {
 
     fn open_map_target(&mut self, target: Option<MapTarget>, cx: &mut Context<Self>) {
         match target {
-            Some(MapTarget::Run(run_id)) => self.show_run(run_id, cx),
+            Some(MapTarget::Run(run_id)) => self.run_action(AgentRunAction::Select(run_id), cx),
             Some(MapTarget::Flow(id)) => {
                 if let Some(execution) = self.map.flow(&id).cloned() {
                     self.open_flow_execution(execution, cx);
                 }
             }
-            Some(MapTarget::Orchestrator | MapTarget::Worktree) | None => {}
+            Some(MapTarget::Orchestrator | MapTarget::Worktree | MapTarget::Branch) | None => {}
         }
     }
 
-    pub(super) fn map_surface(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn map_surface(
+        &mut self,
+        now_seconds: i64,
+        log_filter: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         if let Some(reason) = self.runs.unavailable_reason() {
             agent_no_repository(reason).flex_1()
         } else if !self.runs.loaded() {
@@ -90,7 +100,16 @@ impl AgentsView {
                 entity.update(cx, |view, cx| view.run_action(action, cx))
             });
             let focus = &self.canvas_focus;
-            agent_map(&map, &self.map, self.selected_run_id(), focus, &on_canvas, &on_action)
+            let selected = self.selected_run_id();
+            let canvas = agent_map(&map, &self.map, selected, focus, &on_canvas, &on_action);
+            let console = agent_map_console(
+                &self.runs,
+                now_seconds,
+                &self.console_list,
+                log_filter,
+                &on_action,
+            );
+            v_flex().flex_1().min_w_0().min_h_0().child(canvas).children(console)
         }
     }
 }

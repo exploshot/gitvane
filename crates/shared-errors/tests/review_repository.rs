@@ -10,7 +10,10 @@ fn repository_refusals_never_include_external_details() {
         (Reason::InvalidHost, "repository host is invalid"),
         (Reason::InvalidRemoteId, "repository remote identity is invalid"),
         (Reason::InvalidLocator, "repository locator is invalid"),
-        (Reason::OriginMismatch, "repository origin does not match the connected account"),
+        (
+            Reason::OriginMismatch,
+            "repository origin does not match the connected account: connect the account for the origin host, or point origin at that account's repository",
+        ),
         (Reason::UnsafeTransport, "repository transport is not permitted"),
         (Reason::UnsafeDirectory, "repository directory is unsafe"),
         (Reason::IdentityMismatch, "repository identity does not match"),

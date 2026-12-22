@@ -880,6 +880,15 @@ impl FlowLibraryModel {
         })
     }
 
+    pub fn spending_notice(&self) -> Option<String> {
+        match self.isolation_gate()? {
+            IsolationGate::Checked(preflight) if preflight.spending.agents > 0 => {
+                Some(copy::labelled(copy::FLOW_SPENDING_LIMIT, preflight.spending))
+            }
+            IsolationGate::Checked(_) | IsolationGate::Checking | IsolationGate::Failed => None,
+        }
+    }
+
     pub fn isolation_fix(&self) -> Option<IsolationFix> {
         match self.isolation_gate()? {
             IsolationGate::Checked(preflight) if !preflight.ready() => {

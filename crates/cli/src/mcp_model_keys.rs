@@ -1,13 +1,15 @@
 use shared_errors::{Error, ModelKeyRefusal};
 use shared_types::account_registry::AccountId;
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::flow::FlowDefinition;
+use workspace_runtime::agent_run_accounts::run_paid_by_key;
 use workspace_runtime::flow_library;
 use workspace_runtime::flows::{self, FlowAgent};
 
-use crate::Command;
 use crate::commands::agent::{AgentCommand, RunCommand, parse_run_request};
 use crate::commands::flow::{FlowCommand, FlowEditCommand, FlowRunCommand, saved_definition};
 use crate::reply::Failure;
+use crate::{Command, GlobalArgs};
 
 fn admit_account(account: &AccountId) -> Result<(), Error> {
     let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
@@ -36,8 +38,45 @@ fn admit_definition(definition: &FlowDefinition) -> Result<(), Error> {
         .try_for_each(admit_provider)
 }
 
-pub(crate) async fn admit_model_accounts(command: &Command) -> Result<(), Failure> {
+fn admit_resume(paid_by_key: bool) -> Result<(), Error> {
+    if paid_by_key {
+        Err(Error::ModelKeyRefused { reason: ModelKeyRefusal::PersonMustResume })
+    } else {
+        Ok(())
+    }
+}
+
+async fn admit_run_resume(run_id: &str) -> Result<(), Error> {
+    let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+    let record = store.get_agent_run(AgentRunId::try_from(run_id.to_owned())?).await?;
+    admit_resume(run_paid_by_key(&store, &record).await?)
+}
+
+async fn admit_flow_resume(id: &str) -> Result<(), Error> {
+    let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+    let execution = store.get_flow_execution(id.to_owned()).await?;
+    let run_ids = execution.nodes.iter().flat_map(|node| node.run_ids()).cloned().collect();
+    admit_resume(store.any_run_spending(run_ids).await?)?;
+    admit_definition(&execution.definition)
+}
+
+pub(crate) async fn admit_model_accounts(
+    command: &Command,
+    global: &GlobalArgs,
+) -> Result<(), Failure> {
     match command {
+        Command::Agent { command: AgentCommand::Run { command: RunCommand::Resume { .. } } }
+        | Command::Flow { command: FlowCommand::Run { command: FlowRunCommand::Resume { .. } } }
+            if global.remote.is_some() =>
+        {
+            admit_resume(true)?
+        }
+        Command::Agent {
+            command: AgentCommand::Run { command: RunCommand::Resume { run_id, .. } },
+        } => admit_run_resume(run_id).await?,
+        Command::Flow {
+            command: FlowCommand::Run { command: FlowRunCommand::Resume { id, .. } },
+        } => admit_flow_resume(id).await?,
         Command::Agent {
             command: AgentCommand::Run { command: RunCommand::Start { request, .. } },
         } => {

@@ -289,6 +289,13 @@ pub struct StoredPoolHistoryRetention {
     pub sweep_failure_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredSpending {
+    pub used: u64,
+    pub reserved: u64,
+    pub session: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredPoolState {
     pub state_json: String,

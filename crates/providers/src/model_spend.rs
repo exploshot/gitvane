@@ -1,60 +1,224 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use reqwest::Url;
 use serde::Deserialize;
-use shared_errors::{AgentRunError, Error, Result};
-use shared_types::account_registry::RunSpendingLimit;
+use serde_json::{Map, Value, json};
+use shared_errors::{Error, ModelKeyRefusal, Result};
+use shared_types::account_registry::{RunSpendingLimit, UNITS_PER_TOKEN};
+use store::{RunSpending, SpendingAdmission, SqlStore};
 
-const MICRO_USD_PER_CENT: u64 = 10_000;
+use crate::egress::{MESSAGES_RESOURCE, refused};
+use crate::model_keys::ModelPrice;
+
 const MICRO_USD_PER_USD: f64 = 1_000_000.0;
-const UNITS_PER_TOKEN: u64 = 10;
+const TOKENS_PER_PRICE_UNIT: f64 = 1_000_000.0;
 const UNITS_PER_CACHED_TOKEN: u64 = 1;
-const UNREPORTED_REQUEST_USD_CENTS: u64 = 5;
-const UNREPORTED_REQUEST_TOKENS: u64 = 10_000;
+const DEFAULT_REPLY_TOKENS: u64 = 16_000;
+const MOST_TOKENS_PER_IMAGE: usize = 16_000;
 const MAX_REPLY_LINE_BYTES: usize = 4 * 1024 * 1024;
 const STREAM_DATA_PREFIX: &[u8] = b"data:";
 const USAGE_FIELD: &[u8] = b"\"usage\"";
+const MODEL_FIELD: &str = "model";
+const TOOLS_FIELD: &str = "tools";
+const TYPE_FIELD: &str = "type";
+const PROVIDER_FIELD: &str = "provider";
+const MESSAGES_REPLY_LIMIT: &str = "max_tokens";
+const RESPONSES_REPLY_LIMIT: &str = "max_output_tokens";
+const SURCHARGED_FIELDS: [&str; 3] = ["service_tier", "speed", "context_management"];
+const UNCOUNTED_FIELDS: [&str; 11] = [
+    "models",
+    "route",
+    "plugins",
+    "fallbacks",
+    "previous_response_id",
+    "conversation",
+    "prompt",
+    "mcp_servers",
+    "container",
+    "web_search_options",
+    "background",
+];
+const LOCAL_TOOLS: [&str; 10] = [
+    "function",
+    "custom",
+    "namespace",
+    "local_shell",
+    "apply_patch",
+    "tool_search",
+    "bash_",
+    "text_editor_",
+    "memory_",
+    "computer_",
+];
+const CONTENT_FIELDS: [&str; 3] = ["messages", "input", "system"];
+const NESTED_CONTENT_FIELDS: [&str; 2] = ["content", "output"];
+const LINKED_CONTENT_FIELDS: [&str; 3] = ["file_id", "file_url", "file_data"];
+const LINKED_ITEM: &str = "item_reference";
+const IMAGE_URL_FIELD: &str = "image_url";
+const URL_FIELD: &str = "url";
+const INLINE_URL_PREFIX: &str = "data:";
+const SOURCE_FIELD: &str = "source";
+const IMAGE_PART: &str = "image";
+const INLINE_SOURCE: &str = "base64";
+const TEXT_SOURCE: &str = "text";
 
-fn units(limit: RunSpendingLimit) -> u64 {
-    match limit {
-        RunSpendingLimit::UsdCents(cents) => cents.saturating_mul(MICRO_USD_PER_CENT),
-        RunSpendingLimit::Tokens(tokens) => tokens.saturating_mul(UNITS_PER_TOKEN),
+fn content_parts<'a>(value: &'a Value, parts: &mut Vec<&'a Value>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| content_parts(item, parts)),
+        Value::Object(fields) => {
+            parts.push(value);
+            for nested in NESTED_CONTENT_FIELDS.iter().filter_map(|field| fields.get(*field)) {
+                content_parts(nested, parts);
+            }
+        }
+        _ => {}
     }
+}
+
+fn set(value: &Value) -> bool {
+    !matches!(value, Value::Null | Value::Bool(false))
+}
+
+fn image_address(part: &Value) -> Option<&str> {
+    let image = part.get(IMAGE_URL_FIELD)?;
+    image.as_str().or_else(|| image.get(URL_FIELD)?.as_str())
+}
+
+fn outside_the_request(part: &Value) -> bool {
+    let kind = part.get(TYPE_FIELD).and_then(Value::as_str);
+    let source = part.get(SOURCE_FIELD).and_then(|source| source.get(TYPE_FIELD)?.as_str());
+    kind == Some(LINKED_ITEM)
+        || LINKED_CONTENT_FIELDS.iter().any(|field| part.get(*field).is_some_and(set))
+        || image_address(part).is_some_and(|address| !address.starts_with(INLINE_URL_PREFIX))
+        || !matches!(
+            (kind, source),
+            (_, None | Some(TEXT_SOURCE)) | (Some(IMAGE_PART), Some(INLINE_SOURCE))
+        )
+}
+
+fn runs_locally(tool: &Value) -> bool {
+    tool.get(TYPE_FIELD)
+        .and_then(Value::as_str)
+        .is_none_or(|kind| LOCAL_TOOLS.iter().any(|local| kind.starts_with(local)))
+}
+
+fn price_per_million(price: f64) -> f64 {
+    (price * TOKENS_PER_PRICE_UNIT * MICRO_USD_PER_USD).ceil() / MICRO_USD_PER_USD
 }
 
 pub struct RunSpendMeter {
-    limit: RunSpendingLimit,
-    used: AtomicU64,
+    store: Arc<SqlStore>,
+    spending: RunSpending,
+    models: Vec<String>,
+    price: Option<ModelPrice>,
 }
 
 impl RunSpendMeter {
-    pub fn new(limit: RunSpendingLimit) -> Self {
-        Self { limit, used: AtomicU64::new(0) }
+    pub fn new(
+        store: Arc<SqlStore>,
+        spending: RunSpending,
+        models: Vec<String>,
+        price: Option<ModelPrice>,
+    ) -> Result<Self> {
+        if matches!(spending.limit, RunSpendingLimit::UsdCents(_)) && price.is_none() {
+            return Err(Error::ModelKeyRefused { reason: ModelKeyRefusal::PriceUnknown });
+        }
+        Ok(Self { store, spending, models, price })
     }
 
-    pub(crate) fn begin(self: Arc<Self>) -> Result<SpendReservation> {
-        let limit = units(self.limit);
-        let unreported = match self.limit {
-            RunSpendingLimit::UsdCents(_) => {
-                RunSpendingLimit::UsdCents(UNREPORTED_REQUEST_USD_CENTS)
+    pub(crate) async fn begin(
+        self: Arc<Self>,
+        url: &Url,
+        body: &[u8],
+    ) -> Result<(SpendReservation, Vec<u8>)> {
+        let (body, reserved) = self.bounded(url, body)?;
+        let admission = self.store.claim_run_spending(self.spending.clone(), reserved).await?;
+        let reason = match admission {
+            SpendingAdmission::Reserved => {
+                let reservation = SpendReservation {
+                    meter: self,
+                    reserved,
+                    usage: Usage::default(),
+                    reported: false,
+                    completed: false,
+                    waived: false,
+                    settled: false,
+                    line: Some(Vec::new()),
+                };
+                return Ok((reservation, body));
             }
-            RunSpendingLimit::Tokens(_) => RunSpendingLimit::Tokens(UNREPORTED_REQUEST_TOKENS),
+            SpendingAdmission::Busy => ModelKeyRefusal::RateLimited,
+            SpendingAdmission::Exhausted => ModelKeyRefusal::SpendingLimit,
         };
-        let reserved = units(unreported).min(limit);
-        self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                (used < limit).then(|| used.saturating_add(reserved))
-            })
-            .map_err(|_| Error::AgentRun { reason: AgentRunError::SpendingLimitReached })?;
-        Ok(SpendReservation {
-            meter: self,
-            reserved,
-            usage: Usage::default(),
-            reported: false,
-            completed: false,
-            waived: false,
-            line: Some(Vec::new()),
-        })
+        Err(Error::ModelKeyRefused { reason })
+    }
+
+    fn bounded(&self, url: &Url, body: &[u8]) -> Result<(Vec<u8>, u64)> {
+        let mut request: Map<String, Value> =
+            serde_json::from_slice(body).map_err(|_| refused())?;
+        let model = request.get(MODEL_FIELD).and_then(Value::as_str).ok_or_else(refused)?;
+        let mut parts = Vec::new();
+        for content in CONTENT_FIELDS.iter().filter_map(|field| request.get(*field)) {
+            content_parts(content, &mut parts);
+        }
+        if !self.models.iter().any(|allowed| allowed == model)
+            || UNCOUNTED_FIELDS.iter().any(|field| request.get(*field).is_some_and(set))
+            || parts.iter().any(|part| outside_the_request(part))
+        {
+            return Err(refused());
+        }
+        let images = parts
+            .iter()
+            .filter(|part| image_address(part).is_some() || part.get(SOURCE_FIELD).is_some())
+            .count();
+        for field in SURCHARGED_FIELDS {
+            request.remove(field);
+        }
+        if let Some(Value::Array(tools)) = request.get_mut(TOOLS_FIELD) {
+            tools.retain(runs_locally);
+        }
+        let reply_limit = if url.path().ends_with(MESSAGES_RESOURCE) {
+            MESSAGES_REPLY_LIMIT
+        } else {
+            RESPONSES_REPLY_LIMIT
+        };
+        let reply_tokens = match request.get(reply_limit) {
+            Some(tokens) if set(tokens) => tokens.as_u64().ok_or_else(refused)?,
+            Some(_) | None => {
+                let longest = self.price.as_ref().and_then(|price| price.longest_reply_tokens);
+                let tokens =
+                    longest.map_or(DEFAULT_REPLY_TOKENS, |most| most.min(DEFAULT_REPLY_TOKENS));
+                request.insert(reply_limit.to_owned(), tokens.into());
+                tokens
+            }
+        };
+        if let Some(price) = &self.price {
+            let highest = json!({ "max_price": {
+                "prompt": price_per_million(price.input),
+                "completion": price_per_million(price.output),
+            }});
+            request.insert(PROVIDER_FIELD.to_owned(), highest);
+        }
+        let body = serde_json::to_vec(&request).map_err(|_| refused())?;
+        let input_tokens = images.saturating_mul(MOST_TOKENS_PER_IMAGE).saturating_add(body.len());
+        let highest = match &self.price {
+            Some(price) => {
+                let cost = price.input * input_tokens as f64
+                    + price.output * reply_tokens as f64
+                    + price.image * images as f64
+                    + price.request;
+                (cost * MICRO_USD_PER_USD).ceil() as u64
+            }
+            None => u64::try_from(input_tokens)
+                .map_err(|_| refused())?
+                .saturating_add(reply_tokens)
+                .saturating_mul(UNITS_PER_TOKEN),
+        };
+        Ok((body, highest))
+    }
+
+    async fn settle(&self, reserved: u64, charged: u64) -> Result<()> {
+        self.store.settle_run_spending(self.spending.clone(), reserved, charged).await
     }
 }
 
@@ -130,6 +294,7 @@ pub(crate) struct SpendReservation {
     reported: bool,
     completed: bool,
     waived: bool,
+    settled: bool,
     line: Option<Vec<u8>>,
 }
 
@@ -153,9 +318,11 @@ impl SpendReservation {
         }
     }
 
-    pub(crate) fn complete(&mut self) {
+    pub(crate) async fn settle(mut self) -> Result<()> {
         self.read_line();
         self.completed = true;
+        self.settled = true;
+        self.meter.settle(self.reserved, self.charge()).await
     }
 
     fn read_line(&mut self) {
@@ -184,7 +351,7 @@ impl SpendReservation {
         if self.waived {
             return 0;
         }
-        match self.usage.units(self.meter.limit) {
+        match self.usage.units(self.meter.spending.limit) {
             Some(seen) if self.reported && self.completed => seen,
             Some(seen) => seen.max(self.reserved),
             None => self.reserved,
@@ -194,8 +361,21 @@ impl SpendReservation {
 
 impl Drop for SpendReservation {
     fn drop(&mut self) {
-        let charge = self.charge().min(units(self.meter.limit));
-        self.meter.used.fetch_add(charge, Ordering::AcqRel);
-        self.meter.used.fetch_sub(self.reserved, Ordering::AcqRel);
+        if self.settled {
+            return;
+        }
+        let (meter, reserved, charged) = (Arc::clone(&self.meter), self.reserved, self.charge());
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    if let Err(error) = meter.settle(reserved, charged).await {
+                        tracing::warn!(%error, "an interrupted model request stays reserved");
+                    }
+                });
+            }
+            Err(error) => {
+                tracing::warn!(%error, "an interrupted model request stays reserved");
+            }
+        }
     }
 }

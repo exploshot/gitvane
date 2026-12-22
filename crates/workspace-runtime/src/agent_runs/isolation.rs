@@ -1,5 +1,6 @@
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
 
+use crate::flow_spending::FlowSpending;
 use crate::flows::FlowAgent;
 
 use super::*;
@@ -9,6 +10,7 @@ pub struct IsolationPreflight {
     pub backend: Option<IsolationClass>,
     pub refusal: Option<MicroVmRefusal>,
     pub sandbox_opt_in: bool,
+    pub spending: FlowSpending,
 }
 
 impl IsolationPreflight {
@@ -79,6 +81,10 @@ impl RunServices {
             backend: Some(IsolationClass::MicroVm),
             refusal: None,
             sandbox_opt_in: false,
+            spending: FlowSpending::of(
+                definition,
+                &self.store.load_configured_account_registry()?,
+            )?,
         };
         for node in &definition.nodes {
             let Some(kind) = agent_kind(node.kind) else {
@@ -92,7 +98,7 @@ impl RunServices {
             }
             let sandbox_opt_in = backend == Some(IsolationClass::OsSandbox)
                 && self.os_sandbox_opted_in(repository)?;
-            preflight = IsolationPreflight { backend, refusal, sandbox_opt_in };
+            preflight = IsolationPreflight { backend, refusal, sandbox_opt_in, ..preflight };
             if !preflight.ready() {
                 break;
             }

@@ -12,6 +12,10 @@ pub const OPENAI_SERVICE_URL: &str = "https://api.openai.com/v1";
 pub const OPENROUTER_SERVICE_URL: &str = "https://openrouter.ai/api/v1";
 pub const OPENROUTER_DEFAULT_MODEL: &str = "openai/gpt-5.1-codex-mini";
 pub const ACCOUNT_ID_BYTES: usize = 36;
+pub const MICRO_USD_PER_CENT: u64 = 10_000;
+pub const UNITS_PER_TOKEN: u64 = 10;
+const USD_UNIT: &str = "usd";
+const TOKEN_UNIT: &str = "tokens";
 const DEFAULT_RUN_LIMIT_USD_CENTS: u64 = 100;
 const DEFAULT_RUN_LIMIT_TOKENS: u64 = 300_000;
 const MAX_RUN_LIMIT_USD_CENTS: u64 = 100_000;
@@ -307,6 +311,20 @@ impl RunSpendingLimit {
     pub fn amount(self) -> u64 {
         match self {
             Self::UsdCents(amount) | Self::Tokens(amount) => amount,
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::UsdCents(_) => USD_UNIT,
+            Self::Tokens(_) => TOKEN_UNIT,
+        }
+    }
+
+    pub fn units(self) -> u64 {
+        match self {
+            Self::UsdCents(cents) => cents.saturating_mul(MICRO_USD_PER_CENT),
+            Self::Tokens(tokens) => tokens.saturating_mul(UNITS_PER_TOKEN),
         }
     }
 

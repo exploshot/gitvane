@@ -1936,7 +1936,7 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
-    admit_model_accounts(&command).await?;
+    admit_model_accounts(&command, global).await?;
     if matches!(
         &command,
         Command::Agent { command: AgentCommand::Model { command: ModelCommand::Snapshot } }

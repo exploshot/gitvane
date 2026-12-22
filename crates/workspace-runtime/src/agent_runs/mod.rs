@@ -6,7 +6,9 @@ use crate::agent_author::{
 use crate::agent_bus::BusService;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
-use crate::agent_run_accounts::{cli_for_tool, model_family, tool_for_cli, tool_for_cli_id};
+use crate::agent_run_accounts::{
+    cli_for_tool, model_family, run_paid_by_key, tool_for_cli, tool_for_cli_id,
+};
 use crate::agent_run_credential::InjectedCredentials;
 use crate::agent_run_launch::RunLaunchConfig;
 use crate::dispatch_backoff::DispatchBackoff;
@@ -852,11 +854,6 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         }
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
             RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
-        }
-        Error::AgentRun { reason: AgentRunError::SpendingLimitReached } => {
-            RunTransition::Failed(RunFailure::ModelAccountRefused {
-                refusal: ModelKeyRefusal::SpendingLimit,
-            })
         }
         Error::ModelKeyRefused { reason } => {
             RunTransition::Failed(RunFailure::ModelAccountRefused { refusal: *reason })

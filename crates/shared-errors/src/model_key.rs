@@ -26,7 +26,15 @@ pub enum ModelKeyRefusal {
     )]
     PersonMustChoose,
     #[error(
-        "the run reached the spending limit of this account; raise the limit in Settings, Model providers, then start the run again"
+        "the next request could pass the spending limit of this account; raise the limit in Settings, Model providers, then start the run again"
     )]
     SpendingLimit,
+    #[error(
+        "the service names no price for this model, so the spending limit cannot be kept; choose another model for this account"
+    )]
+    PriceUnknown,
+    #[error(
+        "an agent cannot continue work that is paid by key; resume it yourself in GitVane or in your terminal"
+    )]
+    PersonMustResume,
 }

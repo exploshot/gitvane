@@ -23,6 +23,7 @@ const COUNT_TOKENS_RESOURCE: &str = "messages/count_tokens";
 const TOOLS_PARAMETER: &str = "tools";
 const CHECK_MESSAGE: &str = "ping";
 const NO_CREDIT: f64 = 0.0;
+const FREE: f64 = 0.0;
 const REJECTED_REQUEST_STATUS: u16 = 400;
 
 fn rejected(reason: AgentToolingRejection) -> Error {
@@ -151,8 +152,62 @@ impl std::fmt::Display for ModelKeyCheck {
 }
 
 #[derive(Deserialize)]
-struct ModelList {
-    data: Vec<ListedModel>,
+struct ModelList<M> {
+    data: Vec<M>,
+}
+
+pub struct ModelPrice {
+    pub(crate) input: f64,
+    pub(crate) output: f64,
+    pub(crate) request: f64,
+    pub(crate) image: f64,
+    pub(crate) longest_reply_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct PricedModel {
+    id: String,
+    pricing: ListedPrice,
+    top_provider: Option<ReplyLimit>,
+}
+
+#[derive(Deserialize)]
+struct ReplyLimit {
+    max_completion_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct ListedPrice {
+    prompt: String,
+    completion: String,
+    request: Option<String>,
+    image: Option<String>,
+    input_cache_write: Option<String>,
+    internal_reasoning: Option<String>,
+}
+
+fn usd(text: &str) -> Result<f64> {
+    match text.parse::<f64>() {
+        Ok(price) if price.is_finite() && price >= FREE => Ok(price),
+        Ok(_) | Err(_) => Err(refusal(ModelKeyRefusal::PriceUnknown)),
+    }
+}
+
+impl PricedModel {
+    fn price(&self) -> Result<ModelPrice> {
+        let optional = |price: &Option<String>| price.as_deref().map_or(Ok(FREE), usd);
+        let listed = &self.pricing;
+        Ok(ModelPrice {
+            input: usd(&listed.prompt)?.max(optional(&listed.input_cache_write)?),
+            output: usd(&listed.completion)?.max(optional(&listed.internal_reasoning)?),
+            request: optional(&listed.request)?,
+            image: optional(&listed.image)?,
+            longest_reply_tokens: self
+                .top_provider
+                .as_ref()
+                .and_then(|provider| provider.max_completion_tokens),
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -275,7 +330,7 @@ impl<R: Resolver + ?Sized, T: HttpTransport + ?Sized> KeyCheckClient<'_, R, T> {
         if credit_remaining.is_some_and(|credit| credit <= NO_CREDIT) {
             return Err(refusal(ModelKeyRefusal::NoCredit));
         }
-        let listed = self.read::<ModelList>(MODELS_RESOURCE).await?.data;
+        let listed = self.read::<ModelList<ListedModel>>(MODELS_RESOURCE).await?.data;
         if self.key.tool == AccountToolKind::ClaudeCode
             && let Some(model) = listed.first()
         {
@@ -319,13 +374,13 @@ fn configured_model(listed: &[ListedModel], configured: &str) -> ConfiguredModel
     }
 }
 
-pub async fn check_model_key(
-    credential: &AccountCredentialReference,
+fn key_client<'a, R: Resolver + ?Sized, T: HttpTransport + ?Sized>(
+    credential: &'a AccountCredentialReference,
     tool: AccountToolKind,
     secret: ModelSecret,
-    resolver: &(impl Resolver + ?Sized),
-    transport: &(impl HttpTransport + ?Sized),
-) -> Result<ModelKeyCheck> {
+    resolver: &'a R,
+    transport: &'a T,
+) -> Result<KeyCheckClient<'a, R, T>> {
     let unavailable = || rejected(AgentToolingRejection::ModelUnavailable);
     let base = credential.service_url(tool).ok_or_else(unavailable)?;
     let host =
@@ -334,12 +389,43 @@ pub async fn check_model_key(
         &host,
         vec![EgressMethod::Get, EgressMethod::Post],
     )?]);
-    let client = KeyCheckClient {
+    Ok(KeyCheckClient {
         base,
         key: CheckedKey { secret, host, tool },
         egress: EgressService::new(policy),
         resolver,
         transport,
-    };
-    client.check(credential.endpoint_model()).await
+    })
+}
+
+pub async fn check_model_key(
+    credential: &AccountCredentialReference,
+    tool: AccountToolKind,
+    secret: ModelSecret,
+    resolver: &(impl Resolver + ?Sized),
+    transport: &(impl HttpTransport + ?Sized),
+) -> Result<ModelKeyCheck> {
+    key_client(credential, tool, secret, resolver, transport)?
+        .check(credential.endpoint_model())
+        .await
+}
+
+pub async fn model_price(
+    credential: &AccountCredentialReference,
+    tool: AccountToolKind,
+    model: &str,
+    keychain: &dyn ModelKeychain,
+    resolver: &(impl Resolver + ?Sized),
+    transport: &(impl HttpTransport + ?Sized),
+) -> Result<ModelPrice> {
+    let unknown = || refusal(ModelKeyRefusal::PriceUnknown);
+    let secret = keychain.read(credential.key_handle().ok_or_else(unknown)?)?;
+    key_client(credential, tool, secret, resolver, transport)?
+        .read::<ModelList<PricedModel>>(MODELS_RESOURCE)
+        .await?
+        .data
+        .iter()
+        .find(|listed| listed.id == model)
+        .ok_or_else(unknown)?
+        .price()
 }

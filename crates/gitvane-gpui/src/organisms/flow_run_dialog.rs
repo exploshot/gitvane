@@ -114,6 +114,7 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
             press(action_click(on_action, FlowAction::TogglePlan)),
         ))
         .children(plan_open.then(|| run_field(&PLAN_FIELD, model, on_action)))
+        .children(model.spending_notice().map(muted_text))
         .children(model.start_blocker().map(muted_text))
         .children(model.isolation_fix().map(|fix| {
             let label = match fix {

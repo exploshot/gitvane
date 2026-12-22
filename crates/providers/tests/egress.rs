@@ -1,19 +1,24 @@
 use providers::egress::{
-    AllowedHost, Connector, CredentialAttachment, EgressBody, EgressDecision, EgressMethod,
-    EgressPolicy, EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture,
-    HttpResponse, HttpTransport, NoCredentials, PinnedDestination, PinnedHttpsTransport,
-    ProfileCredentials, Resolver, receive_upstream_websocket,
+    AllowedHost, Connector, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody,
+    EgressDecision, EgressExchangeContext, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal,
+    EgressRequest, EgressResponse, EgressService, Gateway, HttpFuture, HttpResponse, HttpTransport,
+    NoCredentials, PinnedDestination, PinnedHttpsTransport, ProfileCredentials, Resolver,
+    receive_upstream_websocket,
 };
-use providers::model_keys::{ModelKeychain, ModelSecret};
+use providers::model_keys::{ModelKeychain, ModelSecret, model_price};
+use providers::model_spend::RunSpendMeter;
 use reqwest::{
     Url,
     header::{AUTHORIZATION, HeaderName, HeaderValue},
 };
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{
+    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ModelKeyRefusal, Result,
+};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    OPENROUTER_SERVICE_URL,
+    OPENROUTER_SERVICE_URL, RunSpendingLimit,
 };
+use shared_types::agent_runtime::AgentRunId;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -35,6 +40,7 @@ const CODEX_AUTH_HOST: &str = "auth.openai.com";
 const CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
 const NIX_CACHE_HOST: &str = "cache.nixos.org";
+const SETTLE_POLL: Duration = Duration::from_millis(5);
 const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
 const TEST_MODEL_SECRET: &[u8] = b"controlled-test-secret";
 
@@ -72,22 +78,107 @@ fn configured_model_key_is_attached_only_to_its_account_and_origin() {
     assert_denied(credentials.authorization(DISABLED_MODEL_HOST, MODEL_ACCOUNT_ID, &url));
 }
 
+const ROUTED_MODEL: &str = "vendor/coder";
+const ROUTED_LIMIT_USD_CENTS: u64 = 10;
+const ROUTED_PRICES: &[u8] = b"{\"data\":[{\"id\":\"vendor/coder\",\"pricing\":{\"prompt\":\"0.000001\",\"completion\":\"0.000004\"},\"top_provider\":{\"max_completion_tokens\":5000}}]}";
+const ROUTED_REQUEST: &[u8] = b"{\"model\":\"vendor/coder\",\"input\":\"hello\"}";
+
+fn complete(status: u16, body: &[u8]) -> HttpResponse {
+    HttpResponse { status, location: None, body: EgressBody::Complete(body.to_vec()) }
+}
+
+struct RoutedRun {
+    service: EgressService,
+    credentials: ProfileCredentials,
+    credential: AccountCredentialReference,
+    resolver: FakeResolver,
+    store: Arc<store::SqlStore>,
+    run_id: AgentRunId,
+    _directory: tempfile::TempDir,
+}
+
+impl RoutedRun {
+    fn new() -> Self {
+        let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+        account.credential = AccountCredentialReference::OpenAiCompatible {
+            handle: TEST_MODEL_HANDLE.to_owned(),
+            url: OPENROUTER_SERVICE_URL.to_owned(),
+            model: ROUTED_MODEL.to_owned(),
+        };
+        let credential = account.credential.clone();
+        let registry =
+            AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+        let (policy, credentials) = ProfileCredentials::from_configuration_with_keychain(
+            &[],
+            &registry,
+            Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
+            Arc::new(TestModelKeychain),
+        )
+        .expect("policy");
+        let directory = tempfile::tempdir().expect("directory");
+        Self {
+            service: EgressService::new(policy),
+            credentials,
+            credential,
+            resolver: FakeResolver::new(&[PUBLIC_V4]),
+            store: Arc::new(store::open_app_sql_store(directory.path()).expect("store")),
+            run_id: AgentRunId::generate().expect("run id"),
+            _directory: directory,
+        }
+    }
+
+    async fn meter(&self, session: &str) -> Arc<RunSpendMeter> {
+        let price = model_price(
+            &self.credential,
+            AccountToolKind::Codex,
+            ROUTED_MODEL,
+            &TestModelKeychain,
+            &self.resolver,
+            &FakeHttpTransport::new(vec![complete(200, ROUTED_PRICES)]),
+        )
+        .await
+        .expect("price");
+        let spending = store::RunSpending {
+            run_id: self.run_id,
+            session: session.to_owned(),
+            limit: RunSpendingLimit::UsdCents(ROUTED_LIMIT_USD_CENTS),
+            flow_limit: None,
+        };
+        let models = vec![ROUTED_MODEL.to_owned()];
+        let meter = RunSpendMeter::new(Arc::clone(&self.store), spending, models, Some(price));
+        Arc::new(meter.expect("meter"))
+    }
+
+    async fn send(
+        &self,
+        meter: Option<&Arc<RunSpendMeter>>,
+        transport: &FakeHttpTransport,
+        resource: &str,
+        body: &[u8],
+    ) -> Result<EgressResponse> {
+        let context = EgressExchangeContext {
+            session: session('a'),
+            first_reply_deadline: tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT,
+            spend: meter.cloned(),
+        };
+        let request = EgressRequest {
+            url: format!("https://{DISABLED_MODEL_HOST}/v1/{resource}"),
+            method: EgressMethod::Post,
+            account_id: MODEL_ACCOUNT_ID.to_owned(),
+            headers: Vec::new(),
+        };
+        self.service
+            .execute_until(context, request, body, &self.resolver, transport, &self.credentials)
+            .await
+            .expect("exchange")
+            .response
+    }
+}
+
 #[tokio::test]
 async fn a_routed_key_reaches_only_its_service_and_never_the_guest() {
-    let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
-    account.credential = AccountCredentialReference::OpenAiCompatible {
-        handle: TEST_MODEL_HANDLE.to_owned(),
-        url: OPENROUTER_SERVICE_URL.to_owned(),
-        model: "vendor/coder".to_owned(),
-    };
-    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
-    let (policy, credentials) = ProfileCredentials::from_configuration_with_keychain(
-        &[],
-        &registry,
-        Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
-        Arc::new(TestModelKeychain),
-    )
-    .expect("policy");
+    let run = RoutedRun::new();
+    let meter = run.meter("first").await;
     let (first, second) = TEST_MODEL_SECRET.split_at(TEST_MODEL_SECRET.len() / 2);
     let (sender, receiver) = tokio::sync::mpsc::channel(3);
     for part in [Some([&b"key "[..], first].concat()), Some([second, b" end"].concat()), None] {
@@ -98,21 +189,8 @@ async fn a_routed_key_reaches_only_its_service_and_never_the_guest() {
         location: None,
         body: EgressBody::Chunked(receiver),
     }]);
-    let resolver = FakeResolver::new(&[PUBLIC_V4]);
-    let service = EgressService::new(policy);
-    let guest_request = |resource: &str| EgressRequest {
-        url: format!("https://{DISABLED_MODEL_HOST}/v1/{resource}"),
-        method: EgressMethod::Post,
-        account_id: MODEL_ACCOUNT_ID.to_owned(),
-        headers: Vec::new(),
-    };
-    let request = guest_request("responses");
-    let reply = service
-        .execute(session('a'), request, b"{}", &resolver, &transport, &credentials)
-        .await
-        .expect("exchange")
-        .response
-        .expect("response");
+    let reply =
+        run.send(Some(&meter), &transport, "responses", ROUTED_REQUEST).await.expect("response");
     let EgressBody::Chunked(mut body) = reply.body else { panic!("chunked body") };
     let mut seen = Vec::new();
     while let Some(Some(chunk)) = body.recv().await.transpose().expect("guest chunk") {
@@ -120,12 +198,7 @@ async fn a_routed_key_reaches_only_its_service_and_never_the_guest() {
     }
     assert_eq!(seen, b"key [REDACTED] end");
     for resource in ["files", "responses/resp_1", "messages/batches", "messages/batches?limit=1"] {
-        let request = guest_request(resource);
-        let refused = service
-            .execute(session('b'), request, b"{}", &resolver, &transport, &credentials)
-            .await
-            .expect("exchange");
-        assert_denied(refused.response);
+        assert_denied(run.send(Some(&meter), &transport, resource, ROUTED_REQUEST).await);
     }
     let calls = transport.calls.lock().expect("calls");
     assert_eq!(calls.len(), 1);
@@ -136,65 +209,61 @@ async fn a_routed_key_reaches_only_its_service_and_never_the_guest() {
     );
 }
 
-#[tokio::test]
-async fn a_run_with_a_key_stops_at_the_spending_limit_of_its_account() {
-    let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
-    account.credential = AccountCredentialReference::OpenAiCompatible {
-        handle: TEST_MODEL_HANDLE.to_owned(),
-        url: OPENROUTER_SERVICE_URL.to_owned(),
-        model: "vendor/coder".to_owned(),
-    };
-    account.run_limit = Some(10);
-    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
-    let (policy, credentials) = ProfileCredentials::from_configuration_with_keychain(
-        &[],
-        &registry,
-        Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
-        Arc::new(TestModelKeychain),
-    )
-    .expect("policy");
-    let replies = [
-        (400, "{\"error\":{\"message\":\"bad request\"}}"),
-        (200, "{\"output\":[],\"usage\":{\"input_tokens\":9,\"output_tokens\":1,\"cost\":0.06}}"),
-        (
-            200,
-            "data: {\"type\":\"response.created\"}\n\ndata: {\"response\":{\"usage\":{\"cost\":0.06}}}\n\n",
-        ),
-    ];
-    let transport = FakeHttpTransport::new(
-        replies
-            .iter()
-            .map(|(status, body)| HttpResponse {
-                status: *status,
-                location: None,
-                body: EgressBody::Complete(body.as_bytes().to_vec()),
-            })
-            .collect(),
-    );
-    let resolver = FakeResolver::new(&[PUBLIC_V4]);
-    let service = EgressService::new(policy);
-    let send = || async {
-        let request = EgressRequest {
-            url: format!("https://{DISABLED_MODEL_HOST}/v1/responses"),
-            method: EgressMethod::Post,
-            account_id: MODEL_ACCOUNT_ID.to_owned(),
-            headers: Vec::new(),
-        };
-        service
-            .execute(session('a'), request, b"{}", &resolver, &transport, &credentials)
-            .await
-            .expect("exchange")
-            .response
-            .map(|reply| reply.status)
-    };
-    for (status, _) in &replies {
-        assert_eq!(send().await.expect("inside the limit"), *status);
+fn refusal_of(result: Result<EgressResponse>) -> Option<ModelKeyRefusal> {
+    match result {
+        Err(Error::ModelKeyRefused { reason }) => Some(reason),
+        Ok(_) => None,
+        Err(error) => panic!("unexpected {error}"),
     }
-    assert!(matches!(
-        send().await,
-        Err(Error::AgentRun { reason: AgentRunError::SpendingLimitReached })
-    ));
-    assert_eq!(transport.calls.lock().expect("calls").len(), replies.len());
+}
+
+#[tokio::test]
+async fn a_key_run_counts_every_request_before_it_is_sent() {
+    let run = RoutedRun::new();
+    let meter = run.meter("first").await;
+    let (sender, broken_off) = tokio::sync::mpsc::channel(1);
+    sender.send(Ok(Some(b"data: {}\n".to_vec()))).await.expect("upstream chunk");
+    drop(sender);
+    let transport = FakeHttpTransport::new(vec![
+        complete(400, b"{\"error\":{}}"),
+        complete(200, b"{\"usage\":{\"input_tokens\":9,\"output_tokens\":1,\"cost\":0.06}}"),
+        HttpResponse { status: 200, location: None, body: EgressBody::Streaming(broken_off) },
+        complete(200, b"{\"usage\":{\"cost\":0.01}}"),
+    ]);
+    let send = |body: &'static [u8]| run.send(Some(&meter), &transport, "responses", body);
+    let other_model = br#"{"model":"vendor/expensive","input":"hello"}"#;
+    let linked_file =
+        br#"{"model":"vendor/coder","input":[{"content":[{"type":"input_file","file_url":"https://a"}]}]}"#;
+    let hidden_history = br#"{"model":"vendor/coder","previous_response_id":"resp_1"}"#;
+    for uncounted in [&other_model[..], linked_file, hidden_history] {
+        assert_denied(send(uncounted).await);
+    }
+    assert_denied(run.send(None, &transport, "responses", ROUTED_REQUEST).await);
+    assert!(transport.calls.lock().expect("calls").is_empty());
+
+    assert_eq!(send(ROUTED_REQUEST).await.expect("a refused request is free").status, 400);
+    let sent: serde_json::Value =
+        serde_json::from_slice(&transport.calls.lock().expect("calls")[0].body).expect("body");
+    assert_eq!(sent["max_output_tokens"], 5_000);
+    assert_eq!(sent["provider"]["max_price"]["completion"], 4.0);
+    assert_eq!(send(ROUTED_REQUEST).await.expect("counted by its real cost").status, 200);
+    let EgressBody::Streaming(mut stream) = send(ROUTED_REQUEST).await.expect("stream").body else {
+        panic!("streaming body")
+    };
+    while stream.recv().await.is_some() {}
+    let refused = loop {
+        match refusal_of(send(ROUTED_REQUEST).await) {
+            Some(ModelKeyRefusal::RateLimited) => tokio::time::sleep(SETTLE_POLL).await,
+            settled => break settled,
+        }
+    };
+    assert_eq!(refused, Some(ModelKeyRefusal::SpendingLimit));
+    let restarted = run.meter("second").await;
+    let after_restart = run.send(Some(&restarted), &transport, "responses", ROUTED_REQUEST).await;
+    assert_eq!(refusal_of(after_restart), Some(ModelKeyRefusal::SpendingLimit));
+    run.store.restart_spending(vec![run.run_id.to_hex()]).await.expect("person resumes");
+    let resumed = run.send(Some(&restarted), &transport, "responses", ROUTED_REQUEST).await;
+    assert_eq!(refusal_of(resumed), None);
 }
 
 const PRIVATE_REBIND_ADDRESS: &str = "10.1.2.3";
@@ -646,6 +715,7 @@ struct RecordedHttpCall {
     address: SocketAddr,
     tls_host: String,
     authorization: Option<HeaderValue>,
+    body: Vec<u8>,
 }
 
 struct FakeHttpTransport {
@@ -664,7 +734,7 @@ impl HttpTransport for FakeHttpTransport {
         &'a self,
         destination: &'a PinnedDestination,
         request: &'a EgressRequest,
-        _body: &'a [u8],
+        body: &'a [u8],
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         if let Some((name, _)) = &authorization {
@@ -675,6 +745,7 @@ impl HttpTransport for FakeHttpTransport {
             address: destination.address(),
             tls_host: destination.tls_host().to_owned(),
             authorization: authorization.map(|(_, value)| value),
+            body: body.to_vec(),
         });
         let reply = self.replies.lock().expect("replies").pop_front().expect("reply");
         Box::pin(async move { Ok(reply) })

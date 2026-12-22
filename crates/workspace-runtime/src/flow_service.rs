@@ -860,6 +860,9 @@ impl FlowService {
             Err(error) => return Err(error),
         }
         crate::multiplan::require_resumable_flow_execution(self.store.as_ref(), &execution).await?;
+        let run_ids = execution.nodes.iter().flat_map(|node| node.run_ids());
+        let owners = run_ids.chain([&execution.id]).cloned().collect();
+        self.store.restart_spending(owners).await?;
         let progress = StoreProgress::new(
             Arc::clone(&self.store),
             expected_revision,

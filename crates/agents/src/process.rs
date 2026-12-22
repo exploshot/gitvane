@@ -1109,7 +1109,7 @@ fn contained_outcome(exit: GuestExit) -> WorkerResult<WorkerOutcome> {
         | GuestExit::HostRejected { .. }
         | GuestExit::Refused { .. }
         | GuestExit::SubscriptionRefreshFailed
-        | GuestExit::SpendingLimitReached => Err(protocol_refusal()),
+        | GuestExit::ModelKeyRefused { .. } => Err(protocol_refusal()),
     }
 }
 

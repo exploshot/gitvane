@@ -260,11 +260,16 @@ pub(super) async fn accept_egress<P: EgressPeer>(
         });
     }
     let run_ending = match &outcome.response {
-        Err(Error::AgentRun {
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
+            Some(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+        }
+        Err(Error::ModelKeyRefused {
             reason:
-                reason
-                @ (AgentRunError::SubscriptionRefreshFailed | AgentRunError::SpendingLimitReached),
-        }) => Some(reason.clone()),
+                reason @ (ModelKeyRefusal::SpendingLimit
+                | ModelKeyRefusal::PriceUnknown
+                | ModelKeyRefusal::InvalidKey
+                | ModelKeyRefusal::NoCredit),
+        }) => Some(Error::ModelKeyRefused { reason: *reason }),
         _ => None,
     };
     for decision in outcome.decisions {
@@ -275,11 +280,11 @@ pub(super) async fn accept_egress<P: EgressPeer>(
                 Err(error) => error,
             };
             send_egress_response(inner, request_id, &response_host, Err(error), flow).await?;
-            return run_ending.map_or(Ok(()), |reason| Err(Error::AgentRun { reason }));
+            return run_ending.map_or(Ok(()), Err);
         }
     }
     send_egress_response(inner, request_id, &response_host, outcome.response, flow).await?;
-    run_ending.map_or(Ok(()), |reason| Err(Error::AgentRun { reason }))
+    run_ending.map_or(Ok(()), Err)
 }
 
 pub(super) fn egress_event_host(raw: &str) -> Result<EgressHost> {

@@ -1068,7 +1068,7 @@ impl MicroVmSession {
                             Some(
                                 recorded @ (GuestExit::HostRejected { .. }
                                 | GuestExit::SubscriptionRefreshFailed
-                                | GuestExit::SpendingLimitReached
+                                | GuestExit::ModelKeyRefused { .. }
                                 | GuestExit::Refused { .. }),
                             ) => recorded.clone(),
                             _ if residue => GuestExit::Failed { stage: MicroVmStage::Stream },

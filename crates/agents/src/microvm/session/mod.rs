@@ -20,7 +20,7 @@ use shared_errors::microvm::ResidueKind;
 use shared_errors::{AgentRunError, InvalidRequestSite};
 use shared_errors::{
     AgentToolingRejection, Error, HostFailureCause, HostFailureSource, HostOperation,
-    HostPredicate, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
+    HostPredicate, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};

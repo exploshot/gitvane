@@ -25,6 +25,8 @@ pub async fn resolve_hint(store: &SqlStore, hint: WatchHint) -> Result<Option<Ve
     Ok(Some(repositories))
 }
 
+type WatchedRepositories = (Option<Vec<RecordId>>, Vec<(usize, RecordId)>);
+
 impl RepositoryRuntime {
     pub async fn start_watch(&self, service: Arc<GitVaneAccountService>) -> Result<WatchHints> {
         service.start_watch(self.providers()?.sync).await
@@ -34,7 +36,7 @@ impl RepositoryRuntime {
         &self,
         hint: Option<WatchHint>,
         open: Vec<ProviderRepository>,
-    ) -> RuntimeFuture<(Option<Vec<RecordId>>, Vec<(usize, RecordId)>)> {
+    ) -> RuntimeFuture<WatchedRepositories> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let providers = providers?;

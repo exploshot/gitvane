@@ -6,7 +6,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use git_engine::network_timeouts::NetworkTimeouts;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, RelayWatchError, Result};
-use shared_types::gitvane_account::RelayWatchEvent;
+use shared_types::{QuotaClaim, gitvane_account::RelayWatchEvent};
 use team_docs::{MAX_ENTRY_BYTES, SpaceId};
 use tokio::sync::Mutex;
 use tokio::time::{Instant, sleep_until, timeout};
@@ -56,18 +56,6 @@ impl TryFrom<String> for BlobHash {
 
     fn try_from(text: String) -> Result<Self> {
         Self::parse(&text)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QuotaClaim {
-    Normal,
-    OwnerReserve,
-}
-
-impl QuotaClaim {
-    fn reserve(self) -> bool {
-        self == Self::OwnerReserve
     }
 }
 
@@ -217,7 +205,7 @@ impl RelaySession {
         let request = Request::Put {
             space: space_uuid(space),
             data: encode_blob(data)?,
-            reserve: claim.reserve(),
+            reserve: claim == QuotaClaim::OwnerReserve,
         };
         self.request(&request, space_refusal, |answer| match answer {
             Wire::PutOk { hash } => Some(hash),
@@ -235,7 +223,7 @@ impl RelaySession {
         let request = Request::Append {
             space: space_uuid(space),
             blob: blob.as_str(),
-            reserve: claim.reserve(),
+            reserve: claim == QuotaClaim::OwnerReserve,
         };
         self.request(&request, space_refusal, appended).await
     }
@@ -282,7 +270,7 @@ impl RelaySession {
             space: space_uuid(space),
             data: encode_blob(data)?,
             seqs,
-            reserve: claim.reserve(),
+            reserve: claim == QuotaClaim::OwnerReserve,
         };
         self.request(&request, space_refusal, appended).await
     }

@@ -117,7 +117,8 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
 fn merged_titles(repository: &str, trusted: &HashSet<DeviceId>) -> Vec<Option<String>> {
     let merged = MultiplanDocument::new(MERGE_PEER).unwrap();
     for update in read_team_document_updates(repository, DOCUMENT).unwrap().updates {
-        merged.merge(&SignedUpdate::open(&update.bytes, DOCUMENT, trusted).unwrap().1).unwrap();
+        let opened = SignedUpdate::open(&update.bytes, DOCUMENT, repository, trusted).unwrap();
+        merged.merge(opened.payload()).unwrap();
     }
     vec![merged.title(SERVER_PLAN).unwrap(), merged.title(CLIENT_PLAN).unwrap()]
 }

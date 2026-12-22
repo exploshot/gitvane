@@ -1,10 +1,11 @@
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::OperationSpan;
 
 use crate::document::{
-    ReplicaDocument, export_snapshot, export_updates, merge_verified, mutation_failed, new_doc,
-    sorted_keys, verify_roots,
+    ReplicaDocument, export_since, export_snapshot, export_updates, merge_verified,
+    mutation_failed, new_doc, sorted_keys, verify_roots,
 };
 use crate::rejected;
 
@@ -76,8 +77,11 @@ fn text(value: ValueOrContainer) -> Option<String> {
 }
 
 impl ReplicaDocument for ThreadDocument {
-    fn merge(&self, bytes: &[u8]) -> Result<()> {
-        ThreadDocument::merge(self, bytes)
+    fn merge_all(&self, updates: &[&[u8]]) -> Result<()> {
+        merge_verified(&self.doc, updates, |incoming| {
+            Self::verify(incoming)?;
+            self.require_changed_provider_bounds(incoming)
+        })
     }
 
     fn merge_stored(&self, bytes: &[u8]) -> Result<()> {
@@ -86,6 +90,10 @@ impl ReplicaDocument for ThreadDocument {
 
     fn snapshot(&self) -> Result<Vec<u8>> {
         ThreadDocument::snapshot(self)
+    }
+
+    fn updates_since(&self, logged: &[OperationSpan]) -> Result<Vec<Vec<u8>>> {
+        export_since(&self.doc, logged)
     }
 
     fn record_count(&self) -> usize {
@@ -116,14 +124,11 @@ impl ThreadDocument {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        merge_verified(&self.doc, bytes, |incoming| {
-            Self::verify(incoming)?;
-            self.require_changed_provider_bounds(incoming)
-        })
+        self.merge_all(&[bytes])
     }
 
     pub fn merge_stored(&self, bytes: &[u8]) -> Result<()> {
-        merge_verified(&self.doc, bytes, Self::verify)
+        merge_verified(&self.doc, &[bytes], Self::verify)
     }
 
     fn require_changed_provider_bounds(&self, incoming: &LoroDoc) -> Result<()> {

@@ -5,6 +5,7 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use team_docs::{DeviceKey, KeyVault, MultiplanDocument, SignedUpdate};
 
 const DOCUMENT: &str = "multiplan-signed";
+const SCOPE: &str = "repository";
 const PEER: u64 = 1;
 const PLAN: &str = "plan";
 const TITLE: &str = "Rollout";
@@ -43,7 +44,7 @@ fn rejection<T>(result: Result<T>) -> Option<TeamDocumentRejection> {
 #[test]
 fn unsigned_update_is_rejected() -> Result<()> {
     let trusted = HashSet::from([key()?.device_id()]);
-    let reason = rejection(SignedUpdate::open(&snapshot()?, DOCUMENT, &trusted));
+    let reason = rejection(SignedUpdate::open(&snapshot()?, DOCUMENT, SCOPE, &trusted));
     assert_eq!(reason, Some(TeamDocumentRejection::UnsignedUpdate));
     Ok(())
 }
@@ -55,7 +56,7 @@ fn tampered_update_is_rejected() -> Result<()> {
     let mut sealed = SignedUpdate::seal(&signer, DOCUMENT, &snapshot()?)?;
     let last = sealed.len() - 1;
     sealed[last] ^= 1;
-    let reason = rejection(SignedUpdate::open(&sealed, DOCUMENT, &trusted));
+    let reason = rejection(SignedUpdate::open(&sealed, DOCUMENT, SCOPE, &trusted));
     assert_eq!(reason, Some(TeamDocumentRejection::SignatureInvalid));
     Ok(())
 }
@@ -64,7 +65,7 @@ fn tampered_update_is_rejected() -> Result<()> {
 fn update_from_untrusted_device_is_rejected() -> Result<()> {
     let sealed = SignedUpdate::seal(&key()?, DOCUMENT, &snapshot()?)?;
     let trusted = HashSet::from([key()?.device_id()]);
-    let reason = rejection(SignedUpdate::open(&sealed, DOCUMENT, &trusted));
+    let reason = rejection(SignedUpdate::open(&sealed, DOCUMENT, SCOPE, &trusted));
     assert_eq!(reason, Some(TeamDocumentRejection::UntrustedDevice));
     Ok(())
 }

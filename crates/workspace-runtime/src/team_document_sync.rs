@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use team_docs::{DeviceId, DeviceKey, ReplicaDocument, SignedUpdate};
+use team_docs::{DeviceId, DeviceKey, ReplicaDocument, SignedUpdate, VerifiedUpdate, rejected};
 
 const COMMAND_NAME: &str = "team_document_sync";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
@@ -99,29 +99,28 @@ impl TeamDocumentReplica {
                     require_claimable_document(&store, &name, &trust_scope, take_ownership)?;
                 }
                 let peer = store::repository_document_peer(&store, &common, &name)?;
-                let merged = team_docs::open_document(&name, peer)?;
+                let merged = NamedReplica::open(&name, peer)?;
                 let mut skipped = Vec::new();
                 merge_local_updates(
                     path,
-                    &name,
+                    &trust_scope,
                     peer,
                     key.device_id(),
-                    merged.as_ref(),
+                    &merged,
                     &trusted,
                     &mut skipped,
                 )?;
                 if let Some(remote) = &remote {
-                    let (_, payload) = SignedUpdate::open(remote, &name, &trusted)?;
-                    merged.merge(&payload)?;
+                    let update = SignedUpdate::open(remote, &name, &trust_scope, &trusted)?;
+                    merged.apply(&update, key.device_id())?;
                 }
-                fold_local_store(&data_dir, &name, merged.as_ref())?;
+                fold_local_store(&store, &merged)?;
                 if remote.is_none() {
                     claim_document(&store, &name, &trust_scope, take_ownership)?;
                 } else {
                     require_held_document(&store, &common, &trust_scope, &name)?;
                 }
-                let snapshot =
-                    publish_signed(path, &name, &peer_ref_name(peer), &key, merged.as_ref())?;
+                let snapshot = publish_signed(path, &peer_ref_name(peer), &key, &merged)?;
                 Ok(Converged { snapshot, skipped })
             },
         )
@@ -190,29 +189,74 @@ where
         .await
 }
 
+pub(crate) struct NamedReplica {
+    name: String,
+    document: Box<dyn ReplicaDocument>,
+}
+
+impl NamedReplica {
+    fn open(name: &str, peer: u64) -> Result<Self, Error> {
+        Ok(Self { name: name.to_owned(), document: team_docs::open_document(name, peer)? })
+    }
+
+    pub(crate) fn stored(store: &store::SqlStore, name: &str) -> Result<Self, Error> {
+        let document = team_docs::open_replica(name, store::fresh_team_document_peer()?)?;
+        for update in store::list_team_changes(store, name)? {
+            document.merge_stored(&update)?;
+        }
+        Ok(Self { name: name.to_owned(), document })
+    }
+
+    pub(crate) fn document(&self) -> &dyn ReplicaDocument {
+        self.document.as_ref()
+    }
+
+    fn require_named(&self, update: &VerifiedUpdate) -> Result<(), Error> {
+        if update.document() != self.name {
+            return Err(rejected(shared_errors::TeamDocumentRejection::DocumentMismatch));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply(&self, update: &VerifiedUpdate, own: DeviceId) -> Result<(), Error> {
+        self.require_named(update)?;
+        let merged = if update.signer() == own {
+            self.document.merge_stored(update.payload())
+        } else {
+            self.document.merge(update.payload())
+        };
+        merged.map_err(|error| update.attribute(error))
+    }
+
+    pub(crate) fn apply_together(&self, updates: &[&VerifiedUpdate]) -> Result<(), Error> {
+        updates.iter().try_for_each(|update| self.require_named(update))?;
+        let payloads: Vec<&[u8]> = updates.iter().map(|update| update.payload()).collect();
+        self.document.merge_all(&payloads)
+    }
+}
+
 fn publish_signed(
     path: &str,
-    document_name: &str,
     peer_ref: &str,
     key: &DeviceKey,
-    document: &dyn ReplicaDocument,
+    replica: &NamedReplica,
 ) -> Result<Vec<u8>, Error> {
-    let sealed = SignedUpdate::seal(key, document_name, &document.snapshot()?)?;
-    git_engine::publish_team_document(path, document_name, peer_ref, &sealed)?;
+    let sealed = SignedUpdate::seal(key, &replica.name, &replica.document.snapshot()?)?;
+    git_engine::publish_team_document(path, &replica.name, peer_ref, &sealed)?;
     Ok(sealed)
 }
 
 fn merge_local_updates(
     path: &str,
-    document_name: &str,
+    trust_scope: &str,
     peer: u64,
     own_device: DeviceId,
-    document: &dyn ReplicaDocument,
+    replica: &NamedReplica,
     trusted: &HashSet<DeviceId>,
     skipped: &mut Vec<git_engine::SkippedTeamDocumentRef>,
 ) -> Result<usize, Error> {
     let own_peer = peer_ref_name(peer);
-    let reads = git_engine::read_team_document_updates(path, document_name)?;
+    let reads = git_engine::read_team_document_updates(path, &replica.name)?;
     if let Some(own) =
         reads.skipped.iter().find(|entry| entry.peer.as_deref() == Some(own_peer.as_str()))
     {
@@ -226,12 +270,11 @@ fn merge_local_updates(
     let mut merged = 0;
     for update in reads.updates {
         let mut own_signed = false;
-        let merge = SignedUpdate::open(&update.bytes, document_name, trusted).and_then(
-            |(signer, payload)| {
-                own_signed = signer == own_device;
-                if own_signed { document.merge_stored(&payload) } else { document.merge(&payload) }
-            },
-        );
+        let merge = SignedUpdate::open(&update.bytes, &replica.name, trust_scope, trusted)
+            .and_then(|opened| {
+                own_signed = opened.signer() == own_device;
+                replica.apply(&opened, own_device)
+            });
         match merge {
             Ok(()) => merged += 1,
             Err(Error::TeamDocument { reason }) if !own_signed => {
@@ -248,17 +291,15 @@ fn merge_local_updates(
     Ok(merged)
 }
 
-fn fold_local_store(
-    data_dir: &Path,
-    name: &str,
-    document: &dyn ReplicaDocument,
+pub(crate) fn fold_local_store(
+    store: &store::SqlStore,
+    replica: &NamedReplica,
 ) -> Result<(), Error> {
-    let store = store::open_peer_sql_store(data_dir)?;
-    store::merge_team_snapshot(&store, name, |stored| {
+    store::merge_team_snapshot(store, &replica.name, |stored| {
         for update in stored {
-            document.merge_stored(update)?;
+            replica.document.merge_stored(update)?;
         }
-        document.snapshot()
+        replica.document.snapshot()
     })
 }
 
@@ -283,23 +324,23 @@ pub(crate) fn synchronise(
     let store = store::open_peer_sql_store(data_dir)?;
     let key = crate::team_identity::local_device_key(&store, vault, trust_scope)?;
     let trusted = crate::team_identity::trusted_device_set(&store, trust_scope)?;
-    let document = team_docs::open_document(&request.document, peer_id)?;
+    let replica = NamedReplica::open(&request.document, peer_id)?;
     require_claimable_document(&store, &request.document, trust_scope, request.take_ownership)?;
     let mut skipped = Vec::new();
     git_engine::fetch_team_documents(path, &request.remote_name, credentials, environment)?;
     git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
     let merged_updates = merge_local_updates(
         path,
-        &request.document,
+        trust_scope,
         peer_id,
         key.device_id(),
-        document.as_ref(),
+        &replica,
         &trusted,
         &mut skipped,
     )?;
-    fold_local_store(data_dir, &request.document, document.as_ref())?;
+    fold_local_store(&store, &replica)?;
     claim_document(&store, &request.document, trust_scope, request.take_ownership)?;
-    publish_signed(path, &request.document, &peer, &key, document.as_ref())?;
+    publish_signed(path, &peer, &key, &replica)?;
     git_engine::push_team_document(
         path,
         &request.remote_name,
@@ -313,7 +354,7 @@ pub(crate) fn synchronise(
         document: request.document.clone(),
         peer: peer_id,
         merged_updates,
-        records: document.record_count(),
+        records: replica.document.record_count(),
         skipped,
     })
 }

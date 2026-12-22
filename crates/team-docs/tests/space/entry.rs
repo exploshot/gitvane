@@ -4,7 +4,8 @@ use loro::{ExportMode, LoroDoc};
 use shared_errors::RelaySpaceError;
 use team_docs::{
     Acceptance, DocumentIdentity, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES, RecordId, Seat, SpaceEntry,
-    SpaceId, SpaceKeys, TeamDocument, TeamDocumentKind, Threads, UpdateForm, open_document,
+    SpaceId, SpaceKeys, TeamDocument, TeamDocumentKind, Threads, UpdateForm, UpdateOrigin,
+    open_document,
 };
 
 fn sealed(keys: &SpaceKeys, author: u8) -> Vec<u8> {
@@ -16,12 +17,13 @@ fn sealed(keys: &SpaceKeys, author: u8) -> Vec<u8> {
 fn an_entry_round_trips_with_its_document_signer_and_origin() {
     let entry = sealed(&keys_of(WRITER), WRITER);
     let opened = SpaceEntry::open(&entry, &keys_of(OWNER)).unwrap();
-    assert_eq!(opened.origin(), space());
-    assert_eq!(opened.document(), &document());
+    let origin = UpdateOrigin::Space { space: space(), identity: document() };
+    assert_eq!(opened.origin(), &origin);
+    assert_eq!(opened.document(), document().name());
     assert_eq!(opened.signer(), device(WRITER).device_id());
     assert_eq!(opened.form(), UpdateForm::Difference);
     assert_eq!(opened.payload(), updates());
-    let replica = open_document(&opened.document().name(), 3).unwrap();
+    let replica = open_document(opened.document(), 3).unwrap();
     replica.merge(opened.payload()).unwrap();
     assert_eq!(replica.record_count(), 0);
 }
@@ -145,8 +147,8 @@ fn the_document_comes_only_from_inside_the_ciphertext() {
     let opened = SpaceEntry::open(&sealed(&keys, OWNER), &keys).unwrap();
     let other =
         DocumentIdentity::new(&"b".repeat(40), TeamDocumentKind::Threads, "feature/x").unwrap();
-    assert_ne!(opened.document().name(), other.name());
-    assert!(opened.document().name().starts_with("branch-review-threads-"));
+    assert_ne!(opened.document(), other.name());
+    assert!(opened.document().starts_with("branch-review-threads-"));
     let personal = DocumentIdentity::new(&"a".repeat(40), TeamDocumentKind::ReadMarks, "feature/x");
     assert_eq!(reason(personal), RelaySpaceError::PersonalDocument);
 }
@@ -195,7 +197,7 @@ fn a_reused_operation_id_names_the_author() {
     let keys = keys_of(OWNER);
     let entry = forge(WRITER, &plaintext(0, &forged, &[]));
     let opened = SpaceEntry::open(&entry, &keys).unwrap();
-    let replica = open_document(&opened.document().name(), 3).unwrap();
+    let replica = open_document(opened.document(), 3).unwrap();
     replica.merge_stored(&alice).unwrap();
     replica.merge_stored(&bob).unwrap();
     let refused = replica.merge(opened.payload()).map_err(|error| opened.attribute(error));

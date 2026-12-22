@@ -7,7 +7,9 @@ mod secret;
 mod wire;
 
 pub use code::{AdmissionCode, DeviceCode};
-pub use entry::{DocumentIdentity, SpaceEntry, UpdateForm, VerifiedUpdate};
+pub use entry::{
+    DocumentIdentity, EntryHeader, SpaceEntry, UpdateForm, UpdateOrigin, VerifiedUpdate,
+};
 pub use keys::{Acceptance, Seat, SpaceChange, SpaceKeys};
 pub use record::{MAX_SPACE_DEVICES, MemberId, RecordId};
 pub use secret::{RecoveryKey, SpaceIdentity};

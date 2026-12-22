@@ -11,7 +11,8 @@ use shared_types::{
     ReviewAnchor,
 };
 use store::{
-    ForeignOwner, SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot,
+    ForeignOwner, SqlStore, StoredSpaceDocument, fresh_team_document_peer, list_team_changes,
+    merge_team_snapshot, register_linked_document,
 };
 use team_docs::{
     CommentMeta, KeyVault, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument,
@@ -129,7 +130,10 @@ pub(crate) fn persist_scoped<S: Schema>(
             document.merge(update)?;
         }
         document.snapshot()
-    })
+    })?;
+    let (root, key) = scope.key();
+    let linked = StoredSpaceDocument { name, root: root.to_owned(), scope: key };
+    register_linked_document(store, &trust_scope, &linked)
 }
 
 fn human_meta() -> Result<CommentMeta> {

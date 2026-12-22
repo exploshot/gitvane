@@ -4,12 +4,12 @@ use futures_util::{SinkExt, StreamExt};
 use git_engine::network_timeouts::NetworkTimeouts;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{
-    BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_REPLACE_SEQS, MessagePace, QuotaClaim, RelaySession,
+    BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_REPLACE_SEQS, MessagePace, RelaySession,
     RelaySessionEvent, SPACE_MESSAGE_PACE,
 };
 use shared_errors::{Error, RelaySpaceError, RelayWatchError};
 use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};
-use shared_types::provider::ProviderKind;
+use shared_types::{QuotaClaim, provider::ProviderKind};
 use team_docs::{MAX_ENTRY_BYTES, SpaceId};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;

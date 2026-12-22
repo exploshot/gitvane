@@ -96,6 +96,10 @@ pub enum RelaySpaceError {
     AdmissionSpent,
     #[error("space entry reuses an operation id of its document")]
     ReusedOperation { author: [u8; 32] },
+    #[error("space is not stored on this device")]
+    NotStored,
+    #[error("space work was interrupted and must be opened again")]
+    Interrupted,
 }
 
 impl RelaySpaceError {

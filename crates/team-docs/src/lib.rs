@@ -16,9 +16,9 @@ use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 pub use signed_update::SignedUpdate;
 pub use space::{
-    Acceptance, AdmissionCode, DeviceCode, DocumentIdentity, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES,
-    MAX_SPACE_DEVICES, MemberId, RecordId, RecoveryKey, Seat, SpaceChange, SpaceEntry, SpaceId,
-    SpaceIdentity, SpaceKeys, UpdateForm, VerifiedUpdate,
+    Acceptance, AdmissionCode, DeviceCode, DocumentIdentity, EntryHeader, MAX_ENTRY_BYTES,
+    MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId, RecordId, RecoveryKey, Seat, SpaceChange,
+    SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin, VerifiedUpdate,
 };
 
 use crate::document::{
@@ -28,7 +28,7 @@ use crate::document::{
 
 pub use document::{
     ContainerShape, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION, Schema, TeamDocument,
-    TeamDocumentKind, open_document,
+    TeamDocumentKind, open_document, open_replica,
 };
 pub use multiplan::{Multiplan, MultiplanDocument, MultiplanMember};
 pub use presence::PresenceStore;
@@ -85,7 +85,7 @@ impl GraphDocument {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        merge_verified(&self.doc, bytes, |doc| verify_roots(doc, &[NODES, EDGES], true))?;
+        merge_verified(&self.doc, &[bytes], |doc| verify_roots(doc, &[NODES, EDGES], true))?;
         self.repair_dangling_edges()
     }
 

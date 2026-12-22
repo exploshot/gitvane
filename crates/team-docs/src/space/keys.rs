@@ -313,6 +313,14 @@ impl SpaceKeys {
         self.head.signer
     }
 
+    pub fn holds(&self, record: RecordId) -> bool {
+        self.epoch(record).is_some()
+    }
+
+    pub fn role_of(&self, device: DeviceId) -> Option<SpaceRole> {
+        self.head.member(device).map(|member| member.role)
+    }
+
     pub fn status(&self) -> SpaceStatus {
         let devices = self
             .head

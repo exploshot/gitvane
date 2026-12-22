@@ -5,7 +5,7 @@ use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 
 use crate::attributed::{push_text, signing_header, validate_document_name};
 use crate::identity::{Attribution, DeviceId, DeviceKey, KEY_BYTES, SIGNATURE_BYTES};
-use crate::rejected;
+use crate::{VerifiedUpdate, rejected};
 
 const SIGNING_DOMAIN: &[u8] = b"gitvane.team-update.v1\0";
 const WIRE_MAGIC: &[u8; 4] = b"GVU1";
@@ -44,8 +44,9 @@ impl SignedUpdate {
     pub fn open(
         bytes: &[u8],
         document: &str,
+        scope: &str,
         trusted: &HashSet<DeviceId>,
-    ) -> Result<(DeviceId, Vec<u8>)> {
+    ) -> Result<VerifiedUpdate> {
         let update = Self::decode(bytes)?;
         if update.document != document {
             return Err(rejected(TeamDocumentRejection::DocumentMismatch));
@@ -55,7 +56,12 @@ impl SignedUpdate {
         if !trusted.contains(&update.attribution.device) {
             return Err(rejected(TeamDocumentRejection::UntrustedDevice));
         }
-        Ok((update.attribution.device, update.payload))
+        Ok(VerifiedUpdate::from_repository(
+            scope,
+            update.document,
+            update.attribution.device,
+            update.payload,
+        ))
     }
 
     fn encode(&self) -> Vec<u8> {

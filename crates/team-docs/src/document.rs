@@ -62,6 +62,10 @@ impl TeamDocumentKind {
         })
     }
 
+    pub const fn rotates_as_review(self) -> bool {
+        matches!(self, Self::Threads | Self::ReviewState)
+    }
+
     fn new_document(self, name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
         Ok(match self {
             Self::Threads => Box::new(TeamDocument::<Threads>::new(peer)?),
@@ -248,12 +252,20 @@ impl<S: Schema> TeamDocument<S> {
         merge_verified(&self.doc, &[bytes], |doc| self.verify(doc, S::verify_stored_content))
     }
 
-    fn bare(name: Option<&str>, peer: u64) -> Result<Self> {
+    pub(crate) fn bare(name: Option<&str>, peer: u64) -> Result<Self> {
         Ok(Self { name: name.map(str::to_owned), doc: new_doc(peer)?, schema: PhantomData })
     }
 
-    pub(crate) fn name(&self) -> Result<&str> {
+    pub fn name(&self) -> Result<&str> {
         named_document(self.name.as_deref())
+    }
+
+    pub(crate) fn verify_stored(&self) -> Result<()> {
+        self.verify(&self.doc, S::verify_stored_content)
+    }
+
+    pub(crate) fn last_editor(&self, container: &str, key: &str) -> Option<u64> {
+        self.doc.get_map(container).get_last_editor(key)
     }
 
     fn verify(&self, doc: &LoroDoc, verify_content: fn(&Records) -> Result<()>) -> Result<()> {

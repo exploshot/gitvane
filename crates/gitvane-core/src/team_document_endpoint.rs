@@ -1,12 +1,14 @@
+use std::collections::BTreeSet;
 use std::env::VarError;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use providers::device_key_vault::KeychainKeyVault;
-use providers::team_document_iroh::{TEAM_RELAY_URL_ENV, TeamDocumentEndpoint};
-use shared_errors::{Error, Result};
+use providers::team_document_iroh::{PeerSyncOutcome, TEAM_RELAY_URL_ENV, TeamDocumentEndpoint};
+use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{PresenceSettings, TeamRelay};
 use store::SqlStore;
-use team_docs::DeviceKey;
+use team_docs::{DeviceId, DeviceKey};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::operational_settings::app_settings;
 use workspace_runtime::presence::PresenceHost;
@@ -98,6 +100,72 @@ impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica 
 
     async fn trusted_devices(&self) -> Result<Vec<String>> {
         self.0.trusted_devices()
+    }
+}
+
+fn is_declined(outcome: &PeerSyncOutcome) -> bool {
+    let declined = TeamDocumentRejection::DocumentMismatch;
+    matches!(&outcome.result, Err(Error::TeamDocument { reason }) if *reason == declined)
+}
+
+fn join_outcomes(known: &mut [PeerSyncOutcome], arrived: Vec<PeerSyncOutcome>) {
+    for outcome in arrived {
+        let Some(held) = known.iter_mut().find(|held| held.peer == outcome.peer) else {
+            continue;
+        };
+        if is_declined(held) {
+            held.result = outcome.result;
+        } else if let Ok(skipped) = &mut held.result {
+            match outcome.result {
+                Ok(more) => skipped.extend(more),
+                Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch }) => {}
+                Err(error) => held.result = Err(error),
+            }
+        }
+    }
+}
+
+pub async fn sync_generations(
+    endpoint: &TeamDocumentEndpoint,
+    replica: &PeerDocumentReplica,
+    document: &str,
+    routes: &[(DeviceId, Vec<SocketAddr>)],
+) -> Result<Vec<PeerSyncOutcome>> {
+    let mut outcomes: Vec<PeerSyncOutcome> = Vec::new();
+    let mut synced = BTreeSet::new();
+    loop {
+        while let Some(name) =
+            replica.0.live_generations(document)?.into_iter().find(|name| !synced.contains(name))
+        {
+            let arrived = endpoint.sync_peers(replica, &name, routes).await;
+            if synced.is_empty() {
+                outcomes = arrived;
+            } else {
+                join_outcomes(&mut outcomes, arrived);
+            }
+            synced.insert(name);
+        }
+        let mut adopted = false;
+        let later = replica.0.later_generations(document)?;
+        for (step, name) in later.names.iter().enumerate() {
+            let asks_all = later.likely && step == 0;
+            let declining =
+                |peer: DeviceId| outcomes.iter().any(|held| held.peer == peer && is_declined(held));
+            let asked: Vec<_> =
+                routes.iter().filter(|(peer, _)| asks_all || declining(*peer)).cloned().collect();
+            if asked.is_empty() {
+                break;
+            }
+            let arrived = endpoint.sync_peers(replica, name, &asked).await;
+            adopted = arrived.iter().any(|outcome| outcome.result.is_ok());
+            join_outcomes(&mut outcomes, arrived);
+            if adopted {
+                break;
+            }
+        }
+        if !adopted {
+            return Ok(outcomes);
+        }
     }
 }
 

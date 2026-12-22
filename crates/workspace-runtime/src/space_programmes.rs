@@ -519,7 +519,7 @@ impl OpenSpace {
         Ok(retired)
     }
 
-    pub(crate) fn superseded_programmes(&self) -> Result<BTreeSet<String>> {
+    pub(crate) fn superseded_documents(&self) -> Result<BTreeSet<String>> {
         let mut live = BTreeSet::new();
         for lineage in self.lineages()? {
             let settled = self.settled_generations(&lineage)?;
@@ -527,14 +527,17 @@ impl OpenSpace {
             let unsettled = held.filter(|document| !settled.contains(document));
             live.extend(unsettled.map(DocumentIdentity::name));
         }
-        Ok(store::list_space_documents(&self.store, self.space.as_bytes())?
-            .into_iter()
-            .map(|document| document.name)
-            .filter(|name| {
-                TeamDocumentKind::for_document(name) == Some(TeamDocumentKind::Multiplan)
-                    && !live.contains(name)
-            })
-            .collect())
+        let mut superseded = self.superseded_reviews()?;
+        superseded.extend(
+            store::list_space_documents(&self.store, self.space.as_bytes())?
+                .into_iter()
+                .map(|document| document.name)
+                .filter(|name| {
+                    TeamDocumentKind::for_document(name) == Some(TeamDocumentKind::Multiplan)
+                        && !live.contains(name)
+                }),
+        );
+        Ok(superseded)
     }
 
     fn hand_over(&mut self, lineage: &mut Lineage) -> Result<Option<String>> {

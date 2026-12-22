@@ -18,6 +18,7 @@ use team_docs::{
 use crate::blocking::run_blocking;
 use crate::local_review_quality::timestamp;
 use crate::team_document_access::require_claimable_document;
+use crate::team_document_generations::is_retired;
 use crate::team_document_sync::{NamedReplica, fold_local_store};
 
 const OPERATION: &str = "space_sync";
@@ -446,7 +447,7 @@ impl OpenSpace {
             return Ok(());
         }
         let rows = self.rows()?;
-        let superseded = self.superseded_programmes()?;
+        let superseded = self.superseded_documents()?;
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
             let concerns = |row: &StoredSpaceEntry| {
                 row.state == StoredSpaceEntryState::Merged
@@ -481,6 +482,7 @@ impl OpenSpace {
             identity.kind(),
             TeamDocumentKind::Threads | TeamDocumentKind::ReviewState | TeamDocumentKind::Multiplan
         ) || !identity.belongs_to(self.space)
+            || is_retired(&self.store, &identity.name())?
         {
             return Ok(None);
         }
@@ -507,7 +509,7 @@ impl OpenSpace {
         if !self.recorded(self.keys.head())? {
             return Err(refuse(RelaySpaceError::UnknownEpoch));
         }
-        let superseded = self.superseded_programmes()?;
+        let superseded = self.superseded_documents()?;
         let mut owned = Vec::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
             let identity = document_identity(&document)?;
@@ -642,7 +644,7 @@ impl OpenSpace {
             }
         }
         if !gaps.is_empty() {
-            let superseded = self.superseded_programmes()?;
+            let superseded = self.superseded_documents()?;
             gaps.retain(|name| name.as_ref().is_none_or(|name| !superseded.contains(name)));
             outcome.overdue_gaps += gaps.len();
         }

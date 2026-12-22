@@ -222,6 +222,8 @@ mod repository_scope;
 mod repository_watch;
 #[path = "../repository_watch_topology.rs"]
 mod repository_watch_topology;
+#[path = "../review_generations.rs"]
+mod review_generations;
 #[path = "../review_inventory.rs"]
 mod review_inventory;
 #[path = "../review_precompute.rs"]

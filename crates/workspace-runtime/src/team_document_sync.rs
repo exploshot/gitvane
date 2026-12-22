@@ -5,6 +5,9 @@ use crate::space_link::register_documents;
 use crate::team_document_access::{
     claim_document, require_claimable_document, require_git_publishing, require_held_document,
 };
+use crate::team_document_generations::{
+    LaterGenerations, Offered, Settlement, later_generations, live_generations, next_generation,
+};
 use crate::transport::LazyPublication;
 use git_engine::Converged;
 use serde::{Deserialize, Serialize};
@@ -94,6 +97,31 @@ impl TeamDocumentReplica {
                         reason: shared_errors::TeamDocumentRejection::UntrustedPeer,
                     });
                 }
+                let settlement = Settlement {
+                    store: &store,
+                    path,
+                    trust_scope: &trust_scope,
+                    own: key.device_id(),
+                    trusted: &trusted,
+                };
+                let open_remote =
+                    |bytes: &Vec<u8>| SignedUpdate::open(bytes, &name, &trust_scope, &trusted);
+                let arrived = remote.as_ref().map(open_remote).transpose()?;
+                match (settlement.offered(&name)?, &arrived) {
+                    (Offered::Known, _) => {}
+                    (Offered::Unseen, Some(update)) => settlement.adopt(update)?,
+                    (Offered::Unseen, None) => {
+                        let peer = store::repository_document_peer(&store, &common, &name)?;
+                        let empty = NamedReplica::open(&name, peer)?.document.snapshot()?;
+                        let snapshot = SignedUpdate::seal(&key, &name, &empty)?;
+                        return Ok(Converged { snapshot, skipped: Vec::new() });
+                    }
+                    (Offered::Refused, _) => {
+                        return Err(rejected(
+                            shared_errors::TeamDocumentRejection::DocumentMismatch,
+                        ));
+                    }
+                }
                 if remote.is_some() {
                     require_held_document(&store, &common, &trust_scope, &name)?;
                 } else {
@@ -102,7 +130,7 @@ impl TeamDocumentReplica {
                 let peer = store::repository_document_peer(&store, &common, &name)?;
                 let merged = NamedReplica::open(&name, peer)?;
                 let mut skipped = Vec::new();
-                merge_local_updates(
+                let mut merged_updates = merge_local_updates(
                     path,
                     &trust_scope,
                     peer,
@@ -111,9 +139,9 @@ impl TeamDocumentReplica {
                     &trusted,
                     &mut skipped,
                 )?;
-                if let Some(remote) = &remote {
-                    let update = SignedUpdate::open(remote, &name, &trust_scope, &trusted)?;
+                if let Some(update) = arrived {
                     merged.apply(&update, key.device_id())?;
+                    merged_updates.push(update);
                 }
                 fold_local_store(&store, &merged)?;
                 if remote.is_none() {
@@ -130,6 +158,9 @@ impl TeamDocumentReplica {
                         &peer_ref_name(peer),
                         &snapshot,
                     )?;
+                }
+                if remote.is_some() {
+                    settlement.settle(&name, &merged_updates, &mut skipped)?;
                 }
                 Ok(Converged { snapshot, skipped })
             },
@@ -258,7 +289,7 @@ fn merge_local_updates(
     replica: &NamedReplica,
     trusted: &HashSet<DeviceId>,
     skipped: &mut Vec<git_engine::SkippedTeamDocumentRef>,
-) -> Result<usize, Error> {
+) -> Result<Vec<VerifiedUpdate>, Error> {
     let own_peer = peer_ref_name(peer);
     let reads = git_engine::read_team_document_updates(path, &replica.name)?;
     if let Some(own) =
@@ -271,16 +302,17 @@ fn merge_local_updates(
         });
     }
     skipped.extend(reads.skipped);
-    let mut merged = 0;
+    let mut merged = Vec::new();
     for update in reads.updates {
         let mut own_signed = false;
         let merge = SignedUpdate::open(&update.bytes, &replica.name, trust_scope, trusted)
             .and_then(|opened| {
                 own_signed = opened.signer() == own_device;
-                replica.apply(&opened, own_device)
+                replica.apply(&opened, own_device)?;
+                Ok(opened)
             });
         match merge {
-            Ok(()) => merged += 1,
+            Ok(opened) => merged.push(opened),
             Err(Error::TeamDocument { reason }) if !own_signed => {
                 skipped.push(git_engine::SkippedTeamDocumentRef {
                     ref_name: update.ref_name,
@@ -310,6 +342,7 @@ pub(crate) fn fold_local_store(
 pub(crate) struct LocalPeer<'a> {
     pub(crate) peer_id: u64,
     pub(crate) trust_scope: &'a str,
+    pub(crate) common: &'a str,
     pub(crate) data_dir: &'a Path,
     pub(crate) vault: &'a dyn team_docs::KeyVault,
 }
@@ -322,48 +355,53 @@ pub(crate) fn synchronise(
     checkpoint: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<TeamDocumentSyncOutcome, Error> {
-    let LocalPeer { peer_id, trust_scope, data_dir, vault } = local;
+    let LocalPeer { peer_id, trust_scope, common, data_dir, vault } = local;
     checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
-    let peer = peer_ref_name(peer_id);
     let store = store::open_peer_sql_store(data_dir)?;
     let key = crate::team_identity::local_device_key(&store, vault, trust_scope)?;
     let trusted = crate::team_identity::trusted_device_set(&store, trust_scope)?;
-    let replica = NamedReplica::open(&request.document, peer_id)?;
+    NamedReplica::open(&request.document, peer_id)?;
     require_claimable_document(&store, &request.document, trust_scope, request.take_ownership)?;
-    let mut skipped = Vec::new();
     git_engine::fetch_team_documents(path, &request.remote_name, credentials, environment)?;
-    git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
-    let merged_updates = merge_local_updates(
-        path,
-        trust_scope,
-        peer_id,
-        key.device_id(),
-        &replica,
-        &trusted,
-        &mut skipped,
-    )?;
-    fold_local_store(&store, &replica)?;
-    claim_document(&store, &request.document, trust_scope, request.take_ownership)?;
-    register_documents(&store, path, trust_scope, Some(&request.document))?;
-    require_git_publishing(&store, trust_scope)?;
-    let sealed = SignedUpdate::seal(&key, &request.document, &replica.document.snapshot()?)?;
-    git_engine::publish_team_document(path, &request.document, &peer, &sealed)?;
-    git_engine::push_team_document(
-        path,
-        &request.remote_name,
-        &request.document,
-        &peer,
-        credentials,
-        checkpoint,
-        environment,
-    )?;
-    Ok(TeamDocumentSyncOutcome {
+    let own = key.device_id();
+    let settlement = Settlement { store: &store, path, trust_scope, own, trusted: &trusted };
+    let mut outcome = TeamDocumentSyncOutcome {
         document: request.document.clone(),
         peer: peer_id,
-        merged_updates,
-        records: replica.document.record_count(),
-        skipped,
-    })
+        merged_updates: 0,
+        records: 0,
+        skipped: Vec::new(),
+    };
+    let mut upcoming = live_generations(&store, &request.document)?.into_iter().next();
+    while let Some(document) = upcoming {
+        let peer_id = store::repository_document_peer(&store, common, &document)?;
+        let peer = peer_ref_name(peer_id);
+        let replica = NamedReplica::open(&document, peer_id)?;
+        git_engine::seed_team_document_ref(path, &request.remote_name, &document, &peer)?;
+        let skipped = &mut outcome.skipped;
+        let merged =
+            merge_local_updates(path, trust_scope, peer_id, own, &replica, &trusted, skipped)?;
+        fold_local_store(&store, &replica)?;
+        claim_document(&store, &document, trust_scope, request.take_ownership)?;
+        register_documents(&store, path, trust_scope, Some(&document))?;
+        require_git_publishing(&store, trust_scope)?;
+        let sealed = SignedUpdate::seal(&key, &document, &replica.document.snapshot()?)?;
+        git_engine::publish_team_document(path, &document, &peer, &sealed)?;
+        git_engine::push_team_document(
+            path,
+            &request.remote_name,
+            &document,
+            &peer,
+            credentials,
+            checkpoint,
+            environment,
+        )?;
+        outcome.merged_updates += merged.len();
+        outcome.records = replica.document.record_count();
+        settlement.settle(&document, &merged, skipped)?;
+        upcoming = next_generation(&store, &document)?;
+    }
+    Ok(outcome)
 }
 
 pub(crate) fn repository_key(admission: &RepositoryAdmission) -> Result<String, Error> {
@@ -461,6 +499,16 @@ impl PeerDocumentReplica {
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
         self.template.converge(document, requester, remote).await
+    }
+
+    pub fn live_generations(&self, document: &str) -> Result<Vec<String>, Error> {
+        live_generations(&self.store, document)
+    }
+
+    pub fn later_generations(&self, document: &str) -> Result<LaterGenerations, Error> {
+        let path = self.template.admission.canonical().to_str();
+        let path = path.ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+        later_generations(&self.store, path, document)
     }
 
     pub fn trusted_devices(&self) -> Result<Vec<String>, Error> {

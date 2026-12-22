@@ -136,7 +136,9 @@ impl OpenSpace {
     ) -> Result<BTreeMap<String, Vec<(u64, u64)>>> {
         let logged: BTreeSet<&str> = rows.iter().filter_map(|(_, row)| merged_into(row)).collect();
         let mut retired = BTreeMap::new();
-        for (current, generations) in self.retired_programmes(&logged)? {
+        for (current, generations) in
+            self.retired_programmes(&logged)?.into_iter().chain(self.retired_reviews()?)
+        {
             let mut entries = Vec::new();
             for RetiredGeneration { name, links_later } in generations {
                 let mut held: Vec<&(u64, StoredSpaceEntry)> = rows

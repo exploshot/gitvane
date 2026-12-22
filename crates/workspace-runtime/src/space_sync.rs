@@ -91,6 +91,8 @@ pub(crate) async fn send(
         outcome.facts_wait = stated.facts_wait;
         outcome.unread = stated.unread;
         outcome.oversized = stated.oversized;
+        let now = now_ms()?;
+        outcome.held.extend(replica.run(move |open| open.hand_over_reviews(now)).await?);
     }
     for document in replica.run(|open| open.owned_documents()).await? {
         let name = document.name();

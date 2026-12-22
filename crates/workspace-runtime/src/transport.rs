@@ -195,6 +195,7 @@ where
             )
             .await?,
             trust_scope: crate::team_identity::trust_scope(&admission)?,
+            common: crate::team_document_sync::repository_key(&admission)?,
         }),
         _ => None,
     };
@@ -308,6 +309,7 @@ impl<'a> LazyPublication<'a> {
 struct TeamPeer {
     peer: u64,
     trust_scope: String,
+    common: String,
 }
 
 struct DispatchScope<'a> {
@@ -366,7 +368,7 @@ fn dispatch_transport(
                 .map(TransportResult::RemoteTip)
         }
         TransportOperation::TeamDocumentSync { request } => {
-            let TeamPeer { peer, trust_scope } = team_peer
+            let TeamPeer { peer, trust_scope, common } = team_peer
                 .ok_or_else(|| Error::Validation { reason: PEER_UNRESOLVED.to_owned() })?;
             crate::team_document_sync::synchronise(
                 path,
@@ -374,6 +376,7 @@ fn dispatch_transport(
                 crate::team_document_sync::LocalPeer {
                     peer_id: peer,
                     trust_scope: &trust_scope,
+                    common: &common,
                     data_dir,
                     vault,
                 },

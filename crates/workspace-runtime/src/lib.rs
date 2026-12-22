@@ -123,6 +123,7 @@ pub mod status_cache;
 pub mod status_coalescer;
 pub mod subproject_path;
 mod team_document_access;
+pub mod team_document_generations;
 pub mod team_document_sync;
 pub mod team_identity;
 pub mod team_thread_mirror;

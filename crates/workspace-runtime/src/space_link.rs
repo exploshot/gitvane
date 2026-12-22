@@ -11,7 +11,7 @@ use crate::team_identity::trust_scope_at;
 
 const HEAD: &str = "HEAD";
 const REMOTE_SEPARATOR: char = '/';
-const SHARED_KINDS: [TeamDocumentKind; 2] =
+pub(crate) const SHARED_KINDS: [TeamDocumentKind; 2] =
     [TeamDocumentKind::Threads, TeamDocumentKind::ReviewState];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -106,7 +106,7 @@ pub(crate) fn register_documents(
     Ok(registered)
 }
 
-fn review_scopes(store: &SqlStore, path: &str) -> Result<BTreeSet<String>> {
+pub(crate) fn review_scopes(store: &SqlStore, path: &str) -> Result<BTreeSet<String>> {
     let mut scopes: BTreeSet<String> = store::reviewed_branches(store)?.into_iter().collect();
     for branch in git_engine::list_branch_refs(path)? {
         let name = match (branch.kind, &branch.remote_name) {

@@ -69,7 +69,8 @@ pub(crate) async fn admit_model_accounts(
         | Command::Flow { command: FlowCommand::Run { command: FlowRunCommand::Resume { .. } } }
             if global.remote.is_some() =>
         {
-            admit_resume(true)?
+            let reason = ModelKeyRefusal::PersonMustResumeRemote;
+            return Err(Error::ModelKeyRefused { reason }.into());
         }
         Command::Agent {
             command: AgentCommand::Run { command: RunCommand::Resume { run_id, .. } },

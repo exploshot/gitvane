@@ -18,7 +18,9 @@ const LEAST_REPLY_TOKENS: u64 = 1_024;
 const LEAST_THINKING_TOKENS: u64 = 1_024;
 const THINKING_BUDGETS: [(&str, &str); 2] =
     [("thinking", "budget_tokens"), ("reasoning", "max_tokens")];
-const MOST_TOKENS_PER_IMAGE: usize = 16_000;
+const BYTES_PER_TEXT_TOKEN: usize = 3;
+const MESSAGES_TOKENS_PER_IMAGE: usize = 4_784;
+const RESPONSES_TOKENS_PER_IMAGE: usize = 16_000;
 const MAX_REPLY_LINE_BYTES: usize = 4 * 1024 * 1024;
 const STREAM_DATA_PREFIX: &[u8] = b"data:";
 const USAGE_FIELD: &[u8] = b"\"usage\"";
@@ -60,10 +62,11 @@ const LINKED_CONTENT_FIELDS: [&str; 3] = ["file_id", "file_url", "file_data"];
 const LINKED_ITEM: &str = "item_reference";
 const IMAGE_URL_FIELD: &str = "image_url";
 const URL_FIELD: &str = "url";
-const INLINE_URL_PREFIX: &str = "data:";
+const INLINE_URL_PREFIX: &str = "data:image/";
 const SOURCE_FIELD: &str = "source";
 const IMAGE_PART: &str = "image";
 const INLINE_SOURCE: &str = "base64";
+const DATA_FIELD: &str = "data";
 const TEXT_SOURCE: &str = "text";
 
 fn content_parts<'a>(value: &'a Value, parts: &mut Vec<&'a Value>) {
@@ -86,6 +89,14 @@ fn set(value: &Value) -> bool {
 fn image_address(part: &Value) -> Option<&str> {
     let image = part.get(IMAGE_URL_FIELD)?;
     image.as_str().or_else(|| image.get(URL_FIELD)?.as_str())
+}
+
+fn picture_data(part: &Value) -> Option<&str> {
+    image_address(part).or_else(|| {
+        let source = part.get(SOURCE_FIELD)?;
+        let inline = source.get(TYPE_FIELD).and_then(Value::as_str) == Some(INLINE_SOURCE);
+        source.get(DATA_FIELD).filter(|_| inline)?.as_str()
+    })
 }
 
 fn outside_the_request(part: &Value) -> bool {
@@ -182,20 +193,25 @@ impl RunSpendMeter {
         let least_reply_tokens = request.least_reply_tokens();
         let least = request.units(least_reply_tokens);
         let most = request.units(request.reply_tokens);
+        let reservation = tokio::spawn(self.claim(least, most)).await.map_err(|_| refused())??;
+        let body = request.within(reservation.reserved)?;
+        Ok((reservation, body))
+    }
+
+    async fn claim(self: Arc<Self>, least: u64, most: u64) -> Result<SpendReservation> {
         let admission = self.store.claim_run_spending(self.spending.clone(), least, most).await?;
         let reason = match admission {
             SpendingAdmission::Reserved(reserved) => {
-                let reservation = SpendReservation {
+                return Ok(SpendReservation {
                     meter: self,
                     reserved,
                     usage: Usage::default(),
                     reported: false,
                     completed: false,
-                    waived: false,
+                    waived: true,
                     settled: false,
                     line: Some(Vec::new()),
-                };
-                return Ok((reservation, request.within(reserved)?));
+                });
             }
             SpendingAdmission::Busy => ModelKeyRefusal::RateLimited,
             SpendingAdmission::Exhausted => ModelKeyRefusal::SpendingLimit,
@@ -217,20 +233,19 @@ impl RunSpendMeter {
         {
             return Err(refused());
         }
-        let images = parts
-            .iter()
-            .filter(|part| image_address(part).is_some() || part.get(SOURCE_FIELD).is_some())
-            .count();
+        let pictures: Vec<&str> = parts.iter().filter_map(|part| picture_data(part)).collect();
+        let images = pictures.len();
+        let picture_bytes: usize = pictures.iter().map(|data| data.len()).sum();
         for field in SURCHARGED_FIELDS {
             request.remove(field);
         }
         if let Some(Value::Array(tools)) = request.get_mut(TOOLS_FIELD) {
             tools.retain(runs_locally);
         }
-        let reply_limit = if url.path().ends_with(MESSAGES_RESOURCE) {
-            MESSAGES_REPLY_LIMIT
+        let (reply_limit, tokens_per_image) = if url.path().ends_with(MESSAGES_RESOURCE) {
+            (MESSAGES_REPLY_LIMIT, MESSAGES_TOKENS_PER_IMAGE)
         } else {
-            RESPONSES_REPLY_LIMIT
+            (RESPONSES_REPLY_LIMIT, RESPONSES_TOKENS_PER_IMAGE)
         };
         let reply_tokens = match request.get(reply_limit) {
             Some(tokens) if set(tokens) => tokens.as_u64().ok_or_else(refused)?,
@@ -250,7 +265,8 @@ impl RunSpendMeter {
             request.insert(PROVIDER_FIELD.to_owned(), highest);
         }
         let body = serde_json::to_vec(&request).map_err(|_| refused())?;
-        let input_tokens = images.saturating_mul(MOST_TOKENS_PER_IMAGE).saturating_add(body.len());
+        let text_tokens = body.len().saturating_sub(picture_bytes).div_ceil(BYTES_PER_TEXT_TOKEN);
+        let input_tokens = images.saturating_mul(tokens_per_image).saturating_add(text_tokens);
         let (input_units, units_per_reply_token) = match &self.price {
             Some(price) => {
                 let cost =
@@ -353,6 +369,10 @@ pub(crate) struct SpendReservation {
 }
 
 impl SpendReservation {
+    pub(crate) fn sent(&mut self) {
+        self.waived = false;
+    }
+
     pub(crate) fn waive(&mut self) {
         self.waived = true;
     }

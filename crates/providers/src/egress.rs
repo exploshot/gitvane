@@ -1336,6 +1336,9 @@ impl EgressService {
                 None => body,
             };
             proxy.connect(&pinned, &ResolvedAnswers(answers), &ApprovedConnector)?;
+            if let Some(spend) = scrubber.as_mut().and_then(|scrubber| scrubber.spend.as_mut()) {
+                spend.sent();
+            }
             let reply = match transport.exchange(&pinned, &request, sent, authorization).await {
                 Ok(reply) => reply,
                 Err(error) => {

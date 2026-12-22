@@ -20,6 +20,7 @@ use crate::engine::{
     AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS,
     MICROVM_SESSIONS_BY_RUN, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::sql::agent_run_spending::stage_restart;
 use crate::sql::bus::{pending_run_inbox_wake, record_run_inbox_wake, stage_run, sync_agent_run};
 use crate::sql::worker::{PayloadBytes, SqlStore, payload_bytes_of};
 
@@ -803,6 +804,7 @@ pub(crate) fn stage_transition(
             Some(_) => return Err(output_unread(&hex)),
             None => {}
         }
+        stage_restart(snapshot, writes, &hex)?;
     }
     let sequence = last_step_sequence(snapshot, &hex)?.checked_add(1).ok_or_else(persistence)?;
     if step.sequence != sequence {

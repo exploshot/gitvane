@@ -37,4 +37,8 @@ pub enum ModelKeyRefusal {
         "an agent cannot continue work that is paid by key; resume it yourself in GitVane or in your terminal"
     )]
     PersonMustResume,
+    #[error(
+        "an agent cannot resume a run or a flow on a remote host; resume it yourself in GitVane or in your terminal"
+    )]
+    PersonMustResumeRemote,
 }

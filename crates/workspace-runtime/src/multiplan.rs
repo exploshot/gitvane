@@ -27,6 +27,7 @@ use crate::flow_service::FlowService;
 use crate::flows;
 use crate::multiplan_questions::closed_pr_proceeds;
 use crate::repository_scope::RepositoryScope;
+use crate::space_programmes::SharedProgramme;
 use crate::unix_millis;
 
 const LOCAL_APPROVER: &str = "local";
@@ -1352,6 +1353,7 @@ fn standing_state(
     bucket: Option<MultiplanBucket>,
     failing: bool,
     blocked: bool,
+    unavailable: bool,
 ) -> MultiplanStandingState {
     match (pr.status, bucket) {
         (MultiplanPrStatus::Merged, _) => MultiplanStandingState::Merged,
@@ -1360,9 +1362,7 @@ fn standing_state(
         (_, Some(MultiplanBucket::NeedsAnswer)) => MultiplanStandingState::NeedsAnswer,
         _ if failing => MultiplanStandingState::Failing,
         _ if blocked => MultiplanStandingState::Blocked,
-        _ if !matches!(pr.repository_state, MultiplanRepositoryState::Available) => {
-            MultiplanStandingState::Unavailable
-        }
+        _ if unavailable => MultiplanStandingState::Unavailable,
         (_, Some(MultiplanBucket::NeedsApproval)) => MultiplanStandingState::NeedsApproval,
         (MultiplanPrStatus::ReadyMerge, _) => MultiplanStandingState::ReadyToMerge,
         (_, Some(MultiplanBucket::ReadyToBuild)) => MultiplanStandingState::ReadyToBuild,
@@ -1370,7 +1370,10 @@ fn standing_state(
     }
 }
 
-pub fn standings(analysis: &MultiplanAnalysis) -> Result<Vec<MultiplanStanding>> {
+pub fn standings(
+    analysis: &MultiplanAnalysis,
+    shared: Option<&SharedProgramme>,
+) -> Result<Vec<MultiplanStanding>> {
     let snapshot = &analysis.snapshot;
     let prs: HashMap<&str, &MultiplanPr> =
         snapshot.prs.iter().map(|pr| (pr.id.as_str(), pr)).collect();
@@ -1404,7 +1407,11 @@ pub fn standings(analysis: &MultiplanAnalysis) -> Result<Vec<MultiplanStanding>>
                 .map(|blocker| (*blocker).to_owned())
                 .collect();
             let bucket = buckets.get(id).copied();
-            let state = standing_state(pr, bucket, failure.is_some(), !waits_on.is_empty());
+            let reported = shared.is_some_and(|shared| shared.plans.contains_key(id));
+            let unavailable = !matches!(pr.repository_state, MultiplanRepositoryState::Available)
+                && !(reported && pr.status == MultiplanPrStatus::ReadyMerge);
+            let blocked = !waits_on.is_empty();
+            let state = standing_state(pr, bucket, failure.is_some(), blocked, unavailable);
             MultiplanStanding { pr_id: pr.id.clone(), state, failure, waits_on }
         })
         .collect())

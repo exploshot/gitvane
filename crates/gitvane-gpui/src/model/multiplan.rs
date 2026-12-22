@@ -169,17 +169,10 @@ pub struct MultiplanGraphNodeView {
     running: bool,
     state: MultiplanStandingState,
     failure: Option<MultiplanFailure>,
-    pill: PillView,
+    pub pill: PillView,
 }
 
 impl MultiplanGraphNodeView {
-    pub fn pill(&self, reported: bool) -> PillView {
-        if reported && self.state == MultiplanStandingState::Unavailable {
-            return PillView::new(copy::MULTIPLAN_OUTCOME_PLANNED, BadgeTone::Neutral);
-        }
-        self.pill.clone()
-    }
-
     pub fn done(&self) -> bool {
         matches!(self.state, MultiplanStandingState::Merged | MultiplanStandingState::Closed)
     }
@@ -355,6 +348,7 @@ fn standing_pill(
     standing: &MultiplanStanding,
     pr: &MultiplanPr,
     window_start: Option<&str>,
+    reported: bool,
 ) -> PillView {
     let (label, tone) = match standing.state {
         MultiplanStandingState::Merged => (copy::MULTIPLAN_STATUS_MERGED, BadgeTone::Success),
@@ -365,6 +359,9 @@ fn standing_pill(
         }
         MultiplanStandingState::Failing => (failure_label(standing.failure), BadgeTone::Danger),
         MultiplanStandingState::Blocked => (copy::MULTIPLAN_STATUS_BLOCKED, BadgeTone::Warning),
+        MultiplanStandingState::Unavailable if reported => {
+            (copy::MULTIPLAN_OUTCOME_PLANNED, BadgeTone::Neutral)
+        }
         MultiplanStandingState::Unavailable => (
             match repository_notice(pr) {
                 Some(notice) => return PillView::new(notice.pill.label, BadgeTone::Neutral),
@@ -485,6 +482,7 @@ fn node_facts(
 fn node_view(
     analysis: &MultiplanAnalysis,
     standings: &[MultiplanStanding],
+    shared: Option<&SharedProgramme>,
     id: &str,
 ) -> Result<MultiplanGraphNodeView> {
     let snapshot = &analysis.snapshot;
@@ -494,6 +492,7 @@ fn node_view(
     let link = |id: &String| Ok::<_, Error>((id.clone(), near_key(find_pr(snapshot, id)?, pr)));
     let window_start = snapshot.build_window.as_ref().map(|window| window.local_start.as_str());
     let critical = analysis.graph.critical_path.as_ref().filter(|path| path.minutes > 0);
+    let reported = shared.is_some_and(|shared| shared.plans.contains_key(id));
     let running = match standing.state {
         MultiplanStandingState::Merged | MultiplanStandingState::Closed => false,
         MultiplanStandingState::Running => true,
@@ -522,7 +521,7 @@ fn node_view(
         running,
         state: standing.state,
         failure: standing.failure,
-        pill: standing_pill(standing, pr, window_start),
+        pill: standing_pill(standing, pr, window_start, reported),
     })
 }
 
@@ -700,7 +699,7 @@ impl MultiplanGraphView {
             .map(|(target, _)| target)
     }
 
-    fn build(analysis: &MultiplanAnalysis) -> Result<Self> {
+    fn build(analysis: &MultiplanAnalysis, shared: Option<&SharedProgramme>) -> Result<Self> {
         let graph = &analysis.graph;
         let critical = graph.critical_path.as_ref().filter(|path| path.minutes > 0);
         let key_of = |id: &str| {
@@ -711,12 +710,12 @@ impl MultiplanGraphView {
                 .map(|pr| pr.key.clone())
                 .ok_or_else(|| missing_pr_for(id))
         };
-        let scene = MultiplanScene::build(analysis);
-        let standings = standings(analysis)?;
+        let standings = standings(analysis, shared)?;
+        let scene = MultiplanScene::build(analysis, &standings);
         let nodes = scene
             .cards
             .iter()
-            .map(|card| node_view(analysis, &standings, &card.pr_id))
+            .map(|card| node_view(analysis, &standings, shared, &card.pr_id))
             .collect::<Result<Vec<_>>>()?;
         let path_line = critical
             .map(|path| {
@@ -839,12 +838,12 @@ impl MultiplanAnalysisView {
         }
     }
 
-    pub fn build(analysis: &MultiplanAnalysis) -> Result<Self> {
+    pub fn build(analysis: &MultiplanAnalysis, shared: Option<&SharedProgramme>) -> Result<Self> {
         let snapshot = &analysis.snapshot;
         Ok(Self {
             id: snapshot.multiplan.id.clone(),
             title: snapshot.multiplan.title.clone(),
-            graph: MultiplanGraphView::build(analysis)?,
+            graph: MultiplanGraphView::build(analysis, shared)?,
             queue: queue_groups(analysis)?,
             totals: copy::multiplan_totals(
                 snapshot.prs.len(),
@@ -1107,7 +1106,7 @@ impl MultiplanTab {
         if self.wanted != Some(analysis.snapshot.multiplan.revision) {
             return Ok(());
         }
-        let view = MultiplanAnalysisView::build(analysis)?;
+        let view = MultiplanAnalysisView::build(analysis, None)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }
@@ -1291,12 +1290,12 @@ impl MultiplanTab {
         let graph = &self.shown()?.graph;
         let world = self.canvas.viewport().to_world(click);
         let hit = hit_test(&graph.scene().nodes, world).and_then(|slot| graph.id_at(slot));
-        match hit {
-            Some(id) if self.graph_focus() == Some(id.as_str()) => return Some(id),
-            Some(id) => self.set_focus(id),
+        let opens = self.graph_focus() == hit.as_deref();
+        match &hit {
+            Some(id) => self.set_focus(id.clone()),
             None => self.graph_focus = None,
         }
-        None
+        hit.filter(|_| opens)
     }
 
     pub fn settle_graph(&mut self, size: Point2) {
@@ -1799,7 +1798,7 @@ impl MultiplanTab {
         {
             return Ok(());
         }
-        let mut view = MultiplanAnalysisView::build(shown)?;
+        let mut view = MultiplanAnalysisView::build(shown, self.current_shared().as_deref())?;
         view.queue = queue_groups(analysis)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));

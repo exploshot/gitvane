@@ -265,11 +265,11 @@ fn programme_page(
     v_flex().flex_1().gap_3().child(header).children(confirmation).child(body)
 }
 
-fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect) -> Div {
+fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect, dimmed: bool) -> Div {
     let scale = tab.canvas.viewport().scale;
     let far = DetailLevel::from_zoom(scale) == DetailLevel::Far;
     let report = tab.plan_report(&node.id);
-    let pill = node.pill(report.is_some());
+    let tone = if dimmed { BadgeTone::Neutral } else { node.pill.tone };
     let kind = copy::multiplan_card_key(&node.key, node.rank, tab.is_changed(&node.id));
     let blockers: Vec<&str> = node
         .waits_on
@@ -289,11 +289,11 @@ fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect) -> 
             .chain(facts)
             .collect::<Vec<_>>()
             .join(copy::MULTIPLAN_META_SEPARATOR),
-        accent: pill.tone.color(),
+        accent: tone.color(),
         bar: true,
         rect,
         selected: tab.graph_focus() == Some(node.id.as_str()),
-        state: Some((pill.tone, pill.label.as_str())),
+        state: Some((tone, node.pill.label.as_str())),
         scale: if far { theme::MULTIPLAN_SUMMARY_SCALE } else { scale },
         label_lines: if far {
             theme::MULTIPLAN_FAR_LABEL_LINES
@@ -331,7 +331,6 @@ fn focus_links(
 fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Option<Div> {
     let node = graph.node(tab.graph_focus()?)?;
     let report = tab.plan_report(&node.id);
-    let pill = node.pill(report.is_some());
     let open = |id: &'static str, label: &'static str, action: MultiplanAction| {
         secondary_button(id, label, tap(on, action))
     };
@@ -360,7 +359,7 @@ fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Opti
             .child(
                 panel_header(copy::MULTIPLAN_FOCUS_TITLE)
                     .p_0()
-                    .child(badge(pill.label, pill.tone))
+                    .child(badge(node.pill.label.clone(), node.pill.tone))
                     .child(icon_button(
                         MULTIPLAN_FOCUS_CLEAR_ID,
                         IconName::X,
@@ -430,12 +429,16 @@ fn dependencies(
     let lit = tab.lit(view);
     let cards = visible_cards(scene, viewport, |slot, rect| {
         let node = view.nodes().nth(slot)?;
-        let light = match &lit {
-            Some(lit) if !lit.contains(&slot) => theme::MULTIPLAN_DIMMED_OPACITY,
-            None if node.done() => theme::MULTIPLAN_DONE_OPACITY,
-            _ => theme::MULTIPLAN_UNDIMMED_OPACITY,
+        let dimmed = match &lit {
+            Some(lit) => !lit.contains(&slot),
+            None => node.done(),
         };
-        Some(graph_node(node, tab, rect).opacity(view.node_opacity(slot)? * light))
+        let light = if dimmed {
+            theme::MULTIPLAN_DIMMED_OPACITY
+        } else {
+            theme::MULTIPLAN_UNDIMMED_OPACITY
+        };
+        Some(graph_node(node, tab, rect, dimmed).opacity(view.node_opacity(slot)? * light))
     });
     let labels =
         (detail == DetailLevel::Near).then_some(EdgeLabels { obstacles: &[], strict: false });

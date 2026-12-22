@@ -15,6 +15,7 @@ use workspace_runtime::multiplan::{
     mint_build_local_pr_id, multiplan_build_local_pr_id, multiplan_local_pr_id, queued_builds,
     ready_build_package, require_flow_merge_identity, standings,
 };
+use workspace_runtime::space_programmes::{PlanReport, ProgrammeAuthor, SharedProgramme};
 
 const MULTIPLAN_ID: &str = "multiplan-1";
 const FIRST_ID: &str = "pr-1";
@@ -1026,7 +1027,8 @@ fn standings_name_the_blockers_even_inside_a_cycle() {
         edge("b", "a", MultiplanDependencyKind::MergeFirst),
         edge("c", "b", MultiplanDependencyKind::MergeFirst),
     ];
-    let found = standings(&analyse_multiplan(&plan, None).expect("analysis")).expect("standings");
+    let found =
+        standings(&analyse_multiplan(&plan, None).expect("analysis"), None).expect("standings");
     let of = |id: &str| found.iter().find(|held| held.pr_id == id).expect("standing");
     assert_eq!(found.len(), 4);
     assert_eq!(
@@ -1041,4 +1043,31 @@ fn standings_name_the_blockers_even_inside_a_cycle() {
         (of("c").state, of("d").state),
         (MultiplanStandingState::Merged, MultiplanStandingState::Running)
     );
+}
+
+#[test]
+fn a_reported_ready_pull_request_stands_ready_without_a_local_repository() {
+    let mut plan = snapshot(vec![
+        pr("theirs", MultiplanPrStatus::ReadyMerge),
+        pr("ours", MultiplanPrStatus::ReadyMerge),
+    ]);
+    for pr in &mut plan.prs {
+        pr.repository_state = MultiplanRepositoryState::NotOpenedLocally;
+    }
+    let author = ProgrammeAuthor { device_id: "device".to_owned(), label: None };
+    let shared = SharedProgramme {
+        snapshot: plan.clone(),
+        authors: Vec::new(),
+        plans: [("theirs".to_owned(), PlanReport { author, facts: None })].into(),
+        cut: false,
+    };
+    let analysis = analyse_multiplan(&plan, None).expect("analysis");
+    let states: Vec<_> = standings(&analysis, Some(&shared))
+        .expect("standings")
+        .into_iter()
+        .map(|held| (held.pr_id, held.state))
+        .collect();
+    assert_eq!(states.len(), 2);
+    assert!(states.contains(&("theirs".to_owned(), MultiplanStandingState::ReadyToMerge)));
+    assert!(states.contains(&("ours".to_owned(), MultiplanStandingState::Unavailable)));
 }

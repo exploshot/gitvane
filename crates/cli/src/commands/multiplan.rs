@@ -541,7 +541,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                     .await?
                 }
             };
-            let standings = multiplan::standings(&analysis)?;
+            let standings = multiplan::standings(&analysis, reported.as_ref())?;
             let text = format!(
                 "{}\t{}\n{}{}",
                 analysis.snapshot.multiplan.id,

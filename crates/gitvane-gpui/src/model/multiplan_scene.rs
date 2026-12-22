@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use shared_types::multiplan::{
-    MultiplanAnalysis, MultiplanDependency, MultiplanDependencyKind, MultiplanPr, MultiplanPrStatus,
+    MultiplanAnalysis, MultiplanDependency, MultiplanDependencyKind, MultiplanPr, MultiplanStanding,
 };
 
 use super::edge_router::route_edges;
@@ -13,7 +13,7 @@ use crate::theme;
 fn edge_label(
     edge: &MultiplanDependency,
     prs: &HashMap<&str, &MultiplanPr>,
-    unmerged: &BTreeSet<&str>,
+    waiting: &BTreeSet<(&str, &str)>,
     relates: bool,
 ) -> String {
     let rationale = match (&edge.evidence, edge.kind) {
@@ -24,7 +24,9 @@ fn edge_label(
         (None, MultiplanDependencyKind::MergeFirst) => copy::MULTIPLAN_EDGE_MERGE_FIRST.to_owned(),
     };
     match (prs.get(edge.from_pr_id.as_str()), relates) {
-        (Some(blocker), false) if unmerged.contains(blocker.id.as_str()) => {
+        (Some(blocker), false)
+            if waiting.contains(&(edge.to_pr_id.as_str(), edge.from_pr_id.as_str())) =>
+        {
             copy::multiplan_edge_blocked(&rationale, &blocker.key)
         }
         (None, false) => copy::multiplan_edge_blocker_unknown(&rationale),
@@ -73,14 +75,12 @@ pub struct MultiplanScene {
 }
 
 impl MultiplanScene {
-    pub fn build(analysis: &MultiplanAnalysis) -> Self {
+    pub fn build(analysis: &MultiplanAnalysis, standings: &[MultiplanStanding]) -> Self {
         let graph = &analysis.graph;
         let critical = graph.critical_path.as_ref().filter(|path| path.minutes > 0);
-        let unmerged: BTreeSet<&str> = graph
-            .nodes
+        let waiting: BTreeSet<(&str, &str)> = standings
             .iter()
-            .filter(|pr| pr.status != MultiplanPrStatus::Merged)
-            .map(|pr| pr.id.as_str())
+            .flat_map(|held| held.waits_on.iter().map(|id| (held.pr_id.as_str(), id.as_str())))
             .collect();
         let steps = build_steps(graph);
         let mut visible: Vec<(usize, &MultiplanPr)> =
@@ -136,7 +136,7 @@ impl MultiplanScene {
                         from,
                         to,
                         dash: relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX),
-                        label: Some(edge_label(edge, &prs, &unmerged, relates)),
+                        label: Some(edge_label(edge, &prs, &waiting, relates)),
                         pinned: None,
                         lit: !relates && on_critical_edge(critical, edge),
                         directed: !relates,

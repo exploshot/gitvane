@@ -472,6 +472,13 @@ pub fn canvas_layers(
         .map(|node| viewport.screen_rect(node))
         .chain(labels.iter().flat_map(|rules| rules.obstacles.iter().copied()))
         .collect();
+    if focus.lanes {
+        obstacles.extend(frames.iter().map(|(title, rect)| Rect {
+            width: label_width(title) + inset,
+            height: FRAME_HEADER_PX,
+            ..*rect
+        }));
+    }
     let strict = labels.as_ref().is_some_and(|rules| rules.strict);
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
@@ -505,7 +512,7 @@ pub fn canvas_layers(
                 obstacles.push(Rect::new(start.0, start.1 - height * HALF, width, height));
                 pinned.push(edge_label(label, width, (start.0 + width * HALF, start.1)));
             }
-            (Some(label), None, true) => {
+            (Some(label), None, true) if tone != EdgeTone::Dimmed => {
                 routed.push((screen, label, edge.lit || edge.dash.is_none()))
             }
             _ => {}

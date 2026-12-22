@@ -268,23 +268,21 @@ impl PullRequestPanel {
 
     fn refresh_shared(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.shared_programmes();
-        self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLANS,
-            copy::MULTIPLAN_SHARED_FAILED,
-            self.multiplan_generation,
-            loading,
-            cx,
-            |panel, shared, cx| {
-                if !panel.hold_shared(shared, cx) {
-                    return;
+        let generation = self.multiplan_generation;
+        self.spawn_tracked(copy::JOB_LOADING_MULTIPLANS, loading, cx, move |panel, outcome, cx| {
+            if panel.multiplan_generation != generation {
+                return;
+            }
+            match outcome.map(|shared| panel.hold_shared(shared, cx)) {
+                Ok(true) if panel.multiplan.is_shared() => panel.show_shared(cx),
+                Ok(true) => panel.refresh_multiplan(false, cx),
+                Ok(false) => panel.poll_multiplan(cx),
+                Err(error) => {
+                    panel.report_error(copy::MULTIPLAN_SHARED_FAILED, &error, cx);
+                    panel.poll_multiplan(cx);
                 }
-                if panel.multiplan.is_shared() {
-                    panel.show_shared(cx);
-                } else {
-                    panel.refresh_multiplan(false, cx);
-                }
-            },
-        );
+            }
+        });
     }
 
     fn refresh_multiplan(&mut self, mark_read: bool, cx: &mut Context<Self>) {
@@ -1116,7 +1114,6 @@ impl PullRequestPanel {
                 let shared = panel.update(cx, |panel, cx| {
                     if panel.multiplan.selected {
                         panel.refresh_shared(cx);
-                        panel.poll_multiplan(cx);
                     }
                     panel.multiplan.is_shared()
                 });

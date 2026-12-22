@@ -154,4 +154,6 @@ fn modifies(event: &Event, file_name: &OsStr) -> bool {
         ) && event.paths.iter().any(|path| path.file_name() == Some(file_name))
 }
 
-#[cfg(test)] #[path = "../../tests/unit/foreign_commits.rs"] mod tests;
+#[cfg(test)]
+#[path = "../../tests/unit/foreign_commits.rs"]
+mod tests;

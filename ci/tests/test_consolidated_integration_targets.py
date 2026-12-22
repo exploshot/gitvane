@@ -20,9 +20,7 @@ EXPECTED_MODULES = {
     'crates/gitvane-gpui': ('gitvane-gpui', 83),
 }
 STANDALONE_TARGETS = {
-    'crates/git-engine': {'tests/private/main.rs'},
     'crates/store': {'tests/owned_remote_data.rs'},
-    'crates/workspace-runtime': {'tests/status_cache.rs'},
 }
 MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500

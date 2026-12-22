@@ -549,4 +549,6 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
     }
 }
 
-#[cfg(all(test, unix))] #[path = "../../tests/unit/review_local.rs"] mod tests;
+#[cfg(all(test, unix))]
+#[path = "../../tests/unit/review_local.rs"]
+mod tests;

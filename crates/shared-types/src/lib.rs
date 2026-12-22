@@ -1970,4 +1970,6 @@ pub use repository_provider_link::{
     UnrecognizedRemote,
 };
 
-#[cfg(test)] #[path = "../tests/unit/validation_helpers.rs"] mod validation_helpers_tests;
+#[cfg(test)]
+#[path = "../tests/unit/validation_helpers.rs"]
+mod validation_helpers_tests;

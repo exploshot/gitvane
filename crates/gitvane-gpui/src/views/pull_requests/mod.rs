@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -22,6 +22,7 @@ use shared_types::CiInsights;
 use shared_types::ViewerTeams;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
+use store::SavedPaneWidths;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::{
@@ -61,6 +62,7 @@ use crate::organisms::{
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
+use crate::views::repository::WriteQueue;
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
     RepositoryView, open_external, pull_request_command_work, spawn_ci_insights,
@@ -185,6 +187,7 @@ pub struct PullRequestPanel {
     detail: SplitLayout,
     nav: SplitLayout,
     drag: Option<SplitDrag>,
+    pane_save: Rc<RefCell<WriteQueue<SavedPaneWidths>>>,
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
@@ -252,6 +255,7 @@ impl PullRequestPanel {
             detail: SplitLayout::new(SplitSide::PullRequest),
             nav: SplitLayout::new(SplitSide::Sidebar),
             drag: None,
+            pane_save: Rc::default(),
             bar: PullRequestBarState::default(),
             ci: None,
             conversation: None,
@@ -262,6 +266,7 @@ impl PullRequestPanel {
         };
         Self::drive_presence(cx);
         Self::drive_sync(cx);
+        Self::restore_panes(runtime.pane_widths(), messages.clone(), cx);
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1093,6 +1098,50 @@ impl PullRequestPanel {
         }
     }
 
+    fn restore_panes(
+        loading: RuntimeFuture<Option<SavedPaneWidths>>,
+        messages: Entity<MessageCentre>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let saved = match loading.await {
+                Ok(saved) => saved,
+                Err(error) => {
+                    let detail = Some(failure_detail(&error));
+                    deliver_from_task(&messages, copy::PR_PANES_RESTORE_FAILED, detail, cx);
+                    return;
+                }
+            };
+            if let (Some(panel), Some(saved)) = (this.upgrade(), saved) {
+                panel.update(cx, |panel, cx| {
+                    panel.nav = SplitLayout::restored(SplitSide::Sidebar, saved.nav);
+                    panel.detail = SplitLayout::restored(SplitSide::PullRequest, saved.detail);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn save_panes(&self, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        WriteQueue::spawn(
+            &self.pane_save,
+            SavedPaneWidths { nav: self.nav.width(), detail: self.detail.width() },
+            copy::PR_PANES_SAVE_FAILED,
+            self.messages.clone(),
+            move |widths| runtime.save_pane_widths(widths),
+            cx,
+        );
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            self.save_panes(cx);
+        }
+        cx.notify();
+    }
+
     fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
         let width = self.layout(side).width();
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
@@ -1101,6 +1150,7 @@ impl PullRequestPanel {
 
     fn reset_split(&mut self, side: SplitSide, cx: &mut Context<Self>) {
         *self.layout(side) = SplitLayout::new(side);
+        self.save_panes(cx);
         cx.notify();
     }
 
@@ -1118,10 +1168,10 @@ impl PullRequestPanel {
         if event.pressed_button == Some(MouseButton::Left) {
             let side = drag.side();
             self.layout(side).set_width(drag.size_at(side.pointer(event.position)));
+            cx.notify();
         } else {
-            self.drag = None;
+            self.end_drag(cx);
         }
-        cx.notify();
     }
 }
 
@@ -1403,10 +1453,7 @@ impl Render for PullRequestPanel {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    this.drag = None;
-                    cx.notify()
-                }),
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.search_key(event, window, cx)

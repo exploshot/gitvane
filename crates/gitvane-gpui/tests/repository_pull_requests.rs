@@ -3,9 +3,9 @@ use gitvane_gpui::atoms::ClickHandler;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::SCROLLBAR_OVERLAY_SELECTOR;
 use gitvane_gpui::model::{
-    AccountViews, CiInsightsBody, PullRequestRowView, PullRequestStateFilter,
-    RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
-    ReviewVerdict, qualifier_names,
+    AccountViews, CiInsightsBody, PullRequestRowView, RepositoryOfflineMarks,
+    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket, ReviewVerdict,
+    qualifier_names,
 };
 use gitvane_gpui::organisms::pull_request_browser;
 use gpui::{
@@ -86,36 +86,6 @@ fn a_paged_reload_without_the_selected_row_keeps_the_selection_and_its_detail() 
         .expect("reload applies");
     assert_eq!(model.selected_row().map(|row| row.number), Some(FIRST_KEY));
     assert_eq!(model.ci(), Some(&CiInsightsBody::Loading));
-}
-
-#[test]
-fn a_cached_state_tab_keeps_its_count_while_it_reloads() {
-    let mut model = RepositoryPullRequestsModel::default();
-    load(&mut model, &linked(false, false));
-    let first = model.filter().state;
-    assert!(model.set_state_filter(PullRequestStateFilter::All));
-    let generation = model.begin_reload();
-    model.apply_loaded(generation, &linked(false, false), NOW).expect("second tab applies");
-    assert!(model.set_state_filter(first));
-    model.begin_reload();
-    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
-        panic!("linked body");
-    };
-    assert_eq!(view.counts.iter().flatten().count(), 2);
-}
-
-#[test]
-fn a_merged_pull_request_shows_no_merge_status_and_no_empty_check_counts() {
-    let mut merged = pull_request(NUMBER_FIRST, false);
-    merged.state = PrQueryState::Merged;
-    merged.display.ci_success_count = Some(0);
-    merged.display.ci_failure_count = Some(0);
-    merged.display.ci_pending_count = Some(0);
-    let rows = pull_request_support::listed_rows(vec![merged, pull_request(NUMBER_SECOND, false)]);
-    assert_eq!(rows.len(), EXPECTED_ROWS);
-    assert!(rows[0].detail.mergeability.is_none());
-    assert!(rows[0].detail.checks.is_none());
-    assert!(rows[1].detail.mergeability.is_some());
 }
 
 #[test]

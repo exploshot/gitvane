@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::{
     PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
@@ -41,6 +42,7 @@ const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
 const CI_COUNT_FIELD: &str = "count";
 pub(crate) const ROLLUP_FAILURE: &str = "failure";
 pub(crate) const ROLLUP_SUCCESS: &str = "success";
+const ROLLUP_CANCELLED: &str = "cancelled";
 pub(crate) const ROLLUP_PENDING: &str = "pending";
 pub(crate) const ROLLUP_EXPECTED: &str = "expected";
 pub(crate) const REVIEWER_KIND_FIELD: &str = "reviewRequests.requestedReviewer.__typename";
@@ -67,6 +69,7 @@ macro_rules! scalar_conversions {
     ($name:ident, $module:ident) => {
         pub(crate) mod $name {
             use shared_errors::Result;
+            use shared_types::check_outcome::CheckOutcome;
 
             use crate::contract::sync::{
                 PullRequestReviewDecision, PullRequestReviewerState, PullRequestSyncState,
@@ -152,9 +155,58 @@ macro_rules! scalar_conversions {
                     }
                 }
             }
+
+            pub(crate) fn commit_status(raw: generated::StatusState) -> Result<CheckOutcome> {
+                match rollup(raw)? {
+                    ROLLUP_EXPECTED | ROLLUP_PENDING => Ok(CheckOutcome::Pending),
+                    settled => Ok(CheckOutcome::of(settled)),
+                }
+            }
+
+            pub(crate) fn check_run(raw: generated::CheckRunState) -> Result<CheckOutcome> {
+                use generated::CheckRunState as State;
+                match raw {
+                    State::SUCCESS => Ok(CheckOutcome::Passed),
+                    State::FAILURE
+                    | State::ACTION_REQUIRED
+                    | State::STARTUP_FAILURE
+                    | State::TIMED_OUT => Ok(CheckOutcome::Failed),
+                    State::CANCELLED => Ok(CheckOutcome::Cancelled),
+                    State::PENDING | State::IN_PROGRESS | State::QUEUED | State::WAITING => {
+                        Ok(CheckOutcome::Pending)
+                    }
+                    State::COMPLETED | State::NEUTRAL | State::SKIPPED | State::STALE => {
+                        Ok(CheckOutcome::Neutral)
+                    }
+                    State::Other(_) => Err(wire::rejected("statusCheckRollup.contexts.state")),
+                }
+            }
         }
     };
 }
+
+macro_rules! checks_rollup {
+    ($scalars:ident, $rollup:expr) => {{
+        let rollup = $rollup;
+        let runs = rollup.contexts.check_run_counts_by_state;
+        let statuses = rollup.contexts.status_context_counts_by_state;
+        runs.zip(statuses)
+            .map(|(runs, statuses)| {
+                $crate::github_sync::CiCounts::of(
+                    runs.into_iter().map(|row| ($scalars::check_run(row.state), row.count)).chain(
+                        statuses
+                            .into_iter()
+                            .map(|row| ($scalars::commit_status(row.state), row.count)),
+                    ),
+                )
+            })
+            .transpose()
+            .and_then(|counts| {
+                Ok($crate::github_sync::Ci::new($scalars::rollup(rollup.state)?, counts))
+            })
+    }};
+}
+pub(crate) use checks_rollup;
 
 scalar_conversions!(sync_scalars, pull_request_sync_page);
 scalar_conversions!(inbox_scalars, pull_request_inbox_page);
@@ -225,26 +277,31 @@ pub(crate) struct Reviews {
 }
 
 #[derive(Default)]
-struct CiCounts {
+pub(crate) struct CiCounts {
     success: i64,
     failure: i64,
+    cancelled: i64,
     pending: i64,
 }
 
-enum CiBucket {
-    Success,
-    Failure,
-    Pending,
-    Ignored,
-}
-
 impl CiCounts {
-    fn add(&mut self, bucket: CiBucket, count: i64) -> Result<()> {
-        let total = match bucket {
-            CiBucket::Success => &mut self.success,
-            CiBucket::Failure => &mut self.failure,
-            CiBucket::Pending => &mut self.pending,
-            CiBucket::Ignored => return non_negative(count, CI_COUNT_FIELD).map(drop),
+    pub(crate) fn of(rows: impl Iterator<Item = (Result<CheckOutcome>, i64)>) -> Result<Self> {
+        let mut counts = Self::default();
+        for (outcome, count) in rows {
+            counts.add(outcome?, count)?;
+        }
+        Ok(counts)
+    }
+
+    fn add(&mut self, outcome: CheckOutcome, count: i64) -> Result<()> {
+        let total = match outcome {
+            CheckOutcome::Passed => &mut self.success,
+            CheckOutcome::Failed => &mut self.failure,
+            CheckOutcome::Cancelled => &mut self.cancelled,
+            CheckOutcome::Running | CheckOutcome::Pending => &mut self.pending,
+            CheckOutcome::Neutral | CheckOutcome::Unknown => {
+                return non_negative(count, CI_COUNT_FIELD).map(drop);
+            }
         };
         *total = total
             .checked_add(non_negative(count, CI_COUNT_FIELD)?)
@@ -259,8 +316,10 @@ pub(crate) struct Ci {
 }
 
 impl Ci {
-    pub(crate) fn state_only(rollup: &'static str) -> Self {
-        Self { rollup, counts: None }
+    pub(crate) fn new(rollup: &'static str, counts: Option<CiCounts>) -> Self {
+        let cancelled = rollup == ROLLUP_FAILURE
+            && counts.as_ref().is_some_and(|counts| counts.failure == 0 && counts.cancelled > 0);
+        Self { rollup: if cancelled { ROLLUP_CANCELLED } else { rollup }, counts }
     }
 }
 
@@ -407,33 +466,6 @@ pub(crate) fn non_negative(raw: i64, field: &str) -> Result<i64> {
     if raw < 0 { Err(wire::rejected(field)) } else { Ok(raw) }
 }
 
-fn check_run_bucket(raw: pull_request_sync_page::CheckRunState) -> Result<CiBucket> {
-    use pull_request_sync_page::CheckRunState as State;
-    match raw {
-        State::SUCCESS => Ok(CiBucket::Success),
-        State::FAILURE
-        | State::ACTION_REQUIRED
-        | State::CANCELLED
-        | State::STARTUP_FAILURE
-        | State::TIMED_OUT => Ok(CiBucket::Failure),
-        State::PENDING | State::IN_PROGRESS | State::QUEUED | State::WAITING => {
-            Ok(CiBucket::Pending)
-        }
-        State::COMPLETED | State::NEUTRAL | State::SKIPPED | State::STALE => Ok(CiBucket::Ignored),
-        State::Other(_) => Err(wire::rejected("statusCheckRollup.contexts.state")),
-    }
-}
-
-fn status_bucket(raw: pull_request_sync_page::StatusState) -> Result<CiBucket> {
-    use pull_request_sync_page::StatusState as State;
-    match raw {
-        State::SUCCESS => Ok(CiBucket::Success),
-        State::FAILURE | State::ERROR => Ok(CiBucket::Failure),
-        State::PENDING | State::EXPECTED => Ok(CiBucket::Pending),
-        State::Other(_) => Err(wire::rejected("statusCheckRollup.contexts.state")),
-    }
-}
-
 pub(crate) fn fold_unknown_reviewer_kinds(pull_requests: Option<&mut Value>) {
     let Some(Value::Array(nodes)) = pull_requests else {
         return;
@@ -480,28 +512,8 @@ fn sync_requested(reviewer: Option<SyncReviewer>) -> Option<Requested> {
 }
 
 fn sync_fields(node: SyncNode) -> Result<PullRequestFields> {
-    let ci = node
-        .status_check_rollup
-        .map(|rollup| -> Result<Ci> {
-            let counts = match (
-                rollup.contexts.check_run_counts_by_state,
-                rollup.contexts.status_context_counts_by_state,
-            ) {
-                (Some(runs), Some(statuses)) => {
-                    let mut counts = CiCounts::default();
-                    for row in runs {
-                        counts.add(check_run_bucket(row.state)?, row.count)?;
-                    }
-                    for row in statuses {
-                        counts.add(status_bucket(row.state)?, row.count)?;
-                    }
-                    Some(counts)
-                }
-                _ => None,
-            };
-            Ok(Ci { rollup: sync_scalars::rollup(rollup.state)?, counts })
-        })
-        .transpose()?;
+    let ci =
+        node.status_check_rollup.map(|rollup| checks_rollup!(sync_scalars, rollup)).transpose()?;
     let latest_reviews = node.latest_reviews.map(|page| {
         Page::new(page.page_info.has_next_page, page.nodes, |review| {
             Some(Latest {
@@ -758,10 +770,7 @@ fn parse_record(
         Some(ci) => (Some(ci.rollup.to_owned()), ci.counts),
         None => (None, None),
     };
-    let (ci_success_count, ci_failure_count, ci_pending_count) = match ci_counts {
-        Some(counts) => (Some(counts.success), Some(counts.failure), Some(counts.pending)),
-        None => (None, None, None),
-    };
+    let ci_counts = ci_counts.as_ref();
     let additions = non_negative(fields.additions, "additions")?;
     let deletions = non_negative(fields.deletions, "deletions")?;
     let (first_review_at, review_rounds) = review_flow(fields.reviews)?;
@@ -838,12 +847,16 @@ fn parse_record(
         updated_at,
         display: PullRequestDisplay {
             draft: Some(fields.is_draft),
+            author_avatar_url: None,
             head_branch: (!fields.is_cross_repository).then_some(head_branch),
             base_branch: Some(base_branch),
             ci_rollup: ci_status,
-            ci_success_count,
-            ci_failure_count,
-            ci_pending_count,
+            ci_success_count: ci_counts.map(|counts| counts.success),
+            ci_failure_count: ci_counts.map(|counts| counts.failure),
+            ci_cancelled_count: ci_counts
+                .map(|counts| counts.cancelled)
+                .filter(|cancelled| *cancelled > 0),
+            ci_pending_count: ci_counts.map(|counts| counts.pending),
             reviewers: Some(reviewer_display),
             assignees: Some(assignee_display),
             comment_count: fields

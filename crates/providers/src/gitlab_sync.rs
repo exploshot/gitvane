@@ -801,11 +801,16 @@ fn parse_gitlab_record(
         updated_at,
         display: PullRequestDisplay {
             draft: wire::optional_flag(value, "draft")?,
+            author_avatar_url: wire::optional_object(value, "author")?
+                .map(|author| wire::optional_text(author, "avatar_url"))
+                .transpose()?
+                .flatten(),
             head_branch,
             base_branch: target_branch,
             ci_rollup: facts.ci_status.clone(),
             ci_success_count: None,
             ci_failure_count: None,
+            ci_cancelled_count: None,
             ci_pending_count: None,
             reviewers: reviewer_display,
             assignees: assignee_display,

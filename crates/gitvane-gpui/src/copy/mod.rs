@@ -121,6 +121,8 @@ pub use working_tree::*;
 pub use worktrees_modal::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";
+pub const PR_PANES_RESTORE_FAILED: &str = "Could not restore the pull request pane widths";
+pub const PR_PANES_SAVE_FAILED: &str = "Could not save the pull request pane widths";
 pub const WINDOW_BOUNDS_SAVE_FAILED: &str = "Could not save the window position";
 pub const LEGACY_STATE_DISCARDED: &str = "Records from an earlier profile were discarded";
 pub const LEGACY_STATE_NOTICE_FAILED: &str =

@@ -80,11 +80,15 @@ pub enum PrSyncSummary {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PullRequestDisplay {
     pub draft: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_avatar_url: Option<String>,
     pub head_branch: Option<String>,
     pub base_branch: Option<String>,
     pub ci_rollup: Option<String>,
     pub ci_success_count: Option<i64>,
     pub ci_failure_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ci_cancelled_count: Option<i64>,
     pub ci_pending_count: Option<i64>,
     pub reviewers: Option<Vec<PullRequestReviewerDisplay>>,
     pub assignees: Option<Vec<PullRequestReviewerDisplay>>,

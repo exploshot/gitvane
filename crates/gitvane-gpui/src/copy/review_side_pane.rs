@@ -37,6 +37,7 @@ pub fn diff_thread_replies(count: usize) -> String {
 }
 pub const DIFF_THREAD_FILE_LEVEL: &str = "File comment";
 pub const REVIEW_CHECK_FAILED: &str = "Failed";
+pub const REVIEW_CHECK_CANCELLED: &str = "Cancelled";
 pub const REVIEW_CHECK_RUNNING: &str = "Running";
 pub const REVIEW_CHECK_PASSED: &str = "Passed";
 pub const REVIEW_CHECK_NEUTRAL: &str = "Skipped";

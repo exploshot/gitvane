@@ -198,7 +198,7 @@ mod workers;
 mod worktree_inspection;
 mod write_queue;
 
-use self::write_queue::WriteQueue;
+pub(super) use self::write_queue::WriteQueue;
 use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer};
 use gpui_component::scroll::Scrollable;
 

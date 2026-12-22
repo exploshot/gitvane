@@ -183,8 +183,13 @@ pub fn repo_pr_synced(ago: &str) -> String {
     format!("Synced {ago}")
 }
 
-pub fn repo_pr_checks(success: i64, failure: i64, pending: i64) -> String {
-    format!("{success} passed, {failure} failed, {pending} pending")
+pub fn cancelled_checks(count: i64) -> String {
+    if count > 0 { format!(", {count} cancelled") } else { String::new() }
+}
+
+pub fn repo_pr_checks(success: i64, failure: i64, cancelled: i64, pending: i64) -> String {
+    let cancelled = cancelled_checks(cancelled);
+    format!("{success} passed, {failure} failed{cancelled}, {pending} pending")
 }
 
 pub const REPO_PR_STACK_COLLAPSE: &str = "Collapse stack";

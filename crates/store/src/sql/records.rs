@@ -86,6 +86,7 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
     for count in [
         display.ci_success_count,
         display.ci_failure_count,
+        display.ci_cancelled_count,
         display.ci_pending_count,
         display.comment_count,
         display.additions,
@@ -102,6 +103,7 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
             return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
         }
     }
+    validate_avatar_url(display.author_avatar_url.as_deref())?;
     for actors in [&display.reviewers, &display.assignees].into_iter().flatten() {
         validate_actor_displays(actors)?;
     }
@@ -132,17 +134,20 @@ fn validate_actor_displays(actors: &[shared_types::PullRequestReviewerDisplay]) 
     }
     for actor in actors {
         validate_login(&actor.login)?;
-        if let Some(avatar_url) = &actor.avatar_url {
-            validate_text_field(avatar_url, MAX_AVATAR_URL_BYTES)?;
-            let parsed = url::Url::parse(avatar_url).map_err(|_| Error::Validation {
-                reason: INVALID_PULL_REQUEST_DISPLAY.to_owned(),
-            })?;
-            if parsed.scheme() != "https" && parsed.scheme() != "http" {
-                return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
-            }
-        }
+        validate_avatar_url(actor.avatar_url.as_deref())?;
     }
     Ok(())
+}
+
+fn validate_avatar_url(avatar_url: Option<&str>) -> Result<()> {
+    let Some(avatar_url) = avatar_url else {
+        return Ok(());
+    };
+    validate_text_field(avatar_url, MAX_AVATAR_URL_BYTES)?;
+    match url::Url::parse(avatar_url) {
+        Ok(parsed) if matches!(parsed.scheme(), "https" | "http") => Ok(()),
+        _ => Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() }),
+    }
 }
 
 pub(crate) fn validate_provider_origin(host: &ProviderHost, origin: &str) -> Result<()> {

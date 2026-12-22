@@ -338,6 +338,39 @@ async fn inbox_rejects_items_outside_the_authenticated_viewers_bucket() {
 }
 
 #[tokio::test]
+async fn a_pull_request_with_only_cancelled_checks_is_cancelled_not_failed() {
+    let scope = cloud_scope();
+    let rolled_up = |id: i64, number: u32, states: &[(&str, i64)]| {
+        let mut node = Node::open(id, number, 42, "octocat/hello-world").json();
+        let runs: Vec<Value> =
+            states.iter().map(|(state, count)| json!({ "state": state, "count": count })).collect();
+        node["statusCheckRollup"] = json!({
+            "state": "FAILURE",
+            "contexts": { "checkRunCountsByState": runs, "statusContextCountsByState": [] }
+        });
+        node
+    };
+    let nodes = vec![
+        rolled_up(7101, 3, &[("SUCCESS", 2), ("CANCELLED", 1)]),
+        rolled_up(7102, 4, &[("FAILURE", 1), ("CANCELLED", 1)]),
+    ];
+    let transport = ScriptedTransport::new(vec![search_reply(nodes, None)]);
+    let adapter = adapter(&scope, transport);
+
+    let page = fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
+
+    let seen: Vec<_> = page
+        .items()
+        .iter()
+        .map(|row| {
+            let display = &row.item.display;
+            (display.ci_rollup.as_deref(), display.ci_failure_count, display.ci_cancelled_count)
+        })
+        .collect();
+    assert_eq!(seen, [(Some("cancelled"), Some(0), Some(1)), (Some("failure"), Some(1), Some(1))]);
+}
+
+#[tokio::test]
 async fn ngg_4163_inbox_rows_carry_the_pull_request_description() {
     const DESCRIPTION: &str = "Fixes the flaky sync";
     let scope = cloud_scope();

@@ -402,6 +402,9 @@ pub(super) fn check_badge(state: ReviewCheckState) -> Div {
         ReviewCheckState::Failed => {
             icon_badge(IconName::CircleX, copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
         }
+        ReviewCheckState::Cancelled => {
+            icon_badge(IconName::TriangleAlert, copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning)
+        }
         ReviewCheckState::Running => {
             icon_badge(IconName::Loader, copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
         }

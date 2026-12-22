@@ -94,6 +94,11 @@ impl SplitLayout {
         Self { width: side.default_size(), collapsed: false }
     }
 
+    pub fn restored(side: SplitSide, width: f32) -> Self {
+        let (min, max) = side.bounds();
+        Self { width: width.clamp(min, max), collapsed: false }
+    }
+
     pub fn width(&self) -> f32 {
         self.width
     }

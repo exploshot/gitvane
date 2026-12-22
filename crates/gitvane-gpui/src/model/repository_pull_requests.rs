@@ -211,7 +211,8 @@ impl RowContext<'_> {
             .filter(|number| *number > 0)
             .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
         let signals = ViewerSignals::of(pull_request, *viewer, scope);
-        let requested = (signals.review_requested && pull_request.state == PrQueryState::Open)
+        let requested = signals
+            .review_requested
             .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
         let reference_urls =
             kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
@@ -817,6 +818,7 @@ impl RepositoryPullRequestsModel {
                     counts: NO_COUNTS,
                 },
             };
+            next.loading = true;
             next.paging = false;
             let previous = std::mem::replace(view, next);
             self.state_views.insert(previous_state, previous);

@@ -3,6 +3,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanApproval, MultiplanCiStatus, MultiplanDependency,
     MultiplanDependencyKind, MultiplanGroup, MultiplanPr, MultiplanPrLiveState, MultiplanPrSource,
@@ -28,21 +29,12 @@ const PROVIDER_PR_UNAVAILABLE: MultiplanRepositoryState =
     MultiplanRepositoryState::NotOpenedLocally;
 
 fn provider_ci_status(status: Option<&str>) -> Result<MultiplanCiStatus> {
-    match status {
-        Some("success") => Ok(MultiplanCiStatus::Green),
-        Some("failure" | "canceled") => Ok(MultiplanCiStatus::Red),
-        Some(
-            "created"
-            | "waiting_for_resource"
-            | "preparing"
-            | "pending"
-            | "running"
-            | "expected"
-            | "manual"
-            | "scheduled",
-        ) => Ok(MultiplanCiStatus::Running),
-        None | Some("skipped") => Ok(MultiplanCiStatus::Unknown),
-        Some(_) => Err(rejected(MultiplanRejection::InvalidState)),
+    match status.map(CheckOutcome::of) {
+        Some(CheckOutcome::Passed) => Ok(MultiplanCiStatus::Green),
+        Some(CheckOutcome::Failed | CheckOutcome::Cancelled) => Ok(MultiplanCiStatus::Red),
+        Some(CheckOutcome::Running | CheckOutcome::Pending) => Ok(MultiplanCiStatus::Running),
+        None | Some(CheckOutcome::Neutral) => Ok(MultiplanCiStatus::Unknown),
+        Some(CheckOutcome::Unknown) => Err(rejected(MultiplanRejection::InvalidState)),
     }
 }
 

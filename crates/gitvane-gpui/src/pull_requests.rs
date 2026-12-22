@@ -342,6 +342,19 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move { undefer_pull_request(environment.store(), &key).await })
     }
 
+    pub fn pane_widths(&self) -> RuntimeFuture<Option<store::SavedPaneWidths>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { store::get_pull_request_panes(environment.store()) })
+    }
+
+    pub fn save_pane_widths(&self, widths: store::SavedPaneWidths) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        run_on(
+            &self.handle,
+            async move { store::put_pull_request_panes(environment.store(), &widths) },
+        )
+    }
+
     pub fn saved(&self) -> RuntimeFuture<SavedSnapshot> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { load_saved(environment.store()).await })

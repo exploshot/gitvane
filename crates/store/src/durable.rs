@@ -16,7 +16,7 @@ use crate::schema::{
     WORKSPACE_SESSION_CURRENT_SLOT,
 };
 use crate::settings_file::{self, SavedSettings};
-use crate::window_bounds::SavedWindowBounds;
+use crate::window_bounds::{SavedPaneWidths, SavedWindowBounds};
 
 pub const DURABLE_RECORD_ENCODING_VERSION: u8 = 1;
 pub const DURABLE_RECORD_BUDGET_BYTES: usize = 256 * 1024;
@@ -27,6 +27,7 @@ const UNKNOWN_ENCODING_OPERATION: &str = "durable_unknown_encoding";
 const EMPTY_VALUE_DETAIL: &str = "durable record value is empty";
 const IDENTITY_OPERATION: &str = "durable_store_identity";
 const SCHEDULED_ADVISORY_CORPUS_KEY: &str = "scheduled_advisory_corpus";
+const PULL_REQUEST_PANES_KEY: &str = "pull_request_panes";
 const WINDOW_BOUNDS_KEY: &str = "window_bounds";
 const WINDOW_BOUNDS_OPERATION: &str = "window_bounds_validate";
 const WINDOW_BOUNDS_UNUSABLE: &str = "saved window size is not positive and finite";
@@ -45,6 +46,14 @@ pub fn get_window_bounds(store: &SqlStore) -> Result<Option<SavedWindowBounds>, 
 
 pub fn put_window_bounds(store: &SqlStore, bounds: &SavedWindowBounds) -> Result<(), Error> {
     write_record(store, &APP_SETTINGS, WINDOW_BOUNDS_KEY, bounds)
+}
+
+pub fn get_pull_request_panes(store: &SqlStore) -> Result<Option<SavedPaneWidths>, Error> {
+    read_record(store, &APP_SETTINGS, PULL_REQUEST_PANES_KEY)
+}
+
+pub fn put_pull_request_panes(store: &SqlStore, panes: &SavedPaneWidths) -> Result<(), Error> {
+    write_record(store, &APP_SETTINGS, PULL_REQUEST_PANES_KEY, panes)
 }
 
 pub fn get_scheduled_advisory_corpus_snapshot(

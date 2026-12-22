@@ -4,7 +4,7 @@ use git2::Repository;
 use shared_types::ImageBlobRead;
 
 use super::{
-    MAX_IMAGE_SNAPSHOT_ENTRIES, SNAPSHOT_DIR_PREFIX, SNAPSHOT_FILE_PREFIX,
+    MAX_IMAGE_BLOB_BYTES, MAX_IMAGE_SNAPSHOT_ENTRIES, SNAPSHOT_DIR_PREFIX, SNAPSHOT_FILE_PREFIX,
     SNAPSHOT_OWNER_LOCK_FILE, SnapshotBatch, SnapshotDirectory, SnapshotStore, read_image_blob_in,
 };
 
@@ -55,18 +55,20 @@ fn stale_locator_returns_typed_unavailable_state() {
     let mut batch = SnapshotBatch::new(&store);
     for index in 0..MAX_IMAGE_SNAPSHOT_ENTRIES {
         batch
-            .snapshot_working_image(
+            .snapshot_working_blob(
                 &repo,
                 &format!("retained-{index}.png"),
                 &image_bytes(index, SMALL_IMAGE_BYTES),
+                MAX_IMAGE_BLOB_BYTES,
             )
             .expect("retained snapshot");
     }
     let image = directory.path().join("located.png");
     let original = image_bytes(MAX_IMAGE_SNAPSHOT_ENTRIES, SMALL_IMAGE_BYTES);
     std::fs::write(&image, &original).expect("located image");
-    let oid =
-        batch.snapshot_working_image(&repo, "located.png", &original).expect("located snapshot");
+    let oid = batch
+        .snapshot_working_blob(&repo, "located.png", &original, MAX_IMAGE_BLOB_BYTES)
+        .expect("located snapshot");
     {
         let guard = store.lock().expect("store");
         assert!(guard.entries.len() >= SNAPSHOT_POPULATION_FLOOR);
@@ -93,20 +95,22 @@ fn concurrent_batch_cannot_evict_entries_pinned_by_another_batch() {
     for index in 0..MAX_IMAGE_SNAPSHOT_ENTRIES {
         oids.push(
             holder
-                .snapshot_working_image(
+                .snapshot_working_blob(
                     &repo,
                     &format!("held-{index}.png"),
                     &image_bytes(index, SMALL_IMAGE_BYTES),
+                    MAX_IMAGE_BLOB_BYTES,
                 )
                 .expect("held snapshot"),
         );
     }
     let mut contender = SnapshotBatch::new(&store);
     contender
-        .snapshot_working_image(
+        .snapshot_working_blob(
             &repo,
             "contender.png",
             &image_bytes(MAX_IMAGE_SNAPSHOT_ENTRIES, SMALL_IMAGE_BYTES),
+            MAX_IMAGE_BLOB_BYTES,
         )
         .expect("contender snapshot");
     {
@@ -123,10 +127,11 @@ fn concurrent_batch_cannot_evict_entries_pinned_by_another_batch() {
     }
     holder.release().expect("release holder");
     contender
-        .snapshot_working_image(
+        .snapshot_working_blob(
             &repo,
             "after-release.png",
             &image_bytes(MAX_IMAGE_SNAPSHOT_ENTRIES + 1, SMALL_IMAGE_BYTES),
+            MAX_IMAGE_BLOB_BYTES,
         )
         .expect("snapshot after release");
     assert_eq!(store.lock().expect("store").entries.len(), MAX_IMAGE_SNAPSHOT_ENTRIES);

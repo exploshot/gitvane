@@ -12,7 +12,7 @@ use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
     DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
-    UassetSummaryRead, UassetThumbnail,
+    UassetSummaryRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -363,31 +363,15 @@ pub fn image_preview(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UassetNotice {
-    Loading,
-    NotAPackage,
-    UnsupportedVersion,
-    Unversioned,
-    Cooked,
-    Malformed,
-    TooLarge { bytes: u64 },
-    LfsPointer,
-    Unavailable,
-}
-
-impl UassetNotice {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::NotAPackage => copy::UASSET_NOT_A_PACKAGE,
-            Self::UnsupportedVersion => copy::UASSET_UNSUPPORTED_VERSION,
-            Self::Unversioned => copy::UASSET_UNVERSIONED,
-            Self::Cooked => copy::UASSET_COOKED,
-            Self::Malformed => copy::UASSET_MALFORMED,
-            Self::TooLarge { .. } => copy::UASSET_TOO_LARGE,
-            Self::LfsPointer => copy::UASSET_LFS_POINTER,
-            Self::Loading | Self::Unavailable => copy::UASSET_ABSENT,
-        }
+pub fn uasset_notice_line(notice: &UassetSummaryRead) -> &'static str {
+    match notice {
+        UassetSummaryRead::NotAPackage => copy::UASSET_NOT_A_PACKAGE,
+        UassetSummaryRead::UnsupportedVersion => copy::UASSET_UNSUPPORTED_VERSION,
+        UassetSummaryRead::Unversioned => copy::UASSET_UNVERSIONED,
+        UassetSummaryRead::Cooked => copy::UASSET_COOKED,
+        UassetSummaryRead::Malformed => copy::UASSET_MALFORMED,
+        UassetSummaryRead::TooLarge { .. } => copy::UASSET_TOO_LARGE,
+        UassetSummaryRead::Ready { .. } | UassetSummaryRead::Unavailable => copy::UASSET_ABSENT,
     }
 }
 
@@ -401,64 +385,41 @@ pub struct UassetReady {
 
 #[derive(Clone)]
 pub enum UassetPreview {
+    Loading,
     Ready(UassetReady),
-    Notice(UassetNotice),
-}
-
-fn uasset_thumbnail_preview(
-    thumbnail: UassetThumbnail,
-    measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
-) -> (ImagePreview, Option<Error>) {
-    let size = thumbnail.bytes.len() as u64;
-    match image_format(&thumbnail.mime_type) {
-        Some(format) => {
-            let image = Arc::new(Image::from_bytes(format, thumbnail.bytes));
-            match measure(&image) {
-                Ok(dimensions) => {
-                    (ImagePreview::Ready(ReadyImage { image, bytes: size, dimensions }), None)
-                }
-                Err(error) => {
-                    (ImagePreview::Notice(ImageNotice::Unreadable { bytes: size }), Some(error))
-                }
-            }
-        }
-        None => (ImagePreview::Notice(ImageNotice::Unsupported { bytes: size }), None),
-    }
+    Notice(UassetSummaryRead),
 }
 
 pub fn uasset_preview(
     read: UassetSummaryRead,
     measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
 ) -> (UassetPreview, Option<Error>) {
-    let notice = |notice| (UassetPreview::Notice(notice), None);
-    match read {
-        UassetSummaryRead::Ready { summary } => {
-            let (thumbnail, unreadable) = match summary.thumbnail {
-                Some(thumbnail) => {
-                    let (preview, unreadable) = uasset_thumbnail_preview(thumbnail, measure);
-                    (Some(preview), unreadable)
-                }
-                None => (None, None),
-            };
-            (
-                UassetPreview::Ready(UassetReady {
-                    asset_class: summary.asset_class,
-                    engine_version: summary.engine_version,
-                    imported_packages: summary.imported_packages,
-                    thumbnail,
-                }),
-                unreadable,
-            )
+    let UassetSummaryRead::Ready { summary } = read else {
+        return (UassetPreview::Notice(read), None);
+    };
+    let (thumbnail, unreadable) = match summary.thumbnail {
+        Some(thumbnail) => {
+            let (preview, unreadable) = image_preview(
+                ImageBlobRead::Ready {
+                    mime_type: thumbnail.mime_type,
+                    size: thumbnail.bytes.len() as u64,
+                    bytes: thumbnail.bytes,
+                },
+                measure,
+            );
+            (Some(preview), unreadable)
         }
-        UassetSummaryRead::LfsPointer => notice(UassetNotice::LfsPointer),
-        UassetSummaryRead::TooLarge { size } => notice(UassetNotice::TooLarge { bytes: size }),
-        UassetSummaryRead::NotAPackage => notice(UassetNotice::NotAPackage),
-        UassetSummaryRead::UnsupportedVersion => notice(UassetNotice::UnsupportedVersion),
-        UassetSummaryRead::Unversioned => notice(UassetNotice::Unversioned),
-        UassetSummaryRead::Cooked => notice(UassetNotice::Cooked),
-        UassetSummaryRead::Malformed => notice(UassetNotice::Malformed),
-        UassetSummaryRead::Unavailable => notice(UassetNotice::Unavailable),
-    }
+        None => (None, None),
+    };
+    (
+        UassetPreview::Ready(UassetReady {
+            asset_class: summary.asset_class,
+            engine_version: summary.engine_version,
+            imported_packages: summary.imported_packages,
+            thumbnail,
+        }),
+        unreadable,
+    )
 }
 
 pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
@@ -550,36 +511,60 @@ pub fn is_image_path(path: &str) -> bool {
     })
 }
 
-fn previewable(file: &DiffFile) -> bool {
+pub fn is_uasset_path(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case(UASSET_EXTENSION))
+}
+
+fn previewable_matching(file: &DiffFile, is_match: fn(&str) -> bool) -> bool {
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
     (file.binary || (moved && file.hunks.is_empty()))
-        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_image_path(path))
+        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_match(path))
 }
 
 fn blob_oid(blob: &Option<DiffBlob>) -> Option<&String> {
     blob.as_ref()?.oid.as_ref()
 }
 
-fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
-    [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
-}
-
-pub fn is_uasset_path(path: &str) -> bool {
-    path.rsplit_once('.')
-        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case(UASSET_EXTENSION))
-}
-
-fn uasset_previewable(file: &DiffFile) -> bool {
-    let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
-    (file.binary || (moved && file.hunks.is_empty()))
-        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_uasset_path(path))
-}
-
-fn uasset_blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
+fn blob_oids_matching(
+    file: &DiffFile,
+    is_match: fn(&str) -> bool,
+) -> impl Iterator<Item = &String> {
     [&file.old_blob, &file.new_blob]
         .into_iter()
-        .filter(|_| uasset_previewable(file))
+        .filter(move |_| previewable_matching(file, is_match))
         .filter_map(blob_oid)
+}
+
+fn apply_blob_preview<T, P>(
+    gate: &LoadGate,
+    store: &mut HashMap<String, P>,
+    generation: u64,
+    oid: &str,
+    outcome: Result<T>,
+    convert: impl FnOnce(T) -> (P, Option<Error>),
+    unavailable: P,
+    is_unavailable: impl FnOnce(&P) -> bool,
+) -> DiffEffect {
+    if !gate.admits(generation) {
+        return DiffEffect::Stale;
+    }
+    match outcome {
+        Ok(read) => {
+            let (preview, unreadable) = convert(read);
+            let failed = is_unavailable(&preview);
+            store.insert(oid.to_owned(), preview);
+            match unreadable {
+                Some(error) => DiffEffect::Failed(error.to_string()),
+                None if failed => DiffEffect::Failed(oid.to_owned()),
+                None => DiffEffect::Applied,
+            }
+        }
+        Err(error) => {
+            store.insert(oid.to_owned(), unavailable);
+            DiffEffect::Failed(error.to_string())
+        }
+    }
 }
 
 fn line_view(
@@ -766,13 +751,17 @@ pub fn flatten(
             status: StatusCode::from(entry.status).label(),
             encoding: entry.encoding.map(encoding_label),
         }));
-        if previewable(entry) && blob_oids(entry).next().is_some() {
+        if previewable_matching(entry, is_image_path)
+            && blob_oids_matching(entry, is_image_path).next().is_some()
+        {
             rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
                 slice,
                 before: blob_oid(&entry.old_blob).cloned(),
                 after: blob_oid(&entry.new_blob).cloned(),
             }));
-        } else if uasset_previewable(entry) && uasset_blob_oids(entry).next().is_some() {
+        } else if previewable_matching(entry, is_uasset_path)
+            && blob_oids_matching(entry, is_uasset_path).next().is_some()
+        {
             rows.extend((0..theme::DIFF_UASSET_BLOCK_ROWS).map(|slice| DiffRow::UassetSlice {
                 slice,
                 before: blob_oid(&entry.old_blob).cloned(),
@@ -1135,13 +1124,13 @@ impl DiffModel {
                 let files: Vec<Arc<DiffFile>> = files.into_iter().map(Into::into).collect();
                 self.images = files
                     .iter()
-                    .flat_map(|file| blob_oids(file))
+                    .flat_map(|file| blob_oids_matching(file, is_image_path))
                     .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
                     .collect();
                 self.uassets = files
                     .iter()
-                    .flat_map(|file| uasset_blob_oids(file))
-                    .map(|oid| (oid.clone(), UassetPreview::Notice(UassetNotice::Loading)))
+                    .flat_map(|file| blob_oids_matching(file, is_uasset_path))
+                    .map(|oid| (oid.clone(), UassetPreview::Loading))
                     .collect();
                 self.contexts = files.iter().map(|file| initial_gaps(file)).collect();
                 self.folded.clear();
@@ -1192,26 +1181,16 @@ impl DiffModel {
         outcome: Result<ImageBlobRead>,
         measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
     ) -> DiffEffect {
-        if !self.gate.admits(generation) {
-            return DiffEffect::Stale;
-        }
-        match outcome {
-            Ok(read) => {
-                let (preview, unreadable) = image_preview(read, measure);
-                self.images.insert(oid.to_owned(), preview);
-                match (unreadable, self.images.get(oid)) {
-                    (Some(error), _) => DiffEffect::Failed(error.to_string()),
-                    (None, Some(ImagePreview::Notice(ImageNotice::Unavailable))) => {
-                        DiffEffect::Failed(oid.to_owned())
-                    }
-                    (None, _) => DiffEffect::Applied,
-                }
-            }
-            Err(error) => {
-                self.images.insert(oid.to_owned(), ImagePreview::Notice(ImageNotice::Unavailable));
-                DiffEffect::Failed(error.to_string())
-            }
-        }
+        apply_blob_preview(
+            &self.gate,
+            &mut self.images,
+            generation,
+            oid,
+            outcome,
+            |read| image_preview(read, measure),
+            ImagePreview::Notice(ImageNotice::Unavailable),
+            |preview| matches!(preview, ImagePreview::Notice(ImageNotice::Unavailable)),
+        )
     }
 
     pub fn pending_images(&self) -> Vec<String> {
@@ -1225,27 +1204,16 @@ impl DiffModel {
         outcome: Result<UassetSummaryRead>,
         measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
     ) -> DiffEffect {
-        if !self.gate.admits(generation) {
-            return DiffEffect::Stale;
-        }
-        match outcome {
-            Ok(read) => {
-                let (preview, unreadable) = uasset_preview(read, measure);
-                self.uassets.insert(oid.to_owned(), preview);
-                match (unreadable, self.uassets.get(oid)) {
-                    (Some(error), _) => DiffEffect::Failed(error.to_string()),
-                    (None, Some(UassetPreview::Notice(UassetNotice::Unavailable))) => {
-                        DiffEffect::Failed(oid.to_owned())
-                    }
-                    (None, _) => DiffEffect::Applied,
-                }
-            }
-            Err(error) => {
-                self.uassets
-                    .insert(oid.to_owned(), UassetPreview::Notice(UassetNotice::Unavailable));
-                DiffEffect::Failed(error.to_string())
-            }
-        }
+        apply_blob_preview(
+            &self.gate,
+            &mut self.uassets,
+            generation,
+            oid,
+            outcome,
+            |read| uasset_preview(read, measure),
+            UassetPreview::Notice(UassetSummaryRead::Unavailable),
+            |preview| matches!(preview, UassetPreview::Notice(UassetSummaryRead::Unavailable)),
+        )
     }
 
     pub fn pending_uassets(&self) -> Vec<String> {

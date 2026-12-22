@@ -1430,11 +1430,18 @@ fn attach_working_blobs(
             continue;
         };
         let mut size = metadata.len();
-        let image_path = crate::image_blob::is_image_path(path);
-        let oid = if image_path {
-            if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
+        let snapshot_limit = if crate::image_blob::is_image_path(path) {
+            Some(crate::image_blob::MAX_IMAGE_BLOB_BYTES)
+        } else if crate::uasset::is_uasset_path(path) {
+            Some(crate::uasset::MAX_UASSET_BLOB_BYTES)
+        } else {
+            None
+        };
+        let oid = match snapshot_limit {
+            Some(limit) if size <= limit as u64 => {
                 let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;
-                match crate::working_file::snapshot_working_image(repo, name, snapshot_batch)? {
+                match crate::working_file::snapshot_working_blob(repo, name, snapshot_batch, limit)?
+                {
                     crate::working_file::WorkingImageHash::Ready { oid, size: actual } => {
                         size = actual;
                         Some(oid)
@@ -1444,11 +1451,9 @@ fn attach_working_blobs(
                         None
                     }
                 }
-            } else {
-                None
             }
-        } else {
-            file.new_blob.as_ref().and_then(|blob| blob.oid.clone())
+            Some(_) => None,
+            None => file.new_blob.as_ref().and_then(|blob| blob.oid.clone()),
         };
         file.new_blob = Some(DiffBlob { oid, bytes: size });
     }

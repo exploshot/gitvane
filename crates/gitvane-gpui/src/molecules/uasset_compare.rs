@@ -3,14 +3,17 @@ use std::collections::HashSet;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, Div, SharedString, Window, px, rgb};
+use shared_types::{UassetSummaryRead, text_safety};
 
 use crate::atoms::muted_text;
 use crate::copy;
 use crate::element_ids::{UASSET_COMPARE_SELECTOR, UASSET_TABLE_SELECTOR};
-use crate::model::{DiffLayout, ImagePreview, UassetNotice, UassetPreview, UassetReady};
+use crate::model::{DiffLayout, UassetPreview, UassetReady, uasset_notice_line};
 use crate::molecules::image_compare;
 use crate::theme;
 use gpui_base::v_flex;
+
+const ROW_TEXT_LIMIT: usize = 256;
 
 #[derive(IntoElement)]
 pub struct UassetCompare {
@@ -29,22 +32,12 @@ pub fn uasset_compare(
     UassetCompare { before: before.cloned(), after: after.cloned(), layout, key: key.into() }
 }
 
-fn ready_of(preview: Option<&UassetPreview>) -> Option<&UassetReady> {
-    match preview? {
-        UassetPreview::Ready(ready) => Some(ready),
-        UassetPreview::Notice(_) => None,
+fn classify(preview: Option<&UassetPreview>) -> (Option<&UassetReady>, Option<&UassetSummaryRead>) {
+    match preview {
+        Some(UassetPreview::Ready(ready)) => (Some(ready), None),
+        Some(UassetPreview::Notice(notice)) => (None, Some(notice)),
+        Some(UassetPreview::Loading) | None => (None, None),
     }
-}
-
-fn notice_of(preview: Option<&UassetPreview>) -> Option<UassetNotice> {
-    match preview? {
-        UassetPreview::Notice(notice) => Some(*notice),
-        UassetPreview::Ready(_) => None,
-    }
-}
-
-fn thumbnail_of(ready: Option<&UassetReady>) -> Option<ImagePreview> {
-    ready?.thumbnail.clone()
 }
 
 fn changed_text(before: Option<&str>, after: Option<&str>, empty: &'static str) -> String {
@@ -66,23 +59,39 @@ fn imports_delta(before: &[String], after: &[String]) -> (usize, usize) {
     (added, removed)
 }
 
+fn safe_row_text(value: String) -> String {
+    let filtered: String = value
+        .chars()
+        .filter(|character| !character.is_control() && !text_safety::is_bidi_control(*character))
+        .collect();
+    if filtered.chars().count() <= ROW_TEXT_LIMIT {
+        return filtered;
+    }
+    let mut truncated: String = filtered.chars().take(ROW_TEXT_LIMIT).collect();
+    truncated.push('…');
+    truncated
+}
+
 fn field_row(label: &'static str, value: String) -> Div {
-    v_flex().gap_1().child(muted_text(label)).child(layout::flexible().truncate().child(value))
+    v_flex()
+        .gap_1()
+        .child(muted_text(label))
+        .child(layout::flexible().truncate().child(safe_row_text(value)))
 }
 
 impl RenderOnce for UassetCompare {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let before_ready = ready_of(self.before.as_ref());
-        let after_ready = ready_of(self.after.as_ref());
+        let (before_ready, before_notice) = classify(self.before.as_ref());
+        let (after_ready, after_notice) = classify(self.after.as_ref());
         let body = match (before_ready, after_ready) {
             (None, None) => {
-                let notice = notice_of(self.after.as_ref()).or(notice_of(self.before.as_ref()));
-                let line = notice.map_or(copy::UASSET_ABSENT, UassetNotice::line);
+                let notice = after_notice.or(before_notice);
+                let line = notice.map_or(copy::UASSET_ABSENT, uasset_notice_line);
                 v_flex().flex_1().child(muted_text(line)).into_any_element()
             }
             _ => {
-                let before_thumbnail = thumbnail_of(before_ready);
-                let after_thumbnail = thumbnail_of(after_ready);
+                let before_thumbnail = before_ready.and_then(|ready| ready.thumbnail.clone());
+                let after_thumbnail = after_ready.and_then(|ready| ready.thumbnail.clone());
                 let thumbnails = image_compare(
                     before_thumbnail.as_ref(),
                     after_thumbnail.as_ref(),

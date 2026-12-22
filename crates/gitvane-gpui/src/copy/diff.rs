@@ -57,7 +57,6 @@ pub const UASSET_UNVERSIONED: &str = "Unversioned package, not previewed";
 pub const UASSET_COOKED: &str = "Cooked package, not previewed";
 pub const UASSET_MALFORMED: &str = "Could not read this Unreal package";
 pub const UASSET_TOO_LARGE: &str = "Unreal asset too large to preview";
-pub const UASSET_LFS_POINTER: &str = "This object is not downloaded (Git LFS)";
 pub const UASSET_NO_THUMBNAIL: &str = "No thumbnail in this asset";
 pub const UASSET_CLASS: &str = "Class";
 pub const UASSET_ENGINE_VERSION: &str = "Engine version";

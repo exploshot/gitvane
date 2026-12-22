@@ -5,6 +5,8 @@ use super::uasset_summary_from_bytes;
 const OBJECT_VERSION: i32 = 522;
 const OBJECT_VERSION_UE5: i32 = 1018;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+const DEFAULT_NAMES: [&str; 5] =
+    ["/Script/CoreUObject", "Package", "/Script/Engine", "Class", "StaticMesh"];
 
 fn write_i32(buf: &mut Vec<u8>, value: i32) {
     buf.extend_from_slice(&value.to_le_bytes());
@@ -43,6 +45,9 @@ struct PackageOptions {
     package_flags: u32,
     with_thumbnail: bool,
     thumbnail_height: i32,
+    export_count: i32,
+    names: Option<Vec<String>>,
+    import_refs: Option<Vec<(i32, i32)>>,
 }
 
 impl Default for PackageOptions {
@@ -52,6 +57,9 @@ impl Default for PackageOptions {
             package_flags: 0,
             with_thumbnail: true,
             thumbnail_height: 4,
+            export_count: 1,
+            names: None,
+            import_refs: None,
         }
     }
 }
@@ -62,6 +70,10 @@ struct BuiltPackage {
 }
 
 fn build_package(options: &PackageOptions) -> BuiltPackage {
+    let names: Vec<String> = options
+        .names
+        .clone()
+        .unwrap_or_else(|| DEFAULT_NAMES.iter().map(|name| (*name).to_string()).collect());
     let mut header = Vec::new();
     write_u32(&mut header, 0x9E2A_83C1);
     write_i32(&mut header, options.legacy_file_version);
@@ -83,7 +95,7 @@ fn build_package(options: &PackageOptions) -> BuiltPackage {
     write_fstring(&mut header, "");
     write_u32(&mut header, options.package_flags);
     let name_count_at = header.len();
-    write_i32(&mut header, 5);
+    write_i32(&mut header, names.len() as i32);
     let name_offset_at = header.len();
     write_i32(&mut header, 0);
     write_i32(&mut header, 0);
@@ -91,10 +103,11 @@ fn build_package(options: &PackageOptions) -> BuiltPackage {
     write_fstring(&mut header, "");
     write_i32(&mut header, 0);
     write_i32(&mut header, 0);
-    write_i32(&mut header, 1);
+    write_i32(&mut header, options.export_count);
     let export_offset_at = header.len();
     write_i32(&mut header, 0);
-    write_i32(&mut header, 2);
+    let import_count = options.import_refs.as_ref().map_or(2, Vec::len);
+    write_i32(&mut header, import_count as i32);
     let import_offset_at = header.len();
     write_i32(&mut header, 0);
     write_i32(&mut header, 0);
@@ -119,25 +132,39 @@ fn build_package(options: &PackageOptions) -> BuiltPackage {
     write_fstring(&mut header, "");
 
     let name_offset = header.len() as i32;
-    let names = ["/Script/CoreUObject", "Package", "/Script/Engine", "Class", "StaticMesh"];
-    for name in names {
+    for name in &names {
         write_fstring(&mut header, name);
         write_u32(&mut header, 0);
     }
 
     let import_offset = header.len() as i32;
-    write_fname(&mut header, 0);
-    write_fname(&mut header, 1);
-    write_i32(&mut header, 0);
-    write_fname(&mut header, 2);
-    write_fname(&mut header, 2);
-    write_i32(&mut header, 0);
-    write_fname(&mut header, 0);
-    write_fname(&mut header, 3);
-    write_i32(&mut header, -1);
-    write_fname(&mut header, 4);
-    write_fname(&mut header, 0);
-    write_i32(&mut header, 0);
+    match &options.import_refs {
+        None => {
+            write_fname(&mut header, 0);
+            write_fname(&mut header, 1);
+            write_i32(&mut header, 0);
+            write_fname(&mut header, 2);
+            write_fname(&mut header, 2);
+            write_i32(&mut header, 0);
+            write_fname(&mut header, 0);
+            write_fname(&mut header, 3);
+            write_i32(&mut header, -1);
+            write_fname(&mut header, 4);
+            write_fname(&mut header, 0);
+            write_i32(&mut header, 0);
+        }
+        Some(refs) => {
+            for (index, number) in refs {
+                write_fname(&mut header, 0);
+                write_fname(&mut header, 0);
+                write_i32(&mut header, 0);
+                write_i32(&mut header, *index);
+                write_i32(&mut header, *number);
+                write_fname(&mut header, 0);
+                write_i32(&mut header, 0);
+            }
+        }
+    }
 
     let export_offset = header.len() as i32;
     write_i32(&mut header, -2);
@@ -247,10 +274,28 @@ fn unversioned_package_is_reported_distinctly() {
 }
 
 #[test]
-fn lfs_pointer_content_is_recognized_before_parsing() {
-    let mut bytes = crate::lfs_pointer::LFS_POINTER_PREFIX.to_vec();
-    bytes.extend_from_slice(
-        b"oid sha256:0000000000000000000000000000000000000000000000000000000000000000\nsize 42\n",
-    );
-    assert!(matches!(uasset_summary_from_bytes(&bytes), UassetSummaryRead::LfsPointer));
+fn shared_name_references_are_bounded_by_total_string_budget() {
+    let big_name = "X".repeat(1023);
+    let options = PackageOptions {
+        with_thumbnail: false,
+        export_count: 0,
+        names: Some(vec![big_name]),
+        import_refs: Some((1..=2000).map(|number| (0, number)).collect()),
+        ..PackageOptions::default()
+    };
+    let bytes = build_package(&options).bytes;
+    assert!(bytes.len() < 256 * 1024);
+    assert!(matches!(uasset_summary_from_bytes(&bytes), UassetSummaryRead::Malformed));
+}
+
+#[test]
+fn out_of_range_name_index_is_malformed_not_a_placeholder() {
+    let options = PackageOptions {
+        with_thumbnail: false,
+        export_count: 0,
+        import_refs: Some(vec![(0, 0), (99, 0)]),
+        ..PackageOptions::default()
+    };
+    let bytes = build_package(&options).bytes;
+    assert!(matches!(uasset_summary_from_bytes(&bytes), UassetSummaryRead::Malformed));
 }

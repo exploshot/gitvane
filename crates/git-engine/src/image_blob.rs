@@ -51,7 +51,7 @@ pub(crate) struct SnapshotStore {
     directory: Option<SnapshotDirectory>,
 }
 
-enum SnapshotRead {
+pub(crate) enum SnapshotRead {
     Bytes(Vec<u8>),
     Path(String),
     Missing,
@@ -88,7 +88,7 @@ fn snapshot_error(detail: impl ToString) -> Error {
     Error::Repo { operation: SNAPSHOT_OPERATION, path: None, detail: detail.to_string() }
 }
 
-fn snapshots() -> &'static Mutex<SnapshotStore> {
+pub(crate) fn snapshots() -> &'static Mutex<SnapshotStore> {
     SNAPSHOTS.get_or_init(|| Mutex::new(SnapshotStore::new()))
 }
 
@@ -324,14 +324,15 @@ impl<'store> SnapshotBatch<'store> {
         Self { store, held: HashSet::new() }
     }
 
-    pub(crate) fn snapshot_working_image(
+    pub(crate) fn snapshot_working_blob(
         &mut self,
         repo: &Repository,
         path: &str,
         bytes: &[u8],
+        limit: usize,
     ) -> Result<String, Error> {
-        if bytes.len() > MAX_IMAGE_BLOB_BYTES {
-            return Err(snapshot_error("image exceeds preview limit"));
+        if bytes.len() > limit {
+            return Err(snapshot_error("blob exceeds preview limit"));
         }
         let oid = Oid::hash_object_ext(ObjectType::Blob, bytes, repo.object_format())
             .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
@@ -374,7 +375,7 @@ impl<'store> SnapshotBatch<'store> {
     }
 }
 
-fn read_snapshot(
+pub(crate) fn read_snapshot(
     store: &Mutex<SnapshotStore>,
     repo: &Repository,
     oid: Oid,
@@ -384,16 +385,18 @@ fn read_snapshot(
     source.read()
 }
 
-pub(crate) fn is_image_path(path: &[u8]) -> bool {
+pub(crate) fn path_has_extension(path: &[u8], extensions: &[&[u8]]) -> bool {
     let extension = path
         .iter()
         .rposition(|byte| *byte == b'.')
         .filter(|dot| path.iter().rposition(|byte| *byte == b'/').is_none_or(|slash| *dot > slash));
     extension.is_some_and(|dot| {
-        [b"png".as_slice(), b"jpg", b"jpeg", b"gif", b"webp", b"bmp", b"ico", b"svg"]
-            .iter()
-            .any(|allowed| path[dot + 1..].eq_ignore_ascii_case(allowed))
+        extensions.iter().any(|allowed| path[dot + 1..].eq_ignore_ascii_case(allowed))
     })
+}
+
+pub(crate) fn is_image_path(path: &[u8]) -> bool {
+    path_has_extension(path, &[b"png", b"jpg", b"jpeg", b"gif", b"webp", b"bmp", b"ico", b"svg"])
 }
 
 fn image_mime(bytes: &[u8]) -> Option<&'static str> {

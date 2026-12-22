@@ -715,7 +715,6 @@ pub enum ImageBlobRead {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum UassetSummaryRead {
     Ready { summary: UassetPackageSummary },
-    LfsPointer,
     TooLarge { size: u64 },
     NotAPackage,
     UnsupportedVersion,

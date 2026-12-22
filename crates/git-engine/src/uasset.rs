@@ -1,26 +1,22 @@
 use std::collections::BTreeSet;
 
-use git2::{ErrorCode, ObjectType};
+use git2::{ErrorCode, ObjectType, Oid};
 use shared_errors::Error;
 use shared_types::{UassetPackageSummary, UassetSummaryRead, UassetThumbnail};
 
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
-pub const MAX_UASSET_BLOB_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_UASSET_BLOB_BYTES: usize = 16 * 1024 * 1024;
 
 const UASSET_MAGIC: u32 = 0x9E2A_83C1;
 const MIN_SUPPORTED_LEGACY_FILE_VERSION: i32 = -8;
 const MAX_SUPPORTED_LEGACY_FILE_VERSION: i32 = -6;
 const PKG_COOKED: u32 = 0x0000_0200;
 const PKG_FILTER_EDITOR_ONLY: u32 = 0x8000_0000;
-const FALLBACK_ENGINE_VERSION: &str = "4.0.0";
 
 const OBJECT_VERSION_NAME_HASHES_SERIALIZED: i32 = 504;
 const MIN_SUPPORTED_OBJECT_VERSION: i32 = OBJECT_VERSION_NAME_HASHES_SERIALIZED;
-const OBJECT_VERSION_ENGINE_VERSION_OBJECT: i32 = 336;
-const OBJECT_VERSION_ADD_STRING_ASSET_REFERENCES_MAP: i32 = 384;
-const OBJECT_VERSION_SERIALIZE_TEXT_IN_PACKAGES: i32 = 459;
 const OBJECT_VERSION_ADDED_SEARCHABLE_NAMES: i32 = 510;
 const OBJECT_VERSION_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID: i32 = 516;
 const OBJECT_VERSION_ADDED_PACKAGE_OWNER: i32 = 518;
@@ -38,7 +34,9 @@ const MAX_IMPORT_COUNT: i32 = 65_536;
 const MAX_CUSTOM_VERSION_COUNT: i32 = 4_096;
 const MAX_GENERATION_COUNT: i32 = 1_024;
 const MAX_FSTRING_UNITS: i32 = 32_768;
-const MAX_THUMBNAIL_BYTES: i32 = 8 * 1024 * 1024;
+const MAX_NAME_FSTRING_UNITS: i32 = 1_024;
+const MAX_THUMBNAIL_BYTES: i32 = 1024 * 1024;
+const MAX_SUMMARY_STRING_BYTES: usize = 1024 * 1024;
 const CUSTOM_VERSION_ENTRY_BYTES: usize = 20;
 const SAVED_HASH_BYTES: usize = 20;
 const GUID_BYTES: usize = 16;
@@ -50,6 +48,27 @@ const UASSET_OBJECT_TYPE_REASON: &str = "uasset preview object must be a blob";
 struct Cursor<'a> {
     bytes: &'a [u8],
     position: usize,
+}
+
+#[derive(Clone, Copy)]
+struct NameRef {
+    index: i32,
+    number: i32,
+}
+
+struct StringBudget {
+    remaining: usize,
+}
+
+impl StringBudget {
+    fn new(total: usize) -> Self {
+        Self { remaining: total }
+    }
+
+    fn charge(&mut self, bytes: usize) -> Option<()> {
+        self.remaining = self.remaining.checked_sub(bytes)?;
+        Some(())
+    }
 }
 
 impl<'a> Cursor<'a> {
@@ -89,12 +108,12 @@ impl<'a> Cursor<'a> {
         Some(i32::from_le_bytes(self.read_array()?))
     }
 
-    fn read_fstring(&mut self) -> Option<String> {
+    fn read_fstring(&mut self, max_units: i32) -> Option<String> {
         let length = self.read_i32()?;
         if length == 0 {
             return Some(String::new());
         }
-        if !(-MAX_FSTRING_UNITS..=MAX_FSTRING_UNITS).contains(&length) {
+        if !(-max_units..=max_units).contains(&length) {
             return None;
         }
         if length > 0 {
@@ -115,29 +134,37 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    fn read_fname(&mut self, names: &[String]) -> Option<String> {
+    fn read_fname_ref(&mut self) -> Option<NameRef> {
         let index = self.read_i32()?;
         let number = self.read_i32()?;
-        let base = match usize::try_from(index).ok().and_then(|position| names.get(position)) {
-            Some(name) => name.clone(),
-            None => format!("<name#{index}>"),
-        };
-        if number > 0 { Some(format!("{base}_{}", number - 1)) } else { Some(base) }
+        Some(NameRef { index, number })
+    }
+
+    fn skip_fname(&mut self) -> Option<()> {
+        self.read_i32()?;
+        self.read_i32()?;
+        Some(())
     }
 }
 
+fn resolve_name(reference: NameRef, names: &[String], budget: &mut StringBudget) -> Option<String> {
+    let position = usize::try_from(reference.index).ok()?;
+    let base = names.get(position)?;
+    let resolved = if reference.number > 0 {
+        format!("{base}_{}", reference.number - 1)
+    } else {
+        base.clone()
+    };
+    budget.charge(resolved.len())?;
+    Some(resolved)
+}
+
 struct ImportEntry {
-    object_name: String,
+    object_name: NameRef,
     is_top_level: bool,
 }
 
 pub(crate) fn uasset_summary_from_bytes(bytes: &[u8]) -> UassetSummaryRead {
-    if bytes.len() > MAX_UASSET_BLOB_BYTES {
-        return UassetSummaryRead::TooLarge { size: bytes.len() as u64 };
-    }
-    if crate::lfs_pointer::is_lfs_pointer(bytes) {
-        return UassetSummaryRead::LfsPointer;
-    }
     match parse_summary(bytes) {
         Some(outcome) => outcome,
         None => UassetSummaryRead::Malformed,
@@ -184,7 +211,7 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
     if object_version_ue5 < OBJECT_VERSION_UE5_PACKAGE_SAVED_HASH {
         cursor.read_i32()?;
     }
-    cursor.read_fstring()?;
+    cursor.read_fstring(MAX_FSTRING_UNITS)?;
     let package_flags = cursor.read_u32()?;
     if package_flags & PKG_COOKED != 0 {
         return Some(UassetSummaryRead::Cooked);
@@ -201,12 +228,10 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
     }
     if !filter_editor_only && object_version >= OBJECT_VERSION_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID
     {
-        cursor.read_fstring()?;
+        cursor.read_fstring(MAX_FSTRING_UNITS)?;
     }
-    if object_version >= OBJECT_VERSION_SERIALIZE_TEXT_IN_PACKAGES {
-        cursor.read_i32()?;
-        cursor.read_i32()?;
-    }
+    cursor.read_i32()?;
+    cursor.read_i32()?;
     let export_count = cursor.read_i32()?;
     let export_offset = cursor.read_i32()?;
     let import_count = cursor.read_i32()?;
@@ -228,10 +253,8 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
         cursor.read_i32()?;
     }
     cursor.read_i32()?;
-    if object_version >= OBJECT_VERSION_ADD_STRING_ASSET_REFERENCES_MAP {
-        cursor.read_i32()?;
-        cursor.read_i32()?;
-    }
+    cursor.read_i32()?;
+    cursor.read_i32()?;
     if object_version >= OBJECT_VERSION_ADDED_SEARCHABLE_NAMES {
         cursor.read_i32()?;
     }
@@ -261,46 +284,42 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
         cursor.read_i32()?;
         cursor.read_i32()?;
     }
-    let engine_version = if object_version >= OBJECT_VERSION_ENGINE_VERSION_OBJECT {
-        let major = cursor.read_u16()?;
-        let minor = cursor.read_u16()?;
-        let patch = cursor.read_u16()?;
-        cursor.read_u32()?;
-        cursor.read_fstring()?;
-        format!("{major}.{minor}.{patch}")
-    } else {
-        cursor.read_u32()?;
-        FALLBACK_ENGINE_VERSION.to_string()
-    };
+    let major = cursor.read_u16()?;
+    let minor = cursor.read_u16()?;
+    let patch = cursor.read_u16()?;
+    cursor.read_u32()?;
+    cursor.read_fstring(MAX_FSTRING_UNITS)?;
+    let engine_version = format!("{major}.{minor}.{patch}");
 
     let name_table = read_name_table(
         bytes,
         usize::try_from(name_offset).ok()?,
         usize::try_from(name_count).ok()?,
-        object_version,
     )?;
     let imports = read_import_table(
         bytes,
         usize::try_from(import_offset).ok()?,
         usize::try_from(import_count).ok()?,
-        &name_table,
         object_version,
         object_version_ue5,
         filter_editor_only,
     )?;
-    let imported_packages = imports
-        .iter()
-        .filter(|entry| entry.is_top_level)
-        .map(|entry| entry.object_name.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+    let mut budget = StringBudget::new(MAX_SUMMARY_STRING_BYTES);
+    let mut imported_packages = BTreeSet::new();
+    for entry in imports.iter().filter(|entry| entry.is_top_level) {
+        imported_packages.insert(resolve_name(entry.object_name, &name_table, &mut budget)?);
+    }
+    let imported_packages = imported_packages.into_iter().collect::<Vec<_>>();
     let (thumbnail_class, thumbnail) = read_thumbnail(bytes, thumbnail_table_offset)?;
     let asset_class = match thumbnail_class {
         Some(class) => Some(class),
-        None if export_count > 0 => {
-            resolve_export_class(bytes, usize::try_from(export_offset).ok()?, &imports)?
-        }
+        None if export_count > 0 => resolve_export_class(
+            bytes,
+            usize::try_from(export_offset).ok()?,
+            &imports,
+            &name_table,
+            &mut budget,
+        )?,
         None => None,
     };
 
@@ -309,19 +328,13 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
     })
 }
 
-fn read_name_table(
-    bytes: &[u8],
-    name_offset: usize,
-    name_count: usize,
-    object_version: i32,
-) -> Option<Vec<String>> {
+fn read_name_table(bytes: &[u8], name_offset: usize, name_count: usize) -> Option<Vec<String>> {
     let mut cursor = Cursor::new(bytes);
     cursor.seek(name_offset)?;
-    let serialize_hashes = object_version >= OBJECT_VERSION_NAME_HASHES_SERIALIZED;
     let mut names = Vec::with_capacity(name_count.min(4096));
     for _ in 0..name_count {
-        let name = cursor.read_fstring()?;
-        if serialize_hashes && !name.is_empty() {
+        let name = cursor.read_fstring(MAX_NAME_FSTRING_UNITS)?;
+        if !name.is_empty() {
             cursor.read_u32()?;
         }
         names.push(name);
@@ -333,7 +346,6 @@ fn read_import_table(
     bytes: &[u8],
     import_offset: usize,
     import_count: usize,
-    names: &[String],
     object_version: i32,
     object_version_ue5: i32,
     filter_editor_only: bool,
@@ -342,12 +354,12 @@ fn read_import_table(
     cursor.seek(import_offset)?;
     let mut imports = Vec::with_capacity(import_count.min(4096));
     for _ in 0..import_count {
-        cursor.read_fname(names)?;
-        cursor.read_fname(names)?;
+        cursor.skip_fname()?;
+        cursor.skip_fname()?;
         let outer_index = cursor.read_i32()?;
-        let object_name = cursor.read_fname(names)?;
+        let object_name = cursor.read_fname_ref()?;
         if object_version >= OBJECT_VERSION_NON_OUTER_PACKAGE_IMPORT && !filter_editor_only {
-            cursor.read_fname(names)?;
+            cursor.skip_fname()?;
         }
         if object_version_ue5 >= OBJECT_VERSION_UE5_OPTIONAL_RESOURCES {
             cursor.read_i32()?;
@@ -361,6 +373,8 @@ fn resolve_export_class(
     bytes: &[u8],
     export_offset: usize,
     imports: &[ImportEntry],
+    names: &[String],
+    budget: &mut StringBudget,
 ) -> Option<Option<String>> {
     let mut cursor = Cursor::new(bytes);
     cursor.seek(export_offset)?;
@@ -369,7 +383,10 @@ fn resolve_export_class(
         return Some(None);
     }
     let import_index = usize::try_from(class_index.checked_neg()?.checked_sub(1)?).ok()?;
-    Some(imports.get(import_index).map(|entry| entry.object_name.clone()))
+    match imports.get(import_index) {
+        Some(entry) => Some(Some(resolve_name(entry.object_name, names, budget)?)),
+        None => Some(None),
+    }
 }
 
 fn read_thumbnail(
@@ -391,8 +408,8 @@ fn read_thumbnail(
     if count == 0 {
         return Some((None, None));
     }
-    let class = table_cursor.read_fstring()?;
-    table_cursor.read_fstring()?;
+    let class = table_cursor.read_fstring(MAX_FSTRING_UNITS)?;
+    table_cursor.read_fstring(MAX_FSTRING_UNITS)?;
     let file_offset = table_cursor.read_i32()?;
     if file_offset < 0 {
         return None;
@@ -413,9 +430,40 @@ fn read_thumbnail(
     Some((Some(class), Some(UassetThumbnail { mime_type, bytes: data.to_vec() })))
 }
 
+pub(crate) fn is_uasset_path(path: &[u8]) -> bool {
+    crate::image_blob::path_has_extension(path, &[b"uasset"])
+}
+
 pub fn read_uasset_summary(repo_path: &str, oid: &str) -> Result<UassetSummaryRead, Error> {
     let oid = validated_oid(oid)?;
     let repo = open_repository(repo_path)?;
+    match crate::image_blob::read_snapshot(crate::image_blob::snapshots(), &repo, oid)? {
+        crate::image_blob::SnapshotRead::Bytes(bytes) => {
+            return Ok(uasset_summary_from_bytes(&bytes));
+        }
+        crate::image_blob::SnapshotRead::Path(path) => {
+            match crate::working_file::inspect_working_blob_at(
+                &crate::working_file::working_root(&repo)?,
+                &path,
+                MAX_UASSET_BLOB_BYTES,
+            )? {
+                crate::working_file::WorkingImageInspection::Ready(inspection) => {
+                    let current = Oid::hash_object_ext(
+                        ObjectType::Blob,
+                        &inspection.bytes,
+                        repo.object_format(),
+                    )
+                    .map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
+                    if current == oid {
+                        return Ok(uasset_summary_from_bytes(&inspection.bytes));
+                    }
+                }
+                crate::working_file::WorkingImageInspection::TooLarge { .. }
+                | crate::working_file::WorkingImageInspection::Unavailable(_) => {}
+            }
+        }
+        crate::image_blob::SnapshotRead::Missing => {}
+    }
     let odb = repo.odb().map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
     let (size, kind) = match odb.read_header(oid) {
         Ok(header) => header,

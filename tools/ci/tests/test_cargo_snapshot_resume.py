@@ -58,6 +58,8 @@ def graph():
 if '--unit-graph' in args:
     if os.environ.get('FAKE_UNIT_GRAPH_FAIL'):
         sys.exit(1)
+    if os.environ.get('CARGO_CACHE_RUSTC_INFO') != '0':
+        (target / '.rustc_info.json').write_text('cfg values of RUSTC_BOOTSTRAP')
     print(json.dumps(graph()))
     sys.exit(0)
 with (root / 'calls.jsonl').open('a') as log:
@@ -84,13 +86,27 @@ def source_signature(name):
         digest.update(source_signature(dependency).encode())
     digest.update(json.dumps([mode, profile, features]).encode())
     return digest.hexdigest()
+emitted = 0
 def emit(message):
+    global emitted
+    emitted += 1
     print(json.dumps(message), flush=True)
+def wait_for_markers():
+    # Cargo keeps compiling while the tracker finishes the earlier crates. Wait for the markers,
+    # not for a fixed time: writing them takes longer on a loaded host.
+    import time
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and len(list((target / '.gitvane-units-v1').glob('*.json'))) < emitted:
+        time.sleep(0.02)
 json_output = any(a.startswith('--message-format') and 'json' in a for a in args) or '--message-format' in args
 def artifact(name, kind, fresh):
+    produced = target / 'deps' / f'{mode}-{name}-{kind}.rlib'
+    if not fresh or not produced.exists():
+        produced.parent.mkdir(parents=True, exist_ok=True)
+        produced.write_text(f'{mode} {name} {kind}')
     return {'reason': 'compiler-artifact', 'package_id': pkg_id(name), 'target': target_of(name, kind),
             'profile': {'opt_level': '0' if kind == 'custom-build' else opt}, 'features': features,
-            'fresh': fresh}
+            'fresh': fresh, 'filenames': [str(produced)]}
 for name in UNITS:
     if os.environ.get('FAKE_SCRIPT') and name == 'fx-a':
         out = target / 'build' / 'fx-a' / 'out'
@@ -110,8 +126,7 @@ for name in UNITS:
     if not fresh:
         if os.environ.get('FAKE_KILL_AT') == name:
             (state / f'partial-{name}').write_text('half written')
-            import time
-            time.sleep(1)  # cargo keeps compiling while the tracker finishes the earlier crate
+            wait_for_markers()
             os.kill(os.getppid(), signal.SIGKILL)
             os.kill(os.getpid(), signal.SIGKILL)
         if os.environ.get('FAKE_FAIL_AT') == name:
@@ -278,11 +293,14 @@ class ResumeTests(Lab):
             'garbage': b'\x00\xffnot json',
             'empty': b'',
             'truncated': b'{"format":1,"key":',
-            'old format': lambda data: dict(data, format=0),
-            'new format': lambda data: dict(data, format=2),
+            'old format': lambda data: dict(data, format=cargo_units.FORMAT - 1),
+            'new format': lambda data: dict(data, format=cargo_units.FORMAT + 1),
             'boolean format': lambda data: dict(data, format=True),
             'key of another file': lambda data: dict(data, key='0' * 64),
             'no package': lambda data: {key: value for key, value in data.items() if key != 'package'},
+            'no outputs': lambda data: {key: value for key, value in data.items() if key != 'outputs'},
+            'empty outputs': lambda data: dict(data, outputs={}),
+            'outputs without a state': lambda data: dict(data, outputs={path: None for path in data['outputs']}),
             'not an object': lambda data: [data],
         }
         for label, damage in broken.items():
@@ -297,6 +315,27 @@ class ResumeTests(Lab):
                 self.snapshot()
                 self.assertEqual(self.cleaned(), [['fx-a', 'fx-b', 'fx-c']])
                 self.tearDown_lab()
+
+    def test_marker_without_its_intact_artifact_means_clean(self):
+        def truncate(path):
+            state = path.stat()
+            path.write_bytes(path.read_bytes()[:3])
+            os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns))
+        for label, damage in (('missing', Path.unlink), ('truncated', truncate),
+                              ('rewritten', lambda path: os.utime(path, ns=(1, 1)))):
+            with self.subTest(label):
+                self.setUp()
+                self.abort_at('fx-b')
+                produced, = (self.target / 'deps').glob('*-fx-a-lib.rlib')
+                damage(produced)
+                self.snapshot()
+                self.assertEqual(self.cleaned(), [['fx-a', 'fx-b', 'fx-c']])
+                self.tearDown_lab()
+
+    def test_a_retry_with_another_lease_size_keeps_the_finished_crate(self):
+        self.abort_at('fx-b', CARGO_BUILD_JOBS='8', RUST_TEST_THREADS='8')
+        self.snapshot(CARGO_BUILD_JOBS='4', RUST_TEST_THREADS='4')
+        self.assertEqual(self.cleaned(), [['fx-b', 'fx-c']])
 
     def test_marker_directory_that_is_not_a_directory_means_clean(self):
         self.abort_at('fx-b')
@@ -319,6 +358,11 @@ class ResumeTests(Lab):
         self.abort_at('fx-b')
         self.snapshot(FAKE_UNIT_GRAPH_FAIL='1')
         self.assertEqual(self.cleaned(), [['fx-a', 'fx-b', 'fx-c']])
+
+    def test_unit_graph_leaves_no_bootstrap_cfg_values_for_the_build(self):
+        self.target.mkdir()
+        self.snapshot()
+        self.assertFalse((self.target / '.rustc_info.json').exists())
 
     def test_markers_are_consumed_by_the_next_run_and_dropped_on_success(self):
         self.abort_at('fx-b')
@@ -398,6 +442,12 @@ class BuildScriptTests(Lab):
         self.snapshot(FAKE_SCRIPT='1', FX_VAR='two')
         self.assertEqual(self.cleaned(), [['fx-a', 'fx-b', 'fx-c']])
 
+    def test_missing_build_script_output_cleans_the_crate(self):
+        self.abort_with_script()
+        (self.target / 'build' / 'fx-a' / 'output').unlink()
+        self.snapshot(FAKE_SCRIPT='1', FX_VAR='one')
+        self.assertEqual(self.cleaned(), [['fx-a', 'fx-b', 'fx-c']])
+
     def test_build_script_without_marker_inputs_means_clean(self):
         self.abort_with_script()
         for path in (self.target / cargo_units.DIRECTORY).glob('*.json'):
@@ -407,6 +457,59 @@ class BuildScriptTests(Lab):
                 path.write_text(json.dumps(data))
         self.snapshot(FAKE_SCRIPT='1', FX_VAR='one')
         self.assertEqual(self.cleaned(), [['fx-a', 'fx-b', 'fx-c']])
+
+
+class TrackerTests(unittest.TestCase):
+    """The library and its test harness: cargo reports two artifacts that look the same."""
+    TARGET = {'kind': ['lib'], 'crate_types': ['lib'], 'name': 'fx', 'src_path': '/w/crates/fx/src/lib.rs'}
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.target = Path(temp.name)
+        self.produced = self.target / 'libfx.rlib'
+        self.produced.write_text('artifact')
+
+    def tracker(self, carried=(), modes=('build', 'test')):
+        units = [{'pkg_id': 'fx', 'target': self.TARGET, 'profile': {'opt_level': '0'}, 'features': [],
+                  'mode': mode, 'dependencies': []} for mode in modes]
+        plan = cargo_units.Plan({'units': units}, Path('/w'), {'fx': ('fx@0.1.0', 'digest', Path('/w/crates/fx'))},
+                                'context')
+        return cargo_units.Tracker(self.target / cargo_units.DIRECTORY, plan, dict.fromkeys(carried))
+
+    def report(self, tracker, fresh):
+        tracker.observe_line(json.dumps({
+            'reason': 'compiler-artifact', 'package_id': 'fx', 'target': self.TARGET, 'features': [],
+            'profile': {'opt_level': '0'}, 'fresh': fresh, 'filenames': [str(self.produced)]}).encode())
+        self.assertFalse(tracker.failed)
+        return set(cargo_units.read_markers(tracker.directory))
+
+    def test_no_marker_before_every_unit_of_the_group_was_reported(self):
+        tracker = self.tracker()
+        self.assertEqual(self.report(tracker, False), set())
+        self.assertEqual(self.report(tracker, False), tracker.plan.required['fx@0.1.0'])
+
+    def test_artifact_that_cargo_found_fresh_is_not_vouched_for_without_a_marker(self):
+        keys = self.tracker().plan.required['fx@0.1.0']
+        for carried in ((), sorted(keys)[:1]):
+            for order in ((True, True), (False, True), (True, False)):
+                with self.subTest(carried=len(carried), order=order):
+                    tracker = self.tracker(carried)
+                    self.report(tracker, order[0])
+                    self.assertEqual(self.report(tracker, order[1]), set())
+
+    def test_fresh_artifact_with_a_valid_marker_is_marked_again(self):
+        keys = self.tracker().plan.required['fx@0.1.0']
+        tracker = self.tracker(keys)
+        self.report(tracker, True)
+        self.assertEqual(self.report(tracker, True), keys)
+
+    def test_package_with_a_unit_of_an_unknown_mode_is_never_finished(self):
+        for modes, finished in ((('build',), True), (('build', 'new-mode'), False)):
+            with self.subTest(modes):
+                plan = self.tracker(modes=modes).plan
+                carried = dict.fromkeys(plan.required['fx@0.1.0'])
+                self.assertEqual(plan.finished('fx@0.1.0', carried), finished)
 
 
 class UnitTests(unittest.TestCase):
@@ -424,7 +527,9 @@ class UnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name) / cargo_units.DIRECTORY
             key = hashlib.sha256(b'k').hexdigest()
-            cargo_units.write_marker(directory, {'format': 1, 'key': key, 'package': 'p', 'inputs': None})
+            cargo_units.write_marker(directory, {
+                'format': cargo_units.FORMAT, 'key': key, 'package': 'p', 'inputs': None,
+                'outputs': {'deps/p.rlib': [1, 1]}})
             self.assertEqual([path.name for path in directory.iterdir()], [f'{key}.json'])
             self.assertEqual(list(cargo_units.read_markers(directory)), [key])
 

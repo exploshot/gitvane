@@ -4,8 +4,10 @@ NGG-4143. cargo_snapshot cleans every package that was dirty when a run was abor
 whose units all finished before the abort does not need that clean. A marker is written for a
 unit only after cargo reported it finished in its JSON message stream. It is keyed on the unit,
 its package digest, the keys of all its dependencies, the scope, the command, the toolchain,
-the build environment and the workspace root files. Anything missing, unreadable or from
-another format is ignored and the package is cleaned as before.
+the build environment and the workspace root files. It also records size and mtime of the files
+the unit produced: a marker whose artifacts are missing, truncated or replaced is worthless.
+Anything missing, unreadable or from another format is ignored and the package is cleaned as
+before.
 """
 import hashlib
 import json
@@ -15,7 +17,7 @@ import re
 import subprocess
 
 DIRECTORY = '.gitvane-units-v1'
-FORMAT = 1
+FORMAT = 2
 COMMANDS = ('build', 'check', 'clippy', 'test')
 BUILD_MODES = frozenset(('build', 'check', 'test'))
 SCRIPT_MODE = 'run-custom-build'
@@ -25,7 +27,8 @@ CUSTOM_BUILD = ['custom-build']
 KEY_ENVIRONMENT = re.compile(
     r'^(CARGO_(PROFILE|TARGET|BUILD|ENCODED|INCREMENTAL|UNSTABLE|HOME)|RUST|CC|CXX|AR|CFLAGS|'
     r'CXXFLAGS|CPPFLAGS|LDFLAGS|PKG_CONFIG|SDKROOT|MACOSX_DEPLOYMENT|ZIG|HOST_|TARGET_)')
-EXCLUDED_ENVIRONMENT = frozenset(('CARGO_BUILD_JOBS',))
+# Sized from the engine of each run; neither value reaches a compiled artifact.
+EXCLUDED_ENVIRONMENT = frozenset(('CARGO_BUILD_JOBS', 'RUST_TEST_THREADS'))
 SHA256_HEX_LENGTH = hashlib.sha256().digest_size * 2
 LOWER_HEX_DIGITS = frozenset('0123456789abcdef')
 RERUN_PATH = re.compile(r'^cargo::?rerun-if-changed=(.+)$')
@@ -76,7 +79,11 @@ def unit_graph_command(arguments):
 def load_unit_graph(arguments, environment=None):
     # The pinned stable toolchain only accepts the unstable flag with RUSTC_BOOTSTRAP; the call
     # compiles nothing. Any failure disables the markers and falls back to the plain clean.
-    env = dict(os.environ if environment is None else environment, RUSTC_BOOTSTRAP='1')
+    # Without CARGO_CACHE_RUSTC_INFO=0 cargo would store the cfg values rustc prints under
+    # RUSTC_BOOTSTRAP in target/.rustc_info.json, and the build scripts of the real run would get
+    # them as CARGO_CFG_* variables.
+    env = dict(os.environ if environment is None else environment, RUSTC_BOOTSTRAP='1',
+               CARGO_CACHE_RUSTC_INFO='0')
     output = subprocess.run(unit_graph_command(arguments), env=env, capture_output=True,
                             text=True, check=True, timeout=UNIT_GRAPH_TIMEOUT_SECONDS).stdout
     graph = json.loads(output)
@@ -203,9 +210,13 @@ def environment_digest(name, environment=None):
     return None if value is None else digest_text(value)
 
 
+def script_output(out_directory):
+    return Path(out_directory).parent / 'output'
+
+
 def script_inputs(out_directory, package_directory, environment=None):
     """Inputs the build script declared (rerun-if-changed and rerun-if-env-changed)."""
-    output = Path(out_directory).parent / 'output'
+    output = script_output(out_directory)
     inputs = []
     for line in output.read_text().splitlines():
         path = RERUN_PATH.match(line)
@@ -233,6 +244,26 @@ def inputs_current(marker, package_directory, environment=None):
     return True
 
 
+def output_state(target, paths):
+    """Size and mtime of every produced file, keyed by its path below the target directory."""
+    state = {}
+    for path in paths:
+        information = os.lstat(path)
+        state[Path(path).relative_to(target).as_posix()] = [information.st_size, information.st_mtime_ns]
+    return state
+
+
+def outputs_current(marker, target):
+    outputs = marker['outputs']
+    return output_state(target, [target / path for path in outputs]) == outputs
+
+
+def valid_outputs(outputs):
+    return isinstance(outputs, dict) and bool(outputs) and all(
+        isinstance(state, list) and [type(value) for value in state] == [int, int]
+        for state in outputs.values())
+
+
 def valid_marker(data, name):
     if not isinstance(data, dict) or type(data.get('format')) is not int or data['format'] != FORMAT:
         return False
@@ -240,7 +271,7 @@ def valid_marker(data, name):
     if not isinstance(key, str) or name != f'{key}.json' or len(key) != SHA256_HEX_LENGTH \
             or not all(digit in LOWER_HEX_DIGITS for digit in key):
         return False
-    if not isinstance(data.get('package'), str):
+    if not isinstance(data.get('package'), str) or not valid_outputs(data.get('outputs')):
         return False
     inputs = data.get('inputs')
     if inputs is None:
@@ -316,6 +347,7 @@ class Tracker:
         self.fresh = {}
         self.compiled_scripts = {}
         self.pending_inputs = {}
+        self.outputs = {}
         self.written = 0
         self.failed = False
 
@@ -353,8 +385,10 @@ class Tracker:
             self.compiled_scripts.setdefault(message['package_id'], []).append(not fresh)
         self.seen[descriptor] = self.seen.get(descriptor, 0) + 1
         self.fresh[descriptor] = self.fresh.get(descriptor, 0) + (1 if fresh else 0)
+        self.outputs.setdefault(descriptor, []).extend(message['filenames'])
         if self.seen[descriptor] == len(keys):
-            self.mark(keys, self.fresh[descriptor] == 0, message['package_id'], None)
+            self.mark(keys, self.fresh[descriptor] == 0, message['package_id'], None,
+                      self.outputs[descriptor])
 
     def script(self, message):
         pkg_id = message['package_id']
@@ -366,21 +400,24 @@ class Tracker:
         self.pending_inputs.setdefault(pkg_id, []).extend(
             script_inputs(message["out_dir"], known[2], self.environment))
         self.seen[descriptor] = self.seen.get(descriptor, 0) + 1
+        self.outputs.setdefault(descriptor, []).append(script_output(message['out_dir']))
         if self.seen[descriptor] == len(keys):
             compiled = self.compiled_scripts.get(pkg_id)
             built = bool(compiled) and all(compiled)
             unique = {canonical(item): item for item in self.pending_inputs[pkg_id]}
-            self.mark(keys, built, pkg_id, sorted(unique.values(), key=canonical))
+            self.mark(keys, built, pkg_id, sorted(unique.values(), key=canonical),
+                      self.outputs[descriptor])
 
-    def mark(self, keys, compiled_now, pkg_id, inputs):
+    def mark(self, keys, compiled_now, pkg_id, inputs, produced):
         # A unit compiled by this run reflects the sources hashed before cargo started. A unit
         # cargo found fresh is only vouched for when it already had a valid marker.
         if not (compiled_now or all(key in self.carried for key in keys)):
             return
         spec = self.plan.packages[pkg_id][0]
+        outputs = output_state(self.directory.parent, produced)
         for key in sorted(set(keys)):
             write_marker(self.directory, {'format': FORMAT, 'key': key, 'package': spec,
-                                          'inputs': inputs})
+                                          'inputs': inputs, 'outputs': outputs})
             self.written += 1
 
 
@@ -394,7 +431,8 @@ def prepare(directory, arguments, root, packages, context, environment=None):
         if key not in wanted:
             continue
         try:
-            current = inputs_current(marker, directories[marker['package']], environment)
+            current = (inputs_current(marker, directories[marker['package']], environment)
+                       and outputs_current(marker, directory.parent))
         except (OSError, ValueError, KeyError):
             continue
         if current:

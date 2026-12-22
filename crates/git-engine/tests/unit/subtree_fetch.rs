@@ -173,10 +173,14 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
     const TRACE_CHILD: &str = "GITVANE_SUBTREE_TRACE_CHILD";
     if std::env::var_os(TRACE_CHILD).is_none() {
         let temporary = tempfile::tempdir().unwrap();
+        let temporary_link = temporary.path().join("linked-tmp");
+        let temporary_target = temporary.path().join("real-tmp");
+        std::fs::create_dir(&temporary_target).unwrap();
+        std::os::unix::fs::symlink(&temporary_target, &temporary_link).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "subtrees::mutation::fetch_tests::configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects", "--nocapture"])
             .env(TRACE_CHILD, "1")
-            .env("TMPDIR", temporary.path())
+            .env("TMPDIR", &temporary_link)
             .env("http_proxy", "http://127.0.0.1:1")
             .env("HTTP_PROXY", "http://127.0.0.1:1")
             .env("ALL_PROXY", "http://127.0.0.1:1")
@@ -204,6 +208,11 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
     let url = format!("http://{}/safe.git", listener.local_addr().unwrap());
     let destination =
         format!("http://localhost:{}/subtree-secret", target.local_addr().unwrap().port());
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(directory.path());
+    repo.config().unwrap().set_str(&format!("http.{url}.extraHeader"), SECRET_HEADER).unwrap();
+    let config = std::fs::canonicalize(repo.path().join("config")).unwrap();
+    let config_before = std::fs::read(&config).unwrap();
     let worker = std::thread::spawn(move || {
         listener.set_nonblocking(true).unwrap();
         let started = Instant::now();
@@ -227,13 +236,31 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
             request.extend_from_slice(&byte);
             assert!(request.len() < HTTP_REQUEST_LIMIT);
         }
+        fn files(path: &std::path::Path, config: &std::path::Path, inspected: &mut usize) {
+            for entry in std::fs::read_dir(path).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    files(&entry.path(), config, inspected);
+                } else if entry.path() != config {
+                    *inspected += 1;
+                    assert!(
+                        !std::fs::read(entry.path())
+                            .unwrap()
+                            .windows(b"subtree-secret".len())
+                            .any(|window| window == b"subtree-secret")
+                    );
+                }
+            }
+        }
+        let mut inspected = 0;
+        let temporary = std::env::var_os("TMPDIR").unwrap();
+        let temporary = std::fs::canonicalize(temporary).unwrap();
+        assert!(config.starts_with(&temporary));
+        files(&temporary, &config, &mut inspected);
+        assert!(inspected >= 3);
         socket.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {destination}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
         String::from_utf8(request).unwrap()
     });
-    let directory = tempfile::tempdir().unwrap();
-    let repo = repository(directory.path());
-    repo.config().unwrap().set_str(&format!("http.{url}.extraHeader"), SECRET_HEADER).unwrap();
-    let config_before = std::fs::read(repo.path().join("config")).unwrap();
     let error = fetch(&repo, &url, false, &|| Ok(())).unwrap_err();
     let request = worker.join().unwrap();
     assert!(request.contains(SECRET_HEADER));
@@ -242,28 +269,6 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
         matches!(target.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
     );
     assert_eq!(std::fs::read(repo.path().join("config")).unwrap(), config_before);
-    fn files(path: &std::path::Path, config: &std::path::Path, inspected: &mut usize) {
-        for entry in std::fs::read_dir(path).unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_type().unwrap().is_dir() {
-                files(&entry.path(), config, inspected);
-            } else if entry.path() != config {
-                *inspected += 1;
-                assert!(
-                    !std::fs::read(entry.path())
-                        .unwrap()
-                        .windows(b"subtree-secret".len())
-                        .any(|window| window == b"subtree-secret")
-                );
-            }
-        }
-    }
-    let mut inspected = 0;
-    let temporary = std::env::var_os("TMPDIR").unwrap();
-    let temporary = std::path::Path::new(&temporary);
-    assert!(repo.path().starts_with(temporary));
-    files(temporary, &repo.path().join("config"), &mut inspected);
-    assert!(inspected >= 3);
     assert!(TRACES.load(Ordering::SeqCst) > 0);
     assert!(!LEAKED.load(Ordering::SeqCst));
     assert_clean(&repo);
@@ -490,6 +495,65 @@ fn a_specific_reset_blocks_a_later_weaker_token() {
     let repo = repository(directory.path());
     std::fs::write(repo.path().join("config"), "[http \"https://h/pub/\"]\nextraHeader =\n[http \"https://h/\"]\nextraHeader = Authorization: subtree-secret\n").unwrap();
     assert!(super::fetch_headers(OPERATION, &repo, "https://h/pub/x", false).unwrap().is_empty());
+}
+
+#[test]
+fn a_local_reset_matches_a_global_token_with_an_implied_trailing_slash() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(directory.path());
+    let global = directory.path().join("global-config");
+    std::fs::write(
+        &global,
+        "[http \"https://h/pub/\"]\nextraHeader = Authorization: subtree-secret\n",
+    )
+    .unwrap();
+    let mut config = git2::Config::new().unwrap();
+    config.add_file(&global, git2::ConfigLevel::Global, false).unwrap();
+    repo.set_config(&config).unwrap();
+    assert_eq!(
+        super::fetch_headers(OPERATION, &repo, "https://h/pub/x", false).unwrap(),
+        ["Authorization: subtree-secret"]
+    );
+    let local = repo.path().join("config");
+    std::fs::write(&local, "[http \"https://h/pub\"]\nextraHeader =\n").unwrap();
+    config.add_file(&local, git2::ConfigLevel::Local, false).unwrap();
+    repo.set_config(&config).unwrap();
+    assert!(super::fetch_headers(OPERATION, &repo, "https://h/pub/x", false).unwrap().is_empty());
+}
+
+#[test]
+fn wildcard_resets_respect_host_labels_path_user_port_and_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(directory.path());
+    let mut config = repo.config().unwrap();
+    config.set_str("http.extraHeader", SECRET_HEADER).unwrap();
+    config.set_str("http.https://alice@*.example.test:443/pub/.extraHeader", "").unwrap();
+    assert_eq!(
+        super::fetch_headers(OPERATION, &repo, "https://alice@a.example.test/pub/x", true).unwrap(),
+        Vec::<String>::new()
+    );
+    let mut population = 0;
+    for destination in [
+        "https://alice@a.b.example.test/pub/x",
+        "https://alice@example.test/pub/x",
+        "https://alice@a.example.test/other",
+        "https://bob@a.example.test/pub/x",
+        "https://alice@a.example.test:444/pub/x",
+    ] {
+        assert_eq!(
+            super::fetch_headers(OPERATION, &repo, destination, true).unwrap(),
+            [SECRET_HEADER]
+        );
+        population += 1;
+    }
+    assert!(population > 0);
+    config.set_str("http.https://alice@alpha.example.test/.extraHeader", SECRET_HEADER).unwrap();
+    config.set_str("http.https://alice@*.example.test:443/pub/.extraHeader", "").unwrap();
+    assert_eq!(
+        super::fetch_headers(OPERATION, &repo, "https://alice@alpha.example.test/pub/x", true)
+            .unwrap(),
+        [SECRET_HEADER]
+    );
 }
 
 #[test]

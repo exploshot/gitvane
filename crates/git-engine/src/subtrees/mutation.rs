@@ -994,7 +994,7 @@ fn fetch_headers(
     let config = repo.config().map_err(fault)?;
     let mut entries = config.entries(None).map_err(fault)?;
     let mut selected = Vec::new();
-    let mut best = (0, false);
+    let mut best = (0, 0, false);
     while let Some(entry) = entries.next() {
         let entry = entry.map_err(fault)?;
         let name = entry.name().map_err(fault)?;
@@ -1003,7 +1003,7 @@ fn fetch_headers(
             continue;
         }
         let score = if normalized == AMBIENT_HEADER_KEY {
-            configured.then_some((0, false))
+            configured.then_some((0, 0, false))
         } else {
             let scope = &name[HTTP_PREFIX.len()..name.len() - HEADER_SUFFIX.len()];
             header_scope_match(scope, destination)
@@ -1041,13 +1041,19 @@ fn valid_fetch_header(value: &str) -> bool {
     !name.is_empty() && !FORBIDDEN_FETCH_HEADERS.iter().any(|header| header.starts_with(name))
 }
 
-fn header_scope_match(scope: &str, destination: &str) -> Option<(usize, bool)> {
+fn header_scope_match(scope: &str, destination: &str) -> Option<(usize, usize, bool)> {
     let (Ok(scope), Ok(destination)) = (url::Url::parse(scope), url::Url::parse(destination))
     else {
         return None;
     };
+    let scope_host = scope.host_str()?;
+    let destination_host = destination.host_str()?;
+    let mut destination_labels = destination_host.split('.');
+    let host_matches = scope_host.split('.').all(|label| {
+        matches!(destination_labels.next(), Some(actual) if label == actual || (label == "*" && !actual.is_empty()))
+    }) && destination_labels.next().is_none();
     if scope.scheme() != destination.scheme()
-        || scope.host_str() != destination.host_str()
+        || !host_matches
         || scope.port_or_known_default() != destination.port_or_known_default()
         || (!scope.username().is_empty() && scope.username() != destination.username())
         || scope.password().is_some()
@@ -1056,9 +1062,14 @@ fn header_scope_match(scope: &str, destination: &str) -> Option<(usize, bool)> {
     {
         return None;
     }
-    let remainder = destination.path().strip_prefix(scope.path())?;
-    (remainder.is_empty() || scope.path().ends_with('/') || remainder.starts_with('/'))
-        .then_some((scope.path().len(), !scope.username().is_empty()))
+    let path = scope.path();
+    let path = if path.ends_with(PATH_SEPARATOR) { &path[..path.len() - 1] } else { path };
+    let remainder = destination.path().strip_prefix(path)?;
+    (remainder.is_empty() || remainder.starts_with(PATH_SEPARATOR)).then_some((
+        scope_host.len(),
+        path.len() + 1,
+        !scope.username().is_empty(),
+    ))
 }
 
 fn fetch_error(operation: &'static str, error: git2::Error, headers: &[&str]) -> Error {

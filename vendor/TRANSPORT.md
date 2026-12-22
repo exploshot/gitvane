@@ -214,4 +214,4 @@ headers before fetching, preserves transport diagnostics and removes selected
 header values, their tokens and URL userinfo from fetch error text. Tests cover
 CONNECT header isolation, a fresh child TMPDIR scan and POSIX DNS cancellation
 with a controlled getaddrinfo interposition. Builds and Rust tests are deferred
-to the orchestrator; PINS.toml hashes intentionally remain unchanged.
+to the orchestrator; round b updated the socket.c hash in PINS.toml.

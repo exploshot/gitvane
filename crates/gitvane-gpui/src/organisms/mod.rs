@@ -193,8 +193,8 @@ pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
 pub use node_canvas::{
-    CanvasAction, CanvasHandler, HunkSource, LayerFocus, NodeCanvas, canvas_layers, framed_canvas,
-    node_canvas, pan_zoom_action, visible_cards, wire_layer,
+    CanvasAction, CanvasHandler, CanvasLight, HunkSource, LayerFocus, NodeCanvas, canvas_layers,
+    framed_canvas, node_canvas, pan_zoom_action, visible_cards, wire_layer,
 };
 pub use operations::{
     ConflictScrolls, conflicts_panel, integration_dialog, integration_undo, operations_toolbar,

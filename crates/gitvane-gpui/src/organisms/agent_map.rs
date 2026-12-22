@@ -13,7 +13,9 @@ use crate::model::{
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{FlowNodeCard, empty_state, flow_node_card};
-use crate::organisms::{CanvasHandler, LayerFocus, canvas_layers, framed_canvas, visible_cards};
+use crate::organisms::{
+    CanvasHandler, CanvasLight, LayerFocus, canvas_layers, framed_canvas, visible_cards,
+};
 use crate::theme;
 
 fn card(slot: usize, node: &MapNode, selected: bool, rect: Rect, scale: f32) -> Div {
@@ -58,7 +60,12 @@ pub fn agent_map(
                 cards,
                 &session.bounds,
                 on_canvas,
-                LayerFocus { fit_width: false, reset_zoom: false, chain: None },
+                LayerFocus {
+                    fit_width: false,
+                    reset_zoom: false,
+                    lanes: false,
+                    light: CanvasLight::Even,
+                },
             ),
             on_canvas,
         )

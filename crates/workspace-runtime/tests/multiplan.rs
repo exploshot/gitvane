@@ -8,12 +8,12 @@ use shared_types::multiplan::{
     MultiplanDecision, MultiplanDependency, MultiplanDependencyKind, MultiplanGroup, MultiplanPr,
     MultiplanPrSource, MultiplanPrStatus, MultiplanQuestion, MultiplanQuestionOption,
     MultiplanQuestionSource, MultiplanQuestionState, MultiplanRepository, MultiplanRepositoryState,
-    MultiplanSize, MultiplanSnapshot, ProviderPrIdentity,
+    MultiplanSize, MultiplanSnapshot, MultiplanStandingState, ProviderPrIdentity,
 };
 use workspace_runtime::multiplan::{
     analyse_multiplan, approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
     mint_build_local_pr_id, multiplan_build_local_pr_id, multiplan_local_pr_id, queued_builds,
-    ready_build_package, require_flow_merge_identity,
+    ready_build_package, require_flow_merge_identity, standings,
 };
 
 const MULTIPLAN_ID: &str = "multiplan-1";
@@ -1010,4 +1010,35 @@ fn invalidated_approval_receipt_cannot_become_current() {
     assert_eq!(bucket_ids(&data, MultiplanBucket::ReadyToBuild), ["a"]);
     data.approvals[0].approved_content_hash = format!("invalidated:{}", data.prs[0].content_hash);
     assert_eq!(bucket_ids(&data, MultiplanBucket::NeedsApproval), ["a"]);
+}
+
+#[test]
+fn standings_name_the_blockers_even_inside_a_cycle() {
+    let mut plan = snapshot(vec![
+        pr("a", MultiplanPrStatus::NotStarted),
+        pr("b", MultiplanPrStatus::NotStarted),
+        pr("c", MultiplanPrStatus::Merged),
+        pr("d", MultiplanPrStatus::InProgress),
+    ]);
+    plan.prs[0].ci = MultiplanCiStatus::Red;
+    plan.dependencies = vec![
+        edge("a", "b", MultiplanDependencyKind::MergeFirst),
+        edge("b", "a", MultiplanDependencyKind::MergeFirst),
+        edge("c", "b", MultiplanDependencyKind::MergeFirst),
+    ];
+    let found = standings(&analyse_multiplan(&plan, None).expect("analysis")).expect("standings");
+    let of = |id: &str| found.iter().find(|held| held.pr_id == id).expect("standing");
+    assert_eq!(found.len(), 4);
+    assert_eq!(
+        (of("a").state, of("b").state),
+        (MultiplanStandingState::Failing, MultiplanStandingState::Blocked)
+    );
+    assert_eq!(
+        (of("a").waits_on.as_slice(), of("b").waits_on.as_slice()),
+        (["b".to_owned()].as_slice(), ["a".to_owned()].as_slice())
+    );
+    assert_eq!(
+        (of("c").state, of("d").state),
+        (MultiplanStandingState::Merged, MultiplanStandingState::Running)
+    );
 }

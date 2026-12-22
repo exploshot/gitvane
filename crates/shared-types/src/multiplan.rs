@@ -488,6 +488,41 @@ pub struct MultiplanAnalysis {
     pub unavailable_repositories: Vec<MultiplanUnavailableRepository>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MultiplanFailure {
+    CiRed,
+    NeedsFix,
+    ChangesRequested,
+    Conflicting,
+    ChecksFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MultiplanStandingState {
+    Merged,
+    Closed,
+    Running,
+    NeedsAnswer,
+    Failing,
+    Blocked,
+    Unavailable,
+    NeedsApproval,
+    ReadyToMerge,
+    ReadyToBuild,
+    Approved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MultiplanStanding {
+    pub pr_id: String,
+    pub state: MultiplanStandingState,
+    pub failure: Option<MultiplanFailure>,
+    pub waits_on: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum MultiplanBuildState {

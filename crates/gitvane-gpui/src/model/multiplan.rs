@@ -7,11 +7,12 @@ use std::time::{Duration, Instant, SystemTime};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus,
-    MultiplanCriticalPath, MultiplanDependency, MultiplanGraphSnapshot, MultiplanPr,
-    MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionState, MultiplanReadMark,
-    MultiplanSnapshot, ProviderPrIdentity,
+    MultiplanCriticalPath, MultiplanDependency, MultiplanFailure, MultiplanGraphSnapshot,
+    MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionState, MultiplanReadMark,
+    MultiplanSnapshot, MultiplanStanding, MultiplanStandingState, ProviderPrIdentity,
 };
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
+use workspace_runtime::multiplan::standings;
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use workspace_runtime::pull_request_offline::OfflineSelection;
 use workspace_runtime::space_programmes::{ProgrammeAuthor, SharedProgramme, is_shared_programme};
@@ -20,7 +21,7 @@ use gpui::Keystroke;
 
 use super::flow_canvas::flow_card_height;
 use super::flow_runs::MILLIS_PER_SECOND;
-use super::multiplan_panel::pr_questions;
+use super::multiplan_panel::{pr_questions, repository_notice};
 use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, hit_test};
 use super::times::{epoch_seconds, relative_short};
 use super::{
@@ -29,10 +30,11 @@ use super::{
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_UP};
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP};
 use crate::theme;
 
 const MOTION: Duration = Duration::from_millis(theme::MULTIPLAN_MOTION_MS);
+const PR_NUMBER_MARK: char = '#';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MultiplanLoad {
@@ -46,15 +48,6 @@ pub enum MultiplanLoad {
 pub struct MultiplanRepositoryLabel {
     pub name: String,
     pub path: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MultiplanRowView {
-    pub id: String,
-    pub key: String,
-    pub title: String,
-    pub repository: MultiplanRepositoryLabel,
-    pub pills: Vec<PillView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,15 +149,60 @@ pub enum MultiplanAction {
     ToggleQueue,
     EditQueue(String),
     QueueFocus(String),
+    ClearFocus,
     QueueDecide(String),
     QueueView(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanGraphNodeView {
-    pub row: MultiplanRowView,
+    pub id: String,
+    pub key: String,
+    pub title: String,
+    pub repository: String,
+    pub facts: String,
+    pub waits_on: Vec<(String, String)>,
+    pub unblocks: Vec<(String, String)>,
+    pub rank: Option<usize>,
     pub on_path: bool,
-    pub next: bool,
+    pub on_provider: bool,
+    running: bool,
+    state: MultiplanStandingState,
+    failure: Option<MultiplanFailure>,
+    pill: PillView,
+}
+
+impl MultiplanGraphNodeView {
+    pub fn pill(&self, reported: bool) -> PillView {
+        if reported && self.state == MultiplanStandingState::Unavailable {
+            return PillView::new(copy::MULTIPLAN_OUTCOME_PLANNED, BadgeTone::Neutral);
+        }
+        self.pill.clone()
+    }
+
+    pub fn done(&self) -> bool {
+        matches!(self.state, MultiplanStandingState::Merged | MultiplanStandingState::Closed)
+    }
+
+    pub fn in_lens(&self, lens: &MultiplanLens) -> bool {
+        match lens {
+            MultiplanLens::All => true,
+            MultiplanLens::Next => self.rank.is_some(),
+            MultiplanLens::Running => self.running,
+            MultiplanLens::Blocked => !self.waits_on.is_empty(),
+            MultiplanLens::NeedsMe => matches!(
+                self.state,
+                MultiplanStandingState::NeedsAnswer | MultiplanStandingState::NeedsApproval
+            ),
+            MultiplanLens::Failing => self.failure.is_some(),
+            MultiplanLens::CriticalPath => self.on_path,
+            MultiplanLens::Repository(name) => self.repository == *name,
+        }
+    }
+
+    fn moved_since(&self, before: &Self) -> bool {
+        self.pill != before.pill || self.facts != before.facts || self.waits_on != before.waits_on
+    }
 }
 
 type GraphCell = (usize, usize);
@@ -181,6 +219,7 @@ pub enum GraphMove {
 pub enum GraphKey {
     Move(GraphMove),
     Open,
+    Clear,
 }
 
 impl GraphKey {
@@ -195,6 +234,7 @@ impl GraphKey {
             KEY_UP => Some(Self::Move(GraphMove::Up)),
             KEY_DOWN => Some(Self::Move(GraphMove::Down)),
             KEY_ENTER => Some(Self::Open),
+            KEY_ESCAPE => Some(Self::Clear),
             _ => None,
         }
     }
@@ -240,7 +280,6 @@ struct GraphMotion {
 #[derive(Debug, Clone)]
 struct PastRevision {
     revision: i64,
-    lens: MultiplanLens,
     view: MultiplanAnalysisView,
 }
 
@@ -272,7 +311,7 @@ struct ProgrammeSummary {
     steps_total: usize,
 }
 
-pub(super) fn needs_you_bucket(bucket: MultiplanBucket) -> bool {
+fn needs_you_bucket(bucket: MultiplanBucket) -> bool {
     matches!(bucket, MultiplanBucket::NeedsAnswer | MultiplanBucket::NeedsApproval)
 }
 
@@ -302,28 +341,59 @@ pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
     }
 }
 
-fn status_pill(status: MultiplanPrStatus) -> PillView {
-    let (label, tone) = match status {
-        MultiplanPrStatus::NotStarted => (copy::MULTIPLAN_STATUS_NOT_STARTED, BadgeTone::Neutral),
-        MultiplanPrStatus::WaitsYou => (copy::MULTIPLAN_STATUS_WAITS_YOU, BadgeTone::Warning),
-        MultiplanPrStatus::NeedsFix => (copy::MULTIPLAN_STATUS_NEEDS_FIX, BadgeTone::Danger),
-        MultiplanPrStatus::ReadyMerge => (copy::MULTIPLAN_STATUS_READY_MERGE, BadgeTone::Success),
-        MultiplanPrStatus::InProgress => (copy::MULTIPLAN_STATUS_IN_PROGRESS, BadgeTone::Accent),
-        MultiplanPrStatus::Merged => (copy::MULTIPLAN_STATUS_MERGED, BadgeTone::Success),
-        MultiplanPrStatus::Closed => (copy::MULTIPLAN_STATUS_CLOSED, BadgeTone::Danger),
+fn failure_label(failure: Option<MultiplanFailure>) -> &'static str {
+    match failure {
+        Some(MultiplanFailure::CiRed) => copy::MULTIPLAN_CI_RED,
+        Some(MultiplanFailure::Conflicting) => copy::MULTIPLAN_FAILURE_CONFLICTS,
+        Some(MultiplanFailure::ChangesRequested) => copy::MULTIPLAN_FAILURE_CHANGES_REQUESTED,
+        Some(MultiplanFailure::ChecksFailed) => copy::MULTIPLAN_FAILURE_CHECKS,
+        Some(MultiplanFailure::NeedsFix) | None => copy::MULTIPLAN_STATUS_NEEDS_FIX,
+    }
+}
+
+fn standing_pill(
+    standing: &MultiplanStanding,
+    pr: &MultiplanPr,
+    window_start: Option<&str>,
+) -> PillView {
+    let (label, tone) = match standing.state {
+        MultiplanStandingState::Merged => (copy::MULTIPLAN_STATUS_MERGED, BadgeTone::Success),
+        MultiplanStandingState::Closed => (copy::MULTIPLAN_STATUS_CLOSED, BadgeTone::Neutral),
+        MultiplanStandingState::Running => (copy::MULTIPLAN_STATUS_BUILDING, BadgeTone::Info),
+        MultiplanStandingState::NeedsAnswer => {
+            (copy::MULTIPLAN_STATUS_WAITS_YOU, BadgeTone::Accent)
+        }
+        MultiplanStandingState::Failing => (failure_label(standing.failure), BadgeTone::Danger),
+        MultiplanStandingState::Blocked => (copy::MULTIPLAN_STATUS_BLOCKED, BadgeTone::Warning),
+        MultiplanStandingState::Unavailable => (
+            match repository_notice(pr) {
+                Some(notice) => return PillView::new(notice.pill.label, BadgeTone::Neutral),
+                None => copy::MULTIPLAN_APPROVE_UNAVAILABLE,
+            },
+            BadgeTone::Neutral,
+        ),
+        MultiplanStandingState::NeedsApproval => {
+            (copy::MULTIPLAN_STATUS_NEEDS_APPROVAL, BadgeTone::Accent)
+        }
+        MultiplanStandingState::ReadyToMerge => {
+            (copy::MULTIPLAN_STATUS_READY_MERGE, BadgeTone::Success)
+        }
+        MultiplanStandingState::ReadyToBuild => {
+            return PillView::new(copy::multiplan_queue_ready(window_start), BadgeTone::Teal);
+        }
+        MultiplanStandingState::Approved => (copy::MULTIPLAN_APPROVAL_APPROVED, BadgeTone::Teal),
     };
     PillView::new(label, tone)
 }
 
-fn ci_pill(ci: MultiplanCiStatus) -> PillView {
-    let (label, tone) = match ci {
-        MultiplanCiStatus::Green => (copy::MULTIPLAN_CI_GREEN, BadgeTone::Success),
-        MultiplanCiStatus::Red => (copy::MULTIPLAN_CI_RED, BadgeTone::Danger),
-        MultiplanCiStatus::Running => (copy::MULTIPLAN_CI_RUNNING, BadgeTone::Accent),
-        MultiplanCiStatus::Flaky => (copy::MULTIPLAN_CI_FLAKY, BadgeTone::Warning),
-        MultiplanCiStatus::Unknown => (copy::MULTIPLAN_CI_UNKNOWN, BadgeTone::Neutral),
-    };
-    PillView::new(label, tone)
+fn ci_label(ci: MultiplanCiStatus) -> Option<&'static str> {
+    match ci {
+        MultiplanCiStatus::Green => Some(copy::MULTIPLAN_CI_GREEN),
+        MultiplanCiStatus::Red => Some(copy::MULTIPLAN_CI_RED),
+        MultiplanCiStatus::Running => Some(copy::MULTIPLAN_CI_RUNNING),
+        MultiplanCiStatus::Flaky => Some(copy::MULTIPLAN_CI_FLAKY),
+        MultiplanCiStatus::Unknown => None,
+    }
 }
 
 fn read_mark<'a>(
@@ -349,13 +419,6 @@ pub(super) fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillV
         Some(_) => (copy::MULTIPLAN_READ_CHANGED, BadgeTone::Warning),
     };
     PillView::new(label, tone)
-}
-
-fn open_questions_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> Option<PillView> {
-    let count = pr_questions(snapshot, pr)
-        .filter(|question| question.state == MultiplanQuestionState::Open)
-        .count();
-    (count > 0).then(|| PillView::new(copy::multiplan_open_questions(count), BadgeTone::Accent))
 }
 
 pub(super) fn repository_label(pr: &MultiplanPr) -> MultiplanRepositoryLabel {
@@ -387,17 +450,79 @@ pub(super) fn find_pr<'a>(snapshot: &'a MultiplanSnapshot, id: &str) -> Result<&
     snapshot.prs.iter().find(|pr| pr.id == id).ok_or_else(|| missing_pr_for(id))
 }
 
-fn row_view(snapshot: &MultiplanSnapshot, id: &str) -> Result<MultiplanRowView> {
+fn near_key(pr: &MultiplanPr, home: &MultiplanPr) -> String {
+    let repository = repository_label(pr).name;
+    let number =
+        pr.key.strip_prefix(&repository).filter(|number| number.starts_with(PR_NUMBER_MARK));
+    match number {
+        Some(number) if pr.repository_id == home.repository_id => number.to_owned(),
+        Some(number) => format!("{}{number}", pr.repository.name),
+        None => pr.key.clone(),
+    }
+}
+
+fn node_facts(
+    snapshot: &MultiplanSnapshot,
+    pr: &MultiplanPr,
+    standing: &MultiplanStanding,
+) -> String {
+    let open = pr_questions(snapshot, pr)
+        .filter(|question| question.state == MultiplanQuestionState::Open)
+        .count();
+    let labelled = standing.failure == Some(MultiplanFailure::CiRed)
+        && standing.state == MultiplanStandingState::Failing;
+    [
+        (open > 0).then(|| copy::multiplan_open_questions(open)),
+        ci_label(pr.ci).filter(|_| !labelled).map(str::to_owned),
+        pr.estimated_minutes.map(copy::multiplan_estimate),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(copy::MULTIPLAN_META_SEPARATOR)
+}
+
+fn node_view(
+    analysis: &MultiplanAnalysis,
+    standings: &[MultiplanStanding],
+    id: &str,
+) -> Result<MultiplanGraphNodeView> {
+    let snapshot = &analysis.snapshot;
     let pr = find_pr(snapshot, id)?;
-    let mut pills = vec![status_pill(pr.status), ci_pill(pr.ci), read_pill(snapshot, pr)];
-    pills.extend(open_questions_pill(snapshot, pr));
-    let repository = repository_label(pr);
-    Ok(MultiplanRowView {
+    let standing =
+        standings.iter().find(|held| held.pr_id == id).ok_or_else(|| missing_pr_for(id))?;
+    let link = |id: &String| Ok::<_, Error>((id.clone(), near_key(find_pr(snapshot, id)?, pr)));
+    let window_start = snapshot.build_window.as_ref().map(|window| window.local_start.as_str());
+    let critical = analysis.graph.critical_path.as_ref().filter(|path| path.minutes > 0);
+    let running = match standing.state {
+        MultiplanStandingState::Merged | MultiplanStandingState::Closed => false,
+        MultiplanStandingState::Running => true,
+        _ => pr.ci == MultiplanCiStatus::Running,
+    };
+    Ok(MultiplanGraphNodeView {
         id: pr.id.clone(),
-        key: pr.key.clone(),
+        key: near_key(pr, pr),
         title: pr.title.clone(),
-        repository,
-        pills,
+        repository: repository_label(pr).name,
+        facts: node_facts(snapshot, pr, standing),
+        waits_on: standing.waits_on.iter().map(link).collect::<Result<_>>()?,
+        unblocks: standings
+            .iter()
+            .filter(|held| held.waits_on.iter().any(|blocker| blocker == id))
+            .map(|held| link(&held.pr_id))
+            .collect::<Result<_>>()?,
+        rank: analysis
+            .next
+            .iter()
+            .filter(|ranked| ranked.bucket != MultiplanBucket::Waiting)
+            .position(|ranked| ranked.pr_id == id)
+            .map(|position| position + 1),
+        on_path: critical.is_some_and(|path| path.pr_ids.iter().any(|held| held == id)),
+        on_provider: matches!(pr.source, MultiplanPrSource::Provider { .. }),
+        running,
+        state: standing.state,
+        failure: standing.failure,
+        pill: standing_pill(standing, pr, window_start),
     })
 }
 
@@ -493,15 +618,40 @@ impl MultiplanGraphView {
     }
 
     fn index_of(&self, id: &str) -> Option<usize> {
-        self.nodes.iter().position(|node| node.row.id == id)
+        self.nodes.iter().position(|node| node.id == id)
     }
 
     fn rect_of(&self, id: &str) -> Option<Rect> {
         self.scene.scene.nodes.get(self.index_of(id)?).copied()
     }
 
-    fn first_node(&self) -> Option<String> {
-        self.nodes.first().map(|node| node.row.id.clone())
+    pub fn node(&self, id: &str) -> Option<&MultiplanGraphNodeView> {
+        self.nodes.iter().find(|node| node.id == id)
+    }
+
+    pub fn members(&self, lens: &MultiplanLens) -> BTreeSet<usize> {
+        let admitted = self.nodes.iter().enumerate().filter(|(_, node)| node.in_lens(lens));
+        admitted.map(|(slot, _)| slot).collect()
+    }
+
+    fn extent(&self, lens: &MultiplanLens) -> Option<Rect> {
+        self.members(lens)
+            .iter()
+            .filter_map(|slot| self.scene.scene.nodes.get(*slot).copied())
+            .reduce(|left, right| left.union(&right))
+    }
+
+    fn start(&self) -> Option<String> {
+        let first = self.nodes.iter().min_by_key(|node| (node.rank.is_none(), node.rank))?;
+        Some(first.id.clone())
+    }
+
+    fn moved_since(&self, before: &Self) -> BTreeSet<String> {
+        self.nodes
+            .iter()
+            .filter(|node| before.node(&node.id).is_none_or(|held| node.moved_since(held)))
+            .map(|node| node.id.clone())
+            .collect()
     }
 
     fn contains(&self, id: &str) -> bool {
@@ -509,15 +659,11 @@ impl MultiplanGraphView {
     }
 
     fn id_at(&self, index: usize) -> Option<String> {
-        self.nodes.get(index).map(|node| node.row.id.clone())
+        self.nodes.get(index).map(|node| node.id.clone())
     }
 
     fn step_of(&self, index: usize) -> Option<usize> {
         self.scene.cards.get(index).map(|card| card.step)
-    }
-
-    fn walk(&self, from: &str, delta: isize) -> Option<String> {
-        self.id_at(self.scene.walk(self.index_of(from), delta)?)
     }
 
     fn step(&self, from: &str, movement: GraphMove) -> Option<String> {
@@ -554,7 +700,7 @@ impl MultiplanGraphView {
             .map(|(target, _)| target)
     }
 
-    fn build(analysis: &MultiplanAnalysis, lens: &MultiplanLens) -> Result<Self> {
+    fn build(analysis: &MultiplanAnalysis) -> Result<Self> {
         let graph = &analysis.graph;
         let critical = graph.critical_path.as_ref().filter(|path| path.minutes > 0);
         let key_of = |id: &str| {
@@ -565,25 +711,12 @@ impl MultiplanGraphView {
                 .map(|pr| pr.key.clone())
                 .ok_or_else(|| missing_pr_for(id))
         };
-        let scene = MultiplanScene::build(analysis, lens);
-        let next: BTreeSet<&str> = analysis
-            .next
-            .iter()
-            .take(theme::MULTIPLAN_NEXT_LIMIT)
-            .map(|ranked| ranked.pr_id.as_str())
-            .collect();
+        let scene = MultiplanScene::build(analysis);
+        let standings = standings(analysis)?;
         let nodes = scene
             .cards
             .iter()
-            .map(|card| {
-                let on_path =
-                    critical.is_some_and(|path| path.pr_ids.iter().any(|id| id == &card.pr_id));
-                Ok(MultiplanGraphNodeView {
-                    row: row_view(&analysis.snapshot, &card.pr_id)?,
-                    on_path,
-                    next: next.contains(card.pr_id.as_str()),
-                })
-            })
+            .map(|card| node_view(analysis, &standings, &card.pr_id))
             .collect::<Result<Vec<_>>>()?;
         let path_line = critical
             .map(|path| {
@@ -706,12 +839,12 @@ impl MultiplanAnalysisView {
         }
     }
 
-    pub fn build(analysis: &MultiplanAnalysis, lens: &MultiplanLens) -> Result<Self> {
+    pub fn build(analysis: &MultiplanAnalysis) -> Result<Self> {
         let snapshot = &analysis.snapshot;
         Ok(Self {
             id: snapshot.multiplan.id.clone(),
             title: snapshot.multiplan.title.clone(),
-            graph: MultiplanGraphView::build(analysis, lens)?,
+            graph: MultiplanGraphView::build(analysis)?,
             queue: queue_groups(analysis)?,
             totals: copy::multiplan_totals(
                 snapshot.prs.len(),
@@ -720,11 +853,6 @@ impl MultiplanAnalysisView {
             ),
             source: Rc::new(analysis.clone()),
         })
-    }
-
-    fn with_lens(&mut self, lens: &MultiplanLens) -> Result<()> {
-        self.graph = MultiplanGraphView::build(&self.source, lens)?;
-        Ok(())
     }
 }
 
@@ -773,6 +901,7 @@ pub struct MultiplanTab {
     stack_pick: StackPick,
     pub(crate) title: String,
     graph_focus: Option<String>,
+    changed: BTreeSet<String>,
     queue_collapsed: bool,
     queue_query: String,
     deleting: bool,
@@ -819,6 +948,7 @@ impl Default for MultiplanTab {
             stack_pick: StackPick::default(),
             title: String::new(),
             graph_focus: None,
+            changed: BTreeSet::new(),
             queue_collapsed: false,
             queue_query: String::new(),
             deleting: false,
@@ -977,14 +1107,12 @@ impl MultiplanTab {
         if self.wanted != Some(analysis.snapshot.multiplan.revision) {
             return Ok(());
         }
-        let lens = known_lens(self.shown_lens(), analysis);
-        let view = MultiplanAnalysisView::build(analysis, &lens)?;
+        let view = MultiplanAnalysisView::build(analysis)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }
         let before = self.shown().map(|shown| shown.graph.clone());
-        self.past =
-            Some(PastRevision { revision: analysis.snapshot.multiplan.revision, lens, view });
+        self.past = Some(PastRevision { revision: analysis.snapshot.multiplan.revision, view });
         self.approval_pr = None;
         self.begin_motion(before);
         self.revalidate_graph_focus();
@@ -1044,23 +1172,61 @@ impl MultiplanTab {
         let Some(view) = shown_view(&self.past, &self.analysis) else {
             return;
         };
-        let kept = kept.filter(|id| view.graph.contains(id));
-        self.graph_focus = kept.or_else(|| view.graph.first_node());
+        self.graph_focus = kept.filter(|id| view.graph.contains(id));
+        if view.graph.members(&self.lens).is_empty()
+            && matches!(self.lens, MultiplanLens::Repository(_))
+        {
+            self.lens = MultiplanLens::All;
+        }
+    }
+
+    pub fn lit(&self, graph: &MultiplanGraphView) -> Option<BTreeSet<usize>> {
+        match (self.graph_focus(), &self.lens) {
+            (Some(id), _) => graph.chain_of(id),
+            (None, MultiplanLens::All) => None,
+            (None, lens) => Some(graph.members(lens)),
+        }
+    }
+
+    pub fn is_changed(&self, id: &str) -> bool {
+        self.past.is_none() && self.changed.contains(id)
+    }
+
+    pub fn can_open(&self, id: &str) -> bool {
+        !self.read_only() && !self.is_reported(id)
+    }
+
+    pub fn revision(&self) -> Option<i64> {
+        self.snapshot.as_ref().map(|snapshot| snapshot.multiplan.revision)
+    }
+
+    pub fn clear_focus(&mut self) -> bool {
+        if self.graph_focus.take().is_some() {
+            return true;
+        }
+        std::mem::replace(&mut self.lens, MultiplanLens::All) != MultiplanLens::All
+    }
+
+    fn set_focus(&mut self, id: String) {
+        self.changed.remove(&id);
+        self.graph_focus = Some(id);
     }
 
     pub fn move_graph_focus(&mut self, movement: GraphMove) {
         let Some(view) = self.shown() else {
             return;
         };
-        let Some(next) =
-            self.graph_focus.as_deref().and_then(|from| view.graph.step(from, movement))
-        else {
+        let next = match self.graph_focus() {
+            Some(from) => view.graph.step(from, movement),
+            None => view.graph.start(),
+        };
+        let Some(next) = next else {
             return;
         };
         if let Some(rect) = view.graph.rect_of(&next) {
             self.canvas.reveal(rect);
         }
-        self.graph_focus = Some(next);
+        self.set_focus(next);
     }
 
     pub fn queue_collapsed(&self) -> bool {
@@ -1096,50 +1262,21 @@ impl MultiplanTab {
     }
 
     pub fn focus_graph(&mut self, id: &str) -> Result<()> {
-        if self.shown().is_some_and(|view| view.graph.rect_of(id).is_none()) {
-            self.set_lens(MultiplanLens::All)?;
-        }
         let rect = self
             .shown()
             .and_then(|view| view.graph.rect_of(id))
             .ok_or_else(|| missing_pr_for(id))?;
         self.canvas.reveal(rect);
-        self.graph_focus = Some(id.to_owned());
+        self.set_focus(id.to_owned());
         Ok(())
     }
 
-    pub fn walk_graph(&mut self, delta: isize) {
-        let Some(view) = self.shown() else {
-            return;
-        };
-        let Some(next) = self.graph_focus.as_deref().and_then(|from| view.graph.walk(from, delta))
-        else {
-            return;
-        };
-        if let Some(rect) = view.graph.rect_of(&next) {
-            self.canvas.reveal(rect);
+    pub fn set_lens(&mut self, lens: MultiplanLens) {
+        self.graph_focus = None;
+        self.lens = lens;
+        if let Some(extent) = self.shown().and_then(|view| view.graph.extent(&self.lens)) {
+            self.canvas.frame(extent);
         }
-        self.graph_focus = Some(next);
-    }
-
-    pub fn shown_lens(&self) -> &MultiplanLens {
-        self.past.as_ref().map_or(&self.lens, |past| &past.lens)
-    }
-
-    pub fn set_lens(&mut self, lens: MultiplanLens) -> Result<()> {
-        let head = self.analysis.as_mut().map(|view| {
-            let head = known_lens(&lens, &view.source);
-            view.with_lens(&head).map(|()| head)
-        });
-        if let Some(head) = head {
-            self.lens = head?;
-        }
-        if let Some(past) = self.past.as_mut() {
-            past.view.with_lens(&lens)?;
-            past.lens = lens;
-        }
-        self.revalidate_graph_focus();
-        Ok(())
     }
 
     pub fn review_identity(&self, id: &str) -> Result<Option<ProviderPrIdentity>> {
@@ -1151,13 +1288,15 @@ impl MultiplanTab {
 
     pub fn end_graph_drag(&mut self) -> Option<String> {
         let click = self.canvas.end_drag()?;
-        if self.read_only() {
-            return None;
+        let graph = &self.shown()?.graph;
+        let world = self.canvas.viewport().to_world(click);
+        let hit = hit_test(&graph.scene().nodes, world).and_then(|slot| graph.id_at(slot));
+        match hit {
+            Some(id) if self.graph_focus() == Some(id.as_str()) => return Some(id),
+            Some(id) => self.set_focus(id),
+            None => self.graph_focus = None,
         }
-        let graph = &self.analysis.as_ref()?.graph;
-        let slot =
-            hit_test(graph.scene().nodes.as_slice(), self.canvas.viewport().to_world(click))?;
-        graph.nodes().nth(slot).map(|node| node.row.id.clone())
+        None
     }
 
     pub fn settle_graph(&mut self, size: Point2) {
@@ -1472,7 +1611,7 @@ impl MultiplanTab {
     pub fn select_approval_pr(&mut self, id: &str) -> Result<()> {
         find_pr(self.loaded_snapshot()?, id)?;
         if self.analysis.as_ref().is_some_and(|view| view.graph.contains(id)) {
-            self.graph_focus = Some(id.to_owned());
+            self.set_focus(id.to_owned());
         }
         self.show_approval_pr(Some(id.to_owned()))
     }
@@ -1510,7 +1649,7 @@ impl MultiplanTab {
             .shown()
             .into_iter()
             .flat_map(|view| view.graph.nodes())
-            .map(|node| &node.row.id)
+            .map(|node| &node.id)
             .collect();
         let index = ids.iter().position(|id| self.approval_pr.as_ref() == Some(*id))?;
         let last = ids.len() - 1;
@@ -1631,6 +1770,7 @@ impl MultiplanTab {
         self.wanted = None;
         self.motion = None;
         self.graph_focus = None;
+        self.changed.clear();
         self.deleting = false;
         self.snapshot = None;
         self.approval = None;
@@ -1653,8 +1793,13 @@ impl MultiplanTab {
             Some(merged) => merged,
             None => analysis,
         };
-        let lens = known_lens(&self.lens, shown);
-        let mut view = MultiplanAnalysisView::build(shown, &lens)?;
+        let held = self.analysis.as_ref().filter(|_| self.load == MultiplanLoad::Loaded);
+        if held.is_some_and(|held| *held.source == *shown)
+            && self.snapshot.as_ref() == Some(&analysis.snapshot)
+        {
+            return Ok(());
+        }
+        let mut view = MultiplanAnalysisView::build(shown)?;
         view.queue = queue_groups(analysis)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
@@ -1666,7 +1811,12 @@ impl MultiplanTab {
         if !self.is_shared() {
             self.summaries.insert(view.id.clone(), ProgrammeSummary::of(analysis));
         }
-        self.lens = lens;
+        if let Some(held) = &self.analysis {
+            self.changed.extend(view.graph.moved_since(&held.graph));
+        }
+        if let Some(edited) = &self.approval_pr {
+            self.changed.remove(edited);
+        }
         let before = self
             .past
             .is_none()
@@ -1715,17 +1865,6 @@ fn distinct_repositories(snapshot: Option<&MultiplanSnapshot>) -> Vec<MultiplanR
         }
     }
     labels
-}
-
-fn known_lens(lens: &MultiplanLens, analysis: &MultiplanAnalysis) -> MultiplanLens {
-    match lens {
-        MultiplanLens::Repository(name)
-            if !analysis.graph.nodes.iter().any(|pr| &repository_label(pr).name == name) =>
-        {
-            MultiplanLens::All
-        }
-        lens => lens.clone(),
-    }
 }
 
 fn shown_view<'a>(

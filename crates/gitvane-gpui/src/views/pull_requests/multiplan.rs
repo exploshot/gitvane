@@ -17,8 +17,9 @@ use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
 use crate::jobs::{track, tracked_view};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    AskAction, GraphKey, MultiplanAction, MultiplanLoad, MultiplanPopover, QuestionAction,
-    ShownAnalysis, available_stacks, ensure_build_started, ensure_pull_request_created,
+    AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
+    QuestionAction, ShownAnalysis, available_stacks, ensure_build_started,
+    ensure_pull_request_created,
 };
 use crate::organisms::{CanvasAction, pan_zoom_action, revision_scrubber};
 use crate::pull_requests::{
@@ -29,6 +30,7 @@ use crate::runtime::{PresenceTick, SyncTick};
 const PROGRAMME_SUMMARIES_GROUP: &str = "programme-summaries";
 const PROGRAMME_PRESENCE_GROUP: &str = "programme-presence";
 const PROGRAMME_SERVE_GROUP: &str = "programme-presence-serve";
+const PROGRAMME_LIVE_GROUP: &str = "programme-live";
 const PROGRAMME_SYNC_GROUP: &str = "programme-sync";
 const PROGRAMME_SYNC_SKIPPED_GROUP: &str = "programme-sync-skipped";
 const PRESENCE_TICK_INTERVAL: Duration = Duration::from_secs(1);
@@ -47,10 +49,9 @@ impl PullRequestPanel {
             MultiplanAction::ConfirmDelete => return self.delete_multiplan(cx),
             MultiplanAction::ApplyGoal => return self.change_multiplan_goal(cx),
             MultiplanAction::ApplyWindow => return self.change_multiplan_window(cx),
-            MultiplanAction::Lens(lens) => {
-                if let Err(error) = self.multiplan.set_lens(lens) {
-                    self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
-                }
+            MultiplanAction::Lens(lens) => self.multiplan.set_lens(lens),
+            MultiplanAction::ClearFocus => {
+                self.multiplan.clear_focus();
             }
             MultiplanAction::ToggleNearby(id) => self.multiplan.toggle_nearby(id),
             MultiplanAction::AddSelected => return self.add_multiplan_prs(cx),
@@ -310,6 +311,39 @@ impl PullRequestPanel {
                 Err(error) => panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx),
             },
         );
+    }
+
+    pub(super) fn poll_multiplan(&mut self, cx: &mut Context<Self>) {
+        let ready = self.multiplan.load == MultiplanLoad::Loaded && !self.multiplan.busy();
+        let Some(id) = self.multiplan.held_programme().map(str::to_owned) else {
+            return;
+        };
+        if !(self.multiplan.selected && ready) {
+            return;
+        }
+        let loading = self.beside_shared(self.runtime.multiplan_analysis(id));
+        let generation = self.multiplan_generation;
+        self.spawn_tracked(None::<&'static str>, loading, cx, move |panel, outcome, cx| {
+            if panel.multiplan_generation != generation || panel.multiplan.busy() {
+                return;
+            }
+            let key = MessageKey::bare(PROGRAMME_LIVE_GROUP, MessageKind::ProgrammeSummariesFailed);
+            let before = panel.multiplan.revision();
+            match outcome.and_then(|analysis| panel.multiplan.set_analysis(&analysis)) {
+                Ok(()) => {
+                    panel.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+                    panel.report_new_cycle(cx);
+                    if panel.multiplan.revision() != before {
+                        panel.load_multiplan_history(cx);
+                        panel.load_multiplan_target(cx);
+                    }
+                }
+                Err(error) => panel.messages.update(cx, |messages, cx| {
+                    let detail = Some(error.to_string());
+                    messages.push_keyed(key, copy::MULTIPLAN_LOAD_FAILED, detail, cx)
+                }),
+            }
+        });
     }
 
     fn load_multiplan_history(&mut self, cx: &mut Context<Self>) {
@@ -718,25 +752,39 @@ impl PullRequestPanel {
         };
         match key {
             GraphKey::Move(movement) => self.multiplan.move_graph_focus(movement),
-            GraphKey::Open if !self.multiplan.read_only() => {
-                if let Some(id) = self.multiplan.graph_focus().map(str::to_owned) {
-                    self.open_multiplan_review(&id, cx);
+            GraphKey::Clear => {
+                if !self.multiplan.clear_focus() {
+                    return false;
                 }
             }
-            GraphKey::Open => {}
+            GraphKey::Open => {
+                if let Some(id) = self.multiplan.graph_focus().map(str::to_owned) {
+                    self.open_graph_card(&id, cx);
+                }
+            }
         }
         cx.notify();
         true
+    }
+
+    fn open_graph_card(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.multiplan.can_open(id) {
+            self.open_multiplan_review(id, cx);
+        }
     }
 
     pub(super) fn multiplan_canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
         match pan_zoom_action(&mut self.multiplan.canvas, action) {
             Some(CanvasAction::DragEnd) => {
                 if let Some(id) = self.multiplan.end_graph_drag() {
-                    self.open_multiplan_review(&id, cx);
+                    self.open_graph_card(&id, cx);
                 }
             }
-            Some(CanvasAction::Step(delta)) => self.multiplan.walk_graph(delta),
+            Some(CanvasAction::Step(delta)) => self.multiplan.move_graph_focus(if delta < 0 {
+                GraphMove::Left
+            } else {
+                GraphMove::Right
+            }),
             Some(
                 CanvasAction::Wheel { .. }
                 | CanvasAction::Pinch { .. }
@@ -1068,6 +1116,7 @@ impl PullRequestPanel {
                 let shared = panel.update(cx, |panel, cx| {
                     if panel.multiplan.selected {
                         panel.refresh_shared(cx);
+                        panel.poll_multiplan(cx);
                     }
                     panel.multiplan.is_shared()
                 });

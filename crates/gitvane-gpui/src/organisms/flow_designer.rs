@@ -13,8 +13,8 @@ use crate::model::{
 };
 use crate::molecules::{FlowNodeCard, FlowPortChip, flow_node_card, flow_port_chip};
 use crate::organisms::{
-    CanvasHandler, LayerFocus, canvas_layers, flow_decision_button, framed_canvas, visible_cards,
-    wire_layer,
+    CanvasHandler, CanvasLight, LayerFocus, canvas_layers, flow_decision_button, framed_canvas,
+    visible_cards, wire_layer,
 };
 use crate::theme;
 use shared_types::flow::FlowNodeState;
@@ -118,7 +118,7 @@ pub fn flow_designer(
         cards,
         props.bounds,
         props.on_canvas,
-        LayerFocus { fit_width: false, reset_zoom: false, chain: None },
+        LayerFocus { fit_width: false, reset_zoom: false, lanes: false, light: CanvasLight::Even },
     )
     .children(props.session.wire_preview().map(wire_layer));
     framed_canvas(props.focus, props.bounds, body, props.on_canvas)

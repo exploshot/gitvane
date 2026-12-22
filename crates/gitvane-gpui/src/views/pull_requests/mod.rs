@@ -393,6 +393,7 @@ impl PullRequestPanel {
                     messages.push_sync_outcome(None, skipped, cx);
                 });
                 self.reload(false, cx);
+                self.poll_multiplan(cx);
                 return;
             }
             PrFactRefreshOutcome::SyncFailed { error_code, reason, repository } => {

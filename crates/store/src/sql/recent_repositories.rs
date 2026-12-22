@@ -333,7 +333,7 @@ impl SqlStore {
     ) -> Result<()> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&entries, &profile))?, move || {
-            replace_recent_repositories(durable.handle()?.as_ref(), profile, &entries)
+            durable.with_engine(|engine| replace_recent_repositories(engine, profile, &entries))
         })
         .await
     }
@@ -345,7 +345,7 @@ impl SqlStore {
     ) -> Result<RecentRepositoryEntry> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&path, &profile))?, move || {
-            remove_recent_repository(durable.handle()?.as_ref(), profile, &path)
+            durable.with_engine(|engine| remove_recent_repository(engine, profile, &path))
         })
         .await
     }

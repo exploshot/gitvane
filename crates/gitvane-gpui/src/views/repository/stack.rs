@@ -241,7 +241,7 @@ impl RepositoryView {
 
     fn load_stack_imports(&mut self, generation: u64, cx: &mut Context<Self>) {
         let reading = self.runtime.read_stack_imports(self.path.clone());
-        self.spawn_stack_tracked(
+        self.spawn_stack_loading(
             copy::JOB_DETECTING_STACK_IMPORTS,
             generation,
             reading,
@@ -267,15 +267,15 @@ impl RepositoryView {
         );
     }
 
-    fn spawn_stack_tracked<T: 'static>(
-        &self,
-        label: impl Into<Option<&'static str>>,
+    fn spawn_stack_loading<T: 'static>(
+        &mut self,
+        label: &'static str,
         generation: u64,
         work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
     ) {
-        self.spawn_tracked(label, work, cx, move |view, outcome, cx| {
+        self.spawn_loading(label, work, cx, move |view, outcome, cx| {
             if !view.stack.admits(generation) {
                 return;
             }
@@ -371,7 +371,7 @@ impl RepositoryView {
         let (operation_id, branch_name) = target;
         let reading =
             self.runtime.read_conflict_agent(self.path.clone(), operation_id, branch_name);
-        self.spawn_stack_tracked(
+        self.spawn_stack_loading(
             copy::JOB_CHECKING_CONFLICT_AGENT,
             generation,
             reading,

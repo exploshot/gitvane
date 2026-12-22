@@ -1,3 +1,4 @@
+use crate::checkout_filters::PROCESS_FILTER;
 use crate::common;
 
 use std::collections::BTreeSet;
@@ -983,6 +984,18 @@ fn cleanup_removes_a_landed_branch_while_another_worktree_has_a_paused_merge() {
 #[test]
 fn worktree_cleanliness_matches_stock_git_status() {
     const FILTERED_FILE: &str = "text.up";
+    const PROCESSED_FILE: &str = "text.low";
+    const PROCESS_SCRIPT: &str = "filter.py";
+    const SETUP: &str = r#"set -e
+common=$(git rev-parse --git-common-dir)
+mkdir -p "$common/info"
+config() { git config "filter.lower.$1" "$2"; }
+commit() { git -c user.name=t -c user.email=t@example.test "$@" commit -q --allow-empty -m m; }
+nest() { git init -q sub; commit -C sub; git add sub; commit; }
+wide() { python3 -c "import sys
+text = open('feature.txt', encoding=sys.argv[1]).read().replace(*sys.argv[2:])
+open('feature.txt', 'w', encoding='utf-16').write(text)" "$@"; }
+"#;
     let scenarios = [
         "true",
         "printf 'feature\\n' > text.up",
@@ -996,8 +1009,27 @@ fn worktree_cleanliness_matches_stock_git_status() {
         "git init -q nested",
         "git update-index --assume-unchanged feature.txt && rm feature.txt",
         "git update-index --skip-worktree feature.txt && rm feature.txt",
+        "mkdir foo && git init -q foo/nested",
+        "printf '*\\n' > \"$common/rules\" && ln -s \"$common/rules\" .gitignore",
+        "config process \"python3 '$common/filter.py'\" && printf 'FEATURE\\n' > text.low",
+        "config process \"python3 '$common/filter.py'\" && printf 'another\\n' > text.low",
+        "config process false && config required true && touch -t 200001010000 text.low",
+        "config clean 'echo broken >&2; exit 1' && touch -t 200001010000 text.low",
+        "config clean 'exit 1' && config required true && touch -t 200001010000 text.low",
+        "nest",
+        "nest; echo new > sub/new.txt",
+        "nest; commit -C sub",
+        "nest; rm -rf sub",
+        "nest; git update-index --skip-worktree sub && rm -rf sub",
+        "git config core.sparseCheckout true && git update-index --skip-worktree feature.txt \
+         && echo more >> feature.txt",
+        "echo 'feature.txt working-tree-encoding=UTF-16LE-BOM' > \"$common/info/attributes\" \
+         && wide utf-8 a a && git add feature.txt && touch -t 200001010000 feature.txt",
+        "echo 'feature.txt working-tree-encoding=UTF-16LE-BOM' > \"$common/info/attributes\" \
+         && wide utf-8 a a && git add feature.txt && wide utf-16 e x",
     ];
     let mut dirty = 0;
+    let mut unavailable = 0;
     for (index, scenario) in scenarios.iter().enumerate() {
         let scratch = init_repo(&format!("hygiene-stock-status-{index}"));
         let repo = &scratch.repo;
@@ -1005,8 +1037,9 @@ fn worktree_cleanliness_matches_stock_git_status() {
         let root = root_commit(repo);
         let base_tip = commit_with_files(repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
         let files = [
-            (".gitattributes", "*.up filter=upper\n"),
+            (".gitattributes", "*.up filter=upper\n*.low filter=lower\n"),
             (FILTERED_FILE, "FEATURE\n"),
+            (PROCESSED_FILE, "feature\n"),
             (FEATURE_FILE, FEATURE_CONTENT),
         ];
         let branch_tip = commit_with_files(repo, root, FEATURE_MESSAGE, &files);
@@ -1021,20 +1054,23 @@ fn worktree_cleanliness_matches_stock_git_status() {
             git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
+        std::fs::write(repo.path().join(PROCESS_SCRIPT), PROCESS_FILTER).unwrap();
         let run = |program: &str, arguments: &[&str]| {
-            let output = std::process::Command::new(program)
+            std::process::Command::new(program)
                 .args(arguments)
                 .current_dir(&linked.worktree.path)
                 .output()
-                .unwrap();
-            assert!(output.status.success(), "{scenario}: {output:?}");
-            output.stdout
+                .unwrap()
         };
-        run("sh", &["-c", scenario]);
+        let prepared = run("sh", &["-c", &format!("{SETUP}{scenario}")]);
+        assert!(prepared.status.success(), "{scenario}: {prepared:?}");
         let report = classify(&scratch);
         let cleanliness = entry(&report, LINKED_BRANCH).worktree.as_ref().unwrap().cleanliness;
         let stock = run("git", &["status", "--porcelain", "--untracked-files=all"]);
-        let expected = if stock.is_empty() {
+        let expected = if !stock.status.success() {
+            unavailable += 1;
+            BranchWorktreeCleanliness::Unavailable
+        } else if stock.stdout.is_empty() {
             BranchWorktreeCleanliness::Clean
         } else {
             dirty += 1;
@@ -1042,5 +1078,5 @@ fn worktree_cleanliness_matches_stock_git_status() {
         };
         assert_eq!(cleanliness, expected, "{scenario}");
     }
-    assert!(dirty > 0 && dirty < scenarios.len());
+    assert!(unavailable > 0 && dirty > 0 && dirty + unavailable < scenarios.len());
 }

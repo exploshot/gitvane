@@ -140,8 +140,12 @@ pub(crate) fn load_with(
 
 pub(crate) fn open(path: &str, policy: GitEnvironmentPolicy) -> Result<Repository, Error> {
     let repo = super::repository::open_repository(path)?;
-    repo.set_config(&load(Some(&repo), policy)?).map_err(failure)?;
+    apply(&repo, policy)?;
     Ok(repo)
+}
+
+pub(crate) fn apply(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<(), Error> {
+    repo.set_config(&load(Some(repo), policy)?).map_err(failure)
 }
 
 pub(crate) fn signature(

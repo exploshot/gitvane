@@ -2317,6 +2317,7 @@ fn dispatch_read(
                 },
                 pages,
                 cursor_budget_bytes,
+                environment,
                 &progress_checkpoint,
             )?;
             progress_checkpoint()?;
@@ -2333,7 +2334,7 @@ fn dispatch_read(
                         oneline,
                         hidden,
                         &filter,
-                        git_engine::GraphPageLimits::default().parent_walk_options(),
+                        git_engine::GraphPageLimits::default().parent_walk_options(environment),
                     )?)
                 } else {
                     let row = match page.layout.first() {
@@ -2358,6 +2359,8 @@ fn dispatch_read(
                         &positive_refs,
                         hidden,
                         &filter,
+                        environment,
+                        &progress_checkpoint,
                     )?)
                 }
             } else if oneline {
@@ -2399,6 +2402,8 @@ fn dispatch_read(
                         render_refs,
                         hidden,
                         &filter,
+                        environment,
+                        &progress_checkpoint,
                     )?)
                 }
             } else {
@@ -2486,6 +2491,7 @@ fn log_page(
     selection: git_engine::LogPageSelection<'_>,
     pages: &Mutex<git_engine::GraphPageStore>,
     cursor_budget_bytes: usize,
+    environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
     let git_engine::LogPageSelection { positive_refs, filter, graph } = selection;
@@ -2497,6 +2503,7 @@ fn log_page(
             request,
             git_engine::LogPageSelection { positive_refs, filter, graph: true },
             cursor_budget_bytes,
+            environment,
             checkpoint,
         );
     }
@@ -2509,6 +2516,7 @@ fn log_page(
                 request,
                 git_engine::LogPageSelection { positive_refs, filter, graph },
                 cursor_budget_bytes,
+                environment,
                 checkpoint,
             );
         }
@@ -2520,6 +2528,7 @@ fn log_page(
             request.limit,
             request.seed_filter.as_ref(),
             git_engine::LogPageSelection { positive_refs, filter, graph },
+            environment,
             checkpoint,
         )?;
         let mut pages =
@@ -2528,7 +2537,7 @@ fn log_page(
     } else {
         let mut pages =
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
-        pages.log_page(path, request, positive_refs, filter, graph)
+        pages.log_page(path, request, positive_refs, filter, graph, environment)
     }
 }
 

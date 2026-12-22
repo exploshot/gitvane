@@ -14,10 +14,10 @@ use shared_types::{
 };
 
 use crate::{
+    merge_cleanup::{SubmoduleStatus, linked_worktree_has_changes},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
-    status::worktree_has_tracked_changes,
     validation::{local_branch_name_is_valid, validated_oid},
     worktrees::list_worktrees,
 };
@@ -44,7 +44,6 @@ const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
 const HEAD_REVISION: &str = "HEAD";
 const HEAD_REVISION_ALIAS: &str = "@";
-const WHOLE_WORKTREE: &str = ".";
 const DIRTY_WORKTREE: &str = "checkout requires a clean worktree";
 
 pub(crate) fn reason_text(reason: WorktreeUnavailableReason) -> &'static str {
@@ -65,13 +64,7 @@ pub fn checkout_commit(
     if repo.workdir().is_none() {
         return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
     }
-    if worktree_has_tracked_changes(repo_path)?
-        && crate::checkout_filters::tracked_changes(
-            &repo,
-            &[Path::new(WHOLE_WORKTREE).to_path_buf()],
-            environment,
-        )?
-    {
+    if linked_worktree_has_changes(&repo, environment, false, SubmoduleStatus::Include)? {
         return Err(Error::Git { operation: CHECKOUT_REFUSED, detail: DIRTY_WORKTREE.into() });
     }
     let oid = validated_oid(commit_oid)?;

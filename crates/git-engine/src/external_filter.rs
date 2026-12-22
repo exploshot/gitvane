@@ -1,15 +1,21 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::thread;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread::{self, JoinHandle};
 
+use encoding_rs::{Encoding, UTF_8};
 use git2::{Config, Repository};
+use rustix::io::{Errno, retry_on_intr};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::Error;
 
 use crate::capped_output::read_capped_output;
 use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
 use crate::repository::git_err;
+use crate::status::STATUS_RUN_DEADLINE;
 
 const OPERATION: &str = "clean_filter";
 const SHELL: &str = "sh";
@@ -19,6 +25,8 @@ const CLEAN: &str = "clean";
 const PROCESS: &str = "process";
 const REQUIRED: &str = "required";
 const MAX_CLEANED_BYTES: usize = 1024 * 1024 * 1024;
+const MAX_DIAGNOSTIC_BYTES: usize = 4096;
+const MARKED_ENCODINGS: [&str; 2] = ["UTF-16", "UTF-16LE-BOM"];
 const MAX_PACKET_BYTES: usize = 65_516;
 const PACKET_HEADER_BYTES: usize = 4;
 const PACKET_RADIX: u32 = 16;
@@ -38,7 +46,30 @@ const NOT_CAPABLE: &str = "the filter process does not clean";
 const PATH_NOT_UTF8: &str = "the path is not UTF-8";
 const PROTOCOL: &str = "the filter process broke the protocol";
 const TOO_LARGE: &str = "the filter output exceeds its bound";
-const WRITER_FAILED: &str = "the filter input writer failed";
+const TIMED_OUT: &str = "the filter did not finish in time";
+const HELPER_FAILED: &str = "a filter helper thread failed";
+
+enum Failure {
+    TimedOut,
+    Filter(String),
+}
+
+impl<T: std::fmt::Display> From<T> for Failure {
+    fn from(reason: T) -> Self {
+        Self::Filter(reason.to_string())
+    }
+}
+
+impl Failure {
+    fn reason(&self) -> &str {
+        match self {
+            Self::TimedOut => TIMED_OUT,
+            Self::Filter(reason) => reason,
+        }
+    }
+}
+
+type Diagnostics = JoinHandle<io::Result<(Vec<u8>, bool)>>;
 
 pub(crate) fn with_clean_filters<T>(
     repo: &Repository,
@@ -48,14 +79,18 @@ pub(crate) fn with_clean_filters<T>(
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
     let mut filters = CleanFilters { repo, environment, config, processes: BTreeMap::new() };
     let outcome = git2::with_clean_filter(
-        &mut |driver: &str, path: &Path, input: &[u8]| filters.clean(driver, path, input),
+        &mut |driver: Option<&str>, encoding: Option<&str>, path: &Path, input: &[u8]| {
+            filters.clean(driver, encoding, path, input)
+        },
         run,
     )
     .map_err(|error| git_err(OPERATION, error))?;
-    for process in filters.processes.into_values() {
-        process
-            .finish()
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    let finished: Vec<_> = filters.processes.into_values().map(Filter::finish).collect();
+    for exit in finished {
+        exit.map_err(|failure| Error::Git {
+            operation: OPERATION,
+            detail: failure.reason().to_owned(),
+        })?;
     }
     outcome
 }
@@ -64,11 +99,29 @@ struct CleanFilters<'repo> {
     repo: &'repo Repository,
     environment: GitEnvironmentPolicy,
     config: Config,
-    processes: BTreeMap<String, FilterProcess>,
+    processes: BTreeMap<String, Filter>,
 }
 
 impl CleanFilters<'_> {
     fn clean(
+        &mut self,
+        driver: Option<&str>,
+        encoding: Option<&str>,
+        path: &Path,
+        input: &[u8],
+    ) -> Result<Option<Vec<u8>>, git2::Error> {
+        let filtered = match driver {
+            Some(driver) => self.clean_with(driver, path, input)?,
+            None => None,
+        };
+        let decoded = |content: &[u8]| encoding.and_then(|encoding| decode(encoding, content));
+        match filtered {
+            Some(content) => Ok(decoded(&content).or(Some(content))),
+            None => Ok(decoded(input)),
+        }
+    }
+
+    fn clean_with(
         &mut self,
         driver: &str,
         path: &Path,
@@ -83,49 +136,65 @@ impl CleanFilters<'_> {
                 self.clean_in_process(process, path, input)
             }
             (None, Some(command)) if !command.is_empty() => self.clean_once(&command, path, input),
-            _ => Err(NOT_CONFIGURED.to_owned()),
+            _ => Err(NOT_CONFIGURED.into()),
         };
         match cleaned {
             Ok(content) => Ok(Some(content)),
-            Err(reason) if required => {
-                Err(git2::Error::from_str(&format!("clean filter '{driver}' failed: {reason}")))
-            }
-            Err(_) => Ok(None),
+            Err(Failure::Filter(_)) if !required => Ok(None),
+            Err(failure) => Err(git2::Error::from_str(&format!(
+                "clean filter '{driver}' failed: {}",
+                failure.reason()
+            ))),
         }
     }
 
-    fn spawn(&self, script: &str) -> Result<(Child, ChildStdin, ChildStdout), String> {
+    fn start(&self, script: &str) -> Result<Filter, Failure> {
         let mut command = Command::new(SHELL);
-        select_repository_location(&mut command, self.repo, self.environment)
-            .map_err(|error| error.to_string())?;
+        select_repository_location(&mut command, self.repo, self.environment)?;
         let mut child = command
             .arg(SHELL_COMMAND)
             .arg(script)
             .current_dir(self.repo.workdir().ok_or(NO_WORKTREE)?)
+            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|error| error.to_string())?;
-        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err(NO_PIPES.to_owned());
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let (Some(input), Some(output), Some(errors)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            return Err(NO_PIPES.into());
         };
-        Ok((child, input, output))
+        Ok(Filter {
+            child,
+            input,
+            output: BufReader::new(output),
+            errors: thread::spawn(move || read_capped_output(errors, MAX_DIAGNOSTIC_BYTES)),
+            cleans: None,
+        })
     }
 
-    fn clean_once(&self, command: &str, path: &Path, input: &[u8]) -> Result<Vec<u8>, String> {
-        let (mut child, mut stdin, stdout) = self.spawn(&expand(command, utf8(path)?))?;
-        let (written, output) = thread::scope(|scope| {
-            let writer = scope.spawn(move || stdin.write_all(input));
-            let output = read_capped_output(stdout, MAX_CLEANED_BYTES);
-            (writer.join(), output)
+    fn clean_once(&self, command: &str, path: &Path, input: &[u8]) -> Result<Vec<u8>, Failure> {
+        let Filter { mut child, input: mut stdin, output, errors, .. } =
+            self.start(&expand(command, utf8(path)?))?;
+        let group = Pid::from_child(&child);
+        let outcome = within_limit(group, || {
+            let (written, output) = thread::scope(|scope| {
+                let writer = scope.spawn(move || stdin.write_all(input));
+                let output = read_capped_output(output, MAX_CLEANED_BYTES);
+                (writer.join(), output)
+            });
+            (written, output, settle(group, errors))
         });
-        let status = child.wait().map_err(|error| error.to_string())?;
-        let (content, exceeded) = output.map_err(|error| error.to_string())?;
-        match written.map_err(|_| WRITER_FAILED)? {
-            Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error.to_string()),
-            _ if exceeded => Err(TOO_LARGE.to_owned()),
-            _ if !status.success() => Err(status.to_string()),
-            _ => Ok(content),
+        let status = child.wait()?;
+        let (written, output, diagnostics) = outcome?;
+        let (content, exceeded) = output?;
+        let diagnostics = diagnostics?;
+        match written.map_err(|_| HELPER_FAILED)? {
+            Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error.into()),
+            _ if exceeded => Err(TOO_LARGE.into()),
+            _ if status.success() => Ok(content),
+            _ => Err(format!("{status}: {diagnostics}").into()),
         }
     }
 
@@ -134,36 +203,39 @@ impl CleanFilters<'_> {
         command: String,
         path: &Path,
         input: &[u8],
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, Failure> {
         let path = utf8(path)?;
         let mut process = match self.processes.remove(&command) {
             Some(process) => process,
-            None => {
-                let (child, input, output) = self.spawn(&command)?;
-                FilterProcess { child, input, output: BufReader::new(output), cleans: None }
-            }
+            None => self.start(&command)?,
         };
-        match process.clean(path, input) {
-            Ok(answer) => {
+        let group = Pid::from_child(&process.child);
+        match within_limit(group, || process.clean(path, input)) {
+            Ok(Ok(answer)) => {
                 self.processes.insert(command, process);
-                answer.map_err(str::to_owned)
+                answer.map_err(Failure::from)
             }
-            Err(error) => {
-                process.stop().map_err(|stop| format!("{error}; {stop}"))?;
-                Err(error.to_string())
+            Ok(Err(error)) => {
+                kill_group(group)?;
+                Err(format!("{error}: {}", process.finish()?).into())
+            }
+            Err(failure) => {
+                process.finish()?;
+                Err(failure)
             }
         }
     }
 }
 
-struct FilterProcess {
+struct Filter {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
+    errors: Diagnostics,
     cleans: Option<bool>,
 }
 
-impl FilterProcess {
+impl Filter {
     fn clean(&mut self, path: &str, input: &[u8]) -> io::Result<Result<Vec<u8>, &'static str>> {
         let cleans = match self.cleans {
             Some(cleans) => cleans,
@@ -257,16 +329,57 @@ impl FilterProcess {
         Ok(())
     }
 
-    fn finish(self) -> io::Result<()> {
-        let Self { mut child, input, output, .. } = self;
+    fn finish(self) -> Result<String, Failure> {
+        let Self { mut child, input, output, errors, .. } = self;
         drop((input, output));
-        child.wait().map(|_| ())
+        let group = Pid::from_child(&child);
+        let diagnostics = within_limit(group, || settle(group, errors));
+        child.wait()?;
+        diagnostics?
     }
+}
 
-    fn stop(mut self) -> io::Result<()> {
-        self.child.kill()?;
-        self.finish()
+fn within_limit<T>(group: Pid, run: impl FnOnce() -> T) -> Result<T, Failure> {
+    let (running, ended) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        let watchdog = scope.spawn(move || match ended.recv_timeout(STATUS_RUN_DEADLINE) {
+            Err(RecvTimeoutError::Timeout) => kill_group(group).map(|()| true),
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => Ok(false),
+        });
+        let outcome = run();
+        drop(running);
+        if watchdog.join().map_err(|_| HELPER_FAILED)?? {
+            return Err(Failure::TimedOut);
+        }
+        Ok(outcome)
+    })
+}
+
+fn settle(group: Pid, errors: Diagnostics) -> Result<String, Failure> {
+    let ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+    retry_on_intr(|| waitid(WaitId::Pid(group), ended))?;
+    kill_group(group)?;
+    let (diagnostics, _) = errors.join().map_err(|_| HELPER_FAILED)??;
+    Ok(String::from_utf8_lossy(&diagnostics).trim().to_owned())
+}
+
+fn kill_group(group: Pid) -> io::Result<()> {
+    match kill_process_group(group, Signal::KILL) {
+        Ok(()) | Err(Errno::SRCH | Errno::PERM) => Ok(()),
+        Err(error) => Err(error.into()),
     }
+}
+
+fn decode(label: &str, content: &[u8]) -> Option<Vec<u8>> {
+    let (encoding, mark) =
+        if MARKED_ENCODINGS.iter().any(|marked| label.eq_ignore_ascii_case(marked)) {
+            Encoding::for_bom(content).filter(|(encoding, _)| *encoding != UTF_8)?
+        } else {
+            (Encoding::for_label(label.as_bytes())?, 0)
+        };
+    encoding
+        .decode_without_bom_handling_and_without_replacement(&content[mark..])
+        .map(|text| text.into_owned().into_bytes())
 }
 
 fn optional<T>(value: Result<T, git2::Error>) -> Result<Option<T>, git2::Error> {
@@ -277,8 +390,8 @@ fn optional<T>(value: Result<T, git2::Error>) -> Result<Option<T>, git2::Error> 
     }
 }
 
-fn utf8(path: &Path) -> Result<&str, String> {
-    path.to_str().ok_or_else(|| PATH_NOT_UTF8.to_owned())
+fn utf8(path: &Path) -> Result<&str, &'static str> {
+    path.to_str().ok_or(PATH_NOT_UTF8)
 }
 
 fn expand(command: &str, path: &str) -> String {

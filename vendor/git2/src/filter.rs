@@ -10,10 +10,24 @@ use libc::{c_char, c_int, c_void};
 use crate::util::{bytes2path, Binding, IntoCString};
 use crate::{panic, raw, Blob, Buf, Error, Repository};
 
-/// Cleans the content of one path for the named `filter` attribute driver.
-/// `None` leaves the content unchanged.
+/// Cleans the content of one path, given the values of its `filter` and
+/// `working-tree-encoding` attributes. `None` leaves the content unchanged.
 pub type CleanFilter<'a> =
-    dyn FnMut(&str, &Path, &[u8]) -> Result<Option<Vec<u8>>, Error> + 'a;
+    dyn FnMut(Option<&str>, Option<&str>, &Path, &[u8]) -> Result<Option<Vec<u8>>, Error> + 'a;
+
+struct Attributes {
+    driver: Option<CString>,
+    encoding: Option<CString>,
+}
+
+unsafe fn attribute_text(value: *const c_char) -> Option<CString> {
+    (raw::git_attr_value(value) == raw::GIT_ATTR_VALUE_STRING)
+        .then(|| CStr::from_ptr(value).to_owned())
+}
+
+fn utf8(value: &Option<CString>) -> Result<Option<&str>, Error> {
+    value.as_deref().map(CStr::to_str).transpose().map_err(Error::from)
+}
 
 thread_local!(static CLEAN: Cell<*mut c_void> = const { Cell::new(ptr::null_mut()) });
 
@@ -35,13 +49,13 @@ pub fn with_clean_filter<T>(
         crate::init();
         let filter = Box::new(raw::git_filter {
             version: raw::GIT_FILTER_VERSION,
-            attributes: c"filter=*".as_ptr(),
+            attributes: c"filter working-tree-encoding".as_ptr(),
             initialize: None,
             shutdown: None,
             check: Some(check_clean),
             apply: Some(apply_clean),
             stream: None,
-            cleanup: Some(free_driver),
+            cleanup: Some(free_attributes),
         });
         unsafe {
             raw::git_filter_register(
@@ -65,10 +79,18 @@ extern "C" fn check_clean(
     values: *mut *const c_char,
 ) -> c_int {
     unsafe {
-        if CLEAN.get().is_null() || raw::git_filter_source_mode(source) != raw::GIT_FILTER_TO_ODB {
+        if CLEAN.get().is_null()
+            || values.is_null()
+            || raw::git_filter_source_mode(source) != raw::GIT_FILTER_TO_ODB
+        {
             return raw::GIT_PASSTHROUGH;
         }
-        *payload = CStr::from_ptr(*values).to_owned().into_raw().cast();
+        let driver = attribute_text(*values);
+        let encoding = attribute_text(*values.add(1));
+        if driver.is_none() && encoding.is_none() {
+            return raw::GIT_PASSTHROUGH;
+        }
+        *payload = Box::into_raw(Box::new(Attributes { driver, encoding })).cast();
     }
     0
 }
@@ -90,10 +112,9 @@ extern "C" fn apply_clean(
             size => slice::from_raw_parts((*from).ptr.cast::<u8>(), size),
         };
         let path = bytes2path(CStr::from_ptr(raw::git_filter_source_path(source)).to_bytes());
-        let cleaned = CStr::from_ptr((*payload).cast::<c_char>())
-            .to_str()
-            .map_err(Error::from)
-            .and_then(|driver| (*clean)(driver, path, input));
+        let attributes = &*(*payload).cast::<Attributes>();
+        let cleaned = utf8(&attributes.driver)
+            .and_then(|driver| (*clean)(driver, utf8(&attributes.encoding)?, path, input));
         match cleaned {
             Ok(None) => raw::GIT_PASSTHROUGH,
             Ok(Some(output)) => {
@@ -107,9 +128,9 @@ extern "C" fn apply_clean(
     applied.unwrap_or(-1)
 }
 
-extern "C" fn free_driver(_filter: *mut raw::git_filter, payload: *mut c_void) {
+extern "C" fn free_attributes(_filter: *mut raw::git_filter, payload: *mut c_void) {
     if !payload.is_null() {
-        drop(unsafe { CString::from_raw(payload.cast()) });
+        drop(unsafe { Box::from_raw(payload.cast::<Attributes>()) });
     }
 }
 

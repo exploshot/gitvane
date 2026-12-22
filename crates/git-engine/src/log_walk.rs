@@ -9,6 +9,7 @@ use shared_errors::Error;
 
 use crate::git_environment::optional_config;
 use crate::graph_pages::{LogFilter, validate_log_filter};
+use crate::history_topology::{CommitGraphFile, Topology, UNRANKED};
 use crate::repository::git_err;
 
 pub(crate) const LOG_OPERATION: &str = "filter_log";
@@ -20,6 +21,7 @@ const UNKNOWN_PATTERN_TYPE: &str = "grep.patternType is not supported";
 const UNKNOWN_DATE: &str = "log filter date is not understood";
 const LOST_COMMIT: &str = "log walk lost a commit";
 const EXCLUDED_LOOKAHEAD: usize = 5;
+const CLOCK_SKEW_SECONDS: i64 = 7 * 24 * 60 * 60;
 const ESCAPE: char = '\\';
 const WORD_START: &str = r"\b{start}";
 const WORD_END: &str = r"\b{end}";
@@ -27,16 +29,24 @@ const CLASS_END: &str = ":]";
 
 type PathEntries = Rc<Vec<Option<(Oid, i32)>>>;
 
+pub(crate) type LogRecord = (Oid, i64, Vec<Oid>);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LogOrder {
     Dated,
     Topological,
+    DatedTopological,
+    Resumed,
     Unwalked,
 }
 
 impl LogOrder {
     pub(crate) fn for_graph(graph: bool) -> Self {
         if graph { Self::Topological } else { Self::Dated }
+    }
+
+    fn is_topological(self) -> bool {
+        matches!(self, Self::Topological | Self::DatedTopological | Self::Resumed)
     }
 }
 
@@ -49,84 +59,40 @@ pub(crate) struct LogRange<'a> {
     pub(crate) count: Option<usize>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Scan {
-    Continue,
-    Stop,
-}
-
 pub(crate) struct DrawnCommit {
     pub(crate) oid: Oid,
     pub(crate) parents: Vec<Oid>,
     pub(crate) drawn_parents: Vec<String>,
 }
 
-pub(crate) fn walk_log<F, V>(
+pub(crate) fn walk_log<F>(
     repo: &Repository,
     range: &LogRange<'_>,
     checkpoint: &mut F,
-    mut visit: V,
-) -> Result<(), Error>
+) -> Result<Vec<LogRecord>, Error>
 where
     F: FnMut() -> Result<(), Error>,
-    V: FnMut(Oid, i64, Vec<Oid>) -> Result<Scan, Error>,
 {
     let mut walker = LogWalker::new(repo, range)?;
-    let LogRange { mut skip, mut count, .. } = *range;
-    let mut emit = |walker: &LogWalker<'_>, oid: Oid| -> Result<Scan, Error> {
-        if count == Some(0) {
-            return Ok(Scan::Stop);
-        }
-        if !walker.selects(oid)? {
-            return Ok(Scan::Continue);
-        }
-        if skip > 0 {
-            skip -= 1;
-            return Ok(Scan::Continue);
-        }
-        let commit = walker.commit(oid)?;
-        let scan = visit(oid, commit.time, commit.parents.clone())?;
-        count = count.map(|left| left - 1);
-        Ok(if count == Some(0) { Scan::Stop } else { scan })
-    };
-    if range.order == LogOrder::Topological || !range.hidden.is_empty() {
-        for oid in walker.limited(range.order, checkpoint)? {
-            if let Scan::Stop = emit(&walker, oid)? {
-                break;
-            }
-        }
-        return Ok(());
+    let mut records = Vec::new();
+    while let Some(record) = walker.next_record(checkpoint)? {
+        records.push(record);
     }
-    while let Some((oid, time)) = walker.pop()? {
-        checkpoint()?;
-        if walker.is_expired(time) {
-            continue;
-        }
-        walker.simplify(oid)?;
-        if range.order == LogOrder::Dated {
-            walker.enqueue_parents(oid)?;
-        }
-        if let Scan::Stop = emit(&walker, oid)? {
-            break;
-        }
-    }
-    Ok(())
+    Ok(records)
 }
 
-pub(crate) fn drawn_commits(
+pub(crate) fn drawn_commits<F>(
     repo: &Repository,
     range: &LogRange<'_>,
-) -> Result<Vec<DrawnCommit>, Error> {
+    checkpoint: &mut F,
+) -> Result<Vec<DrawnCommit>, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
     let mut walker = LogWalker::new(repo, range)?;
     let mut drawn = Vec::new();
-    for oid in walker.limited(LogOrder::Topological, &mut || Ok(()))? {
-        if range.count == Some(drawn.len()) {
-            break;
-        }
-        if !walker.selects(oid)? {
-            continue;
-        }
-        let parents = walker.changed_parents(oid)?;
+    while let Some((oid, _, _)) = walker.next_record(checkpoint)? {
+        let parents = walker.changed_parents(oid, checkpoint)?;
         let mut drawn_parents = Vec::new();
         for parent in &parents {
             if walker.selects(*parent)? {
@@ -140,13 +106,21 @@ pub(crate) fn drawn_commits(
 
 struct WalkedCommit {
     time: i64,
+    generation: u32,
     parents: Vec<Oid>,
+    waiting: usize,
     queued: bool,
+    settled: bool,
+    emitted: bool,
     unchanged: bool,
 }
 
-struct LogWalker<'a> {
+pub(crate) struct LogWalker<'a> {
     repo: &'a Repository,
+    graph: Option<CommitGraphFile>,
+    order: LogOrder,
+    skip: usize,
+    count: Option<usize>,
     paths: &'a [String],
     since: Option<i64>,
     until: Option<i64>,
@@ -154,13 +128,18 @@ struct LogWalker<'a> {
     commits: HashMap<Oid, WalkedCommit>,
     excluded: HashSet<Oid>,
     bottom: HashSet<Oid>,
-    queue: BinaryHeap<(i64, Reverse<usize>, Oid)>,
+    queue: BinaryHeap<(u32, i64, Reverse<usize>, Oid)>,
     included_in_queue: usize,
     entries: HashMap<Oid, PathEntries>,
+    listed: Option<std::vec::IntoIter<Oid>>,
+    starts: Vec<Oid>,
+    ready: BinaryHeap<(i64, usize, Oid)>,
+    pushed: usize,
+    emitted: Vec<Oid>,
 }
 
 impl<'a> LogWalker<'a> {
-    fn new(repo: &'a Repository, range: &LogRange<'a>) -> Result<Self, Error> {
+    pub(crate) fn new(repo: &'a Repository, range: &LogRange<'a>) -> Result<Self, Error> {
         validate_log_filter(range.filter)?;
         let bottom = resolve_commits(repo, range.hidden)?;
         let positive = if range.positive.is_empty() && range.hidden.is_empty() {
@@ -169,8 +148,13 @@ impl<'a> LogWalker<'a> {
             resolve_commits(repo, range.positive)?
         };
         let author = range.filter.author.as_deref();
+        let reads_graph = range.order.is_topological() || !bottom.is_empty();
         let mut walker = Self {
             repo,
+            graph: if reads_graph { CommitGraphFile::open(repo)? } else { None },
+            order: range.order,
+            skip: range.skip,
+            count: range.count,
             paths: &range.filter.paths,
             since: range.filter.since.as_deref().map(date_seconds).transpose()?,
             until: range.filter.until.as_deref().map(date_seconds).transpose()?,
@@ -181,6 +165,11 @@ impl<'a> LogWalker<'a> {
             queue: BinaryHeap::new(),
             included_in_queue: 0,
             entries: HashMap::new(),
+            listed: None,
+            starts: Vec::new(),
+            ready: BinaryHeap::new(),
+            pushed: 0,
+            emitted: Vec::new(),
         };
         for oid in positive.iter().chain(&bottom) {
             walker.enqueue(*oid)?;
@@ -191,11 +180,207 @@ impl<'a> LogWalker<'a> {
                 walker.exclude(parent);
             }
         }
+        if walker.is_lazy() {
+            walker.start(positive)?;
+        }
         Ok(walker)
+    }
+
+    pub(crate) fn reads_commit_graph(&self) -> bool {
+        self.graph.is_some()
+    }
+
+    pub(crate) fn next_record<F>(&mut self, checkpoint: &mut F) -> Result<Option<LogRecord>, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        while self.count != Some(0) {
+            let Some(oid) = self.advance(checkpoint)? else { break };
+            if !self.selects(oid)? {
+                continue;
+            }
+            if self.skip > 0 {
+                self.skip -= 1;
+                continue;
+            }
+            self.count = self.count.map(|left| left - 1);
+            let commit = self.commit(oid)?;
+            return Ok(Some((oid, commit.time, commit.parents.clone())));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn frontier(&self, last: Oid) -> Result<Vec<String>, Error> {
+        let mut children = HashMap::<Oid, usize>::new();
+        for commit in self.commits.values().filter(|commit| !commit.queued) {
+            for parent in &commit.parents {
+                *children.entry(*parent).or_default() += 1;
+            }
+        }
+        let mut stack = self.starts.clone();
+        let mut passed = HashSet::new();
+        for oid in &self.emitted {
+            passed.insert(*oid);
+            for parent in &self.commit(*oid)?.parents {
+                if let Some(count) = children.get_mut(parent) {
+                    *count -= 1;
+                    if *count == 0 {
+                        stack.push(*parent);
+                    }
+                }
+            }
+            if *oid == last {
+                break;
+            }
+        }
+        passed.extend(children.into_iter().filter(|(_, count)| *count > 0).map(|(oid, _)| oid));
+        let mut frontier = stack
+            .into_iter()
+            .rev()
+            .filter(|oid| passed.insert(*oid))
+            .map(|oid| oid.to_string())
+            .collect::<Vec<_>>();
+        frontier.reverse();
+        Ok(frontier)
+    }
+
+    fn is_lazy(&self) -> bool {
+        self.order.is_topological()
+            && self.bottom.is_empty()
+            && self.since.is_none()
+            && self.until.is_none()
+    }
+
+    fn start(&mut self, positive: Vec<Oid>) -> Result<(), Error> {
+        self.starts = positive;
+        if self.order != LogOrder::Resumed {
+            let mut dated = self
+                .starts
+                .iter()
+                .rev()
+                .map(|oid| Ok((self.commit(*oid)?.time, *oid)))
+                .collect::<Result<Vec<_>, Error>>()?;
+            dated.sort_by_key(|(time, _)| *time);
+            self.starts = dated.into_iter().map(|(_, oid)| oid).collect();
+        }
+        for oid in self.starts.clone() {
+            self.push_ready(oid)?;
+        }
+        Ok(())
+    }
+
+    fn advance<F>(&mut self, checkpoint: &mut F) -> Result<Option<Oid>, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        if self.is_lazy() {
+            return self.next_ready(checkpoint);
+        }
+        if self.order.is_topological() || !self.bottom.is_empty() {
+            let mut listed = match self.listed.take() {
+                Some(listed) => listed,
+                None => self.limited(checkpoint)?.into_iter(),
+            };
+            let oid = listed.next();
+            self.listed = Some(listed);
+            return Ok(oid);
+        }
+        while let Some((oid, time)) = self.pop()? {
+            checkpoint()?;
+            if self.is_expired(time) {
+                continue;
+            }
+            self.simplify(oid)?;
+            if self.order == LogOrder::Dated {
+                self.enqueue_parents(oid)?;
+            }
+            return Ok(Some(oid));
+        }
+        Ok(None)
+    }
+
+    fn next_ready<F>(&mut self, checkpoint: &mut F) -> Result<Option<Oid>, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        while let Some((_, _, oid)) = self.ready.pop() {
+            if self.commit(oid)?.emitted || !self.is_ready(oid, checkpoint)? {
+                continue;
+            }
+            let commit = self.commit_mut(oid)?;
+            commit.emitted = true;
+            for parent in commit.parents.clone() {
+                let parent_commit = self.commit_mut(parent)?;
+                parent_commit.waiting -= 1;
+                if parent_commit.waiting == 0 {
+                    self.push_ready(parent)?;
+                }
+            }
+            self.emitted.push(oid);
+            return Ok(Some(oid));
+        }
+        Ok(None)
+    }
+
+    fn push_ready(&mut self, oid: Oid) -> Result<(), Error> {
+        let rank = if self.order == LogOrder::DatedTopological {
+            (self.commit(oid)?.time, 0)
+        } else {
+            self.pushed += 1;
+            (0, self.pushed)
+        };
+        self.ready.push((rank.0, rank.1, oid));
+        Ok(())
+    }
+
+    fn is_ready<F>(&mut self, oid: Oid, checkpoint: &mut F) -> Result<bool, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        loop {
+            let commit = self.commit(oid)?;
+            if commit.waiting > 0 {
+                return Ok(false);
+            }
+            if !commit.queued && (commit.settled || self.precedes_queue(commit)) {
+                return Ok(true);
+            }
+            self.expand(checkpoint)?;
+        }
+    }
+
+    fn precedes_queue(&self, commit: &WalkedCommit) -> bool {
+        self.queue.peek().is_none_or(|(generation, time, _, _)| {
+            match (*generation == UNRANKED, commit.generation == UNRANKED) {
+                (true, true) => {
+                    self.graph.is_none() && time.saturating_add(CLOCK_SKEW_SECONDS) < commit.time
+                }
+                _ => *generation <= commit.generation,
+            }
+        })
+    }
+
+    fn expand<F>(&mut self, checkpoint: &mut F) -> Result<(), Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        let Some((oid, _)) = self.pop()? else { return Err(lost_commit()) };
+        checkpoint()?;
+        self.commit_mut(oid)?.settled = self.queue.is_empty();
+        self.simplify(oid)?;
+        self.enqueue_parents(oid)?;
+        for parent in self.commit(oid)?.parents.clone() {
+            self.commit_mut(parent)?.waiting += 1;
+        }
+        Ok(())
     }
 
     fn commit(&self, oid: Oid) -> Result<&WalkedCommit, Error> {
         self.commits.get(&oid).ok_or_else(lost_commit)
+    }
+
+    fn commit_mut(&mut self, oid: Oid) -> Result<&mut WalkedCommit, Error> {
+        self.commits.get_mut(&oid).ok_or_else(lost_commit)
     }
 
     fn is_expired(&self, time: i64) -> bool {
@@ -207,15 +392,27 @@ impl<'a> LogWalker<'a> {
             return Ok(());
         }
         let included = !self.excluded.contains(&oid);
-        let commit = match self.repo.find_commit(oid) {
-            Ok(commit) => commit,
+        let loaded = match Topology::load(self.repo, self.graph.as_ref(), oid) {
+            Ok(loaded) => loaded,
             Err(error) if error.code() == ErrorCode::NotFound && !included => return Ok(()),
             Err(error) => return Err(git_err(LOG_OPERATION, error)),
         };
-        let time = commit.time().seconds();
-        self.queue.push((time, Reverse(self.commits.len()), oid));
-        let parents = commit.parent_ids().collect();
-        self.commits.insert(oid, WalkedCommit { time, parents, queued: true, unchanged: false });
+        let generation = if self.is_lazy() { loaded.generation } else { UNRANKED };
+        let time = loaded.timestamp;
+        self.queue.push((generation, time, Reverse(self.commits.len()), oid));
+        self.commits.insert(
+            oid,
+            WalkedCommit {
+                time,
+                generation,
+                parents: loaded.parents,
+                waiting: 0,
+                queued: true,
+                settled: false,
+                emitted: false,
+                unchanged: false,
+            },
+        );
         self.included_in_queue += usize::from(included);
         Ok(())
     }
@@ -229,8 +426,8 @@ impl<'a> LogWalker<'a> {
     }
 
     fn pop(&mut self) -> Result<Option<(Oid, i64)>, Error> {
-        let Some((time, _, oid)) = self.queue.pop() else { return Ok(None) };
-        self.commits.get_mut(&oid).ok_or_else(lost_commit)?.queued = false;
+        let Some((_, time, _, oid)) = self.queue.pop() else { return Ok(None) };
+        self.commit_mut(oid)?.queued = false;
         self.included_in_queue -= usize::from(!self.excluded.contains(&oid));
         Ok(Some((oid, time)))
     }
@@ -248,7 +445,7 @@ impl<'a> LogWalker<'a> {
         }
     }
 
-    fn limited<F>(&mut self, order: LogOrder, checkpoint: &mut F) -> Result<Vec<Oid>, Error>
+    fn limited<F>(&mut self, checkpoint: &mut F) -> Result<Vec<Oid>, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
@@ -267,7 +464,7 @@ impl<'a> LogWalker<'a> {
                 }
                 self.enqueue_parents(oid)?;
                 let settled = self.included_in_queue == 0
-                    && self.queue.peek().is_some_and(|(newest, _, _)| oldest > *newest);
+                    && self.queue.peek().is_some_and(|(_, newest, _, _)| oldest > *newest);
                 lookahead = if settled { lookahead - 1 } else { EXCLUDED_LOOKAHEAD };
                 if lookahead == 0 {
                     break;
@@ -281,7 +478,7 @@ impl<'a> LogWalker<'a> {
                 listed.push(oid);
             }
         }
-        if order == LogOrder::Topological { self.topological(&listed) } else { Ok(listed) }
+        if self.order.is_topological() { self.topological(&listed) } else { Ok(listed) }
     }
 
     fn topological(&self, listed: &[Oid]) -> Result<Vec<Oid>, Error> {
@@ -332,7 +529,7 @@ impl<'a> LogWalker<'a> {
                 break;
             }
         }
-        let commit = self.commits.get_mut(&oid).ok_or_else(lost_commit)?;
+        let commit = self.commit_mut(oid)?;
         commit.unchanged = if let Some(parent) = followed {
             commit.parents = vec![parent];
             true
@@ -377,10 +574,13 @@ impl<'a> LogWalker<'a> {
         self.author.as_ref().map_or(Ok(true), |author| author.matches(self.repo, oid))
     }
 
-    fn changed_parents(&self, oid: Oid) -> Result<Vec<Oid>, Error> {
+    fn changed_parents<F>(&mut self, oid: Oid, checkpoint: &mut F) -> Result<Vec<Oid>, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
         let mut parents = Vec::new();
-        for parent in &self.commit(oid)?.parents {
-            if let Some(changed) = self.nearest_change(*parent)?
+        for parent in self.commit(oid)?.parents.clone() {
+            if let Some(changed) = self.nearest_change(parent, checkpoint)?
                 && !parents.contains(&changed)
             {
                 parents.push(changed);
@@ -389,8 +589,14 @@ impl<'a> LogWalker<'a> {
         Ok(parents)
     }
 
-    fn nearest_change(&self, mut oid: Oid) -> Result<Option<Oid>, Error> {
-        while !self.excluded.contains(&oid) {
+    fn nearest_change<F>(&mut self, mut oid: Oid, checkpoint: &mut F) -> Result<Option<Oid>, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        while !self.paths.is_empty() && !self.excluded.contains(&oid) {
+            while self.commit(oid)?.queued {
+                self.expand(checkpoint)?;
+            }
             let commit = self.commit(oid)?;
             if !commit.unchanged {
                 break;

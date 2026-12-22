@@ -2,8 +2,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use git_engine::{
-    GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter, LogPageSelection,
-    StockLogOptions, render_stock_log,
+    GitEnvironmentPolicy, GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter,
+    LogPageSelection, StockLogOptions, render_stock_log,
 };
 use git2::{ObjectType, Oid, Repository};
 use sha2::{Digest, Sha256};
@@ -373,6 +373,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
             filter: &LogFilter::default(),
             graph: false,
         },
+        GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
     .unwrap();
@@ -393,6 +394,7 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
             &positive_refs,
             &LogFilter::default(),
             false,
+            GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
     assert_eq!(second.nodes.len(), 1);
@@ -417,6 +419,7 @@ fn unreadable_author_pattern_is_a_typed_git_error() {
         1,
         None,
         LogPageSelection { positive_refs: &positive, filter: &filter, graph: false },
+        GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     );
     assert!(matches!(result, Err(Error::Git { operation: "filter_log", .. })));
@@ -635,6 +638,7 @@ fn page_log(
                     fixture.path(),
                     &request,
                     LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
+                    GitEnvironmentPolicy::ScrubInherited,
                     || Ok(()),
                 )
                 .unwrap()
@@ -645,12 +649,22 @@ fn page_log(
                 limit,
                 request.seed_filter.as_ref(),
                 LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
+                GitEnvironmentPolicy::ScrubInherited,
                 || Ok(()),
             )
             .unwrap();
             store.insert(session, limit).unwrap()
         } else {
-            store.log_page(fixture.path(), &request, &case.positive, &case.filter, graph).unwrap()
+            store
+                .log_page(
+                    fixture.path(),
+                    &request,
+                    &case.positive,
+                    &case.filter,
+                    graph,
+                    GitEnvironmentPolicy::ScrubInherited,
+                )
+                .unwrap()
         };
         assert!(!page.nodes.is_empty());
         assert!(page.nodes.len() <= limit as usize);
@@ -674,7 +688,7 @@ fn page_log(
                     oneline,
                     &case.hidden,
                     &case.filter,
-                    test_limits().parent_walk_options(),
+                    test_limits().parent_walk_options(GitEnvironmentPolicy::ScrubInherited),
                 )
                 .unwrap()
             } else {
@@ -689,6 +703,8 @@ fn page_log(
                     render_refs,
                     &case.hidden,
                     &case.filter,
+                    GitEnvironmentPolicy::ScrubInherited,
+                    || Ok(()),
                 )
                 .unwrap()
             };
@@ -761,10 +777,43 @@ fn paged_log_of_interleaved_octopus_history_equals_the_unpaged_log() {
     let pre = fixture.commit_as(9, &[octopus], "pre", "Alice");
     let tip = fixture.commit_as(10, &[pre], &format!("tip\n\n* commit {pre}\nbody"), "Alice");
     fixture.tip("refs/heads/main", tip);
-    assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[], Some("Alice"), 7));
-    assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[], None, 11));
-    assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[b1], Some("Alice"), 6));
-    assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[b1], None, 9));
+    for indexed in [false, true] {
+        if indexed {
+            write_commit_graph(&fixture);
+        }
+        assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[], Some("Alice"), 7));
+        assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[], None, 11));
+        assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[b1], Some("Alice"), 6));
+        assert_paged_log_matches_unpaged(&fixture, &LogCase::new(tip, &[b1], None, 9));
+    }
+}
+
+#[test]
+fn log_of_a_linked_worktree_ends_at_the_shallow_boundary() {
+    let main = Fixture::new();
+    let commits = main.chain(5);
+    let cut = commits[0].to_string();
+    std::fs::remove_file(main.repo.path().join("objects").join(&cut[..2]).join(&cut[2..])).unwrap();
+    std::fs::write(main.repo.path().join("shallow"), format!("{}\n", commits[1])).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let status = Command::new("git")
+        .args(["-C", main.path(), "worktree", "add", "-q", "--detach"])
+        .arg(directory.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let repo = Repository::open(directory.path()).unwrap();
+    let linked = Fixture { directory, repo, tree: main.tree };
+    assert_paged_log_matches_unpaged(&linked, &LogCase::new(commits[4], &[], None, 4));
+}
+
+fn write_commit_graph(fixture: &Fixture) {
+    let status = Command::new("git")
+        .args(["-C", fixture.path(), "commit-graph", "write", "--reachable"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(fixture.repo.path().join("objects/info/commit-graph").exists());
 }
 
 fn tree_of(repo: &Repository, files: &[(&str, &str)]) -> Oid {
@@ -796,6 +845,7 @@ fn assert_log_and_text_match_stock_git(fixture: &Fixture, case: &LogCase) -> usi
             limits.max_page_nodes,
             case.seed_filter().as_ref(),
             LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
+            GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -815,6 +865,8 @@ fn assert_log_and_text_match_stock_git(fixture: &Fixture, case: &LogCase) -> usi
                 &case.positive,
                 &case.hidden,
                 &case.filter,
+                GitEnvironmentPolicy::ScrubInherited,
+                || Ok(()),
             )
             .unwrap();
             let stock = git_log_output(fixture, &flags, case);
@@ -877,10 +929,15 @@ fn filtered_log_and_its_text_match_stock_git() {
         (at(&["a", "dir/b"]), vec![]),
         (at(&["other"]), vec![left]),
     ];
-    for (filter, hidden) in cases {
-        let case = LogCase { filter, ..LogCase::new(tip, &hidden, None, 0) };
-        let commits = assert_log_and_text_match_stock_git(&fixture, &case);
-        assert!(commits > 0, "{:?}", case.selection());
+    for indexed in [false, true] {
+        if indexed {
+            write_commit_graph(&fixture);
+        }
+        for (filter, hidden) in cases.clone() {
+            let case = LogCase { filter, ..LogCase::new(tip, &hidden, None, 0) };
+            let commits = assert_log_and_text_match_stock_git(&fixture, &case);
+            assert!(commits > 0, "indexed={indexed} {:?}", case.selection());
+        }
     }
 }
 
@@ -900,6 +957,8 @@ fn graph_log_body_cannot_spoof_the_next_commit_boundary() {
         &positive,
         &[],
         &LogFilter::default(),
+        GitEnvironmentPolicy::ScrubInherited,
+        || Ok(()),
     )
     .unwrap();
     let rest = render_stock_log(
@@ -908,6 +967,8 @@ fn graph_log_body_cannot_spoof_the_next_commit_boundary() {
         &positive,
         &[],
         &LogFilter::default(),
+        GitEnvironmentPolicy::ScrubInherited,
+        || Ok(()),
     )
     .unwrap();
     let expected = git_log_output(
@@ -933,6 +994,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
                 filter: &LogFilter::default(),
                 graph: false,
             },
+            GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap();
@@ -963,6 +1025,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: Some(cursor), limit: 1 },
         LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: false },
+        GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     );
     assert!(matches!(result, Err(Error::GraphCursorRejected { .. })));
@@ -1021,6 +1084,7 @@ fn streamed_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit },
             LogPageSelection { positive_refs: positive, filter, graph },
+            GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
         .unwrap()
@@ -1216,6 +1280,7 @@ fn case_page(
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: case.seed_filter(), cursor, limit },
         LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
+        GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
 }
@@ -1249,7 +1314,7 @@ fn filtered_graph_keeps_side_branch_parent_and_hides_hidden_ancestor() {
             true,
             &case.hidden,
             &case.filter,
-            test_limits().parent_walk_options(),
+            test_limits().parent_walk_options(GitEnvironmentPolicy::ScrubInherited),
         )
         .unwrap();
         assert_eq!(rendered.resolved_parents, vec![vec![visible.to_string()]]);

@@ -2,8 +2,8 @@ use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
 use git2::{
-    BranchType, Delta, DiffDelta, DiffOptions, ErrorCode, Index, IndexEntryExtendedFlag,
-    IndexEntryFlag, Oid, Repository, RepositoryState, WorktreeLockStatus,
+    BranchType, Delta, DiffDelta, DiffOptions, ErrorCode, Index, IndexEntry,
+    IndexEntryExtendedFlag, IndexEntryFlag, Oid, Repository, RepositoryState, WorktreeLockStatus,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MergeCleanupCheck as CleanupCheck};
@@ -869,7 +869,11 @@ fn checkout_has_changes(
     if optional_config(config.get_bool(SPARSE_CHECKOUT_KEY), OPERATION)? == Some(true) {
         track_present_sparse_files(&mut index, checkout)?;
     }
-    options.ignore_submodules(true).include_untracked(untracked).include_ignored(untracked);
+    options
+        .ignore_submodules(true)
+        .include_untracked(untracked)
+        .recurse_untracked_dirs(untracked)
+        .include_ignored(untracked);
     let changed = with_clean_filters(&repo, environment, || {
         repo.diff_index_to_workdir(Some(&index), Some(&mut options)).map_err(git_error)
     })?;
@@ -911,11 +915,7 @@ fn is_worktree_change(
 ) -> Result<bool, Error> {
     match (delta.status(), delta.old_file().path(), delta.new_file().path()) {
         (Delta::Deleted, Some(path), _) => {
-            let hidden = index.get_path(path, INDEX_STAGE_NORMAL).is_some_and(|entry| {
-                entry.flags & IndexEntryFlag::VALID.bits() != 0
-                    || entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() != 0
-            });
-            Ok(!hidden)
+            Ok(index.get_path(path, INDEX_STAGE_NORMAL).is_none_or(|entry| !is_hidden(&entry)))
         }
         (Delta::Ignored, _, Some(path)) => {
             let directory = delta
@@ -932,6 +932,11 @@ fn is_worktree_change(
     }
 }
 
+fn is_hidden(entry: &IndexEntry) -> bool {
+    entry.flags & IndexEntryFlag::VALID.bits() != 0
+        || entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() != 0
+}
+
 fn submodules_have_changes(
     index: &Index,
     checkout: &Path,
@@ -942,7 +947,7 @@ fn submodules_have_changes(
     if submodules == SubmoduleStatus::Ignore {
         return Ok(false);
     }
-    for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE) {
+    for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE && !is_hidden(entry)) {
         let relative = std::str::from_utf8(&entry.path).map_err(cleanup_git_error)?;
         let work_tree = checkout.join(relative);
         let Some(git_dir) = submodule_git_dir(&work_tree, &work_tree)? else {

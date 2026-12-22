@@ -424,7 +424,6 @@ pub use worktrees::{
 };
 
 mod history_stream;
-#[cfg(unix)]
 mod history_topology;
 pub use history_stream::{
     CommitHistorySnapshot, cached_history_matches, capture_commit_history_snapshot,

@@ -1,4 +1,3 @@
-use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use git2::{
     ErrorCode, ObjectFormat, ObjectType, Oid, Repository, RepositoryState, Status, StatusOptions,
 };
@@ -44,7 +43,6 @@ const STATUS_INDEX_OPERATION: &str = "status_index";
 const STATUS_BLOB_OPERATION: &str = "status_blob";
 const STATUS_FILE_OPERATION: &str = "status_file";
 const INDEX_STAGE_NORMAL: i32 = 0;
-const INDEX_LOCK_FILE: &str = "index.lock";
 const MERGE_HEAD_REF: &str = "MERGE_HEAD";
 const MERGE_HEAD_LINE_FEED_BYTES: u64 = 1;
 const MAX_MERGE_HEAD_BYTES: u64 =
@@ -369,26 +367,6 @@ pub fn ignored_worktree_top_level_paths(worktree_path: &str) -> Result<Vec<Strin
         paths.insert(top_level.to_owned());
     }
     Ok(paths.into_iter().collect())
-}
-
-pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
-    let repo = open_repository(repo_path)?;
-    let checkpoint = || Ok(());
-    retry_index_lock(repo_path, &mut SystemIndexLockWait, &checkpoint, || {
-        let mut options = StatusOptions::new();
-        options.include_untracked(false).recurse_untracked_dirs(false).update_index(false);
-        let statuses = match repo.statuses(Some(&mut options)) {
-            Ok(statuses) => statuses,
-            Err(error)
-                if error.code() == git2::ErrorCode::Locked
-                    && repo.path().join(INDEX_LOCK_FILE).exists() =>
-            {
-                return Ok(IndexAttempt::Locked);
-            }
-            Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
-        };
-        Ok(IndexAttempt::Complete(statuses.iter().any(|entry| entry.status() != Status::CURRENT)))
-    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

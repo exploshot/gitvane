@@ -1,134 +1,23 @@
+use std::process::Command;
+
 use super::*;
 
-const ID: &str = "1111111111111111111111111111111111111111";
-const PARENT: &str = "2222222222222222222222222222222222222222";
-const BODY_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh");
-const BODY_FILE: &str = "fake-git.body";
-
-fn program(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("fake-git");
-    let body_path = directory.path().join(BODY_FILE);
-    std::fs::write(&body_path, body).unwrap();
-    std::os::unix::fs::symlink(BODY_SHIM, &path).unwrap();
-    assert!(!std::fs::read(&body_path).unwrap().is_empty());
-    assert_eq!(std::fs::metadata(&body_path).unwrap().permissions().mode() & 0o111, 0);
-    assert_eq!(std::fs::read_link(&path).unwrap(), Path::new(BODY_SHIM));
-    (directory, path)
-}
-
 #[test]
-fn metadata_parser_preserves_signed_time_and_ordered_parents() {
-    let (id, entry) = parse_topology(format!("-120 {ID} {PARENT}").as_bytes()).unwrap();
-    assert_eq!(id, oid(ID).unwrap());
-    assert_eq!(entry.timestamp, -120);
-    assert_eq!(entry.parents, vec![oid(PARENT).unwrap()]);
-    for malformed in [
-        format!("wrong {ID}"),
-        format!("12 {ID} {ID}"),
-        format!("12 {ID} {PARENT} {PARENT}"),
-        format!("12 {ID} "),
-        "12 bad".to_owned(),
-    ] {
-        assert!(parse_topology(malformed.as_bytes()).is_err(), "{malformed}");
-    }
-    let large_valid = format!(
-        "1 {ID} {}",
-        (2..4100).map(|index| format!("{index:040x}")).collect::<Vec<_>>().join(" ")
-    );
-    assert_eq!(parse_topology(large_valid.as_bytes()).unwrap().1.parents.len(), 4098);
-    let excessive = format!(
-        "1 {ID} {}",
-        (2..MAX_PARENTS + 3).map(|index| format!("{index:040x}")).collect::<Vec<_>>().join(" ")
-    );
-    assert!(
-        matches!(parse_topology(excessive.as_bytes()), Err(Error::Validation { reason }) if reason.contains("parent limit"))
-    );
-}
-
-#[test]
-fn size_parser_refuses_missing_wrong_type_and_oversized_objects() {
-    assert_eq!(
-        parse_size(format!("{ID} commit {MAX_OBJECT}").as_bytes()).unwrap(),
-        oid(ID).unwrap()
-    );
-    for malformed in [
-        format!("{ID} missing"),
-        format!("{ID} blob 1"),
-        format!("{ID} commit -1"),
-        format!("{ID} commit {}", MAX_OBJECT + 1),
-        format!("{ID} commit 2 extra"),
-    ] {
-        assert!(parse_size(malformed.as_bytes()).is_err(), "{malformed}");
-    }
-}
-
-#[test]
-fn process_rejects_truncated_nonzero_and_excessive_diagnostic_streams() {
-    for body in [
-        "cat >/dev/null; printf incomplete".to_owned(),
-        "cat >/dev/null; exit 7".to_owned(),
-        format!("cat >/dev/null; head -c {} /dev/zero >&2", MAX_STDERR + 1),
-        format!("cat >/dev/null; head -c {} /dev/zero", MAX_LINE + 1),
-    ] {
-        let (directory, executable) = program(&body);
-        assert!(
-            stream(
-                &executable,
-                directory.path(),
-                None,
-                &[],
-                std::iter::empty(),
-                &mut || Ok(()),
-                |_| Ok(())
-            )
-            .is_err()
-        );
-    }
-}
-
-#[test]
-fn cancellation_kills_and_reaps_process_before_returning() {
-    let (directory, executable) = program(
-        r#"printf '%s\n' "$$" > "$3/worker.pid"; cat >/dev/null; while :; do sleep 1; done"#,
-    );
-    let marker = directory.path().join("worker.pid");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let result = stream(
-        &executable,
-        directory.path(),
-        None,
-        &[],
-        std::iter::empty(),
-        &mut || {
-            if Instant::now() >= deadline {
-                return Err(invalid("fixture child failed to start"));
-            }
-            if marker.exists() { Err(invalid("revoked fixture admission")) } else { Ok(()) }
-        },
-        |_| Ok(()),
-    );
-    assert!(
-        matches!(result, Err(Error::Validation { reason }) if reason == "revoked fixture admission")
-    );
-    let worker = std::fs::read_to_string(marker).unwrap();
-    let alive =
-        Command::new("kill").args(["-0", worker.trim()]).stderr(Stdio::null()).status().unwrap();
-    assert!(!alive.success(), "cancelled metadata child must be reaped");
-}
-
-#[test]
-fn graph_eligibility_keeps_shallow_and_graft_reads_on_raw_path() {
+fn damaged_commit_graph_files_are_left_out() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
-    assert!(!eligible(&repo, false).unwrap());
-    std::fs::create_dir_all(repo.path().join("objects/info")).unwrap();
-    std::fs::write(repo.path().join("objects/info/commit-graph"), b"fixture presence").unwrap();
-    assert!(eligible(&repo, false).unwrap());
-    assert!(!eligible(&repo, true).unwrap());
-    std::fs::create_dir_all(repo.path().join("info")).unwrap();
-    std::fs::write(repo.path().join("info/grafts"), ID).unwrap();
-    assert!(!eligible(&repo, false).unwrap());
+    assert!(CommitGraphFile::open(&repo).unwrap().is_none());
+    let info = repo.path().join(INFO_DIRECTORY);
+    std::fs::create_dir_all(&info).unwrap();
+    let beyond_the_file = [SIGNATURE, &[3, 0], &[0xff; 3 * CHUNK_ENTRY_BYTES]].concat();
+    for damaged in [b"fixture presence".to_vec(), SIGNATURE.to_vec(), beyond_the_file] {
+        std::fs::write(info.join(GRAPH_FILE), damaged).unwrap();
+        assert!(CommitGraphFile::open(&repo).unwrap().is_none());
+    }
+    std::fs::remove_file(info.join(GRAPH_FILE)).unwrap();
+    std::fs::create_dir(info.join(CHAIN_DIRECTORY)).unwrap();
+    std::fs::write(info.join(CHAIN_DIRECTORY).join(CHAIN_FILE), "../commit-graph\n").unwrap();
+    assert!(CommitGraphFile::open(&repo).unwrap().is_none());
 }
 
 #[test]
@@ -180,28 +69,49 @@ fn real_commit_graph_fast_path_matches_raw_order_and_parent_edges() {
     };
     let expected = collect();
     assert_eq!(expected.len(), 4);
-    let status = Command::new("git")
-        .arg("--no-replace-objects")
-        .arg("-C")
-        .arg(directory.path())
-        .args(["commit-graph", "write", "--reachable"])
-        .status()
-        .unwrap();
-    assert!(status.success());
-    assert!(eligible(&repo, false).unwrap());
+    let write = |arguments: &[&str]| {
+        let status = Command::new("git")
+            .arg("--no-replace-objects")
+            .arg("-C")
+            .arg(directory.path())
+            .args(["commit-graph", "write", "--reachable"])
+            .args(arguments)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    write(&[]);
+    let graph = CommitGraphFile::open(&repo).unwrap().unwrap();
+    let topology = read(&repo, &graph, &[merge, right], &mut || Ok(())).unwrap();
+    assert_eq!(topology.len(), 4);
+    assert_eq!(topology[&merge].parents, vec![left, right]);
+    assert_eq!((topology[&merge].generation, topology[&root].generation), (3, 1));
+    assert_eq!(topology[&merge].timestamp, 123);
+    assert_eq!(serde_json::to_value(collect()).unwrap(), serde_json::to_value(&expected).unwrap());
+    repo.find_reference(&format!("refs/replace/{merge}")).unwrap().delete().unwrap();
     assert_eq!(serde_json::to_value(collect()).unwrap(), serde_json::to_value(&expected).unwrap());
     std::fs::write(repo.path().join("shallow"), format!("{merge}\n")).unwrap();
+    assert!(CommitGraphFile::open(&repo).unwrap().is_none());
     assert_eq!(serde_json::to_value(collect()).unwrap(), serde_json::to_value(&expected).unwrap());
     std::fs::remove_file(repo.path().join("shallow")).unwrap();
+    std::fs::remove_file(repo.path().join("objects/info/commit-graph")).unwrap();
+    write(&["--split=no-merge"]);
+    let commits = [merge, left, right].map(|oid| repo.find_commit(oid).unwrap());
+    let octopus = repo
+        .commit(
+            Some("refs/heads/main"),
+            &signature,
+            &signature,
+            "octopus",
+            &tree,
+            &commits.each_ref(),
+        )
+        .unwrap();
+    write(&["--split=no-merge"]);
+    let chain = CommitGraphFile::open(&repo).unwrap().unwrap();
+    assert_eq!(chain.layers.len(), 2);
+    let layered = chain.commit(octopus).unwrap();
+    assert_eq!((layered.parents, layered.generation), (vec![merge, left, right], 4));
     std::fs::write(repo.path().join("info/grafts"), format!("{merge}\n")).unwrap();
-    let metadata = read_with_program(
-        repo.path(),
-        repo.workdir(),
-        &[merge, right],
-        &mut || Ok(()),
-        Path::new("git"),
-    )
-    .unwrap();
-    assert_eq!(metadata[&merge].parents, vec![left, right]);
-    assert_eq!(metadata.len(), 4);
+    assert!(CommitGraphFile::open(&repo).unwrap().is_none());
 }

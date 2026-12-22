@@ -12,6 +12,7 @@ build = "build.rs"
 [lib]
 name = "webview_wpe"
 path = "src/lib.rs"
+test = false
 
 [dependencies]
 libc = "0.2.189"

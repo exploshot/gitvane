@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::Result;
@@ -15,6 +16,7 @@ use crate::error::store_failure;
 pub const LEASE_LEDGER_FILE_NAME: &str = "gitvane-lease-ledger.redb";
 pub const LEDGER_ID_BYTES: usize = 16;
 const LEDGER_SUBJECT: &str = "lease_ledger";
+const LEDGER_COMMIT_WAIT: Duration = Duration::from_secs(30);
 
 static OPEN_LEDGERS: Mutex<BTreeMap<PathBuf, Weak<LeaseLedgerStore>>> = Mutex::new(BTreeMap::new());
 
@@ -122,6 +124,6 @@ impl LeaseLedgerStore {
         }
         let mut set = WriteSet::new();
         set.put_if(&LEASE_LEDGER, &RecordKey::new(), expected, ledger)?;
-        self.engine.submit(set)?.wait()
+        self.engine.submit(set)?.wait_within(LEDGER_COMMIT_WAIT)
     }
 }

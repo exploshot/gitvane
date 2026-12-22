@@ -1,6 +1,10 @@
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_PROFILES, RecordKey, WriteSet};
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReason};
 use workspace_runtime::dashboard_session::{
     DashboardSession, GrantRestorer, UnsupportedRemoteReopener,
@@ -93,6 +97,47 @@ fn gui_grant_paths(store: &store::SqlStore) -> Vec<String> {
         .into_iter()
         .map(|grant| grant.canonical_path)
         .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_provider_account_does_not_hide_the_readable_one() {
+    let root = tempfile::tempdir().expect("root");
+    let readable = "github|https://api.github.com:443|1";
+    let unreadable = "gitlab|https://gitlab.com:443|2";
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: readable.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "account".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    let store = store::open_app_sql_store(root.path()).expect("store");
+    store::put_provider_profile(&store, &profile).expect("readable account");
+    drop(store);
+    let engine = Engine::open(&store::durable_engine_path(root.path()), DEFAULT_COMMIT_LIMITS)
+        .expect("engine");
+    let mut writes = WriteSet::new();
+    let stored =
+        store::StoredProviderProfile { connection_id: unreadable.to_owned(), encoded: Vec::new() };
+    writes.put(&PROVIDER_PROFILES, &RecordKey::new().text(unreadable), &stored).expect("write");
+    engine.submit(writes).expect("submit").wait().expect("commit");
+    engine.close().expect("close");
+
+    let loaded = session_over(root.path()).provider_accounts().await.expect("accounts");
+
+    let connected: Vec<_> = loaded.accounts.iter().map(|found| &found.connection_id).collect();
+    let failed: Vec<_> = loaded.unavailable.iter().map(|found| &found.connection_id).collect();
+    assert_eq!(connected, [readable]);
+    assert_eq!(failed, [unreadable]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -240,7 +285,7 @@ fn state_of<'a>(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn hung_restoration_times_out_without_blocking_the_other_entries() {
+async fn hung_restoration_times_out_without_blocking_the_other_entries_and_settles_when_it_ends() {
     let root = tempfile::tempdir().expect("root");
     let granted = open_for_restoration(root.path(), RESTORE_REPOSITORIES).await;
     let (release, gate) = mpsc::channel::<()>();
@@ -268,6 +313,16 @@ async fn hung_restoration_times_out_without_blocking_the_other_entries() {
         snapshot.rows.iter().filter(|row| row.state.phase() == RowPhase::Ready).count(),
         granted - 1
     );
+
+    let mut receiver = session.service().subscribe();
+    let recovered = receiver.wait_for(|snapshot| {
+        snapshot.rows.len() == granted
+            && snapshot.rows.iter().all(|row| row.state.phase() == RowPhase::Ready)
+    });
+    tokio::time::timeout(SETTLE_TIMEOUT, recovered)
+        .await
+        .expect("a late restoration settles its row")
+        .expect("snapshot channel open");
 }
 
 fn index_holds(repository: &std::path::Path, file: &str) -> bool {

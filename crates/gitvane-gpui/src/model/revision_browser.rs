@@ -1,7 +1,8 @@
 use git_engine::{GrepReport, TreeEntry};
 use shared_errors::{Error, Result};
 
-use crate::model::LoadGate;
+use crate::model::excalidraw::drawing_preview;
+use crate::model::{ImagePreview, LoadGate};
 
 const BLOB_KIND: &str = "blob";
 
@@ -14,11 +15,39 @@ pub enum RevisionBrowserAction {
     Close,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub enum FileState {
+    #[default]
     Loading,
     Ready(String),
+    Drawing(ImagePreview),
     Unavailable,
+}
+
+impl FileState {
+    pub fn read(path: &str, bytes: Vec<u8>) -> Result<Self> {
+        if git_engine::is_drawing_path(path.as_bytes())
+            && let preview @ ImagePreview::Ready(_) = drawing_preview(&bytes)
+        {
+            return Ok(Self::Drawing(preview));
+        }
+        String::from_utf8(bytes)
+            .map(Self::Ready)
+            .map_err(|error| Error::Validation { reason: error.to_string() })
+    }
+
+    pub fn settle(&mut self, outcome: Result<Self>) -> Option<Error> {
+        match outcome {
+            Ok(state) => {
+                *self = state;
+                None
+            }
+            Err(error) => {
+                *self = Self::Unavailable;
+                Some(error)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,24 +283,10 @@ impl RevisionBrowserModel {
         Some((open.path.as_str(), open.line, &open.state))
     }
 
-    pub fn apply_file(&mut self, generation: u64, outcome: Result<Vec<u8>>) -> Option<Error> {
+    pub fn apply_file(&mut self, generation: u64, outcome: Result<FileState>) -> Option<Error> {
         if !self.file_gate.admits(generation) {
             return None;
         }
-        let open = self.file.as_mut()?;
-        let decoded = outcome.and_then(|bytes| {
-            String::from_utf8(bytes)
-                .map_err(|error| Error::Validation { reason: error.to_string() })
-        });
-        match decoded {
-            Ok(text) => {
-                open.state = FileState::Ready(text);
-                None
-            }
-            Err(error) => {
-                open.state = FileState::Unavailable;
-                Some(error)
-            }
-        }
+        self.file.as_mut()?.state.settle(outcome)
     }
 }

@@ -5,7 +5,7 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use shared_types::{
-    PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
+    MAX_AVATAR_URL_BYTES, PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 
@@ -27,12 +27,13 @@ use crate::github::{borrow_path, page_query};
 use crate::gitlab::{
     GITLAB_QUERY_STATE_ALL, GitlabAdapter, count_hunk_lines, gitlab_merge_requests_query,
 };
-use crate::transport::pagination::PageCursor;
+use crate::transport::pagination::{PAGE_PARAMETER, PageCursor};
 use crate::wire;
 
 pub const MAX_GITLAB_PAGE: u32 = crate::transport::pagination::MAX_PROVIDER_PAGE_NUMBER;
 
-const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";
+pub(crate) const REPOSITORY_IDENTITY_CHANGED: &str =
+    "pull request sync repository identity changed";
 const DUPLICATE_PULL_REQUEST: &str =
     "the pull request sync page contained a duplicate pull request";
 const REPEATED_PAGE: &str = "pagination cursor repeated a fetched page";
@@ -40,8 +41,9 @@ const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
 const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
 const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
 const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
+const LOGIN_FIELD: &str = "username";
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
-const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
+pub(crate) const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
 pub const MAX_GITLAB_DIFF_PAGES: usize = 4;
 pub const MAX_GITLAB_DIFF_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_GITLAB_DIFF_READINESS_RETRIES: u32 = 3;
@@ -552,7 +554,7 @@ fn parse_gitlab_cursor_url(instance: &ProviderInstance, raw: &str) -> Result<Url
 
 pub(crate) fn extract_page_number(url: &Url) -> Result<u32> {
     for (key, val) in url.query_pairs() {
-        if key == "page" {
+        if key == PAGE_PARAMETER {
             let parsed = val
                 .parse::<u32>()
                 .map_err(|_| Error::Validation { reason: INVALID_PAGE_NUMBER.to_owned() })?;
@@ -689,15 +691,21 @@ fn parse_gitlab_record(
         },
         Some(_) => return Err(wire::rejected("review_decision").into()),
     };
-    let (labels, label_display) = skippable(parse_gitlab_labels(value), known, SkipReason::Label)?;
-    let reviewers = skippable(parse_gitlab_reviewers(value), known, SkipReason::Reviewer)?;
+    let (labels, label_display) = skippable(parse_labels(value), known, SkipReason::Label)?;
+    let reviewers =
+        skippable(parse_reviewers(value, "reviewers", LOGIN_FIELD), known, SkipReason::Reviewer)?;
     let reviewer_display = skippable(
-        parse_gitlab_actor_display(value, "reviewers", Some(PullRequestReviewerState::Requested)),
+        parse_actor_display(
+            value,
+            "reviewers",
+            LOGIN_FIELD,
+            Some(PullRequestReviewerState::Requested),
+        ),
         known,
         SkipReason::Reviewer,
     )?;
     let assignee_display = skippable(
-        parse_gitlab_actor_display(value, "assignees", None),
+        parse_actor_display(value, "assignees", LOGIN_FIELD, None),
         known,
         SkipReason::Reviewer,
     )?;
@@ -801,11 +809,16 @@ fn parse_gitlab_record(
         updated_at,
         display: PullRequestDisplay {
             draft: wire::optional_flag(value, "draft")?,
+            author_avatar_url: wire::optional_object(value, "author")?
+                .map(usable_picture)
+                .transpose()?
+                .flatten(),
             head_branch,
             base_branch: target_branch,
             ci_rollup: facts.ci_status.clone(),
             ci_success_count: None,
             ci_failure_count: None,
+            ci_cancelled_count: None,
             ci_pending_count: None,
             reviewers: reviewer_display,
             assignees: assignee_display,
@@ -837,7 +850,7 @@ fn parse_gitlab_record(
     })
 }
 
-fn parse_gitlab_labels(
+pub(crate) fn parse_labels(
     value: &Value,
 ) -> Result<(Vec<PullRequestLabel>, Option<Vec<PullRequestLabelDisplay>>)> {
     match value.get("labels") {
@@ -865,9 +878,20 @@ fn parse_gitlab_labels(
     }
 }
 
-fn parse_gitlab_actor_display(
+fn usable_picture(person: &Value) -> Result<Option<String>> {
+    let address = wire::optional_raw(person, "avatar_url")?.map(Url::parse);
+    Ok(match address {
+        Some(Ok(url)) if url.scheme() == "https" && url.as_str().len() <= MAX_AVATAR_URL_BYTES => {
+            Some(url.into())
+        }
+        Some(Ok(_) | Err(_)) | None => None,
+    })
+}
+
+pub(crate) fn parse_actor_display(
     value: &Value,
-    key: &'static str,
+    key: &str,
+    login_field: &str,
     state: Option<PullRequestReviewerState>,
 ) -> Result<Option<Vec<PullRequestReviewerDisplay>>> {
     match value.get(key) {
@@ -877,8 +901,8 @@ fn parse_gitlab_actor_display(
             .map(|node| {
                 Ok(PullRequestReviewerDisplay {
                     kind: Some(PullRequestReviewerDisplayKind::User),
-                    login: wire::text(node, "username")?,
-                    avatar_url: wire::optional_text(node, "avatar_url")?,
+                    login: wire::text(node, login_field)?,
+                    avatar_url: usable_picture(node)?,
                     state: state.map(Into::into),
                 })
             })
@@ -889,19 +913,23 @@ fn parse_gitlab_actor_display(
 }
 
 // see NGG-339, NGG-387
-fn parse_gitlab_reviewers(value: &Value) -> Result<Option<Vec<PullRequestReviewer>>> {
-    let nodes = match value.get("reviewers") {
+pub(crate) fn parse_reviewers(
+    value: &Value,
+    key: &str,
+    login_field: &str,
+) -> Result<Option<Vec<PullRequestReviewer>>> {
+    let nodes = match value.get(key) {
         None => return Ok(None),
         Some(Value::Null) => return Ok(Some(Vec::new())),
         Some(Value::Array(nodes)) => nodes,
-        Some(_) => return Err(wire::rejected("reviewers")),
+        Some(_) => return Err(wire::rejected(key)),
     };
     if nodes.len() > MAX_SYNC_REVIEWERS {
-        return Err(wire::rejected("reviewers"));
+        return Err(wire::rejected(key));
     }
     let mut parsed = Vec::with_capacity(nodes.len());
     for node in nodes {
-        let login = wire::text(node, "username")?;
+        let login = wire::text(node, login_field)?;
         parsed.push(PullRequestReviewer::new(
             PullRequestReviewerKind::User,
             &login,

@@ -7,7 +7,7 @@ use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
     CACHE_ENGINE_UNAVAILABLE, COMPANION_RESUME_FAILED, DESCRIPTOR_LIMIT_RAISE_FAILED,
     ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
-    WINDOW_BOUNDS_RESTORE_FAILED,
+    RUN_HOST_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
@@ -20,7 +20,7 @@ use gitvane_gpui::messages::{
 };
 use gitvane_gpui::molecules::requested_decorations;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
-use gitvane_gpui::quit::{self, QuitGate};
+use gitvane_gpui::quit::{self, CacheSettler, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::dashboard_startup::open_dashboard_session;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
@@ -82,7 +82,7 @@ fn main() {
         Ok(runtime) => runtime,
         Err(error) => fail(STAGE_RUNTIME, error),
     };
-    let _entered = tokio_runtime.enter();
+    let entered = tokio_runtime.enter();
     let data_dir = match app_data_dir() {
         Ok(directory) => directory,
         Err(error) => fail(STAGE_DATA_DIR, error),
@@ -158,6 +158,7 @@ fn main() {
             sweep_report(&error);
         }
     });
+    let settler = CacheSettler::new(data_dir.clone(), Arc::clone(&cache));
     let settings_store = Arc::clone(&store);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
         .with_bus(bus)
@@ -193,6 +194,7 @@ fn main() {
         Ok(companion) => managed_backend.with_companion(companion),
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
+    let scheduler = session.scheduler();
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
     let lifecycle = runtime.clone();
@@ -204,18 +206,33 @@ fn main() {
         // see NGG-2056
         let fallback_remote = Arc::clone(&remote);
         let fallback_gate = Rc::clone(&gate);
+        let fallback_settler = settler.clone();
+        let (fallback_handle, fallback_scheduler) = (handle.clone(), scheduler.clone());
         let account_watch = managed_backend.clone();
         cx.on_app_quit(move |_| {
+            if !fallback_gate.settled() {
+                let mutations = fallback_scheduler.shutdown_and_drain();
+                let bounded = quit::bounded(quit::QUIT_DRAIN_BUDGET, mutations);
+                if let Err(error) = fallback_handle.block_on(bounded) {
+                    tracing::warn!(%error, "running changes did not finish before the quit");
+                }
+            }
+            std::thread::spawn(quit::exit_if_still_running);
             let stop_watch = account_watch.gitvane_stop_watch();
-            let shutdown = (!fallback_gate.drained()).then(|| fallback_remote.shutdown());
+            let shutdown = (!fallback_gate.drained()).then(|| {
+                (fallback_remote.shutdown(), tokio::spawn(fallback_settler.clone().seal()))
+            });
             async move {
                 if let Err(error) = stop_watch.await {
                     tracing::warn!(%error);
                 }
-                if let Some(shutdown) = shutdown
-                    && let Err(error) = shutdown.await
-                {
-                    tracing::warn!(%error, "remote session shutdown did not complete");
+                if let Some((shutdown, settled)) = shutdown {
+                    if let Err(error) = shutdown.await {
+                        tracing::warn!(%error, "remote session shutdown did not complete");
+                    }
+                    if let Err(error) = settled.await {
+                        tracing::warn!(%error);
+                    }
                 }
             }
         })
@@ -276,6 +293,24 @@ fn main() {
                 if let Err(error) = companion.await {
                     let detail = Some(error.to_string());
                     deliver_from_task(&companion_messages, COMPANION_RESUME_FAILED, detail, cx);
+                }
+            })
+            .detach();
+            let hosting = repository_runtime.start_run_host(data_dir.clone());
+            let host_messages = messages.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| match hosting.await {
+                Ok(Some(host)) => cx.update(|cx| {
+                    let mut host = Some(host);
+                    cx.on_app_quit(move |_| {
+                        drop(host.take());
+                        async {}
+                    })
+                    .detach()
+                }),
+                Ok(None) => {}
+                Err(error) => {
+                    let detail = Some(error.to_string());
+                    deliver_from_task(&host_messages, RUN_HOST_FAILED, detail, cx)
                 }
             })
             .detach();
@@ -343,7 +378,22 @@ fn main() {
                     .with_remote(remote)
             });
             let jobs = dashboard.read(cx).jobs().clone();
-            let drain = move || quit::drain(&quit_remote, &quit_runtime, quit::QUIT_DRAIN_BUDGET);
+            settler.clone().compact_when_idle(
+                handle.clone(),
+                scheduler.clone(),
+                jobs.clone(),
+                messages.clone(),
+                cx,
+            );
+            let drain = move || {
+                quit::drain(
+                    &quit_remote,
+                    &quit_runtime,
+                    scheduler.clone(),
+                    settler.clone(),
+                    quit::QUIT_DRAIN_BUDGET,
+                )
+            };
             let installed = quit::install(
                 quit::quit_keystroke(),
                 drain,
@@ -387,4 +437,6 @@ fn main() {
     {
         tracing::warn!(%error, "dashboard deactivation did not complete");
     }
+    drop(entered);
+    tokio_runtime.shutdown_timeout(quit::RUNTIME_SHUTDOWN_BUDGET);
 }

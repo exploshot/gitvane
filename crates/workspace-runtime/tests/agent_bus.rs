@@ -617,7 +617,7 @@ async fn an_instruction_from_a_phone_opens_the_run_thread_and_shows_the_phone() 
         .await
         .expect("steer");
 
-    let shown = service.gui_run_conversation(run_id, &[]).await.expect("conversation");
+    let shown = service.gui_run_conversation(run_id, &[], None).await.expect("conversation").rows;
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].message.sender, principal("phone-ab12"));
     assert_eq!(shown[0].receipts.len(), 1);

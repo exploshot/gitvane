@@ -55,6 +55,7 @@ mod settings;
 mod shortcuts;
 mod source_dialog;
 mod source_edit;
+mod spaces;
 mod stack;
 mod text;
 mod working_tree;
@@ -117,12 +118,15 @@ pub use settings::*;
 pub use shortcuts::*;
 pub use source_dialog::*;
 pub use source_edit::*;
+pub use spaces::*;
 pub use stack::*;
 pub use text::*;
 pub use working_tree::*;
 pub use worktrees_modal::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";
+pub const PR_PANES_RESTORE_FAILED: &str = "Could not restore the pull request pane widths";
+pub const PR_PANES_SAVE_FAILED: &str = "Could not save the pull request pane widths";
 pub const WINDOW_BOUNDS_SAVE_FAILED: &str = "Could not save the window position";
 pub const LEGACY_STATE_DISCARDED: &str = "Records from an earlier profile were discarded";
 pub const LEGACY_STATE_NOTICE_FAILED: &str =

@@ -26,6 +26,7 @@ fn export_proposal(project_root: &str) -> PreviewProposal {
         readiness: PreviewReadiness { port: 5173, route: "/".to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: true },
         requirements: Vec::new(),
+        egress_hosts: Vec::new(),
     }
 }
 

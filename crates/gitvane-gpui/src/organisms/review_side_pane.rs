@@ -25,18 +25,18 @@ use crate::element_ids::{
     REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
-    REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_COMPOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR,
-    review_check_bar_id, review_check_id, review_group_file_id, review_group_id,
-    review_group_notes_id, review_group_section_id, review_pending_body_id,
-    review_pending_cancel_id, review_pending_delete_id, review_pending_edit_id,
-    review_pending_field_id, review_pending_recovery_id, review_pending_save_id,
-    review_stack_layer_id, review_thread_id,
+    REVIEW_STACK_CHOICE_ID, REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_COMPOSE_ID,
+    REVIEW_THREADS_EMPTY_SELECTOR, choice_id, review_check_bar_id, review_check_id,
+    review_group_file_id, review_group_id, review_group_notes_id, review_group_section_id,
+    review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
+    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
+    review_pending_save_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
-    ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewThread, ReviewThreadState,
-    ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
+    ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
+    ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, ThreadAction, ThreadFace, ThreadIntent, changed_file_row,
@@ -93,7 +93,8 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
         ReviewSideTab::Threads => (
             REVIEW_SIDE_TAB_THREADS_ID,
             copy::REVIEW_SIDE_TAB_THREADS,
-            (props.threads_status == ReviewThreadsStatus::Loaded).then_some(props.threads.len()),
+            (props.threads_status == ReviewThreadsStatus::Loaded || !props.threads.is_empty())
+                .then_some(props.threads.len()),
         ),
         ReviewSideTab::Checks => {
             (REVIEW_SIDE_TAB_CHECKS_ID, copy::REVIEW_SIDE_TAB_CHECKS, Some(props.checks.len()))
@@ -309,20 +310,27 @@ enum ThreadEntry {
 fn thread_entries(props: &ReviewSide<'_>) -> Vec<ThreadEntry> {
     let pending =
         props.pending_review.map(|pending| ThreadEntry::Pending(Box::new(pending.clone())));
-    let middle: Vec<ThreadEntry> = match props.threads_status {
-        ReviewThreadsStatus::Loading => vec![ThreadEntry::Skeleton],
-        ReviewThreadsStatus::Failed => Vec::new(),
-        ReviewThreadsStatus::Loaded if props.threads.is_empty() => vec![ThreadEntry::Empty],
-        ReviewThreadsStatus::Loaded => grouped_threads(props.threads)
-            .flat_map(|group| {
-                let header = ThreadEntry::GroupHeader(group.state, group.members.len());
-                std::iter::once(header).chain(group.members.into_iter().map(|(index, _)| {
-                    ThreadEntry::Thread(index, Arc::clone(&props.threads[index]))
-                }))
-            })
-            .collect(),
-    };
-    pending.into_iter().chain(middle).chain(std::iter::once(ThreadEntry::Composer)).collect()
+    let placeholder = match props.threads_status {
+        ReviewThreadsStatus::Loading => Some(ThreadEntry::Skeleton),
+        ReviewThreadsStatus::Failed => None,
+        ReviewThreadsStatus::Loaded => Some(ThreadEntry::Empty),
+    }
+    .filter(|_| props.threads.is_empty());
+    let listed = grouped_threads(props.threads).flat_map(|group| {
+        let header = ThreadEntry::GroupHeader(group.state, group.members.len());
+        std::iter::once(header).chain(
+            group
+                .members
+                .into_iter()
+                .map(|(index, _)| ThreadEntry::Thread(index, Arc::clone(&props.threads[index]))),
+        )
+    });
+    pending
+        .into_iter()
+        .chain(placeholder)
+        .chain(listed)
+        .chain(std::iter::once(ThreadEntry::Composer))
+        .collect()
 }
 
 struct ThreadRows {
@@ -401,6 +409,9 @@ pub(super) fn check_badge(state: ReviewCheckState) -> Div {
     match state {
         ReviewCheckState::Failed => {
             icon_badge(IconName::CircleX, copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+        }
+        ReviewCheckState::Cancelled => {
+            icon_badge(IconName::TriangleAlert, copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning)
         }
         ReviewCheckState::Running => {
             icon_badge(IconName::Loader, copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
@@ -677,34 +688,61 @@ fn stack_layer_row(
 ) -> AnyElement {
     let title = layout::flexible()
         .truncate()
-        .when(layer.current, |title| title.font_weight(FontWeight::SEMIBOLD))
+        .when(layer.is_current(), |title| title.font_weight(FontWeight::SEMIBOLD))
         .child(layer.branch.clone());
     let row = layout::inline(layout::NORMAL)
         .child(title)
-        .children(layer.number.map(|number| meta_text(copy::pr_number(number))))
-        .children(layer.number.is_none().then(|| meta_text(copy::REVIEW_STACK_UNBOUND)))
-        .children(layer.current.then(|| meta_text(copy::REVIEW_STACK_CURRENT)));
+        .children(layer.relation.map(|relation| meta_text(relation.label())))
+        .children(layer.state.as_ref().map(|state| badge(state.label.clone(), state.tone)))
+        .child(match layer.number {
+            Some(number) => meta_text(copy::pr_number(number)),
+            None => meta_text(copy::REVIEW_STACK_UNBOUND),
+        });
     pressable(
         row,
         review_stack_layer_id(index),
         press_if(
-            !layer.current && layer.number.is_some(),
+            !layer.is_current() && layer.number.is_some(),
             action_click(on_action, ReviewAction::OpenStackLayer(index)),
         ),
     )
     .into_any_element()
 }
 
-pub fn stack_modal(layers: &[ReviewStackLayer], on_action: &ReviewHandler) -> AnyElement {
+fn stack_choice(nav: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Div> {
+    let stacks = nav.stacks();
+    let chosen = nav.chosen().map(|stack| &stack.id);
+    (stacks.len() > 1).then(|| {
+        layout::column(layout::COMPACT).child(muted_text(copy::REVIEW_STACK_CHOICE)).children(
+            stacks.iter().enumerate().map(|(index, stack)| {
+                let id = choice_id(REVIEW_STACK_CHOICE_ID, index);
+                pressable(
+                    underline_tab(div(), chosen == Some(&stack.id))
+                        .child(SharedString::from(stack.label.clone())),
+                    id,
+                    press(action_click(on_action, ReviewAction::ChooseStack(index))),
+                )
+            }),
+        )
+    })
+}
+
+pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElement {
     let dismiss = Rc::clone(on_action);
+    let gate = nav.chosen().and_then(|stack| stack.gate.as_ref());
     deferred(dismissable_overlay(
         surface(SurfaceVariant::Menu)
             .w(px(theme::CONFIRM_MODAL_WIDTH_PX))
             .gap_2()
             .p_3()
-            .child(section_title(copy::REVIEW_STACK_TITLE))
+            .child(
+                layout::inline(layout::NORMAL)
+                    .child(section_title(copy::REVIEW_STACK_TITLE))
+                    .children(gate.map(|gate| badge(gate.label.clone(), gate.tone))),
+            )
+            .children(stack_choice(nav, on_action))
             .children(
-                layers
+                nav.layers()
                     .iter()
                     .enumerate()
                     .map(|(index, layer)| stack_layer_row(index, layer, on_action)),

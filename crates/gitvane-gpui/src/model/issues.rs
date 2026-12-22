@@ -35,6 +35,7 @@ pub fn hover_key(connection_id: &str, issue_id: &str) -> String {
 pub enum IssueOrigin {
     GitHub,
     GitLab,
+    Forgejo,
     YouTrack,
     Jira,
 }
@@ -53,17 +54,24 @@ impl From<ProviderKind> for IssueOrigin {
         match kind {
             ProviderKind::GitHub => Self::GitHub,
             ProviderKind::GitLab => Self::GitLab,
+            ProviderKind::Forgejo => Self::Forgejo,
         }
     }
 }
 
 impl IssueOrigin {
     fn provider(self) -> bool {
-        matches!(self, Self::GitHub | Self::GitLab)
+        matches!(self, Self::GitHub | Self::GitLab | Self::Forgejo)
     }
 
-    pub const CHOICES: [Option<Self>; 5] =
-        [None, Some(Self::GitHub), Some(Self::GitLab), Some(Self::YouTrack), Some(Self::Jira)];
+    pub const CHOICES: [Option<Self>; 6] = [
+        None,
+        Some(Self::GitHub),
+        Some(Self::GitLab),
+        Some(Self::Forgejo),
+        Some(Self::YouTrack),
+        Some(Self::Jira),
+    ];
 
     pub fn label(choice: Option<Self>) -> &'static str {
         match choice {
@@ -500,6 +508,7 @@ pub fn source_name(source: IssueOrigin) -> &'static str {
     match source {
         IssueOrigin::GitHub => copy::ISSUES_SOURCE_GITHUB,
         IssueOrigin::GitLab => copy::ISSUES_SOURCE_GITLAB,
+        IssueOrigin::Forgejo => copy::ISSUES_SOURCE_FORGEJO,
         IssueOrigin::YouTrack => copy::ISSUES_SOURCE_YOUTRACK,
         IssueOrigin::Jira => copy::ISSUES_SOURCE_JIRA,
     }

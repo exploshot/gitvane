@@ -33,6 +33,7 @@ const TRACKER_ROW_PREFIX: &str = "tracker:";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagedPage {
     GitAccounts,
+    TeamSpace,
     ModelProviders,
     GuestImage,
     UserLayers,
@@ -44,6 +45,7 @@ pub enum ManagedPage {
 impl ManagedPage {
     pub const ALL: [Self; 7] = [
         Self::GitAccounts,
+        Self::TeamSpace,
         Self::ModelProviders,
         Self::GuestImage,
         Self::UserLayers,

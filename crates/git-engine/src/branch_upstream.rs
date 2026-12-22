@@ -34,7 +34,7 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
         return Err(refused(Rejection::InvalidTarget));
     }
     let repo = open_repository(repo_path)?;
-    if repository_operation_in_progress(&repo) {
+    if repository_operation_in_progress(&repo)? {
         return Err(refused(Rejection::OperationInProgress));
     }
     let mut local = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {

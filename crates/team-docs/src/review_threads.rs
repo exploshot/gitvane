@@ -298,7 +298,7 @@ impl ReviewThreadDocument {
                 thread.anchors.push(anchor);
                 continue;
             }
-            let thread_comments = comments
+            let mut thread_comments = comments
                 .iter()
                 .filter(|[thread, _, _, _]| *thread == id)
                 .map(|[_, comment, author, body]| {
@@ -318,6 +318,8 @@ impl ReviewThreadDocument {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
+            thread_comments
+                .sort_by_key(|comment| comment.meta.as_ref().map(|meta| meta.created_at));
             threads.push(ReviewThread {
                 id: id.to_owned(),
                 anchors: vec![anchor],

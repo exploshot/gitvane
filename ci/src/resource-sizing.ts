@@ -7,6 +7,8 @@ const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const MIN_CARGO_JOBS_PER_LANE = 3
+const SHARED_CARGO_PROCESSES = 2
+const MIN_SHARED_RUSTC_TOKENS = 4
 const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
 export const AUTO_SIZING = 0
@@ -105,6 +107,12 @@ export function sizeGate(
   }
   if (best === undefined) throw new Error('Engine CPU or memory budget cannot fit the requested verification lanes and jobs')
   return best
+}
+
+export function sizeRustcTokens(capacity: EngineCapacity, sizing: GateSizing): number | undefined {
+  const rustcBytes = leaseBudget(capacity).memory_bytes - SHARED_CARGO_PROCESSES * VERIFY_LANE_PROCESS_RESERVE_BYTES
+  const tokens = Math.min(sizing.cargoJobs, Math.floor(rustcBytes / RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES))
+  return sizing.cargoConcurrency > 1 || tokens < MIN_SHARED_RUSTC_TOKENS ? undefined : tokens
 }
 
 export function sizeReleaseBuild(capacity: EngineCapacity): number {

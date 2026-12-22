@@ -1,6 +1,30 @@
 use super::*;
 
 impl RunServices {
+    pub async fn has_running_work(&self) -> Result<bool> {
+        let Ok(_dispatch) = self.dispatch_lock.try_lock() else {
+            return Ok(true);
+        };
+        if !self.live.lock().await.is_empty() {
+            return Ok(true);
+        }
+        let mut cursor = None;
+        loop {
+            let page =
+                self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
+            if page.rows.iter().any(|record| {
+                matches!(record.run.state, RunState::Queued | RunState::WaitingForAccount)
+                    && self.in_reconciliation_scope(record)
+            }) {
+                return Ok(true);
+            }
+            if page.next_cursor.is_none() {
+                return Ok(false);
+            }
+            cursor = page.next_cursor;
+        }
+    }
+
     pub async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
@@ -1063,18 +1087,6 @@ impl RunServices {
             return Ok(record.run);
         }
         self.cancel(run_id, record.run.revision).await
-    }
-
-    pub async fn live_output(
-        &self,
-        run_id: AgentRunId,
-        seen: u64,
-    ) -> Result<Option<LiveRunOutput>> {
-        let slot = self.outputs.lock().await.get(&run_id).cloned();
-        match slot {
-            Some(slot) => live_lines(run_id, &slot.live.lock().await, seen),
-            None => Ok(None),
-        }
     }
 
     pub async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {

@@ -47,3 +47,4 @@ pub const FEEDBACK_RECEIVED_WITH_ID: &str = "Thanks, feedback received:";
 pub const FEEDBACK_RAIL_TOOLTIP: &str = "Send feedback";
 pub const FEEDBACK_DEFAULT_KIND: &str = "Question";
 pub const FEEDBACK_FILE_SIZE_UNIT: &str = "KiB";
+pub const FEEDBACK_NO_PREVIEW: &str = "no preview";

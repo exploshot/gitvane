@@ -8,9 +8,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Context, Poll};
-use std::time::Duration;
 
 use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
@@ -22,7 +21,9 @@ use gitvane_core::account_email_logins::{
 };
 use gitvane_core::cli_provider::CreatedPullRequest;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
-use gitvane_core::conflict_host::{HostClient, HostDispatchError};
+use gitvane_core::conflict_host::{
+    self, HostClient, HostDispatchError, HostHandle, HostServices, RunHost,
+};
 use gitvane_core::dependency_config::{self, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
@@ -87,7 +88,8 @@ use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
-use providers::advisory::FirstRequestAnnouncer;
+use gpui::SvgRenderer;
+use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
@@ -104,12 +106,16 @@ use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefS
 use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
-use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
+use shared_types::preview::{
+    PreviewAdapterSnapshot, PreviewApproval, PreviewExportOutcome, PreviewIdentity,
+    PreviewProposal, PreviewSessionOutcome, PreviewUnavailable,
+};
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
-    ProviderIssuePage, ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
+    ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
+    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus,
+    ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
@@ -128,17 +134,16 @@ use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
-    CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
-    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, IssueTransition, JobId, JobProgress,
-    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
-    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
-    ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
-    ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
-    SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceReview,
+    CommitIdentity, CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest,
+    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphPageRequest,
+    GraphSeedFilter, HistorySearchHit, HistorySearchOutcome, HistorySearchRequest, IssueTransition,
+    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
+    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
+    OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
+    ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
+    SubmoduleInspection, SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -151,7 +156,7 @@ use shared_types::{
 use shared_types::{FileBlame, FileHistoryEntry};
 use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
-use tokio::sync::{Notify, broadcast, mpsc, watch};
+use tokio::sync::{Notify, Semaphore, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
@@ -159,6 +164,7 @@ use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
+use workspace_runtime::code_index::CodeIndexReport;
 use workspace_runtime::commit_diff::{commit_diff_target, diff_path_matches};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
@@ -166,7 +172,7 @@ use workspace_runtime::dashboard::{
     DashboardFailure, DashboardService, DashboardSnapshot, READS_FAILURE_SOURCE, RowFailureSource,
 };
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
-use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::dashboard_session::{DashboardSession, ProviderAccounts};
 use workspace_runtime::dashboard_watch::DashboardWatches;
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
@@ -184,8 +190,8 @@ use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
-use workspace_runtime::preview::{PreviewReview, PreviewService};
-use workspace_runtime::pull_request_snapshot::SnapshotPriority;
+use workspace_runtime::preview::{PreviewPairStart, PreviewReview, PreviewService};
+use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at_head};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -199,11 +205,13 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FlowDecision,
-    InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources,
-    PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary,
-    RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin,
-    SourceRequest, SourceSyntax, StackOutcome, StackPlan, commit_range, conversation_comments,
+    AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FileState, FlowDecision,
+    ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
+    MarkChange, PageRequest, ParsedSources, PictureId, PreviewRuntimeState, PreviewTarget,
+    ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
+    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest,
+    SourceSyntax, StackOutcome, StackPlan, SubmodulePage, commit_range, conversation_comments,
+    image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -212,7 +220,9 @@ use crate::pull_requests::{
     sync_listed_pull_requests, take_offline_set,
 };
 use crate::remote::RemoteRuntime;
-use workspace_runtime::pull_request_offline::{OfflineRelease, OfflineReport};
+use workspace_runtime::pull_request_offline::{
+    OfflineRelease, OfflineReport, stored_review_comments,
+};
 
 mod branch_review;
 pub mod companion;
@@ -223,14 +233,16 @@ mod review_drafts;
 pub(crate) mod review_hotspots;
 mod team_document;
 
-const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
 const DIFF_SUMMARY_WITHOUT_PATH: &str = "diff summary names neither an old nor a new path";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
+const RUN_HOST_OPERATION: &str = "run_host";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
+const PICTURE_OPERATION: &str = "read_picture";
+static PICTURE_SLOTS: Semaphore = Semaphore::const_new(2);
 const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
@@ -620,7 +632,28 @@ async fn source_text(
                 WorkingFileRead::Unavailable { .. } => None,
             }
         }
+        SourceOrigin::Revision { revision, path: file } => {
+            revision_text(session, path, revision, file).await?
+        }
+        SourceOrigin::ForkPoint { base, head, path: file } => {
+            let read = ReadOperation::ResolveMergeBase { base_sha: base, head_sha: head };
+            let fork = session.load(path.clone(), read).await?.into_resolve_merge_base()?;
+            revision_text(session, path, fork, file).await?
+        }
     })
+}
+
+async fn revision_text(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    revision: String,
+    file: String,
+) -> Result<Option<String>> {
+    let read = ReadOperation::FileAtRevision { path: file, revision };
+    match session.load(path, read).await {
+        Err(Error::RevisionFileNotFound { .. } | Error::FileInspectionRefused { .. }) => Ok(None),
+        read => Ok(String::from_utf8(read?.into_file_at_revision()?).ok()),
+    }
 }
 
 async fn read_superseding(
@@ -699,7 +732,10 @@ async fn discover_lease_host() -> Result<Option<HostClient>> {
 
 async fn read_agent_leases(path: PathBuf) -> Result<Vec<AgentWorktreeLease>> {
     match discover_lease_host().await? {
-        Some(host) => host.agent_leases(path).await.map_err(lease_host_error),
+        Some(host) => match host.agent_leases(path).await {
+            Err(error) if error.repository_not_open() => Ok(Vec::new()),
+            listed => listed.map_err(lease_host_error),
+        },
         None => Ok(Vec::new()),
     }
 }
@@ -928,6 +964,7 @@ impl DashboardRuntime {
     }
 
     pub fn set_suspended(&self, suspended: bool) {
+        self.service.set_shown(!suspended);
         self.watches.set_shown(!suspended);
         if self.suspended.swap(suspended, Ordering::AcqRel) && !suspended {
             spawn_refresh(&self.handle, self.service.clone());
@@ -1076,7 +1113,10 @@ pub struct RepositoryRuntime {
 
 pub enum CorpusRefreshEvent {
     Syncing,
-    Settled(Result<Option<AdvisoryCorpusSyncOutcome>>),
+    Settled {
+        ecosystem: Option<shared_types::Ecosystem>,
+        result: Result<Option<AdvisoryCorpusSyncOutcome>>,
+    },
 }
 
 async fn summary_context(
@@ -1106,6 +1146,11 @@ impl RepositoryProviders {
     fn open_reviews(&self) -> Arc<OpenReviews> {
         Arc::clone(&self.open_reviews)
     }
+}
+
+pub struct ConversationReads {
+    pub stored: RuntimeFuture<Vec<ConversationComment>>,
+    pub live: RuntimeFuture<Vec<ConversationComment>>,
 }
 
 pub struct ReviewStream {
@@ -1145,6 +1190,44 @@ impl RepositoryRuntime {
 
     pub fn agent_run_services(&self) -> Result<Arc<RunServices>> {
         resolve_run_services(&self.run_services, &self.session)
+    }
+
+    pub fn start_run_host(&self, data_dir: PathBuf) -> RuntimeFuture<Option<HostHandle>> {
+        let (running, starting) = (Arc::clone(&self.run_services), Arc::clone(&self.run_services));
+        let session = Arc::clone(&self.session);
+        let host = HostServices {
+            store: self.session.store(),
+            runs: RunHost {
+                running: Box::new(move || running.cell.get().cloned()),
+                start: Box::new(move || resolve_run_services(&starting, &session)),
+            },
+            scope: self.session.repository_scope(),
+            scheduler: self.session.scheduler(),
+            reads: self.session.read_services(),
+        };
+        let handle = self.handle.clone();
+        run_on(&self.handle, async move {
+            run_blocking(RUN_HOST_OPERATION, move || {
+                let resources =
+                    gitvane_core::agent_run_setup::discover_packaged_resource_directory()?;
+                conflict_host::start(&handle, &data_dir, resources, host)
+            })
+            .await
+        })
+    }
+
+    pub fn indexes_code(&self, path: &Path) -> bool {
+        !is_remote_path(path) && self.session.read_services().code_index.is_some()
+    }
+
+    pub fn build_code_index(&self, path: PathBuf, job: JobId) -> RuntimeFuture<CodeIndexReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read_as(path, ReadOperation::CodeIndexBuild {}, Some(job))
+                .await?
+                .into_code_index_build()
+        })
     }
 
     pub fn agent_tooling(&self) -> gitvane_core::agent_tooling::SharedToolingService {
@@ -1719,13 +1802,43 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn provider_review_conversation(
+    pub fn stored_review_comments(
         &self,
         repository: ProviderRepository,
         number: u64,
-    ) -> RuntimeFuture<Vec<ConversationComment>> {
-        let comments = self.provider_review_comments(repository, number);
-        Box::pin(async move { conversation_comments(comments.await?) })
+    ) -> RuntimeFuture<Vec<ProviderReviewComment>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let providers = providers?;
+            let environment = &providers.environment;
+            let account =
+                environment.provider().connected_account_id(&repository.connection_id).await;
+            match account {
+                Some(account) => {
+                    stored_review_comments(
+                        environment.store(),
+                        &account,
+                        &repository.remote_id,
+                        number,
+                    )
+                    .await
+                }
+                None => Ok(Vec::new()),
+            }
+        })
+    }
+
+    pub fn review_conversation(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> ConversationReads {
+        let stored = self.stored_review_comments(repository.clone(), number);
+        let live = self.provider_review_comments(repository, number);
+        ConversationReads {
+            stored: Box::pin(async move { conversation_comments(stored.await?) }),
+            live: Box::pin(async move { conversation_comments(live.await?.items) }),
+        }
     }
 
     pub fn write_provider_review_comment(
@@ -1803,10 +1916,22 @@ impl RepositoryRuntime {
     pub fn review_snapshot_files(
         &self,
         key: PullRequestSnapshotKey,
+        head_oid: String,
     ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            providers?.environment.store().read_pull_request_snapshot_bodies(key).await
+            stored_files_at_head(providers?.environment.store(), key, head_oid).await
+        })
+    }
+
+    pub fn review_snapshot_head(
+        &self,
+        key: PullRequestSnapshotKey,
+    ) -> RuntimeFuture<Option<String>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let manifest = providers?.environment.store().read_pull_request_snapshot(key).await?;
+            Ok(manifest.map(|manifest| manifest.head_oid))
         })
     }
 
@@ -2214,9 +2339,20 @@ impl RepositoryRuntime {
         path: PathBuf,
         identity: PreviewIdentity,
         digest: String,
+        approval: PreviewApproval,
     ) -> RuntimeFuture<PreviewReview> {
         self.preview_operation(PreviewReview::Unavailable, move |service, dashboard| {
-            preview_host::approve(service, dashboard, path, identity, digest)
+            preview_host::approve(service, dashboard, path, identity, digest, approval)
+        })
+    }
+
+    pub fn preview_export(
+        &self,
+        path: PathBuf,
+        proposal: PreviewProposal,
+    ) -> RuntimeFuture<PreviewExportOutcome> {
+        self.preview_operation(PreviewExportOutcome::Unavailable, move |service, _| {
+            preview_host::export(service, path, proposal)
         })
     }
 
@@ -2228,6 +2364,52 @@ impl RepositoryRuntime {
         self.preview_operation(PreviewSessionOutcome::Unavailable, move |service, _| {
             preview_host::start(service, path, identity)
         })
+    }
+
+    pub fn preview_start_pair(
+        &self,
+        path: PathBuf,
+        identities: [PreviewIdentity; 2],
+    ) -> RuntimeFuture<PreviewPairStart> {
+        self.preview_operation(PreviewPairStart::Refused, move |service, _| {
+            preview_host::start_pair(service, path, identities)
+        })
+    }
+
+    pub fn preview_close(&self, identity: PreviewIdentity) -> RuntimeFuture<()> {
+        self.preview_operation(|_| (), move |service, _| preview_host::close(service, identity))
+    }
+
+    pub fn preview_page_address(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> RuntimeFuture<Option<(String, String)>> {
+        self.preview_operation(
+            |_| None,
+            move |service, _| preview_host::page_address(service, identity, generation),
+        )
+    }
+
+    pub fn preview_report(
+        &self,
+        source_prefix: String,
+        message: String,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<PreviewAdapterSnapshot> {
+        run_on(&self.handle, preview_host::report(source_prefix, message, changed))
+    }
+
+    pub fn preview_publish(
+        &self,
+        session: (PreviewIdentity, u64),
+        snapshot: PreviewAdapterSnapshot,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<bool> {
+        self.preview_operation(
+            |_| false,
+            move |service, _| preview_host::publish(service, session, snapshot, changed),
+        )
     }
 
     pub fn preview_stop(
@@ -2426,6 +2608,20 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn unmerged_branches(
+        &self,
+        path: PathBuf,
+        names: Vec<String>,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::UnmergedBranches { names })
+                .await?
+                .into_unmerged_branches()
+        })
+    }
+
     pub fn rebase_availability(
         &self,
         path: PathBuf,
@@ -2480,17 +2676,17 @@ impl RepositoryRuntime {
         path: PathBuf,
         submodule_path: String,
         head: String,
-    ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
+        limit: u32,
+    ) -> RuntimeFuture<SubmodulePage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let operation = ReadOperation::SubmoduleHistory {
-                submodule_path,
-                head,
-                limit: COMMIT_LIST_PAGE_LIMIT,
-            };
-            let page = session.load(path, operation).await?.into_log_page()?;
-            let more = page.has_more || page.truncation.is_some();
-            Ok((page.nodes, more))
+            let refs = ReadOperation::SubmoduleRefs { submodule_path: submodule_path.clone() };
+            let operation = ReadOperation::SubmoduleHistory { submodule_path, head, limit };
+            let (refs, page) =
+                tokio::join!(session.load(path.clone(), refs), session.load(path, operation));
+            let page = page?.into_log_page()?;
+            let refs = Listing::from_read(refs.and_then(ReadResult::into_submodule_refs));
+            Ok(SubmodulePage { nodes: page.nodes, more: page.has_more, refs })
         })
     }
 
@@ -2554,8 +2750,15 @@ impl RepositoryRuntime {
         prefix: String,
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            issues?.link(path_text(&path)?, &connection_id, &prefix).await
+            let issues = issues?;
+            let repository = path_text(&path)?.to_owned();
+            session
+                .with_repository_lease(path, || async move {
+                    issues.link(&repository, &connection_id, &prefix).await
+                })
+                .await
         })
     }
 
@@ -2630,6 +2833,7 @@ impl RepositoryRuntime {
                 rebasing: progress.rebasing,
                 cherry_picking: progress.cherry_picking,
                 reverting: progress.reverting,
+                open_sequence: progress.open_sequence,
             })
         })
     }
@@ -3159,7 +3363,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.revoke_repository_grant(identity).await })
     }
 
-    pub fn provider_accounts(&self) -> RuntimeFuture<Vec<ProviderAccount>> {
+    pub fn provider_accounts(&self) -> RuntimeFuture<ProviderAccounts> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { session.provider_accounts().await })
     }
@@ -3311,30 +3515,27 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let preferred = match read {
-                DiffRead::File(file) => {
-                    let file = diff_of_file(&session, path, target, file, ignore_whitespace);
-                    return Ok(vec![file.await?]);
+            match read {
+                DiffRead::File(None) => return Ok(Vec::new()),
+                DiffRead::File(Some(file)) => {
+                    let read =
+                        ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
+                    let files = session.load(path, read).await?.into_diff_path()?;
+                    let wanted = files.into_iter().find(|entry| {
+                        [&entry.old_path, &entry.new_path]
+                            .into_iter()
+                            .flatten()
+                            .any(|at| *at == file)
+                    });
+                    return Ok(wanted.into_iter().collect());
                 }
                 DiffRead::Everything if !ignore_whitespace => {
                     return session.load(path, ReadOperation::Diff { target }).await?.into_diff();
                 }
-                DiffRead::Everything => None,
-                DiffRead::Preferred(file) => Some(file),
-            };
-            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
-            let mut summaries = session.load(path.clone(), read).await?.into_diff_files()?;
-            if let Some(preferred) = preferred {
-                let named = preferred.as_deref().and_then(|wanted| {
-                    summaries.iter().find(|summary| {
-                        summary.old_path.as_deref() == Some(wanted)
-                            || summary.new_path.as_deref() == Some(wanted)
-                    })
-                });
-                let chosen: Vec<_> =
-                    named.or_else(|| summaries.first()).cloned().into_iter().collect();
-                summaries = chosen;
+                DiffRead::Everything => {}
             }
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let summaries = session.load(path.clone(), read).await?.into_diff_files()?;
             let mut files = Vec::with_capacity(summaries.len());
             for summary in summaries {
                 let file = summary
@@ -3355,13 +3556,12 @@ impl RepositoryRuntime {
         path: PathBuf,
         file: String,
         revision: String,
-    ) -> RuntimeFuture<Vec<u8>> {
+    ) -> RuntimeFuture<FileState> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session
-                .load(path, ReadOperation::FileAtRevision { path: file, revision })
-                .await?
-                .into_file_at_revision()
+            let read = ReadOperation::FileAtRevision { path: file.clone(), revision };
+            let bytes = session.load(path, read).await?.into_file_at_revision()?;
+            run_blocking(PICTURE_OPERATION, move || FileState::read(&file, bytes)).await
         })
     }
 
@@ -3812,8 +4012,7 @@ impl RepositoryRuntime {
                 None => None,
             };
             index_ready::read_indexed(
-                session.index_progress(),
-                &path,
+                index_ready::IndexSignal::of(&session, &path),
                 || async {
                     session
                         .load(
@@ -3839,21 +4038,20 @@ impl RepositoryRuntime {
     ) -> ReadFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
         run_started_on(&self.handle, async move {
-            let mut wake = index_ready::IndexWake::new(session.index_progress(), &path)?;
-            let mut idle_waits = 0;
+            let signal = index_ready::IndexSignal::of(&session, &path);
+            let mut wake = index_ready::IndexWake::new(signal);
+            let mut waiting = true;
             loop {
                 wake.mark();
                 let insights = session
                     .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await
                     .and_then(|output| output.into_message_insights())?;
-                if insights.availability != shared_types::MessageAvailability::Indexing
-                    || idle_waits >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
+                if insights.availability != shared_types::MessageAvailability::Indexing || !waiting
                 {
                     return Ok(insights);
                 }
-                let woken = wake.wait(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
-                idle_waits = if woken { 0 } else { idle_waits + 1 };
+                waiting = wake.wait(crate::theme::MESSAGE_INSIGHTS_IDLE_LIMIT).await?;
             }
         })
     }
@@ -4224,9 +4422,12 @@ impl RepositoryRuntime {
                 &sync,
                 source.directory.clone(),
                 load_settings,
-                announcer,
-                move |result| {
-                    if publisher.send(CorpusRefreshEvent::Settled(result)).is_err() {
+                || {
+                    Ok(ReqwestAdvisoryTransport::new()?
+                        .announcing_first_request(Arc::clone(&announcer)))
+                },
+                move |ecosystem, result| {
+                    if publisher.send(CorpusRefreshEvent::Settled { ecosystem, result }).is_err() {
                         tracing::warn!("{CORPUS_EVENTS_CLOSED}");
                     }
                 },
@@ -4268,7 +4469,7 @@ impl RepositoryRuntime {
                 budget_bytes: settings.corpus_budget_bytes,
                 force: false,
             };
-            let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+            let transport = ReqwestAdvisoryTransport::new()?;
             AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await
         })
     }
@@ -4317,8 +4518,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         index_ready::subscribed(&self.handle, async move {
             index_ready::read_indexed(
-                session.index_progress(),
-                &path,
+                index_ready::IndexSignal::of(&session, &path),
                 || async {
                     let operation = ReadOperation::CommitIndexStatus {
                         seed_filter: seed_filter.clone(),
@@ -4507,7 +4707,10 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let mut texts = Vec::with_capacity(requests.len());
             for SourceRequest { key, language, origin } in requests {
-                texts.push((key, language, source_text(&session, path.clone(), origin).await));
+                let text = source_text(&session, path.clone(), origin).await;
+                if !matches!(text, Err(Error::RevisionNotFound { .. })) {
+                    texts.push((key, language, text));
+                }
             }
             run_blocking(HIGHLIGHT_OPERATION, move || {
                 let parse = |(key, language, text): (String, _, Result<Option<String>>)| {
@@ -4521,10 +4724,29 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {
+    pub fn image_blob(
+        &self,
+        path: PathBuf,
+        PictureId { oid, drawing }: PictureId,
+        wanted: Weak<()>,
+        renderer: SvgRenderer,
+    ) -> RuntimeFuture<LoadedImage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.load(path, ReadOperation::ImageBlob { oid }).await?.into_image_blob()
+            let read = session.load(path, ReadOperation::ImageBlob { oid }).await?;
+            let blob = read.into_image_blob()?;
+            let slot = PICTURE_SLOTS
+                .acquire()
+                .await
+                .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            if wanted.strong_count() == 0 {
+                return Ok((ImagePreview::Notice(ImageNotice::Loading), None));
+            }
+            run_blocking(PICTURE_OPERATION, move || {
+                let _slot = slot;
+                Ok(image_preview(blob, drawing, renderer))
+            })
+            .await
         })
     }
 
@@ -4560,13 +4782,6 @@ impl RepositoryRuntime {
                 .load(path, ReadOperation::ReviewFiles { base_oid, head_oid })
                 .await?
                 .into_review_files()
-        })
-    }
-
-    pub fn settle(&self, wait: Duration) -> RuntimeFuture<()> {
-        run_on(&self.handle, async move {
-            tokio::time::sleep(wait).await;
-            Ok(())
         })
     }
 

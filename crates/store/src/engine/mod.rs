@@ -18,9 +18,11 @@ mod pull_request_conflict_attempts_migration;
 mod pull_request_refresh_facts_migration;
 mod pull_request_snapshot_body_bytes_migration;
 mod pull_request_snapshot_manifest_migration;
+mod read_set;
 mod registry;
 mod repository_settings_migration;
 mod retention;
+mod shared;
 mod snapshot;
 mod table;
 mod team_trusted_devices_migration;
@@ -30,8 +32,8 @@ mod write_set;
 use std::{
     path::Path,
     sync::{Arc, mpsc},
-    thread::JoinHandle,
-    time::Instant,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
@@ -41,6 +43,7 @@ use tokio::sync::watch;
 pub(crate) use self::registry::{ISSUE_MARKS, JIRA_PROGRESS, JIRA_QUEUE};
 #[cfg(feature = "test-support")]
 pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE_SYNCED};
+pub(crate) use self::shared::open_shared;
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
     compaction::{EngineCompaction, compact_exclusive},
@@ -68,8 +71,9 @@ pub use self::{
         BUS_DELIVERIES_BY_RECIPIENT_STATE, BUS_GRANTS, BUS_GRANTS_BY_RECIPIENT, BUS_MAILBOXES,
         BUS_MESSAGES, BUS_MESSAGES_BY_ID, BUS_MESSAGES_BY_IDEMPOTENCY, BUS_MESSAGES_BY_PARENT,
         BUS_MESSAGES_BY_SENT_AT, BUS_MESSAGES_BY_THREAD, BUS_PRINCIPALS, BUS_PRINCIPALS_BY_RUN,
-        BUS_PRINCIPALS_BY_SESSION, BUS_RETENTION_CURSOR, BUS_THREADS, COMMIT_COUNTER,
-        COMPANION_ACTIONS, COMPANION_DEVICES, CONDITIONAL_REQUEST_VALIDATORS,
+        BUS_PRINCIPALS_BY_SESSION, BUS_RETENTION_CURSOR, BUS_THREADS, CODE_INDEX_FILES,
+        CODE_INDEX_MANIFESTS, CODE_INDEX_POSTINGS, CODE_INDEX_SEGMENTS, CODE_INDEX_USES,
+        COMMIT_COUNTER, COMPANION_ACTIONS, COMPANION_DEVICES, CONDITIONAL_REQUEST_VALIDATORS,
         CONFLICT_AGENT_DRAFT_BY_OPERATION, CONFLICT_AGENT_DRAFTS, DEPENDENCY_INVENTORY,
         DEPENDENCY_POLICIES, DRAFT_COMMENT_OWNERS, DRAFT_COMMENTS, DURABLE_ACCOUNT_REGISTRY,
         FLOW_DEFINITIONS, FLOW_EXECUTION_RUNS, FLOW_EXECUTIONS, FLOW_EXECUTIONS_BY_FLOW,
@@ -120,7 +124,7 @@ pub use self::{
     write_set::WriteSet,
 };
 use self::{
-    committer::{QueuedWrite, begin_immediate},
+    committer::{QueuedWrite, WriteClaim, begin_immediate},
     foreign_commits::ForeignCommitWatch,
     format::{
         MIGRATION_STEPS, migrate, open_database, record_format_marker, refuse_network_filesystem,
@@ -134,7 +138,8 @@ use self::{
 };
 use crate::error::{store_err, store_failure};
 
-const OPTIMISTIC_ATTEMPTS: usize = 32;
+const OPTIMISTIC_ATTEMPTS: u32 = 32;
+const OPTIMISTIC_PAUSE: Duration = Duration::from_millis(1);
 
 pub struct Engine {
     database: Arc<Database>,
@@ -213,7 +218,9 @@ impl Engine {
     ) -> Result<Self, Error> {
         let peers = path.map(PeerDirectory::beside);
         let counter = initialise(&database, format)?;
-        let enrollment = peers.as_ref().map(PeerDirectory::enroll).transpose()?;
+        let metrics = Arc::new(EngineMetrics::new());
+        let enrollment =
+            peers.as_ref().map(|peers| peers.enroll(&metrics.snapshot())).transpose()?;
         let database = Arc::new(database);
         let (published_sender, published) = watch::channel(counter);
         let published_sender = Arc::new(PublishedCounter::new(published_sender));
@@ -227,7 +234,6 @@ impl Engine {
             })
             .transpose()?;
         let (queue, inbox) = mpsc::channel();
-        let metrics = Arc::new(EngineMetrics::new());
         let committer = committer::spawn(
             Arc::clone(&database),
             inbox,
@@ -254,11 +260,14 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| store_failure("submit", ENGINE_SUBJECT, "engine closed"))?;
         self.metrics.enqueued();
-        queue.send(QueuedWrite { set, completion, enqueued: Instant::now() }).map_err(|error| {
-            self.metrics.dequeued();
-            store_err("submit", ENGINE_SUBJECT)(error)
-        })?;
-        Ok(PendingCommit::new(receipt))
+        let claim = WriteClaim::default();
+        queue
+            .send(QueuedWrite { set, completion, enqueued: Instant::now(), claim: claim.clone() })
+            .map_err(|error| {
+                self.metrics.dequeued();
+                store_err("submit", ENGINE_SUBJECT)(error)
+            })?;
+        Ok(PendingCommit::new(receipt, claim))
     }
 
     pub fn metrics(&self) -> MetricsSnapshot {
@@ -293,15 +302,19 @@ impl Engine {
         &self,
         mut stage: impl FnMut(&Snapshot) -> Result<(WriteSet, T), Error>,
     ) -> Result<T, Error> {
-        let mut remaining = OPTIMISTIC_ATTEMPTS;
+        let mut attempt = 1;
         loop {
-            let (writes, staged) = stage(&self.snapshot()?)?;
+            let snapshot = self.snapshot()?;
+            let (writes, staged) = stage(&snapshot)?;
             if writes.is_empty() {
                 return Ok(staged);
             }
-            match self.submit(writes)?.wait() {
+            match self.submit(writes.depending_on(snapshot.into_reads()?))?.wait() {
                 Ok(_) => return Ok(staged),
-                Err(Error::StoreWriteConflict { .. }) if remaining > 1 => remaining -= 1,
+                Err(Error::StoreWriteConflict { .. }) if attempt < OPTIMISTIC_ATTEMPTS => {
+                    thread::sleep(OPTIMISTIC_PAUSE * attempt);
+                    attempt += 1;
+                }
                 Err(error) => return Err(error),
             }
         }

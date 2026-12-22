@@ -51,8 +51,8 @@ pub fn match_pair(
         for row in side {
             let evidence =
                 provenance.get(&row.identity.ecosystem).ok_or_else(|| invalid(INVALID_INPUT))?;
-            let findings = if row.identity.source == PackageSource::Registry
-                && row.resolution_state == ResolutionState::Resolved
+            let findings = if names_public_package(row)
+                && version_known(row)
                 && evidence.freshness == AdvisoryFreshness::Fresh
             {
                 store.lookup(row.identity.ecosystem, &row.identity.name, now_millis)?
@@ -60,9 +60,7 @@ pub fn match_pair(
                 Vec::new()
             };
             let mut matched_row = match_insight(row, &findings, evidence)?;
-            if row.identity.source == PackageSource::Registry
-                && evidence.freshness == AdvisoryFreshness::Fresh
-            {
+            if names_public_package(row) && evidence.freshness == AdvisoryFreshness::Fresh {
                 let identifiers = store.rejected_identifiers(
                     row.identity.ecosystem,
                     &row.identity.name,
@@ -98,6 +96,19 @@ pub fn match_pair(
     Ok((base, head))
 }
 
+fn registry_assumed(row: &DependencyInsight) -> bool {
+    row.unsupported_reason == Some(DependencyUnsupportedReason::RegistryNotDeclared)
+}
+
+pub(crate) fn names_public_package(row: &DependencyInsight) -> bool {
+    row.identity.source == PackageSource::Registry || registry_assumed(row)
+}
+
+pub(crate) fn version_known(row: &DependencyInsight) -> bool {
+    row.resolution_state == ResolutionState::Resolved
+        || registry_assumed(row) && row.resolved.is_some()
+}
+
 pub fn match_insight(
     input: &DependencyInsight,
     records: &[AdvisoryFinding],
@@ -112,17 +123,19 @@ pub fn match_insight(
     output.findings.clear();
     output.failure_reason = None;
     output.provenance = provenance.clone();
-    if input.identity.source != PackageSource::Registry {
+    if !names_public_package(input) {
         output.status = DependencyInsightStatus::Unsupported;
         return Ok(output);
     }
-    if matches!(
-        input.status,
-        DependencyInsightStatus::Failed
-            | DependencyInsightStatus::Offline
-            | DependencyInsightStatus::Stale
-            | DependencyInsightStatus::Unsupported
-    ) {
+    if !registry_assumed(input)
+        && matches!(
+            input.status,
+            DependencyInsightStatus::Failed
+                | DependencyInsightStatus::Offline
+                | DependencyInsightStatus::Stale
+                | DependencyInsightStatus::Unsupported
+        )
+    {
         return Ok(output);
     }
     output.status = match provenance.freshness {
@@ -131,9 +144,7 @@ pub fn match_insight(
         AdvisoryFreshness::Invalid => DependencyInsightStatus::Failed,
         AdvisoryFreshness::Fresh => DependencyInsightStatus::Unknown,
     };
-    if provenance.freshness != AdvisoryFreshness::Fresh
-        || input.resolution_state != ResolutionState::Resolved
-    {
+    if provenance.freshness != AdvisoryFreshness::Fresh || !version_known(input) {
         return Ok(output);
     }
     validate_provenance(provenance)?;

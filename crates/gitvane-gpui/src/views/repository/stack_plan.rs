@@ -82,7 +82,7 @@ impl RepositoryView {
             return;
         }
         let reading = self.runtime.read_stack_plan(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_STACK_PLAN, reading, cx, |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_STACK_PLAN, reading, cx, |view, outcome, cx| {
             match outcome {
                 Ok(draft) => {
                     let effect = view.stack_plan.loaded(draft);

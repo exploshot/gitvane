@@ -1,3 +1,4 @@
+use crate::commands::cherry_pick::{AbortConsent, FORGOTTEN_TEXT, HEAD_KEPT_TEXT, QUIT_HELP};
 use crate::commands::revision::resolve_revision;
 use crate::commands::stage;
 use crate::parse_text;
@@ -57,17 +58,21 @@ pub struct ResetArgs {
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct RevertArgs {
-    #[arg(value_name = "REV", help = REVERT_REV_HELP, value_parser = parse_text, conflicts_with_all = ["continue_revert", "abort_revert"])]
+    #[arg(value_name = "REV", help = REVERT_REV_HELP, value_parser = parse_text, conflicts_with_all = ["continue_revert", "abort_revert", "forget_sequence"])]
     pub rev: Option<String>,
     #[arg(long, value_name = "INDEX", help = MAINLINE_HELP)]
     pub mainline: Option<u32>,
-    #[arg(long = "continue", help = REVERT_CONTINUE_HELP, conflicts_with = "abort_revert")]
+    #[arg(long = "continue", help = REVERT_CONTINUE_HELP, conflicts_with_all = ["abort_revert", "forget_sequence"])]
     pub continue_revert: bool,
-    #[arg(long = "abort", help = REVERT_ABORT_HELP)]
+    #[arg(long = "abort", help = REVERT_ABORT_HELP, conflicts_with = "forget_sequence")]
     pub abort_revert: bool,
-    #[arg(short = 'n', long, help = REVERT_NO_COMMIT_HELP, conflicts_with_all = ["continue_revert", "abort_revert"])]
+    #[arg(long = "quit", help = QUIT_HELP)]
+    pub forget_sequence: bool,
+    #[command(flatten)]
+    pub consent: AbortConsent,
+    #[arg(short = 'n', long, help = REVERT_NO_COMMIT_HELP, conflicts_with_all = ["continue_revert", "abort_revert", "forget_sequence"])]
     pub no_commit: bool,
-    #[arg(long, help = REVERT_ABORT_ON_CONFLICT_HELP, conflicts_with_all = ["continue_revert", "abort_revert", "no_commit"])]
+    #[arg(long, help = REVERT_ABORT_ON_CONFLICT_HELP, conflicts_with_all = ["continue_revert", "abort_revert", "forget_sequence", "no_commit"])]
     pub abort_on_conflict: bool,
 }
 
@@ -116,9 +121,17 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
             let text = format!("{REVERT_CONTINUE_TEXT} {}\n", outcome.commit_oid);
             return Output::new(REVERT_COMMAND, &result, text);
         }
+        args.consent.check(target, REVERT_COMMAND).await?;
         let result = target.mutate(MutationOperation::AbortRevert {}).await?;
         expect_mutation!(&result, AbortRevert(outcome), REVERT_COMMAND);
         let text = format!("{REVERT_ABORT_TEXT} {}\n", outcome.commit_oid);
+        let kept = outcome.stderr.as_ref().map(|_| HEAD_KEPT_TEXT.to_owned());
+        return Ok(Output::new(REVERT_COMMAND, &result, text)?.with_warning(kept));
+    }
+    if args.forget_sequence {
+        let result = target.mutate(MutationOperation::ForgetSequence {}).await?;
+        expect_mutation!(&result, ForgetSequence(outcome), REVERT_COMMAND);
+        let text = format!("{FORGOTTEN_TEXT} {}\n", outcome.commit_oid);
         return Output::new(REVERT_COMMAND, &result, text);
     }
     let rev =

@@ -87,7 +87,7 @@ impl PullRequestControl {
             Self::ConvertToDraft => row.is_open() && !row.detail.draft,
             Self::Checkout => row.is_open(),
             Self::Review => row.is_open() && !row.viewer.authored,
-            Self::RerunChecks => row.detail.failed_checks.is_some_and(|failed| failed > 0),
+            Self::RerunChecks => row.detail.unsuccessful_checks.is_some_and(|count| count > 0),
         }
     }
 }
@@ -314,7 +314,7 @@ pub fn control_block(
             } else if bar.mode != ProviderMergeMode::Direct {
                 None
             } else if row.provider_kind != Some(ProviderKind::GitHub)
-                && row.detail.failed_checks.is_some_and(|failed| failed > 0)
+                && row.detail.unsuccessful_checks.is_some_and(|count| count > 0)
             {
                 Some(copy::PR_ACTION_CHECKS_FAILING)
             } else if row.detail.checks_unknown {
@@ -362,7 +362,7 @@ pub fn control_block(
             }
         }),
         PullRequestControl::RerunChecks => write_block(row, bar).or_else(|| {
-            (!row.detail.failed_checks.is_some_and(|failed| failed > 0))
+            (!row.detail.unsuccessful_checks.is_some_and(|count| count > 0))
                 .then_some(copy::PR_ACTION_NO_FAILED_CHECKS)
         }),
     }
@@ -448,7 +448,7 @@ fn checkout_command(row: &PullRequestRowView) -> Result<PullRequestCommand> {
     Ok(PullRequestCommand::Checkout(PullRequestCheckoutTarget {
         connection_id: row.connection_id.clone(),
         number: row.number,
-        head_branch: Some(head.branch.clone()),
+        head_branch: head.branch.clone(),
         expected_head: head.oid.clone(),
     }))
 }
@@ -1083,9 +1083,13 @@ impl PullRequestBarView {
     }
 }
 
+fn reads_merge_options(kind: Option<ProviderKind>) -> bool {
+    matches!(kind, Some(ProviderKind::GitHub | ProviderKind::Forgejo))
+}
+
 impl PullRequestBarState {
     pub fn begin_merge_options(&mut self, row: &PullRequestRowView, force: bool) -> Option<u64> {
-        let eligible = row.provider_kind == Some(ProviderKind::GitHub)
+        let eligible = reads_merge_options(row.provider_kind)
             && row.is_open()
             && !row.detail.draft
             && !row.account_unavailable
@@ -1161,7 +1165,7 @@ impl PullRequestBarState {
             return view;
         }
         if self.target.as_ref().is_none_or(|target| !target.matches(row))
-            || row.provider_kind != Some(ProviderKind::GitHub)
+            || !reads_merge_options(row.provider_kind)
         {
             view.mode = ProviderMergeMode::Blocked;
             view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_UNAVAILABLE);

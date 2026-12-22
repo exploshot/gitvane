@@ -38,6 +38,8 @@ mod cherry_pick;
 mod ci_insights;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
+#[path = "../code_index.rs"]
+mod code_index;
 #[path = "../conflict_agent.rs"]
 mod conflict_agent;
 #[path = "../dashboard.rs"]
@@ -228,6 +230,12 @@ mod settings_document;
 mod settings_watch;
 #[path = "../source_registry.rs"]
 mod source_registry;
+#[path = "../space_admin.rs"]
+mod space_admin;
+#[path = "../space_programmes.rs"]
+mod space_programmes;
+#[path = "../space_sync.rs"]
+mod space_sync;
 #[path = "../stack_mutation.rs"]
 mod stack_mutation;
 #[path = "../support/stored_devices.rs"]

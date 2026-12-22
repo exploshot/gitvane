@@ -6,6 +6,7 @@ use agents::{
 };
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, Read, Write};
+#[cfg(feature = "lease-test-support")]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

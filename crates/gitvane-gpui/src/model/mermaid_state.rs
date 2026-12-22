@@ -1,129 +1,163 @@
 use crate::copy;
 use crate::model::mermaid_flowchart::{
-    DiagramShape, Direction, EdgeSpec, Flowchart, MermaidError, Node, QUOTE, body_lines,
-    is_id_char, split_while,
+    DiagramShape, Direction, EdgeSpec, Flowchart, MermaidError, Node, body_lines, is_id,
+    is_id_char, split_id, split_while,
 };
+use crate::model::mermaid_sequence::{trailing_label, wrapped_label};
 
 const HEADERS: [&str; 2] = ["stateDiagram", "stateDiagram-v2"];
 const DIRECTION_KEYWORD: &str = "direction";
 const STATE_KEYWORD: &str = "state";
-const ALIAS_KEYWORD: &str = "as";
+const ALIAS_SEPARATOR: &str = " as ";
 const TRANSITION: &str = "-->";
 const LABEL_SEPARATOR: char = ':';
+const CLASS_MARK: &str = ":::";
 const NOTE_KEYWORD: &str = "note";
 const NOTE_END: &str = "end note";
+const NOTE_SIDES: [&str; 3] = ["left of ", "right of ", "over "];
 const COMPOSITE_OPEN: char = '{';
 const COMPOSITE_CLOSE: &str = "}";
+const REGION_SEPARATOR: &str = "--";
 const TERMINAL: &str = "[*]";
-const START_ID: &str = "[*]start";
-const END_ID: &str = "[*]end";
+const IGNORED_KEYWORDS: [&str; 2] = ["hide", "scale"];
+const MARKED_SHAPES: [(&str, DiagramShape); 3] = [
+    ("<<choice>>", DiagramShape::Decision),
+    ("<<fork>>", DiagramShape::Bar),
+    ("<<join>>", DiagramShape::Bar),
+];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Source,
-    Target,
-}
-
-fn endpoint(chart: &mut Flowchart, token: &str, side: Side) -> Result<usize, MermaidError> {
+fn endpoint(chart: &mut Flowchart, token: &str, terminal: &str) -> Result<usize, MermaidError> {
     let token = token.trim();
     if token == TERMINAL {
-        return match side {
-            Side::Source => chart.state(START_ID, copy::DIAGRAM_STATE_START, DiagramShape::Rounded),
-            Side::Target => chart.state(END_ID, copy::DIAGRAM_STATE_END, DiagramShape::Rounded),
-        };
+        let scope = chart.groups.current();
+        return chart.state(
+            &format!("{TERMINAL}{terminal}{scope:?}"),
+            terminal,
+            DiagramShape::Rounded,
+        );
     }
-    if token.is_empty() || !token.chars().all(is_id_char) {
+    let (id, class) = match token.split_once(CLASS_MARK) {
+        Some((id, class)) => (id, Some(class)),
+        None => (token, None),
+    };
+    if !is_id(id) {
         return Err(MermaidError::Malformed);
     }
-    chart.node_index(Node::plain(token, DiagramShape::Rounded))
+    if let Some(class) = class {
+        chart.styles.tag(id, class);
+    }
+    chart.node_index(Node::plain(id, DiagramShape::Rounded))
 }
 
 fn describe(chart: &mut Flowchart, id: &str, text: &str) -> Result<(), MermaidError> {
-    let label = text.trim().trim_matches(QUOTE).trim();
-    if id.is_empty() || !id.chars().all(is_id_char) || label.is_empty() {
+    let label = wrapped_label(text)?;
+    if !is_id(id) || label.is_empty() {
         return Err(MermaidError::Malformed);
     }
-    chart.state(id, label, DiagramShape::Rounded)?;
-    Ok(())
+    chart.state(id, &label, DiagramShape::Rounded).map(drop)
 }
 
-fn alias_declaration(chart: &mut Flowchart, rest: &str) -> Result<(), MermaidError> {
-    let rest = rest.trim_start().strip_prefix(QUOTE).ok_or(MermaidError::Unsupported)?;
-    let (text, after) = rest.split_once(QUOTE).ok_or(MermaidError::Malformed)?;
-    let id = after
-        .trim()
-        .strip_prefix(ALIAS_KEYWORD)
-        .filter(|id| id.starts_with(char::is_whitespace))
-        .ok_or(MermaidError::Unsupported)?;
-    describe(chart, id.trim(), text)
-}
-
-fn is_endpoint(token: &str) -> bool {
-    let token = token.trim();
-    token == TERMINAL || (!token.is_empty() && token.chars().all(is_id_char))
-}
-
-fn transition(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
-    let (source, rest) = line.split_once(TRANSITION).ok_or(MermaidError::Unsupported)?;
-    let (target, label) = match rest.split_once(LABEL_SEPARATOR) {
-        Some((target, text)) => (target, Some(text.trim().to_owned()).filter(|t| !t.is_empty())),
-        None => (rest, None),
+fn declaration(chart: &mut Flowchart, rest: &str) -> Result<(), MermaidError> {
+    let rest = rest.trim();
+    if let Some((id, shape)) =
+        MARKED_SHAPES.iter().find_map(|(mark, shape)| Some((rest.strip_suffix(*mark)?, *shape)))
+    {
+        let id = id.trim();
+        return is_id(id)
+            .then(|| chart.state(id, "", shape).map(drop))
+            .ok_or(MermaidError::Malformed)?;
+    }
+    let (body, composite) = match rest.strip_suffix(COMPOSITE_OPEN) {
+        Some(body) => (body.trim(), true),
+        None => (rest, false),
     };
-    if !is_endpoint(source) || !is_endpoint(target) {
-        return Err(MermaidError::Malformed);
+    let (text, id) = match body.rsplit_once(ALIAS_SEPARATOR) {
+        Some((text, id)) => (text, id.trim()),
+        None => (body, body),
+    };
+    match composite {
+        true if is_id(id) => chart.groups.open(id, wrapped_label(text)?),
+        true => Err(MermaidError::Malformed),
+        false if text == id => endpoint(chart, id, id).map(drop),
+        false => describe(chart, id, text),
     }
-    let from = endpoint(chart, source, Side::Source)?;
-    let to = endpoint(chart, target, Side::Target)?;
-    chart.link(from, to, EdgeSpec { label, arrow: true, visible: true })
 }
 
-fn describe_line(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
-    match line.split_once(LABEL_SEPARATOR) {
-        Some((id, text)) => describe(chart, id.trim(), text),
-        None => Err(MermaidError::Unsupported),
-    }
+fn transition(chart: &mut Flowchart, source: &str, rest: &str) -> Result<(), MermaidError> {
+    let rest = rest.trim_start();
+    let named = match rest.strip_prefix(TERMINAL) {
+        Some(after) => after,
+        None => split_id(rest).1,
+    };
+    let tail = named.strip_prefix(CLASS_MARK).map_or(named, |class| split_id(class).1);
+    let label = trailing_label(tail)?;
+    let target = &rest[..rest.len() - tail.len()];
+    let from = endpoint(chart, source, copy::DIAGRAM_STATE_START)?;
+    let to = endpoint(chart, target, copy::DIAGRAM_STATE_END)?;
+    chart.link(from, to, EdgeSpec::arrow(Some(label).filter(|label| !label.is_empty())))
 }
 
 fn statement(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
     let (word, rest) = split_while(line, is_id_char);
-    let spaced = rest.starts_with(char::is_whitespace);
-    if word == DIRECTION_KEYWORD && spaced {
-        chart.direction = Direction::parse(rest.trim()).ok_or(MermaidError::Unsupported)?;
-        return Ok(());
+    if rest.starts_with(char::is_whitespace) && !rest.trim_start().starts_with(TRANSITION) {
+        if word == DIRECTION_KEYWORD {
+            let direction = Direction::parse(rest.trim()).ok_or(MermaidError::Unsupported)?;
+            if chart.groups.current().is_none() {
+                chart.direction = direction;
+            }
+            return Ok(());
+        }
+        if word == STATE_KEYWORD {
+            return declaration(chart, rest);
+        }
+        if IGNORED_KEYWORDS.contains(&word) || chart.styles.statement(word, rest) {
+            return Ok(());
+        }
     }
-    if word == STATE_KEYWORD && spaced && line.ends_with(COMPOSITE_OPEN) {
-        return Ok(());
+    let (id, described) = split_id(line);
+    if let Some(text) = described.trim_start().strip_prefix(LABEL_SEPARATOR)
+        && !described.starts_with(CLASS_MARK)
+    {
+        return describe(chart, id, text);
     }
-    if word == STATE_KEYWORD && spaced {
-        return alias_declaration(chart, rest);
-    }
-    let arrow_at = line.find(TRANSITION);
-    let label_at = line.find(LABEL_SEPARATOR);
-    match (arrow_at, label_at) {
-        (Some(arrow), Some(label)) if label < arrow => describe_line(chart, line),
-        (Some(_), _) => transition(chart, line),
-        _ => describe_line(chart, line),
+    match line.split_once(TRANSITION) {
+        Some((source, rest)) => transition(chart, source, rest),
+        None => endpoint(chart, line, copy::DIAGRAM_STATE_START).map(drop),
     }
 }
 
+fn note_target<'a>(chart: &mut Flowchart, rest: &'a str) -> Result<(usize, &'a str), MermaidError> {
+    let rest = rest.trim_start();
+    let target = NOTE_SIDES.iter().find_map(|side| rest.strip_prefix(side));
+    let (id, after) = split_id(target.ok_or(MermaidError::Unsupported)?.trim_start());
+    Ok((endpoint(chart, id, id)?, after))
+}
+
 pub fn parse_state_diagram(source: &str) -> Result<Flowchart, MermaidError> {
-    let lines = body_lines(source, &HEADERS)?;
+    let mut lines = body_lines(source, &HEADERS)?;
     let mut chart = Flowchart::empty(Direction::TopDown);
-    let mut in_note = false;
-    for line in lines {
-        if in_note {
-            in_note = line != NOTE_END;
-            continue;
-        }
+    chart.composites = true;
+    while let Some(line) = lines.next() {
         let (word, rest) = split_while(line, is_id_char);
-        if word == NOTE_KEYWORD && rest.starts_with(char::is_whitespace) {
-            in_note = !line.contains(LABEL_SEPARATOR);
-            continue;
+        if word == NOTE_KEYWORD
+            && rest.starts_with(char::is_whitespace)
+            && !rest.trim_start().starts_with(TRANSITION)
+        {
+            let (target, after) = note_target(&mut chart, rest)?;
+            let text = match after.trim_start().strip_prefix(LABEL_SEPARATOR) {
+                Some(text) => text.to_owned(),
+                None => lines
+                    .by_ref()
+                    .take_while(|line| *line != NOTE_END)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            };
+            chart.note(Some(target), &text)?;
+        } else if line == COMPOSITE_CLOSE {
+            chart.groups.close()?;
+        } else if line != REGION_SEPARATOR {
+            statement(&mut chart, line)?;
         }
-        if line == COMPOSITE_CLOSE {
-            continue;
-        }
-        statement(&mut chart, line)?;
     }
     chart.populated()
 }

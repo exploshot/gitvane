@@ -256,3 +256,23 @@ fn gui_open_rebuilds_a_cache_stored_with_an_older_schema_version() {
     drop(store::open_gui_cache_store(root.path()).unwrap());
     assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION));
 }
+
+fn reopens_without_repair(cache: &std::path::Path) -> bool {
+    let killed = cache.with_extension("killed");
+    std::fs::copy(cache, &killed).unwrap();
+    match redb::Database::builder().set_repair_callback(redb::RepairSession::abort).open(&killed) {
+        Ok(_) => true,
+        Err(redb::DatabaseError::RepairAborted) => false,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
+fn a_sealed_gui_cache_opens_without_a_repair_after_the_process_exits_with_it_open() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache-gui.redb");
+    let database = store::open_gui_cache_store(root.path()).unwrap();
+    assert!(!reopens_without_repair(&cache));
+    store::seal_cache_store(&database).unwrap();
+    assert!(reopens_without_repair(&cache));
+}

@@ -93,11 +93,13 @@ async fn provider_display_survives_cache_reopen() {
     let mut record = pull_request(&head);
     record.display = PullRequestDisplay {
         draft: Some(false),
+        author_avatar_url: Some("https://example.com/author.png".to_owned()),
         head_branch: Some("feature/cache".to_owned()),
         base_branch: Some("main".to_owned()),
         ci_rollup: Some("success".to_owned()),
         ci_success_count: Some(2),
         ci_failure_count: Some(0),
+        ci_cancelled_count: Some(1),
         ci_pending_count: Some(1),
         reviewers: Some(vec![PullRequestReviewerDisplay {
             kind: Some(PullRequestReviewerDisplayKind::User),

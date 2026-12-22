@@ -3,7 +3,7 @@ use crate::sql_support::{
     seed_chain, seeded_oid,
 };
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity,
+    PREVIEW_SCHEMA_VERSION, PreviewApproval, PreviewCapabilities, PreviewCommand, PreviewIdentity,
     PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer,
     PreviewReadiness, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
 };
@@ -43,6 +43,7 @@ fn proposal() -> PreviewProposal {
         readiness: PreviewReadiness { port: 3000, route: "/health".to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: false },
         requirements: Vec::new(),
+        egress_hosts: Vec::new(),
     }
 }
 
@@ -65,6 +66,7 @@ fn authorization(proposal: &PreviewProposal) -> PreviewLocalAuthorization {
         proposal_sha256: proposal.digest().expect("digest"),
         secret_refs: vec!["keychain:test_preview".to_owned().try_into().expect("reference")],
         allowed_requirements: Vec::new(),
+        allowed_hosts: Vec::new(),
     }
 }
 
@@ -272,14 +274,22 @@ fn approval_compares_the_reviewed_digest_inside_the_settings_transaction() {
     second.start.args.push("changed".to_owned());
     put_proposal(&store, identity.clone(), second.clone()).expect("second proposal");
 
-    let rejected = store.approve_preview_proposal(identity.clone(), reviewed_digest);
+    let rejected = store.approve_preview_proposal(
+        identity.clone(),
+        reviewed_digest,
+        PreviewApproval::Configuration,
+    );
     assert!(matches!(rejected, Err(shared_errors::Error::PreviewProposalStale)));
     let stored = store.get_preview_settings(identity.clone()).expect("read").expect("settings");
     assert_eq!(stored.proposal, second);
     assert!(stored.local_authorization.is_none());
 
     store
-        .approve_preview_proposal(identity.clone(), stored.proposal_sha256.clone())
+        .approve_preview_proposal(
+            identity.clone(),
+            stored.proposal_sha256.clone(),
+            PreviewApproval::Configuration,
+        )
         .expect("approve reviewed proposal");
     let approved = store.get_preview_settings(identity).expect("read").expect("settings");
     assert_eq!(

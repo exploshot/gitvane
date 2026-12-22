@@ -561,6 +561,21 @@ pub struct FeedbackSettings {
     pub identified: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PointerSharing {
+    #[default]
+    Ask,
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct PresenceSettings {
+    pub show_pointer: PointerSharing,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct AppSettings {
@@ -584,6 +599,8 @@ pub struct AppSettings {
     pub worktrees: WorktreeSettings,
     #[serde(default)]
     pub feedback: FeedbackSettings,
+    #[serde(default)]
+    pub presence: PresenceSettings,
 }
 
 pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;

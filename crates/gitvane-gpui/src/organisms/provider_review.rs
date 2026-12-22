@@ -32,7 +32,7 @@ use crate::model::{
     ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer, ReviewVerdict,
 };
 use crate::molecules::{
-    DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
+    DropdownAlign, IssueOpen, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
     disabled_reason, dropdown_host, empty_state, keyed_hover, menu_highlight, menu_row, mode_pill,
     review_header_controls, untitled_panel_header,
 };
@@ -59,6 +59,7 @@ pub enum ReviewAction {
     AutoMerge,
     SetVerdictMenu(bool),
     SetStackModal(bool),
+    ChooseStack(usize),
     ToggleIssue { key: String, link: bool },
     SelectFile(usize),
     ToggleDirectory(String),
@@ -163,6 +164,7 @@ pub struct ReviewWorkspace<'a> {
     pub patch_block: Option<&'static str>,
     pub credential_pending: bool,
     pub issues: &'a [SharedString],
+    pub on_issue: Option<&'a IssueOpen>,
     pub verdict_menu_open: bool,
     pub stack: &'a [ReviewStackLayer],
     pub stack_designation: Option<&'a str>,
@@ -454,7 +456,7 @@ fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn stack_position(props: &ReviewWorkspace<'_>) -> Option<(usize, usize)> {
-    let index = props.stack.iter().position(|layer| layer.current)?;
+    let index = props.stack.iter().position(ReviewStackLayer::is_current)?;
     Some((index + 1, props.stack.len()))
 }
 
@@ -503,6 +505,7 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             .child(review_header_controls(&ReviewHeaderControls {
                 credential_pending: props.credential_pending,
                 issues: props.issues,
+                on_issue: props.on_issue,
             }))
             .children(
                 (props.side.pending_phase == DraftPhase::Ready && !props.side.pending.is_empty())
@@ -709,6 +712,7 @@ fn panes(
     props: &ReviewWorkspace<'_>,
     diff: Div,
     gutters: ReviewGutters,
+    preview: Option<Div>,
     overview: AnyElement,
     on_action: &ReviewHandler,
 ) -> Div {
@@ -718,6 +722,7 @@ fn panes(
             .child(tree(props, on_action))
             .child(gutters.tree)
             .child(centre(props, diff))
+            .children(preview)
             .child(gutters.side)
             .child(review_side_pane(props.side_width, &props.side, overview, on_action)),
         None => loading_panes(props.tree_width, props.side_width, gutters),
@@ -768,15 +773,16 @@ pub fn review_workspace(
     diff: Div,
     gutters: ReviewGutters,
     constellation: Option<Div>,
+    preview: Option<Div>,
     overview: AnyElement,
     on_action: &ReviewHandler,
 ) -> Div {
     let body = match constellation {
         Some(canvas) if props.availability != ReviewAvailability::Unavailable => {
-            div().flex().flex_1().min_h_0().child(canvas)
+            div().flex().flex_1().min_h_0().child(canvas.flex_1().min_w_0()).children(preview)
         }
         _ if props.availability == ReviewAvailability::Unavailable => unavailable_body(),
-        _ => panes(props, diff, gutters, overview, on_action),
+        _ => panes(props, diff, gutters, preview, overview, on_action),
     };
     review_frame(
         header(props, on_action),

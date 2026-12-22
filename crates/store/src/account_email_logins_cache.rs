@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use redb::ReadableDatabase;
-use redb::{Database, TableHandle};
+use redb::TableHandle;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 
+use crate::StoreHandle;
 use crate::cache_retention::{ACCOUNT_EMAIL_LOGINS_CACHE_KIND, digest_key};
 use crate::error::store_err;
 use crate::schema::ACCOUNT_EMAIL_LOGINS_CACHE_TABLE;
@@ -29,7 +30,7 @@ fn cache_key(connection_id: &str, repository_id: &str) -> Vec<u8> {
 }
 
 pub fn get_account_email_logins(
-    database: &Database,
+    database: &StoreHandle,
     connection_id: &str,
     repository_id: &str,
 ) -> Result<Option<CachedEmailLogins>, Error> {
@@ -46,7 +47,7 @@ pub fn get_account_email_logins(
 }
 
 pub fn put_account_email_logins(
-    database: &Database,
+    database: &StoreHandle,
     connection_id: &str,
     repository_id: &str,
     cached: &CachedEmailLogins,

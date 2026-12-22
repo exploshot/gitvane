@@ -24,8 +24,6 @@ use super::times::grant_time_label;
 use super::{CardTarget, ManagementConfirmation, is_browsable};
 
 const ISSUE_PATH: &str = "issues";
-const PULL_REQUEST_PATH: &str = "pull";
-const MERGE_REQUEST_PATH: &str = "merge_requests";
 const COMMIT_PATH: &str = "commit";
 const GITLAB_SEPARATOR: &str = "-/";
 const YOUTRACK_ISSUE_PATH: &str = "/issue/";
@@ -237,6 +235,7 @@ fn provider_label(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::GitHub => copy::REPO_SETTINGS_PROVIDER_GITHUB,
         ProviderKind::GitLab => copy::REPO_SETTINGS_PROVIDER_GITLAB,
+        ProviderKind::Forgejo => copy::REPO_SETTINGS_PROVIDER_FORGEJO,
     }
 }
 
@@ -649,19 +648,18 @@ fn provider_link(url: &str, provider: &LinkedRepository) -> Option<CardTarget> {
     let path = url.split(['?', '#']).next()?;
     let tail = path.strip_prefix(provider.web_url.trim_end_matches('/'))?.strip_prefix('/')?;
     let tail = match provider.kind {
-        ProviderKind::GitHub => tail,
+        ProviderKind::GitHub | ProviderKind::Forgejo => tail,
         ProviderKind::GitLab => tail.strip_prefix(GITLAB_SEPARATOR)?,
     };
     let (entity, value) = tail.split_once('/')?;
-    match (provider.kind, entity) {
-        (_, COMMIT_PATH)
+    match entity {
+        COMMIT_PATH
             if (MIN_COMMIT_PREFIX..=MAX_COMMIT_OID).contains(&value.len())
                 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
         {
             Some(CardTarget::Commit { oid: value.to_owned(), url: url.to_owned() })
         }
-        (ProviderKind::GitHub, PULL_REQUEST_PATH | ISSUE_PATH)
-        | (ProviderKind::GitLab, MERGE_REQUEST_PATH | ISSUE_PATH) => {
+        _ if entity == ISSUE_PATH || entity == provider.kind.pull_request_segment() => {
             let number: u64 = value.parse().ok()?;
             if number == 0 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;

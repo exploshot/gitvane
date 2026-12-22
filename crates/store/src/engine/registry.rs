@@ -24,6 +24,7 @@ use crate::{
         StoredModelPoolBinding, StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
         StoredPoolState,
     },
+    code_index::{CodeSegment, CodeTreeFiles, StoredCodeManifest, StoredCodePostings},
     conflict_agent_drafts::StoredDraftRow,
     durable_blob::DurableBlob,
     job_sequence_ledger::LedgerHighWater,
@@ -51,7 +52,7 @@ use crate::{
         multiplan::StoredMultiplan,
         recent_repositories::StoredRecentRepository,
         stack_group::StoredDroppedChange,
-        team_spaces::{StoredSpaceEntry, StoredSpaceLink, StoredSpaceRecord},
+        team_spaces::{LinkRecord, StoredSpaceDocument, StoredSpaceEntry, StoredSpaceRecord},
     },
 };
 
@@ -72,6 +73,21 @@ pub const HISTORY_SIZE_REPORT: Keyspace<HistorySizeReport> =
 
 pub const DEPENDENCY_INVENTORY: Keyspace<CachedDependencyInventory> =
     Keyspace::new("cache.dependency_inventory", &[0x20, 0x02], 9, DurabilityClass::Relaxed);
+
+pub const CODE_INDEX_MANIFESTS: Keyspace<StoredCodeManifest> =
+    Keyspace::new("cache.code_index_manifests", &[0x20, 0x03], 1, DurabilityClass::Relaxed);
+
+pub const CODE_INDEX_SEGMENTS: Keyspace<CodeSegment> =
+    Keyspace::new("cache.code_index_segments", &[0x20, 0x04], 1, DurabilityClass::Relaxed);
+
+pub const CODE_INDEX_POSTINGS: Keyspace<StoredCodePostings> =
+    Keyspace::new("cache.code_index_postings", &[0x20, 0x05], 1, DurabilityClass::Relaxed);
+
+pub const CODE_INDEX_FILES: Keyspace<CodeTreeFiles> =
+    Keyspace::new("cache.code_index_files", &[0x20, 0x07], 1, DurabilityClass::Relaxed);
+
+pub const CODE_INDEX_USES: Keyspace<i64> =
+    Keyspace::new("cache.code_index_uses", &[0x20, 0x06], 1, DurabilityClass::Relaxed);
 
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
     Keyspace::new("durable.repository_settings", &[0x30, 0x01], 2, DurabilityClass::Synced);
@@ -272,10 +288,10 @@ pub const TEAM_SPACES: Keyspace<StoredSpaceRecord> =
 pub const TEAM_SPACE_ENTRIES: Keyspace<StoredSpaceEntry> =
     Keyspace::new("durable.team_space_entries", &[0x3E, 0x07], 1, DurabilityClass::Synced);
 
-pub const TEAM_SPACE_DOCUMENTS: Keyspace<Vec<u8>> =
+pub const TEAM_SPACE_DOCUMENTS: Keyspace<StoredSpaceDocument> =
     Keyspace::new("durable.team_space_documents", &[0x3E, 0x08], 1, DurabilityClass::Synced);
 
-pub const TEAM_SPACE_LINKS: Keyspace<StoredSpaceLink> =
+pub const TEAM_SPACE_LINKS: Keyspace<LinkRecord> =
     Keyspace::new("durable.team_space_links", &[0x3E, 0x09], 1, DurabilityClass::Synced);
 
 pub const COMPANION_DEVICES: Keyspace<CompanionDevice> =
@@ -816,6 +832,11 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         LEASE_LEDGER.descriptor(),
         HISTORY_SIZE_REPORT.descriptor(),
         DEPENDENCY_INVENTORY.descriptor(),
+        CODE_INDEX_MANIFESTS.descriptor(),
+        CODE_INDEX_FILES.descriptor(),
+        CODE_INDEX_SEGMENTS.descriptor(),
+        CODE_INDEX_POSTINGS.descriptor(),
+        CODE_INDEX_USES.descriptor(),
         AGENT_LOG.descriptor(),
         REPOSITORY_SETTINGS.descriptor(),
         REPOSITORY_COMMAND_OPTIONS.descriptor(),
@@ -1036,6 +1057,11 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     LEASE_LEDGER.prefix(),
     HISTORY_SIZE_REPORT.prefix(),
     DEPENDENCY_INVENTORY.prefix(),
+    CODE_INDEX_MANIFESTS.prefix(),
+    CODE_INDEX_FILES.prefix(),
+    CODE_INDEX_SEGMENTS.prefix(),
+    CODE_INDEX_POSTINGS.prefix(),
+    CODE_INDEX_USES.prefix(),
     AGENT_LOG.prefix(),
     REPOSITORY_SETTINGS.prefix(),
     REPOSITORY_COMMAND_OPTIONS.prefix(),

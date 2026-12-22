@@ -43,6 +43,7 @@ pub enum GitOperationKind {
     InitialGraph,
     BackgroundRead,
     IndexBuild,
+    CodeIndexBuild,
     DiffFiles,
     Mutation,
     TransportMutation,
@@ -59,9 +60,10 @@ pub enum JobLane {
 impl GitOperationKind {
     pub fn lane(self) -> JobLane {
         match self {
-            Self::BackgroundRead | Self::IndexBuild | Self::BackgroundTransportMutation => {
-                JobLane::Background
-            }
+            Self::BackgroundRead
+            | Self::IndexBuild
+            | Self::CodeIndexBuild
+            | Self::BackgroundTransportMutation => JobLane::Background,
             _ => JobLane::Interactive,
         }
     }
@@ -230,6 +232,7 @@ struct Inner {
     initial_graph: Arc<Semaphore>,
     background: Arc<Semaphore>,
     index_build: Arc<Semaphore>,
+    code_index_build: Arc<Semaphore>,
     diff_files: Arc<Semaphore>,
     mutations: Arc<Semaphore>,
     background_transport: Arc<Semaphore>,
@@ -492,6 +495,7 @@ impl GitScheduler {
                 initial_graph: Arc::new(Semaphore::new(INITIAL_GRAPH_SLOT_CAPACITY)),
                 background: Arc::new(Semaphore::new(background)),
                 index_build: Arc::new(Semaphore::new(INDEX_BUILD_SLOT_CAPACITY)),
+                code_index_build: Arc::new(Semaphore::new(INDEX_BUILD_SLOT_CAPACITY)),
                 diff_files: Arc::new(Semaphore::new(DIFF_FILES_SLOT_CAPACITY)),
                 mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
                 background_transport: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
@@ -705,12 +709,17 @@ impl GitScheduler {
 
     pub async fn shutdown_and_drain(&self) -> Result<(), Error> {
         self.shutdown()?;
+        self.mutations_finished().await;
+        Ok(())
+    }
+
+    pub async fn mutations_finished(&self) {
         loop {
             let notified = self.inner.mutations_drained.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
             if self.inner.active_mutations.load(Ordering::Acquire) == 0 {
-                return Ok(());
+                return;
             }
             notified.await;
         }
@@ -1110,6 +1119,7 @@ impl GitScheduler {
             }
             (_, GitOperationKind::DiffFiles) => &self.inner.diff_files,
             (_, GitOperationKind::IndexBuild) => &self.inner.index_build,
+            (_, GitOperationKind::CodeIndexBuild) => &self.inner.code_index_build,
             (JobLane::Background, _) => &self.inner.background,
             (_, GitOperationKind::Read | GitOperationKind::ExclusiveRead) => &self.inner.reads,
             (_, GitOperationKind::Refresh) => &self.inner.refresh,
@@ -1158,6 +1168,11 @@ impl GitScheduler {
         let inner = Arc::clone(&self.inner);
         runtime
             .spawn_blocking(move || {
+                if kind.is_mutation() {
+                    inner.active_mutations.fetch_add(1, Ordering::AcqRel);
+                }
+                let _mutation =
+                    MutationCompletion { inner: Arc::clone(&inner), active: kind.is_mutation() };
                 {
                     let mut state = lock(&record.state)?;
                     if let Some(reason) = state.cancellation {
@@ -1171,11 +1186,6 @@ impl GitScheduler {
                 }
                 record.announce_start();
                 let queued = record.submitted_at.elapsed();
-                if kind.is_mutation() {
-                    inner.active_mutations.fetch_add(1, Ordering::AcqRel);
-                }
-                let _mutation =
-                    MutationCompletion { inner: Arc::clone(&inner), active: kind.is_mutation() };
                 let context = JobContext { record: Arc::clone(&record) };
                 git_engine::take_read_open_time();
                 let compute_started = Instant::now();
@@ -1592,7 +1602,9 @@ impl GitScheduler {
                     Some(slot)
                 }
             }
-        } else if lane == JobLane::Background && kind != GitOperationKind::DiffFiles {
+        } else if lane == JobLane::Background
+            && !matches!(kind, GitOperationKind::DiffFiles | GitOperationKind::CodeIndexBuild)
+        {
             match repository {
                 None => None,
                 Some(path) => {

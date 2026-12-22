@@ -58,6 +58,7 @@ pub fn linked_listing(items: Vec<NormalizedPullRequest>) -> LinkedPullRequests {
             items,
             page: 0,
             limit: 50,
+            has_more: false,
             truncated: false,
             freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
             provider_account_id: "account".to_owned(),

@@ -5,17 +5,14 @@ use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+pub(crate) use workspace_runtime::daemon_runtime::{CONFIG_NAME, SOCKET_NAME, TOKEN_NAME};
+use workspace_runtime::daemon_runtime::{CONFIG_VERSION, TOKEN_BYTES};
 use workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS;
 
-pub const SOCKET_NAME: &str = "gitvane.sock";
-pub(crate) const CONFIG_NAME: &str = "config.json";
-pub(crate) const TOKEN_NAME: &str = "token";
 const CONFIG_LIMIT: u64 = 32 * 1024;
-const CONFIG_VERSION: u16 = 1;
 const OWNER_DIRECTORY_MODE: u32 = 0o700;
 const OWNER_FILE_MODE: u32 = 0o600;
 const MODE_MASK: u32 = 0o7777;
-const TOKEN_BYTES: usize = 32;
 const INVALID: &str = "daemon configuration or private runtime directory is invalid";
 
 #[derive(Deserialize)]

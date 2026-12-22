@@ -6,6 +6,9 @@ use crate::{
     transport::origin::InstanceOrigin,
 };
 
+const PULL_REF_PREFIX: &str = "refs/pull/";
+const PULL_REF_SUFFIX: &str = "/head";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeRequestState {
     Open,
@@ -20,6 +23,21 @@ pub struct BranchAnchor {
     pub full_path: Option<String>,
     pub ref_name: String,
     pub commit_oid: Option<String>,
+}
+
+impl BranchAnchor {
+    // see NGG-4244: a deleted or AGit head is only a pull request ref.
+    pub fn branch_name(&self) -> Option<&str> {
+        (!is_pull_ref(&self.ref_name)).then_some(self.ref_name.as_str())
+    }
+}
+
+pub(crate) fn is_pull_ref(name: &str) -> bool {
+    name.strip_prefix(PULL_REF_PREFIX)
+        .and_then(|rest| rest.strip_suffix(PULL_REF_SUFFIX))
+        .is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

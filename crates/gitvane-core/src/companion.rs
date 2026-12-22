@@ -519,7 +519,7 @@ impl CompanionHost {
                 tracing::warn!(code = error.code(), "live run output is unavailable");
             })
             .ok();
-        let (mut shown, mut after, mut attempt, mut read) = (None, None, None, 0);
+        let (mut shown, mut after, mut read) = (None, None, None);
         let mut in_key_block = false;
         loop {
             self.require_run(run_id).await?;
@@ -535,13 +535,11 @@ impl CompanionHost {
                 let run = run_summary(&detail.run);
                 deliver(replies, CompanionReply::Run { run }).await?;
             }
-            if attempt.replace(detail.run.attempt) != Some(detail.run.attempt) {
-                read = 0;
-            }
-            if let Some(services) = &services
-                && let Some(live) = services.live_output(run_id, read).await?
+            if !is_terminal(detail.run.state)
+                && let Some(services) = &services
+                && let Some(live) = services.live_log(run_id, read)?
             {
-                read = live.end;
+                read = Some(live.next);
                 let live = if raw {
                     outside_key_block(&live.text, &mut in_key_block).to_owned()
                 } else {

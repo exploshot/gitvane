@@ -341,7 +341,7 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
-        self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(Some((repository, kind))) if view.issues.provider_current(generation) => {
                     view.issues.set_provider_origin(kind);
@@ -372,7 +372,7 @@ impl RepositoryView {
         let reading = retry_superseded(move || {
             runtime.provider_issue_page(source.clone(), cursor.clone(), state)
         });
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_PROVIDER_ISSUES,
             reading,
             cx,
@@ -454,7 +454,7 @@ impl RepositoryView {
         let reading = retry_superseded(move || {
             runtime.issue_window(path.clone(), scope, cursor.clone(), depth.clone())
         });
-        self.spawn_tracked(copy::JOB_LOADING_ISSUES, reading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_ISSUES, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(listing) => view.apply_issues(generation, listing, appended, cx),
                 Err(error) => {

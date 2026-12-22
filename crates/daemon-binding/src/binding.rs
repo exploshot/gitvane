@@ -131,6 +131,7 @@ const CONTROL_JOIN_FAILED: &str = "remote control operation did not finish";
 const WATCH_FAILED: &str = "remote watcher failed";
 const WATCH_NOT_STOPPED: &str = "remote watcher is not stopped";
 const WATCH_RESTARTED: &str = "watcher repeatedly requested a restart";
+const INDEX_PROGRESS_WAIT: Duration = Duration::from_secs(20);
 const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
 const WATCH_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 const WATCH_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(2);
@@ -337,6 +338,7 @@ struct DaemonFlowRunner {
     inner: Arc<dyn FlowNodeRunner>,
     lifecycle: Arc<Lifecycle>,
     operation: GrantOperation,
+    _running: Arc<()>,
 }
 
 impl FlowNodeRunner for DaemonFlowRunner {
@@ -982,6 +984,7 @@ struct Lifecycle {
     worker_failed: AtomicBool,
     worker_failure_reason: Mutex<Option<Error>>,
     cleanup_failed: Arc<AtomicBool>,
+    flow_runners: Arc<()>,
 }
 
 enum WatchOutcome {
@@ -1237,6 +1240,35 @@ impl DaemonReadBinding {
             &request.grant_id,
         )?;
         Ok(RepositoryResult::WatchRestarted)
+    }
+
+    async fn index_progress(
+        &self,
+        request: &RpcRequest<RepositoryOperation>,
+        seen: Option<u64>,
+        cancellation: &Cancellation,
+    ) -> Result<RepositoryResult> {
+        let (session, grant) = self.grant(request)?;
+        let _operation = GrantOperation::begin(Arc::clone(&grant))?;
+        let index =
+            self.services.history_index.as_ref().ok_or(Error::HistoryIndexServiceStopped)?;
+        let mut progress = index.subscribe_progress();
+        let changed = async {
+            progress
+                .wait_for(|generations| index_generation(generations) != seen)
+                .await
+                .map(|generations| index_generation(&generations))
+        };
+        let generation = tokio::select! {
+            generation = changed => generation.map_err(|_| Error::HistoryIndexServiceStopped)?,
+            _ = tokio::time::sleep(INDEX_PROGRESS_WAIT) => seen,
+            _ = cancellation.cancelled() => {
+                return Err(job_cancelled(&job_id(&session, &request.id.value().to_string())));
+            }
+            _ = session.closed.cancelled() => return Err(session_unavailable()),
+            _ = grant.revoked.cancelled() => return Err(grant_unavailable()),
+        };
+        Ok(RepositoryResult::IndexProgress { generation })
     }
 
     fn start_watches(&self, session_id: &RemoteSessionId, session: &Arc<Session>) -> Result<()> {
@@ -1565,8 +1597,25 @@ impl DaemonReadBinding {
             ),
             lifecycle: Arc::clone(&self.lifecycle),
             operation: GrantOperation::begin(grant)?,
+            _running: Arc::clone(&self.lifecycle.flow_runners),
         });
         Ok((runner, store))
+    }
+
+    pub async fn has_running_work(&self) -> Result<bool> {
+        if self.lifecycle.jobs.load(Ordering::Acquire) > 0
+            || Arc::strong_count(&self.lifecycle.flow_runners) > 1
+        {
+            return Ok(true);
+        }
+        match self.run_host()?.current() {
+            Ok((runs, _)) => runs.has_running_work().await,
+            Err(Error::AgentRunHostUnavailable { reason }) => {
+                Ok(reason == RunHostUnavailableReason::Starting)
+            }
+            Err(Error::PeerDatabaseNewer { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn run_due_builds(&self, now: jiff::Timestamp) -> Result<DueBuildReport> {
@@ -3163,6 +3212,9 @@ impl ReadHandler for DaemonReadBinding {
         if matches!(request.params, RepositoryOperation::RestartWatch) {
             return self.restart_watch(&request);
         }
+        if let RepositoryOperation::IndexProgress { seen } = request.params {
+            return self.index_progress(&request, seen, &cancellation).await;
+        }
         if matches!(request.params, RepositoryOperation::LocalCheck(_)) {
             return Box::pin(self.execute_local_check(request, cancellation)).await;
         }
@@ -3491,6 +3543,7 @@ impl ReadHandler for DaemonReadBinding {
                 | RepositoryOperation::LiveControl(_)
                 | RepositoryOperation::PreviewMapping
                 | RepositoryOperation::RestartWatch
+                | RepositoryOperation::IndexProgress { .. }
                 | RepositoryOperation::JobProgress(_)
                 | RepositoryOperation::JobCancel(_)
                 | RepositoryOperation::LeaseControl(_)
@@ -3513,6 +3566,10 @@ fn job_cancelled(job: &JobId) -> Error {
         reason: CANCELLED.to_owned(),
         cause: shared_errors::JobCancellationCause::RequestedByUser,
     }
+}
+
+fn index_generation(generations: &HashMap<String, u64>) -> Option<u64> {
+    Some(generations.values().sum())
 }
 
 fn job_id(session: &Session, key: &str) -> JobId {

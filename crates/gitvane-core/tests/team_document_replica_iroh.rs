@@ -10,6 +10,7 @@ use gitvane_core::team_document_endpoint::PeerDocumentReplica;
 use providers::team_document_iroh::{Converged, TeamDocumentEndpoint};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::multiplan::MultiplanSize;
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
 };
@@ -19,8 +20,9 @@ use store::{
     StoredProviderKind,
 };
 use team_docs::{
-    DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, SignedUpdate,
-    ThreadComment, ThreadDocument, ThreadRecord,
+    DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, ProgrammeGroup,
+    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, SignedUpdate, ThreadComment,
+    ThreadDocument, ThreadRecord,
 };
 use workspace_runtime::branch_review::BranchReview;
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
@@ -30,6 +32,9 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::team_document_sync::document_repository;
+use workspace_runtime::team_identity::{
+    create_graph_document, list_changes, rebind_documents, rebind_plan,
+};
 
 const DOCUMENT: &str = "multiplan-replica-e2e";
 const THREAD_DOCUMENT: &str = "pr-threads-replica-e2e";
@@ -92,14 +97,34 @@ fn open_replica(
     ))
 }
 
+fn statement(plan: &str, title: &str) -> ProgrammeStatement {
+    ProgrammeStatement {
+        outline: ProgrammeOutline { title: title.to_owned(), goal: None },
+        groups: vec![ProgrammeGroup { id: "g".to_owned(), label: "Group".to_owned(), order: 0 }],
+        plans: vec![ProgrammePlan {
+            id: plan.to_owned(),
+            key: plan.to_owned(),
+            title: title.to_owned(),
+            repository: "acme/app".to_owned(),
+            group: "g".to_owned(),
+            steps: Vec::new(),
+            size: MultiplanSize::S,
+            estimated_minutes: None,
+            url: None,
+        }],
+        dependencies: Vec::new(),
+        facts: Vec::new(),
+    }
+}
+
 fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title: &str) -> Side {
     let root = tempfile::tempdir().unwrap();
     let repository = root.path().join("repository");
     git2::Repository::init(&repository).unwrap();
     let repository_text = repository.to_str().unwrap().to_owned();
-    let seed = MultiplanDocument::new(seed_peer).unwrap();
-    seed.set_title(plan, title).unwrap();
+    let seed = MultiplanDocument::named(DOCUMENT, seed_peer).unwrap();
     let key = DeviceKey::load_or_create_marked(vault).unwrap().0;
+    seed.state(&key, Some(&statement(plan, title))).unwrap();
     publish_team_document(
         &repository_text,
         DOCUMENT,
@@ -115,11 +140,18 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
 }
 
 fn merged_titles(repository: &str, trusted: &HashSet<DeviceId>) -> Vec<Option<String>> {
-    let merged = MultiplanDocument::new(MERGE_PEER).unwrap();
+    let members = trusted.iter().map(DeviceId::to_hex).collect();
+    let merged = MultiplanDocument::named(DOCUMENT, MERGE_PEER).unwrap();
     for update in read_team_document_updates(repository, DOCUMENT).unwrap().updates {
-        merged.merge(&SignedUpdate::open(&update.bytes, DOCUMENT, trusted).unwrap().1).unwrap();
+        let opened = SignedUpdate::open(&update.bytes, DOCUMENT, repository, trusted).unwrap();
+        merged.merge(opened.payload()).unwrap();
     }
-    vec![merged.title(SERVER_PLAN).unwrap(), merged.title(CLIENT_PLAN).unwrap()]
+    let programme = merged.programme(&members).unwrap().unwrap();
+    let title = |plan: &str| {
+        let held = programme.plans.iter().find(|held| held.plan.id == plan);
+        held.map(|held| held.plan.title.clone())
+    };
+    vec![title(SERVER_PLAN), title(CLIENT_PLAN)]
 }
 
 #[tokio::test]
@@ -520,6 +552,58 @@ fn a_programme_document_syncs_only_from_the_repository_that_holds_it() {
         Err(Error::TeamDocumentRef { reason: TeamDocumentRejection::OwnedElsewhere, .. })
     ));
     assert_eq!(store::team_document_repository(&store, DOCUMENT).unwrap(), Some(owner));
+}
+
+#[test]
+fn documents_leave_a_repository_only_after_the_user_was_told_which_checkouts_are_unreachable() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let store = store::open_peer_sql_store(&base.join("data")).unwrap();
+    let vault = MemoryVault::default();
+    let scope = RepositoryScope::default();
+    let [first, second] = ["first", "second"].map(|name| {
+        let path = base.join(name);
+        git2::Repository::init(&path).unwrap();
+        let identity = repository_identity_from_directory(&path).unwrap();
+        scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+        (scope.admit(&path).unwrap(), path)
+    });
+    create_graph_document(&store, &vault, &first.0, DOCUMENT).unwrap();
+    let holder = store::team_document_repository(&store, DOCUMENT).unwrap();
+
+    let ungranted = rebind_plan(&store, &second.0, DOCUMENT).unwrap().unwrap();
+    assert!(ungranted.unreachable.is_empty());
+    assert_eq!((ungranted.documents, ungranted.trusted_devices), (1, 1));
+    assert_eq!(store::team_document_repository(&store, DOCUMENT).unwrap(), holder);
+
+    let path = first.1.to_str().unwrap();
+    let identity = repository_identity_from_directory(&first.1).unwrap();
+    store::record_authorized_repository(
+        &store,
+        store::DurableGrantee::Cli,
+        identity.as_str(),
+        path,
+    )
+    .unwrap();
+    for refused in [
+        rebind_plan(&store, &second.0, DOCUMENT).err(),
+        rebind_documents(&store, &second.0, &ungranted).err(),
+    ] {
+        assert!(matches!(
+            refused,
+            Some(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere })
+        ));
+    }
+
+    std::fs::remove_dir_all(&first.1).unwrap();
+    let plan = rebind_plan(&store, &second.0, DOCUMENT).unwrap().unwrap();
+    assert_eq!(plan.unreachable, [path]);
+    let rebound = rebind_documents(&store, &second.0, &plan).unwrap();
+
+    assert_eq!(rebound.documents, [DOCUMENT]);
+    assert!(rebound.contested.is_empty());
+    assert!(rebind_plan(&store, &second.0, DOCUMENT).unwrap().is_none());
+    assert_eq!(list_changes(&store, DOCUMENT).unwrap().len(), 1);
 }
 
 struct StoredReview {

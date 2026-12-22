@@ -21,7 +21,7 @@ pub use conflict_agent::{
     ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentNodeIdentity,
     ConflictAgentPath, ConflictAgentProposal, ConflictAgentStages,
 };
-pub use relay_space::{SpaceDevice, SpaceRole, SpaceStatus};
+pub use relay_space::{OperationSpan, QuotaClaim, SpaceDevice, SpaceRole, SpaceStatus};
 pub mod agent_tooling;
 pub mod flow;
 pub mod gitvane_account;
@@ -53,6 +53,7 @@ pub use microvm::{
 };
 mod agent_worktree_lease;
 pub use agent_worktree_lease::{AgentLeaseStatus, AgentWorktreeLease};
+pub mod check_outcome;
 pub mod cli_artifact;
 pub mod daemon_artifact;
 pub mod daemon_bootstrap;
@@ -180,11 +181,11 @@ pub use pull_request_inbox::{
     SavedPrInboxFilterRejectionDto,
 };
 pub use pull_request_ipc::{
-    MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE, NormalizedPullRequest,
-    PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
-    PrSyncStatus, PrSyncSummary, PullRequestDisplay, PullRequestLabelDisplay,
-    PullRequestMergeability, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
-    PullRequestReviewerDisplayState,
+    MAX_AVATAR_URL_BYTES, MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE,
+    NormalizedPullRequest, PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse,
+    PrReviewDecision, PrStaleReason, PrSyncStatus, PrSyncSummary, PullRequestDisplay,
+    PullRequestLabelDisplay, PullRequestMergeability, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
@@ -377,7 +378,7 @@ pub mod signing;
 pub use branch_integration::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession,
+    BranchIntegrationSession, IntegrationLeftover,
 };
 
 pub use durable::{
@@ -385,8 +386,9 @@ pub use durable::{
     AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
     FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
-    KeyboardSettings, PerformanceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity,
-    SyntaxScheme, WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings,
+    KeyboardSettings, PerformanceSettings, PointerSharing, PresenceSettings, SandboxingSettings,
+    StoreIdentity, SurfaceDensity, SyntaxScheme, WorkspaceReview, WorkspaceSession, WorkspaceTab,
+    WorktreeSettings,
 };
 
 pub use signing::{

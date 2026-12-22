@@ -287,7 +287,7 @@ impl Render for ListHost {
             now_seconds: NOW,
             offline: &self.offline,
             branches: Vec::new(),
-            collapsed_stacks: self.model.collapsed_stacks(),
+            stacks: self.model.stacks(),
         };
         let handler: RepositoryPullRequestsHandler = Rc::new(|_, _| {});
         let panel = repository_pull_requests_panel(&view, div(), &handler);
@@ -309,6 +309,7 @@ fn long_pull_request_list() -> RepositoryPullRequestsModel {
             items,
             page: 0,
             limit: LIST_PAGE_SIZE,
+            has_more: false,
             truncated: false,
             freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
             provider_account_id: LIST_PROVIDER_ACCOUNT_ID.to_owned(),

@@ -587,7 +587,7 @@ fn outcome_output(
     command: &'static str,
     outcome: BranchIntegrationOutcome,
 ) -> Result<Output, Failure> {
-    let text = match &outcome {
+    let mut text = match &outcome {
         BranchIntegrationOutcome::Applied {
             branch_ref,
             previous_oid,
@@ -614,6 +614,13 @@ fn outcome_output(
             views::sanitize(result_oid)
         ),
     };
+    if let Some(leftover) = outcome.leftover() {
+        text.push_str(&format!(
+            "The working files at {} were not cleaned up: {}\n",
+            views::sanitize(&leftover.worktree_path),
+            views::sanitize(&leftover.reason)
+        ));
+    }
     let output = Output::new(command, &outcome, text)?;
     if matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }) {
         Ok(output.with_exit_class(ErrorClass::Conflict))

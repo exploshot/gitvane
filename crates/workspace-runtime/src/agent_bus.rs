@@ -533,33 +533,29 @@ impl BusService {
         if limit == 0 || limit > BUS_MAX_PAGE {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
-        let mut rows = self.store.gui_recent_conversation_page(human.0, limit + 1).await?;
-        let has_more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
-        rows.reverse();
-        let mut page = conversation_page_from_rows(rows, 0, limit, &recipient)?;
-        page.has_more = has_more;
-        Ok(page)
+        let rows = self.store.gui_recent_conversation_page(human.0, limit + BUS_PAGE_PROBE).await?;
+        recent_page(rows, limit, &recipient)
     }
 
     pub async fn gui_run_conversation(
         &self,
         run_id: AgentRunId,
         run_principals: &[BusPrincipalId],
-    ) -> Result<Vec<BusConversationEntry>> {
+        before_seq: Option<i64>,
+    ) -> Result<BusConversationPage> {
         let human = self.gui_human()?;
         let senders = run_principals.iter().map(|principal| principal.0.clone()).collect();
-        let mut rows = self
+        let rows = self
             .store
             .gui_run_conversation_page(
                 human.0.clone(),
                 steer_thread(run_id).0,
                 senders,
-                BUS_MAX_PAGE,
+                before_seq,
+                BUS_MAX_PAGE + BUS_PAGE_PROBE,
             )
             .await?;
-        rows.reverse();
-        conversation_page_from_rows(rows, 0, BUS_MAX_PAGE, &human).map(|page| page.rows)
+        recent_page(rows, BUS_MAX_PAGE, &human)
     }
 
     pub async fn held_page_by_human(
@@ -1123,8 +1119,20 @@ fn run_page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -
     Ok(page)
 }
 
-fn steer_thread(run_id: AgentRunId) -> BusThreadId {
+pub fn steer_thread(run_id: AgentRunId) -> BusThreadId {
     BusThreadId(format!("{STEER_THREAD_PREFIX}{}", run_id.to_hex()))
+}
+
+fn recent_page(
+    mut rows: Vec<StoredBusConversationRow>,
+    limit: u32,
+    human: &BusPrincipalId,
+) -> Result<BusConversationPage> {
+    let has_more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    rows.reverse();
+    let page = conversation_page_from_rows(rows, 0, limit, human)?;
+    Ok(BusConversationPage { has_more, ..page })
 }
 
 fn conversation_page_from_rows(
@@ -1154,7 +1162,12 @@ fn conversation_page_from_rows(
                 })
                 .collect::<Result<_>>()?;
             if row.message.provenance == BusProvenance::Human {
-                Ok(BusConversationEntry { message: row.message, delivery: None, receipts })
+                Ok(BusConversationEntry {
+                    message: row.message,
+                    review_ref: row.review_ref,
+                    delivery: None,
+                    receipts,
+                })
             } else {
                 let delivery = receipts
                     .into_iter()
@@ -1162,6 +1175,7 @@ fn conversation_page_from_rows(
                     .ok_or_else(storage_error)?;
                 Ok(BusConversationEntry {
                     message: row.message,
+                    review_ref: row.review_ref,
                     delivery: Some(delivery),
                     receipts: Vec::new(),
                 })

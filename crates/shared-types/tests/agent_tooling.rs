@@ -222,6 +222,7 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
         json!({"name": "code_grep", "arguments": {"pattern": "needle", "path": null}}),
         json!({"name": "code_tree", "arguments": {"path": "src"}}),
         json!({"name": "blob_read", "arguments": {"blobOid": BASE_OID, "path": "src/lib.rs", "lineRange": {"start": 1, "end": 2}}}),
+        json!({"name": "code_search", "arguments": {"query": "commit graph layout"}}),
     ];
     assert_eq!(inputs.len(), enum_variants("ToolCallInput").len());
     for mut input in inputs {
@@ -240,6 +241,7 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
         json!({"kind": "code_grep", "data": {"excerpts": [{"repository": "repo", "blobOid": BASE_OID, "path": "src/lib.rs", "lineRange": {"start": 1, "end": 2}, "source": "local_object", "trust": "untrusted", "text": "fn main() {}", "truncated": false}], "truncated": false}}),
         json!({"kind": "code_tree", "data": {"entries": [{"path": "src", "blobOid": BASE_OID}], "truncated": false}}),
         json!({"kind": "blob_read", "data": {"excerpt": {"repository": "repo", "blobOid": BASE_OID, "path": "src/lib.rs", "lineRange": {"start": 1, "end": 2}, "source": "local_object", "trust": "untrusted", "text": "fn main() {}", "truncated": false}}}),
+        json!({"kind": "code_search", "data": {"excerpts": [{"repository": "repo", "blobOid": BASE_OID, "path": "src/lib.rs", "lineRange": {"start": 1, "end": 2}, "source": "local_object", "trust": "untrusted", "text": "fn main() {}", "truncated": false}], "truncated": false, "complete": true}}),
         json!({"kind": "rejected", "data": {"reason": "denied"}}),
     ];
     assert_eq!(outputs.len(), enum_variants("ToolResult").len());
@@ -450,8 +452,15 @@ fn proposal_and_draft_result_ids_reject_non_reference_text() {
             json!({"document": "doc", "from": "a", "to": "b", "edit": "link"}),
         ),
     ];
-    let non_reference_variants =
-        ["RepositoryStatus", "CommitDiff", "CodeGrep", "CodeTree", "BlobRead", "Rejected"];
+    let non_reference_variants = [
+        "RepositoryStatus",
+        "CommitDiff",
+        "CodeGrep",
+        "CodeTree",
+        "BlobRead",
+        "CodeSearch",
+        "Rejected",
+    ];
     assert_eq!(variants.len() + non_reference_variants.len(), enum_variants("ToolResult").len());
     let mut rejected = 0;
     for (kind, field, preview) in variants {
@@ -474,7 +483,10 @@ fn proposal_and_draft_result_ids_reject_non_reference_text() {
 fn role_templates_require_exact_sets() {
     for (role, extras) in [
         ("author", &["commit_proposal", "team_document_edge"][..]),
-        ("reviewer", &["review_suggestion_draft", "code_grep", "code_tree", "blob_read"][..]),
+        (
+            "reviewer",
+            &["review_suggestion_draft", "code_grep", "code_tree", "blob_read", "code_search"][..],
+        ),
         ("conflict", &["conflict_proposal"][..]),
     ] {
         let third = extras[0];

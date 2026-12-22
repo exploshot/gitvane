@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use git2::{Commit, Diff, ErrorCode, Oid, Repository, Revwalk, Sort};
 use shared_errors::{BranchIntegrationRejection, Error};
@@ -12,8 +12,10 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
-    git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
-    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    git_environment::{
+        GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+    },
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_REFS_GLOB},
     repository::{git_err, open_repository},
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
@@ -33,8 +35,6 @@ const RESET_REFLOG: &str = "reset: moving to expected tip";
 const STALE_TIP: &str = "branch tip is no longer the expected commit";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
-const REMOTE_REFS_GLOB: &str = "refs/remotes/*";
-const GIT_PROGRAM: &str = "git";
 const GIT_RESET: &str = "reset";
 const GIT_NO_RECURSE_SUBMODULES: &str = "--no-recurse-submodules";
 const GIT_SOFT: &str = "--soft";
@@ -93,7 +93,7 @@ pub fn reset_branch(
     if let Some(expected) = expected {
         swap_tip(&repo, request, expected, target.id())?;
     }
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     select_repository_location(&mut command, &repo, environment)?;
     command.arg(GIT_RESET).arg(reset_flag(request.mode));
     if expected.is_some() {
@@ -323,7 +323,7 @@ fn require_clean_operation(
     branch_name: &str,
     target_oid: &str,
 ) -> Result<(), Error> {
-    if repository_operation_in_progress(repo) {
+    if repository_operation_in_progress(repo)? {
         return Err(refused(branch_name, target_oid, ACTIVE_OPERATION.to_string()));
     }
     Ok(())

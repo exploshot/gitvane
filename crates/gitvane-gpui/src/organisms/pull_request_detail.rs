@@ -13,7 +13,7 @@ use crate::copy;
 use crate::element_ids::{
     PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_COMMENT_CANCEL_ID,
     REPO_PR_COMMENT_INPUT_ID, REPO_PR_COMMENT_POST_ID, REPO_PR_DESCRIPTION_ID,
-    REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
+    REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID, REPO_PR_ISSUES_ID,
     REPO_PR_LABEL_INPUT_ID, REPO_PR_LABEL_REMOVE_PREFIX, REPO_PR_REVIEWER_INPUT_ID,
     REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID,
     repo_pr_reviewer_suggestion_id, verdict_id,
@@ -22,12 +22,12 @@ use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
     OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
     PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget,
-    ReviewVerdict, ReviewerView, comment_block, control_block,
+    ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
 };
 use crate::molecules::{
-    DraftEditor, DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button,
-    conversation_comment_row, draft_editor, dropdown_host, empty_state, outbox_conflict_row,
-    pull_request_action_bar, pull_request_summary,
+    DraftEditor, DropdownAlign, IssueOpen, SwitcherChoice, assignee_stack, choice_row,
+    control_button, conversation_comment_row, draft_editor, dropdown_host, empty_state,
+    issue_key_links, outbox_conflict_row, pull_request_action_bar, pull_request_summary,
 };
 use crate::organisms::{
     RepositoryPullRequestsHandler, ReviewSubmitDialog, ci_insights_panel, discard_confirmation,
@@ -48,6 +48,8 @@ pub struct PullRequestDetail<'a> {
     pub preview: Option<&'a PreviewPanelView>,
     pub comparison: Option<&'a ComparisonView>,
     pub conversation: Option<&'a [ConversationComment]>,
+    pub issues: &'a [SharedString],
+    pub on_issue: Option<&'a IssueOpen>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
     pub outbox: Option<OutboxConflicts<'a>>,
@@ -312,10 +314,11 @@ fn reviewers_section(
 }
 
 fn sections(
-    row: &PullRequestRowView,
+    props: &PullRequestDetail<'_>,
     bar: &PullRequestBarView,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Vec<Div> {
+    let row = props.row;
     let detail = &row.detail;
     let labels = detail.labels.as_deref().filter(|labels| row.is_open() || !labels.is_empty());
     let reviewers: Vec<&ReviewerView> = detail.reviewers.iter().flatten().collect();
@@ -349,12 +352,15 @@ fn sections(
             .stack_designation
             .clone()
             .map(|designation| section(copy::REPO_PR_SECTION_STACK, body_text(designation))),
-        detail.description.clone().map(|text| {
+        issue_key_links(REPO_PR_ISSUES_ID, props.issues, props.on_issue)
+            .map(|issues| section(copy::REPO_PR_SECTION_ISSUES, issues)),
+        detail.description.as_deref().map(|text| {
+            let text = link_references(text, row.reference_urls.as_deref());
             let images = crate::description_images::DescriptionImages::new(
                 &row.connection_id,
                 &row.repository_remote_id,
                 &row.repository,
-                row.head.as_ref().map(|head| head.branch.as_str()),
+                row.head.as_ref().and_then(|head| head.branch.as_deref()),
             );
             section(
                 copy::REPO_PR_SECTION_DESCRIPTION,
@@ -407,7 +413,7 @@ pub fn pull_request_detail(
             on_action,
         )),
         div()
-            .children(sections(row, &detail.bar, on_action))
+            .children(sections(detail, &detail.bar, on_action))
             .children(detail.conversation.and_then(conversation_section))
             .children(
                 ReviewTarget::from_row(row).repository().is_ok().then(|| {

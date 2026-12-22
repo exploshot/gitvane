@@ -1,9 +1,10 @@
 use redb::ReadableDatabase;
-use redb::{Database, TableHandle};
+use redb::TableHandle;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::RepositoryPrInsights;
 
+use crate::StoreHandle;
 use crate::error::store_err;
 use crate::schema::PR_FLOW_INSIGHTS_CACHE_TABLE;
 
@@ -15,7 +16,7 @@ struct CachedInsights {
 }
 
 pub fn get_pr_flow_insights_cache(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     generation: i64,
     revision: i64,
@@ -48,7 +49,7 @@ pub fn get_pr_flow_insights_cache(
 }
 
 pub fn put_pr_flow_insights_cache(
-    database: &Database,
+    database: &StoreHandle,
     repository_id: &str,
     generation: i64,
     revision: i64,

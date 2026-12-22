@@ -243,6 +243,9 @@ fn manifest_rows(
             registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
             if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed_lock) {
                 graphs.record(&rows, |truncated| parsed.graph(&context, truncated))?;
+                graphs.mark_private(&rows, |name| {
+                    registry::redirected(&configured, &workspace_configured, name)
+                });
             }
             Ok(rows)
         };

@@ -70,6 +70,11 @@ pub fn list_hunks(files: &[DiffFile]) -> Result<Vec<HunkEntry>, Error> {
 }
 
 pub fn resolve_selection(id: &str, file: &DiffFile) -> Result<HunkSelection, Error> {
+    let hunk = resolve_hunk(id, file)?;
+    hunk.selection.clone().ok_or_else(|| Error::Diff { detail: MISSING_SELECTION.to_owned() })
+}
+
+pub fn resolve_hunk<'a>(id: &str, file: &'a DiffFile) -> Result<&'a DiffHunk, Error> {
     let parsed = parse_hunk_id(id)?;
     if parsed.path != file_path(file)? {
         return Err(Error::HunkIdStale { id: id.to_owned() });
@@ -79,7 +84,7 @@ pub fn resolve_selection(id: &str, file: &DiffFile) -> Result<HunkSelection, Err
     if hunk_id(parsed.path, parsed.index, hunk) != id {
         return Err(Error::HunkIdStale { id: id.to_owned() });
     }
-    hunk.selection.clone().ok_or_else(|| Error::Diff { detail: MISSING_SELECTION.to_owned() })
+    Ok(hunk)
 }
 
 pub fn resolve_refreshed_selection(id: &str, file: &DiffFile) -> Result<HunkSelection, Error> {

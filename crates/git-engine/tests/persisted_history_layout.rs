@@ -87,10 +87,10 @@ fn persisted_lanes_and_edges_equal_snapshot_layout_across_batches() {
     assert!(nodes.len() > INDEX_CHUNK);
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("history.redb");
-    let db = redb::Database::create(&path).expect("db");
+    let db = store::StoreHandle::from(redb::Database::create(&path).expect("db"));
     assert!(persist(&db, &nodes, None).is_none());
     drop(db);
-    let db = redb::Database::open(&path).expect("reopen");
+    let db = store::StoreHandle::from(redb::Database::open(&path).expect("reopen"));
     let expected = layout_commits(&nodes, None);
     assert_eq!(expected.len(), nodes.len());
     let first = store::get_commit_range(&db, "repo", "snapshot", 0, 8).expect("first");

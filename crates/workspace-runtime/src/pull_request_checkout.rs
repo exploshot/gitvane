@@ -59,7 +59,7 @@ fn validated(value: &str, reason: &'static str) -> Result<(), Error> {
 
 fn head_prefix(provider: ProviderKind) -> &'static str {
     match provider {
-        ProviderKind::GitHub => GITHUB_HEAD_PREFIX,
+        ProviderKind::GitHub | ProviderKind::Forgejo => GITHUB_HEAD_PREFIX,
         ProviderKind::GitLab => GITLAB_HEAD_PREFIX,
     }
 }

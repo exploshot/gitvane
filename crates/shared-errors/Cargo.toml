@@ -8,6 +8,7 @@ license.workspace = true
 [lib]
 name = "shared_errors"
 path = "src/lib.rs"
+test = false
 
 [dependencies]
 serde = { workspace = true }

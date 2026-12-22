@@ -1,7 +1,7 @@
 use agents::microvm::session::{
     GatewayEgressBody, GatewayEgressDecision, GatewayEgressMethod, GatewayEgressOutcome,
     GatewayEgressRequest, GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture,
-    SessionGateway,
+    InstallGatewayFactory, SessionGateway,
 };
 use providers::egress::{
     AllowedHost, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressDecision,
@@ -149,6 +149,39 @@ impl ProviderSessionGateway {
         let channel = record.gateway.open(session, &capability)?;
         channel.require_active(&mut record.gateway)
     }
+}
+
+pub fn install_gateways(store: Arc<store::SqlStore>) -> Arc<InstallGatewayFactory> {
+    install_gateways_with_components(
+        store,
+        Arc::new(SystemResolver),
+        Arc::new(PinnedHttpsTransport),
+    )
+}
+
+pub fn install_gateways_with_components(
+    store: Arc<store::SqlStore>,
+    resolver: Arc<dyn Resolver + Send + Sync>,
+    transport: Arc<dyn HttpTransport>,
+) -> Arc<InstallGatewayFactory> {
+    Arc::new(move |hosts: &[String]| -> Result<Arc<dyn SessionGateway>> {
+        let network = workspace_runtime::operational_settings::app_settings(store.as_ref())?
+            .sandboxing
+            .network_policy;
+        let allowed = match network {
+            AgentNetworkPolicy::Off => Vec::new(),
+            AgentNetworkPolicy::Allowlist => hosts
+                .iter()
+                .map(|host| AllowedHost::new(host, vec![EgressMethod::Get]))
+                .collect::<Result<Vec<_>>>()?,
+        };
+        Ok(Arc::new(ProviderSessionGateway::with_components(
+            EgressPolicy::new(allowed),
+            Arc::new(NoCredentials),
+            Arc::clone(&resolver),
+            Arc::clone(&transport),
+        )))
+    })
 }
 
 impl Default for ProviderSessionGateway {

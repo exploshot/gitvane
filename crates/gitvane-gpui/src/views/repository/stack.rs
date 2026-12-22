@@ -241,7 +241,7 @@ impl RepositoryView {
 
     fn load_stack_imports(&mut self, generation: u64, cx: &mut Context<Self>) {
         let reading = self.runtime.read_stack_imports(self.path.clone());
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_DETECTING_STACK_IMPORTS,
             reading,
             cx,
@@ -358,7 +358,7 @@ impl RepositoryView {
         let (operation_id, branch_name) = target;
         let reading =
             self.runtime.read_conflict_agent(self.path.clone(), operation_id, branch_name);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_CHECKING_CONFLICT_AGENT,
             reading,
             cx,

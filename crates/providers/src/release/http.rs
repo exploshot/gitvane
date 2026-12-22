@@ -12,22 +12,19 @@ use tokio::time::Instant;
 use super::{ReleaseFuture, ReleaseRequest, ReleaseTransport, rejected};
 use crate::retry_after::{ParsedRetryAfter, parse_retry_after};
 
-const CRATES_API_ORIGIN: &str = "https://crates.io";
 const NPM_REGISTRY_ORIGIN: &str = "https://registry.npmjs.org";
 const CRATES_INDEX_ORIGIN: &str = "https://index.crates.io";
-pub const RELEASE_ORIGIN_ALLOWLIST: [&str; 3] =
-    [CRATES_API_ORIGIN, NPM_REGISTRY_ORIGIN, CRATES_INDEX_ORIGIN];
 pub const RELEASE_USER_AGENT: &str =
     "GitVane/0.1 (desktop dependency release metadata; opt-in scan)";
 pub const MAX_RELEASE_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
-pub const RELEASE_REQUEST_INTERVAL_SECONDS: u64 = 1;
+const RELEASE_REQUEST_INTERVAL: Duration = Duration::from_millis(50);
+const MIN_RETRY_DELAY_SECONDS: u64 = 1;
 const REQUEST_TIMEOUT_SECONDS: u64 = 60;
 const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const MAX_RETRY_DELAY_SECONDS: u64 = 86_400;
 const FALLBACK_RETRY_DELAY_SECONDS: u64 = 60;
-const JSON_ACCEPT: &str = "application/json";
+const CRATES_INDEX_ACCEPT: &str = "text/plain";
 const NPM_ACCEPT: &str = "application/vnd.npm.install-v1+json";
-const CRATES_PATH: &str = "/api/v1/crates/";
 static NEXT_CRATES_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NPM_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 
@@ -78,6 +75,21 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         Self { http }
     }
 
+    async fn reserve_start(&self, ecosystem: Ecosystem) -> Result<Instant> {
+        let mut next = self.http.request_schedule(ecosystem).lock().await;
+        let now = Instant::now();
+        let start = next.map_or(now, |scheduled| scheduled.max(now));
+        let remaining = start.saturating_duration_since(now);
+        if remaining >= Duration::from_secs(REQUEST_TIMEOUT_SECONDS) {
+            return Err(rejected(DependencyInsightsRejection::ReleaseRateLimited {
+                ecosystem: ecosystem.name().to_owned(),
+                retry_after_seconds: Some(remaining.as_secs()),
+            }));
+        }
+        *next = Some(start + RELEASE_REQUEST_INTERVAL);
+        Ok(start)
+    }
+
     async fn fetch(&self, request: ReleaseRequest) -> Result<shared_types::ReleaseAvailability> {
         let ecosystem = request.ecosystem();
         let url = request_url(&request)?;
@@ -86,26 +98,17 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         headers.insert(
             ACCEPT,
             HeaderValue::from_static(match ecosystem {
-                Ecosystem::CratesIo => JSON_ACCEPT,
+                Ecosystem::CratesIo => CRATES_INDEX_ACCEPT,
                 Ecosystem::Npm => NPM_ACCEPT,
             }),
         );
-        let mut next = self.http.request_schedule(ecosystem).lock().await;
-        if let Some(deadline) = *next {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining >= Duration::from_secs(REQUEST_TIMEOUT_SECONDS) {
-                return Err(rejected(DependencyInsightsRejection::ReleaseRateLimited {
-                    ecosystem: ecosystem.name().to_owned(),
-                    retry_after_seconds: Some(remaining.as_secs()),
-                }));
-            }
-            tokio::time::sleep_until(deadline).await;
-        }
-        *next = Some(Instant::now() + Duration::from_secs(RELEASE_REQUEST_INTERVAL_SECONDS));
+        tokio::time::sleep_until(self.reserve_start(ecosystem).await?).await;
         let mut response = self.http.get(ReleaseHttpRequest { ecosystem, url, headers }).await?;
         if response.status == StatusCode::TOO_MANY_REQUESTS {
             let (retry_after_seconds, delay) = release_retry_delay_seconds(&response.headers);
-            *next = Some(Instant::now() + Duration::from_secs(delay));
+            let resumed = Instant::now() + Duration::from_secs(delay);
+            let mut next = self.http.request_schedule(ecosystem).lock().await;
+            *next = (*next).max(Some(resumed));
             return Err(rejected(DependencyInsightsRejection::ReleaseRateLimited {
                 ecosystem: ecosystem.name().to_owned(),
                 retry_after_seconds,
@@ -215,10 +218,10 @@ impl ReleaseHttp for ReqwestReleaseHttp {
 
 fn request_url(request: &ReleaseRequest) -> Result<Url> {
     let origin = origin(request.ecosystem());
-    let encoded = request.package().as_str().replace('@', "%40").replace('/', "%2F");
+    let package = request.package().as_str();
     let path = match request.ecosystem() {
-        Ecosystem::CratesIo => format!("{CRATES_PATH}{encoded}"),
-        Ecosystem::Npm => format!("/{encoded}"),
+        Ecosystem::CratesIo => crates_index_path(&package.to_ascii_lowercase()),
+        Ecosystem::Npm => format!("/{}", package.replace('@', "%40").replace('/', "%2F")),
     };
     let url = Url::parse(&format!("{origin}{path}"))
         .map_err(|_| failed(request.ecosystem(), "cannot build registry URL"))?;
@@ -226,20 +229,23 @@ fn request_url(request: &ReleaseRequest) -> Result<Url> {
     Ok(url)
 }
 
+fn crates_index_path(name: &str) -> String {
+    match name.len() {
+        length @ (1 | 2) => format!("/{length}/{name}"),
+        3 => format!("/3/{}/{name}", &name[..1]),
+        _ => format!("/{}/{}/{name}", &name[..2], &name[2..4]),
+    }
+}
+
 fn origin(ecosystem: Ecosystem) -> &'static str {
     match ecosystem {
-        Ecosystem::CratesIo => CRATES_API_ORIGIN,
+        Ecosystem::CratesIo => CRATES_INDEX_ORIGIN,
         Ecosystem::Npm => NPM_REGISTRY_ORIGIN,
     }
 }
 
-fn origin_allowed(ecosystem: Ecosystem, serialized: &str) -> bool {
-    serialized == origin(ecosystem)
-        || (ecosystem == Ecosystem::CratesIo && serialized == CRATES_INDEX_ORIGIN)
-}
-
 fn validate_origin(ecosystem: Ecosystem, url: &Url) -> Result<()> {
-    if !origin_allowed(ecosystem, &url.origin().ascii_serialization())
+    if url.origin().ascii_serialization() != origin(ecosystem)
         || url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
@@ -283,10 +289,9 @@ pub fn release_retry_delay_seconds(headers: &HeaderMap) -> (Option<u64>, u64) {
     let retry_after = headers.get(RETRY_AFTER).map(retry_after_seconds);
     match retry_after {
         None | Some(Err(RetryAfterParseError::Invalid)) => (None, FALLBACK_RETRY_DELAY_SECONDS),
-        Some(Ok(seconds)) => (
-            Some(seconds),
-            seconds.clamp(RELEASE_REQUEST_INTERVAL_SECONDS, MAX_RETRY_DELAY_SECONDS),
-        ),
+        Some(Ok(seconds)) => {
+            (Some(seconds), seconds.clamp(MIN_RETRY_DELAY_SECONDS, MAX_RETRY_DELAY_SECONDS))
+        }
         Some(Err(RetryAfterParseError::Overflow)) => {
             (Some(MAX_RETRY_DELAY_SECONDS), MAX_RETRY_DELAY_SECONDS)
         }

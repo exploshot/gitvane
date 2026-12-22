@@ -1,6 +1,8 @@
 use crate::molecules::content_layout as layout;
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{App, Div, ElementId, ObjectFit, SharedString, Window, div, img, px, relative, rgb};
+use gpui::{App, Div, ElementId, SharedString, Window, div, px, relative, rgb};
 
 use crate::atoms::{
     SliderRange, meta_text, muted_text, skeleton_block, slider_state, slider_value, value_slider,
@@ -8,24 +10,50 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::IMAGE_SWIPE_SELECTOR;
 use crate::model::{DiffLayout, ImageNotice, ImagePreview, ReadyImage, image_change_line};
+use crate::molecules::{FullSizeView, Picture};
 use crate::theme;
 use gpui_base::v_flex;
 
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct ImageCompare {
     before: Option<ImagePreview>,
     after: Option<ImagePreview>,
     layout: DiffLayout,
     key: SharedString,
+    place: Place,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    DiffSlice(usize),
+    FullSize,
+}
+
+const EXPAND_SLICE: usize = 0;
 
 pub fn image_compare(
     before: Option<&ImagePreview>,
     after: Option<&ImagePreview>,
     layout: DiffLayout,
     key: impl Into<SharedString>,
+    slice: usize,
 ) -> ImageCompare {
-    ImageCompare { before: before.cloned(), after: after.cloned(), layout, key: key.into() }
+    ImageCompare {
+        before: before.cloned(),
+        after: after.cloned(),
+        layout,
+        key: key.into(),
+        place: Place::DiffSlice(slice),
+    }
+}
+
+pub fn image_sheet(preview: &ImagePreview) -> Div {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .p(px(theme::SPACE_8_PX))
+        .child(face(Some(preview)))
+        .children(info_line(Some(preview)))
 }
 
 fn info_line(preview: Option<&ImagePreview>) -> Option<Div> {
@@ -51,8 +79,8 @@ fn face(preview: Option<&ImagePreview>) -> Div {
     }
 }
 
-fn picture(ready: &ReadyImage) -> gpui::Img {
-    img(ready.image.clone()).absolute().size_full().object_fit(ObjectFit::ScaleDown)
+fn picture(ready: &ReadyImage) -> Picture {
+    Picture { image: ready.image.clone(), raster_bytes: ready.raster_bytes() }
 }
 
 fn side(label: &'static str, preview: Option<&ImagePreview>) -> Div {
@@ -130,20 +158,43 @@ impl RenderOnce for ImageCompare {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let swipeable = self.layout == DiffLayout::Unified;
         let body = match both_ready(self.before.as_ref(), self.after.as_ref()) {
-            Some((before, after)) if swipeable => self.swipe(before, after, window, cx),
+            Some((before, after)) if swipeable && before.view == after.view => {
+                self.swipe(before, after, window, cx)
+            }
             _ => layout::row(layout::LOOSE)
                 .flex_1()
                 .min_h_0()
                 .child(side(copy::IMAGE_BEFORE, self.before.as_ref()))
                 .child(side(copy::IMAGE_AFTER, self.after.as_ref())),
         };
-        layout::column(layout::COMPACT)
+        let block = layout::column(layout::COMPACT)
             .w_full()
-            .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::ROW_H_DENSE_PX))
+            .map(|block| match self.place {
+                Place::DiffSlice(_) => {
+                    block.h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::ROW_H_DENSE_PX))
+                }
+                Place::FullSize => block.h_full(),
+            })
             .overflow_hidden()
             .p(px(theme::SPACE_8_PX))
             .bg(rgb(theme::palette().surface))
             .child(body)
-            .children(image_change_line(self.before.as_ref(), self.after.as_ref()).map(meta_text))
+            .children(image_change_line(self.before.as_ref(), self.after.as_ref()).map(meta_text));
+        let shown = [&self.before, &self.after]
+            .into_iter()
+            .any(|side| matches!(side, Some(ImagePreview::Ready(_))));
+        if !shown || self.place != Place::DiffSlice(EXPAND_SLICE) {
+            return block.into_any_element();
+        }
+        let key: SharedString = format!("{}-full", self.key).into();
+        let full = Self { key: key.clone(), place: Place::FullSize, ..self };
+        FullSizeView {
+            id: ElementId::Name(key),
+            inline: block.into_any_element(),
+            content: Rc::new(move || full.clone().into_any_element()),
+            opens_on_click: false,
+            inset_px: 0.0,
+        }
+        .into_any_element()
     }
 }

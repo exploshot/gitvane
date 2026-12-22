@@ -10,6 +10,7 @@ pub enum SplitSide {
     Diff,
     ReviewTree,
     ReviewSide,
+    ReviewPreview,
 }
 
 impl SplitSide {
@@ -21,6 +22,9 @@ impl SplitSide {
             Self::Diff => (theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX),
             Self::ReviewTree => (theme::REVIEW_TREE_MIN_WIDTH_PX, theme::REVIEW_TREE_MAX_WIDTH_PX),
             Self::ReviewSide => (theme::REVIEW_SIDE_MIN_WIDTH_PX, theme::REVIEW_SIDE_MAX_WIDTH_PX),
+            Self::ReviewPreview => {
+                (theme::REVIEW_PREVIEW_MIN_WIDTH_PX, theme::REVIEW_SIDE_MAX_WIDTH_PX)
+            }
         }
     }
 
@@ -32,6 +36,7 @@ impl SplitSide {
             Self::Diff => theme::DIFF_DEFAULT_HEIGHT_PX,
             Self::ReviewTree => theme::REVIEW_TREE_DEFAULT_WIDTH_PX,
             Self::ReviewSide => theme::REVIEW_SIDE_DEFAULT_WIDTH_PX,
+            Self::ReviewPreview => theme::REVIEW_PREVIEW_DEFAULT_WIDTH_PX,
         }
     }
 
@@ -41,7 +46,8 @@ impl SplitSide {
             | Self::Inspector
             | Self::PullRequest
             | Self::ReviewTree
-            | Self::ReviewSide => Axis::Horizontal,
+            | Self::ReviewSide
+            | Self::ReviewPreview => Axis::Horizontal,
             Self::Diff => Axis::Vertical,
         }
     }
@@ -56,7 +62,11 @@ impl SplitSide {
     fn direction(self) -> f32 {
         match self {
             Self::Sidebar | Self::ReviewTree => 1.0,
-            Self::Inspector | Self::PullRequest | Self::Diff | Self::ReviewSide => -1.0,
+            Self::Inspector
+            | Self::PullRequest
+            | Self::Diff
+            | Self::ReviewSide
+            | Self::ReviewPreview => -1.0,
         }
     }
 }
@@ -94,16 +104,19 @@ impl SplitLayout {
         Self { width: side.default_size(), collapsed: false }
     }
 
+    pub fn restored(side: SplitSide, width: f32) -> Self {
+        let (min, max) = side.bounds();
+        Self { width: width.clamp(min, max), collapsed: false }
+    }
+
     pub fn width(&self) -> f32 {
         self.width
     }
 
-    pub fn fit_review_side(&self, tree: &SplitLayout, available_width: f32) -> f32 {
-        let room = available_width
-            - tree.rendered_width()
-            - theme::REVIEW_DIFF_MIN_WIDTH_PX
-            - 2.0 * theme::SPLIT_HIT_PX;
-        self.width.min(room).max(theme::REVIEW_SIDE_MIN_WIDTH_PX)
+    pub fn fit(&self, side: SplitSide, other_pane: f32, available_width: f32) -> f32 {
+        let room =
+            available_width - other_pane - theme::PANE_CENTRE_MIN_PX - 2.0 * theme::SPLIT_HIT_PX;
+        self.width.min(room).max(side.bounds().0)
     }
 
     pub fn rendered_width(&self) -> f32 {

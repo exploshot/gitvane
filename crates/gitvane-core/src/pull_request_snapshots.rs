@@ -42,7 +42,7 @@ use crate::outbox_provider::replay_repository_outbox;
 use crate::outbox_replay::resolve_outbox_anchor;
 use crate::pr_fact_refresh::read_only_repository;
 use crate::provider_adapter::Adapter;
-use crate::provider_commands::repository_identity_from_parts;
+use crate::provider_commands::{latest_by_context, repository_identity_from_parts};
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
@@ -816,19 +816,21 @@ impl DeltaSource for AdapterSnapshotSource {
                         },
                     )
                     .await?;
-                    checks.extend(
-                        collect_pages(
-                            (value.statuses.items, value.statuses.next_cursor),
-                            |cursor| async move {
-                                let page = self
-                                    .adapter()
-                                    .checks(&self.repository_identity, request, cursor, true)
-                                    .await?;
-                                Ok((page.items, page.next_cursor))
-                            },
-                        )
-                        .await?,
-                    );
+                    let statuses = collect_pages(
+                        (value.statuses.items, value.statuses.next_cursor),
+                        |cursor| async move {
+                            let page = self
+                                .adapter()
+                                .checks(&self.repository_identity, request, cursor, true)
+                                .await?;
+                            Ok((page.items, page.next_cursor))
+                        },
+                    )
+                    .await?;
+                    checks.extend(match self.adapter() {
+                        Adapter::GitLab(_) => statuses,
+                        Adapter::GitHub(_) | Adapter::Forgejo(_) => latest_by_context(statuses)?,
+                    });
                     let mark = server_mark(validator, None, server_at)?;
                     Ok(snapshot_delta(&head_oid, checks, mark, true))
                 }

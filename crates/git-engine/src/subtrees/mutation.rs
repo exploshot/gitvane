@@ -127,26 +127,14 @@ pub fn add_subtree_with_remote(
     // pre-mutation tree while checking out, or libgit2 treats the
     // untouched worktree as conflicting with the new baseline.
     checkpoint()?;
-    if let Err(err) = checkout_scoped(ADD_OPERATION, &repo, &new_tree, prefix) {
-        return Err(recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, prefix, err));
-    }
-    if let Err(err) = checkpoint() {
-        return Err(recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, prefix, err));
-    }
-    let commit_oid =
-        match repo.commit(Some(HEAD_REF), &signature, &signature, &message, &new_tree, &parents) {
-            Ok(oid) => oid,
-            Err(err) => {
-                return Err(recover_or_combine(
-                    ADD_OPERATION,
-                    &repo,
-                    &head,
-                    &head_tree,
-                    prefix,
-                    git_err(ADD_OPERATION, err),
-                ));
-            }
-        };
+    require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
+    let recover =
+        |err| recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, &new_tree, prefix, err);
+    checkout_scoped(ADD_OPERATION, &repo, &head_tree, &new_tree, prefix, recover)?;
+    checkpoint().map_err(recover)?;
+    let commit_oid = repo
+        .commit(Some(HEAD_REF), &signature, &signature, &message, &new_tree, &parents)
+        .map_err(|err| recover(git_err(ADD_OPERATION, err)))?;
 
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
@@ -243,27 +231,15 @@ pub fn pull_subtree_with_remote(
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
     // see NGG-193: checkout before commit, same reasoning as add_subtree.
     checkpoint()?;
-    if let Err(err) = checkout_scoped(PULL_OPERATION, &repo, &merged_tree, prefix) {
-        return Err(recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, prefix, err));
-    }
-    if let Err(err) = checkpoint() {
-        return Err(recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, prefix, err));
-    }
-    let commit_oid =
-        match repo.commit(Some(HEAD_REF), &signature, &signature, &message, &merged_tree, &parents)
-        {
-            Ok(oid) => oid,
-            Err(err) => {
-                return Err(recover_or_combine(
-                    PULL_OPERATION,
-                    &repo,
-                    &head,
-                    &head_tree,
-                    prefix,
-                    git_err(PULL_OPERATION, err),
-                ));
-            }
-        };
+    require_clean_at_prefix(PULL_OPERATION, prefix, &repo)?;
+    let recover = |err| {
+        recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, &merged_tree, prefix, err)
+    };
+    checkout_scoped(PULL_OPERATION, &repo, &head_tree, &merged_tree, prefix, recover)?;
+    checkpoint().map_err(recover)?;
+    let commit_oid = repo
+        .commit(Some(HEAD_REF), &signature, &signature, &message, &merged_tree, &parents)
+        .map_err(|err| recover(git_err(PULL_OPERATION, err)))?;
 
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
@@ -707,7 +683,7 @@ fn require_clean_operation(
     prefix: &str,
     repo: &Repository,
 ) -> Result<(), Error> {
-    if crate::validation::repository_operation_in_progress(repo) {
+    if crate::validation::repository_operation_in_progress(repo)? {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::OperationInProgress));
     }
     Ok(())
@@ -1220,18 +1196,12 @@ fn rollback_prefix(
     repo: &Repository,
     head: &Commit<'_>,
     head_tree: &Tree<'_>,
+    applied_tree: &Tree<'_>,
     prefix: &str,
 ) -> Result<(), Error> {
+    checkout_scoped(operation, repo, applied_tree, head_tree, prefix, std::convert::identity)?;
     let literal_prefix = literal_pathspec_segment(prefix);
     let child_glob = format!("{literal_prefix}{CHILD_GLOB_SUFFIX}");
-    let mut checkout = CheckoutBuilder::new();
-    checkout.force();
-    checkout.remove_untracked(true);
-    checkout.path(literal_prefix.clone()).map_err(|err| git_err(operation, err))?;
-    checkout.path(child_glob.clone()).map_err(|err| git_err(operation, err))?;
-    require_unfiltered_checkout(repo, Some(head_tree.as_object()), None, &checkout)?
-        .checkout_tree(head_tree.as_object(), Some(&mut checkout))
-        .map_err(|err| git_err(operation, err))?;
     repo.reset_default(Some(head.as_object()), [literal_prefix, child_glob])
         .map_err(|err| git_err(operation, err))
 }
@@ -1241,10 +1211,11 @@ fn recover_or_combine(
     repo: &Repository,
     head: &Commit<'_>,
     head_tree: &Tree<'_>,
+    applied_tree: &Tree<'_>,
     prefix: &str,
     original: Error,
 ) -> Error {
-    match rollback_prefix(operation, repo, head, head_tree, prefix) {
+    match rollback_prefix(operation, repo, head, head_tree, applied_tree, prefix) {
         Ok(()) => original,
         Err(rollback_err) => Error::SubtreeRollbackFailed {
             operation,
@@ -1318,19 +1289,26 @@ fn grafted_tree(
 fn checkout_scoped(
     operation: &'static str,
     repo: &Repository,
+    baseline: &Tree<'_>,
     tree: &Tree<'_>,
     prefix: &str,
+    recover: impl FnOnce(Error) -> Error,
 ) -> Result<(), Error> {
     let literal_prefix = literal_pathspec_segment(prefix);
     let mut checkout = CheckoutBuilder::new();
-    checkout.safe();
+    checkout.safe().overwrite_ignored(false).baseline(baseline);
     checkout.path(literal_prefix.clone()).map_err(|err| git_err(operation, err))?;
     checkout
         .path(format!("{literal_prefix}{CHILD_GLOB_SUFFIX}"))
         .map_err(|err| git_err(operation, err))?;
     require_unfiltered_checkout(repo, Some(tree.as_object()), None, &checkout)?
         .checkout_tree(tree.as_object(), Some(&mut checkout))
-        .map_err(|err| git_err(operation, err))
+        .map_err(|err| match err.code() {
+            ErrorCode::Conflict => {
+                refused(operation, prefix, SubtreeMutationRefusal::DirtyWorktree)
+            }
+            _ => recover(git_err(operation, err)),
+        })
 }
 
 fn literal_pathspec_segment(path: &str) -> String {

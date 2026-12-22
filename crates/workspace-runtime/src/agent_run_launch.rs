@@ -43,7 +43,7 @@ const WORKER_STOP_WINDOW: Duration = Duration::from_secs(5);
 const WORKER_OUTPUT_UPDATES: usize = MAX_WORKER_OUTPUT_UPDATES;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 const THIRD_PARTY_TASK_PREFIXES: &[&str] =
-    &["provider", "pr", "review", "github", "gitlab", "thirdparty"];
+    &["provider", "pr", "review", "github", "gitlab", "forgejo", "thirdparty"];
 static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
 #[derive(Clone, Default)]

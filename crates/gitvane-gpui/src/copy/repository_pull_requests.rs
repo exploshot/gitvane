@@ -14,6 +14,7 @@ pub const REPO_PR_SYNC_UNSUPPORTED: &str = "This provider does not support pull 
 pub const REPO_PR_NUMBER_INVALID: &str = "provider returned a non-positive pull request number";
 pub const REPO_PR_SYNC: &str = "Sync";
 pub const REPO_PR_STALE_REMOTE_CODE: &str = "stale-remote";
+pub const REPO_PR_LOCAL_LISTING_CODE: &str = "local-listing";
 pub const REPO_PR_AMBIGUOUS: &str = "Multiple provider repositories match this checkout";
 pub const REPO_PR_AMBIGUOUS_PREFIX: &str = "Candidate repositories: ";
 pub const REPO_PR_AMBIGUOUS_SEPARATOR: &str = ", ";
@@ -182,12 +183,24 @@ pub fn repo_pr_synced(ago: &str) -> String {
     format!("Synced {ago}")
 }
 
-pub fn repo_pr_checks(success: i64, failure: i64, pending: i64) -> String {
-    format!("{success} passed, {failure} failed, {pending} pending")
+pub fn cancelled_checks(count: Option<i64>) -> String {
+    match count {
+        Some(count @ 1..) => format!(", {count} cancelled"),
+        Some(_) | None => String::new(),
+    }
+}
+
+pub fn repo_pr_checks(success: i64, failure: i64, cancelled: Option<i64>, pending: i64) -> String {
+    let cancelled = cancelled_checks(cancelled);
+    format!("{success} passed, {failure} failed{cancelled}, {pending} pending")
 }
 
 pub const REPO_PR_STACK_COLLAPSE: &str = "Collapse stack";
 pub const REPO_PR_STACK_EXPAND: &str = "Expand stack";
+
+pub fn repo_pr_stack_hidden(count: usize) -> String {
+    format!("+{count} hidden")
+}
 
 pub fn repo_pr_stack_row(designation: &str) -> String {
     format!("stack: {designation}")
@@ -197,8 +210,11 @@ pub fn repo_pr_comments(count: i64) -> String {
     if count == 1 { "1 comment".to_owned() } else { format!("{count} comments") }
 }
 
-pub fn repo_pr_branches(head: &str, base: &str) -> String {
-    format!("{head} → {base}")
+pub fn repo_pr_branches(head: Option<&str>, base: &str) -> String {
+    match head {
+        Some(head) => format!("{head} → {base}"),
+        None => format!("No branch → {base}"),
+    }
 }
 pub const REPO_PR_SELECT_PROMPT: &str = "Select a pull request";
 pub const REPO_PR_SELECT_DETAIL: &str =
@@ -216,6 +232,7 @@ pub const JOB_LOADING_REPO_PR_CONVERSATION: &str = "Loading pull request convers
 pub const REPO_PR_SECTION_CHECKS: &str = "Checks";
 pub const REPO_PR_SECTION_LABELS: &str = "Labels";
 pub const REPO_PR_SECTION_STACK: &str = "Stack";
+pub const REPO_PR_SECTION_ISSUES: &str = "Issues";
 pub const REPO_PR_SECTION_DESCRIPTION: &str = "Description";
 pub const REPO_PR_CHECKS_PASSED: &str = "Passed";
 pub const REPO_PR_CHECKS_FAILED: &str = "Failed";

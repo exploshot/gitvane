@@ -9,12 +9,12 @@ use std::process::{Command, Output, Stdio};
 use crate::StructuralPolicy;
 use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail};
 use crate::git_environment::{
-    GitEnvironmentPolicy, capture_capped_output, select_repository_location,
+    GitEnvironmentPolicy, capture_capped_output, select_repository_location, worktree_git_command,
 };
 use crate::repository::{git_err, open_repository};
 use crate::structural_replay;
+use crate::validation::repository_operation_in_progress;
 
-const GIT: &str = "git";
 const MERGE: &str = "merge";
 const NO_EDIT: &str = "--no-edit";
 const NO_FF: &str = "--no-ff";
@@ -98,7 +98,7 @@ fn run_merge(
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
     }
     let repo = open_repository(repo_path)?;
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Err(Error::Validation { reason: MERGE_ALREADY_ACTIVE.to_owned() });
     }
     crate::revision::resolve_revision(repo_path, revision)?;
@@ -340,7 +340,7 @@ pub(crate) fn command(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<Command, Error> {
-    let mut command = Command::new(GIT);
+    let mut command = worktree_git_command();
     let path = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_REQUIRED.to_owned() })?;

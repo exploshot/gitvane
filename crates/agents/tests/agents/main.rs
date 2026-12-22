@@ -23,7 +23,6 @@ mod os_sandbox;
 #[path = "overlay.rs"]
 mod overlay;
 mod preview_poll;
-mod preview_svelte;
 #[path = "protocol.rs"]
 mod protocol;
 #[path = "session.rs"]

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{
@@ -74,6 +75,7 @@ pub struct WorkspaceToolReadSource<S> {
     tooling: Arc<RunTooling<S>>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
+    services: ReadServices,
 }
 
 impl<S: ToolingSource> WorkspaceToolReadSource<S> {
@@ -81,8 +83,10 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
         tooling: Arc<RunTooling<S>>,
         scope: Arc<RepositoryScope>,
         scheduler: Arc<GitScheduler>,
+        code_index: Arc<CodeIndexService>,
     ) -> Self {
-        Self { tooling, scope, scheduler }
+        let services = ReadServices { code_index: Some(code_index), ..Default::default() };
+        Self { tooling, scope, scheduler, services }
     }
 }
 
@@ -125,7 +129,7 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
         execute_admitted_read(
             authority,
             &self.scheduler,
-            ReadServices::default(),
+            self.services.clone(),
             operation,
             None,
             GitEnvironmentPolicy::ScrubInherited,

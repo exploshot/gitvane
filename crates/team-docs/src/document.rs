@@ -1,10 +1,12 @@
 use std::marker::PhantomData;
 
-use loro::{ExportMode, LoroDoc, LoroError, LoroValue};
+use loro::{ExportMode, ID, IdSpan, LoroDoc, LoroError, LoroValue, VersionVector};
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use shared_types::MAX_TEAM_DOCUMENT_BYTES;
+use shared_types::{MAX_TEAM_DOCUMENT_BYTES, OperationSpan};
 
-use crate::{Multiplan, ReadMarks, ReviewState, ThreadDocument, Threads, rejected};
+use crate::{
+    MAX_PAYLOAD_BYTES, Multiplan, ReadMarks, ReviewState, ThreadDocument, Threads, rejected,
+};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -60,33 +62,51 @@ impl TeamDocumentKind {
         })
     }
 
-    fn new_document(self, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
+    fn new_document(self, name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
         Ok(match self {
             Self::Threads => Box::new(TeamDocument::<Threads>::new(peer)?),
             Self::ReadMarks => Box::new(TeamDocument::<ReadMarks>::new(peer)?),
             Self::ReviewState => Box::new(TeamDocument::<ReviewState>::new(peer)?),
-            Self::Multiplan => Box::new(TeamDocument::<Multiplan>::new(peer)?),
+            Self::Multiplan => Box::new(TeamDocument::<Multiplan>::named(name, peer)?),
+            Self::PullRequestThreads => Box::new(ThreadDocument::new(peer)?),
+        })
+    }
+
+    fn empty_replica(self, name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
+        Ok(match self {
+            Self::Threads => Box::new(TeamDocument::<Threads>::bare(None, peer)?),
+            Self::ReadMarks => Box::new(TeamDocument::<ReadMarks>::bare(None, peer)?),
+            Self::ReviewState => Box::new(TeamDocument::<ReviewState>::bare(None, peer)?),
+            Self::Multiplan => Box::new(TeamDocument::<Multiplan>::bare(Some(name), peer)?),
             Self::PullRequestThreads => Box::new(ThreadDocument::new(peer)?),
         })
     }
 }
 
 pub trait ReplicaDocument {
-    fn merge(&self, bytes: &[u8]) -> Result<()>;
+    fn merge_all(&self, updates: &[&[u8]]) -> Result<()>;
+    fn merge(&self, bytes: &[u8]) -> Result<()> {
+        self.merge_all(&[bytes])
+    }
     fn merge_stored(&self, bytes: &[u8]) -> Result<()> {
         self.merge(bytes)
     }
     fn snapshot(&self) -> Result<Vec<u8>>;
+    fn updates_since(&self, logged: &[OperationSpan]) -> Result<Vec<Vec<u8>>>;
     fn record_count(&self) -> usize;
 }
 
 impl<S: Schema> ReplicaDocument for TeamDocument<S> {
-    fn merge(&self, bytes: &[u8]) -> Result<()> {
-        TeamDocument::merge(self, bytes)
+    fn merge_all(&self, updates: &[&[u8]]) -> Result<()> {
+        merge_verified(&self.doc, updates, |doc| self.verify(doc))
     }
 
     fn snapshot(&self) -> Result<Vec<u8>> {
         TeamDocument::snapshot(self)
+    }
+
+    fn updates_since(&self, logged: &[OperationSpan]) -> Result<Vec<Vec<u8>>> {
+        export_since(&self.doc, logged)
     }
 
     fn record_count(&self) -> usize {
@@ -94,10 +114,17 @@ impl<S: Schema> ReplicaDocument for TeamDocument<S> {
     }
 }
 
-pub fn open_document(name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
+fn registered_kind(name: &str) -> Result<TeamDocumentKind> {
     TeamDocumentKind::for_document(name)
-        .ok_or_else(|| Error::Validation { reason: format!("{UNREGISTERED_DOCUMENT}: {name}") })?
-        .new_document(peer)
+        .ok_or_else(|| Error::Validation { reason: format!("{UNREGISTERED_DOCUMENT}: {name}") })
+}
+
+pub fn open_document(name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
+    registered_kind(name)?.new_document(name, peer)
+}
+
+pub fn open_replica(name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
+    registered_kind(name)?.empty_replica(name, peer)
 }
 
 pub struct ContainerShape {
@@ -118,10 +145,20 @@ pub trait Schema {
 }
 
 pub struct Records {
+    document: Option<String>,
+    operations: u64,
     containers: Vec<(&'static str, Vec<String>)>,
 }
 
 impl Records {
+    pub(crate) fn document(&self) -> Result<&str> {
+        named_document(self.document.as_deref())
+    }
+
+    pub(crate) fn operations(&self) -> u64 {
+        self.operations
+    }
+
     pub fn keys(&self, container: &str) -> &[String] {
         self.containers
             .iter()
@@ -130,21 +167,38 @@ impl Records {
     }
 }
 
+fn named_document(name: Option<&str>) -> Result<&str> {
+    name.ok_or_else(|| rejected(TeamDocumentRejection::DocumentMismatch))
+}
+
 pub struct TeamDocument<S: Schema> {
+    name: Option<String>,
     doc: LoroDoc,
     schema: PhantomData<S>,
 }
 
 impl<S: Schema> TeamDocument<S> {
     pub fn new(peer: u64) -> Result<Self> {
-        let document = Self::bare(peer)?;
+        Self::begun(None, peer)
+    }
+
+    pub fn named(name: &str, peer: u64) -> Result<Self> {
+        Self::begun(Some(name), peer)
+    }
+
+    pub fn replica(name: &str, peer: u64) -> Result<Self> {
+        Self::bare(Some(name), peer)
+    }
+
+    fn begun(name: Option<&str>, peer: u64) -> Result<Self> {
+        let document = Self::bare(name, peer)?;
         document.put(META, &format!("{}{VERSION_MARK}{}", S::KIND.as_str(), S::VERSION))?;
         document.commit();
         Ok(document)
     }
 
     pub fn from_snapshot(peer: u64, snapshot: &[u8]) -> Result<Self> {
-        let document = Self::bare(peer)?;
+        let document = Self::bare(None, peer)?;
         document.import(snapshot)?;
         Ok(document)
     }
@@ -161,15 +215,19 @@ impl<S: Schema> TeamDocument<S> {
         self.import(bytes)
     }
 
-    fn bare(peer: u64) -> Result<Self> {
-        Ok(Self { doc: new_doc(peer)?, schema: PhantomData })
+    fn bare(name: Option<&str>, peer: u64) -> Result<Self> {
+        Ok(Self { name: name.map(str::to_owned), doc: new_doc(peer)?, schema: PhantomData })
     }
 
     fn import(&self, bytes: &[u8]) -> Result<()> {
-        merge_verified(&self.doc, bytes, Self::verify)
+        merge_verified(&self.doc, &[bytes], |doc| self.verify(doc))
     }
 
-    fn verify(doc: &LoroDoc) -> Result<()> {
+    pub(crate) fn name(&self) -> Result<&str> {
+        named_document(self.name.as_deref())
+    }
+
+    fn verify(&self, doc: &LoroDoc) -> Result<()> {
         Self::verify_schema(doc)?;
         let mut declared: Vec<&str> = S::CONTAINERS.iter().map(|shape| shape.name).collect();
         declared.push(META);
@@ -182,7 +240,8 @@ impl<S: Schema> TeamDocument<S> {
             }
             containers.push((shape.name, keys));
         }
-        S::verify_content(&Records { containers })
+        let document = self.name.clone();
+        S::verify_content(&Records { document, operations: operations(doc)?, containers })
     }
 
     fn verify_schema(doc: &LoroDoc) -> Result<()> {
@@ -238,6 +297,15 @@ pub(crate) fn export_updates(doc: &LoroDoc) -> Result<Vec<u8>> {
     doc.export(ExportMode::all_updates()).map_err(|_| rejected(TeamDocumentRejection::Encode))
 }
 
+fn operations(doc: &LoroDoc) -> Result<u64> {
+    doc.oplog_vv().iter().try_fold(0, |total: u64, (_, end)| {
+        u64::try_from(*end)
+            .ok()
+            .and_then(|end| total.checked_add(end))
+            .ok_or_else(|| rejected(TeamDocumentRejection::Decode))
+    })
+}
+
 pub(crate) fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
     let mut keys = Vec::new();
     doc.get_map(container).for_each(|key, _| keys.push(key.to_owned()));
@@ -261,20 +329,99 @@ pub(crate) fn import_into(doc: &LoroDoc, bytes: &[u8]) -> Result<()> {
 
 pub(crate) fn merge_verified(
     live: &LoroDoc,
-    bytes: &[u8],
+    updates: &[&[u8]],
     verify: impl FnOnce(&LoroDoc) -> Result<()>,
 ) -> Result<()> {
-    if bytes.len() > MAX_TEAM_DOCUMENT_BYTES {
+    if updates.iter().any(|bytes| bytes.len() > MAX_TEAM_DOCUMENT_BYTES) {
         return Err(rejected(TeamDocumentRejection::TooLarge));
     }
     let scratch = LoroDoc::new();
     import_into(&scratch, &export_snapshot(live)?)?;
-    import_into(&scratch, bytes)?;
+    for bytes in updates {
+        import_into(&scratch, bytes)?;
+    }
     verify(&scratch)?;
     if export_snapshot(&scratch)?.len() > MAX_TEAM_DOCUMENT_BYTES {
         return Err(rejected(TeamDocumentRejection::TooLarge));
     }
-    import_into(live, bytes)
+    updates.iter().try_for_each(|bytes| import_into(live, bytes))
+}
+
+fn logged_version(logged: &[OperationSpan]) -> VersionVector {
+    let mut spans = logged.to_vec();
+    spans.sort_by_key(|span| (span.peer, span.start));
+    let mut version = VersionVector::new();
+    for span in spans {
+        let reached = version.get(&span.peer).map_or(0, |counter| *counter);
+        if span.start <= reached && reached < span.end {
+            version.set_end(ID::new(span.peer, span.end));
+        }
+    }
+    version
+}
+
+pub(crate) fn export_since(doc: &LoroDoc, logged: &[OperationSpan]) -> Result<Vec<Vec<u8>>> {
+    let missing = logged_version(logged).get_missing_span(&doc.oplog_vv());
+    if missing.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut parts = Vec::new();
+    export_parts(doc, &missing, &mut parts)?;
+    Ok(parts)
+}
+
+fn export_parts(doc: &LoroDoc, spans: &[IdSpan], parts: &mut Vec<Vec<u8>>) -> Result<()> {
+    let bytes = doc
+        .export(ExportMode::updates_in_range(spans))
+        .map_err(|_| rejected(TeamDocumentRejection::Encode))?;
+    if bytes.len() <= MAX_PAYLOAD_BYTES {
+        parts.push(bytes);
+        return Ok(());
+    }
+    let (first, second) =
+        halves(doc, spans)?.ok_or_else(|| rejected(TeamDocumentRejection::TooLarge))?;
+    export_parts(doc, &first, parts)?;
+    export_parts(doc, &second, parts)
+}
+
+type Halves = (Vec<IdSpan>, Vec<IdSpan>);
+
+fn halves(doc: &LoroDoc, spans: &[IdSpan]) -> Result<Option<Halves>> {
+    let (mut low, mut high) = (u32::MAX, 0);
+    for span in spans {
+        low = low.min(lamport_at(doc, span.peer, span.counter.start)?);
+        high = high.max(lamport_at(doc, span.peer, span.counter.end - 1)?);
+    }
+    if low >= high {
+        let (first, second) = spans.split_at(spans.len() / 2);
+        return Ok((!first.is_empty()).then(|| (first.to_vec(), second.to_vec())));
+    }
+    let middle = low + (high - low) / 2;
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    for span in spans {
+        let (mut cut, mut end) = (span.counter.start, span.counter.end);
+        while cut < end {
+            let at = cut + (end - cut) / 2;
+            if lamport_at(doc, span.peer, at)? <= middle {
+                cut = at + 1;
+            } else {
+                end = at;
+            }
+        }
+        if span.counter.start < cut {
+            first.push(IdSpan::new(span.peer, span.counter.start, cut));
+        }
+        if cut < span.counter.end {
+            second.push(IdSpan::new(span.peer, cut, span.counter.end));
+        }
+    }
+    Ok(Some((first, second)))
+}
+
+fn lamport_at(doc: &LoroDoc, peer: u64, counter: i32) -> Result<u32> {
+    doc.get_change(ID::new(peer, counter))
+        .and_then(|change| change.lamport.checked_add_signed(counter - change.id.counter))
+        .ok_or_else(|| rejected(TeamDocumentRejection::Encode))
 }
 
 pub(crate) fn verify_roots(doc: &LoroDoc, declared: &[&str], boolean_values: bool) -> Result<()> {

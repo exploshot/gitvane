@@ -3,13 +3,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use git_engine::OpenSequence;
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
     SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
 };
 
-use super::context_menu::{FolderDeletion, remote_delete_request};
+use super::context_menu::{FolderDeletion, Inspection, remote_delete_request};
 use super::ref_folders::{folder_scope, folder_subtree};
 use super::repository_pull_requests::OpenCount;
 use crate::copy::{self, BranchLink};
@@ -17,8 +18,8 @@ use crate::jobs::{is_endpoint_unsupported, is_scheduler_shutdown, is_superseded}
 use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
-    ManagementAction, ManagementModel, OperationsModel, RefView, SavedRow, TooltipCard,
-    ViewChipView, WorktreeReadout, describe_worktree, worktree_tooltip,
+    ManagementAction, ManagementModel, OperationAction, OperationsModel, RefView, SavedRow,
+    TooltipCard, ViewChipView, WorktreeReadout, describe_worktree, worktree_tooltip,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -233,10 +234,6 @@ impl OperationKind {
         }
     }
 
-    pub fn supports_skip(self) -> bool {
-        !matches!(self, Self::Merge | Self::Revert)
-    }
-
     pub fn job_label(self) -> &'static str {
         match self {
             Self::Merge => copy::OPERATION_MERGE,
@@ -301,6 +298,7 @@ pub struct RepositoryData {
     pub rebasing: bool,
     pub cherry_picking: bool,
     pub reverting: bool,
+    pub open_sequence: Option<OpenSequence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -443,6 +441,20 @@ impl RepositoryData {
         OperationKind::from_flags(self.rebasing, self.cherry_picking, self.reverting, self.merging)
     }
 
+    pub fn offers(&self, action: OperationAction) -> bool {
+        let sequence = self.open_sequence;
+        match action {
+            OperationAction::Forget => sequence.is_some(),
+            OperationAction::Skip => self.rebasing || (self.cherry_picking && sequence.is_none()),
+            OperationAction::Abort => sequence != Some(OpenSequence::StartMissing),
+            _ => true,
+        }
+    }
+
+    pub fn abort_discards(&self) -> bool {
+        self.open_sequence == Some(OpenSequence::AbortDiscards)
+    }
+
     pub fn local_branch(&self, id: &str) -> Option<&BranchRef> {
         let full_name = id.strip_prefix(BRANCH_ID_PREFIX)?;
         self.branches.iter().find(|branch| {
@@ -574,7 +586,8 @@ impl RepositoryData {
             }
             _ => return None,
         };
-        Some(FolderDeletion { remote, skipped, branches })
+        let unmerged = if remote.is_some() { Inspection::Ready(0) } else { Inspection::Inspecting };
+        Some(FolderDeletion { remote, skipped, branches, unmerged })
     }
 
     fn linked_worktree(&self, branch: &BranchRef) -> Option<BranchWorktree> {

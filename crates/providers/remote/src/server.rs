@@ -552,10 +552,11 @@ impl<H: ReadHandler> RemoteServer<H> {
                                             }
                                         };
                                         replay.accept(&request, &grant)?;
+                                        let reserved_response = self.limits.reserved_response_bytes(&request.params);
                                         let reservation = if chunk_permit.is_none() {
-                                            request_size * REQUEST_BUFFER_COPIES + self.limits.response_bytes
+                                            request_size * REQUEST_BUFFER_COPIES + reserved_response
                                         } else {
-                                            self.limits.response_bytes
+                                            reserved_response
                                         };
                                         let capacity = (|| {
                                             let slot = Arc::clone(&self.slots).try_acquire_owned().map_err(|_| transport("remote read capacity exhausted"))?;

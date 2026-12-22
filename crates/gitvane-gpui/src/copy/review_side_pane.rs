@@ -37,6 +37,7 @@ pub fn diff_thread_replies(count: usize) -> String {
 }
 pub const DIFF_THREAD_FILE_LEVEL: &str = "File comment";
 pub const REVIEW_CHECK_FAILED: &str = "Failed";
+pub const REVIEW_CHECK_CANCELLED: &str = "Cancelled";
 pub const REVIEW_CHECK_RUNNING: &str = "Running";
 pub const REVIEW_CHECK_PASSED: &str = "Passed";
 pub const REVIEW_CHECK_NEUTRAL: &str = "Skipped";
@@ -91,6 +92,10 @@ pub fn review_section_title(title: &str, line: Option<u32>) -> String {
 }
 pub const REVIEW_STACK_TITLE: &str = "Stack";
 pub const REVIEW_STACK_CURRENT: &str = "This review";
+pub const REVIEW_STACK_PARENT: &str = "Parent";
+pub const REVIEW_STACK_JOIN_PARENT: &str = "Join parent";
+pub const REVIEW_STACK_CHILD: &str = "Child";
+pub const REVIEW_STACK_CHOICE: &str = "This pull request is in more than one stack";
 pub const REVIEW_STACK_UNBOUND: &str = "No pull request";
 pub const REVIEW_STACK_CLOSE: &str = "Close";
 pub const REVIEW_LIST_PREVIOUS_HINT: &str = "Previous pull request in the list";
@@ -196,8 +201,8 @@ pub const REVIEW_SUGGESTION_LABEL: &str = "Suggested change";
 pub const DIAGRAM_SOURCE_LABEL: &str = "mermaid";
 pub const DIAGRAM_UNSUPPORTED_NOTICE: &str =
     "This diagram type or syntax cannot be drawn yet; showing its source";
-pub const DIAGRAM_EXPAND: &str = "Open diagram full size";
-pub const DIAGRAM_CLOSE: &str = "Close diagram";
+pub const FULL_SIZE_OPEN: &str = "Open full size";
+pub const FULL_SIZE_CLOSE: &str = "Close full size";
 pub fn diagram_too_large_notice(bytes: usize, cap: usize) -> String {
     format!("This diagram source is {bytes} bytes, above the {cap} byte limit; showing its source")
 }
@@ -212,6 +217,9 @@ pub fn diagram_pie_slice(label: &str, value: f32, percent: f32, show_data: bool)
         true => format!("{label}: {value} ({percent:.1}%)"),
         false => format!("{label}: {percent:.1}%"),
     }
+}
+pub fn diagram_annotation(name: &str) -> String {
+    format!("\u{ab}{name}\u{bb}")
 }
 pub fn diagram_branch_label(label: &str) -> String {
     format!("[{label}]")

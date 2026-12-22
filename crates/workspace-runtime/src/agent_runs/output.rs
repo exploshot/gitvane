@@ -23,46 +23,6 @@ pub(super) fn append_output_tail(
     Ok(())
 }
 
-#[derive(Default)]
-pub(super) struct LiveTail {
-    bytes: Vec<u8>,
-    dropped: u64,
-}
-
-pub struct LiveRunOutput {
-    pub end: u64,
-    pub text: String,
-}
-
-pub(super) fn live_lines(
-    run_id: AgentRunId,
-    tail: &LiveTail,
-    seen: u64,
-) -> Result<Option<LiveRunOutput>> {
-    let budget = |_| output_invalid(run_id, AgentRunOutputInvalidCause::TextBudget);
-    let (fresh, skipped) = match seen.checked_sub(tail.dropped) {
-        Some(offset) => {
-            let offset = usize::try_from(offset).map_err(budget)?;
-            (tail.bytes.get(offset..), offset as u64)
-        }
-        None => {
-            let (aligned, skipped) = aligned_cli_tail(&tail.bytes, true);
-            (Some(aligned), skipped)
-        }
-    };
-    let Some((lines, length)) = fresh.and_then(|fresh| {
-        let length = fresh.iter().rposition(|byte| *byte == b'\n')? + 1;
-        Some((&fresh[..length], length))
-    }) else {
-        return Ok(None);
-    };
-    let output = bounded_failed_output(run_id, lines, &[], 0, true, false, false)?;
-    Ok(Some(LiveRunOutput {
-        end: tail.dropped + skipped + length as u64,
-        text: output.text().as_str().to_owned(),
-    }))
-}
-
 pub(super) fn aligned_cli_tail(tail: &[u8], partial_line: bool) -> (&[u8], u64) {
     if !partial_line {
         return (tail, 0);
@@ -620,7 +580,7 @@ pub async fn validate_runner_output_with_limit(
         strict_cli_records,
         egress,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
-        OutputCapture { live: None, stderr_tail: None, diagnostic_signal: None },
+        OutputCapture { stderr_tail: None, diagnostic_signal: None, live_log: None },
     )
     .await
 }
@@ -638,7 +598,7 @@ pub async fn validate_runner_output_with_stderr_for_test(
         false,
         None,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
-        OutputCapture { live: None, stderr_tail: Some(&stderr_tail), diagnostic_signal: None },
+        OutputCapture { stderr_tail: Some(&stderr_tail), diagnostic_signal: None, live_log: None },
     )
     .await?;
     Ok((output?, bounded_cli_stderr_tail(&stderr_tail.into_inner())?))
@@ -651,9 +611,19 @@ pub(super) struct OutputStopSignals<'a> {
 }
 
 pub(super) struct OutputCapture<'a> {
-    pub(super) live: Option<&'a AsyncMutex<LiveTail>>,
     pub(super) stderr_tail: Option<&'a AsyncMutex<Vec<u8>>>,
     pub(super) diagnostic_signal: Option<&'a McpHostExitSignal>,
+    pub(super) live_log: Option<&'a LiveLog>,
+}
+
+impl OutputCapture<'_> {
+    fn log(&self, stream: LogStream, bytes: &[u8]) {
+        if let Some(log) = self.live_log
+            && let Err(error) = log.push(stream, bytes)
+        {
+            eprintln!("agent run live log incomplete: {error}");
+        }
+    }
 }
 
 pub(super) async fn validate_runner_output_until_stop(
@@ -745,6 +715,7 @@ pub(super) async fn validate_runner_output_until_stop(
         };
         match frame {
             RunnerOutputFrame::Stdout(chunk) => {
+                capture.log(LogStream::Stdout, chunk.as_slice());
                 append_output_tail(
                     run_id,
                     &mut stdout_tail,
@@ -752,11 +723,6 @@ pub(super) async fn validate_runner_output_until_stop(
                     &mut stdout_tail_dropped,
                     &mut stdout_partial_line,
                 )?;
-                if let Some(live) = capture.live {
-                    let mut live = live.lock().await;
-                    live.bytes.clone_from(&stdout_tail);
-                    live.dropped = stdout_tail_dropped;
-                }
                 if let Some(signal) = capture.diagnostic_signal {
                     diagnostic_lines.extend_from_slice(chunk.as_slice());
                     if let Some(last_line_end) =
@@ -782,6 +748,7 @@ pub(super) async fn validate_runner_output_until_stop(
                 observe_cause(&mut invalid, retained);
             }
             RunnerOutputFrame::Stderr(chunk) => {
+                capture.log(LogStream::Stderr, chunk.as_slice());
                 append_output_tail(
                     run_id,
                     &mut stderr_tail,

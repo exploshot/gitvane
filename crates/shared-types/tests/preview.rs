@@ -48,6 +48,7 @@ fn proposal() -> PreviewProposal {
         readiness: PreviewReadiness { port: 3000, route: "/health".to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: false },
         requirements: vec![PreviewRequirement { name: "fixtures".to_owned(), seed_data: true }],
+        egress_hosts: Vec::new(),
     }
 }
 
@@ -64,6 +65,25 @@ fn preview_identity_isolated_by_repository_pr_and_revision() {
         identities.iter().collect::<std::collections::BTreeSet<_>>().len(),
         identities.len()
     );
+}
+
+#[test]
+fn egress_hosts_change_the_approved_digest_and_older_proposals_keep_theirs() {
+    let offline = proposal();
+    let encoded = serde_json::to_string(&offline).expect("proposal json");
+    assert!(!encoded.contains("egress"));
+    let mut online = offline.clone();
+    online.egress_hosts = vec!["registry.npmjs.org".to_owned()];
+    assert_ne!(offline.digest().expect("digest"), online.digest().expect("digest"));
+    for hosts in [
+        vec!["127.0.0.1"],
+        vec!["localhost"],
+        vec!["registry.npmjs.org/evil"],
+        vec!["pypi.org", "files.pythonhosted.org"],
+    ] {
+        online.egress_hosts = hosts.into_iter().map(str::to_owned).collect();
+        assert_eq!(online.validate(), Err(PreviewRejection::InvalidEgressHost));
+    }
 }
 
 #[test]
@@ -120,6 +140,7 @@ fn checked_in_proposal_does_not_grant_local_execution_or_expose_secrets() {
         proposal_sha256: proposal.digest().expect("digest"),
         secret_refs: vec!["keychain:preview_test".to_owned().try_into().expect("reference")],
         allowed_requirements: vec!["fixtures".to_owned()],
+        allowed_hosts: Vec::new(),
     };
     authorization.validate(&proposal).expect("local authorization");
     let settings = PreviewSettings {

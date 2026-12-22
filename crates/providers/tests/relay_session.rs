@@ -4,12 +4,12 @@ use futures_util::{SinkExt, StreamExt};
 use git_engine::network_timeouts::NetworkTimeouts;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{
-    BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_REPLACE_SEQS, MessagePace, QuotaClaim, RelaySession,
+    BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_REPLACE_SEQS, MessagePace, RelaySession,
     RelaySessionEvent, SPACE_MESSAGE_PACE,
 };
 use shared_errors::{Error, RelaySpaceError, RelayWatchError};
 use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};
-use shared_types::provider::ProviderKind;
+use shared_types::{QuotaClaim, provider::ProviderKind};
 use team_docs::{MAX_ENTRY_BYTES, SpaceId};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -48,7 +48,7 @@ fn space() -> SpaceId {
 }
 
 fn hash_text() -> String {
-    "ab".repeat(32)
+    blake3::hash(BLOB).to_hex().to_string()
 }
 
 fn hash() -> BlobHash {
@@ -190,14 +190,9 @@ async fn events_that_arrive_during_a_get_are_kept() {
     ])
     .await;
     assert_eq!(session.get(space(), &hash()).await.unwrap(), BLOB);
+    let hint = RepositoryHint { kind: ProviderKind::GitHub, remote_id: "9".into() };
+    assert_eq!(session.take_hints(), [hint]);
     assert_eq!(next(&mut session).await, Some(watching()));
-    assert_eq!(
-        next(&mut session).await,
-        Some(RelaySessionEvent::Watch(RelayWatchEvent::Hint(RepositoryHint {
-            kind: ProviderKind::GitHub,
-            remote_id: "9".into(),
-        })))
-    );
     assert_eq!(next(&mut session).await, Some(RelaySessionEvent::Log { space: space() }));
     assert_eq!(next(&mut session).await, Some(lagged()));
     server.abort();
@@ -207,18 +202,17 @@ async fn events_that_arrive_during_a_get_are_kept() {
 async fn an_unexpected_answer_ends_the_session() {
     let hash = hash_text();
     let other = "cd".repeat(32);
-    for reply in [
-        r#"{"ev":"appended","seq":1}"#.to_owned(),
-        format!(r#"{{"ev":"blob","hash":"{other}","data":"{BLOB_BASE64}"}}"#),
-        format!(r#"{{"ev":"blob","hash":"{hash}","data":"!"}}"#),
-        r#"{"ev":"watching"}"#.to_owned(),
-        "not json".to_owned(),
+    let malformed = RelaySpaceError::Malformed;
+    for (reply, reason) in [
+        (r#"{"ev":"appended","seq":1}"#.to_owned(), malformed),
+        (format!(r#"{{"ev":"blob","hash":"{other}","data":"{BLOB_BASE64}"}}"#), malformed),
+        (format!(r#"{{"ev":"blob","hash":"{hash}","data":"!"}}"#), malformed),
+        (format!(r#"{{"ev":"blob","hash":"{hash}","data":""}}"#), RelaySpaceError::WrongContent),
+        (r#"{"ev":"watching"}"#.to_owned(), malformed),
+        ("not json".to_owned(), malformed),
     ] {
         let (mut session, server) = fixture(vec![read(&get_request()), say(reply)]).await;
-        assert_eq!(
-            space_error(session.get(space(), &self::hash()).await),
-            RelaySpaceError::Malformed
-        );
+        assert_eq!(space_error(session.get(space(), &self::hash()).await), reason);
         assert_ended(session.get(space(), &self::hash()).await);
         server.abort();
     }

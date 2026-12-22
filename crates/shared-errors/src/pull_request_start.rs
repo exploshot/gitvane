@@ -1,6 +1,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PullRequestStartRejection {
-    #[error("connect a GitHub or GitLab account")]
+    #[error("connect a GitHub, GitLab or Codeberg account")]
     DisconnectedAccount,
     #[error("the selected remote is not linked to this repository")]
     RemoteNotLinked,

@@ -64,6 +64,7 @@ mod multiplan;
 mod multiplan_panel;
 mod node_canvas;
 mod operations;
+mod presence_overlay;
 mod preview_comparison_panel;
 mod provider_review;
 mod pull_request_browser;
@@ -82,6 +83,7 @@ mod repository_recovery;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
+mod review_preview_dock;
 mod review_side_pane;
 mod review_submit_dialog;
 mod revision_browser;
@@ -93,6 +95,8 @@ mod settings_tree;
 mod shortcuts_modal;
 mod source_dialog;
 mod source_editor;
+mod space_dialog;
+mod space_settings;
 mod stack;
 mod stash_page;
 mod status_bar;
@@ -101,7 +105,7 @@ mod tab_strip;
 mod working_tree;
 mod worktrees_modal;
 
-pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
+pub use account_connect::{account_connect, account_dialog, tracker_connect, tracker_empty_line};
 pub use agent_bus_panel::agent_bus_panel;
 pub use agent_environment_panel::{agent_environment_confirmation, agent_environment_panel};
 pub use agent_map::agent_map;
@@ -146,8 +150,8 @@ pub use dependency_policy_form::{PolicyHost, PolicyTyped};
 pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
     AgentMarkers, BlameTools, CloseAction, ComposerBuilder, DependencyLens, DiffTools, DiffViewer,
-    FileContent, FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LineAction,
-    ModeAction, ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
+    FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LineAction, ModeAction,
+    ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
@@ -191,20 +195,21 @@ pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
 pub use node_canvas::{
-    CanvasAction, CanvasHandler, HunkSource, LayerFocus, NodeCanvas, canvas_layers, framed_canvas,
-    node_canvas, pan_zoom_action, visible_cards, wire_layer,
+    CanvasAction, CanvasHandler, CanvasLight, HunkSource, LayerFocus, NodeCanvas, canvas_layers,
+    framed_canvas, node_canvas, pan_zoom_action, visible_cards, wire_layer,
 };
 pub use operations::{
     ConflictScrolls, conflicts_panel, integration_dialog, integration_undo, operations_toolbar,
     paused_rebases, rebase_panel, recovered_sessions,
 };
+pub use presence_overlay::presence_overlay;
 pub use preview_comparison_panel::preview_comparison_panel;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };
-pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
+pub use pull_request_browser::{BrowserGroup, PullRequestRows, pull_request_browser, reveal_row};
 pub use pull_request_centre::{
-    PullRequestCentreHandlers, PullRequestRows, pull_request_centre, pull_request_list,
+    PullRequestCentreHandlers, browser_groups, pull_request_centre, pull_request_list,
 };
 pub use pull_request_detail::{
     OutboxConflicts, PullRequestDetail, detail_frame, pull_request_detail,
@@ -242,6 +247,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
+pub use review_preview_dock::{PreviewDock, review_preview_dock};
 pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, review_side_pane, stack_modal};
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog, review_submit_panel};
 pub use revision_browser::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
@@ -258,6 +264,8 @@ pub use settings_tree::{
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
+pub use space_dialog::space_dialog;
+pub use space_settings::{space_link_group, space_page};
 pub use stack::{
     PlanHandler, StackCards, StackFormView, StackHandler, StackPlanSurface, StackSide, StackTree,
     stack_panel,

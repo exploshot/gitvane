@@ -13,6 +13,7 @@ use crate::element_ids::{ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID};
 pub enum IntegrationKind {
     GitHub,
     GitLab,
+    Forgejo,
     YouTrack,
     Jira,
 }
@@ -28,6 +29,7 @@ impl IntegrationKind {
         match kind {
             ProviderKind::GitHub => Self::GitHub,
             ProviderKind::GitLab => Self::GitLab,
+            ProviderKind::Forgejo => Self::Forgejo,
         }
     }
 
@@ -35,6 +37,7 @@ impl IntegrationKind {
         match self {
             Self::GitHub => IntegrationTarget::Provider(ProviderKind::GitHub),
             Self::GitLab => IntegrationTarget::Provider(ProviderKind::GitLab),
+            Self::Forgejo => IntegrationTarget::Provider(ProviderKind::Forgejo),
             Self::YouTrack => IntegrationTarget::Tracker(TrackerSource::YouTrack),
             Self::Jira => IntegrationTarget::Tracker(TrackerSource::Jira),
         }
@@ -44,6 +47,7 @@ impl IntegrationKind {
         match self {
             Self::GitHub => copy::ACCOUNT_GITHUB,
             Self::GitLab => copy::ACCOUNT_GITLAB,
+            Self::Forgejo => copy::ACCOUNT_FORGEJO,
             Self::YouTrack => copy::ACCOUNT_YOUTRACK,
             Self::Jira => copy::ACCOUNT_JIRA,
         }
@@ -53,11 +57,12 @@ impl IntegrationKind {
         matches!(self.target(), IntegrationTarget::Tracker(_))
     }
 
-    pub const ALL: [Self; 4] = [Self::GitHub, Self::GitLab, Self::YouTrack, Self::Jira];
+    pub const ALL: [Self; 5] =
+        [Self::GitHub, Self::GitLab, Self::Forgejo, Self::YouTrack, Self::Jira];
 
     pub fn fields(self) -> &'static [AccountField] {
         match self {
-            Self::GitHub | Self::GitLab => &AccountField::PROVIDER,
+            Self::GitHub | Self::GitLab | Self::Forgejo => &AccountField::PROVIDER,
             Self::YouTrack => &AccountField::YOUTRACK,
             Self::Jira => &AccountField::JIRA,
         }
@@ -69,10 +74,11 @@ pub const DEPLOYMENTS: [ProviderDeployment; 2] =
 pub const TOKEN_KINDS: [ProviderTokenKind; 2] =
     [ProviderTokenKind::PersonalAccess, ProviderTokenKind::OAuth];
 
-pub const fn sign_in_descriptor(kind: ProviderKind) -> (&'static str, &'static str) {
+pub const fn sign_in_descriptor(kind: ProviderKind) -> Option<(&'static str, &'static str)> {
     match kind {
-        ProviderKind::GitHub => (copy::ACCOUNT_SIGN_IN_GITHUB, ACCOUNT_SIGN_IN_GITHUB_ID),
-        ProviderKind::GitLab => (copy::ACCOUNT_SIGN_IN_GITLAB, ACCOUNT_SIGN_IN_GITLAB_ID),
+        ProviderKind::GitHub => Some((copy::ACCOUNT_SIGN_IN_GITHUB, ACCOUNT_SIGN_IN_GITHUB_ID)),
+        ProviderKind::GitLab => Some((copy::ACCOUNT_SIGN_IN_GITLAB, ACCOUNT_SIGN_IN_GITLAB_ID)),
+        ProviderKind::Forgejo => None,
     }
 }
 
@@ -113,7 +119,6 @@ pub enum AccountRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountAction {
-    Toggle,
     SignIn(ProviderKind),
     CancelSignIn,
     OpenVerification,
@@ -125,8 +130,7 @@ pub enum AccountAction {
     PickTokenKind(ProviderTokenKind),
     Edit(AccountField, String),
     Submit,
-    CancelEdit,
-    ConnectTracker,
+    Close,
     BindPrefixes,
     ClearPrefixes,
     RemoveRemaining,
@@ -203,16 +207,8 @@ impl AccountField {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Visibility {
-    #[default]
-    Auto,
-    Open,
-    Closed,
-}
-
 pub struct AccountForm {
-    visibility: Visibility,
+    open: bool,
     kind: IntegrationKind,
     deployment: ProviderDeployment,
     token_kind: ProviderTokenKind,
@@ -233,7 +229,7 @@ pub struct AccountForm {
 impl Default for AccountForm {
     fn default() -> Self {
         Self {
-            visibility: Visibility::Auto,
+            open: false,
             kind: IntegrationKind::GitHub,
             deployment: ProviderDeployment::Cloud,
             token_kind: ProviderTokenKind::PersonalAccess,
@@ -254,23 +250,8 @@ impl Default for AccountForm {
 }
 
 impl AccountForm {
-    pub fn visible(&self, no_accounts: bool) -> bool {
-        match self.visibility {
-            Visibility::Auto => no_accounts,
-            Visibility::Open => true,
-            Visibility::Closed => false,
-        }
-    }
-
-    pub fn toggle(&mut self, visible: bool) {
-        let visible = visible && !self.kind.is_tracker();
-        if self.kind.is_tracker() {
-            self.select_kind(IntegrationKind::GitHub);
-        }
-        self.visibility = if visible { Visibility::Closed } else { Visibility::Open };
-        self.token.clear();
-        self.menu = None;
-        self.clear_edit();
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     fn clear_edit(&mut self) {
@@ -300,7 +281,7 @@ impl AccountForm {
         }
         self.editing = Some(connection.connection_id.clone());
         self.menu = None;
-        self.visibility = Visibility::Open;
+        self.open = true;
     }
 
     pub fn prefill_email(
@@ -318,7 +299,7 @@ impl AccountForm {
     }
 
     pub fn close(&mut self) {
-        *self = Self { visibility: Visibility::Closed, ..Self::default() };
+        *self = Self::default();
     }
 
     pub fn editing(&self) -> Option<&str> {
@@ -346,12 +327,6 @@ impl AccountForm {
         self.menu = menu;
     }
 
-    pub fn connect_tracker(&mut self) {
-        self.select_kind(IntegrationKind::YouTrack);
-        self.base_url.clear();
-        self.email.clear();
-    }
-
     pub fn kind_label(&self) -> &'static str {
         self.kind.label()
     }
@@ -367,7 +342,7 @@ impl AccountForm {
         self.token.clear();
         self.deployment = ProviderDeployment::Cloud;
         self.reset_origins();
-        self.visibility = Visibility::Open;
+        self.open = true;
     }
 
     pub fn deployment_label(&self) -> &'static str {

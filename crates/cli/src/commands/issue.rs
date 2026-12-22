@@ -10,7 +10,9 @@ use gitvane_core::issue_trackers::{
 use gitvane_core::provider_commands::{self, ProviderIssueBrowserSource};
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
-use shared_types::provider::{ProviderIssuePage, ProviderIssueState, ProviderRepository};
+use shared_types::provider::{
+    ProviderIssuePage, ProviderIssueState, ProviderIssueTransition, ProviderRepository,
+};
 use shared_types::{
     NewTrackerIssue, RepositoryTrackerBinding, TrackerConnection, TrackerFieldUpdate,
     TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerLinkType,
@@ -18,6 +20,7 @@ use shared_types::{
 };
 
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::issue_previews::{TrackerPreviewOperation, TrackerPreviewResult};
 use workspace_runtime::reads::{IssuePrefixSources, ReadOperation};
 
@@ -56,6 +59,12 @@ const ISSUE_LINK_COMMAND: &str = "issue.link";
 const ISSUE_CREATE_COMMAND: &str = "issue.create";
 const ISSUE_FILE_UNREADABLE: &str = "issue text file is unreadable";
 const ISSUE_APPLIED: &str = "Issue updated\n";
+const ISSUE_TRANSITION_COMMAND: &str = "issue.provider.transition";
+const TRACKER_CONNECT_COMMAND: &str = "issue.tracker.connect";
+const TRACKER_UPDATE_COMMAND: &str = "issue.tracker.update";
+const TRACKER_FORGET_COMMAND: &str = "issue.tracker.forget-credentials";
+const TRACKER_EMAIL_JIRA_ONLY: &str = "only a Jira tracker has an account email";
+const TRACKER_CREDENTIALS_FORGOTTEN: &str = "Issue tracker credentials removed\n";
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum ProviderIssueStateArg {
@@ -68,6 +77,23 @@ impl From<ProviderIssueStateArg> for ProviderIssueState {
         match value {
             ProviderIssueStateArg::Open => Self::Open,
             ProviderIssueStateArg::Closed => Self::Closed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum ProviderIssueTransitionArg {
+    Reopen,
+    Close,
+    CloseNotPlanned,
+}
+
+impl From<ProviderIssueTransitionArg> for ProviderIssueTransition {
+    fn from(value: ProviderIssueTransitionArg) -> Self {
+        match value {
+            ProviderIssueTransitionArg::Reopen => Self::Reopen,
+            ProviderIssueTransitionArg::Close => Self::Close,
+            ProviderIssueTransitionArg::CloseNotPlanned => Self::CloseNotPlanned,
         }
     }
 }
@@ -247,6 +273,21 @@ pub enum ProviderIssueCommand {
         #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: Option<String>,
     },
+    #[command(about = "Close or reopen a provider issue")]
+    Transition {
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Provider repository to change")]
+        repository: String,
+        #[arg(long, value_parser = crate::parse_text, help = "GitLab numeric project id for a renamed path")]
+        remote_id: Option<String>,
+        #[arg(help = "Issue number to change")]
+        number: u64,
+        #[arg(value_enum, help = "Transition to apply; GitLab has no close-not-planned")]
+        transition: ProviderIssueTransitionArg,
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
+        token_env: Option<String>,
+    },
     #[command(about = "Open a provider issue in the browser")]
     Browse {
         #[arg(value_parser = crate::parse_text, help = "Provider connection to use")]
@@ -289,6 +330,28 @@ pub enum TrackerCommand {
         email: String,
         #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the Jira token")]
         token_env: String,
+    },
+    #[command(about = "Replace the token, account email or label of a connected issue tracker")]
+    Update {
+        #[arg(long, value_parser = crate::parse_text, help = "Issue tracker connection to update")]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text, required_unless_present_any = ["email", "token_env"], help = "New local connection label")]
+        label: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "New Jira account email")]
+        email: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the new token")]
+        token_env: Option<String>,
+    },
+    #[command(
+        about = "Remove credentials left behind by a tracker connection that was never saved"
+    )]
+    ForgetCredentials {
+        #[arg(long, value_parser = crate::parse_text, help = "Issue tracker connection that was not saved")]
+        connection_id: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Issue tracker base URL")]
+        base_url: String,
+        #[arg(long, help = "The tracker is Jira Cloud instead of YouTrack")]
+        jira: bool,
     },
     #[command(about = "Disconnect an issue tracker")]
     Disconnect {
@@ -530,7 +593,17 @@ enum ConnectOutcome {
     },
 }
 
-pub fn tracker_connect_output(persistence: TrackerPersistence) -> Result<Output, Failure> {
+fn tracker_token(token_env: &str) -> Result<String, Error> {
+    std::env::var(token_env).map_err(|_| Error::MissingCredential {
+        host: TRACKER_TOKEN_ENV_MISSING.to_owned(),
+        username: None,
+    })
+}
+
+fn tracker_connect_output(
+    command: &'static str,
+    persistence: TrackerPersistence,
+) -> Result<Output, Failure> {
     let outcome = match persistence {
         TrackerPersistence::Connected(connection) => ConnectOutcome::Connected { connection },
         TrackerPersistence::Partial {
@@ -547,7 +620,7 @@ pub fn tracker_connect_output(persistence: TrackerPersistence) -> Result<Output,
     };
     let partial = matches!(&outcome, ConnectOutcome::Partial { .. });
     let output = Output::new(
-        "issue.tracker.connect",
+        command,
         &outcome,
         format!(
             "{}\n",
@@ -770,10 +843,7 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
             Output::new("issue.tracker.connections", &connections, text)
         }
         TrackerCommand::Connect { connection_id, base_url, label, token_env } => {
-            let token = std::env::var(&token_env).map_err(|_| Error::MissingCredential {
-                host: TRACKER_TOKEN_ENV_MISSING.to_owned(),
-                username: None,
-            })?;
+            let token = tracker_token(&token_env)?;
             let connection = TrackerConnection {
                 connection_id,
                 base_url,
@@ -781,18 +851,43 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
                 source: TrackerSource::YouTrack,
             };
             let outcome = issue_trackers::connect_impl(&service, connection, token).await?;
-            tracker_connect_output(outcome)
+            tracker_connect_output(TRACKER_CONNECT_COMMAND, outcome)
         }
         TrackerCommand::Add { connection_id, base_url, label, email, token_env } => {
-            let token = std::env::var(&token_env).map_err(|_| Error::MissingCredential {
-                host: TRACKER_TOKEN_ENV_MISSING.to_owned(),
-                username: None,
-            })?;
+            let token = tracker_token(&token_env)?;
             let connection =
                 TrackerConnection { connection_id, base_url, label, source: TrackerSource::Jira };
             let outcome =
                 issue_trackers::connect_jira_impl(&service, connection, email, token).await?;
-            tracker_connect_output(outcome)
+            tracker_connect_output(TRACKER_CONNECT_COMMAND, outcome)
+        }
+        TrackerCommand::Update { connection_id, label, email, token_env } => {
+            let mut connection =
+                issue_trackers::require_connection_impl(&service, &connection_id).await?;
+            if email.is_some() && connection.source != TrackerSource::Jira {
+                return Err(Error::Validation { reason: TRACKER_EMAIL_JIRA_ONLY.to_owned() }.into());
+            }
+            if let Some(label) = label {
+                connection.label = label;
+            }
+            let token = token_env.as_deref().map(tracker_token).transpose()?;
+            let outcome =
+                issue_trackers::update_connection_impl(&service, connection, email, token).await?;
+            tracker_connect_output(TRACKER_UPDATE_COMMAND, outcome)
+        }
+        TrackerCommand::ForgetCredentials { connection_id, base_url, jira } => {
+            let connection = TrackerConnection {
+                label: connection_id.clone(),
+                connection_id,
+                base_url,
+                source: if jira { TrackerSource::Jira } else { TrackerSource::YouTrack },
+            };
+            issue_trackers::remove_leftover_credentials_impl(&service, connection.clone()).await?;
+            Output::new(
+                TRACKER_FORGET_COMMAND,
+                &connection,
+                TRACKER_CREDENTIALS_FORGOTTEN.to_owned(),
+            )
         }
         TrackerCommand::Disconnect { connection_id } => {
             let connection =
@@ -825,24 +920,24 @@ async fn run_repository_tracker(
                 connection_id,
                 prefixes: prefix,
             };
-            issue_trackers::put_binding_admitted(
+            let saving = issue_trackers::put_binding_admitted(
                 service,
                 binding.clone(),
                 |store, binding| async move { issue_trackers::put_binding_impl(&store, &binding) },
-            )
-            .await?;
+            );
+            change_binding(service, target, saving).await?;
             Output::new("issue.tracker.bind", &binding, "Issue tracker binding saved\n".to_owned())
         }
         TrackerCommand::Unbind { connection_id } => {
-            issue_trackers::remove_binding_admitted(
+            let removing = issue_trackers::remove_binding_admitted(
                 service,
                 repo_path,
                 connection_id.clone(),
                 |store, repo_path, connection_id| async move {
                     issue_trackers::remove_binding_impl(&store, &repo_path, &connection_id)
                 },
-            )
-            .await?;
+            );
+            change_binding(service, target, removing).await?;
             Output::new(
                 "issue.tracker.unbind",
                 &connection_id,
@@ -851,6 +946,17 @@ async fn run_repository_tracker(
         }
         other => run_sourced_tracker(other, service, target, repo_path).await,
     }
+}
+
+async fn change_binding(
+    service: &TrackerService,
+    target: &Target,
+    change: impl Future<Output = Result<(), Error>>,
+) -> Result<(), Failure> {
+    let local = target.local()?;
+    let session =
+        DashboardSession::open_admitted(service.store(), local.scope(), local.mutation_gate())?;
+    Ok(session.with_repository_lease(local.path().to_path_buf(), || change).await?)
 }
 
 async fn run_sourced_tracker(
@@ -1004,6 +1110,8 @@ async fn run_sourced_tracker(
         | TrackerCommand::Connections
         | TrackerCommand::Connect { .. }
         | TrackerCommand::Add { .. }
+        | TrackerCommand::Update { .. }
+        | TrackerCommand::ForgetCredentials { .. }
         | TrackerCommand::Disconnect { .. } => Err(Error::Validation {
             reason: "issue tracker command has no repository operation".to_owned(),
         }
@@ -1214,6 +1322,23 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                 &result,
                 format!("#{}  {}\n{}\n", result.number, result.title, result.web_url),
             )
+        }
+        ProviderIssueCommand::Transition {
+            connection_id,
+            repository,
+            remote_id,
+            number,
+            transition,
+            token_env,
+        } => {
+            let session = provider_session(store, &connection_id, token_env).await?;
+            let mapped = session
+                .map_linked_with_remote_id(&repository, remote_id.as_deref())
+                .await?
+                .repository;
+            let issue = session.transition_issue(mapped, number, transition.into()).await?;
+            let text = format!("#{}  {}\n", issue.number, crate::views::sanitize(&issue.title));
+            Output::new(ISSUE_TRANSITION_COMMAND, &issue, text)
         }
         ProviderIssueCommand::Browse {
             connection_id,

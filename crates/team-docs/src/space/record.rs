@@ -2,15 +2,16 @@ use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::X25519HkdfSha256;
 use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
+use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use shared_errors::{RelaySpaceError, Result};
-use shared_types::SpaceRole;
+use shared_types::{SpaceDevice, SpaceRole};
 use zeroize::Zeroizing;
 
 use super::SpaceId;
 use super::secret::{Secret, SpaceIdentity, crypto_failed, expand, rng};
 use super::wire::{Reader, malformed, refuse, unsupported};
-use crate::identity::{DeviceId, KEY_BYTES};
+use crate::identity::{DeviceId, KEY_BYTES, encode_hex};
 
 pub const MAX_SPACE_DEVICES: usize = 128;
 pub(crate) const MEMBER_ID_BYTES: usize = 16;
@@ -42,11 +43,18 @@ impl RecordId {
     }
 }
 
+impl Serialize for RecordId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&encode_hex(&self.0))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum KeyUse {
     Update,
     Record,
     Commit,
+    Presence,
 }
 
 impl KeyUse {
@@ -55,6 +63,7 @@ impl KeyUse {
             Self::Update => b"update\0",
             Self::Record => b"record\0",
             Self::Commit => b"commit\0",
+            Self::Presence => b"presence\0",
         }
     }
 }
@@ -112,6 +121,15 @@ pub(crate) struct Member {
 impl Member {
     pub(crate) fn admitted_as(&self, device: DeviceId, nonce: [u8; NONCE_BYTES]) -> bool {
         self.device == device && self.nonce == nonce
+    }
+
+    pub(crate) fn listed(&self) -> SpaceDevice {
+        SpaceDevice {
+            device_id: self.device.to_hex(),
+            member_id: encode_hex(&self.member),
+            role: self.role,
+            label: self.label.clone(),
+        }
     }
 }
 

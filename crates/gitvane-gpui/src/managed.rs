@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::companion::{PairingStage, allow_companion};
-use gitvane_core::gitvane_account::account_service;
+use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
     disconnect_impl, jira_email_impl, list_connections_impl, put_binding_admitted,
@@ -14,6 +14,7 @@ use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::snapshot_quota;
+use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
@@ -31,7 +32,7 @@ use shared_types::{
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
-use workspace_runtime::gitvane_account::GitVaneAccountService;
+use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::TransportResult;
@@ -50,6 +51,7 @@ use crate::model::{
 use crate::remote::RemoteRuntime;
 use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
+use crate::space_backend::SpaceBackend;
 
 const BUILD_ACCOUNT_RELAY_URL: Option<&str> = option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
@@ -184,7 +186,7 @@ pub struct ManagedBackend {
     agent_status_loader: AgentStatusLoader,
     snapshot_usage_loader: SnapshotUsageLoader,
     sign_in: Option<Arc<SignInRegistry>>,
-    gitvane_account: std::result::Result<Arc<GitVaneAccountService>, String>,
+    gitvane_account: std::result::Result<SpaceBackend, String>,
     logins: Arc<LoginBook>,
 }
 
@@ -329,24 +331,34 @@ impl ManagedBackend {
     }
 
     pub fn with_gitvane_account(mut self) -> Self {
-        self.gitvane_account = account_service(BUILD_ACCOUNT_RELAY_URL)
-            .map(Arc::new)
+        self.gitvane_account = GitVaneAccountRelay::from_environment(BUILD_ACCOUNT_RELAY_URL)
+            .map(|relay| {
+                SpaceBackend::new(
+                    self.handle.clone(),
+                    Arc::new(relay),
+                    Arc::clone(&self.store),
+                    Arc::new(local_key_vault()),
+                )
+            })
             .map_err(|error| error.to_string());
         self
     }
 
     fn gitvane_service(&self) -> Result<Arc<GitVaneAccountService>> {
+        self.space_backend().map(|spaces| spaces.account)
+    }
+
+    pub fn space_backend(&self) -> Result<SpaceBackend> {
         self.gitvane_account.clone().map_err(|reason| Error::Validation { reason })
     }
 
-    pub fn gitvane_watch(
-        &self,
-    ) -> RuntimeFuture<(RepositoryRuntime, workspace_runtime::gitvane_account::WatchHints)> {
-        let service = self.gitvane_service();
+    pub fn gitvane_watch(&self) -> RuntimeFuture<(RepositoryRuntime, WatchHints)> {
+        let spaces = self.space_backend();
         let engine = self.engine.clone();
         run_on(&self.handle, async move {
             let runtime = engine_runtime(engine)?;
-            let hints = runtime.start_watch(service?).await?;
+            let spaces = spaces?;
+            let hints = runtime.start_watch(spaces.account, spaces.live).await?;
             Ok((runtime, hints))
         })
     }
@@ -668,6 +680,7 @@ impl ManagedBackend {
                     })
                     .await
                 }
+                ManagedPage::TeamSpace => Ok(Vec::new()),
                 ManagedPage::ModelProviders => {
                     let root = model_providers::model_provider_profile_root(&data_dir);
                     let snapshot = model_providers::snapshot_with_probe(store, &root).await?;

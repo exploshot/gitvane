@@ -18,7 +18,7 @@ use super::pr_qualifiers::{
     KEY_REPO_ID, KEY_REVIEW, KEY_REVIEW_REQUESTED, KEY_REVIEWED_BY, KEY_STACKED_ON, KEY_TEXT,
     KEY_UPDATED, STATE_VALUES, decompose as atom_of, qualifier,
 };
-use super::{PrFacet, PrListSort, PullRequestStateFilter};
+use super::{PrFacet, PrListSort, PullRequestStateFilter, StackKey};
 use super::{form_focus::FieldFocus, invalid};
 use crate::copy;
 
@@ -45,6 +45,7 @@ pub struct SavedSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedAction {
+    ToggleStack(StackKey),
     ToggleDrafts,
     ClearFilter,
     BeginNaming,

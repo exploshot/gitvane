@@ -3,7 +3,7 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use crate::WorkspaceReview;
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
-pub const DEPENDENCY_RESOLVER_VERSION: u32 = 3;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 4;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const PACKAGE_SOURCE_COUNT: usize = 5;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
@@ -330,6 +330,7 @@ pub struct ReleaseAvailability {
     pub state: ReleaseState,
     pub latest_release_day: Option<i64>,
     pub release_days: std::collections::BTreeMap<String, i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
 }
 

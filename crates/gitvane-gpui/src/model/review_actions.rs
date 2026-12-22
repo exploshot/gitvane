@@ -81,7 +81,7 @@ pub fn verdict_block(
 
 pub fn offered_verdicts(kind: Option<ProviderKind>) -> &'static [ProviderReviewAction] {
     match kind {
-        Some(ProviderKind::GitHub) => &[
+        Some(ProviderKind::GitHub | ProviderKind::Forgejo) => &[
             ProviderReviewAction::Comment,
             ProviderReviewAction::Approve,
             ProviderReviewAction::RequestChanges,

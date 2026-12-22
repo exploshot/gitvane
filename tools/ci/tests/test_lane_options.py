@@ -119,14 +119,14 @@ class LaneOptionTests(unittest.TestCase):
         body = verify_body[verify_body.index('const clippyWithPackageTests'):]
         body = body[:body.index('const runRust')]
         self.assertIn("{ name: 'clippy', run: clippyLane }", body)
-        self.assertIn("{ name: 'packageTests', run: () => runCargo(() => this.laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)) }", body)
+        self.assertIn("{ name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)) }", body)
         self.assertIn('maxConcurrent: 2', body)
         self.assertNotIn('built.sync()', body)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
         self.assertNotIn('gates.reduce(', run)
         self.assertIn('maxConcurrent: concurrentGates, reportAll: true, timeoutMs', run)
         self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
-        self.assertIn('tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME', verify_body)
+        self.assertIn('const lint = gateRust(CARGO_CLIPPY_VOLUME)', verify_body)
         self.assertIn("concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || laneGates.length > 0)]])", verify_body)
         self.assertNotIn('laneGateSteps', source)
         self.assertNotIn('laneOnlyBody', source)
@@ -160,7 +160,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertNotIn('PRODUCTION_CHECK_LANE', source)
         self.assertNotIn('productionCheckRunner', source)
         verify_body = source[source.index('private async verifyBody('):]
-        clippy = re.search(r'const clippyLinted = [^\n]*', verify_body).group(0)
+        clippy = re.search(r'const clippy = [^\n]*', verify_body).group(0)
         self.assertIn('clippyProduction(', clippy)
         checks = re.search(r'const PRODUCTION_CHECKS = (.*)\n', source).group(1)
         self.assertGreaterEqual(len(re.findall(r"'-p'", checks)), 2)
@@ -244,6 +244,17 @@ class LaneTargetTests(unittest.TestCase):
         with chdir(ROOT):
             lane_targets.check('gitvane-cli', ['lib', 'gitvane_cli_integration'], self.WORKSPACE)
         self.assertIn('no test targets', self.refusal('bare', ['lib']))
+
+    def test_only_a_lib_with_test_switched_off_counts_as_untested(self):
+        workspace = {name: [{'name': name, 'kind': ['lib'], 'test': test, 'src_path': f'/w/{name}/src/lib.rs'},
+                            {'name': 'tool', 'kind': ['bin'], 'test': False, 'src_path': '/w/tool.rs'}]
+                     for name, test in (('off', False), ('on', True))}
+        self.assertEqual(lane_targets.untested_lib_source('off', workspace), Path('/w/off/src/lib.rs'))
+        self.assertIsNone(lane_targets.untested_lib_source('on', workspace))
+
+    def test_one_call_checks_every_package_argument(self):
+        source = INDEX_PATH.read_text()
+        self.assertIn("[...LANE_TARGETS, ...gates.map(gate => `${gate.packageName}:${gate.testTargets.join(',')}`)]", source)
 
 
 class ZeroTestRefusalTests(unittest.TestCase):

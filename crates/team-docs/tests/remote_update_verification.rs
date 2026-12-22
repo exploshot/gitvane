@@ -2,10 +2,10 @@ use loro::{ExportMode, LoroDoc, VersionVector};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, MAX_TEAM_DOCUMENT_BYTES, ReviewAnchor};
 use team_docs::{
-    DeviceKey, KeyVault, MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD,
-    MAX_PROVIDER_THREAD_BYTES, MAX_REVIEW_THREADS, ProviderThread, ReadMarksDocument,
-    ReviewThreadDocument, SignedUpdate, ThreadAnchor, ThreadComment, ThreadDocument, ThreadOrigin,
-    ThreadRecord,
+    DeviceKey, KeyVault, MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_PROGRAMME_RECORDS,
+    MAX_PROGRAMME_TEXT_BYTES, MAX_PROVIDER_THREAD_BYTES, MAX_REVIEW_THREADS, MultiplanDocument,
+    ProviderThread, ReadMarksDocument, ReviewThreadDocument, SignedUpdate, ThreadAnchor,
+    ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord,
 };
 
 const LOCAL_PEER: u64 = 1;
@@ -340,5 +340,40 @@ fn oversize_provider_thread_is_skipped_and_the_rest_is_mirrored() -> Result<()> 
     let kept = document.provider_threads()?;
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].comments[0].body, "ok");
+    Ok(())
+}
+
+#[test]
+fn oversized_or_malformed_programme_is_refused_and_document_unchanged() -> Result<()> {
+    let local = MultiplanDocument::named("multiplan-one", LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let vault = MemoryVault::default();
+    let author = DeviceKey::load_or_create_marked(&vault)?.0.device_id().to_hex();
+    let group =
+        |id: usize, label: &str| format!(r#"{{"id":"g{id}","label":"{label}","order":{id}}}"#);
+    let build = |container: &str, author: &str, records: &[String]| -> Result<Vec<u8>> {
+        let remote = remote_of(&before)?;
+        for record in records {
+            insert(&remote, container, &join(&[author, POSITION_ONE, "00", record]))?;
+        }
+        update_of(&remote)
+    };
+    let many: Vec<String> = (0..=MAX_PROGRAMME_RECORDS).map(|id| group(id, "x")).collect();
+    let long = [group(0, &"x".repeat(MAX_PROGRAMME_TEXT_BYTES + 1))];
+    let edge = [r#"{"from":"p","to":"p","kind":"merge-first"}"#.to_owned()];
+    let cases: [(&str, &str, &[String], TeamDocumentRejection); 5] = [
+        ("groups", &author, &many, TeamDocumentRejection::TooLarge),
+        ("groups", &author, &long, TeamDocumentRejection::TooLarge),
+        ("groups", &author, &["{}".to_owned()], TeamDocumentRejection::MalformedRecord),
+        ("groups", &author, &[group(0, "")], TeamDocumentRejection::MalformedRecord),
+        ("dependencies", &author, &edge, TeamDocumentRejection::SelfEdge),
+    ];
+    for (container, author, records, reason) in cases {
+        refused_with(local.merge(&build(container, author, records)?), reason);
+    }
+    assert!(local.merge(&build("groups", "someone", &[group(0, "x")])?).is_err());
+    let unsigned = local.merge(&build("groups", &author, &many[1..])?);
+    refused_with(unsigned, TeamDocumentRejection::SignatureInvalid);
+    assert_eq!(local.snapshot()?, before);
     Ok(())
 }

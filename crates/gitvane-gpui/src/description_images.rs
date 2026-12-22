@@ -27,7 +27,10 @@ use crate::{
         install_diagram_reports,
     },
     model::{BodySegment, body_segments},
-    molecules::{FocusTrap, diagram_block, dismissable_overlay, suggestion_block},
+    molecules::{
+        FocusTrap, PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, diagram_block, dismissable_overlay,
+        rendered_bytes, suggestion_block,
+    },
     runtime::run_read_on,
     theme,
 };
@@ -35,9 +38,6 @@ use crate::{
 const MAX_DESCRIPTION_IMAGES: usize = 12;
 const VISIBLE_DESCRIPTIONS: usize = 2;
 const MAX_CACHED_IMAGES: usize = MAX_DESCRIPTION_IMAGES * VISIBLE_DESCRIPTIONS;
-const BYTES_PER_MIB: usize = 1024 * 1024;
-const CACHED_BYTE_BUDGET: usize = 192 * BYTES_PER_MIB;
-const ACTIVE_WINDOW: Duration = Duration::from_secs(10);
 const CACHE_TTL: Duration = Duration::from_secs(300);
 const REPORTED_SCOPE_LIMIT: usize = 64;
 const REPORTED_DETAIL_LIMIT: usize = 16;
@@ -342,15 +342,11 @@ impl Recent {
         }
         slot.bytes = bytes;
         self.0.trim_bytes(
-            CACHED_BYTE_BUDGET,
+            PICTURE_BYTE_BUDGET,
             |slot| slot.bytes,
-            |slot| slot.touched.elapsed() < ACTIVE_WINDOW,
+            |slot| slot.touched.elapsed() < PICTURE_ACTIVE_WINDOW,
         )
     }
-}
-
-fn rendered_bytes(rendered: &RenderImage) -> usize {
-    (0..rendered.frame_count()).filter_map(|frame| rendered.as_bytes(frame)).map(<[u8]>::len).sum()
 }
 
 fn evict(evicted: &Request, window: &mut Window, cx: &mut App) {

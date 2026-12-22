@@ -13,6 +13,7 @@ const CHANGED_PATH_ROW_LIMIT: usize = 50;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComparisonAction {
     Pin(u64),
+    Start,
     Close,
 }
 
@@ -30,6 +31,7 @@ pub struct ComparisonView {
     pub stale: bool,
     pub can_pin: bool,
     pub can_close: bool,
+    pub can_start: bool,
     pub revisions: Vec<String>,
     pub changed: Vec<String>,
     pub hidden: usize,
@@ -45,6 +47,12 @@ pub struct PreviewComparison {
 }
 
 impl PreviewComparison {
+    pub fn set_bases(&mut self, bases: HashMap<u64, String>) {
+        let compared = self.pair.as_ref().map(|pair| pair.number);
+        let held = compared.and_then(|number| self.bases.remove_entry(&number));
+        self.bases = held.into_iter().chain(bases).collect();
+    }
+
     pub fn begin_pair(
         &mut self,
         number: u64,

@@ -2,8 +2,9 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use gitvane_gpui::model::{
-    Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, SourceSyntax, SyntaxKind,
-    SyntaxLanguage, TokenCache, changed_word_ranges, flatten, syntax_emphases,
+    Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, ReviewRevisions, SourceOrigin,
+    SourceSyntax, SyntaxKind, SyntaxLanguage, TokenCache, changed_word_ranges, flatten,
+    syntax_emphases,
 };
 use gitvane_gpui::theme;
 use shared_types::{
@@ -105,6 +106,53 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
 }
 
 #[test]
+fn value_identifiers_and_embedded_code_keep_their_own_colors() {
+    let cases = [
+        (
+            "typescript",
+            "NAV_ITEMS.find(Promise, `a ${entry.id} b`);",
+            &[
+                (SyntaxKind::Constant, "NAV_ITEMS"),
+                (SyntaxKind::Function, "find"),
+                (SyntaxKind::Type, "Promise"),
+                (SyntaxKind::Property, "id"),
+            ][..],
+        ),
+        (
+            "csharp",
+            "class A : Base { Task Run(object o) { return Go<Job>(o as User, $\"a {entry.Id} b\"); } }",
+            &[
+                (SyntaxKind::Type, "Base"),
+                (SyntaxKind::Type, "Task"),
+                (SyntaxKind::Function, "Go"),
+                (SyntaxKind::Type, "Job"),
+                (SyntaxKind::Type, "User"),
+                (SyntaxKind::Property, "Id"),
+            ][..],
+        ),
+    ];
+    for (language, text, expected) in cases {
+        let found = kinds(text, language);
+        for (kind, token) in expected {
+            assert!(
+                found.contains(&(*kind, (*token).to_owned())),
+                "{language} {kind:?} {token} {found:?}"
+            );
+        }
+        assert!(
+            found.iter().any(|(kind, token)| *kind == SyntaxKind::String && token.contains('a')),
+            "{language} {found:?}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|(kind, token)| *kind == SyntaxKind::String && token.contains("entry")),
+            "{language} {found:?}"
+        );
+    }
+}
+
+#[test]
 fn changed_words_span_the_differing_middle() {
     let (before, after) = changed_word_ranges("let a = 1;", "let b = 1;");
     assert_eq!(before, Some(4..5));
@@ -179,4 +227,30 @@ fn a_hunk_inside_a_template_literal_is_colored_from_the_full_file() {
 
     assert!(keyword_on_code(&model));
     assert!(model.source_requests().is_empty());
+}
+
+#[test]
+fn a_provider_patch_is_coloured_from_its_fork_point_and_head() {
+    let mut renamed = file("make/new.mk", vec![hunk(false, Vec::new())]);
+    renamed.old_path = Some("Makefile".to_owned());
+    let mut model = DiffModel::default();
+    let generation = model.begin("make/new.mk");
+    model.apply(generation, Ok(vec![renamed]));
+    assert!(model.source_requests().is_empty());
+
+    model.set_review(ReviewRevisions { base: Some("base".to_owned()), head: "head".to_owned() });
+
+    let origins: Vec<_> =
+        model.source_requests().into_iter().map(|request| request.origin).collect();
+    assert_eq!(
+        origins,
+        [
+            SourceOrigin::ForkPoint {
+                base: "base".to_owned(),
+                head: "head".to_owned(),
+                path: "Makefile".to_owned(),
+            },
+            SourceOrigin::Revision { revision: "head".to_owned(), path: "make/new.mk".to_owned() },
+        ]
+    );
 }

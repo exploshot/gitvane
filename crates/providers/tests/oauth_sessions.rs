@@ -167,6 +167,7 @@ impl Fixture {
             grant: match self.kind {
                 ProviderKind::GitHub => ProviderOAuthGrant::DeviceCode,
                 ProviderKind::GitLab => ProviderOAuthGrant::AuthorizationCodePkce,
+                ProviderKind::Forgejo => unreachable!("Forgejo has no browser sign-in"),
             },
             scopes: vec![fixture_scope(self.kind).into()],
             credentials: self.credentials.clone(),
@@ -190,6 +191,7 @@ fn fixture_scope(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::GitHub => "repo",
         ProviderKind::GitLab => "api",
+        ProviderKind::Forgejo => unreachable!("Forgejo has no browser sign-in"),
     }
 }
 
@@ -221,6 +223,7 @@ async fn both_provider_refreshes_use_only_their_bound_endpoint_without_pkce_or_s
         let expected = match kind {
             ProviderKind::GitHub => GITHUB_TOKEN_URL,
             ProviderKind::GitLab => GITLAB_TOKEN_URL,
+            ProviderKind::Forgejo => unreachable!("Forgejo has no browser sign-in"),
         };
         assert_eq!(requests[0].0, expected);
         assert!(requests[0].1.contains(OLD_REFRESH));

@@ -11,8 +11,8 @@ use gitvane_core::remote_repository_events::RepositoryEvents;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Entity, EntityId, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Render, ScrollHandle, SharedString, Subscription,
-    WeakEntity, Window, deferred, div, px, rgb,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Point, Render, ScrollHandle, SharedString,
+    StyleRefinement, Subscription, WeakEntity, Window, deferred, div, px, rgb,
 };
 use providers::avatar::AvatarFetcher;
 
@@ -37,11 +37,11 @@ use crate::model::{
     RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes, ReviewTarget, ReviewVerdict, RunDraft,
     SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
     SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel,
-    TabRect, TabStatus, TaskBase, WizardStep, default_clone_folder, not_linked_line,
+    TabRect, TabStatus, TaskBase, WizardStep, default_clone_folder, local_listing_error,
     palette_entries, repository_display, shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{
-    FocusTrap, WindowControlHandler, dismissable_overlay, perform_window_control,
+    FocusTrap, IssueClick, WindowControlHandler, dismissable_overlay, perform_window_control,
     window_resize_edges,
 };
 use crate::organisms::{
@@ -71,13 +71,12 @@ use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
     AgentWorktreeRequested, AgentsView, DashboardEvent, DashboardView, FeedbackView,
-    ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, LocalPullRequestRequested,
-    MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged,
-    PullRequestPanel, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
-    ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
-    StatusFooter,
+    ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
+    LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
+    ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested, RepositoryEvent,
+    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
+    SettingsClosed, SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter,
 };
-use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderKind;
@@ -248,6 +247,7 @@ pub struct AppShell {
     source_focus: FocusHandle,
     focus_source: bool,
     settings: Option<Entity<SettingsView>>,
+    spaces: Option<Entity<SpacesView>>,
     focus_settings: bool,
     agents: Option<Entity<AgentsView>>,
     focus_agents: bool,
@@ -341,6 +341,7 @@ impl AppShell {
             source_focus: cx.focus_handle(),
             focus_source: false,
             settings: None,
+            spaces: None,
             focus_settings: false,
             agents: None,
             focus_agents: false,
@@ -432,6 +433,8 @@ impl AppShell {
                 this.open_local_pull_request(&event.path, event.id.clone(), cx)
             })
             .detach();
+            cx.subscribe(&panel, |this, _, event: &IssueRequested, cx| this.open_issue(event, cx))
+                .detach();
             cx.subscribe(&panel, |this, _, event: &ReviewRequested, cx| {
                 this.open_review(event.0.clone(), cx)
             })
@@ -519,7 +522,9 @@ impl AppShell {
                 let Some(shell) = this.upgrade() else { return };
                 shell.update(cx, |shell, cx| {
                     let before = shell.remote_health.health(Path::new(event.endpoint()));
-                    shell.remote_health.apply(&event);
+                    for recovered in shell.remote_health.apply(&event) {
+                        shell.retire_watch_stopped(recovered, cx);
+                    }
                     let after = shell.remote_health.health(Path::new(event.endpoint()));
                     let newly_stopped = after == Some(RemoteHealth::NotWatching) && before != after;
                     shell.apply_remote_invalidation(&event, newly_stopped, cx);
@@ -547,7 +552,7 @@ impl AppShell {
                     .filter_map(OpenRepository::view);
                 for view in views {
                     view.update(cx, |view, cx| {
-                        view.schedule_watch_refresh(RepositoryWatchImpact::everything(), cx)
+                        view.refresh_impact(&RepositoryWatchImpact::everything(), cx)
                     });
                 }
             }
@@ -558,6 +563,11 @@ impl AppShell {
         }
     }
 
+    fn retire_watch_stopped(&self, endpoint: String, cx: &mut Context<Self>) {
+        let key = MessageKey::bare(endpoint, MessageKind::RemoteWatchStopped);
+        self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+    }
+
     fn report_watch_stopped(&mut self, endpoint: String, cx: &mut Context<Self>) {
         let remote = self.remote_runtime();
         let name = match repository_display(Path::new(&endpoint), remote.as_deref()) {
@@ -566,6 +576,7 @@ impl AppShell {
         };
         let shell = cx.weak_entity();
         let messages = self.messages.clone();
+        let key = MessageKey::bare(endpoint.clone(), MessageKind::RemoteWatchStopped);
         let action = ToastAction::new(copy::REWATCH_REMOTE, move |_, cx| {
             let endpoint = endpoint.clone();
             if shell.update(cx, |shell, cx| shell.restart_watch(endpoint, cx)).is_err() {
@@ -574,13 +585,7 @@ impl AppShell {
             }
         });
         self.messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Error,
-                copy::REMOTE_WATCH_STOPPED,
-                Some(name),
-                Some(action),
-                cx,
-            )
+            messages.push_keyed_with_action(key, copy::REMOTE_WATCH_STOPPED, name, action, cx)
         });
     }
 
@@ -606,6 +611,7 @@ impl AppShell {
             {
                 shell.update(cx, |shell, cx| {
                     shell.remote_health.rewatched(&endpoint);
+                    shell.retire_watch_stopped(endpoint, cx);
                     cx.notify();
                 });
             }
@@ -647,9 +653,23 @@ impl AppShell {
             this.dashboard.update(cx, |dashboard, cx| dashboard.set_agent_runs(runs, cx));
         })
         .detach();
+        self.spaces =
+            backend.space_backend().map_err(|error| tracing::warn!(%error)).ok().map(|spaces| {
+                cx.new(|cx| SpacesView::new(spaces, jobs.clone(), messages.clone(), cx))
+            });
+        if let Some(spaces) = &self.spaces {
+            cx.subscribe(spaces, |this, _, event: &SpaceSettingsRequested, cx| {
+                this.open_settings(SettingsDestination::Managed(event.0), cx)
+            })
+            .detach();
+        }
+        let spaces = self.spaces.clone();
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
+            if let Some(spaces) = spaces {
+                view.attach_spaces(spaces, cx);
+            }
             view
         });
         cx.subscribe(&settings, move |this, _, _: &SettingsApplied, cx| {
@@ -894,10 +914,7 @@ impl AppShell {
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let label = SharedString::from(target.footer_label());
-        let linked_repository = self
-            .open_repository_views()
-            .into_iter()
-            .find(|view| view.read(cx).is_linked_to_target(&target));
+        let linked_repository = self.repository_of(&target, cx);
         let panes = self.review_panes.clone();
         let view = cx.new(|cx| {
             ReviewView::new(runtime, target, messages, jobs, linked_repository, panes, cx)
@@ -1102,18 +1119,7 @@ impl AppShell {
             for (path, label, load) in loads {
                 match load.await {
                     Ok(loaded) => {
-                        match loaded.local_listing_problem() {
-                            Some(LocalListing::Refused(reason)) => {
-                                failures.push(Error::LocalReviewRefused { reason: reason.clone() });
-                            }
-                            Some(LocalListing::Unavailable(reason)) => {
-                                failures.push(Error::Validation {
-                                    reason: not_linked_line(*reason).to_owned(),
-                                });
-                            }
-                            Some(LocalListing::Listed(_) | LocalListing::RemoteEndpoint) | None => {
-                            }
-                        }
+                        failures.extend(local_listing_error(&loaded));
                         groups.extend(LocalPullRequestGroup::of(path, label, &loaded));
                     }
                     Err(error) => failures.push(error),
@@ -1127,7 +1133,7 @@ impl AppShell {
             jobs,
             messages,
             Some(copy::JOB_LOADING_LOCAL_PRS),
-            JobTracking::finished(),
+            JobTracking::routine(),
             work,
             cx,
             move |shell, outcome, cx| {
@@ -1152,6 +1158,23 @@ impl AppShell {
                 }
             },
         );
+    }
+
+    fn repository_of(&self, target: &ReviewTarget, cx: &App) -> Option<Entity<RepositoryView>> {
+        self.open_repository_views()
+            .into_iter()
+            .find(|view| view.read(cx).is_linked_to_target(target))
+    }
+
+    fn open_issue(&mut self, request: &IssueRequested, cx: &mut Context<Self>) {
+        let Some(view) = self.repository_of(&request.target, cx) else {
+            let error = Error::Validation { reason: copy::PR_ISSUE_REPOSITORY_CLOSED.to_owned() };
+            return self.report(copy::PR_ISSUE_OPEN_FAILED, error, cx);
+        };
+        self.show_repository(&view, cx);
+        view.update(cx, |view, cx| {
+            view.open_issue(&request.key, IssueClick::Navigate, Point::default(), cx)
+        });
     }
 
     fn open_local_pull_request(&mut self, path: &Path, id: String, cx: &mut Context<Self>) {
@@ -1236,12 +1259,6 @@ impl AppShell {
     fn close_view(&mut self, view: EntityId, cx: &mut Context<Self>) {
         if let Some(index) = self.tab_of_view(view) {
             self.close_tab(index, cx);
-        }
-    }
-
-    fn reveal_preview(&mut self, view: EntityId, cx: &mut Context<Self>) {
-        if let Some(index) = self.tab_of_view(view) {
-            self.select_tab(index, cx);
         }
     }
 
@@ -1803,13 +1820,19 @@ impl AppShell {
             jobs,
             self.messages.clone(),
             Some(copy::JOB_LOADING_ACCOUNTS),
-            JobTracking::finished(),
+            JobTracking::routine(),
             accounts,
             cx,
             |this, outcome, cx| {
                 this.first_run = match outcome {
-                    Ok(accounts) if accounts.is_empty() => FirstRun::AwaitingRecents,
-                    Ok(_) => FirstRun::Done,
+                    Ok(loaded) => {
+                        let unconnected =
+                            loaded.accounts.is_empty() && loaded.unavailable.is_empty();
+                        for failure in loaded.unavailable {
+                            this.report(copy::ACCOUNTS_LOAD_FAILED, failure.error, cx);
+                        }
+                        if unconnected { FirstRun::AwaitingRecents } else { FirstRun::Done }
+                    }
                     Err(error) => {
                         this.report(copy::ACCOUNTS_LOAD_FAILED, error, cx);
                         FirstRun::Done
@@ -2211,6 +2234,9 @@ impl AppShell {
         if let Some(backend) = self.backend.clone() {
             view.update(cx, |view, cx| view.attach_managed(backend, cx));
         }
+        if let Some(spaces) = self.spaces.clone() {
+            view.update(cx, |view, cx| view.attach_spaces(spaces, cx));
+        }
         if self.store.is_some()
             && let Some(scope) = self.stored_diff_scope(cx)
         {
@@ -2239,7 +2265,6 @@ impl AppShell {
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)
             }
-            RepositoryEvent::PreviewOpened => this.reveal_preview(view.entity_id(), cx),
             RepositoryEvent::OpenSavedPullRequestView(id) => this
                 .update_pull_requests(cx, |panel, cx| {
                     panel.saved_action(SavedAction::Apply(SavedKind::View, id.clone()), cx)
@@ -2788,7 +2813,11 @@ impl Render for AppShell {
                 (ShellPage::Agents, _, Some(agents), _) => agents.clone().into_any_element(),
                 (ShellPage::PullRequests, _, _, _) => {
                     match self.dashboard.read(cx).pull_request_panel() {
-                        Some(panel) => panel.clone().into_any_element(),
+                        Some(panel) => div()
+                            .size_full()
+                            .child(panel.clone().cached(StyleRefinement::default().size_full()))
+                            .child(panel.read(cx).presence_layer())
+                            .into_any_element(),
                         None => self.dashboard.clone().into_any_element(),
                     }
                 }
@@ -3233,6 +3262,7 @@ impl Render for AppShell {
             .children(palette_overlay)
             .children(source_overlay)
             .children(forge_overlay)
+            .children(self.spaces.clone())
             .child(self.feedback.clone())
             .children(window_resize_edges(window))
     }

@@ -8,7 +8,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{Error, Result};
 
 use crate::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, Snapshot, WriteSet,
+    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::error::store_failure;
 use crate::sql::subjects::STORE_SUBJECT;
@@ -99,28 +99,26 @@ impl DurableEngine {
         key: &RecordKey,
         value: &V,
     ) -> Result<()> {
-        let mut writes = WriteSet::new();
-        writes.put(keyspace, key, value)?;
-        self.commit(writes)
+        self.commit_optimistic(|_| {
+            let mut writes = WriteSet::new();
+            writes.put(keyspace, key, value)?;
+            Ok((writes, ()))
+        })
     }
 
-    pub(crate) fn delete_if_present<V: DeserializeOwned>(
+    pub(crate) fn delete_if_present<V>(
         &self,
         keyspace: &Keyspace<V>,
         key: &RecordKey,
     ) -> Result<bool> {
-        let engine = self.handle()?;
-        let Some(record) = engine.snapshot()?.get(keyspace, key)? else {
-            return Ok(false);
-        };
-        let mut writes = WriteSet::new();
-        writes.delete_if(keyspace, key, record.version)?;
-        engine.submit(writes)?.wait()?;
-        Ok(true)
-    }
-
-    pub(crate) fn commit(&self, writes: WriteSet) -> Result<()> {
-        self.handle()?.submit(writes)?.wait().map(drop)
+        self.commit_optimistic(|snapshot| {
+            let present = snapshot.version(keyspace, key)? != RecordVersion::ABSENT;
+            let mut writes = WriteSet::new();
+            if present {
+                writes.delete(keyspace, key)?;
+            }
+            Ok((writes, present))
+        })
     }
 
     pub(crate) fn commit_optimistic<T>(

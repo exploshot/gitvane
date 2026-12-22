@@ -65,6 +65,7 @@ fn data() -> RepositoryData {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        open_sequence: None,
     }
 }
 
@@ -563,6 +564,7 @@ fn applied_outcome() -> BranchIntegrationOutcome {
         moved_commits: 2,
         moved_commit_ids: vec![HEAD_OID.to_owned(), FEATURE_OID.to_owned()],
         undo_ref: "refs/heads/main@{1}".to_owned(),
+        leftover: None,
     }
 }
 

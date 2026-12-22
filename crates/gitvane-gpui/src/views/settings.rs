@@ -51,8 +51,9 @@ use crate::model::{
     appearance_draft, category_group, live_effect, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
-    ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState, appearance_preview,
-    empty_state, managed_row, muted_row, settings_group, settings_groups, value_row,
+    DialogFocus, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState,
+    appearance_preview, empty_state, managed_row, muted_row, settings_group, settings_groups,
+    value_row,
 };
 use crate::organisms::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
@@ -62,6 +63,7 @@ use crate::organisms::{
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::theme;
+use crate::views::SpacesView;
 use shared_types::durable::{KeyboardSettings, parse_syntax_color};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
@@ -180,9 +182,11 @@ pub struct SettingsView {
     snapshot_usage_loading: bool,
     saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
+    account_focus: DialogFocus,
     engine: engine::EngineState,
     layers: layers::LayersState,
     models: model_providers::ModelProvidersState,
+    spaces: Option<Entity<SpacesView>>,
 }
 
 impl SettingsView {
@@ -229,9 +233,11 @@ impl SettingsView {
             snapshot_usage_loading: false,
             saved_tabs: None,
             accounts: accounts::AccountsState::default(),
+            account_focus: DialogFocus::new(cx),
             engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
             models: model_providers::ModelProvidersState::default(),
+            spaces: None,
         };
         view.refresh_shortcuts(cx);
         view.refresh_saved_tabs(cx);
@@ -241,9 +247,13 @@ impl SettingsView {
 
     pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
         self.backend = Some(backend);
-        self.load_signing(cx);
         self.load_agent_status(cx);
         self.load_snapshot_usage(cx);
+    }
+
+    pub fn attach_spaces(&mut self, spaces: Entity<SpacesView>, cx: &mut Context<Self>) {
+        cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
+        self.spaces = Some(spaces);
     }
 
     fn load_signing(&mut self, cx: &mut Context<Self>) {
@@ -299,7 +309,7 @@ impl SettingsView {
 
     pub fn set_repository(&mut self, repository: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.repository == repository {
-            return self.load_signing(cx);
+            return;
         }
         self.repository = repository;
         self.outcome.clear();
@@ -314,6 +324,7 @@ impl SettingsView {
     }
 
     pub fn open_at(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
+        self.load_signing(cx);
         match destination {
             SettingsDestination::Global => self.set_scope(SettingScope::Global, cx),
             SettingsDestination::Repository => self.set_scope(SettingScope::Repository, cx),
@@ -324,6 +335,7 @@ impl SettingsView {
 
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.commit_editing(cx);
+        self.accounts.form.close();
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -421,6 +433,7 @@ impl SettingsView {
         }
         self.outcome.clear();
         self.accounts.clear_tracker_removal();
+        self.accounts.form.close();
         self.engine.clear_revoke();
         self.managed = Some((page, ManagedState::Loading));
         self.clear_editing(cx);
@@ -441,6 +454,11 @@ impl SettingsView {
         };
         if page == ManagedPage::GitAccounts {
             self.refresh_gitvane(cx);
+        }
+        if page == ManagedPage::TeamSpace
+            && let Some(spaces) = &self.spaces
+        {
+            spaces.update(cx, |spaces, cx| spaces.reload(cx));
         }
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let loading = backend.load(page, self.repository.as_deref(), self.model.scope());
@@ -1511,6 +1529,7 @@ impl SettingsView {
 
     fn managed_body(&self, page: ManagedPage, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let entries = match state {
+            _ if page == ManagedPage::TeamSpace => Vec::new(),
             ManagedState::Loading => {
                 vec![skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()]
             }
@@ -1535,6 +1554,10 @@ impl SettingsView {
         };
         let section = match page {
             ManagedPage::GitAccounts => Some(self.accounts_section(cx)),
+            ManagedPage::TeamSpace => Some(match &self.spaces {
+                Some(spaces) => SpacesView::page(spaces, cx),
+                None => muted_row(copy::SPACE_UNAVAILABLE),
+            }),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
             ManagedPage::EngineRemotes | ManagedPage::Companion => Some(self.revoke_section(cx)),
             _ => None,
@@ -1804,6 +1827,7 @@ impl Render for SettingsView {
             &on_managed,
         );
         let page = self.render_page(&page, window, cx);
+        let account_modal = self.account_modal(window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
             copy::SETTINGS_CLOSE,
@@ -1832,6 +1856,7 @@ impl Render for SettingsView {
             self.live_effect_aside(cx),
         )
         .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
+        .children(account_modal)
         .track_focus(&self.focus)
         .when(self.recording.is_some() || self.editing.is_some(), |view| {
             view.key_context(TAB_OWNER_CONTEXT)

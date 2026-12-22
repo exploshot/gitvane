@@ -89,8 +89,7 @@ pub struct RemoteClient<P, R> {
     slots: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
     reservation: u32,
-    buffered_bytes: usize,
-    admission_timeout: Duration,
+    limits: TransportLimits,
     invalidations: Option<ClientInvalidations>,
     progress: Option<ClientCloneProgress>,
     workers: Option<ClientWorkerOutput>,
@@ -196,8 +195,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let slots = Arc::new(Semaphore::new(limits.pending));
         let bytes = Arc::new(Semaphore::new(limits.buffered_bytes));
         let reservation = frame_reservation(&limits)?;
-        let buffered_bytes = limits.buffered_bytes;
-        let admission_timeout = limits.request_timeout;
+        let client_limits = limits.clone();
         let (events, disconnected, invalidations) = client_invalidation_channel();
         let (frames, progress_disconnected, progress) = client_clone_progress_channel();
         let (outputs, workers) = client_worker_output_channel();
@@ -239,8 +237,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             slots,
             bytes,
             reservation,
-            buffered_bytes,
-            admission_timeout,
+            limits: client_limits,
             invalidations: Some(invalidations),
             progress: Some(progress),
             workers: Some(workers),
@@ -343,7 +340,9 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             Err(_) if self.sender.is_closed() => return Err(self.closed_error().await),
             Err(_) => return Err(transport("client request capacity exhausted")),
         };
-        let measuring = self.admit_bytes(self.reservation).await?;
+        let response_bytes = self.limits.reserved_response_bytes(&params);
+        let floor = if params.expected_response_bytes().is_some() { 0 } else { self.reservation };
+        let measuring = self.admit_bytes(floor).await?;
         let request = RpcRequest {
             jsonrpc: JsonRpcVersion::V2,
             protocol_version: REMOTE_PROTOCOL_VERSION,
@@ -355,16 +354,16 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             params,
         };
         let frame_len = self.binding.transfer_request_len(&request)?;
-        let reservation = self.reservation.max(
+        let reservation = floor.max(
             u32::try_from(
                 frame_len
                     .checked_mul(REQUEST_BUFFER_COPIES)
-                    .and_then(|bytes| bytes.checked_add(self.welcome.response_bytes))
+                    .and_then(|bytes| bytes.checked_add(response_bytes))
                     .ok_or_else(|| transport("client byte reservation overflows"))?,
             )
             .map_err(|_| transport("client byte reservation exceeds permits"))?,
         );
-        if reservation as usize > self.buffered_bytes {
+        if reservation as usize > self.limits.buffered_bytes {
             return Err(transport("client request byte capacity exhausted"));
         }
         drop(measuring);
@@ -427,7 +426,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 () = self.sender.closed() => Err(self.closed_error().await),
             }
         };
-        match timeout(self.admission_timeout, admission).await {
+        match timeout(self.limits.request_timeout, admission).await {
             Ok(result) => result,
             Err(_) if self.sender.is_closed() => Err(self.closed_error().await),
             Err(_) => Err(transport(ADMISSION_TIMED_OUT)),
@@ -555,7 +554,8 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             sequence = sequence.checked_add(1).ok_or_else(|| transport("request identifiers exhausted"))?;
                             entry.request.id = RequestId::new(sequence)?;
                             let frame = binding.encode_transfer_request(&entry.request)?;
-                            if frame.len() * REQUEST_BUFFER_COPIES + limits.response_bytes > entry.bytes {
+                            let reserved_response = limits.reserved_response_bytes(&entry.request.params);
+                            if frame.len() * REQUEST_BUFFER_COPIES + reserved_response > entry.bytes {
                                 return Err(transport("request identifier growth exceeds reservation"));
                             }
                             if entry.bytes > limits.buffered_bytes - bytes { return Err(transport("client request byte capacity exhausted")); }

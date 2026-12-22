@@ -28,3 +28,9 @@ pub struct SavedWindowBounds {
     pub mode: WindowMode,
     pub display_id: Option<String>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SavedPaneWidths {
+    pub nav: f32,
+    pub detail: f32,
+}

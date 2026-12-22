@@ -6,8 +6,8 @@ use shared_errors::Error;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
     BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
-    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, CommitNode, DestructiveOperation,
-    RefKind, RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
+    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, DestructiveOperation, RefKind,
+    RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
     StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
     SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
     SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrlScheme,
@@ -16,13 +16,14 @@ use shared_types::{
 };
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::team_document_sync::TeamDocumentSyncRequest;
+use workspace_runtime::team_identity::RebindPlan;
 
 use super::Listing;
 use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::context_menu::ContextTarget;
 use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
-use super::submodule_history::SubmoduleHistory;
+use super::submodule_history::{SubmoduleHistory, SubmodulePage};
 use crate::copy;
 use crate::element_ids;
 
@@ -119,8 +120,8 @@ impl ManagementTab {
             }
             Self::Worktrees | Self::Submodules => return None,
         };
-        let secondary = (self == Self::TeamDocuments)
-            .then_some((copy::TEAM_DOCUMENT_CREATE, ManagementAction::CreateTeamDocument));
+        let secondary =
+            if self == Self::TeamDocuments { TEAM_DOCUMENT_ACTIONS } else { Default::default() };
         Some(ManagementInput { fields, option_label: option, submit_label, submit, secondary })
     }
 }
@@ -137,11 +138,15 @@ pub const BRANCH_INPUT: ManagementInput = ManagementInput {
     option_label: None,
     submit_label: copy::BRANCH_CREATE,
     submit: ManagementAction::CreateBranch,
-    secondary: None,
+    secondary: &[],
 };
 const REMOTE_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_NAME, copy::REMOTE_NAME_PLACEHOLDER),
     field(copy::FIELD_URL, copy::REMOTE_URL_PLACEHOLDER),
+];
+const TEAM_DOCUMENT_ACTIONS: &[(&str, ManagementAction)] = &[
+    (copy::TEAM_DOCUMENT_REBIND, ManagementAction::RebindTeamDocument),
+    (copy::TEAM_DOCUMENT_CREATE, ManagementAction::CreateTeamDocument),
 ];
 const TEAM_DOCUMENT_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_DOCUMENT, copy::TEAM_DOCUMENT_PLACEHOLDER),
@@ -167,7 +172,7 @@ pub struct ManagementInput {
     pub option_label: Option<&'static str>,
     pub submit_label: &'static str,
     pub submit: ManagementAction,
-    pub secondary: Option<(&'static str, ManagementAction)>,
+    pub secondary: &'static [(&'static str, ManagementAction)],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +186,7 @@ pub enum ManagementAction {
     AddRemote,
     SyncTeamDocument,
     CreateTeamDocument,
+    RebindTeamDocument,
     RenameRemote(usize),
     RemoveRemote(usize),
     RemoveWorktree(usize),
@@ -398,7 +404,7 @@ pub struct RequestPlan<R> {
 }
 
 pub type TeamDocumentSyncPlan = RequestPlan<TeamDocumentSyncRequest>;
-pub type TeamDocumentCreatePlan = RequestPlan<String>;
+pub type TeamDocumentNamePlan = RequestPlan<String>;
 pub type SubtreePushPlan = RequestPlan<SubtreePushRequest>;
 
 #[derive(Debug, Clone)]
@@ -465,10 +471,12 @@ enum Pending {
     RemoveSubmodule(usize),
     CheckoutSubmoduleCommit(usize),
     RemoveRemote(usize),
+    RebindTeamDocuments,
 }
 
 #[derive(Debug, Default)]
 pub struct ManagementModel {
+    rebind: Option<RebindPlan>,
     tab: Option<ManagementTab>,
     drafts: [String; MANAGEMENT_FIELD_COUNT],
     focus: FieldFocus<usize>,
@@ -706,9 +714,9 @@ impl ManagementModel {
         }
     }
 
-    pub fn apply_history(&mut self, path: &str, nodes: Vec<CommitNode>, more: bool) {
+    pub fn apply_history(&mut self, path: &str, page: SubmodulePage) {
         if self.inspected_path() == Some(path) {
-            self.history.set(nodes, more);
+            self.history.set(page);
         }
     }
 
@@ -958,6 +966,21 @@ impl ManagementModel {
         self.live_lease(index).map(|lease| lease.lease_id.clone())
     }
 
+    pub fn request_rebind(&mut self, plan: RebindPlan) {
+        if self.tab == Some(ManagementTab::TeamDocuments) {
+            self.rebind = Some(plan);
+            self.pending = Some(Pending::RebindTeamDocuments);
+        }
+    }
+
+    pub fn take_rebind(&mut self) -> Option<RebindPlan> {
+        if self.pending != Some(Pending::RebindTeamDocuments) {
+            return None;
+        }
+        self.pending = None;
+        self.rebind.take()
+    }
+
     pub fn pending_blocked(&self) -> bool {
         self.pending.is_some_and(|pending| self.blocked(pending))
     }
@@ -979,7 +1002,8 @@ impl ManagementModel {
             | Pending::RemoveSelectedBranches
             | Pending::RemoveSubmodule(_)
             | Pending::CheckoutSubmoduleCommit(_)
-            | Pending::RemoveRemote(_) => false,
+            | Pending::RemoveRemote(_)
+            | Pending::RebindTeamDocuments => false,
         }
     }
 
@@ -1044,13 +1068,6 @@ impl ManagementModel {
         self.pending = None;
         self.pending_path = None;
         self.consequence = None;
-    }
-
-    pub fn submodule_confirming(&self) -> bool {
-        matches!(
-            self.pending,
-            Some(Pending::RemoveSubmodule(_) | Pending::CheckoutSubmoduleCommit(_))
-        )
     }
 
     pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {
@@ -1134,6 +1151,20 @@ impl ManagementModel {
                     subject: copy::remove_remote_subject(&remote.name),
                 })
             }
+            Pending::RebindTeamDocuments => {
+                let plan = self.rebind.as_ref()?;
+                Some(ManagementConfirmation {
+                    title: copy::REBIND_TITLE,
+                    warning: copy::REBIND_WARNING,
+                    confirm: copy::REBIND_CONFIRM,
+                    subject: copy::rebind_subject(
+                        plan.documents,
+                        plan.trusted_devices,
+                        &plan.unreachable,
+                        &plan.repository,
+                    ),
+                })
+            }
             Pending::RemoveBranch(index) => {
                 let row = self.health_row_at(index)?;
                 Some(ManagementConfirmation {
@@ -1187,7 +1218,7 @@ impl ManagementModel {
                 job: copy::JOB_PRUNING_WORKTREES,
                 failure: copy::WORKTREES_PRUNE_FAILED,
             }),
-            Pending::BreakLease(_) => None,
+            Pending::BreakLease(_) | Pending::RebindTeamDocuments => None,
             Pending::DropStash(index) => stashes.get(index).map(drop_stash_plan),
             Pending::RemoveBranch(index) => self.branch_removal_plan(index),
             Pending::RemoveSelectedBranches => None,
@@ -1266,12 +1297,23 @@ impl ManagementModel {
         })
     }
 
-    pub fn create_team_document(&self) -> Result<TeamDocumentCreatePlan, ManagementRefusal> {
-        Ok(RequestPlan {
-            request: self.team_document_name()?.to_owned(),
-            job: copy::JOB_CREATING_TEAM_DOCUMENT,
-            failure: copy::TEAM_DOCUMENT_CREATE_FAILED,
-        })
+    pub fn create_team_document(&self) -> Result<TeamDocumentNamePlan, ManagementRefusal> {
+        self.name_team_document(copy::JOB_CREATING_TEAM_DOCUMENT, copy::TEAM_DOCUMENT_CREATE_FAILED)
+    }
+
+    pub fn rebind_team_document(&self) -> Result<TeamDocumentNamePlan, ManagementRefusal> {
+        self.name_team_document(
+            copy::JOB_PLANNING_TEAM_DOCUMENT_REBIND,
+            copy::TEAM_DOCUMENT_REBIND_FAILED,
+        )
+    }
+
+    fn name_team_document(
+        &self,
+        job: &'static str,
+        failure: &'static str,
+    ) -> Result<TeamDocumentNamePlan, ManagementRefusal> {
+        Ok(RequestPlan { request: self.team_document_name()?.to_owned(), job, failure })
     }
 
     pub fn rename_remote(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
@@ -1363,6 +1405,7 @@ impl ManagementModel {
             | ManagementAction::AddRemote
             | ManagementAction::SyncTeamDocument
             | ManagementAction::CreateTeamDocument
+            | ManagementAction::RebindTeamDocument
             | ManagementAction::RenameRemote(_)
             | ManagementAction::RemoveRemote(_)
             | ManagementAction::RemoveWorktree(_)

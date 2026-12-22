@@ -27,7 +27,8 @@ pub const BACKUP_RETENTION: usize = 5;
 const BACKUP_SUFFIX_BYTES: usize = 8;
 const BACKUP_SUFFIX_HEX_DIGITS: usize = BACKUP_SUFFIX_BYTES * 2;
 const ARBITER_ATTEMPTS: usize = 50;
-const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
+const CONTROL_ATTEMPTS: usize = 500;
+const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
 const CONTROL: &str = "gitvane-lease-control";
 const RUN_LOCK: &str = "gitvane-lease-run";
@@ -411,7 +412,7 @@ impl RepositoryLocalLeaseBackend {
         let (lock, state) = existing_lock(self)?;
         let mut control = existing_control(self)?;
         established(&lock, &state, &control)?;
-        flock(&control, FlockOperation::LockExclusive).map_err(io)?;
+        hold_within(&control, CONTROL_ATTEMPTS, || LeaseError::Occupied)?;
         let old = frame(&control, &state.instance, state.lock)?;
         if old.record.holder().lease_id().to_hex() == lease_id
             && old.record.status() == RepositoryLeaseStatus::Broken
@@ -491,7 +492,7 @@ impl RepositoryLocalLeasePermit {
     }
 
     fn close_record(&mut self, notify: bool) -> LeaseResult<()> {
-        flock(&self.control, FlockOperation::LockExclusive).map_err(io)?;
+        hold_within(&self.control, CONTROL_ATTEMPTS, || pending(&self.grant))?;
         if lock_rotated(&self.control, &self.instance, self.lock_id)? {
             return Err(fenced(&self.grant));
         }
@@ -619,7 +620,14 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
             return Ok(());
         }
         let validation = self.backend.validate();
-        let close = self.close_record(true);
+        let close = match self.close_record(true) {
+            Err(LeaseError::RepositoryLeasePending { .. }) => {
+                tracing::warn!("repository lease record left for the next holder to supersede");
+                self.record_closed = true;
+                Ok(())
+            }
+            close => close,
+        };
         let release = close.and_then(|()| {
             flock(&self.lock, FlockOperation::Unlock).map_err(io)?;
             if let Some(coordination_guard) = &self.coordination_guard {
@@ -708,7 +716,7 @@ impl RepositoryLocalLeaseBackend {
                     if incumbent.record.status() != RepositoryLeaseStatus::Broken {
                         return Err(LeaseError::Occupied);
                     }
-                    flock(&control, FlockOperation::LockExclusive).map_err(io)?;
+                    hold_within(&control, CONTROL_ATTEMPTS, || occupied(&incumbent.record))?;
                     let current = frame(&control, &state.instance, state.lock)?;
                     if current.record.status() != RepositoryLeaseStatus::Broken {
                         return Err(LeaseError::Occupied);
@@ -812,7 +820,7 @@ impl RepositoryLocalLeaseBackend {
         if initialized {
             established(&lock, &state, &control)?;
         }
-        flock(&control, FlockOperation::LockExclusive).map_err(io)?;
+        hold_within(&control, CONTROL_ATTEMPTS, || LeaseError::Occupied)?;
         let old =
             if initialized { Some(frame(&control, &state.instance, state.lock)?) } else { None };
         let fence = match old.as_ref() {
@@ -1279,14 +1287,22 @@ fn arbiter(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> {
     .map_err(io)?
     .into();
     regular(&file)?;
-    for _ in 0..ARBITER_ATTEMPTS {
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => return Ok(file),
-            Err(error) if error == Errno::WOULDBLOCK => std::thread::sleep(ARBITER_RETRY),
+    hold_within(&file, ARBITER_ATTEMPTS, || LeaseError::Occupied)?;
+    Ok(file)
+}
+fn hold_within(
+    file: &File,
+    attempts: usize,
+    refusal: impl FnOnce() -> LeaseError,
+) -> LeaseResult<()> {
+    for _ in 0..attempts {
+        match flock(file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(error) if error == Errno::WOULDBLOCK => std::thread::sleep(LOCK_RETRY),
             Err(error) => return Err(io(error)),
         }
     }
-    Err(LeaseError::Occupied)
+    Err(refusal())
 }
 fn coordinate_checkout(backend: &RepositoryLocalLeaseBackend, run: bool) -> LeaseResult<File> {
     let file: File = openat(

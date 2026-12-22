@@ -1,12 +1,16 @@
 use shared_errors::Error;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
-use store::{list_recent_repositories, replace_recent_repositories};
+use store::{
+    list_recent_repositories, record_recent_repository, remove_recent_repository,
+    replace_recent_repositories,
+};
 
 use crate::sql_support::scratch;
 
 const PATH_A: &str = "/work/alpha";
 const PATH_B: &str = "/work/beta";
+const PATH_C: &str = "/work/gamma";
 const FIXTURE_FLOOR: usize = 1;
 
 fn open_in(directory: &std::path::Path) -> Engine {
@@ -62,4 +66,25 @@ fn profiles_are_isolated_and_invalid_replace_preserves_rows() {
         .expect("reload development");
     assert!(other.len() >= FIXTURE_FLOOR);
     assert_eq!(other, development);
+}
+
+#[test]
+fn a_repository_removed_while_another_is_recorded_stays_removed() {
+    let directory = scratch();
+    let connection = open_in(directory.path());
+    let profile = RecentRepositoryProfile::Release;
+    replace_recent_repositories(&connection, profile, &[entry(PATH_A, 1), entry(PATH_B, 2)])
+        .expect("seed release");
+    let removed = std::cell::Cell::new(false);
+
+    record_recent_repository(&connection, profile, &entry(PATH_C, 1), |_| {
+        if !removed.replace(true) {
+            remove_recent_repository(&connection, profile, PATH_A)?;
+        }
+        Ok(false)
+    })
+    .expect("record");
+
+    let listed = list_recent_repositories(&connection, profile).expect("list");
+    assert_eq!(listed, vec![entry(PATH_C, 3), entry(PATH_B, 2)]);
 }

@@ -184,6 +184,7 @@ impl RunServices {
             pending_recovery_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
+            live_logs: Arc::new(LiveLogs::default()),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
             dispatch_backoff: Arc::new(AsyncMutex::new(DispatchBackoff::default())),
             history_root: None,
@@ -336,7 +337,7 @@ impl RunServices {
         self
     }
 
-    pub(super) fn permits_run(&self, run_id: AgentRunId) -> Result<bool> {
+    pub fn permits_run(&self, run_id: AgentRunId) -> Result<bool> {
         match &self.command_run_ids {
             Some(ids) => Ok(ids.lock().map_err(|_| persistence())?.contains(&run_id)),
             None => Ok(true),
@@ -346,6 +347,10 @@ impl RunServices {
     pub fn with_bus(mut self, bus: BusService) -> Self {
         self.bus = Some(bus);
         self
+    }
+
+    pub fn lease_service(&self) -> Arc<LeaseService> {
+        Arc::clone(&self.leases)
     }
 
     pub fn bus(&self) -> Option<&BusService> {

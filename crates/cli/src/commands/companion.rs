@@ -255,7 +255,7 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
     let runs = Arc::new(move || services.clone());
     let host = Arc::new(CompanionHost::new(Arc::new(session), runs, providers));
     let key = local_device(&local_key_vault())?;
-    let (endpoint, _) = bind_team_endpoint(&key, || Ok(Vec::new())).await?;
+    let (endpoint, _) = bind_team_endpoint(&key, || Ok(Vec::new()), None).await?;
     let served = async {
         if pair {
             let (relay, addresses) = endpoint.companion_routes().await;

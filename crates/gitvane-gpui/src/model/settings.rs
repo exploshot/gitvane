@@ -137,7 +137,9 @@ pub const fn category_group(category: SettingCategory) -> SettingGroup {
 pub const fn page_group(page: ManagedPage) -> SettingGroup {
     match page {
         ManagedPage::EngineRemotes => SettingGroup::Git,
-        ManagedPage::GitAccounts | ManagedPage::Companion => SettingGroup::Connections,
+        ManagedPage::GitAccounts | ManagedPage::TeamSpace | ManagedPage::Companion => {
+            SettingGroup::Connections
+        }
         ManagedPage::ModelProviders | ManagedPage::GuestImage | ManagedPage::UserLayers => {
             SettingGroup::Orchestration
         }

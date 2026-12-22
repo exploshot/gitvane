@@ -192,24 +192,25 @@ pub fn process_cache_snapshot(
     let freshness = derive_freshness(snapshot.state.as_ref(), now)?;
     let truncated = snapshot.next_cursor.is_some();
     let offset = (page as usize) * (limit as usize);
-    let items: Vec<NormalizedPullRequest> = snapshot
+    let mut remaining = snapshot
         .items
         .into_iter()
         .filter(|item| match &state_filter {
             Some(filter) => map_store_pr_state_to_filter(item.state) == *filter,
             None => true,
         })
-        .skip(offset)
-        .take(limit as usize)
-        .map(normalize_pull_request)
-        .collect();
+        .skip(offset);
+    let items: Vec<NormalizedPullRequest> =
+        remaining.by_ref().take(limit as usize).map(normalize_pull_request).collect();
     let returned = items.len();
+    let has_more = remaining.next().is_some();
 
     Ok(PrPageResponse {
         items,
         page,
         limit,
         returned,
+        has_more,
         truncated,
         freshness,
         provider_account_id,

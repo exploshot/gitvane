@@ -107,6 +107,45 @@ impl RunServices {
         }))
     }
 
+    pub async fn owner_lost(&self, run_id: AgentRunId) -> Result<bool> {
+        Ok(self.lost_revision(run_id).await?.is_some())
+    }
+
+    async fn lost_revision(&self, run_id: AgentRunId) -> Result<Option<u64>> {
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_record(&record)?;
+        let lost = matches!(
+            record.run.state,
+            RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
+        ) && !self.owner_live(&record)?;
+        Ok(lost.then_some(record.run.revision))
+    }
+
+    pub(crate) async fn settle_lost(&self, run_id: AgentRunId) -> Result<Option<AgentRun>> {
+        let Some(revision) = self.lost_revision(run_id).await? else {
+            return Ok(None);
+        };
+        if self.dispatch_lock.try_lock().is_err() {
+            return Ok(None);
+        }
+        tokio::time::sleep(OWNER_LOSS_CONFIRMATION).await;
+        let Ok(_dispatch) = self.dispatch_lock.try_lock() else {
+            return Ok(None);
+        };
+        if self.lost_revision(run_id).await? != Some(revision)
+            || self.live.lock().await.contains_key(&run_id)
+        {
+            return Ok(None);
+        }
+        match Box::pin(self.reconcile_inner(ReconcileScope::Run(run_id))).await {
+            Ok(_) | Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {}
+            Err(error) => return Err(error),
+        }
+        self.start_queue_worker();
+        self.queue_notify.notify_one();
+        Ok(Some(self.store.get_agent_run(run_id).await?.run))
+    }
+
     pub(super) fn owner_conflict(&self, record: &AgentRunRecord) -> Result<Error> {
         if self.owner_live(record)? {
             return Ok(run_error(AgentRunError::LeaseOccupied {

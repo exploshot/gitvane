@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use serde::Serialize;
 use shared_errors::{RelaySpaceError, Result};
 use shared_types::{SpaceDevice, SpaceRole, SpaceStatus};
 use subtle::ConstantTimeEq;
@@ -7,14 +8,14 @@ use zeroize::Zeroizing;
 
 use super::SpaceId;
 use super::code::{DeviceCode, validate_label};
-use super::envelope::{Draft, EntryKind, Envelope};
+use super::envelope::{Draft, ENTRY_DOMAIN, EntryKind, Envelope};
 use super::record::{
     KeyUse, MAX_SPACE_DEVICES, Member, MemberId, NONCE_BYTES, Place, RecordClear, RecordId, Slot,
     derived,
 };
 use super::secret::{Secret, SpaceIdentity, random, random_secret};
 use super::wire::{Reader, malformed, push_text, refuse};
-use crate::identity::{DeviceId, KEY_BYTES, encode_hex};
+use crate::identity::{DeviceId, KEY_BYTES, device_hex, encode_hex};
 
 const NO_PREVIOUS: [u8; KEY_BYTES] = [0; KEY_BYTES];
 
@@ -39,6 +40,17 @@ pub enum SpaceChange<'a> {
     Recovery(Option<(&'a DeviceCode, RecordId)>),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordChange {
+    pub record: RecordId,
+    #[serde(serialize_with = "device_hex")]
+    pub signer: DeviceId,
+    pub signed_by_recovery: bool,
+    pub recovery_changed: bool,
+    pub removed: Vec<SpaceDevice>,
+}
+
 struct Epoch {
     record: RecordId,
     number: u64,
@@ -50,6 +62,15 @@ struct Epoch {
 impl Epoch {
     fn member(&self, device: DeviceId) -> Option<&Member> {
         self.members.iter().find(|member| member.device == device)
+    }
+
+    fn recovery(&self) -> Option<DeviceId> {
+        let recovery = |member: &&Member| member.role == SpaceRole::Recovery;
+        self.members.iter().find(recovery).map(|member| member.device)
+    }
+
+    fn is_recovery(&self, device: DeviceId) -> bool {
+        self.recovery() == Some(device)
     }
 
     fn require_admin(&self, device: DeviceId) -> Result<&Member> {
@@ -85,7 +106,7 @@ struct Record<'a> {
 
 impl<'a> Record<'a> {
     fn parse(bytes: &'a [u8], space: SpaceId) -> Result<Self> {
-        let envelope = Envelope::parse(bytes, space)?;
+        let envelope = Envelope::parse(bytes, space, ENTRY_DOMAIN)?;
         if envelope.kind != EntryKind::Epoch {
             return Err(malformed());
         }
@@ -126,15 +147,22 @@ impl<'a> Record<'a> {
         Ok((Epoch { record: self.id, number, signer, members, key }, previous))
     }
 
+    fn lists_admin(&self, device: DeviceId) -> bool {
+        self.clear
+            .slots
+            .iter()
+            .any(|slot| slot.member.device == device && slot.member.role.is_admin())
+    }
+
     fn require_genesis(&self) -> Result<()> {
         if self.envelope.link != NO_PREVIOUS {
             return Err(refuse(RelaySpaceError::BrokenChain));
         }
-        let signed_by_admin =
-            self.clear.slots.iter().any(|slot| {
-                slot.member.device == self.envelope.author && slot.member.role.is_admin()
-            });
-        if signed_by_admin { Ok(()) } else { Err(refuse(RelaySpaceError::NotAdmin)) }
+        if self.lists_admin(self.envelope.author) {
+            Ok(())
+        } else {
+            Err(refuse(RelaySpaceError::NotAdmin))
+        }
     }
 }
 
@@ -158,6 +186,7 @@ fn seal_record(
         push_text(&mut body, &member.label)?;
     }
     Draft {
+        domain: ENTRY_DOMAIN,
         kind: EntryKind::Epoch,
         space: place.space,
         link: place.previous,
@@ -240,6 +269,28 @@ impl SpaceKeys {
         Ok(Self { space, genesis: record.id, earlier, spent, head })
     }
 
+    pub fn followed(
+        space: SpaceId,
+        identity: &SpaceIdentity,
+        pin: RecordId,
+        log: &[&[u8]],
+    ) -> Result<Self> {
+        let known: Vec<Record<'_>> =
+            log.iter().flat_map(|bytes| Record::parse(bytes, space)).collect();
+        let mut head = known
+            .iter()
+            .find(|record| record.id == pin)
+            .ok_or_else(|| refuse(RelaySpaceError::UnknownEpoch))?;
+        while let Some(child) = known.iter().find(|child| {
+            child.envelope.link == *head.id.as_bytes()
+                && Some(child.clear.epoch) == head.clear.epoch.checked_add(1)
+                && head.lists_admin(child.envelope.author)
+        }) {
+            head = child;
+        }
+        Self::pinned(space, head.id, identity, log.iter().copied())
+    }
+
     pub fn accept(&mut self, identity: &SpaceIdentity, bytes: &[u8]) -> Result<Acceptance> {
         let record = Record::parse(bytes, self.space)?;
         if self.epoch(record.id).is_some() {
@@ -313,18 +364,72 @@ impl SpaceKeys {
         self.head.signer
     }
 
-    pub fn status(&self) -> SpaceStatus {
-        let devices = self
-            .head
-            .members
-            .iter()
-            .map(|member| SpaceDevice {
-                device_id: member.device.to_hex(),
-                member_id: encode_hex(&member.member),
-                role: member.role,
-                label: member.label.clone(),
+    pub fn holds(&self, record: RecordId) -> bool {
+        self.epoch(record).is_some()
+    }
+
+    pub fn extends_head(&self, record: &[u8]) -> Result<bool> {
+        let record = Record::parse(record, self.space)?;
+        Ok(record.envelope.link == *self.head.record.as_bytes())
+    }
+
+    pub fn member_of(&self, device: DeviceId) -> Option<MemberId> {
+        self.head.member(device).map(|member| member.member)
+    }
+
+    pub fn changes_since(&self, seen: RecordId) -> Vec<RecordChange> {
+        self.steps()
+            .skip_while(|(before, _)| before.record != seen)
+            .map(|(before, after)| RecordChange {
+                record: after.record,
+                signer: after.signer,
+                signed_by_recovery: before.is_recovery(after.signer),
+                recovery_changed: before.recovery() != after.recovery(),
+                removed: before
+                    .members
+                    .iter()
+                    .filter(|member| after.member(member.device).is_none())
+                    .map(Member::listed)
+                    .collect(),
             })
-            .collect();
+            .collect()
+    }
+
+    pub fn recovery_spent(&self) -> bool {
+        self.steps().fold(false, |spent, (before, after)| {
+            before.recovery() == after.recovery() && (spent || before.is_recovery(after.signer))
+        })
+    }
+
+    fn steps(&self) -> impl Iterator<Item = (&Epoch, &Epoch)> {
+        let chain = self.earlier.iter().chain([&self.head]);
+        chain.clone().zip(chain.skip(1))
+    }
+
+    pub fn devices_of(&self, member: MemberId) -> HashSet<DeviceId> {
+        self.earlier
+            .iter()
+            .chain([&self.head])
+            .flat_map(|epoch| &epoch.members)
+            .filter(|known| known.member == member)
+            .map(|known| known.device)
+            .filter(|device| self.member_of(*device).is_none_or(|now| now == member))
+            .collect()
+    }
+
+    pub fn present_devices(&self) -> impl Iterator<Item = (DeviceId, &str)> {
+        let members = self.head.members.iter();
+        members
+            .filter(|member| member.role != SpaceRole::Recovery)
+            .map(|member| (member.device, member.label.as_str()))
+    }
+
+    pub fn role_of(&self, device: DeviceId) -> Option<SpaceRole> {
+        self.head.member(device).map(|member| member.role)
+    }
+
+    pub fn status(&self) -> SpaceStatus {
+        let devices = self.head.members.iter().map(Member::listed).collect();
         SpaceStatus {
             space_id: encode_hex(self.space.as_bytes()),
             epoch: self.head.number,
@@ -341,9 +446,9 @@ impl SpaceKeys {
         Ok(if then.is_admin() && now.is_admin() { now } else { SpaceRole::Writer })
     }
 
-    pub(crate) fn update_key(&self, record: RecordId) -> Result<Secret> {
+    pub(crate) fn key_at(&self, record: RecordId, usage: KeyUse) -> Result<Secret> {
         let epoch = self.epoch(record).ok_or_else(|| refuse(RelaySpaceError::UnknownEpoch))?;
-        derived(&epoch.key, KeyUse::Update, self.space, epoch.number)
+        derived(&epoch.key, usage, self.space, epoch.number)
     }
 
     fn epoch(&self, record: RecordId) -> Option<&Epoch> {

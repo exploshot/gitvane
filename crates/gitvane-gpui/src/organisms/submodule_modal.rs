@@ -6,14 +6,16 @@ use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, div, px, rg
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    edit_action, icon_button, press, press_if, scrolled_rows, selected_wash, virtual_list,
+    ActionHandler, AvatarSource, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click,
+    badge, button, edit_action, icon_button, meta_text, press, press_if, scrolled_rows,
+    selected_wash, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     SUBMODULE_MODAL_CHECKOUT_ID, SUBMODULE_MODAL_CLOSE_ID, SUBMODULE_MODAL_EMPTY_SELECTOR,
-    SUBMODULE_MODAL_FIND_ID, SUBMODULE_MODAL_LIST_ID, SUBMODULE_MODAL_SELECTOR,
-    submodule_modal_action_id, submodule_modal_copy_id, submodule_modal_row_id,
+    SUBMODULE_MODAL_FIND_ID, SUBMODULE_MODAL_LIST_ID, SUBMODULE_MODAL_MORE_ID,
+    SUBMODULE_MODAL_SELECTOR, submodule_modal_action_id, submodule_modal_copy_id,
+    submodule_modal_row_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{
@@ -34,6 +36,7 @@ pub type SubmoduleModalHandler = ActionHandler<SubmoduleModalAction>;
 pub struct SubmoduleModal<'a> {
     pub view: &'a SubmoduleInspectorView,
     pub history: &'a SubmoduleHistory,
+    pub picture: &'a dyn Fn(&str) -> Option<AvatarSource>,
     pub can_checkout: bool,
     pub confirmation: Option<ManagementConfirmation>,
     pub consequence: &'a ConsequenceView,
@@ -206,6 +209,12 @@ fn commit_row(
         .h(px(theme::SUBMODULE_ROW_HEIGHT_PX))
         .px_3()
         .child(subject_text(layout::flexible(), node.summary.clone(), selected))
+        .children(props.history.refs_at(&node.sha).map(|refs| {
+            meta_text(refs.to_owned())
+                .flex_none()
+                .max_w(px(theme::SUBMODULE_ROW_AUTHOR_WIDTH_PX))
+                .truncate()
+        }))
         .children(
             pinned(&props.view.checked_out)
                 .then(|| badge(copy::SUBMODULE_BADGE_CHECKED_OUT, BadgeTone::Accent)),
@@ -221,7 +230,7 @@ fn commit_row(
         .child(author_cell(
             div().flex_none().w(px(theme::SUBMODULE_ROW_AUTHOR_WIDTH_PX)),
             &initials(&node.author.name).into(),
-            None,
+            (props.picture)(&node.author.email),
             &node.author.name,
         ))
         .child(when_text(
@@ -250,8 +259,16 @@ fn footer(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
                 press(action_click(on_action, SubmoduleModalAction::Manage(*action))),
             )
         }))
+        .children(props.history.can_grow().then(|| {
+            button(
+                ButtonKind::Secondary,
+                SUBMODULE_MODAL_MORE_ID,
+                copy::SUBMODULE_HISTORY_MORE,
+                press(action_click(on_action, SubmoduleModalAction::LoadMore)),
+            )
+        }))
         .child(div().flex_1())
-        .child(copy::WORKTREES_KEY_HINT)
+        .child(copy::REVISION_BROWSER_KEY_HINT)
         .child(button(
             ButtonKind::Primary,
             SUBMODULE_MODAL_CHECKOUT_ID,

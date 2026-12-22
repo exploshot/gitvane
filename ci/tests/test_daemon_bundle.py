@@ -114,7 +114,8 @@ class DaemonBundle(unittest.TestCase):
             info = {key: key for key in validator.REQUIRED_KEYS}
             info['CFBundleExecutable'] = 'gitvane'
             info['CFBundleIconFile'] = 'gitvane.icns'
-            for path in ('Contents/MacOS/gitvane', 'Contents/Resources/gitvane.icns', validator.SEAL):
+            tools = [f'Contents/MacOS/{name}' for name in validator.COMMAND_LINE_TOOLS]
+            for path in ('Contents/MacOS/gitvane', *tools, 'Contents/Resources/gitvane.icns', validator.SEAL):
                 destination = app / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(b'fixture')

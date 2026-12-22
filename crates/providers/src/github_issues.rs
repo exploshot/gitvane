@@ -12,7 +12,7 @@ use crate::github::{GHOST_LOGIN, GithubAdapter};
 use crate::github_graphql::{RepositoryIssues, repository_issues as issues};
 use crate::provider_issues::{MILLISECONDS_PER_SECOND, checked_issue_url};
 use crate::transport::diagnostics::ConnectionFailure;
-use crate::transport::pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor};
+use crate::transport::pagination::{DEFAULT_PAGE_SIZE, PAGE_PARAMETER, Page, PageCursor};
 use crate::transport::{MAX_PROVIDER_CURSOR_TOKEN_BYTES, PROVIDER_CURSOR_PARAMETER};
 use crate::wire;
 
@@ -24,7 +24,6 @@ const BOT_LOGIN_SUFFIX: &str = "[bot]";
 const COPILOT_BOT_DATABASE_ID: i64 = 198_982_749;
 const COPILOT_REST_LOGIN: &str = "Copilot";
 const REST_ISSUE_PATH_SUFFIX: &str = "/issues";
-const REST_PAGE_PARAMETER: &str = "page";
 const STATE_OPEN: &str = "open";
 const STATE_CLOSED: &str = "closed";
 
@@ -110,7 +109,7 @@ fn continuation(endpoint: &Url, token: &str) -> Url {
 fn rest_cursor(endpoint: &Url, state: &str, url: &Url) -> bool {
     url.origin() == endpoint.origin()
         && url.path().ends_with(REST_ISSUE_PATH_SUFFIX)
-        && url.query_pairs().any(|(key, _)| key == REST_PAGE_PARAMETER)
+        && url.query_pairs().any(|(key, _)| key == PAGE_PARAMETER)
         && url.query_pairs().any(|(key, value)| key == CURSOR_STATE_PARAMETER && value == state)
 }
 

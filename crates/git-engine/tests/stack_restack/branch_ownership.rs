@@ -1,7 +1,9 @@
 #![cfg(unix)]
 
 use super::*;
-use shared_types::{BranchDeleteRequest, BranchFastForwardRequest, BranchRenameRequest};
+use shared_types::{
+    BranchDeleteRequest, BranchFastForwardRequest, BranchRenameRequest, ResetMode, ResetRequest,
+};
 use std::process::{Command, Output};
 
 fn git(path: &Path, args: &[&str]) -> Output {
@@ -73,7 +75,7 @@ fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
             linked_repo.path().join(if rebase { "rebase-merge/head-name" } else { "BISECT_START" });
         let state = fs::read(&state_file).unwrap();
         let head = fs::read(linked_repo.path().join("HEAD")).unwrap();
-        for action in ["delete", "rename", "fast-forward", "restack", "remove-if-tip"] {
+        for action in ["delete", "rename", "fast-forward", "reset", "restack", "remove-if-tip"] {
             let error = match action {
                 "delete" => git_engine::delete_branch(
                     scenario.repo_path(),
@@ -102,6 +104,18 @@ fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
                     },
                 )
                 .unwrap_err(),
+                "reset" => git_engine::reset_branch(
+                    scenario.repo_path(),
+                    &ResetRequest {
+                        branch_name: BRANCH_A.to_owned(),
+                        target_oid: next.to_string(),
+                        target_expression: None,
+                        mode: ResetMode::Hard,
+                        expected_oid: None,
+                    },
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                )
+                .unwrap_err(),
                 "restack" => {
                     apply_with(&scenario, &(), &mut RecordingJournal::default()).unwrap_err()
                 }
@@ -118,6 +132,7 @@ fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
                 "delete" => assert!(matches!(error, Error::BranchMutationRefused { .. })),
                 "rename" => assert!(matches!(error, Error::BranchRenameRefused { .. })),
                 "fast-forward" => assert!(matches!(error, Error::BranchFastForwardRefused { .. })),
+                "reset" => assert!(matches!(error, Error::ResetRefused { .. })),
                 "remove-if-tip" => assert!(matches!(error, Error::BranchRemoval { .. })),
                 "restack" => {
                     assert!(error.to_string().contains(linked.to_str().unwrap()), "{error}")
@@ -137,5 +152,5 @@ fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
         assert_eq!(linked_repo.state(), RepositoryState::Clean);
         assert_eq!(linked_repo.head().unwrap().shorthand().unwrap(), BRANCH_A);
     }
-    assert_eq!(cases, 10);
+    assert_eq!(cases, 12);
 }

@@ -180,6 +180,7 @@ pub fn remove_branch_and_worktree_with(
     let backup_ref = write_removal_backup(&repository, branch_name, current_tip)?;
     prune_removal_backups(&repository, branch_name, environment)?;
 
+    refuse_branch_claim(&repository, branch_name)?;
     let removed_worktree_path = match &bound_worktree {
         Some(worktree) => {
             before_worktree_removal();
@@ -263,14 +264,7 @@ fn delete_locked_branch(
 ) -> Result<(), Error> {
     require_clean_operation(repository)?;
     let full_branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
-    crate::ref_transaction::refuse_checked_out_branch(repository, branch_name).map_err(
-        |error| match error {
-            Error::WorktreeBranchCheckedOut { branch_name, worktree_path } => {
-                rejected(BranchRemovalRejection::BranchCheckedOut { branch_name, worktree_path })
-            }
-            error => error,
-        },
-    )?;
+    refuse_checked_out_or_claimed_branch(repository, branch_name)?;
 
     transaction.remove(&full_branch_ref)?;
     transaction.finish()
@@ -427,6 +421,33 @@ fn resolved_ref_name(reference: &Reference<'_>) -> Result<String, Error> {
 
 fn rejected(reason: BranchRemovalRejection) -> Error {
     Error::BranchRemoval { reason: Box::new(reason) }
+}
+
+fn refuse_checked_out_or_claimed_branch(
+    repository: &Repository,
+    branch_name: &str,
+) -> Result<(), Error> {
+    map_worktree_conflict(crate::ref_transaction::refuse_checked_out_branch(
+        repository,
+        branch_name,
+    ))
+}
+
+fn refuse_branch_claim(repository: &Repository, branch_name: &str) -> Result<(), Error> {
+    map_worktree_conflict(crate::ref_transaction::refuse_branch_use(
+        repository,
+        branch_name,
+        |_| true,
+    ))
+}
+
+fn map_worktree_conflict(result: Result<(), Error>) -> Result<(), Error> {
+    result.map_err(|error| match error {
+        Error::WorktreeBranchCheckedOut { branch_name, worktree_path } => {
+            rejected(BranchRemovalRejection::BranchCheckedOut { branch_name, worktree_path })
+        }
+        error => error,
+    })
 }
 
 fn verdict_kind(verdict: &BranchHygieneVerdict) -> BranchVerdictKind {

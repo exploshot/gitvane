@@ -52,6 +52,8 @@ const OPERATION_ACTIVE: &str = "another worktree has an operation in progress";
 const REBASE_BRANCH_FILES: [&str; 3] =
     ["rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name"];
 const BISECT_START: &str = "BISECT_START";
+const MAX_OPERATION_CLAIM_LINE_BYTES: u64 = 4096;
+const OPERATION_CLAIM_LINE_TOO_LONG: &str = "operation claim file line exceeds its bound";
 const REF_OPERATION: &str = "find checked out branches";
 const STATUS: &str = "status";
 const PORCELAIN: &str = "--porcelain=v1";
@@ -795,6 +797,12 @@ fn operation_holds_branch(
 }
 
 pub(crate) fn operation_claims_branch(admin: &Path, branch_name: &str) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(admin) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(operation_file_error(error)),
+    }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     for (path, expected) in REBASE_BRANCH_FILES
         .iter()
@@ -806,13 +814,36 @@ pub(crate) fn operation_claims_branch(admin: &Path, branch_name: &str) -> Result
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(operation_file_error(error)),
         };
-        for line in io::BufReader::new(file).split(b'\n') {
-            if line.map_err(operation_file_error)?.trim_ascii_end() == expected {
-                return Ok(true);
-            }
+        if operation_claim_file_matches(file, expected, branch_name)? {
+            return Ok(true);
         }
     }
     Ok(false)
+}
+
+fn operation_claim_file_matches(
+    file: std::fs::File,
+    expected: &[u8],
+    branch_name: &str,
+) -> Result<bool, Error> {
+    let mut reader = io::BufReader::new(file);
+    loop {
+        let mut line = Vec::new();
+        let read = reader
+            .by_ref()
+            .take(MAX_OPERATION_CLAIM_LINE_BYTES + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(operation_file_error)?;
+        if read == 0 {
+            return Ok(false);
+        }
+        if line.len() as u64 > MAX_OPERATION_CLAIM_LINE_BYTES {
+            return Err(refused(branch_name, OPERATION_CLAIM_LINE_TOO_LONG));
+        }
+        if line.trim_ascii_end() == expected {
+            return Ok(true);
+        }
+    }
 }
 
 fn operation_file_error(error: io::Error) -> Error {

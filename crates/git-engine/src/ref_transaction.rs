@@ -256,9 +256,8 @@ pub(crate) fn refuse_branch_use(
 ) -> Result<(), SharedError> {
     let common = repo.commondir();
     let main = crate::repository::open_repository_directory(common, CHECKED_OUT)?;
-    if let Some(checkout) = main.workdir() {
-        refuse_checkout_of(common, branch, allow_checkout(common), || Ok(checkout.to_path_buf()))?;
-    }
+    let main_checkout = main.workdir().map_or_else(|| common.to_path_buf(), Path::to_path_buf);
+    refuse_checkout_of(common, branch, allow_checkout(common), move || Ok(main_checkout))?;
     let worktrees = common.join(WORKTREES);
     let entries = match std::fs::read_dir(&worktrees) {
         Ok(entries) => entries,

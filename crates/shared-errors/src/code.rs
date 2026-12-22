@@ -203,7 +203,6 @@ define_error_codes! {
     Error::ProviderNativeStackMissing { .. } => "provider_native_stack_missing", NotFound,
     Error::DiffRangeMalformed => "diff_range_malformed", InvalidInput,
     Error::StackCandidateStale => "stack_candidate_stale", InvalidInput,
-    Error::RevisionSpecInvalid { .. } => "revision_spec_invalid", InvalidInput,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
     Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,

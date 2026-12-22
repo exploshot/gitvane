@@ -6,10 +6,7 @@ use store::PullRequestSyncFailure;
 
 #[test]
 fn unmatched_callback_survives_the_session_wire_as_invalid_input() {
-    let response = SessionResponse {
-        status: None,
-        error: Some(SessionError::from(Error::OAuthCallbackUnmatched)),
-    };
+    let response = SessionResponse(Err(SessionError::from(Error::OAuthCallbackUnmatched)));
     let wire = serde_json::to_string(&response).unwrap();
     let response: SessionResponse = serde_json::from_str(&wire).unwrap();
     let error = response.completed().unwrap_err();

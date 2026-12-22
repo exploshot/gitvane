@@ -226,7 +226,7 @@ fn malformed_revision_is_an_unavailable_dependency_inventory() {
     let revision = DependencyRevision::try_new("HEAD^{bogus}".into()).unwrap();
     assert!(matches!(
         git_engine::resolve_revision(&path, revision.as_str()),
-        Err(shared_errors::Error::RevisionSpecInvalid { .. })
+        Err(shared_errors::Error::RevisionInvalid { .. })
     ));
     let outcome =
         read_inventory(&path, &revision, &DEPENDENCY_ECOSYSTEMS, None, &DependencyIndex::default())

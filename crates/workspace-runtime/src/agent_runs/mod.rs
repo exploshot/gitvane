@@ -900,9 +900,12 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             };
             RunTransition::Failed(RunFailure::InvalidRequestAt(site))
         }
-        Error::Validation { reason } | Error::RevisionSpecInvalid { reason } => {
+        Error::Validation { reason } => {
             RunTransition::Failed(RunFailure::Validation { reason: reason.clone() })
         }
+        Error::RevisionInvalid { .. } => RunTransition::Failed(RunFailure::Validation {
+            reason: shared_errors::REVISION_INVALID_REASON.to_owned(),
+        }),
         Error::AgentTooling { reason } => RunTransition::Failed(tooling_run_failure(*reason)),
         Error::ConflictAgentRefused {
             reason:

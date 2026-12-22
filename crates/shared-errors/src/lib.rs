@@ -296,6 +296,7 @@ const CALLBACK_UNMATCHED_REASON: &str = "provider OAuth callback did not match a
 const PAGE_REPEATED_REASON: &str = "pagination cursor repeated the provider page";
 const DIFF_RANGE_REASON: &str = "range must be formatted as OLD..NEW";
 const STACK_CANDIDATE_REASON: &str = "stack candidate changed; refresh discovery before adopting";
+pub const REVISION_INVALID_REASON: &str = "revision is invalid";
 pub const PROVIDER_RECONNECT_REASON: &str =
     "the stored provider authorization is no longer valid; reconnect the account";
 
@@ -319,8 +320,6 @@ pub enum Error {
     DiffRangeMalformed,
     #[error("validation rejected input: {STACK_CANDIDATE_REASON}")]
     StackCandidateStale,
-    #[error("validation rejected input: {reason}")]
-    RevisionSpecInvalid { reason: String },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -962,9 +961,7 @@ pub enum Error {
     #[error("path '{path}' was not found at revision '{revision}'")]
     RevisionFileNotFound { revision: String, path: String },
 
-    #[error(
-        "revision '{revision}' is invalid; dependency analysis requires 4 to 40 hexadecimal commit ID characters"
-    )]
+    #[error("revision '{revision}' is invalid")]
     RevisionInvalid { revision: String },
 
     #[error("revision '{revision}' is ambiguous")]

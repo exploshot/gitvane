@@ -2008,7 +2008,7 @@ impl AgentRunner for ValidationFailureRunner {
 
     fn start(&self, _context: RunContext) -> AgentRunFuture<RunHandle> {
         let error = if self.typed {
-            Error::RevisionSpecInvalid { reason: VALIDATION_FAILURE_REASON.to_owned() }
+            Error::RevisionInvalid { revision: "HEAD^{bogus}".to_owned() }
         } else {
             Error::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() }
         };
@@ -3010,7 +3010,7 @@ async fn validation_reason_survives_submitted_and_queued_dispatch() {
 }
 
 #[tokio::test]
-async fn revision_spec_reason_survives_submitted_and_queued_dispatch() {
+async fn invalid_revision_reason_survives_submitted_and_queued_dispatch() {
     validation_dispatch(true).await;
 }
 
@@ -3021,21 +3021,20 @@ async fn validation_dispatch(typed: bool) {
     let submitted = request(&fixture.path);
     let submitted_id = submitted.run_id;
     let error = services.submit(submitted).await.expect_err("dispatch refused");
-    assert_eq!(error.code(), if typed { "revision_spec_invalid" } else { "validation" });
-    assert_eq!(error.validation_reason(), Some(VALIDATION_FAILURE_REASON));
+    let (code, reason) = if typed {
+        ("revision_invalid", shared_errors::REVISION_INVALID_REASON)
+    } else {
+        ("validation", VALIDATION_FAILURE_REASON)
+    };
+    assert_eq!(error.code(), code);
+    assert_eq!(error.validation_reason(), Some(reason));
     let failed = services.get(submitted_id).await.expect("submitted failure");
     assert_eq!(failed.state, RunState::Failed);
-    assert_eq!(
-        failed.failure,
-        Some(RunFailure::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() })
-    );
+    assert_eq!(failed.failure, Some(RunFailure::Validation { reason: reason.to_owned() }));
 
     let queued = services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
     let failed = wait_for_state(&services, queued.run_id, RunState::Failed).await;
-    assert_eq!(
-        failed.failure,
-        Some(RunFailure::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() })
-    );
+    assert_eq!(failed.failure, Some(RunFailure::Validation { reason: reason.to_owned() }));
 }
 
 #[tokio::test]

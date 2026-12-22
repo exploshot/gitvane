@@ -794,11 +794,6 @@ fn typed_errors_preserve_legacy_classes_and_register_specific_codes() {
         ),
         (Error::DiffRangeMalformed, "diff_range_malformed", ErrorClass::InvalidInput),
         (Error::StackCandidateStale, "stack_candidate_stale", ErrorClass::InvalidInput),
-        (
-            Error::RevisionSpecInvalid { reason: "invalid".into() },
-            "revision_spec_invalid",
-            ErrorClass::InvalidInput,
-        ),
     ];
     let population = ERROR_CODES
         .iter()
@@ -819,7 +814,6 @@ fn typed_validation_reasons_preserve_local_detail_and_remote_redaction() {
     use shared_errors::MessageAudience;
     let cases = [
         (Error::ReviewHeadChanged { reason: "head\nmoved".into() }, "head\nmoved"),
-        (Error::RevisionSpecInvalid { reason: "bad\nrevision".into() }, "bad\nrevision"),
         (Error::ProviderAccountNotConnected, "Provider account is not connected"),
         (Error::OAuthCallbackUnmatched, "provider OAuth callback did not match a pending sign-in"),
         (Error::ProviderPageRepeated, "pagination cursor repeated the provider page"),
@@ -827,7 +821,7 @@ fn typed_validation_reasons_preserve_local_detail_and_remote_redaction() {
         (Error::StackCandidateStale, "stack candidate changed; refresh discovery before adopting"),
     ];
     let population = cases.iter().filter(|(error, _)| ERROR_CODES.contains(&error.code())).count();
-    assert!(population >= 7);
+    assert!(population >= 6);
     for (error, reason) in cases {
         let old = Error::Validation { reason: reason.into() };
         assert_eq!(error.validation_reason(), Some(reason));

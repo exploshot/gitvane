@@ -346,10 +346,6 @@ fn unavailable_mapping_follows_the_typed_variant() {
             Error::Validation { reason: "bad".to_owned() },
             Some(RepositoryUnavailableReason::InvalidRepository),
         ),
-        (
-            Error::RevisionSpecInvalid { reason: "bad".into() },
-            Some(RepositoryUnavailableReason::InvalidRepository),
-        ),
         (Error::Git { operation: "branches", detail: "boom".to_owned() }, None),
     ];
     for (error, expected) in cases {

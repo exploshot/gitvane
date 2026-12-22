@@ -24,13 +24,12 @@ pub enum MessageAudience {
 impl Error {
     pub fn validation_reason(&self) -> Option<&str> {
         match self {
-            Self::Validation { reason }
-            | Self::ReviewHeadChanged { reason }
-            | Self::RevisionSpecInvalid { reason } => Some(reason),
+            Self::Validation { reason } | Self::ReviewHeadChanged { reason } => Some(reason),
             Self::ProviderAccountNotConnected => Some(crate::ACCOUNT_NOT_CONNECTED_REASON),
             Self::OAuthCallbackUnmatched => Some(crate::CALLBACK_UNMATCHED_REASON),
             Self::ProviderPageRepeated => Some(crate::PAGE_REPEATED_REASON),
             Self::DiffRangeMalformed => Some(crate::DIFF_RANGE_REASON),
+            Self::RevisionInvalid { .. } => Some(crate::REVISION_INVALID_REASON),
             Self::StackCandidateStale => Some(crate::STACK_CANDIDATE_REASON),
             _ => None,
         }
